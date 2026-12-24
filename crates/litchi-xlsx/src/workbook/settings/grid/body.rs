@@ -1,0 +1,236 @@
+//! Preserve cell payloads and row properties when shifting the sheet data.
+
+use super::{
+    Change, GridResult, INVALID, Shift,
+    rules::{Offsets, Origins},
+};
+use litchi_sheet::{Cell, formula::text};
+use std::fmt::Write;
+use std::ops::Range;
+
+#[derive(Default)]
+pub(super) struct Edits(pub Vec<(Range<usize>, String)>);
+
+impl Edits {
+    #[inline(never)]
+    pub(super) fn insert(&mut self, at: usize, lines: Change<'_>, prefix: &str) {
+        self.push((at..at, inserted(lines, prefix)));
+    }
+
+    #[inline(never)]
+    pub(super) fn remove(&mut self, range: Range<usize>) {
+        self.push((range, String::new()));
+    }
+
+    #[inline(never)]
+    pub(super) fn replace(&mut self, xml: &str, range: Range<usize>, new: String) {
+        if xml[range.clone()] != new {
+            self.push((range, new));
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn number(&mut self, at: Range<usize>, n: u32) {
+        self.push((at, (n + 1).to_string()));
+    }
+
+    #[inline(never)]
+    pub(super) fn formula(
+        &mut self,
+        xml: &str,
+        range: Range<usize>,
+        steps: &[super::references::Step<'_>],
+        sheet: &str,
+        local: Option<bool>,
+    ) -> GridResult<()> {
+        let raw = xml.get(range.clone()).ok_or(INVALID)?;
+        if raw.contains('<') {
+            return Err("formula contains nested XML markup");
+        }
+        let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
+        if let Some(out) = Shift::formula(&input, sheet, local, steps)? {
+            self.push((range, litchi_core::xml::escape_xml(&out)));
+        }
+        Ok(())
+    }
+
+    // Share allocation and growth across all grid and metadata edits.
+    #[inline(never)]
+    pub(super) fn push(&mut self, edit: (Range<usize>, String)) {
+        self.0.push(edit);
+    }
+}
+
+#[inline(never)]
+pub(super) fn inserted(change: Change<'_>, p: &str) -> String {
+    let mut out = String::new();
+    match change {
+        Change::Rows(at, lines) => {
+            for (i, row) in lines.iter().enumerate() {
+                let r = at as usize + i + 1;
+                write!(out, r#"<{p}row r="{r}""#).unwrap();
+                if let Some(h) = row.height {
+                    write!(out, r#" ht="{}" customHeight="1""#, h.get()).unwrap();
+                }
+                out.push_str(if row.hidden { r#" hidden="1">"# } else { ">" });
+                for c in 0..row.cells {
+                    write!(out, r#"<{p}c r="{}{r}"/>"#, text::column_letters(c)).unwrap();
+                }
+                write!(out, "</{p}row>").unwrap();
+            }
+        },
+        Change::Column(at, width, hidden) => {
+            let col = at + 1;
+            write!(out, r#"<{p}col min="{col}" max="{col}""#).unwrap();
+            if let Some(w) = width {
+                write!(out, r#" width="{}" customWidth="1""#, w.get()).unwrap();
+            }
+            out.push_str(if hidden { r#" hidden="1"/>"# } else { "/>" });
+        },
+        _ => {},
+    }
+    out
+}
+
+// A cell moving up always has a destination before its source. Keep the
+// insertion offsets of visited rows, and advance through them in row order.
+struct Slot {
+    row: u32,
+    start: usize,
+    at: usize,
+    empty: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Up {
+    slots: Vec<Slot>,
+    cursor: usize,
+    edits: Edits,
+    last: Option<u32>,
+    close: bool,
+}
+
+impl Up {
+    pub(super) fn row(&mut self, row: u32, start: usize, end: usize, empty: bool) {
+        self.slots.push(Slot {
+            row,
+            start,
+            at: end,
+            empty,
+        });
+    }
+
+    pub(super) fn before_band(&mut self, end: usize) -> GridResult<()> {
+        self.slots.last_mut().ok_or(INVALID)?.at = end;
+        Ok(())
+    }
+
+    pub(super) fn take(
+        &mut self,
+        xml: &str,
+        span: Range<usize>,
+        address: Range<usize>,
+        dest: Cell,
+        p: &str,
+    ) -> GridResult<()> {
+        let row = dest.row().get();
+        if self.last != Some(row) {
+            while self
+                .slots
+                .get(self.cursor)
+                .is_some_and(|slot| slot.row < row)
+            {
+                self.cursor += 1;
+            }
+            self.finish(p);
+            let &Slot {
+                row: r,
+                start,
+                at,
+                empty,
+            } = self.slots.get(self.cursor).ok_or(INVALID)?;
+            let (where_, body) = if row != r {
+                (start..start, format!(r#"<{p}row r="{}">"#, row + 1))
+            } else if empty {
+                (at - 2..at, ">".to_owned())
+            } else {
+                (at..at, String::new())
+            };
+            self.close = !body.is_empty();
+            self.edits.push((where_, body));
+            self.last = Some(row);
+        }
+        let out = &mut self.edits.0.last_mut().ok_or(INVALID)?.1;
+        write!(
+            out,
+            "{}{}{}",
+            &xml[span.start..address.start],
+            dest,
+            &xml[address.end..span.end]
+        )
+        .unwrap();
+        Ok(())
+    }
+
+    fn finish(&mut self, p: &str) {
+        if self.close
+            && let Some((_, body)) = self.edits.0.last_mut()
+        {
+            write!(body, "</{p}row>").unwrap();
+        }
+    }
+
+    pub(super) fn place(mut self, p: &str, edits: &mut Edits) {
+        if self.edits.0.is_empty() {
+            return;
+        }
+        self.finish(p);
+        self.edits.0.append(&mut edits.0);
+        *edits = self.edits;
+    }
+}
+
+impl Shift<'_> {
+    pub(super) fn ranges(self, value: &str, selection: bool) -> GridResult<(String, Offsets)> {
+        let mut before = Origins::default();
+        let mut after = Origins::default();
+        let mut out = String::new();
+        for range in value.split_ascii_whitespace() {
+            let (mut r, mut c, mut bottom, mut right) = text::parse_range(range).ok_or(INVALID)?;
+            before.include(r, c);
+            let (old_r, old_c) = (r, c);
+            let (a, b) = if self.rows {
+                (&mut r, &mut bottom)
+            } else {
+                (&mut c, &mut right)
+            };
+            if let Some((lo, hi)) = self.interval(*a, *b) {
+                if lo >= self.limit() {
+                    return Err(INVALID);
+                }
+                // The axis map is monotone. Taking the minima of the
+                // surviving original coordinates maps the new corner back
+                // to the old grid even if no area contains that corner.
+                if self.insert {
+                    after.include(old_r, old_c);
+                } else if self.rows {
+                    after.include(self.survivor(old_r), old_c);
+                } else {
+                    after.include(old_r, self.survivor(old_c));
+                }
+                *a = lo;
+                *b = hi.min(self.limit() - 1);
+            } else if selection {
+                *a = self.boundary(*a);
+                *b = *a;
+            } else {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&text::range_text(r, c, bottom, right));
+        }
+        Ok((out, before.offsets(after)))
+    }
+}

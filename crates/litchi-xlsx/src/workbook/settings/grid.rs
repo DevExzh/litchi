@@ -1,0 +1,227 @@
+//! Structural worksheet edits and workbook-wide A1 dependencies.
+
+use super::{guard, splice};
+use crate::part_edit::{Staged, exclusively_owned};
+use crate::{EditOptions, Package, Result, raw};
+use litchi_sheet::{COLUMNS, ROWS, Rect};
+
+mod body;
+mod deletions;
+mod markup;
+mod references;
+mod rules;
+#[cfg(test)]
+mod tests;
+mod xml;
+
+/// A new blank row, including optional explicit blank cell records.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NewRow {
+    /// Height in points.
+    pub height: Option<crate::Height>,
+    /// Hide this row.
+    pub hidden: bool,
+    /// Number of blank cells starting at column A.
+    pub cells: u32,
+}
+
+/// Coordinates and sheet positions are zero-based.
+#[derive(Clone, Copy, Debug)]
+pub enum Change<'a> {
+    /// Insert consecutive rows before the row at the given position.
+    Rows(u32, &'a [NewRow]),
+    /// Insert one column with optional width and hidden state.
+    Column(u32, Option<crate::Width>, bool),
+    /// Delete a contiguous row or column interval by start and length.
+    Delete { rows: bool, start: u32, count: u32 },
+    /// Delete individual rows or columns in order, at their then-current positions.
+    DeleteLines { rows: bool, positions: &'a [u32] },
+    /// Delete a rectangle and move its neighbors up or left within its band.
+    Cells { area: Rect, up: bool },
+}
+
+#[derive(Clone, Copy)]
+struct Shift<'a> {
+    live: &'a [u32],
+    at: u32,
+    count: u32,
+    rows: bool,
+    insert: bool,
+}
+
+impl Shift<'_> {
+    fn limit(self) -> u32 {
+        if self.rows { ROWS } else { COLUMNS }
+    }
+}
+
+type GridResult<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "ambiguous or out-of-bounds worksheet coordinates";
+
+#[cold]
+#[inline(never)]
+fn unsupported(reason: &'static str) -> crate::Error {
+    crate::Error::refused(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "edit_grid",
+        reason,
+    )
+}
+
+fn invalid() -> crate::Error {
+    unsupported(INVALID)
+}
+
+impl Package {
+    /// Insert or delete worksheet records and shift dependent references.
+    /// The returned patch can be replayed and reversed with [Self::apply_opc].
+    ///
+    /// # Errors
+    /// Refuses an invalid position or a dependency that cannot move safely.
+    #[cold]
+    pub fn edit_grid(
+        &self,
+        sheet: usize,
+        change: Change<'_>,
+        options: EditOptions,
+    ) -> Result<crate::opc::Commit> {
+        let mut live = Vec::new();
+        let (rows, at, count, insert) = match change {
+            Change::Rows(at, lines) => {
+                let mut minimum_bytes = 0usize;
+                for row in lines {
+                    if row.cells > COLUMNS {
+                        return Err(invalid());
+                    }
+                    minimum_bytes = minimum_bytes.saturating_add(17 + row.cells as usize * 11);
+                }
+                raw::check_source_bytes(minimum_bytes, &self.opc().read_limits())?;
+                (
+                    true,
+                    at,
+                    u32::try_from(lines.len()).map_err(|_| invalid())?,
+                    true,
+                )
+            },
+            Change::Column(at, ..) => (false, at, 1, true),
+            Change::Delete { rows, start, count } => (rows, start, count, false),
+            Change::DeleteLines { rows, positions } => {
+                live = deletions::plan(positions, if rows { ROWS } else { COLUMNS })
+                    .map_err(unsupported)?;
+                (
+                    rows,
+                    *positions.iter().min().ok_or_else(invalid)?,
+                    positions.len() as u32,
+                    false,
+                )
+            },
+            Change::Cells { area, up } => {
+                if up {
+                    (true, area.start().row().get(), area.rows(), false)
+                } else {
+                    (false, area.start().column().get(), area.columns(), false)
+                }
+            },
+        };
+        let shift = Shift {
+            live: &live,
+            rows,
+            at,
+            count,
+            insert,
+        };
+        if count == 0 || at >= shift.limit() || count > shift.limit() - at {
+            return Err(invalid());
+        }
+        let mut staged = Staged::new_with_options(self, "edit_grid", options)?;
+        let main = guard::owner(self.opc())?;
+        let book = self.workbook_ref();
+        let sheets = &book.inner.sheets;
+        let tab = sheets.get(sheet).ok_or_else(invalid)?;
+        let name = &tab.name;
+        let owner = &tab.part_uri;
+        if !exclusively_owned(self.opc(), [owner])? {
+            return Err(unsupported("shared worksheet ownership"));
+        }
+        for rel in self.opc().get_part(owner)?.rels().iter() {
+            match rel.reltype().rsplit('/').next().unwrap_or_default() {
+                "hyperlink" | "printerSettings" => {},
+                "table" => return Err(unsupported("cannot shift a worksheet table")),
+                "comments" | "vmlDrawing" => {
+                    return Err(unsupported("cannot shift comments or VML anchors"));
+                },
+                "drawing" => {
+                    let part = self.opc().get_part(&rel.target_partname()?)?;
+                    markup::drawing(part.blob(), true).map_err(unsupported)?;
+                },
+                _ => {
+                    return Err(unsupported(
+                        "unsupported worksheet relationship for a grid edit",
+                    ));
+                },
+            }
+        }
+        let whole = !matches!(change, Change::Cells { .. });
+        if whole {
+            markup::check_parts(self.opc(), sheets, sheet)?;
+        }
+        let mut changed = false;
+        let mut strings = raw::strings::edit::References::default();
+        let sst = book.inner.shared_strings_uri.as_ref().filter(|_| !insert);
+        for ws in sheets {
+            if ws.kind != crate::workbook::WorksheetKind::Worksheet {
+                return Err(unsupported("cannot shift a non-worksheet tab"));
+            }
+            let selected = ws.position == sheet;
+            let uri = &ws.part_uri;
+            if !selected && uri.is_equivalent_to(owner) {
+                return Err(unsupported("shared worksheet ownership"));
+            }
+            if (selected || whole)
+                && let Some(bytes) = xml::rewrite(
+                    staged.blob(uri)?,
+                    shift,
+                    selected.then_some(change),
+                    name,
+                    sheet,
+                    false,
+                )?
+            {
+                changed |= staged.replace_blob(uri, bytes)?;
+            }
+            if sst.is_some() {
+                strings.include(raw::strings::edit::scan_references(
+                    staged.blob(uri)?,
+                    usize::MAX,
+                )?)?;
+            }
+        }
+        let workbook = if whole {
+            xml::rewrite(main.blob(), shift, None, name, sheet, true)?
+        } else {
+            None
+        };
+        if changed || workbook.is_some() {
+            if let Some(uri) = sst {
+                let items = book.inner.shared_strings()?.ok_or_else(invalid)?;
+                let original = staged.blob(uri)?;
+                if !raw::strings::edit::counts_match(original, strings.count, items.len())? {
+                    let bytes = raw::strings::edit::rewrite(
+                        original,
+                        strings.count,
+                        items,
+                        items.len(),
+                        &self.opc().read_limits(),
+                    )?;
+                    staged.replace_blob(uri, bytes)?;
+                }
+            }
+            staged.replace_blob(
+                main.partname(),
+                raw::recalc::invalidate(workbook.as_deref().unwrap_or(main.blob()))?,
+            )?;
+            crate::workbook::edit::drop_chain(book, &mut staged)?;
+        }
+        Ok(crate::opc::Commit::new(staged.commit()?))
+    }
+}

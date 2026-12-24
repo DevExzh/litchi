@@ -289,27 +289,44 @@ pub(super) fn attribute(
     Ok(value.unwrap_or(at..at))
 }
 
-const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
+pub(super) const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 const AC: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
-const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
-const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
-const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+pub(super) const X14: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
+pub(super) const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+pub(super) const REVISION: &[u8] =
+    b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+
+// Workbook settings and structural edits accept the same SpreadsheetML
+// dialects. A missing binding cannot identify a workbook or its extensions.
+pub(super) fn bound(binding: ResolveResult<'_>) -> &[u8] {
+    match binding {
+        ResolveResult::Bound(Namespace(uri)) => uri,
+        _ => b"",
+    }
+}
+
+#[inline(never)]
+pub(super) fn main_namespace(uri: &[u8]) -> Option<&'static [u8]> {
+    [SPREADSHEETML_NAMESPACE, STRICT_SPREADSHEETML_NAMESPACE]
+        .into_iter()
+        .find(|&known| uri == known)
+}
 
 // Excel stores the original folder in a choice between an empty absPath
 // and nothing. Admit only that entire physical shape. A fallback, wrapper
 // or additional choice could introduce an independent settings owner.
-fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
+pub(super) fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
-        (ResolveResult::Bound(Namespace(MC)), Event::Start(tag))
-            if tag.local_name().as_ref() == b"Choice" =>
+        (ResolveResult::Bound(Namespace(uri)), Event::Start(tag))
+            if uri == MC && tag.local_name().as_ref() == b"Choice" =>
         {
             check_tag(&tag, calculation)?
         },
         _ => return Err(ambiguous()),
     }
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
-        (ResolveResult::Bound(Namespace(AC)), Event::Empty(tag))
-            if tag.local_name().as_ref() == b"absPath" =>
+        (ResolveResult::Bound(Namespace(uri)), Event::Empty(tag))
+            if uri == AC && tag.local_name().as_ref() == b"absPath" =>
         {
             check_tag(&tag, calculation)?
         },
@@ -317,8 +334,8 @@ fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> 
     }
     for name in [b"Choice".as_slice(), b"AlternateContent"] {
         match reader.read_resolved_event().map_err(|_| ambiguous())? {
-            (ResolveResult::Bound(Namespace(MC)), Event::End(tag))
-                if tag.local_name().as_ref() == name => {},
+            (ResolveResult::Bound(Namespace(uri)), Event::End(tag))
+                if uri == MC && tag.local_name().as_ref() == name => {},
             _ => return Err(ambiguous()),
         }
     }
@@ -377,21 +394,15 @@ fn resolve(
                 {
                     return Err(ambiguous());
                 }
+                let binding = bound(binding);
                 if name == b"AlternateContent" {
-                    if depth != 1
-                        || !start
-                        || !matches!(binding, ResolveResult::Bound(Namespace(MC)))
-                    {
+                    if depth != 1 || !start || binding != MC {
                         return Err(ambiguous());
                     }
                     folder_choice(&mut reader, calculation)?;
                     continue;
                 }
-                if depth == 1
-                    && !start
-                    && name == b"revisionPtr"
-                    && matches!(binding, ResolveResult::Bound(Namespace(REVISION)))
-                {
+                if depth == 1 && !start && name == b"revisionPtr" && binding == REVISION {
                     continue;
                 }
                 // Excel also emits an empty x14 marker in Strict documents.
@@ -400,7 +411,7 @@ fn resolve(
                     && extension
                     && !start
                     && name == b"workbookPr"
-                    && matches!(binding, ResolveResult::Bound(Namespace(X14)))
+                    && binding == X14
                     && tag
                         .checked_attributes()
                         .all(|a| a.is_ok_and(|a| a.key.as_namespace_binding().is_some()))
@@ -413,19 +424,11 @@ fn resolve(
                     && previous == Some(ORDER.len() - 1)
                     && !start
                     && name == b"workbookPr"
-                    && matches!(binding, ResolveResult::Bound(Namespace(X15)))
+                    && binding == X15
                 {
                     continue;
                 }
-                let uri = match binding {
-                    ResolveResult::Bound(Namespace(SPREADSHEETML_NAMESPACE)) => {
-                        Some(SPREADSHEETML_NAMESPACE)
-                    },
-                    ResolveResult::Bound(Namespace(STRICT_SPREADSHEETML_NAMESPACE)) => {
-                        Some(STRICT_SPREADSHEETML_NAMESPACE)
-                    },
-                    _ => None,
-                };
+                let uri = main_namespace(binding);
                 if depth == 2 {
                     extension = previous == Some(ORDER.len() - 1)
                         && start

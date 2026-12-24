@@ -56,6 +56,29 @@ pub(super) fn apply_item(
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "xlsx")]
+    if result.changed
+        && edit.skipped_sort_anchors()
+        && let Some((key, _)) = item
+            .props
+            .as_ref()
+            .and_then(|props| props.iter().find(|(k, _)| k.eq_ignore_ascii_case("sort")))
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(
+                Code::UnsupportedElement,
+                "sort left drawing objects in place that span rows or have unsafe anchors",
+            )
+            .with_property_wire(key.as_str())
+            .with_format(litchi_core::FileFormat::Xlsx)
+            .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "ppt")]
     if result.changed
         && let Some(message) = edit.preview_warning()
