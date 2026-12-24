@@ -11,6 +11,7 @@
 mod grouping;
 
 pub use grouping::clean_rendered;
+pub use litchi_core::selector::column_letters;
 
 use super::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, MAX_COLUMN, MAX_ROW, NameRef,
@@ -960,19 +961,6 @@ fn write_scope(out: &mut String, scope: &SheetScope) {
             out.push('!');
         },
     }
-}
-
-/// The column letters of a zero-based column.
-#[must_use]
-pub fn column_letters(column: u32) -> String {
-    let mut letters = Vec::new();
-    let mut value = column + 1;
-    while value > 0 {
-        let remainder = (value - 1) % 26;
-        letters.push(char::from(b'A' + u8::try_from(remainder).unwrap_or(0)));
-        value = (value - 1) / 26;
-    }
-    letters.iter().rev().collect()
 }
 
 fn write_cell(out: &mut String, cell: CellRef) {

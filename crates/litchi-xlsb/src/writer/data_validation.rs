@@ -882,7 +882,7 @@ mod tests {
 
     #[test]
     fn classic_payload_parses_with_binary_formula_and_nullable_strings() {
-        let mut rule = Validation::new(1, "A1:A4 C1".to_string());
+        let mut rule = Validation::new(1, "A1:A4 C1 Z2:AA3 XFD1048576".to_string());
         rule.operator = 0;
         rule.formula1 = Some("1".to_string());
         rule.formula2 = Some("4".to_string());
@@ -898,7 +898,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(parsed.cell_ranges, "A1:A4 C1");
+        assert_eq!(parsed.cell_ranges, "A1:A4 C1 Z2:AA3 XFD1048576");
         assert_eq!(parsed.formula1.as_deref(), Some("1"));
         assert_eq!(parsed.formula2.as_deref(), Some("4"));
         assert!(parsed.formula1_binary.is_some());
