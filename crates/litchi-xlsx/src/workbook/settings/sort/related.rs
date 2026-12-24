@@ -122,7 +122,7 @@ impl Order {
                 });
                 if shifted != other {
                     return Err(refused(
-                        "sorting would split a validation with relative references over several columns",
+                        "sorting would split a validation with relative references over several areas",
                     ));
                 }
                 if shifted != formula {
@@ -168,14 +168,22 @@ impl Order {
                     if key == b"sqref" && !empty {
                         let from = origins(original.split_ascii_whitespace())?;
                         let mut to = origins(ranges.iter().map(String::as_str))?;
-                        if from[0] == from[1] && to[0] != to[1] {
-                            // List the area at the corner first, so that
-                            // both readings keep naming the same cell.
+                        let step = |a: Address, b: Address| {
+                            (
+                                i64::from(b.row().get()) - i64::from(a.row().get()),
+                                i64::from(b.column().get()) - i64::from(a.column().get()),
+                            )
+                        };
+                        let corner = step(from[1], to[1]);
+                        if step(from[0], to[0]) != corner {
+                            // List an area first whose start moves as far as
+                            // the corner, so that both readings agree.
                             for i in 1..ranges.len() {
-                                if Rect::from_a1(&ranges[i])?.start() == to[1] {
+                                let at = Rect::from_a1(&ranges[i])?.start();
+                                if step(from[0], at) == corner {
                                     ranges.swap(0, i);
                                     text = ranges.join(" ");
-                                    to[0] = to[1];
+                                    to[0] = at;
                                     break;
                                 }
                             }
