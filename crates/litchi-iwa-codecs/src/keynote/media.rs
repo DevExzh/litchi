@@ -337,7 +337,7 @@ struct Field<'source> {
 }
 
 fn parse_field<'source>(input: &mut &'source [u8]) -> Result<Field<'source>, DecodeError> {
-    let tag = take_varint(input)?;
+    let tag = crate::input::take_canonical_varint(input).ok_or_else(DecodeError::invalid)?;
     let number = u32::try_from(tag >> 3).map_err(|_error| DecodeError::invalid())?;
     let wire = u8::try_from(tag & 7).map_err(|_error| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
@@ -350,17 +350,23 @@ fn parse_field<'source>(input: &mut &'source [u8]) -> Result<Field<'source>, Dec
         _bytes: None,
     };
     match wire {
-        0 => field.varint = Some(take_varint(input)?),
+        0 => {
+            field.varint =
+                Some(crate::input::take_canonical_varint(input).ok_or_else(DecodeError::invalid)?)
+        },
         1 => {
-            let _ = take(input, 8)?;
+            let _ = crate::input::take_exact(input, 8).map_err(|_| DecodeError::invalid())?;
         },
         2 => {
-            let length =
-                usize::try_from(take_varint(input)?).map_err(|_error| DecodeError::invalid())?;
-            field._bytes = Some(take(input, length)?);
+            let length = usize::try_from(
+                crate::input::take_canonical_varint(input).ok_or_else(DecodeError::invalid)?,
+            )
+            .map_err(|_error| DecodeError::invalid())?;
+            field._bytes =
+                Some(crate::input::take_exact(input, length).map_err(|_| DecodeError::invalid())?);
         },
         5 => {
-            let _ = take(input, 4)?;
+            let _ = crate::input::take_exact(input, 4).map_err(|_| DecodeError::invalid())?;
         },
         // Unknown groups are skipped by Buffa and retained by the caller-owned
         // raw source. The strict message walk validates their framing below.
@@ -368,44 +374,6 @@ fn parse_field<'source>(input: &mut &'source [u8]) -> Result<Field<'source>, Dec
         _ => return Err(DecodeError::invalid()),
     }
     Ok(field)
-}
-
-fn take<'source>(input: &mut &'source [u8], count: usize) -> Result<&'source [u8], DecodeError> {
-    if input.len() < count {
-        return Err(DecodeError::invalid());
-    }
-    let (value, rest) = input.split_at(count);
-    *input = rest;
-    Ok(value)
-}
-
-fn take_varint(input: &mut &[u8]) -> Result<u64, DecodeError> {
-    let original = *input;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original.get(index).ok_or_else(DecodeError::invalid)?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            if encoded_varint_len(value) != consumed {
-                return Err(DecodeError::invalid());
-            }
-            *input = &original[consumed..];
-            return Ok(value);
-        }
-    }
-    Err(DecodeError::invalid())
-}
-
-const fn encoded_varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        (64usize - value.leading_zeros() as usize).div_ceil(7)
-    }
 }
 
 #[cfg(test)]

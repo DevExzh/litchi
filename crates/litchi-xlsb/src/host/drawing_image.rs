@@ -342,12 +342,7 @@ impl Image {
                     found: description.len(),
                 });
             }
-            if description.chars().any(|character| {
-                !matches!(
-                    character as u32,
-                    0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-                )
-            }) {
+            if !litchi_core::xml::is_xml_text(description) {
                 return Err(Error::Encoding(
                     "worksheet image description contains an invalid XML character",
                 ));

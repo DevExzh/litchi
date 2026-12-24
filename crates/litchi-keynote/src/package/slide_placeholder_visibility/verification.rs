@@ -1,5 +1,8 @@
 //! Exact candidate, locality, and directional cache verification.
 
+use litchi_iwa_archive::locality::{
+    selected_central_record_preserved, selected_local_suffix_preserved,
+};
 use litchi_iwa_archive::package::Entry;
 use litchi_iwa_core::ArchiveObject;
 
@@ -332,29 +335,6 @@ fn zip_local_header_length(record: &[u8]) -> Option<usize> {
     let name = usize::from(u16::from_le_bytes(record.get(26..28)?.try_into().ok()?));
     let extra = usize::from(u16::from_le_bytes(record.get(28..30)?.try_into().ok()?));
     30usize.checked_add(name)?.checked_add(extra)
-}
-
-fn selected_local_suffix_preserved(flags: u16, source: &[u8], candidate: &[u8]) -> bool {
-    if flags & 0x0008 == 0 {
-        return source == candidate;
-    }
-    let source_descriptor = usize::from(source.starts_with(b"PK\x07\x08")) * 4;
-    let candidate_descriptor = usize::from(candidate.starts_with(b"PK\x07\x08")) * 4;
-    source_descriptor == candidate_descriptor
-        && source.len() == candidate.len()
-        && source.len() >= source_descriptor + 12
-        && source[..source_descriptor] == candidate[..candidate_descriptor]
-        && source[source_descriptor + 12..] == candidate[candidate_descriptor + 12..]
-}
-
-fn selected_central_record_preserved(source: &[u8], candidate: &[u8]) -> bool {
-    const CRC_AND_SIZES: std::ops::Range<usize> = 16..28;
-    const OFFSET: std::ops::Range<usize> = 42..46;
-    source.len() == candidate.len()
-        && source.len() >= OFFSET.end
-        && source[..CRC_AND_SIZES.start] == candidate[..CRC_AND_SIZES.start]
-        && source[CRC_AND_SIZES.end..OFFSET.start] == candidate[CRC_AND_SIZES.end..OFFSET.start]
-        && source[OFFSET.end..] == candidate[OFFSET.end..]
 }
 
 fn verify_cache_direction(package: &Package, preview_count: usize) -> Result<(), Error> {

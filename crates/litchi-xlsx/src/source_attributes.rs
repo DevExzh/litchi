@@ -122,7 +122,7 @@ fn append_escaped_xstring_direct(output: &mut Vec<u8>, value: &str) {
 
 pub(crate) fn validate_xml_characters(xml: &[u8]) -> Result<()> {
     let text = std::str::from_utf8(xml).map_err(invalid)?;
-    if text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid("invalid XML character"));
     }
     Ok(())

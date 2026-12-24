@@ -622,10 +622,7 @@ fn check_text(text: &str) -> Result<(), Error> {
     if text.len() > MAX_VALUE_BYTES {
         return Err(invalid("an ODF metadata value exceeds 1 MiB"));
     }
-    if text
-        .chars()
-        .any(|c| matches!(c as u32, 0..=0x8 | 0xb | 0xc | 0xe..=0x1f | 0xfffe | 0xffff))
-    {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid(
             "an ODF metadata value contains a character XML cannot carry",
         ));

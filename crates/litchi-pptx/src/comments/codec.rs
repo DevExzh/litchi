@@ -993,22 +993,9 @@ impl BoundedOutput {
     }
 
     fn escape(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.write(b"&amp;")?,
-                '<' => self.write(b"&lt;")?,
-                '>' => self.write(b"&gt;")?,
-                '"' => self.write(b"&quot;")?,
-                '\t' => self.write(b"&#x9;")?,
-                '\n' => self.write(b"&#xA;")?,
-                '\r' => self.write(b"&#xD;")?,
-                _ => {
-                    let mut bytes = [0; 4];
-                    self.write(character.encode_utf8(&mut bytes).as_bytes())?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN
+            .pieces(value)
+            .try_for_each(|piece| self.write(piece.as_bytes()))
     }
 
     fn text(&mut self, value: &str) -> Result<()> {

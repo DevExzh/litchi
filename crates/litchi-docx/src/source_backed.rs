@@ -40,6 +40,7 @@ pub mod svg;
 pub mod tail_append;
 pub mod tail_append_stream;
 
+use litchi_core::xml::is_xml_char as is_legal_xml_character;
 pub use litchi_opc::{SourceReadDiagnostics, SourceReadPolicy, SourceReadPolicyError};
 
 use crate::document::{Result as TransactionResult, Snapshot};
@@ -3422,13 +3423,6 @@ fn is_mce_namespace(namespace: &ResolveResult<'_>) -> bool {
         namespace,
         ResolveResult::Bound(Namespace(value))
             if *value == litchi_ooxml_common::mce::NAMESPACE.as_bytes()
-    )
-}
-
-fn is_legal_xml_character(value: char) -> bool {
-    matches!(
-        value as u32,
-        0x0009 | 0x000a | 0x000d | 0x0020..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff
     )
 }
 
