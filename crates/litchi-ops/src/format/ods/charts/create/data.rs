@@ -16,6 +16,7 @@ use litchi_odf_common::{
 };
 use litchi_ods::advanced::sheet_features::address;
 
+#[inline(never)]
 fn cache(spec: &Spec, n: u32, xy: bool) -> CachedTable {
     let mut table = CachedTable::new("local-table", spec.series().len() as u32 + 1);
     // Calc reserves the first local column for labels even when the
@@ -42,6 +43,7 @@ fn cache(spec: &Spec, n: u32, xy: bool) -> CachedTable {
     table
 }
 
+#[cold]
 pub(super) fn build(
     file: &Ods,
     sheet: u32,
@@ -55,18 +57,19 @@ pub(super) fn build(
     let kind = variant.kind;
     let xy = matches!(kind, Kind::Scatter | Kind::Bubble);
     let circular = matches!(kind, Kind::Pie | Kind::Doughnut);
-    let class = match kind {
-        Kind::Column | Kind::Bar | Kind::Combo => ChartClass::bar(),
-        Kind::Line => ChartClass::line(),
-        Kind::Area => ChartClass::area(),
-        Kind::Pie => ChartClass::circle(),
-        Kind::Doughnut => ChartClass::ring(),
-        Kind::Scatter => ChartClass::scatter(),
-        Kind::Bubble => ChartClass::bubble(),
-        Kind::Radar => ChartClass::radar(),
-        Kind::Stock => ChartClass::stock(),
+    let family = match kind {
+        Kind::Column | Kind::Bar | Kind::Combo => "chart:bar",
+        Kind::Line => "chart:line",
+        Kind::Area => "chart:area",
+        Kind::Pie => "chart:circle",
+        Kind::Doughnut => "chart:ring",
+        Kind::Scatter => "chart:scatter",
+        Kind::Bubble => "chart:bubble",
+        Kind::Radar => "chart:radar",
+        Kind::Stock => "chart:stock",
         _ => return Err(unsupported(key)),
     };
+    let class = ChartClass::parse(family, Some(namespace::CHARTNS))?;
     let mut definition = Definition::new(class.clone());
     definition.width = Some(Length::new(bounds[2], LengthUnit::Centimeter));
     definition.height = Some(Length::new(bounds[3], LengthUnit::Centimeter));

@@ -868,6 +868,7 @@ fn validate_extension_element(value: &ExtensionElement, depth: usize) -> Result<
     Ok(())
 }
 
+#[inline(never)]
 fn validate_optional_range(value: Option<&str>, kind: &str) -> Result<()> {
     if let Some(range) = value {
         validate_range(range, kind)?;
@@ -901,6 +902,7 @@ fn validate_range(value: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn validate_optional_name(value: Option<&str>, kind: &str) -> Result<()> {
     if let Some(name) = value {
         validate_name(name, kind)?;
@@ -922,12 +924,14 @@ fn validate_local_name(value: &str, kind: &str) -> Result<()> {
     }
     Ok(())
 }
+#[inline(never)]
 fn validate_optional_length(value: Option<Length>, kind: &str) -> Result<()> {
     match value {
         Some(length) if !length.value().is_finite() => invalid(format!("{kind} must be finite")),
         _ => Ok(()),
     }
 }
+#[inline(never)]
 fn validate_scalar(value: &str, kind: &str) -> Result<()> {
     if value.trim().is_empty() {
         return invalid(format!("{kind} cannot be empty"));
@@ -1013,6 +1017,7 @@ fn collect_plot_extensions(value: &PlotAreaSpec, uris: &mut BTreeSet<String>) {
         collect_extensions(&v.extensions, uris);
     }
 }
+#[inline(never)]
 fn collect_extensions(value: &Extensions, uris: &mut BTreeSet<String>) {
     for a in &value.attributes {
         if let Some(uri) = &a.namespace_uri {
@@ -1037,6 +1042,7 @@ fn collect_extension_element(value: &ExtensionElement, uris: &mut BTreeSet<Strin
     }
 }
 
+#[inline(never)]
 fn write_extension_attributes(
     out: &mut String,
     values: &[ExtensionAttribute],
@@ -1055,6 +1061,7 @@ fn write_extension_attributes(
     }
     Ok(())
 }
+#[inline(never)]
 fn write_extension_children(
     out: &mut String,
     values: &[ExtensionElement],
@@ -1094,6 +1101,7 @@ fn write_extension_element(
     Ok(())
 }
 
+#[inline(never)]
 fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {
     out.push(' ');
     out.push_str(name);
@@ -1102,12 +1110,14 @@ fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {
     out.push('"');
     Ok(())
 }
+#[inline(never)]
 fn opt_value(out: &mut String, name: &str, value: Option<impl fmt::Display>) -> Result<()> {
     if let Some(attribute_value) = value {
         attr(out, name, &attribute_value.to_string())?;
     }
     Ok(())
 }
+#[inline(never)]
 fn opt_attr(out: &mut String, name: &str, value: Option<&str>) -> Result<()> {
     if let Some(attribute_value) = value {
         attr(out, name, attribute_value)?;

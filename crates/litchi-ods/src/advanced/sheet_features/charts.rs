@@ -18,6 +18,7 @@ pub struct Frame {
     pub bounds: [f64; 4],
 }
 
+#[cold]
 pub(crate) fn append(xml: &str, sheet: &str, frames: &[Frame], paths: &[String]) -> Result<Splice> {
     let spans = scan(xml)?;
     let table = select_sheet(xml, &spans, sheet)?;
@@ -52,6 +53,7 @@ pub(crate) fn append(xml: &str, sheet: &str, frames: &[Frame], paths: &[String])
 }
 
 // A frame is removable only if it represents just the selected object.
+#[cold]
 pub(crate) fn remove(
     xml: &str,
     sheet: &str,

@@ -23,6 +23,7 @@ use std::collections::HashSet;
 /// # Errors
 /// Returns an error for malformed chart content, excessive additions or a package
 /// whose unrelated members cannot be preserved.
+#[cold]
 pub fn append_charts(
     source: &OwnedPackage,
     charts: &[&str],
@@ -69,6 +70,7 @@ fn malformed() -> Error {
     Error::InvalidFormat("invalid XML while checking chart dependencies".into())
 }
 
+#[inline(never)]
 fn attribute(
     reader: &NsReader<&[u8]>,
     tag: &BytesStart<'_>,
@@ -94,6 +96,7 @@ fn attribute(
 ///
 /// # Errors
 /// Returns an error for an invalid object path or an unsafe package edit.
+#[cold]
 pub fn remove_chart_parts(
     source: &OwnedPackage,
     path: &str,

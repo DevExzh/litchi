@@ -529,10 +529,9 @@ pub(crate) fn content_inline(xml: &str) -> Result<String> {
 
 fn root_has_office_mimetype(xml: &str) -> Result<bool> {
     let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
     loop {
         let (_namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
+            .read_resolved_event()
             .map_err(|error| invalid_error(format!("invalid ODS chart XML: {error}")))?;
         match event {
             Event::Start(element) => {
@@ -565,7 +564,6 @@ fn root_has_office_mimetype(xml: &str) -> Result<bool> {
                 return invalid("ODS chart XML has invalid content before its root");
             },
         }
-        buffer.clear();
     }
 }
 

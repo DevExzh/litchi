@@ -263,3 +263,55 @@ fn calc_inline_chart_is_separate_from_the_worksheet() {
     assert_eq!(prop(&after, path, "title").as_deref(), Some("Review"));
     assert_eq!(file.text().must(), after.text().must());
 }
+
+#[test]
+fn chart_families_keep_calc_domains_and_series_roles() {
+    let file = litchi_ops::create(FileFormat::Ods).must();
+    for family in [
+        "area",
+        "line",
+        "percentStackedBar",
+        "stackedColumn",
+        "pie",
+        "doughnut",
+        "scatter",
+        "bubble",
+        "radar",
+        "stock",
+        "combo",
+    ] {
+        let data = match family {
+            "pie" => "X:1,2",
+            "stock" => "High:7,8;Low:1,2;Close:4,5",
+            _ => "East:3,4;West:5,6",
+        };
+        let added = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("chart")
+                    .prop(Key::wire("chartType"), family)
+                    .prop(Key::wire("data"), data)
+                    .prop(Key::wire("categories"), "10,40")
+                    .prop(Key::wire("series1.color"), "#AB1234FF"),
+            )
+            .must()
+            .file;
+        assert_eq!(prop(&added, ROOT, "chartType").as_deref(), Some(family));
+        let xml = part(&added, "Object 1/content.xml");
+        assert!(xml.contains("#AB1234"));
+        match family {
+            "scatter" | "bubble" => {
+                assert!(xml.contains("<table:table-header-columns>"));
+                assert!(xml.contains("office:value=\"40\""));
+                assert_eq!(
+                    xml.matches("<chart:domain ").count(),
+                    if family == "bubble" { 4 } else { 2 }
+                );
+            },
+            "stock" => assert!(xml.find(">Low<").unwrap() < xml.find(">High<").unwrap()),
+            "doughnut" => assert_eq!(xml.matches("chart:class=\"chart:circle\"").count(), 2),
+            "combo" => assert_eq!(xml.matches("chart:class=\"chart:line\"").count(), 1),
+            _ => {},
+        }
+    }
+}

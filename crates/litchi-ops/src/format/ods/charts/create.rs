@@ -28,39 +28,37 @@ const NUMBERED: usize = INPUTS.len();
 const DOTTED: usize = NUMBERED + shared::NUMBERED_SERIES.len();
 const COUNT: usize = DOTTED + shared::DOTTED_SERIES.len();
 
-pub(in crate::format::ods) static PROPS: [PropSpec; FIRST + COUNT] = {
-    let mut p = [PropSpec::new("", ValueType::Text); FIRST + COUNT];
-    let mut i = 0;
-    while i < FIRST {
-        p[i] = CHART[i];
-        p[i].access.add = p[i].access.set;
-        i += 1;
-    }
-    let mut j = 0;
-    while j < COUNT {
-        let name = if j < NUMBERED {
-            INPUTS[j]
-        } else if j < DOTTED {
-            shared::NUMBERED_SERIES[j - NUMBERED]
-        } else {
-            shared::DOTTED_SERIES[j - DOTTED]
-        };
-        let mut spec = PropSpec::new(
-            name,
-            if j >= 5 && j < 9 {
-                ValueType::Int
-            } else {
-                ValueType::Text
-            },
-        );
-        spec.access.get = j == 0;
-        spec.access.add = true;
-        p[i + j] = spec;
-        j += 1;
-    }
-    p
-};
+// Only the chart capability report and chart creation need the numbered
+// keys. Build their descriptors once, sharing the names with Excel.
+pub(in crate::format::ods) static PROPS: std::sync::LazyLock<Vec<PropSpec>> =
+    std::sync::LazyLock::new(|| {
+        let mut p = Vec::with_capacity(FIRST + COUNT);
+        for mut spec in CHART[..FIRST].iter().copied() {
+            spec.access.add = spec.access.set;
+            p.push(spec);
+        }
+        for (j, &name) in INPUTS
+            .iter()
+            .chain(&shared::NUMBERED_SERIES)
+            .chain(&shared::DOTTED_SERIES)
+            .enumerate()
+        {
+            let mut spec = PropSpec::new(
+                name,
+                if (5..9).contains(&j) {
+                    ValueType::Int
+                } else {
+                    ValueType::Text
+                },
+            );
+            spec.access.get = j == 0;
+            spec.access.add = true;
+            p.push(spec);
+        }
+        p
+    });
 
+#[cold]
 pub(super) fn unsupported(key: &str) -> Error {
     Error::new(
         Code::UnsupportedProperty,
@@ -69,6 +67,7 @@ pub(super) fn unsupported(key: &str) -> Error {
     .with_property_wire(key.to_owned())
 }
 
+#[inline(never)]
 fn geometry(file: &Ods, sheet: u32, [x, y, w, h]: [u32; 4]) -> Result<[f64; 4]> {
     if w == 0 || h == 0 || x.saturating_add(w) > 16384 || y.saturating_add(h) > 1048576 {
         return Err(invalid("anchor", "chart bounds must fit the worksheet"));
@@ -103,6 +102,7 @@ fn geometry(file: &Ods, sheet: u32, [x, y, w, h]: [u32; 4]) -> Result<[f64; 4]> 
     ])
 }
 
+#[cold]
 pub(in crate::format::ods) fn frame(
     file: &Ods,
     sheet: u32,

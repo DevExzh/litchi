@@ -58,6 +58,7 @@ impl Appends {
         *run = Some(Box::new(next));
         Ok(Some(path))
     }
+    #[inline(never)]
     fn push(&mut self, node: &NewNode<'_>, limits: &SemanticLimits) -> Result<Path<'static>> {
         let frame = create::frame(&self.base, self.sheet, node.props(), limits)?;
         let observed = self.bytes.saturating_add(frame.xml.len());
@@ -75,6 +76,7 @@ impl Appends {
         Ok(feature_path(self.sheet, "chart", Some(index)))
     }
 
+    #[cold]
     pub(in crate::format::ods) fn commit(self, limits: &SemanticLimits) -> Result<Commit> {
         let name = sheet_name(&self.base, self.sheet)?;
         if let OdsOwner::Flat(flat) = self.base.owner() {
@@ -105,6 +107,7 @@ pub(in crate::format::ods) fn add(
     Ok((run.commit(limits)?, path))
 }
 
+#[cold]
 pub(in crate::format::ods) fn remove(
     file: &Ods,
     sheet: u32,
@@ -141,6 +144,7 @@ pub(in crate::format::ods) fn remove(
     write::finish(file, edit, 1, limits)
 }
 
+#[inline(never)]
 pub(super) fn flat_commit(
     file: &Ods,
     bytes: Option<Vec<u8>>,
