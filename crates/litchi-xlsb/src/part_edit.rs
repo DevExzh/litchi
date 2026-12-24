@@ -51,6 +51,7 @@ pub(crate) use ownership::{LinkPolicy, exclusively_owned};
 pub(crate) use staged::{Staged, feature_pass, worksheet_uri};
 pub(crate) use worksheet::{Rank, SheetLayout, Unit, record_with_limits, splice};
 
+#[cold]
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }

@@ -2,6 +2,7 @@
 //! Flush between values and formats so a style sees the newly written cell.
 //! Overlapping formats also need a fresh view of the preceding edit.
 
+use super::super::feature_write::table::headers::{Headers, Renamed};
 use super::{
     CellTarget, Commit, FileFormat, NativeCellEdit, NativeScalar, NativeSelector, Result,
     SemanticLimits, TargetArg, WRITE_ENTRY_OVERHEAD, Xlsb, admit_cell_properties,
@@ -13,6 +14,7 @@ use crate::props::Props;
 use crate::transaction::Error as TransactionError;
 use litchi_core::sheet::Cell as _;
 use litchi_xlsb::cell_values::{EditOptions as NativeCellOptions, TransferLimits};
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone)]
@@ -33,6 +35,8 @@ pub(crate) struct Plan {
     original: Option<NativeScalar>,
     original_known: bool,
     present: bool,
+    /// The value key as the caller spelled it; a removal has none.
+    key: Option<Cow<'static, str>>,
 }
 
 impl Plan {
@@ -87,6 +91,8 @@ pub(crate) struct Run {
     snapshot_budget: usize,
     max_staged_bytes: usize,
     allow_repeated: bool,
+    /// The tables of the sheet, looked up at the first value.
+    headers: Option<Option<Headers>>,
 }
 
 impl Xlsb {
@@ -145,6 +151,7 @@ impl Xlsb {
                     original: None,
                     original_known: false,
                     present: false,
+                    key: None,
                 }));
             }
             if range.is_some() {
@@ -177,6 +184,10 @@ impl Xlsb {
                 original,
                 original_known,
                 present,
+                key: super::cell::value_key(props).map(|key| match key {
+                    "value" => Cow::Borrowed("value"),
+                    key => Cow::Owned(key.to_owned()),
+                }),
             }))
         })();
         self.check_source_for_replay().and(result)
@@ -214,6 +225,7 @@ impl Xlsb {
                 original,
                 original_known,
                 present,
+                key: None,
             }))
         })();
         self.check_source_for_replay().and(result)
@@ -262,6 +274,7 @@ impl Run {
             snapshot_budget: remaining_snapshot,
             max_staged_bytes: limits.max_staged_bytes(),
             allow_repeated: base.signature() == crate::format::signature::Signature::Signed,
+            headers: None,
         })
     }
 
@@ -306,7 +319,31 @@ impl Run {
                 .is_none_or(|bytes| bytes > max_staged_bytes)
     }
 
-    pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
+    /// Turn a value for a table header into text and rename its column.
+    fn rename(&mut self, plan: &mut Plan) -> Result<Option<Renamed>> {
+        let mut blank = NativeScalar::Blank;
+        let value = match &mut plan.action {
+            Action::Set(value) => value,
+            Action::Remove => &mut blank,
+            Action::Format { .. } => return Ok(None),
+        };
+        let headers = match &mut self.headers {
+            Some(headers) => headers,
+            slot => slot.insert(Headers::read(&self.base, self.sheet)?),
+        };
+        let Some(headers) = headers else {
+            return Ok(None);
+        };
+        let key = plan.key.as_deref();
+        let old = headers.take(&self.base, plan.target.reference, Some(value), None, key)?;
+        if let Err(error) = headers.check(key) {
+            old.map(|old| headers.rename(old));
+            return Err(error);
+        }
+        Ok(old)
+    }
+
+    pub(crate) fn stage(&mut self, mut plan: Plan, index: usize) -> Result<bool> {
         if self.needs_flush(&plan, self.max_staged_bytes) {
             return Err(Error::new(
                 Code::InternalError,
@@ -321,9 +358,13 @@ impl Run {
         self.seen
             .try_reserve(plan.targets().len())
             .map_err(|source| TransactionError::Allocation { source })?;
+        let renamed = self.rename(&mut plan)?;
         let changed = match plan.apply(&mut self.edit) {
             Ok(changed) => changed,
             Err(error) => {
+                if let (Some(old), Some(Some(headers))) = (renamed, &mut self.headers) {
+                    headers.rename(old);
+                }
                 if plan.is_format() {
                     // A later cell can reject a format. Restore the accepted
                     // prefix before a warning policy can flush or retry it.
@@ -350,6 +391,7 @@ impl Run {
             native_limits,
             snapshot_budget,
             allow_repeated,
+            headers,
             ..
         } = self;
         let authored_operations = items.iter().map(|item| item.plan.targets().len()).sum();
@@ -412,6 +454,8 @@ impl Run {
                     // under-report its snapshot budget.
                     canonical.snapshot_bytes = canonical.snapshot_bytes.max(staged_snapshot_bytes);
                     Ok(canonical)
+                } else if let Some(Some(headers)) = headers {
+                    headers.finish(&base, commit, snapshot_budget)
                 } else {
                     Ok(commit)
                 }

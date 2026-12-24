@@ -72,7 +72,8 @@ pub enum Unsupported {
     /// incomplete or invalid), and the list says which skipped keys it
     /// lost: an `add` whose data came only from skipped keys fails with
     /// `missing_property` *and* names those keys, so the caller is never
-    /// told it omitted something it did supply.
+    /// told it omitted something it did supply. The range of a new XLSB
+    /// table is never skipped: its refusal is the error.
     Warn,
 }
 
