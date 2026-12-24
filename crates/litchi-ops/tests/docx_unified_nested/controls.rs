@@ -290,3 +290,6 @@ fn picture_control_cannot_display_plain_text() {
     );
     assert_eq!(text(edit.file(), "/body/sdt[2]"), "");
 }
+
+#[path = "controls/display.rs"]
+mod display;
