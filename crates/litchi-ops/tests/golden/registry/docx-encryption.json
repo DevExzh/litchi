@@ -13098,13 +13098,6 @@
     },
     {
       "subject": "view",
-      "mode": "forms",
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
-    },
-    {
-      "subject": "view",
       "mode": "html",
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",

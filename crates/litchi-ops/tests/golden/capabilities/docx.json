@@ -98,10 +98,7 @@
       "supported": true
     },
     "forms": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
+      "supported": true
     },
     "html": {
       "supported": false,
@@ -11169,13 +11166,6 @@
       "code": "unsupported_capability",
       "followUp": "batch command and transfer families",
       "reason": "move to a parent combined with before or after is not represented by the current placement model"
-    },
-    {
-      "subject": "view",
-      "mode": "forms",
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",
