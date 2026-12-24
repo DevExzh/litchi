@@ -308,8 +308,14 @@ impl TableOptions {
                 .with_property_wire(entry.spec.name));
             }
             seen |= bit;
-            let rgba = super::write::paint::input(entry.spec.ty, value);
-            let value = rgba.as_ref().unwrap_or(value);
+            if matches!(operation, Operation::Add)
+                && let crate::registry::Access::Add(TableSetter::Fill(row)) = entry.access
+                && let Some(fill) = super::write::paint::cell_gradient(value)
+            {
+                options.fills[usize::from(row)] =
+                    Some(fill.map_err(|e| e.with_property_wire(key.as_str()))?);
+                continue;
+            }
             let prepared = entry.prepare(operation, value, |setter, value| {
                 match (setter, value) {
                     (TableSetter::Rows, Some(Scalar::Int(value))) => options.rows = Some(value),

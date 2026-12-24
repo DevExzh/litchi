@@ -86,7 +86,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t, false)?),
+                    Some(t) => Some(gradient(t)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);

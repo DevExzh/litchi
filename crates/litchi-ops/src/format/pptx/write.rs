@@ -242,8 +242,6 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
             .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
-        let rgba = paint::input(entry.spec.ty, value);
-        let value = rgba.as_ref().unwrap_or(value);
         let prepared = entry.prepare(Operation::Set, value, |setter, value| {
             match setter {
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {

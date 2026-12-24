@@ -1,5 +1,6 @@
 //! The direct paint of a slide, layout or master.
 use crate::format::chart::formatting;
+use crate::format::presentation_values::color_with_alpha;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::{ColorContext, Scalar};
 use crate::{Code, Error, Result};
@@ -109,7 +110,7 @@ pub(in crate::format) fn paint(text: &str) -> Option<SlideBackground> {
     } else {
         text
     };
-    let (colors, positions, angle) = super::style::gradient(text, true)?;
+    let (colors, positions, angle) = super::style::gradient(text)?;
     let last = colors.len() - 1;
     let mut stops = Vec::with_capacity(colors.len());
     for (i, c) in colors.into_iter().enumerate() {
@@ -171,13 +172,14 @@ pub(super) fn assign(
         },
         ("background", v) => {
             if let Some(Scalar::Text(text)) = v
-                && let Some((hex, alpha)) = rgba(text)
+                && let Some(([r, g, b], alpha)) = color_with_alpha(text)
             {
                 if edit.alpha.is_some() {
                     return Err(invalid());
                 }
-                edit.alpha = Some(alpha);
-                edit.paint = Some(parse(Some(Scalar::Text(hex)), limits)?);
+                edit.alpha = Some(u32::from(alpha) * 100_000 / 255);
+                let rgb = litchi_drawingml::color::Rgb::new(r, g, b);
+                edit.paint = color(Color::Rgb(rgb)).map(SlideBackground::solid);
             } else {
                 edit.paint = Some(parse(v, limits)?);
                 edit.unscaled = matches!(v, Some(Scalar::Text(s)) if s.trim().ends_with(";scaled=0"))
@@ -188,8 +190,6 @@ pub(super) fn assign(
     }
     Ok(())
 }
-
-pub(super) use crate::format::paint::rgba;
 
 #[derive(Default)]
 pub(super) struct Background {
@@ -208,7 +208,7 @@ impl Background {
             || self
                 .paint
                 .as_deref()
-                .is_some_and(|s| rgba(s).is_some() || paint(s).is_some())
+                .is_some_and(|s| color_with_alpha(s).is_some() || paint(s).is_some())
         {
             return false;
         }

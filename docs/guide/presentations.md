@@ -159,10 +159,16 @@ Use these properties when adding a shape or editing one at a path such as
 be RGB hex values such as `4472C4`, color names or theme slots such as
 `accent1`. A leading `#` is optional on six-digit hex values.
 
-Eight digits are `RRGGBBAA` in `fill`, `line`, `color` and `highlight`, on
-shapes, connectors, text and cells, and in cell borders: `fill=FF000080` is
-red at 50 percent opacity. When such a color comes with `opacity` or
-`lineOpacity`, the opacity is refused as unsupported.
+Eight digits are `RRGGBBAA` after a `#` and `AARRGGBB` without one:
+`fill=#FF000080` and `fill=80FF0000` are both red at 50 percent opacity.
+Fills, outlines, text, highlights, cell borders, shadows and glows keep this
+opacity. When such a color comes with a different `opacity` or `lineOpacity`,
+that property is refused as unsupported. Gradient stops and pattern colors
+must be opaque.
+
+A gradient such as `FF0000-0000FF-45` also works as the `fill` of a shape.
+A cell `fill`, and `headerFill` and `bodyFill` when adding a table, take two
+colors and an angle.
 
 | Property | Example | Meaning and defaults |
 | --- | --- | --- |
@@ -305,8 +311,8 @@ Earlier image data can remain recoverable after replacement or removal.
 
 Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
 `FF0000-0000FF-45`, `pattern:diagCross:336699:FFEECC`, or
-`image:photo.png`. An eight-digit color is `RRGGBBAA`, as in PPTX, so
-`FF000080` is red at 50 percent opacity. For the other fills and for
+`image:photo.png`. An eight-digit color is `#RRGGBBAA` or `AARRGGBB`, as in
+PPTX, so `#FF000080` is red at 50 percent opacity. For the other fills and for
 six-digit colors, use `background.alpha` with an opacity from 0 to 100.
 Set `background.mode` to `stretch` or `tile`. Reading a picture returns
 `image`. A slide following its master reports only the local solid
@@ -391,9 +397,8 @@ inherit again. Reads report the local paint. An explicit empty fill reads
 as `noFill`, and an embedded picture reads as `image`. A slide dump skips
 either with a warning.
 
-Solid backgrounds use `RRGGBBAA` for eight-digit values. Use six hex
-digits or a theme color for background gradient stops. Shape gradients
-also accept opaque `AARRGGBB` stops such as `FFFF0000` for red.
+Solid backgrounds read `#FF000080` and `80FF0000` as red at 50 percent
+opacity. Background gradient stops must be opaque.
 For linear backgrounds, the suffix `;scaled=0` keeps the angle independent
 of the slide's aspect ratio. The placeholder color `phClr` cannot supply a
 slide background.

@@ -1,6 +1,6 @@
 //! DrawingML paint and effect values shared by presentations and worksheets.
 use super::chart::formatting::{color, color_name};
-use super::presentation_values::decimal;
+use super::presentation_values::{color_with_alpha, decimal};
 use litchi_drawingml::{chart::edit::formatting::Color, fill::Shadow};
 use std::fmt::Write as _;
 
@@ -22,35 +22,39 @@ pub(super) fn percent(text: &str) -> Option<u32> {
     scaled(text.strip_suffix('%').unwrap_or(text), 1000., 100.)
 }
 
-pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
-    let hex = text.trim().trim_start_matches('#');
-    if hex.len() != 8 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
+/// The parts between `separators`, which color functions such as
+/// `rgb(255,0,0)` can contain.
+fn split<'a>(text: &'a str, separators: &'static [char]) -> impl Iterator<Item = &'a str> {
+    let mut depth = 0_usize;
+    text.split(move |c| {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {},
+        }
+        depth == 0 && separators.contains(&c)
+    })
+}
+
+/// The alpha byte of an RGB color in any spelling. It is 255 for others.
+#[cfg(feature = "pptx")]
+pub(super) fn alpha(text: &str) -> u8 {
+    use crate::value::{Base, Color, ColorContext};
+    match Color::parse(text.trim(), ColorContext::Drawing).map(|color| color.base()) {
+        Ok(Base::Rgb(rgb)) => rgb.alpha(),
+        _ => 255,
     }
-    let a = u8::from_str_radix(&hex[6..], 16).ok()?;
-    Some((&hex[..6], u32::from(a) * 100_000 / 255))
 }
 
 /// Whether a stop of a gradient or a color of a pattern has an opacity,
 /// which the opaque colors of those paints cannot hold.
 #[cfg(feature = "pptx")]
 pub(super) fn alpha_stop(text: &str) -> bool {
-    text.split([';', ',', '-', ':', '@'])
-        .any(|part| rgba(part).is_some_and(|(_, alpha)| alpha != 100_000))
+    split(text, &[';', ',', '-', ':', '@']).any(|part| alpha(part) != 255)
 }
 
-/// An opaque color where eight digits are `RRGGBBAA`.
-pub(super) fn opaque(text: &str) -> Option<Color> {
-    match rgba(text) {
-        Some((rgb, 100_000)) => color(rgb),
-        Some(_) => None,
-        None => color(text),
-    }
-}
-
-pub(super) fn gradient(text: &str, trailing_alpha: bool) -> Option<LinearGradient> {
-    let mut parts = text
-        .split([';', ',', '-'])
+pub(super) fn gradient(text: &str) -> Option<LinearGradient> {
+    let mut parts = split(text, &[';', ',', '-'])
         .map(str::trim)
         .take(259)
         .collect::<Vec<_>>();
@@ -85,13 +89,7 @@ pub(super) fn gradient(text: &str, trailing_alpha: bool) -> Option<LinearGradien
         } else {
             stop
         };
-        // Backgrounds and cells use trailing alpha, which a bare DrawingML
-        // ARGB stop could silently reinterpret. Shapes accept opaque ARGB.
-        colors.push(if trailing_alpha {
-            opaque(name)?
-        } else {
-            color(name)?
-        });
+        colors.push(color(name)?);
     }
     if !positions.is_empty() && positions.len() != colors.len() {
         return None;
@@ -107,23 +105,21 @@ pub(super) fn gradient(text: &str, trailing_alpha: bool) -> Option<LinearGradien
 }
 
 pub(super) fn shadow(text: &str, glow: bool) -> Option<Shadow> {
-    let mut fields = text.split('-');
+    let mut fields = split(text, &['-']);
     let raw = fields.next()?;
     let default = if glow { "4472C4" } else { "000000" };
     let name = if raw.eq_ignore_ascii_case("true") {
         default
     } else {
-        raw.trim_start_matches('#')
+        raw
     };
-    let (name, alpha) = if name.len() == 8 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-        (
-            &name[..6],
-            Some((u32::from_str_radix(&name[6..], 16).ok()? * 100_000 + 127) / 255),
-        )
-    } else {
-        (name, None)
+    let (c, alpha) = match color_with_alpha(name) {
+        Some(([r, g, b], a)) => (
+            Color::Rgb(litchi_drawingml::color::Rgb::new(r, g, b)),
+            Some((u32::from(a) * 100_000 + 127) / 255),
+        ),
+        None => (color(name)?, None),
     };
-    let c = color(name)?;
     let radius = points(fields.next().unwrap_or(if glow { "8" } else { "4" }))?;
     let (angle, dist) = if glow {
         (0, 0)

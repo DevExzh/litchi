@@ -914,6 +914,12 @@ impl TextValues {
             },
             TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
             TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
+            TextSetter::ShapeFill if matches!(value, Some(Scalar::Text(text)) if super::paint::is_gradient(text)) =>
+            {
+                self.style
+                    .get_or_insert_default()
+                    .stage(super::super::spec::ShapeKey::Gradient, value)?;
+            },
             TextSetter::ShapeFill => {
                 self.shape_fill = Some(match value {
                     Some(Scalar::Text(text)) => Some(shape_fill(text)?),
@@ -1023,11 +1029,12 @@ pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(ShapeFill::None);
     }
-    let color = super::paint::parse(text).ok_or_else(|| {
-        error(Code::InvalidValue, "a shape fill is `none` or a colour")
-            .with_property_wire("fill")
-            .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
-    })?;
+    let color =
+        crate::value::Color::parse(text, crate::value::ColorContext::Drawing).map_err(|_| {
+            error(Code::InvalidValue, "a shape fill is `none` or a colour")
+                .with_property_wire("fill")
+                .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
+        })?;
     let (color, alpha) = rgb(&color).map_err(|error| error.with_property_wire("fill"))?;
     Ok(match alpha {
         Some(a) => ShapeFill::Rgba(color, a),
@@ -1226,15 +1233,11 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
             continue;
         }
         if matches!(entry.access, crate::registry::Access::Set(TextSetter::Fill))
-            && let Some(text) = value.as_text()
-            && text.contains(['-', ';'])
-            && let Some(fill) = super::paint::cell_gradient(text)
+            && let Some(fill) = super::paint::cell_gradient(value)
         {
             values.fill = Some(Some(fill.map_err(|e| e.with_property_wire(key.as_str()))?));
             continue;
         }
-        let rgba = super::paint::input(entry.spec.ty, value);
-        let value = rgba.as_ref().unwrap_or(value);
         let prepared = entry.prepare(operation, value, |setter, value| {
             values.stage(setter, value, limits)
         });

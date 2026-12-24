@@ -829,14 +829,14 @@ fn placeholder_extents_edit_the_local_shape_transform() {
 }
 
 #[test]
-fn trailing_alpha_round_trips_through_run_and_cell_paints() {
+fn alpha_round_trips_through_run_and_cell_paints() {
     use litchi_ops::Key;
     for eager in [false, true] {
         let file = open(&fixture(), eager);
         for (path, key) in [(RUN, "color"), (RUN, "highlight"), (CELL, "fill")] {
             let set =
                 |file: &File, value: &str| file.set(path, props! {Key::wire(key)=>value}).unwrap();
-            let next = reopen(&set(&file, "1256AB80"), eager);
+            let next = reopen(&set(&file, "801256AB"), eager);
             assert_eq!(
                 prop(&next, path, key).as_deref(),
                 Some("#1256AB80"),

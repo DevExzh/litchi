@@ -1,6 +1,6 @@
 //! OfficeCLI table-cell border descriptors.
 
-use crate::value::{Length, LengthContext, LengthStyle, Scalar};
+use crate::value::{Color, ColorContext, Length, LengthContext, LengthStyle, Scalar};
 use crate::{Code, Error, Result};
 use litchi_drawingml::line::PresetDash;
 use litchi_pptx::opened::Rgb;
@@ -25,6 +25,13 @@ pub(super) fn parse(value: Scalar<'_>) -> Result<CellBorder> {
             Code::InvalidValue,
             "a border takes a width, a preset dash and an RGB color",
         )
+    };
+    let unsupported = || {
+        Error::new(
+            Code::UnsupportedProperty,
+            "theme colors and color transforms are not supported in borders",
+        )
+        .with_suggestion("use an RGB color such as 1F4E79")
     };
     let Scalar::Text(value) = value else {
         return Err(invalid());
@@ -70,12 +77,12 @@ pub(super) fn parse(value: Scalar<'_>) -> Result<CellBorder> {
     if !(0..=20_116_800).contains(&width) {
         return Err(invalid());
     }
-    let color = super::write::paint::parse(color).ok_or_else(invalid)?;
+    let color = Color::parse(color, ColorContext::Drawing).map_err(|_| invalid())?;
     let crate::value::Base::Rgb(rgb) = color.base() else {
-        return Err(invalid());
+        return Err(unsupported());
     };
     if !color.transforms().is_empty() {
-        return Err(invalid());
+        return Err(unsupported());
     }
     let (width, color) = (width as u32, Rgb([rgb.red(), rgb.green(), rgb.blue()]));
     Ok(match rgb.alpha() {

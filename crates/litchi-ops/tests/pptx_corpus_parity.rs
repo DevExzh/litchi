@@ -526,8 +526,8 @@ fn background_controls_use_the_requested_fill_in_both_key_orders() {
         for keys in [
             ["background.scale=45", "background.mode=stretch"],
             ["background.mode=stretch", "background.scale=45"],
-            ["background=FF000080", "background.alpha=50"],
-            ["background.alpha=50", "background=FF000080"],
+            ["background=80FF0000", "background.alpha=50"],
+            ["background.alpha=50", "background=#FF000080"],
         ] {
             assert!(tiled.set(path, wire_entries(&keys[..])).is_err());
         }
