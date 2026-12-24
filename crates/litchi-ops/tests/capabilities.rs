@@ -223,9 +223,6 @@ fn ordinary_reports_hide_native_selection_fields() {
     for element in caps.elements() {
         let writable_element = matches!(element.name(), "paragraph" | "run");
         let operations = element.operations();
-        // Cells and hyperlinks take `text`; tables and rows
-        // are added and removed; cells, hyperlinks and content controls are
-        // removed.
         let (set, add, remove) = match element.name() {
             "paragraph" | "run" | "hyperlink" => (true, true, true),
             // Cells are added too, and grid columns are
@@ -244,7 +241,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             "chart" => (true, true, true),
             // Equations are added, set and removed.
             "equation" => (true, true, true),
-            "sdt" => (true, false, true),
+            "sdt" => (true, true, true),
             "revision" => (true, false, false),
             "section" | "shape" | "textbox" => (true, true, false),
             // The root sets the core document properties.
@@ -583,9 +580,15 @@ fn ordinary_reports_hide_native_selection_fields() {
                 assert_eq!(property.set(), property.name() == "action");
                 assert_eq!(property.get(), property.name() != "action");
                 assert!(!property.add());
-            } else if element.name() == "sdt" && matches!(property.name(), "lock" | "tag" | "alias")
-            {
-                assert!(property.get() && property.set() && !property.add());
+            } else if element.name() == "sdt" {
+                let name = property.name();
+                assert_eq!(property.get(), name != "text", "{name}");
+                assert_eq!(
+                    property.set(),
+                    !matches!(name, "type" | "editable"),
+                    "{name}"
+                );
+                assert_eq!(property.add(), name != "editable", "{name}");
             } else if property.name() == "text" {
                 // A hyperlink's display text is write-only.
                 assert!(!property.get(), "{} text", element.name());
