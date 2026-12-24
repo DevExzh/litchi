@@ -283,6 +283,8 @@ fn map_dependency_error(
         proto::numbers_table_cell_dependency_codec::DecodeLimit::Retained { observed, maximum } => {
             DecodeError::limit(DecodeLimit::RetainedBytes { observed, maximum })
         },
+        // The dependency limit is non-exhaustive outside the schema crate.
+        // Map new variants explicitly when the dependency codec moves here.
         _ => DecodeError::invalid("formula-dependency strict codec rejected payload"),
     }
 }
@@ -319,6 +321,7 @@ fn map_uid_map_error(error: proto::numbers_table_physical_sort_codec::DecodeErro
         proto::numbers_table_physical_sort_codec::DecodeLimit::Allocation { requested } => {
             DecodeError::allocation(requested)
         },
+        // A cross-crate match on the non-exhaustive physical sort limit needs a fallback.
         _ => DecodeError::invalid("column/row UID-map strict codec rejected payload"),
     }
 }
