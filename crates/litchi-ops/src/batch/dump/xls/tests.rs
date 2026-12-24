@@ -18,6 +18,7 @@ fn plan(
         metadata,
         sheets,
         &mut super::XlsLayout::default(),
+        None,
     );
 }
 
@@ -207,7 +208,9 @@ fn runs_yield_to_print_names_protection_and_workbook_properties() {
         metadata,
         sheets,
         &mut super::XlsLayout::default(),
-    );
+        None,
+    )
+    .unwrap();
     assert_eq!((trailing, keys), (202, 1));
     assert_eq!(out.warnings.len(), 1);
     assert_eq!(out.warnings[0].property_wire(), Some("runs"));
@@ -262,4 +265,62 @@ fn without_optional_workbook_keys_the_sheet_settings_still_count() {
     plan(&mut out, 0, Props::new(), Props::new(), sheets);
     assert_eq!(out.warnings.len(), 1);
     assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+}
+
+#[test]
+fn runs_yield_to_pictures_before_sheet_protection() {
+    use super::super::replay_cost::assigns;
+    use crate::{File, NewNode};
+
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    let mut file = crate::create(FileFormat::Xls).unwrap();
+    for anchor in ["D1", "D2"] {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), PNG)
+                    .prop(Key::wire("anchor"), anchor),
+            )
+            .unwrap()
+            .file;
+    }
+    let File::Xls(book) = &file else { panic!() };
+    let runs = format!("[{}]", vec![r#"{"text":"x","bold":true}"#; 100].join(","));
+    // With 275 individually formatted cells only the first picture fits
+    // alongside the runs. Its command must not survive the retry.
+    for (rows, fallback) in [(1, false), (275, true)] {
+        let mut out = Out::new(FileFormat::Xls);
+        for row in 1..=rows {
+            out.set(
+                &format!("/sheet[1]/A{row}"),
+                Props::new()
+                    .with(Key::wire("runs"), runs.clone())
+                    .with(Key::wire("font.italic"), true),
+            );
+        }
+        out.xls_runs.present = true;
+        super::workbook(
+            &mut out,
+            &file.root().unwrap(),
+            for_print(true),
+            0,
+            super::XlsLayout::default(),
+            book,
+            1,
+        )
+        .unwrap();
+        assert_eq!(out.warnings.len(), usize::from(fallback));
+        if fallback {
+            assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+        }
+        let count = |key| out.items.iter().filter(|item| assigns(item, key)).count();
+        assert_eq!(count(if fallback { "value" } else { "runs" }), rows);
+        assert_eq!(count("font.italic"), rows);
+        assert_eq!(count("src"), 2);
+        let end = out.items.len();
+        assert!(assigns(&out.items[end - 1], "protect"));
+        assert!(assigns(&out.items[end - 2], "src"));
+        assert!(assigns(&out.items[end - 3], "src"));
+    }
 }

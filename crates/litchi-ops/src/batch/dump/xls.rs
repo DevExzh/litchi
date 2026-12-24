@@ -7,14 +7,17 @@ type Sheet = (String, Props<'static>);
 
 use super::sheet::XlsLayout;
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
+use crate::format::xls::Xls;
 
 pub(super) fn workbook(
     out: &mut Out,
     root: &Node<'_>,
     sheet_settings: Vec<Sheet>,
     source: usize,
-    layout: &mut XlsLayout,
-) -> Result<(usize, usize)> {
+    mut layout: XlsLayout,
+    book: &Xls,
+    sheets: usize,
+) -> Result<()> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
     // applying protection. OLE metadata uses a separate transaction.
@@ -69,16 +72,25 @@ pub(super) fn workbook(
             );
         }
     }
-    Ok(plan(
+    if let Some((trailing, keys)) = plan(
         out,
         source,
         settings,
         metadata,
         sheet_settings,
-        layout,
-    ))
+        &mut layout,
+        Some((book, sheets)),
+    ) {
+        layout.finish(out, source);
+        if !out.xls_runs.present {
+            super::xls_pictures::emit(out, book, sheets, source, trailing, keys);
+        }
+    }
+    Ok(())
 }
 
+/// Return the trailing settings and metadata counts if layout and pictures
+/// still need to be finalized. A complete rich replay needs no trimming.
 fn plan(
     out: &mut Out,
     source: usize,
@@ -86,7 +98,8 @@ fn plan(
     mut metadata: Props<'static>,
     sheets: Vec<Sheet>,
     layout: &mut XlsLayout,
-) -> (usize, usize) {
+    pictures: Option<(&Xls, usize)>,
+) -> Option<(usize, usize)> {
     let added = settings
         .iter()
         .any(|(k, _)| k.as_str() != "workbook.date1904")
@@ -101,15 +114,23 @@ fn plan(
         let trailing = out.items.len() - start;
         let limit = |out: &Out| super::replay_cost::exceeded(&out.items, source, metadata.len());
         let mut exceeded = limit(out);
-        if out.xls_runs.present
-            && exceeded.is_some()
-            && super::replay_cost::over_history(&out.items, source)
-        {
-            layout.remap(&plain_values(out));
-            exceeded = limit(out);
+        if out.xls_runs.present {
+            // Pictures reserve more headroom than settings. Try them before
+            // discarding any layout or settings that the plain dump keeps.
+            let over = exceeded.is_some() && super::replay_cost::over_history(&out.items, source);
+            if over
+                || pictures.is_some_and(|(book, count)| {
+                    super::xls_pictures::emit(out, book, count, source, trailing, metadata.len())
+                })
+            {
+                layout.remap(&plain_values(out));
+                exceeded = limit(out);
+            } else if exceeded.is_none() {
+                return None;
+            }
         }
         let Some(limit) = exceeded.filter(|_| added) else {
-            return (trailing, metadata.len());
+            return Some((trailing, metadata.len()));
         };
         out.items.truncate(out.items.len() - trailing);
         settings = settings
@@ -131,7 +152,7 @@ fn plan(
     let keys = metadata.len();
     let start = out.items.len();
     append(out, settings, metadata, sheets);
-    (out.items.len() - start, keys)
+    Some((out.items.len() - start, keys))
 }
 
 fn append(
