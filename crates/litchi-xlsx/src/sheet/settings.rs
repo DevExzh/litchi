@@ -172,11 +172,9 @@ impl Edit {
         let uri = self.staged.worksheet(sheet)?;
         let xml = self.staged.blob(&uri)?;
         let conflict = || Error::Unsupported {
-            feature: "a table range overlapping another table, worksheet filter or merged cells",
+            feature: "a table range overlapping another table, a worksheet filter, merged cells, an array formula, a data table or a pivot table",
         };
-        if memchr::memmem::find(xml, b"mergeCell").is_some()
-            && crate::workbook::cell_search::new_merge_overlap(xml, area, before)?
-        {
+        if crate::workbook::cell_search::new_overlap(xml, area, before)? {
             return Err(conflict());
         }
         if memchr::memmem::find(xml, b"autoFilter").is_some()
@@ -186,10 +184,19 @@ impl Edit {
         {
             return Err(conflict());
         }
-        for other in crate::workbook::worksheet::related_names(
-            self.staged.opc().get_part(&uri)?.rels(),
-            &[rt::TABLE, rt::STRICT_TABLE],
+        let rels = self.staged.opc().get_part(&uri)?.rels();
+        for pivot in crate::workbook::worksheet::related_names(
+            rels,
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
         )? {
+            let pivot = crate::workbook::worksheet::parse_pivot(self.staged.blob(&pivot)?)?;
+            if conflicts(Rect::from_a1(&pivot.location_ref.replace('$', ""))?) {
+                return Err(conflict());
+            }
+        }
+        for other in
+            crate::workbook::worksheet::related_names(rels, &[rt::TABLE, rt::STRICT_TABLE])?
+        {
             if &other != table {
                 let other = crate::table::parse_table_xml(self.staged.blob(&other)?)?
                     .ok_or_else(|| invalid("missing adjacent table"))?;
@@ -281,6 +288,22 @@ impl Edit {
                 attrs(&body[filter.whole.clone()], &[("ref", Some(area.a1()))])?
             };
             body = splice(&body, filter.whole, &updated);
+        } else if headers == 1 && before.header_row_count == Some(0) {
+            // Hiding the header row removed the filter buttons with it.
+            let root = quick_xml::Reader::from_reader(&*body)
+                .read_event()
+                .map_err(malformed)?;
+            let Event::Start(root) = root else {
+                return Err(invalid("missing table root"));
+            };
+            let prefix = root.name().prefix().map_or_else(String::new, |p| {
+                format!("{}:", String::from_utf8_lossy(p.as_ref()))
+            });
+            let end = range.end();
+            let area = Rect::new(range.start(), end.0 - totals, end.1)?.a1();
+            let filter = format!(r#"<{prefix}autoFilter ref="{area}"/>"#);
+            let at = root.len() + 2;
+            body = splice(&body, at..at, filter.as_bytes());
         }
         let output = splice(xml, start..xml.len(), &body);
         crate::table::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;

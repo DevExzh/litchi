@@ -3,8 +3,9 @@
 use super::{
     Commit, Edit, Event, Rect, Result, WorksheetLayout, attrs, invalid, malformed, splice,
 };
+use crate::part_edit::{exclusively_owned, remove_unreferenced};
 use crate::sheet::key;
-use crate::workbook::worksheet::{parse_pivot, related_names};
+use crate::workbook::worksheet::related_names;
 use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
 use litchi_core::edit::RefusalKind;
 use litchi_opc::BlobPart;
@@ -115,32 +116,28 @@ impl Table {
 
 #[cold]
 fn complete_columns(table: &mut Table) -> Result<()> {
+    // A completed heading must not take the text of a later one.
+    let mut taken: HashSet<_> = table.columns.iter().map(|c| key(&c.name)).collect();
+    let mut first = HashSet::new();
     let mut next = HashMap::new();
     for (i, column) in table.columns.iter_mut().enumerate() {
         column.id = i as u32 + 1;
-        if column.name.is_empty() {
-            column.name = format!("Column{}", column.id);
-        }
-        if let Some(mut suffix) = next.insert(key(&column.name), 2usize) {
-            loop {
-                let candidate = format!("{}{suffix}", column.name);
-                suffix += 1;
-                if let std::collections::hash_map::Entry::Vacant(slot) = next.entry(key(&candidate))
-                {
-                    slot.insert(2);
-                    next.insert(key(&column.name), suffix);
-                    column.name = candidate;
-                    break;
+        let blank = column.name.is_empty();
+        if blank || !first.insert(key(&column.name)) {
+            let base = if blank { "Column" } else { &column.name };
+            let suffix = next
+                .entry(key(base))
+                .or_insert(if blank { column.id } else { 2 });
+            column.name = loop {
+                let candidate = format!("{base}{suffix}");
+                *suffix += 1;
+                if taken.insert(key(&candidate)) {
+                    break candidate;
                 }
-            }
+            };
         }
-        if column.name.encode_utf16().count() > 255
-            || column.name.contains(['\t', '\r', '\n'])
-            || crate::raw::strings::decode_spreadsheet_text(&column.name)? != column.name
-        {
-            return Err(invalid(
-                "use table headings of at most 255 characters without control or Excel escape sequences",
-            ));
+        if column.name.encode_utf16().count() > 255 {
+            return Err(invalid("use table headings of at most 255 characters"));
         }
     }
     Ok(())
@@ -179,17 +176,6 @@ impl Package {
         editable(edit.staged.blob(&uri)?)?;
         let target = edit.staged.free_name("/xl/tables/table", ".xml")?;
         edit.check_table_area(sheet, &target, None, area)?;
-        for part in related_names(
-            self.opc().get_part(&uri)?.rels(),
-            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
-        )? {
-            let pivot = parse_pivot(edit.staged.blob(&part)?)?;
-            if crate::merge::overlaps(area, Rect::from_a1(&pivot.location_ref.replace('$', ""))?) {
-                return Err(Error::Unsupported {
-                    feature: "a table overlapping a pivot table",
-                });
-            }
-        }
         identity(self, &mut table)?;
         let header = table.header_row_count.unwrap_or(1);
         let total = table.totals_row_count.unwrap_or(0);
@@ -210,12 +196,12 @@ impl Package {
             style.name = table_style(&edit, name)?;
         }
         complete_columns(&mut table)?;
+        let grid = self
+            .workbook_ref()
+            .sheet(sheet)?
+            .ok_or_else(|| invalid("missing sheet"))?;
         for (i, column) in table.columns.iter_mut().enumerate() {
             if column.totals_row_function == Some(Function::Custom) {
-                let grid = self
-                    .workbook_ref()
-                    .sheet(sheet)?
-                    .ok_or_else(|| invalid("missing sheet"))?;
                 let at = Address::at(end - 1, left + i as u32)?;
                 let Some(crate::Cell::Formula(formula)) = grid.cell(at)?.stored() else {
                     return Err(Error::refused(
@@ -247,6 +233,20 @@ impl Package {
                 let col = left + i as u32;
                 if header == 1 {
                     let at = Address::at(first, col)?;
+                    match grid.cell(at)?.stored() {
+                        // Rich text that already matches keeps its runs.
+                        Some(crate::Cell::Value(crate::Value::Text(text)))
+                            if text.as_str() == column.name =>
+                        {
+                            continue;
+                        },
+                        Some(crate::Cell::Formula(formula)) if formula.cached().is_none() => {
+                            return Err(Error::Unsupported {
+                                feature: "a table heading with a formula that has no stored result",
+                            });
+                        },
+                        _ => {},
+                    }
                     if ws.set_coalesced(at, crate::Content::from(column.name.as_str()))?
                         && column.name.trim() == column.name
                     {
@@ -280,6 +280,9 @@ impl Package {
         }
         let cells = cells.commit()?.into_package();
         let layout = WorksheetLayout::for_settings(cells.opc().get_part(&uri)?.blob())?;
+        for column in &mut table.columns {
+            column.name = crate::workbook::edit::encoded_heading(&column.name);
+        }
         let data = crate::table::write_in(&table, layout.strict, None)?;
         let index = edit.staged.update(|opc| {
             *opc = cells.opc().clone();
@@ -309,6 +312,94 @@ impl Package {
         })?;
         Ok((index, edit.commit()?))
     }
+}
+
+impl Edit {
+    /// Remove one independently owned table, leaving the worksheet cells intact.
+    ///
+    /// # Errors
+    /// Refuses protected sheets and tables with dependent formulas or parts.
+    #[cold]
+    pub fn remove_table(&mut self, sheet: usize, index: usize) -> Result<()> {
+        let uri = self.staged.worksheet(sheet)?;
+        let target = self.table_uri(sheet, index)?;
+        let opc = self.staged.opc();
+        let xml = self.staged.blob(&uri)?;
+        editable(xml)?;
+        let table = crate::parse_table_xml(self.staged.blob(&target)?)?
+            .ok_or_else(|| invalid("missing table"))?;
+        let catalog =
+            crate::raw::parse_catalog(opc.main_document_part()?.blob(), &opc.read_limits())?;
+        if !exclusively_owned(opc, [&target])?
+            || !opc.get_part(&target)?.rels().is_empty()
+            || crate::workbook::name_use::CatalogChange::table_dependency(
+                opc,
+                &catalog.defined_names,
+                &[&table.name, &table.display_name],
+            )?
+            .is_some()
+        {
+            return Err(Error::Unsupported {
+                feature: "removing a table that a formula or another part uses",
+            });
+        }
+        let rels = opc.get_part(&uri)?.rels();
+        let id = rels
+            .iter()
+            .find(|r| r.target_partname().is_ok_and(|part| part == target))
+            .ok_or_else(|| invalid("missing table relationship"))?
+            .r_id()
+            .to_owned();
+        let after = without_table_part(xml, &id)?;
+        self.staged.update(|opc| {
+            let part = opc.get_part_mut(&uri)?;
+            part.set_blob(after);
+            part.rels_mut().remove(&id);
+            remove_unreferenced(opc, &target);
+            Ok(())
+        })
+    }
+}
+
+#[cold]
+fn without_table_part(xml: &[u8], id: &str) -> Result<Vec<u8>> {
+    let layout = WorksheetLayout::for_settings(xml)?;
+    let missing = || invalid("missing worksheet table reference");
+    let span = &layout.child("tableParts").ok_or_else(missing)?.span;
+    let body = &xml[span.clone()];
+    let mut reader = quick_xml::Reader::from_reader(body);
+    let mut found = None;
+    let mut count = 0u32;
+    loop {
+        let start = reader.buffer_position() as usize;
+        let event = reader.read_event().map_err(malformed)?;
+        let open = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"tablePart" => {
+                count += 1;
+                let selected = e.attributes().flatten().any(|a| {
+                    a.key.local_name().as_ref() == b"id" && a.value.as_ref() == id.as_bytes()
+                });
+                if open {
+                    reader.read_to_end(e.name()).map_err(malformed)?;
+                }
+                if selected {
+                    found = Some(start..reader.buffer_position() as usize);
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    let part = found.ok_or_else(missing)?;
+    if count == 1 {
+        return Ok(splice(xml, span.clone(), &[]));
+    }
+    let body = attrs(
+        &splice(body, part, &[]),
+        &[("count", Some((count - 1).to_string()))],
+    )?;
+    Ok(splice(xml, span.clone(), &body))
 }
 
 #[cold]

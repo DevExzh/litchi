@@ -52,7 +52,54 @@ pub(crate) struct CatalogChange<'a> {
     old: &'a [DefinedName],
     new: &'a [DefinedName],
     table_names: &'a [&'a str],
+    columns: Option<&'a ColumnUse>,
 }
+
+/// The columns of one table that structured references name.
+pub(crate) struct ColumnUse {
+    table: String,
+    columns: Vec<(String, std::cell::Cell<bool>)>,
+}
+
+impl ColumnUse {
+    pub(crate) fn new(table: &str, columns: &[String]) -> Self {
+        Self {
+            table: table.to_lowercase(),
+            columns: columns
+                .iter()
+                .map(|name| (Self::plain(name), std::cell::Cell::new(false)))
+                .collect(),
+        }
+    }
+
+    // An apostrophe escapes a bracket, a number sign or an apostrophe in a
+    // structured reference.
+    fn plain(text: &str) -> String {
+        text.replace('\'', "").to_lowercase()
+    }
+
+    fn note(&self, formula: &str) {
+        if !formula.contains('[') {
+            return;
+        }
+        let formula = Self::plain(formula);
+        if formula.contains(&self.table) {
+            for (name, used) in &self.columns {
+                if !used.get() && formula.contains(name.as_str()) {
+                    used.set(true);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn into_used(self) -> Vec<bool> {
+        self.columns
+            .into_iter()
+            .map(|(_, used)| used.get())
+            .collect()
+    }
+}
+
 impl<'a> CatalogChange<'a> {
     pub(crate) fn new(old: &'a [DefinedName], new: &'a [DefinedName]) -> Self {
         Self {
@@ -61,6 +108,7 @@ impl<'a> CatalogChange<'a> {
             old,
             new,
             table_names: &[],
+            columns: None,
         }
     }
 
@@ -84,6 +132,18 @@ impl<'a> CatalogChange<'a> {
             },
             err => err,
         })
+    }
+
+    /// Mark every column that a formula of the package names.
+    #[cold]
+    pub(crate) fn column_dependency(
+        package: &OpcPackage,
+        names: &'a [DefinedName],
+        columns: &'a ColumnUse,
+    ) -> Result<()> {
+        let mut change = Self::new(names, names);
+        change.columns = Some(columns);
+        change.in_package(package).map(|_| ())
     }
 
     // A name-typed attribute can have the spelling of a constant or a cell
@@ -196,6 +256,10 @@ impl<'a> CatalogChange<'a> {
                 .position(|s| s.name.to_lowercase() == name.to_lowercase())
         };
         let changed = |from: NameScope, to: NameScope, formula: &str| {
+            if let Some(columns) = self.columns {
+                columns.note(formula);
+                return false;
+            }
             if !self.table_names.is_empty() {
                 return formula
                     .split(|c: char| {
@@ -306,6 +370,10 @@ impl<'a> CatalogChange<'a> {
                 continue;
             }
             if surface == Surface::Opaque {
+                // Slicers and query tables bind a table column by its number.
+                if self.columns.is_some() {
+                    continue;
+                }
                 return Err(refused(
                     "the workbook has opaque data model, query table, slicer or timeline bindings",
                 ));
