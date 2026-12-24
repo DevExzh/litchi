@@ -7,7 +7,8 @@ use super::{
 /// Map each element's property block to the paragraph table.
 pub(super) fn slot(kind: Kind, index: usize) -> Option<usize> {
     match (kind, index) {
-        (Kind::Paragraph | Kind::Heading, 2..=25) => Some(index),
+        (Kind::Paragraph | Kind::Heading, 2..=26 | 28..=39) => Some(index),
+        (Kind::Paragraph | Kind::Heading, 40..=41) => Some(11),
         (Kind::Run, 2..=13) => Some(index + 10),
         (Kind::Cell, 20) => Some(2),
         (Kind::Cell, 21..=28) => Some(index - 9),
@@ -38,6 +39,7 @@ pub(super) fn set(
         },
         8 => paragraph.line_height = Some(typed(&required(text_of(value, key)?, key)?, key)?),
         11 => paragraph.shading = Some(color_of(value, key)?.into()),
+        28..=39 => super::edges::set(paragraph, slot, key, value)?,
         17 => text.color = Some(color_of(value, key)?),
         18 => text.font = Some(required(text_of(value, key)?, key)?),
         19 => text.highlight = Some(color_of(value, key)?.into()),
@@ -55,6 +57,7 @@ pub(super) fn set(
                 23 => &mut text.small_caps,
                 24 => &mut paragraph.keep_lines,
                 25 => &mut paragraph.widow_control,
+                26 => &mut paragraph.contextual_spacing,
                 _ => return Err(wrong(key)),
             };
             *field = Some(bool_of(value, key)?);

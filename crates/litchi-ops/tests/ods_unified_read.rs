@@ -277,8 +277,7 @@ fn flat_spreadsheets_publish_unchanged_source() {
     assert_eq!(file.format(), Some(FileFormat::Ods));
     let cells = listing(&file, "cell");
     assert_eq!(cells.len(), 2);
-    let comments = file.query("comment").unwrap().next().unwrap();
-    assert_eq!(comments.unwrap_err().code(), Code::UnsupportedCapability);
+    assert_eq!(file.query("comment").unwrap().count(), 0);
     // Publication of an unchanged flat file is the source, byte for byte.
     let bytes = std::fs::read(fixture("odf/ods/rich-text-hyperlinks.fods")).unwrap();
     assert_eq!(file.to_bytes().unwrap(), bytes);

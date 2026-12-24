@@ -1,5 +1,8 @@
 //! Bounded package reconstruction primitives shared by ODF family editors.
 
+mod pictures;
+pub use pictures::append_pictures;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     ops::Range,
@@ -177,11 +180,12 @@ fn replace_content_xml_with_mode(
         if path != constants::ODF_CONTENT || replacement != content.as_bytes() {
             return invalid("checked content.xml splice assembled unexpected bytes");
         }
-        if let Some(bytes) = try_preserve_content_replacement(
+        if let Some(bytes) = preserve(
             source,
             constants::ODF_CONTENT,
             replacement,
             verify_payloads,
+            Vec::new(),
         ) {
             return Ok(bytes);
         }
@@ -227,9 +231,7 @@ pub fn replace_content_xml_spliced(
     if source.get_file(constants::ODF_CONTENT)? == replacement {
         return Ok(source.as_bytes().to_vec());
     }
-    if let Some(bytes) =
-        try_preserve_content_replacement(source, constants::ODF_CONTENT, replacement, false)
-    {
+    if let Some(bytes) = preserve(source, &path, replacement, false, Vec::new()) {
         return Ok(bytes);
     }
     rebuild_package(
@@ -260,9 +262,9 @@ pub fn replace_styles_xml_spliced(
     if path != constants::ODF_STYLES {
         return invalid("expected a styles.xml publication");
     }
-    try_preserve_content_replacement(source, constants::ODF_STYLES, replacement, false).ok_or_else(
-        || Error::Unsupported("cannot preserve ZIP members during this style edit".into()),
-    )
+    preserve(source, &path, replacement, false, Vec::new()).ok_or_else(|| {
+        Error::Unsupported("cannot preserve ZIP members during this style edit".into())
+    })
 }
 
 /// Replace the content of an existing embedded chart, preserving every
@@ -297,7 +299,7 @@ pub fn replace_chart_content(
     if source.get_file(path)? == xml.as_bytes() {
         return Ok(source.as_bytes().to_vec());
     }
-    try_preserve_content_replacement(source, path, xml.as_bytes().to_vec(), true).ok_or_else(|| {
+    preserve(source, path, xml.as_bytes().to_vec(), true, Vec::new()).ok_or_else(|| {
         let reason = if package
             .files()
             .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
@@ -310,11 +312,12 @@ pub fn replace_chart_content(
     })
 }
 
-fn try_preserve_content_replacement(
+fn preserve(
     source: &OwnedPackage,
     member: &str,
     replacement: Vec<u8>,
     verify_payloads: bool,
+    additions: Vec<RegeneratedEntry>,
 ) -> Option<Vec<u8>> {
     let mut replacement = Some(replacement);
     let package = source.package().ok()?;
@@ -397,6 +400,9 @@ fn try_preserve_content_replacement(
     }
     if records.next_entry().ok()?.is_some() || !replaced {
         return None;
+    }
+    for addition in additions {
+        plan.try_append(addition).ok()?;
     }
     index.write_to(&plan, Vec::new()).ok()
 }
