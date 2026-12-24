@@ -12,6 +12,8 @@ use litchi_odf_common::package::resolve_package_path;
 pub struct Frame {
     /// Standalone chart content.
     pub xml: String,
+    /// The name of the drawing frame, if any.
+    pub name: Option<String>,
     /// The sheet range which triggers chart refresh, if any.
     pub range: Option<String>,
     /// Horizontal position, vertical position, width and height.
@@ -28,7 +30,10 @@ pub(crate) fn append(xml: &str, sheet: &str, frames: &[Frame], paths: &[String])
         if !frame.bounds.iter().all(|n| n.is_finite() && *n >= 0.) || w == 0. || h == 0. {
             return Err(invalid_error("invalid chart bounds"));
         }
-        markup.push_str(&format!(r#"<draw:frame xmlns:draw="{DRAW}" xmlns:svg="{SVG}" xmlns:xlink="{XLINK}" svg:x="{x}cm" svg:y="{y}cm" svg:width="{w}cm" svg:height="{h}cm"><draw:object"#));
+        let name = frame.name.as_deref().map_or_else(String::new, |name| {
+            format!(r#" draw:name="{}""#, escape_xml(name))
+        });
+        markup.push_str(&format!(r#"<draw:frame xmlns:draw="{DRAW}" xmlns:svg="{SVG}" xmlns:xlink="{XLINK}"{name} svg:x="{x}cm" svg:y="{y}cm" svg:width="{w}cm" svg:height="{h}cm"><draw:object"#));
         if let Some(range) = &frame.range {
             markup.push_str(&format!(
                 r#" draw:notify-on-update-of-ranges="{}""#,

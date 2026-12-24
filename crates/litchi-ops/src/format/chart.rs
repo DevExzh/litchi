@@ -873,7 +873,7 @@ pub(crate) const DOTTED_SERIES_PROPS: [PropSpec; 60] = {
 };
 
 /// The dotted key of a series number (one-based) and field.
-fn dotted_key(number: usize, field: SeriesField) -> &'static str {
+pub(crate) fn dotted_key(number: usize, field: SeriesField) -> &'static str {
     let offset = match field {
         SeriesField::Name => 0,
         SeriesField::Values => 1,
@@ -884,7 +884,7 @@ fn dotted_key(number: usize, field: SeriesField) -> &'static str {
 
 /// Whether a series value is a cell range (`Sheet1!B2:B13`, `B2:B13`),
 /// OfficeCLI's reference form, rather than a comma list of numbers.
-fn is_range_reference(text: &str) -> bool {
+pub(crate) fn is_range_reference(text: &str) -> bool {
     let text = text.trim();
     if text.contains('!') {
         return true;
@@ -1148,6 +1148,12 @@ impl AddProps {
             },
         };
         &mut self.numbered[position]
+    }
+
+    /// Whether `series{N}` keys define series of their own.
+    #[cfg(feature = "ods")]
+    pub(crate) fn defines_series(&self) -> bool {
+        self.numbered.iter().any(Numbered::defines)
     }
 
     /// Admit a `series{N}` value: `Name:1,2,3` (the last `:` splits the

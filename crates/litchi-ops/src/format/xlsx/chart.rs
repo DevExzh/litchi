@@ -642,7 +642,9 @@ impl Xlsx {
                         if field != shared::SeriesField::Color {
                             numbers.push(number);
                         }
-                        if field == shared::SeriesField::Values && is_range(&value) {
+                        if field == shared::SeriesField::Values
+                            && shared::is_range_reference(&value)
+                        {
                             range_series.push((number, value, entry.spec.name));
                         } else {
                             props.dotted_series(number, field, &value)?;
@@ -1308,7 +1310,7 @@ impl Xlsx {
                     };
                     if let Some(key) = range_key
                         && let Some(range) = value.as_text()
-                        && is_range(range)
+                        && shared::is_range_reference(range)
                     {
                         Self::admit_series_range(range, key, &mut expanded, &staged)?;
                         let source =
@@ -1546,26 +1548,6 @@ impl Xlsx {
             limits.max_snapshot_bytes(),
         )?))
     }
-}
-
-/// Whether a series value is a cell range (`Sheet1!B2:B5`, `B2:B5`), as
-/// the shared admission tells one from inline values.
-fn is_range(text: &str) -> bool {
-    let text = text.trim();
-    if text.contains('!') {
-        return true;
-    }
-    let mut cells = text.split(':');
-    let cell = |part: Option<&str>| {
-        part.is_some_and(|part| {
-            let part = part.trim().replace('$', "");
-            let letters = part.bytes().take_while(u8::is_ascii_alphabetic).count();
-            letters > 0
-                && part.len() > letters
-                && part.bytes().skip(letters).all(|byte| byte.is_ascii_digit())
-        })
-    };
-    cell(cells.next()) && cell(cells.next()) && cells.next().is_none()
 }
 
 /// A sheet name in a formula reference: quoted unless it is a plain name.
