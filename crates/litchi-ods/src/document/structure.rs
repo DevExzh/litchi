@@ -40,10 +40,11 @@ impl Edit {
     /// # Errors
     /// Returns an error for an invalid name or a dependency that cannot be retargeted.
     pub fn rename_sheet(&mut self, sheet: &str, name: &str) -> FamilyResult<()> {
-        let bytes = crate::advanced::rename_sheet(
+        let bytes = crate::advanced::copy_sheet(
             &self.candidate,
             sheet,
             name,
+            None,
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("sheet.rename", sheet, bytes)

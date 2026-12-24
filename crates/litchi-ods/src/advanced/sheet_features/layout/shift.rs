@@ -5,7 +5,9 @@ use super::super::{after_rows, invalid, row_runs, set_attr, splice_sheet, tag_pa
 use crate::advanced::{
     LogicalRowOperation, OFFICE, Result, Span, TABLE, sheet_copy_element_supported,
 };
-use crate::advanced::{SheetCopyNamespace, sheet_copy_attribute_supported, sheet_copy_namespace};
+use crate::advanced::{
+    SheetCopyNamespace, includes_name, sheet_copy_attribute_supported, sheet_copy_namespace,
+};
 use crate::worksheet::codec::write_rows_bounded;
 
 mod columns;
@@ -87,9 +89,9 @@ impl Grid<'_> {
                 continue;
             }
             if s.namespace.as_deref() == Some(TABLE)
-                && matches!(
-                    s.local.as_str(),
-                    "calculation-settings" | "iteration" | "named-expressions" | "null-date"
+                && includes_name(
+                    b"calculation-settings iteration named-expressions null-date",
+                    s.local.as_bytes(),
                 )
                 || s.namespace.as_deref() == Some(OFFICE)
                     && s.local == "forms"
@@ -99,14 +101,14 @@ impl Grid<'_> {
             }
             let selected = spans[table].start <= s.start && s.start < spans[table].end;
             let validation = s.namespace.as_deref() == Some(TABLE)
-                && matches!(
-                    s.local.as_str(),
-                    "content-validations" | "content-validation" | "help-message" | "error-message"
+                && includes_name(
+                    b"content-validations content-validation help-message error-message",
+                    s.local.as_bytes(),
                 );
             let conditional = s.namespace.as_deref() == Some(sf::CALCEXT)
-                && matches!(
-                    s.local.as_str(),
-                    "conditional-formats" | "conditional-format" | "condition"
+                && includes_name(
+                    b"conditional-formats conditional-format condition",
+                    s.local.as_bytes(),
                 );
             if !sheet_copy_element_supported(s)
                 && !sf::is_element(s, TABLE, "named-range")
@@ -118,6 +120,9 @@ impl Grid<'_> {
             let mut tag = None;
             let original = &xml[s.start..s.tag_end];
             for (key, value) in tag_parts(original)?.1 {
+                if !(key == "table:name" && s.start == spans[table].start) && movable(&key, s) {
+                    continue;
+                }
                 let new = match key.as_str() {
                     "table:name" if s.start == spans[table].start => match change {
                         Change::Rename(name) => name.to_owned(),
@@ -125,21 +130,9 @@ impl Grid<'_> {
                     },
                     "table:name" if s.local == "named-range" || validation => continue,
                     "table:content-validation-name" => continue,
-                    "table:allow-empty-cell"
-                    | "table:display-list"
-                    | "table:title"
-                    | "table:message-type"
-                    | "table:display"
-                        if validation =>
-                    {
-                        continue;
-                    },
+                    _ if validation && includes_name(b"table:allow-empty-cell table:display-list table:title table:message-type table:display",key.as_bytes())=>continue,
                     "calcext:apply-style-name" if conditional => continue,
-                    "calcext:target-range-address"
-                    | "calcext:base-cell-address"
-                    | "table:print-ranges"
-                    | "table:cell-range-address"
-                    | "table:base-cell-address" => {
+                    _ if includes_name(b"calcext:target-range-address calcext:base-cell-address table:print-ranges table:cell-range-address table:base-cell-address",key.as_bytes())=>{
                         if selected && matches!(change, Change::Copy(_)) {
                             return invalid("ODS sheet copy cannot retarget print ranges");
                         }
@@ -151,7 +144,6 @@ impl Grid<'_> {
                     "table:formula" | "table:condition" | "calcext:value" => {
                         self.formula(&value, change, selected)?
                     },
-                    _ if movable(&key, s) => continue,
                     _ if key.ends_with("-spanned")
                         && (!selected || !matches!(change, Change::Line { .. })) =>
                     {

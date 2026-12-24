@@ -2049,7 +2049,7 @@ impl Edit {
             &self.candidate,
             source_sheet,
             destination_name,
-            final_position,
+            Some(final_position),
             self.before.limits.package_bytes,
         )?;
         let source_id = DiagnosticFingerprint::of(source_sheet.as_bytes()).as_hex();

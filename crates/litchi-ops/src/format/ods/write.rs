@@ -1249,7 +1249,7 @@ fn add_sheet(
         return Err(limit(LimitKind::Operations, 1, limits.max_operations()));
     }
     let mut edit = file.leaf_edit()?;
-    if let Some(path) = node.copy_source {
+    if let Some(path) = node.copy_source() {
         let from = sheet_target(file, &PathArg::parse(path)?)?;
         let sheet = &file.worksheets()?[from].name;
         edit.copy_sheet(sheet, &name, SheetPosition::Index(position))
