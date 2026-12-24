@@ -64,6 +64,7 @@ impl ParagraphLayouts {
     /// # Errors
     ///
     /// Refuses invalid style references and the same dependencies as [`Self::set`].
+    #[inline(never)]
     pub fn set_with_style(
         &mut self,
         position: Position,

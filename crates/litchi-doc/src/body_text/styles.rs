@@ -25,9 +25,10 @@ pub struct StyleUpdate<'a> {
     pub next: Option<u16>,
     /// Partner of the opposite kind. Zero clears both sides of a link.
     pub linked: Option<u16>,
-    /// Direct character formatting, with fonts already registered.
+    /// Direct character formatting, with fonts already registered. The
+    /// last value of a property wins.
     pub character: &'a [CharacterValue<'a>],
-    /// Direct paragraph formatting.
+    /// Direct paragraph formatting. The last value of a property wins.
     pub paragraph: &'a [ParagraphValue],
 }
 
@@ -120,6 +121,13 @@ impl StyleUpdate<'_> {
     }
 }
 
+#[inline(never)]
+fn record_names(names: &mut Vec<(u16, String)>, style: &StyleDefinition) {
+    for name in std::iter::once(&style.name).chain(&style.aliases) {
+        names.push((style.index, name.to_lowercase()));
+    }
+}
+
 fn taken(names: &[(u16, String)], name: &str) -> bool {
     let name = name.to_lowercase();
     names.iter().any(|(_, used)| *used == name)
@@ -202,9 +210,7 @@ impl Edit {
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
         let mut names = Vec::new();
         for s in sheet.styles().iter().flatten() {
-            for name in std::iter::once(&s.name).chain(&s.aliases) {
-                names.push((s.index, name.to_lowercase()));
-            }
+            record_names(&mut names, s);
         }
         Ok(StyleEdits {
             edit: self,
@@ -262,17 +268,8 @@ impl StyleEdits<'_> {
         if kind != StyleKind::Paragraph && !change.paragraph.is_empty() {
             return Err(INVALID);
         }
-        for (i, v) in change.character.iter().enumerate() {
-            if matches!(v, CharacterValue::Style(_))
-                || change.character[..i].iter().any(|u| {
-                    u.property()
-                        .opcodes()
-                        .iter()
-                        .any(|op| v.property().opcodes().contains(op))
-                })
-            {
-                return Err(INVALID);
-            }
+        if (change.character.iter()).any(|v| matches!(v, CharacterValue::Style(_))) {
+            return Err(INVALID);
         }
         let original = sheet.get(index);
         let base = usize::from(sheet.header().stdf_size);
@@ -327,13 +324,7 @@ impl StyleEdits<'_> {
                 .and_then(StyleDefinition::paragraph_sprms)
                 .unwrap_or_default()
                 .to_vec();
-            for (i, &v) in change.paragraph.iter().enumerate() {
-                if change.paragraph[..i]
-                    .iter()
-                    .any(|p| p.opcodes() == v.opcodes())
-                {
-                    return Err(INVALID);
-                }
+            for &v in change.paragraph {
                 let (ops, fragment) = v.style_fragment(&pap)?;
                 replace(&mut pap, ops, &fragment, None)?;
             }
@@ -354,6 +345,9 @@ impl StyleEdits<'_> {
                 .map(|b| usize::from(word(b, 0)))
                 .ok_or(INVALID)?;
             let mut chp = record.get(start..start + length).ok_or(INVALID)?.to_vec();
+            let parent = change
+                .based_on
+                .or_else(|| original.and_then(|s| s.base_style));
             for &v in change.character {
                 // Word pairs the RGB value with its nearest palette entry, and
                 // older files hold only the entry. Keep either form.
@@ -365,9 +359,6 @@ impl StyleEdits<'_> {
                 }
                 let prop = v.property();
                 self.property = Some(prop.wire_name());
-                let parent = change
-                    .based_on
-                    .or_else(|| original.and_then(|s| s.base_style));
                 if let CharacterValue::Effect(effect, true) = v {
                     use CharacterEffect as E;
                     let other = match effect {
@@ -453,9 +444,7 @@ impl StyleEdits<'_> {
             && let Some(style) = self.sheet.get(index)
         {
             self.names.retain(|(slot, _)| *slot != index);
-            for name in std::iter::once(&style.name).chain(&style.aliases) {
-                self.names.push((index, name.to_lowercase()));
-            }
+            record_names(&mut self.names, style);
         }
         self.changes += 1;
         Ok(true)

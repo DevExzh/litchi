@@ -24,17 +24,10 @@ pub(super) fn emit(
         ["Normal", "DefaultParagraphFont", "Default Paragraph Font"].map(str::to_lowercase),
     );
     let styles = Node::Doc(root.styles_node());
-    // First rename the two template slots. Their old names can legally
-    // belong to a different, user-defined style in the source.
-    let mut nodes = children(&styles).collect::<Result<Vec<_>>>()?;
-    if let Some(at) = nodes.iter().position(|node| {
-        node.as_doc()
-            .and_then(|n| n.own_position())
-            .is_some_and(|p| p.get() == 10)
-    }) {
-        nodes[..=at].rotate_right(1);
-    }
-    for node in nodes {
+    // The two template slots precede all user-defined styles, which can
+    // then take the old name of a renamed one.
+    for node in children(&styles) {
+        let node = node?;
         let Some(index) = node
             .as_doc()
             .and_then(|n| n.own_position())
