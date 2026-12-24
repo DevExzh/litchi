@@ -26,8 +26,8 @@ pub enum Mode {
     /// structural validator; refused with `unsupported_capability` for
     /// iWork.
     Issues,
-    /// Form fields (`forms`, `f`): refused with `unsupported_capability`;
-    /// no adapter projects form fields into a view.
+    /// Legacy form fields (`forms`, `f`) of DOC and DOCX files; other
+    /// formats refuse it with `unsupported_capability`.
     Forms,
     /// HTML (`html`, `h`): `unsupported_capability`.
     Html,
@@ -109,7 +109,7 @@ impl Mode {
     pub(crate) fn unsupported(self) -> Error {
         let reason = match self {
             Self::Issues => "needs a structural validator this format does not have",
-            Self::Forms => "needs a form-field projection no adapter provides",
+            Self::Forms => "needs a form-field projection this format does not have",
             Self::Html | Self::Svg | Self::Screenshot | Self::Pdf => {
                 "rendering is outside the unified layer"
             },

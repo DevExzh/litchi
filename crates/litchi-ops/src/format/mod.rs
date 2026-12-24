@@ -30,6 +30,8 @@ pub mod docx;
     feature = "xlsx"
 ))]
 mod equation;
+#[cfg(any(feature = "doc", feature = "docx"))]
+mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) mod group_space;
 #[cfg(iwork_adapter)]

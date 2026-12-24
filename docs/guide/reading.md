@@ -197,8 +197,10 @@ and explicit line break. To read just the first paragraph, append
 
 `Issues` works for every format with a structural validator (OOXML, the legacy
 binary formats, RTF and OpenDocument) and fails with `unsupported_capability`
-for iWork. Litchi does not render documents: the `Forms`, `Html`, `Svg`,
-`Screenshot` and `Pdf` modes exist so that requests for them fail with
+for iWork. `Forms` lists the legacy form fields of DOC and DOCX files with their
+paths, names and values. It does not list content controls, and other formats
+refuse it. Litchi does not render documents: the `Html`, `Svg`, `Screenshot`
+and `Pdf` modes exist so that requests for them fail with
 `unsupported_capability`.
 
 ```rust

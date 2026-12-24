@@ -543,6 +543,14 @@ impl Blocks {
         })
     }
 
+    pub(crate) fn para_id_repeats(&self, id: Id) -> Result<bool> {
+        let table = self.para_id_table()?;
+        let first = table.partition_point(|(candidate, _)| *candidate < id.get());
+        Ok(table
+            .get(first + 1)
+            .is_some_and(|(next, _)| *next == id.get()))
+    }
+
     fn para_id_table(&self) -> Result<&[(u32, u32)]> {
         if let Some(table) = self.index.para_ids().get() {
             return Ok(table);

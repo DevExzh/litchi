@@ -421,6 +421,15 @@ fn identity<'s>(select: &Select<'s>, key: &str) -> Option<Option<&'s str>> {
     Some(wanted)
 }
 
+/// The first hit, or the sole one when an ordinary path names an identifier.
+fn chosen(select: &Select<'_>, hits: impl Iterator<Item = bool>) -> Result<Option<usize>> {
+    let mut hits = hits.enumerate().filter_map(|(i, hit)| hit.then_some(i));
+    match select {
+        Select::Identity(ids) => ids.pick(hits),
+        _ => Ok(hits.next()),
+    }
+}
+
 fn found<'f>(picked: Option<Option<Node<'f>>>) -> Lookup<Node<'f>, crate::node::spec::GapSpec> {
     match picked {
         Some(Some(node)) => Lookup::Found(node),
@@ -498,12 +507,7 @@ pub(super) fn child<'f>(
                             "invalid numbering identifier",
                         ));
                     };
-                    let mut found = ids.iter().enumerate().filter(|(_, id)| **id == wanted);
-                    let first = found.next().map(|(i, _)| i);
-                    if found.next().is_some() {
-                        return Ok(Lookup::Ambiguous(2 + found.count()));
-                    }
-                    Some(first)
+                    Some(chosen(select, ids.iter().map(|id| *id == wanted))?)
                 },
                 Some(None) => Some(None),
                 None => pick(ids.len(), select),
@@ -533,8 +537,14 @@ pub(super) fn child<'f>(
                 .get(*definition as usize)
                 .map_or(&[][..], |definition| definition.levels());
             // `level[N]` is the N-th level (1-based), whose ilvl is N-1 in a
-            // well-formed definition; `[@ilvl=L]` (raw paths) names the ilvl.
+            // well-formed definition; `[@ilvl=L]` names the ilvl, and so does
+            // `level[L]` below `abstractNum[@id=X]`.
             let picked = match select {
+                Select::Ordinal(position) => Some(
+                    levels
+                        .iter()
+                        .position(|level| Some(usize::from(level.ilvl())) == position.one_based()),
+                ),
                 Select::Number(number) => {
                     Some(number.checked_sub(1).filter(|index| *index < levels.len()))
                 },
@@ -543,7 +553,10 @@ pub(super) fn child<'f>(
                         let Ok(wanted) = value.trim().parse::<u8>() else {
                             return Err(Error::new(Code::InvalidPath, "invalid numbering level"));
                         };
-                        Some(levels.iter().position(|level| level.ilvl() == wanted))
+                        Some(chosen(
+                            select,
+                            levels.iter().map(|level| level.ilvl() == wanted),
+                        )?)
                     },
                     Some(None) => Some(None),
                     None => pick(levels.len(), select),
@@ -609,14 +622,17 @@ pub(super) fn child<'f>(
                     let Ok(wanted) = value.trim().parse::<u32>() else {
                         return Err(Error::new(Code::InvalidPath, "invalid note identifier"));
                     };
-                    Some(notes.iter().position(|note| note.id() == wanted))
+                    Some(chosen(
+                        select,
+                        notes.iter().map(|note| note.id() == wanted),
+                    )?)
                 },
                 Some(None) => Some(None),
                 None => pick(notes.len(), select),
             };
             found(picked.map(|index| index.map(|index| note_node(docx, kind, index))))
         },
-        // `/footnote[N]` is note id N; `[@footnoteId=N]` too (raw paths).
+        // `/footnote[N]` is note id N; `[@footnoteId=N]` too.
         (Value::Document, Kind::Footnote | Kind::Endnote) => {
             let notes = notes(docx, note_kind(kind))?;
             let key = if kind == Kind::Footnote {
@@ -632,11 +648,11 @@ pub(super) fn child<'f>(
                 (Select::None, None) => Some(notes.first().map(Note::id)),
                 _ => None,
             };
-            found(wanted.map(|wanted| {
-                wanted
-                    .and_then(|wanted| notes.iter().position(|note| note.id() == wanted))
-                    .map(|index| note_node(docx, kind, index))
-            }))
+            let index = match wanted.flatten() {
+                Some(wanted) => chosen(select, notes.iter().map(|note| note.id() == wanted))?,
+                None => None,
+            };
+            found(wanted.map(|_| index.map(|index| note_node(docx, kind, index))))
         },
         _ => Lookup::NotApplicable,
     })

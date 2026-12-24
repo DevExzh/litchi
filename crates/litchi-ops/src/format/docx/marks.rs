@@ -153,6 +153,21 @@ fn forms(docx: &Docx) -> Result<Vec<FormField>> {
         .finish(snapshot.form_fields().map_err(Error::from))
 }
 
+/// The legacy form fields as the `forms` view lists them.
+pub(super) fn form_view(docx: &Docx) -> Result<Vec<crate::format::forms::Form>> {
+    Ok(forms(docx)?
+        .into_iter()
+        .enumerate()
+        .map(|(i, form)| crate::format::forms::Form {
+            path: format!("/formfield[{}]", i + 1),
+            kind: write::forms::type_name(form.kind),
+            name: form.name,
+            value: Some(form.text),
+            checked: form.checked,
+        })
+        .collect())
+}
+
 pub(super) fn is_toc(field: &Field) -> bool {
     field.field_type().eq_ignore_ascii_case("TOC")
 }
@@ -238,27 +253,22 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::Revision) => {
             let all = super::objects::revisions(docx)?;
             let selected = match select {
-                Select::Identity(ids) => {
-                    let mut matches = all.iter().enumerate().filter(|(_, rev)| {
-                        ids.iter().all(|(key, value)| match key.key {
-                            "id" => rev.id() == value,
-                            "type" => {
-                                super::objects::revision_type(rev).eq_ignore_ascii_case(value)
-                            },
-                            "author" => rev.author() == Some(value),
-                            _ => false,
-                        })
-                    });
-                    let first = matches.next().map(|(i, _)| i);
-                    if ids
-                        .iter()
-                        .any(|(key, _)| matches!(key.key, "id" | "author"))
-                        && matches.next().is_some()
-                    {
-                        return Ok(Lookup::Ambiguous(2 + matches.count()));
-                    }
-                    Some(first)
-                },
+                Select::Identity(ids) => Some(
+                    ids.pick(
+                        all.iter()
+                            .enumerate()
+                            .filter(|(_, rev)| {
+                                ids.iter().all(|(key, value)| match key.key {
+                                    "id" => rev.id() == value,
+                                    "type" => super::objects::revision_type(rev)
+                                        .eq_ignore_ascii_case(value),
+                                    "author" => rev.author() == Some(value),
+                                    _ => false,
+                                })
+                            })
+                            .map(|(i, _)| i),
+                    )?,
+                ),
                 _ => pick(all.len(), select),
             };
             found(selected.map(|index| {
@@ -298,9 +308,9 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::BookmarkEnd) => {
             let all = super::chart::document_inlines(docx, kind)?;
             let index = match select {
-                Select::Identity(ids) => Some(all.iter().position(|n| {
-                    matches!(&n.value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
-                })),
+                Select::Identity(ids) => Some(ids.pick((0..all.len()).filter(|&i| {
+                    matches!(&all[i].value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
+                }))?),
                 _ => pick(all.len(), select),
             };
             found(index.map(|i| i.and_then(|i| all.into_iter().nth(i))))
@@ -309,9 +319,10 @@ pub(super) fn child<'f>(
             let items = inline::items(&parent.value, kind)?;
             let index = match select {
                 Select::Identity(ids) => Some(
-                    items
-                        .iter()
-                        .position(|m| ids.iter().all(|(_, v)| inline::has_id(m, v))),
+                    ids.pick(
+                        (0..items.len())
+                            .filter(|&i| ids.iter().all(|(_, v)| inline::has_id(&items[i], v))),
+                    )?,
                 ),
                 _ => pick(items.len(), select),
             };

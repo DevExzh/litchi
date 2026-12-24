@@ -307,24 +307,10 @@ fn classify<'s, 'f, N: Navigate<'f>>(
     } else {
         self::rule(spot, kind)?
     };
-    // OfficeCLI exposes numbering identifiers and revision authors on
-    // ordinary Word paths. Other native keys still require a raw path.
-    let word_identity = N::FORMAT == litchi_core::FileFormat::Docx
-        && matches!(canonical, "abstractNum" | "num" | "revision");
-    let select = if word_identity
-        && canonical == "revision"
-        && let [one] = step.predicates()
-        && one
-            .identity()
-            .is_some_and(|(key, _)| key.eq_ignore_ascii_case("author"))
-    {
-        static AUTHOR: &[vocabulary::Identity] = &[vocabulary::Identity {
-            key: "author",
-            case: vocabulary::Case::Exact,
-        }];
-        Select::Identity(Identities::new(step.predicates(), AUTHOR))
+    let select = if N::FORMAT == litchi_core::FileFormat::Docx && !path.raw {
+        docx_select(spot, path, index, step, rule, parent_is_root)?
     } else {
-        select(spot, step, rule, parent_is_root, path.raw || word_identity)?
+        select(spot, step, rule, parent_is_root, path.raw)?
     };
     Ok(Some((
         Resolved {
@@ -334,6 +320,51 @@ fn classify<'s, 'f, N: Navigate<'f>>(
         },
         rule,
     )))
+}
+
+/// Classifies the predicates of an ordinary Word path. OfficeCLI documents
+/// native identifiers for these elements; every other one stays raw.
+fn docx_select<'s>(
+    spot: &Spot<'_, '_>,
+    path: &PathArg<'_>,
+    index: usize,
+    step: &'s Step<'s>,
+    rule: &ElementRule,
+    parent_is_root: bool,
+) -> Result<Select<'s>> {
+    let native = match rule.name {
+        "abstractNum" | "num" | "level" | "revision" | "comment" | "footnote" | "endnote"
+        | "bookmarkEnd" | "permStart" => true,
+        "p" => !step.predicates().iter().any(|predicate| {
+            predicate
+                .identity()
+                .is_some_and(|(key, _)| key.eq_ignore_ascii_case("textId"))
+        }),
+        _ => false,
+    };
+    // OfficeCLI counts the levels of an identified definition from zero:
+    // `[N]` is `w:ilvl` N here and arrives as an ordinal, not as a number.
+    if rule.name == "level"
+        && let [Predicate::Index(position)] = step.predicates()
+        && let Some(parent) = index.checked_sub(1)
+        && path.path().steps()[parent]
+            .predicates()
+            .iter()
+            .any(|predicate| predicate.identity().is_some())
+    {
+        return Ok(Select::Ordinal(*position));
+    }
+    let rule = if rule.name == "revision" {
+        &vocabulary::DOCX_REVISION
+    } else {
+        rule
+    };
+    Ok(match select(spot, step, rule, parent_is_root, native)? {
+        Select::Identity(identities) => Select::Identity(
+            identities.only(native && identities.iter().any(|(identity, _)| identity.is_native())),
+        ),
+        select => select,
+    })
 }
 
 /// Classifies a step's predicates for its element.

@@ -2753,6 +2753,8 @@ const fn view_gap(adapter: Adapter, mode: Mode) -> Option<&'static GapSpec> {
         #[cfg(feature = "doc")]
         Adapter::Doc => shared_view_gap(mode),
         #[cfg(feature = "docx")]
+        Adapter::Docx if matches!(mode, Mode::Forms) => None,
+        #[cfg(feature = "docx")]
         Adapter::Docx => shared_view_gap(mode),
         #[cfg(feature = "xlsx")]
         Adapter::Xlsx => shared_view_gap(mode),

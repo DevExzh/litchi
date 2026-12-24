@@ -33,7 +33,7 @@ use super::spec::{Kind, SPEC};
 use crate::error::{Error, Result};
 use crate::node::spec::{FormatSpec, GapSpec};
 use crate::node::{Format, PathStep};
-use crate::path::navigate::{Available, KindSet, Lookup, Navigate, Resolved, Select};
+use crate::path::navigate::{Available, Identities, KindSet, Lookup, Navigate, Resolved, Select};
 use crate::path::vocabulary::Identity;
 use crate::query::inspect::Inspect;
 
@@ -197,7 +197,7 @@ fn pick_block(container: &Blocks, kind: Kind, select: &Select<'_>) -> Result<Pic
             None => Pick::Missing,
         },
         Select::Identity(identities) => match kind {
-            Kind::Paragraph => paragraph_by_identity(container, identities.iter())?,
+            Kind::Paragraph => paragraph_by_identity(container, &identities)?,
             Kind::Sdt => sdt_by_identity(container, identities.iter())?,
             _ => Pick::Missing,
         },
@@ -207,13 +207,10 @@ fn pick_block(container: &Blocks, kind: Kind, select: &Select<'_>) -> Result<Pic
 
 /// The first paragraph whose identities all match: `paraId` through the
 /// index's identifier table, `textId` by reading start tags.
-fn paragraph_by_identity<'s>(
-    container: &Blocks,
-    identities: impl Iterator<Item = (Identity, &'s str)>,
-) -> Result<Pick> {
+fn paragraph_by_identity(container: &Blocks, identities: &Identities<'_>) -> Result<Pick> {
     let mut para_id = None;
     let mut text_id = None;
-    for (identity, value) in identities {
+    for (identity, value) in identities.iter() {
         let id = litchi_docx::paragraph::Id::parse(value).map_err(|_| {
             Error::new(
                 crate::Code::InvalidPath,
@@ -231,6 +228,7 @@ fn paragraph_by_identity<'s>(
         *slot = Some(id);
     }
     if let Some(id) = para_id {
+        identities.sole(!litchi_docx::document::raw::para_id_repeats(container, id)?)?;
         if let Some(block) = litchi_docx::document::raw::by_para_id(container, id)?
             && block.kind() == BlockKind::Paragraph
         {
@@ -451,7 +449,11 @@ impl<'f> Navigate<'f> for Nav<'f> {
                         }
                         wanted = Some(id);
                     }
-                    Some(wanted.and_then(|id| comments.iter().position(|c| c.id() == id)))
+                    Some(match wanted {
+                        Some(id) => identities
+                            .pick((0..comments.len()).filter(|&i| comments[i].id() == id))?,
+                        None => None,
+                    })
                 } else {
                     pick_index(comments.len(), &step.select)
                 };
