@@ -133,7 +133,7 @@ pub struct Edit {
 /// produced from each source XF.
 #[derive(Debug, Clone)]
 struct StylesDraft {
-    uri: PackURI,
+    uri: Option<PackURI>,
     bytes: Vec<u8>,
     changed: bool,
     restyled: Vec<(super::Format, std::collections::BTreeMap<u32, u32>)>,
@@ -150,13 +150,10 @@ impl StylesDraft {
                         | litchi_opc::constants::relationship_type::STRICT_STYLES
                 )
         });
-        let Some(relationship) = targets.next() else {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedContent,
-                "edit_cell_values",
-                "cell formats need a workbook styles part",
-            ));
-        };
+        let uri = targets
+            .next()
+            .map(|rel| rel.target_partname())
+            .transpose()?;
         if targets.next().is_some() {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -164,8 +161,15 @@ impl StylesDraft {
                 "the workbook has more than one styles relationship",
             ));
         }
-        let uri = relationship.target_partname()?;
-        let bytes = base.opc_package().get_part(&uri)?.blob().to_vec();
+        let limits = base.raw_limits_value();
+        let mut bytes = if let Some(name) = &uri {
+            base.opc_package().get_part(name)?.blob().to_vec()
+        } else {
+            let mut copy = base.opc_package().clone();
+            let name = super::resources::ensure_styles_part(&mut copy, limits)?;
+            copy.get_part(&name)?.blob().to_vec()
+        };
+        crate::writer::StylesWriter::supply_defaults(&mut bytes, limits)?;
         Ok(Self {
             uri,
             bytes,
@@ -479,8 +483,8 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a value outside its BIFF12 field, a coordinate in
-    /// a formula group or with an unsupported cell-record family, a workbook
-    /// without exactly one styles part, and malformed style records.
+    /// a formula group or with an unsupported cell-record family, multiple styles
+    /// relationships, and malformed style records.
     pub fn set_format(&mut self, reference: Reference, format: &super::Format) -> Result<bool> {
         format.validate()?;
         if format.is_empty() {
@@ -790,9 +794,14 @@ impl Edit {
             Some(styles) if styles.changed => {
                 let mut package = self.base.opc_package().clone();
                 crate::signature_policy::ensure_unsigned(&package)?;
-                package
-                    .get_part_mut(&styles.uri)?
-                    .set_blob(styles.bytes.clone());
+                let uri = match &styles.uri {
+                    Some(uri) => uri.clone(),
+                    None => super::resources::ensure_styles_part(
+                        &mut package,
+                        self.base.raw_limits_value(),
+                    )?,
+                };
+                package.get_part_mut(&uri)?.set_blob(styles.bytes.clone());
                 Some(package)
             },
             _ => None,

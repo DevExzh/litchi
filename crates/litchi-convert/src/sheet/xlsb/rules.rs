@@ -215,10 +215,18 @@ fn validation_binary<'a>(
                 return None;
             }
             out.string_list = true;
-            let binary = match choices.entry(list.as_str()) {
+            // A PtgStr holds at most 255 UTF-16 units. Longer literal lists
+            // belong in the BrtDValList override immediately before BrtDVal.
+            let inline = if list.encode_utf16().count() > 255 {
+                out.list_formula = Some(list.clone());
+                ""
+            } else {
+                list.as_str()
+            };
+            let binary = match choices.entry(inline) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(dv::Validation::inline_choices(list).ok()?)
+                    entry.insert(dv::Validation::inline_choices(inline).ok()?)
                 },
             };
             out.formula1_binary = Some(binary.clone());
@@ -232,12 +240,70 @@ fn validation_binary<'a>(
     Some(out)
 }
 
+fn add_validation(target: &mut litchi_xlsb::builder::Worksheet, out: dv::Validation) -> bool {
+    if out.list_formula.is_none() {
+        return target.try_add_compiled_validation(out).is_ok();
+    }
+    // An override adds a separate record, so it cannot use the single-payload cache.
+    if target.data_validations().len() >= 65_534 || out.validate_for_write(Limits::DEFAULT).is_err()
+    {
+        return false;
+    }
+    target.add_data_validation(out);
+    true
+}
+
+/// Excel's core icon sets have the same order in ST_IconSetType and BIFF12.
+pub(in crate::sheet) fn icons(
+    icons: &litchi_xlsx::conditional_formatting::Icons<
+        litchi_xlsx::conditional_formatting::IconSet,
+    >,
+    ranges: &[Range],
+    stop: bool,
+) -> Option<cf::Formatting> {
+    use litchi_xlsx::conditional_formatting::ValueKind;
+    let thresholds = icons
+        .thresholds
+        .iter()
+        .map(|threshold| {
+            let kind = match threshold.kind {
+                ValueKind::Number => 1,
+                ValueKind::Percent => 4,
+                ValueKind::Percentile => 5,
+                _ => return None,
+            };
+            let text = threshold.value.as_ref()?;
+            if !text.parse::<f64>().ok()?.is_finite() {
+                return None;
+            }
+            let mut value = cf::Value::new(kind, Some(text.clone()));
+            value.greater_than_or_equal = threshold.greater_than_or_equal;
+            Some(value)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut set = cf::IconSet::new(icons.set as u8, thresholds);
+    set.reverse = icons.reverse;
+    set.show_value = icons.show_value;
+    let mut rule = cf::Rule::new(cf::RuleType::IconSet, 1);
+    rule.icon_set = Some(set);
+    rule.stop_if_true = stop;
+    let mut group = cf::Formatting::new(ranges.iter().map(Range::text).collect());
+    group.add_rule(rule);
+    let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
+    cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&group)).ok()?;
+    Some(group)
+}
+
 pub(super) fn write(
     source: &Sheet,
     sheet: usize,
+    storage: Option<&crate::sheet::model::SheetStorage>,
     context: &BuilderContext,
     unavailable: &HashSet<usize>,
-    target: &mut litchi_xlsb::builder::Worksheet,
+    (target, styles): (
+        &mut litchi_xlsb::builder::Worksheet,
+        &mut litchi_xlsb::builder::StylesWriter,
+    ),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let compile = |f: &Expr, base: Range| {
@@ -253,7 +319,7 @@ pub(super) fn write(
     let mut choices = HashMap::new();
     for (index, v) in source.validations.iter().enumerate() {
         if let Some(out) = validation_binary(v, &mut choices, compile)
-            && target.try_add_compiled_validation(out).is_ok()
+            && add_validation(target, out)
         {
             report_validation_origin(v, sheet, index, rec)?;
             rec.converted(Category::DataValidation, 1);
@@ -270,11 +336,14 @@ pub(super) fn write(
     for (index, v) in source.conditional_formats.iter().enumerate() {
         let location = Location::SheetObject { sheet, index };
         let parsed = (|| {
-            if v.style != Dxf::default() {
-                return None;
-            }
             let base = *v.ranges.first()?;
-            let priority = u32::try_from(index + 1).ok()?;
+            let priority = storage
+                .and_then(|s| {
+                    s.priorities
+                        .get(rec.source_rule(sheet, Category::ConditionalFormatting, index))
+                        .copied()
+                })
+                .unwrap_or(u32::try_from(index + 1).ok()?);
             let (mut rule, formulas) = match &v.rule {
                 CfRule::Expression(expr) => (
                     cf::Rule::new(cf::RuleType::Expression, priority),
@@ -298,9 +367,21 @@ pub(super) fn write(
             out.rules.push(rule);
             let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
             cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&out)).ok()?;
+            if v.style != Dxf::default() {
+                let style = crate::sheet::xls::binary_styles::style(&v.style)?;
+                out.rules[0].dxf_id = Some(styles.add_differential(&style).ok()?);
+            }
             Some(out)
         })();
         if let Some(mut out) = parsed {
+            // Only the common font and solid fill properties are projected.
+            if out.rules[0].dxf_id.is_some() {
+                rec.degraded(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::Approximated,
+                )?;
+            }
             let slot = *slots.entry(v.ranges.as_slice()).or_insert_with(|| {
                 groups.push(cf::Formatting::new(out.ranges.clone()));
                 groups.len() - 1
@@ -313,6 +394,12 @@ pub(super) fn write(
                 location,
                 Reason::NotRepresentable,
             )?;
+        }
+    }
+    if let Some(storage) = storage {
+        for group in &storage.icons {
+            target.add_conditional_formatting(group.clone());
+            rec.converted(Category::ConditionalFormatting, 1);
         }
     }
     for g in groups {

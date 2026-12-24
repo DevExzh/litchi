@@ -5,14 +5,13 @@
 use super::super::lexer::{ControlWord, Token};
 use super::super::limits::SourceLimits;
 use super::super::types::{
-    Alignment, AnimatedTextEffect, AssociatedCharacterFormatting, CharacterGrid, CharacterType,
-    Color, ColorRef, ColorTable, EmbeddedFont, EmbeddedFontFormat, EmphasisMark, FitText, Font,
-    FontCharset, FontFamily, FontPage, FontPitch, FontRef, FontTable, FontTheme, Formatting,
-    MAX_PARAGRAPH_DROP_CAP_LINES, Paragraph, ParagraphDropCap, ParagraphDropCapKind,
-    ParagraphFontAlignment, ParagraphFrame, ParagraphFrameHorizontalPosition,
-    ParagraphFrameHorizontalReference, ParagraphFrameTextFlow, ParagraphFrameVerticalPosition,
-    ParagraphFrameVerticalReference, ParagraphFrameWrap, ParagraphWrapping, RevisionMetadata,
-    StyleBlock, TextDirection, UnderlineStyle,
+    Alignment, AnimatedTextEffect, CharacterGrid, CharacterType, Color, ColorRef, ColorTable,
+    EmbeddedFont, EmbeddedFontFormat, EmphasisMark, FitText, Font, FontCharset, FontFamily,
+    FontPage, FontPitch, FontRef, FontTable, FontTheme, Formatting, MAX_PARAGRAPH_DROP_CAP_LINES,
+    Paragraph, ParagraphDropCap, ParagraphDropCapKind, ParagraphFontAlignment, ParagraphFrame,
+    ParagraphFrameHorizontalPosition, ParagraphFrameHorizontalReference, ParagraphFrameTextFlow,
+    ParagraphFrameVerticalPosition, ParagraphFrameVerticalReference, ParagraphFrameWrap,
+    ParagraphWrapping, RevisionMetadata, StyleBlock, TextDirection, UnderlineStyle,
 };
 use bumpalo::Bump;
 use litchi_codepage::Mbcs;
@@ -815,6 +814,9 @@ enum ParsedBodyStoryEvent {
 struct State {
     /// Current character formatting
     formatting: Formatting,
+    /// A direction or complex-script selector starts a new association
+    /// even inside a group that inherited an East Asian character type.
+    font_selector: Option<CharacterType>,
     /// A zero foreground index can mean either automatic or explicit cf0.
     explicit_zero: bool,
     /// Whether generic border controls currently belong to `chbrdr`.
@@ -1554,12 +1556,36 @@ fn associated_required_u16(raw_value: Option<i32>, name: &str, maximum: i32) -> 
 }
 
 fn apply_associated_character_control(
-    formatting: &mut AssociatedCharacterFormatting,
+    state: &mut State,
     control: &ControlWord<'_>,
 ) -> crate::Result<bool> {
     use crate::{AssociatedCharacterBaseline as Baseline, AssociatedUnderlineStyle as Underline};
+    let formatting = &mut state.formatting.associated;
 
     match control {
+        ControlWord::LowAnsiCharacter(_) => {
+            state.font_selector = Some(CharacterType::LowAnsi);
+            return Ok(false);
+        },
+        ControlWord::HighAnsiCharacter(_) => {
+            state.font_selector = Some(CharacterType::HighAnsi);
+            return Ok(false);
+        },
+        ControlWord::DoubleByteCharacter(_) => {
+            state.font_selector = Some(CharacterType::DoubleByte);
+            return Ok(false);
+        },
+        ControlWord::RightToLeftCharacter
+        | ControlWord::LeftToRightCharacter
+        | ControlWord::FontComplexScript(_)
+        | ControlWord::Plain => {
+            state.font_selector = None;
+            return Ok(false);
+        },
+        ControlWord::FontNumber(value) => {
+            state.select_font(*value as u16, false);
+            return Ok(false);
+        },
         ControlWord::AssociatedBold(value) => {
             formatting.bold = Some(associated_toggle(*value, "ab")?);
         },
@@ -1591,7 +1617,9 @@ fn apply_associated_character_control(
             formatting.expansion_quarter_points = Some(expansion as i16);
         },
         ControlWord::AssociatedFontNumber(value) => {
-            formatting.font_ref = Some(associated_font_ref(*value)?);
+            let id = associated_font_ref(*value)?;
+            formatting.font_ref = Some(id);
+            state.select_font(id, true);
         },
         ControlWord::AssociatedFontSize(value) => {
             formatting.font_size = Some(associated_font_size(*value)?);
@@ -1647,10 +1675,24 @@ fn apply_associated_character_control(
     Ok(true)
 }
 
+impl State {
+    fn select_font(&mut self, id: u16, associated: bool) {
+        let slot = match self.font_selector {
+            Some(CharacterType::LowAnsi) => &mut self.formatting.script_fonts[0],
+            Some(CharacterType::HighAnsi) => &mut self.formatting.script_fonts[1],
+            Some(CharacterType::DoubleByte) => &mut self.formatting.script_fonts[2],
+            None if associated => &mut self.formatting.script_fonts[3],
+            None => return,
+        };
+        *slot = id.checked_add(1).and_then(NonZeroU16::new);
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
             formatting: Formatting::default(),
+            font_selector: None,
             explicit_zero: false,
             character_border_active: false,
             character_border_seen: 0,
