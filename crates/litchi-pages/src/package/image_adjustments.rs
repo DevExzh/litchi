@@ -24,7 +24,7 @@ use litchi_iwa_common::shape::image::{ImageAdjustment, ImageAdjustments, ImageEn
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
-use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
+use litchi_iwa_core::{ArchiveObject, RawMessage, SnappyStream};
 use thiserror::Error as ThisError;
 
 use super::Package;
@@ -2421,7 +2421,7 @@ mod tests {
         )
         .unwrap();
         object.header_length = 11;
-        let archive = Archive {
+        let archive = litchi_iwa_core::Archive {
             objects: vec![object.clone()],
         };
         let (clone_allocations, clone_retained) = archive_clone_requirements(&archive, 37).unwrap();
