@@ -1,15 +1,31 @@
 //! Replace only a reproducible main sequence. Unknown behaviors, media,
 //! timing extensions and interactive sequences must never be flattened.
-use super::{Edit, Part};
+use super::Edit;
 use crate::animations::{self, Limits, Playback, Sequence};
 use crate::opened::xml;
 use crate::{Error, Result};
 use std::collections::{BTreeSet, HashMap};
 
 fn read(xml: &[u8], limits: Limits) -> Result<Vec<Playback>> {
-    let seq = Sequence::parse_slide_xml_strict(xml, limits)?;
+    reproducible(Sequence::parse_slide_xml(xml, limits)?, limits)
+}
+
+fn targets(seq: Sequence) -> Result<Vec<Playback>> {
+    let repairs = seq.tolerance_report();
+    if repairs.unrecorded() != 0
+        || repairs
+            .defects()
+            .iter()
+            .any(|d| seq.animations.iter().any(|e| e.shape_id == d.context))
+    {
+        return Err(animations::unsupported());
+    }
+    Ok(seq.into_playback())
+}
+
+fn reproducible(seq: Sequence, limits: Limits) -> Result<Vec<Playback>> {
     let raw = seq.preserved_timing_xml().unwrap_or_default().to_owned();
-    let effects = seq.into_playback();
+    let effects = targets(seq)?;
     if animations::render(&effects, limits.max_output_bytes)? != raw {
         return Err(animations::unsupported());
     }
@@ -28,7 +44,7 @@ fn replace(xml: &[u8], old: &[Playback], effects: &[Playback], limits: Limits) -
         return Err(animations::unsupported());
     }
     let (out, _) = xml::splice(xml, &range, range.clone(), replacement.as_bytes())?;
-    let parsed = Sequence::parse_slide_xml_strict(&out, limits)?.into_playback();
+    let parsed = targets(Sequence::parse_slide_xml(&out, limits)?)?;
     if parsed != effects {
         return Err(animations::unsupported());
     }
@@ -82,7 +98,7 @@ pub(in crate::opened) fn remove(
 ) -> Result<Vec<u8>> {
     let limits = Limits {
         max_output_bytes: max.min(Limits::DEFAULT.max_output_bytes),
-        ..Default::default()
+        ..Limits::DEFAULT
     };
     let old = read(xml, limits)?;
     let mut next = old.clone();
@@ -94,7 +110,7 @@ pub(in crate::opened) fn remove(
     replace(candidate, &old, &next, limits)
 }
 
-pub(crate) fn renumber(effects: &mut [Playback]) {
+fn renumber(effects: &mut [Playback]) {
     for (index, e) in effects.iter_mut().enumerate() {
         e.timing.order = index as u32 + 1;
     }
@@ -109,7 +125,15 @@ pub(super) fn copy(
     if memchr::memmem::find(source, b"timing").is_none() {
         return Ok(());
     }
-    let effects = read(source, limits)?;
+    let sequence = Sequence::parse_slide_xml(source, limits)?;
+    if !sequence
+        .animations
+        .iter()
+        .any(|e| map.contains_key(&e.shape_id))
+    {
+        return Ok(());
+    }
+    let effects = reproducible(sequence, limits)?;
     let old = read(dest, limits)?;
     let mut next = old.clone();
     for mut e in effects {

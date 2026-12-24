@@ -100,6 +100,9 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
             buf.push_str(END);
             start = end;
         }
+        if start > u64::from(super::MAX_TIMING_MILLISECONDS) {
+            return Err(unsupported());
+        }
         if i == 0 || e.trigger != Trigger::WithPrevious {
             id += 1;
             write!(buf, r#"<p:par><p:cTn id="{id}" fill="hold"><p:stCondLst><p:cond delay="{start}"/></p:stCondLst><p:childTnLst>"#).unwrap();
@@ -158,6 +161,7 @@ impl Playback {
             None => match (class, preset) {
                 ("entr" | "exit", 4 | 6 | 8 | 13) => 16,
                 ("entr" | "exit", 21) => 4,
+                ("entr" | "exit", 3 | 5 | 19) => 10,
                 _ => 0,
             },
         };
@@ -197,6 +201,42 @@ impl Playback {
         }
         match (class, preset) {
             ("entr" | "exit", 1) => {},
+            ("entr" | "exit", 11 | 19 | 26 | 30) | ("emph", 26 | 32 | 34) => {
+                let (attr, frames): (&str, &[&str]) = match (class, preset) {
+                    ("emph", 26) => ("ppt_w", &["#ppt_w", "1.15*#ppt_w", "#ppt_w"]),
+                    ("emph", 32) => ("r", &["0", "5", "-5", "5", "0"]),
+                    ("emph", 34) => (
+                        "ppt_y",
+                        &["#ppt_y", "#ppt_y-0.05", "#ppt_y", "#ppt_y+0.05", "#ppt_y"],
+                    ),
+                    (_, 11) => ("style.opacity", &["0", "1", "0"]),
+                    (_, 19) => ("ppt_w", &["0", "#ppt_w", "0", "#ppt_w"]),
+                    (_, 26) => (
+                        "ppt_y",
+                        &[
+                            "0-#ppt_h/2",
+                            "#ppt_y",
+                            "#ppt_y-0.15",
+                            "#ppt_y",
+                            "#ppt_y-0.04",
+                            "#ppt_y",
+                        ],
+                    ),
+                    _ => ("ppt_y", &["#ppt_y+0.15", "#ppt_y-0.03", "#ppt_y"]),
+                };
+                axis(out, id, dur, &target, attr, frames, exit);
+                if class == "emph" && preset == 26 {
+                    axis(
+                        out,
+                        id,
+                        dur,
+                        &target,
+                        "ppt_h",
+                        &["#ppt_h", "1.15*#ppt_h", "#ppt_h"],
+                        false,
+                    );
+                }
+            },
             ("entr" | "exit", 2) => {
                 let (x, y) = match e.direction {
                     Some(Direction::Left) => ("0-#ppt_w/2", "#ppt_y"),
@@ -205,15 +245,16 @@ impl Playback {
                     Some(Direction::Down) => ("#ppt_x", "1+#ppt_h/2"),
                     _ => return Err(unsupported()),
                 };
-                for (axis, off) in [("ppt_x", x), ("ppt_y", y)] {
-                    let on = format!("#{axis}");
-                    let (a, b) = if exit {
-                        (on.as_str(), off)
-                    } else {
-                        (off, on.as_str())
-                    };
-                    *id += 1;
-                    write!(out,r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{id}" dur="{dur}" fill="hold"/>{target}<p:attrNameLst><p:attrName>{axis}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:strVal val="{a}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="{b}"/></p:val></p:tav></p:tavLst></p:anim>"#).unwrap();
+                for (axis_name, off) in [("ppt_x", x), ("ppt_y", y)] {
+                    axis(
+                        out,
+                        id,
+                        dur,
+                        &target,
+                        axis_name,
+                        &[off, &format!("#{axis_name}")],
+                        exit,
+                    );
                 }
             },
             _ => {
@@ -224,7 +265,7 @@ impl Playback {
                     ("emph",8) => write!(out,r#"<p:animRot by="21600000">{behavior}<p:attrNameLst><p:attrName>r</p:attrName></p:attrNameLst></p:cBhvr></p:animRot>"#).unwrap(),
                     ("emph",6) => write!(out,r#"<p:animScale>{behavior}</p:cBhvr><p:by x="150000" y="150000"/></p:animScale>"#).unwrap(),
                     ("entr"|"exit",23) => {
-                        let (from,to) = if exit { (100000,0) } else { (0,100000) };
+                        let (from,to) = match (exit,subtype){(true,32)=>(100000,0),(true,_)=>(100000,200000),(false,32)=>(200000,100000),_=>(0,100000)};
                         write!(out,r#"<p:animScale>{behavior}</p:cBhvr><p:from x="{from}" y="{from}"/><p:to x="{to}" y="{to}"/></p:animScale>"#).unwrap();
                     },
                     ("path",_) => {
@@ -249,4 +290,28 @@ impl Playback {
         out.push_str(END);
         Ok(())
     }
+}
+
+fn axis(
+    out: &mut String,
+    id: &mut u32,
+    dur: u32,
+    target: &str,
+    attr: &str,
+    frames: &[&str],
+    reverse: bool,
+) {
+    *id += 1;
+    write!(out,r#"<p:anim calcmode="lin" valueType="num"><p:cBhvr additive="base"><p:cTn id="{id}" dur="{dur}" fill="hold"/>{target}<p:attrNameLst><p:attrName>{attr}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst>"#).unwrap();
+    let last = frames.len() - 1;
+    for i in 0..=last {
+        let tm = i * 100000 / last;
+        let v = frames[if reverse { last - i } else { i }];
+        write!(
+            out,
+            r#"<p:tav tm="{tm}"><p:val><p:strVal val="{v}"/></p:val></p:tav>"#
+        )
+        .unwrap();
+    }
+    out.push_str("</p:tavLst></p:anim>");
 }

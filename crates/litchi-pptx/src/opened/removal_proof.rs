@@ -182,6 +182,19 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         Err(Error::Refused(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
+    // Reproduce the timing deletion from the original tree alone. The
+    // remaining bytes must still pass the ordinary pair comparison.
+    let normalized_complete = if memchr::memmem::find(complete, b"timing").is_some()
+        && let Ok(next) = super::transaction::animation::remove(
+            complete,
+            &normalized_complete,
+            &removed_ids,
+            shape_limits.output_bytes(),
+        ) {
+        next
+    } else {
+        normalized_complete
+    };
     let Some(normalized_candidate) = strip_text_box_suffix(
         candidate,
         &candidate_roots[retained_count..],
