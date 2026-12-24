@@ -55,6 +55,19 @@ const INITIAL_RUN_KEYS: &[&str] = &[
     "rStyle",
 ];
 
+/// The initial-run properties that `set` also applies to every run of a
+/// paragraph; the others stay add-only.
+const SETTABLE_RUN_KEYS: &[&str] = &[
+    "font",
+    "size",
+    "bold",
+    "italic",
+    "color",
+    "underline",
+    "strike",
+    "highlight",
+];
+
 fn package(document: &str) -> Vec<u8> {
     let content_types = format!(
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{WORD_MAIN}"/></Types>"#
@@ -292,10 +305,14 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
     for key in INITIAL_RUN_KEYS {
         let property = paragraph
             .property(litchi_ops::Key::wire(*key))
-            .unwrap_or_else(|| panic!("missing paragraph add-only property {key}"));
+            .unwrap_or_else(|| panic!("missing paragraph initial-run property {key}"));
         assert!(property.add(), "paragraph {key} is not add-capable");
         assert!(!property.get(), "paragraph {key} leaked into get");
-        assert_eq!(property.set(), *key == "font", "paragraph {key}");
+        assert_eq!(
+            property.set(),
+            SETTABLE_RUN_KEYS.contains(key),
+            "paragraph {key}"
+        );
     }
 
     let openers: [(&str, fn() -> File, bool); 2] =
