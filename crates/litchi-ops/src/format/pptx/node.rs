@@ -48,13 +48,13 @@ use super::Pptx;
 use super::children::{Children, Listing};
 use super::owner::SlideFacts;
 use super::spec::{
-    AXIS_PROPS, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
+    AXIS_PROPS, CELL_READ_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
-    PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
-    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS, SLIDE_READ_PROPS,
-    SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey, TABLE_READ_PROPS, THEME_PROPS,
-    TableKey,
+    PARAGRAPH_READ_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey,
+    ROW_PROPS, RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_READ_PROPS,
+    SLIDE_READ_PROPS, SLIDE_SIZE, SMARTART_PROPS, ShapeKey, SlideKey, SmartArtKey,
+    TABLE_READ_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -1614,8 +1614,8 @@ impl<'f> Node<'f> {
                 ),
             },
             Item::Paragraph(text) => match text.paragraph() {
-                Some(paragraph) => (PARAGRAPH_PROPS, PropKind::Paragraph(paragraph)),
-                None => (PARAGRAPH_PROPS, PropKind::Empty),
+                Some(paragraph) => (PARAGRAPH_READ_PROPS, PropKind::Paragraph(paragraph)),
+                None => (PARAGRAPH_READ_PROPS, PropKind::Empty),
             },
             Item::Run(text) => match text.run() {
                 Some(run) => (
@@ -1637,7 +1637,7 @@ impl<'f> Node<'f> {
                     .transpose()?
                     .unwrap_or_default();
                 (
-                    CELL_PROPS,
+                    CELL_READ_PROPS,
                     PropKind::Cell(
                         selected
                             .map(|cell| cell.properties())

@@ -72,12 +72,14 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Value> {
 impl Unknown {
     /// Resolve padded scheme and preset names for display without changing
     /// the retained fragment or the ordinary local property projection.
+    #[cold]
     pub fn display_color(&self) -> Option<Value> {
         let value = decode(self.as_xml(), MAX_TRANSFORMS, true).ok()?;
         (!value.is_unknown()).then_some(value)
     }
 }
 
+#[inline(never)]
 fn decode(validated: &[u8], max_transforms: usize, trim_names: bool) -> Result<Value> {
     let mut reader = Reader::from_reader(validated);
 
@@ -158,6 +160,7 @@ pub fn write(value: &Value, limits: &Limits) -> Result<Vec<u8>> {
     Ok(output.into_bytes())
 }
 
+#[inline(never)]
 fn read_choice(
     reader: &mut Reader<&[u8]>,
     element: &BytesStart<'_>,

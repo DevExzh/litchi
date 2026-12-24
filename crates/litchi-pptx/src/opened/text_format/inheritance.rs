@@ -87,6 +87,7 @@ impl TextStyles {
         Self::scoped(xml, &NamespaceResolver::default())
     }
 
+    #[cold]
     fn scoped(xml: &[u8], inherited: &NamespaceResolver) -> crate::Result<Self> {
         let node = root(xml)?;
         let scope = element_scope(xml, &node, inherited)?;

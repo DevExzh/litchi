@@ -36,6 +36,10 @@ fn font(theme: &Theme, major: bool, script: &str) -> Option<Value<'static>> {
     })
 }
 
+// Keep the cascade and its temporary values out of the shared projection
+// used by every query result and every child of a view.
+#[cold]
+#[inline(never)]
 pub(super) fn read(node: &Node<'_>) -> Values {
     let file = node.file();
     let (tree, paragraph, run, cell) = match node.item() {
@@ -214,6 +218,7 @@ const COUNT: usize = RUN.len() + PARA.len();
 const SIZE: usize = 4;
 const COLOR: usize = 5;
 
+#[inline(never)]
 fn value(
     i: usize,
     para: Option<&ParagraphProperties>,

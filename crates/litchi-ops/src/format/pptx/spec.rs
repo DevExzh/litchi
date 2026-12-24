@@ -1452,9 +1452,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_CAPABILITY_PROPS
-                .split_at(SHAPE_CAPABILITY_PROPS.len() - 1)
-                .0,
+            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 3).0,
         ),
         element(
             Placeholder,
@@ -1468,9 +1466,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/placeholder[TYPE]",
                 "/slide[N]/placeholder[@type=TYPE][@idx=K]",
             ],
-            PLACEHOLDER_CAPABILITY_PROPS
-                .split_at(PLACEHOLDER_CAPABILITY_PROPS.len() - 1)
-                .0,
+            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 1).0,
         ),
         element(
             Picture,
@@ -1510,7 +1506,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
-            CELL_PROPS,
+            CELL_READ_PROPS,
         ),
         element(
             Chart,
@@ -1574,7 +1570,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
                 "/slide[N]/notes/paragraph[N]",
             ],
-            PARAGRAPH_PROPS,
+            PARAGRAPH_READ_PROPS,
         ),
         element(
             Run,
@@ -2262,7 +2258,9 @@ pub(super) static PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     5,
 > = crate::registry::Table::new(paragraph_write_entries(), PARAGRAPH_WRITE_ALIASES);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(super) static PARAGRAPH_READ_PROPS: &[PropSpec] =
+    PARAGRAPH_CAPABILITY_PROPS.split_at(PARAGRAPH_PROPS.len()).0;
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 12;
 const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE_COUNT] {
@@ -2406,7 +2404,8 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
 };
 pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
-pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(super) static CELL_READ_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS.split_at(CELL_PROPS.len()).0;
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
@@ -2642,16 +2641,15 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
 };
 pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
-// Navigation and the registry share each completed table. Only the
-// trailing write-only text entry has no corresponding ShapeKey.
-pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
-    &keys::extend::<{ SHAPE_WRITE_COUNT + keys::TEXT.len() - 2 }>(
-        &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable()),
-        SHAPE_PROPS.len(),
-        keys::TEXT,
-    );
-pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
-    SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
+// Shapes and placeholders share one read table. The last three entries
+// are the two placeholder-only fields and the write-only text assignment.
+static SHAPE_FIELDS: &[PropSpec] = &keys::extend::<{ SHAPE_WRITE_COUNT + keys::TEXT.len() }>(
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable()),
+    SHAPE_PROPS.len(),
+    keys::TEXT,
+);
+pub(crate) const SHAPE_READ_PROPS: &[PropSpec] = SHAPE_FIELDS.split_at(SHAPE_PROPS.len()).0;
+
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
 pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
     &SHAPE_WRITE_TABLE.prop_aliases();
@@ -2661,19 +2659,22 @@ pub(crate) const CELL_PROP_ALIASES: &[crate::registry::PropAlias] =
     &CELL_WRITE_TABLE.prop_aliases();
 pub(crate) const RUN_PROP_ALIASES: &[crate::registry::PropAlias] = &RUN_WRITE_TABLE.prop_aliases();
 
-/// The placeholder's capability rows: the shape's, with `add` only for the
-/// keys a new placeholder takes, `phType` and `text`.
-const fn placeholder_capability_props() -> [PropSpec; SHAPE_WRITE_COUNT] {
-    let mut props = SHAPE_WRITE_TABLE.readable();
-    let mut index = 0;
-    while index < props.len() {
-        let mut access = props[index].access;
-        access.add = const_eq(props[index].name, "phType") || const_eq(props[index].name, "text");
-        props[index].access = access;
-        index += 1;
-    }
-    props
-}
+// Only schema and capability consumers need the two different add
+// policies. Keep one shared projection of each for the whole process.
+pub(super) static SHAPE_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =
+    std::sync::LazyLock::new(|| {
+        let mut props = SHAPE_FIELDS.to_vec();
+        props.drain(props.len() - 3..props.len() - 1);
+        props
+    });
+pub(super) static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =
+    std::sync::LazyLock::new(|| {
+        let mut props = SHAPE_FIELDS.to_vec();
+        for prop in &mut props {
+            prop.access.add = matches!(prop.name, "phType" | "text");
+        }
+        props
+    });
 
 pub(super) const fn const_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
@@ -2717,14 +2718,6 @@ pub(super) const PLACEHOLDER_ADD_TABLE: crate::registry::Table<PlaceholderSetter
             entry: 0,
         }],
     );
-pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &keys::extend::<
-    { SHAPE_WRITE_COUNT + keys::TEXT.len() },
->(
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props()),
-    SHAPE_PROPS.len(),
-    keys::TEXT,
-);
-
 #[derive(Clone, Copy)]
 pub(super) enum SlideProperty {
     Layout,
