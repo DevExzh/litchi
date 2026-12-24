@@ -1317,7 +1317,20 @@ use crate::format::workbook::dimensions;
 pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
-pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
+pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
+    p[0].access.add = true;
+    p[1].access.add = true;
+    [
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        super::structure::grid::COLS.readable(),
+    ]
+};
 
 const fn with_props(
     element: &'static ElementSpec<Kind>,

@@ -180,6 +180,14 @@ impl Run {
                     Ok(Some(match (item, self.last) {
                         (Item::Run(_), Some(paragraph)) => run_path(paragraph, position),
                         _ => {
+                            // The native tail counts every w:p, including display math.
+                            let position = match self.last {
+                                Some(last) => Position::new(last.get() + 1),
+                                None => super::story::body_paragraph(
+                                    &self.base,
+                                    litchi_docx::document::BodyAnchor::End,
+                                )?,
+                            };
                             self.last = Some(position);
                             paragraph_path(position)
                         },
@@ -214,25 +222,23 @@ pub(super) fn direct_body_edit(base: &Docx, budget: usize) -> Result<Option<Work
     body_edit(base, budget, false)
 }
 
-/// An edit of a body whose visible paragraph ordinals are native paragraph
-/// positions, with `tables` also between tables.
-fn body_edit(base: &Docx, budget: usize, tables: bool) -> Result<Option<WorkEdit>> {
+/// Appends only need a proven body end. Reordering also needs the visible
+/// and native paragraph positions to coincide.
+fn body_edit(base: &Docx, budget: usize, appending: bool) -> Result<Option<WorkEdit>> {
     if base.signature() != crate::format::signature::Signature::Unsigned {
         return Ok(None);
     }
     let editor = base.edit_with_snapshot_budget(budget)?;
     let blocks = super::nav::load_body(base)?;
     let edit = WorkEdit::from(editor)?;
+    if appending {
+        return Ok(blocks.raw_positions_proven().then_some(edit));
+    }
     let source = match &edit {
         WorkEdit::Eager(edit) => edit.source()?,
         WorkEdit::Source(edit) => edit.source()?,
     };
-    let direct = if tables {
-        blocks.has_native_paragraph_positions(&source)
-    } else {
-        blocks.has_direct_paragraph_layout(&source)
-    };
-    Ok(direct.then_some(edit))
+    Ok(blocks.has_direct_paragraph_layout(&source).then_some(edit))
 }
 
 pub(super) fn check_changed_policy(base: &Docx) -> Result<()> {

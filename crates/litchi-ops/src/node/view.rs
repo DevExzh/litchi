@@ -319,12 +319,16 @@ impl<'n, 'f> View<'n, 'f> {
     }
 
     /// The `format` member: typed entries in the order of the kind's
-    /// property table, local (not effective) properties only.
+    /// property table. A direct PPTX get above depth zero includes inherited text.
     ///
     /// # Errors
     ///
     /// The leaf's error when parsing the node's property set fails.
     pub fn format(&self) -> Result<Format<'n>> {
+        #[cfg(feature = "pptx")]
+        if let Node::Pptx(node) = self.node {
+            return node.view_format(self.options.depth);
+        }
         Project::format(self.node)
     }
 

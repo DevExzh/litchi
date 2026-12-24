@@ -56,6 +56,7 @@ debug_variants!(
         Outline,
         SheetName,
         Invalid,
+        TableFormulaReference,
         Uri,
         Internal,
         DurablePatch,

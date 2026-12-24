@@ -1,5 +1,10 @@
 //! Exact-source formatting of top-level table definitions.
 
+mod replay;
+mod structure;
+pub use replay::BodyTables;
+pub use structure::TableChange;
+
 use super::{Change, Commit, Edit, Error, splice_body_ranges};
 use crate::lexer::{ControlWord as C, Lexer, Token};
 use crate::table::{Row, Table};
@@ -685,38 +690,43 @@ fn unchanged(left: &Table<'_>, right: &Table<'_>, t: usize, rows: &Selection) ->
     }
     for (r, (a, b)) in left.rows().iter().zip(right.rows()).enumerate() {
         let selected = rows.get(&(t, r));
-        if a.cell_count() != b.cell_count() || (selected.is_none() && !same_format(a, b)) {
+        if a.cell_count() != b.cell_count() || !same_row(a, b, selected, rows) {
             return false;
         }
-        for (i, (x, y)) in a.cells().iter().zip(b.cells()).enumerate() {
-            if x.text() != y.text()
-                || x.paragraphs() != y.paragraphs()
-                || x.nested_tables().len() != y.nested_tables().len()
-            {
+    }
+    true
+}
+
+fn same_row(a: &Row<'_>, b: &Row<'_>, selected: Option<&Vec<usize>>, rows: &Selection) -> bool {
+    if selected.is_none() && !same_format(a, b) {
+        return false;
+    }
+    for (i, (x, y)) in a.cells().iter().zip(b.cells()).enumerate() {
+        if x.text() != y.text()
+            || x.paragraphs() != y.paragraphs()
+            || x.nested_tables().len() != y.nested_tables().len()
+        {
+            return false;
+        }
+        for (u, v) in x.nested_tables().iter().zip(y.nested_tables()) {
+            if u.text_offset != v.text_offset || !unchanged(&u.table, &v.table, usize::MAX, rows) {
                 return false;
             }
-            for (u, v) in x.nested_tables().iter().zip(y.nested_tables()) {
-                if u.text_offset != v.text_offset
-                    || !unchanged(&u.table, &v.table, usize::MAX, rows)
-                {
-                    return false;
-                }
-            }
-            if selected.is_some_and(|cells| cells.is_empty() || cells.binary_search(&i).is_ok()) {
-                continue;
-            }
-            if x.layout() != y.layout()
-                || x.padding() != y.padding()
-                || x.spacing() != y.spacing()
-                || x.shading() != y.shading()
-                || x.borders() != y.borders()
-                || x.merge() != y.merge()
-                || x.revision() != y.revision()
-                || x.preferred_width() != y.preferred_width()
-                || (selected.is_none() && x.right_boundary() != y.right_boundary())
-            {
-                return false;
-            }
+        }
+        if selected.is_some_and(|cells| cells.is_empty() || cells.binary_search(&i).is_ok()) {
+            continue;
+        }
+        if x.layout() != y.layout()
+            || x.padding() != y.padding()
+            || x.spacing() != y.spacing()
+            || x.shading() != y.shading()
+            || x.borders() != y.borders()
+            || x.merge() != y.merge()
+            || x.revision() != y.revision()
+            || x.preferred_width() != y.preferred_width()
+            || (selected.is_none() && x.right_boundary() != y.right_boundary())
+        {
+            return false;
         }
     }
     true

@@ -42,7 +42,8 @@ pub struct Applied {
     /// order they were refused: each is the `unsupported_property` error
     /// that refused it, naming the property and, where one exists, a
     /// suggestion. A changed PPT Graph object also reports that its cached
-    /// slide preview needs refreshing, under either policy.
+    /// slide preview needs refreshing, under either policy. Chart defaults
+    /// accepted for compatibility also report unused options under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.
@@ -418,7 +419,8 @@ impl File {
                 let mut item = item;
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
-                    && (verb == Verb::Add || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                    && (matches!(verb, Verb::Remove | Verb::Add)
+                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
                     && items.try_group(&mut item, edit, options, &mut results)?
                 {
                     continue;
@@ -569,7 +571,11 @@ impl File {
                             Err(error) => return Err(error.with_item(index)),
                         }
                     },
-                    Verb::Remove if coalesce => {
+                    Verb::Remove
+                        if coalesce
+                            && (item.props.is_none()
+                                || self.format() != Some(FileFormat::Xlsx)) =>
+                    {
                         let path = match remove_fields(&item) {
                             Ok(path) => path,
                             Err(error) => {
@@ -835,6 +841,14 @@ fn dispatch(
     verb: Verb,
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
+    #[cfg(feature = "xlsx")]
+    if verb == Verb::Remove
+        && format == Some(FileFormat::Xlsx)
+        && let Some(props) = &item.props
+    {
+        xlsx::shift(edit, item, props)?;
+        return Ok(None);
+    }
     let op = admit(verb, item, format)?;
     edit.apply(op)
 }

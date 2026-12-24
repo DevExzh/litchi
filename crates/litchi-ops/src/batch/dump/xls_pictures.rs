@@ -20,13 +20,21 @@ pub(super) fn emit(
     let Ok(reader) = book.owner().sheet_feature_reader() else {
         return false;
     };
+    let warnings = out.warnings.len();
+    for sheet in 0..sheets {
+        if reader.has_chart(sheet) {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedElement,
+                format!("dump skipped charts on /sheet[{}]", sheet + 1),
+            ));
+        }
+    }
     let store = match reader.pictures() {
         Ok(None) => return false,
         Ok(Some(store)) => Some(store),
         Err(_) => None,
     };
     let start = out.items.len();
-    let warnings = out.warnings.len();
     let mut budget = None;
     // Index by the source BLIP slot across all sheets, even when the first
     // frame using that slot cannot be emitted.

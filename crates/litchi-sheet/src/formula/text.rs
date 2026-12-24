@@ -502,6 +502,19 @@ impl Parser {
     fn word(&mut self) -> Result<Expr, ParseError> {
         let start = self.position;
         if let Some(target) = self.try_target() {
+            // A built-in such as LOG10 can also be a cell address. Preserve
+            // intersection syntax unless a known function precedes the call.
+            let end = self.position;
+            if self.skip_spaces() && self.peek() == Some('(') {
+                let name = self.chars[start..end]
+                    .iter()
+                    .collect::<String>()
+                    .to_ascii_uppercase();
+                if super::functions::biff12_by_name(&name).is_some() {
+                    return Ok(Expr::Call(Function::Named(name), self.arguments()?));
+                }
+            }
+            self.position = end;
             return Ok(Expr::Reference(Reference {
                 scope: SheetScope::Local,
                 target,

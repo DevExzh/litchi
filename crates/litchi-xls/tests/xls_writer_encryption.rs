@@ -100,6 +100,21 @@ fn assert_round_trip(profile: EncryptionProfile, password: &str) -> Vec<u8> {
     ));
     let workbook = open(&bytes, Some(password)).unwrap();
     assert_eq!(workbook.worksheet_count(), 2);
+    let stream = workbook_stream(&bytes);
+    for sheet in 0..2 {
+        let index = workbook
+            .xls_worksheet(sheet)
+            .unwrap()
+            .row_block_index()
+            .unwrap()
+            .unwrap();
+        let width = index.index_record().default_column_width_position() as usize;
+        assert_eq!(&stream[width..width + 2], &[0x55, 0]);
+        for block in index.blocks() {
+            let dbcell = block.dbcell().record_position() as usize;
+            assert_eq!(&stream[dbcell..dbcell + 2], &[0xd7, 0]);
+        }
+    }
     let first = workbook.xls_worksheet(0).unwrap();
     assert!(
         matches!(first.get_cell(0, 0).unwrap().value(), CellValue::String(value) if value == "shared text")
