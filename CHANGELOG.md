@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- ODS and FODS users can insert, remove and move rows and columns in filtered sheets and keep database ranges with sheets they rename, move or copy.
 - XLSX users can sort a sheet or range by multiple columns, keep a header row and read or clear the saved sort order.
 - XLSX users can remove cells and ranges, shift cells left or up, and insert or delete whole rows and columns with updates to ordinary A1 references across sheets.
 - RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
