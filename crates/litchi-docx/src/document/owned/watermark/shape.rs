@@ -129,7 +129,10 @@ pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
                         .to_owned(),
                 );
                 values.size = Some(style(path, "font-size").unwrap_or("1pt").to_owned());
-                values.color = Some(match shape.attribute(b"fillcolor") {
+                let color = fill
+                    .and_then(|e| e.attribute(b"color"))
+                    .or_else(|| shape.attribute(b"fillcolor"));
+                values.color = Some(match color {
                     Some(color) if !color.eq_ignore_ascii_case("black") => {
                         color.to_ascii_uppercase()
                     },
@@ -255,33 +258,37 @@ impl Mark<'_> {
             edits.push((e.start, e.tag_end, bytes));
             Ok(())
         };
-        tag(
-            self.shape,
-            [
-                ("style", Some(&shape)),
-                (
-                    "fillcolor",
-                    p.color.as_deref().filter(|_| p.color != old.color),
-                ),
-            ],
-        )?;
+        let color = p.color.as_deref().filter(|c| {
+            p.color != old.color
+                || self
+                    .shape
+                    .attribute(b"fillcolor")
+                    .is_some_and(|v| !v.eq_ignore_ascii_case(c))
+        });
+        tag(self.shape, [("style", Some(&shape)), ("fillcolor", color)])?;
         let data = match self.id {
             Some(id) => (id, image_id),
             None => ("string", p.text.as_deref()),
         };
         tag(self.child, [("style", Some(&path)), data])?;
-        if let Some(opacity) = p.opacity.as_deref()
-            && p.opacity != old.opacity
-        {
-            if let Some(fill) = self.fill {
-                tag(fill, [("opacity", Some(opacity)), ("", None)])?;
-            } else {
-                let fill = format!(
-                    r#"<v:fill xmlns:v="{VML}" opacity="{}"/>"#,
-                    part_scan::escape(opacity)
-                );
-                edits.push((self.shape.tag_end, self.shape.tag_end, fill.into_bytes()));
-            }
+        let opacity = p.opacity.as_deref().filter(|_| p.opacity != old.opacity);
+        if let Some(fill) = self.fill {
+            tag(
+                fill,
+                [
+                    ("opacity", opacity),
+                    (
+                        "color",
+                        color.filter(|_| fill.attribute(b"color").is_some()),
+                    ),
+                ],
+            )?;
+        } else if let Some(opacity) = opacity {
+            let fill = format!(
+                r#"<v:fill xmlns:v="{VML}" opacity="{}"/>"#,
+                part_scan::escape(opacity)
+            );
+            edits.push((self.shape.tag_end, self.shape.tag_end, fill.into_bytes()));
         }
         edits.sort_unstable_by_key(|edit| edit.0);
         for (start, end, bytes) in edits.into_iter().rev() {
@@ -307,7 +314,11 @@ pub(super) fn insert(
     let r = stories::relationships_namespace(strict);
     let para = match picture {
         Some((image, id)) => image.to_header_xml(number, id)?.replacen(TEXT, PICTURE, 1),
-        None => Watermark::text("").to_header_xml(number)?,
+        None => {
+            let mut mark = Watermark::text("");
+            mark.set_color("#000000");
+            mark.to_header_xml(number)?
+        },
     };
     let start = format!(
         r#"<w:p xmlns:w="{w}" xmlns:v="{VML}" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="{r}">"#

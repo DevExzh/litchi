@@ -202,7 +202,7 @@ impl Docx {
             {
                 return Err(refusal("a watermark belongs to the document"));
             }
-            let commit = self.watermark(editor, Some(node.props()), Operation::Add)?;
+            let commit = self.watermark(editor, Some(node.props()), None)?;
             return Ok((commit, Path::from_steps([Step::new("watermark")])));
         }
         let kind = new_kind(node.kind_name())?;

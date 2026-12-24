@@ -547,8 +547,11 @@ impl Docx {
         {
             return Ok(Err(editor));
         }
-        if nodes.len() == 1 && nodes[0].kind == Kind::Watermark {
-            return self.watermark(editor, Some(props), Operation::Set).map(Ok);
+        if let [node] = nodes
+            && let Value::Mark(mark) = &node.value
+            && let MarkValue::Watermark(shape) = mark.as_ref()
+        {
+            return self.watermark(editor, Some(props), Some(shape)).map(Ok);
         }
         if super::inline::KINDS.contains(&nodes[0].kind) {
             return self.change_inline_marks(editor, nodes, Some(props)).map(Ok);
@@ -733,7 +736,7 @@ impl Docx {
             return self.edit_forms(editor, nodes, None);
         }
         if nodes.len() == 1 && nodes[0].kind == Kind::Watermark {
-            return self.watermark(editor, None, Operation::Set);
+            return self.watermark(editor, None, None);
         }
         enum Removal {
             Tab(ElementPath, usize),

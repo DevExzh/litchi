@@ -25,6 +25,7 @@ use litchi_docx::{Field, RunBreakType, RunContent, document::WatermarkShape};
 
 use super::node::{Address, Node, Step, Value};
 use super::spec::Kind;
+use super::watermark::read as watermark;
 use super::{Docx, DocxOwner};
 use crate::error::{Code, Error, Result};
 use crate::node::Value as NodeValue;
@@ -166,8 +167,6 @@ pub(super) fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
         |package| package.document()?.text_boxes(),
     )
 }
-
-use super::watermark::read as watermark;
 
 /// The tab stops of a paragraph value, in its `w:tabs` order.
 fn tab_stops(paragraph: &Value) -> Result<Vec<TabStop>> {

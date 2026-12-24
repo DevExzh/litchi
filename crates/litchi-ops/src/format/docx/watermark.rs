@@ -181,7 +181,14 @@ fn prepare(
                         let bytes = picture::read_source(
                             text,
                             SemanticLimits::default().max_staged_bytes(),
-                        )?;
+                        )
+                        .map_err(|e| {
+                            if e.code() == Code::UnsupportedCapability {
+                                unsupported()
+                            } else {
+                                e
+                            }
+                        })?;
                         image = Some(ImageWatermark::new(bytes).map_err(|_| invalid())?);
                     },
                 }
@@ -206,22 +213,22 @@ impl Docx {
         &self,
         editor: DocxEditor,
         props: Option<&Props<'_>>,
-        op: Operation,
+        current: Option<&WatermarkShape>,
     ) -> Result<Commit> {
-        let add = matches!(op, Operation::Add);
-        let is_image = if add {
-            props.is_some_and(|p| {
-                p.iter()
-                    .any(|(k, _)| TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 8))
-            })
-        } else {
-            read(self)?.is_some_and(|m| m.image_id.is_some())
-        };
-        let prepared = props.map(|p| prepare(p, op, is_image)).transpose()?;
-        let operation = match &prepared {
-            None => WatermarkEdit::Remove,
-            Some((p, img)) if add => WatermarkEdit::Add(p, img.as_ref()),
-            Some((p, img)) => WatermarkEdit::Set(p, img.as_ref()),
+        let prepared;
+        let operation = match (props, current) {
+            (None, _) => WatermarkEdit::Remove,
+            (Some(props), Some(shape)) => {
+                prepared = prepare(props, Operation::Set, shape.image_id.is_some())?;
+                WatermarkEdit::Set(&prepared.0, prepared.1.as_ref())
+            },
+            (Some(props), None) => {
+                let picture = props
+                    .iter()
+                    .any(|(k, _)| TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 8));
+                prepared = prepare(props, Operation::Add, picture)?;
+                WatermarkEdit::Add(&prepared.0, prepared.1.as_ref())
+            },
         };
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(eager) = &mut edit else {
@@ -230,7 +237,31 @@ impl Docx {
                 "a watermark needs the owning package",
             ));
         };
-        eager.edit_watermark(operation)?;
+        if let Err(error) = eager.edit_watermark(operation) {
+            use litchi_docx::document::{Error as Leaf, Refusal};
+            if matches!(
+                error,
+                Leaf::Refused {
+                    reason: Refusal::StoryReference,
+                    ..
+                }
+            ) {
+                if matches!(operation, WatermarkEdit::Add(..)) {
+                    return Err(Error::new(
+                        Code::DuplicateName,
+                        "the document already has a watermark",
+                    ));
+                }
+                if let Some((key, _)) = props.and_then(|p| p.iter().next()) {
+                    return Err(unsupported().with_property_wire(key.as_str()));
+                }
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "a header contains multiple watermarks",
+                ));
+            }
+            return Err(error.into());
+        }
         edit.commit(self)
     }
 

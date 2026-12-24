@@ -11448,6 +11448,7 @@
         },
         "color": {
           "type": "color",
+          "colorContext": "word",
           "add": true,
           "set": true,
           "get": true
