@@ -1097,7 +1097,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         "lastCol",
     ] {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(property.get() && property.set() && property.add(), "table.{key}");
+        assert!(
+            property.get() && property.set() && property.add(),
+            "table.{key}"
+        );
     }
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let operations = pivot.operations();
