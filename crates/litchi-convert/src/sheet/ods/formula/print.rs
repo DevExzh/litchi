@@ -21,7 +21,9 @@ pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
             Step::Text(text) => output.push_str(text),
         }
     }
-    if !output.chars().all(crate::shared::odf::xml::is_xml_char) {
+    // Printable ASCII, the usual case, needs no look at each character.
+    let printable = output.bytes().all(|byte| (b' '..=b'~').contains(&byte));
+    if !printable && !output.chars().all(crate::shared::odf::xml::is_xml_char) {
         return Err(Reason::FormulaNotTranslatable);
     }
     Ok(output)
@@ -102,7 +104,7 @@ fn operand(out: &mut String, expr: &Expr) -> Printed<()> {
         Expr::Number(value) => number(out, *value)?,
         Expr::Text(value) => string(out, value),
         Expr::Bool(value) => boolean(out, *value),
-        Expr::Error(value) => out.push_str(error_literal(*value)?),
+        Expr::Error(value) => error(out, *value)?,
         Expr::Missing => {},
         Expr::Array(rows) => {
             let columns = rows.first().map_or(0, Vec::len);
@@ -122,7 +124,7 @@ fn operand(out: &mut String, expr: &Expr) -> Printed<()> {
                         Constant::Number(n) => number(out, *n)?,
                         Constant::Text(s) => string(out, s),
                         Constant::Bool(b) => boolean(out, *b),
-                        Constant::Error(e) => out.push_str(error_literal(*e)?),
+                        Constant::Error(e) => error(out, *e)?,
                         Constant::Empty => return Err(Reason::FormulaNotTranslatable),
                     }
                 }
@@ -137,6 +139,7 @@ fn operand(out: &mut String, expr: &Expr) -> Printed<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn number(out: &mut String, n: f64) -> Printed<()> {
     if !n.is_finite() {
         return Err(Reason::FormulaNotTranslatable);
@@ -145,6 +148,7 @@ fn number(out: &mut String, n: f64) -> Printed<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn boolean(out: &mut String, value: bool) {
     out.push_str(if value { "TRUE()" } else { "FALSE()" });
 }
@@ -158,6 +162,13 @@ pub(in crate::sheet::ods) fn error_literal(value: ErrorValue) -> Printed<&'stati
     }
 }
 
+#[inline(never)]
+fn error(out: &mut String, value: ErrorValue) -> Printed<()> {
+    out.push_str(error_literal(value)?);
+    Ok(())
+}
+
+#[inline(never)]
 fn string(out: &mut String, value: &str) {
     out.push('"');
     out.push_str(&value.replace('"', "\"\""));

@@ -1,7 +1,7 @@
 //! Traversals of an [`Expr`] that need no stack for its depth: a formula of
 //! 8,192 characters such as `1+1+1+…` is a tree of thousands of levels.
 
-use super::{Expr, MAX_COLUMN, MAX_ROW, Target};
+use super::{Expr, Function, MAX_COLUMN, MAX_ROW, NameRef, Target};
 
 /// The levels a traversal follows by recursion, which is faster, before it
 /// keeps the nodes it has to return to in a list.
@@ -201,9 +201,17 @@ impl Expr {
         deepest
     }
 
-    /// This node with its operands left out.
-    fn without_children(&self) -> Self {
-        let hole = || Box::new(Self::Missing);
+    /// A copy of this node with [`Self::Missing`] for every operand.
+    #[inline(never)]
+    fn without_operands(&self) -> Self {
+        #[inline(never)]
+        fn hole() -> Box<Expr> {
+            Box::new(Expr::Missing)
+        }
+        #[inline(never)]
+        fn name(source: &NameRef) -> NameRef {
+            source.clone()
+        }
         match self {
             Self::Number(value) => Self::Number(*value),
             Self::Text(text) => Self::Text(text.clone()),
@@ -212,10 +220,13 @@ impl Expr {
             Self::Array(rows) => Self::Array(rows.clone()),
             Self::Missing => Self::Missing,
             Self::Reference(reference) => Self::Reference(reference.clone()),
-            Self::Name(name) => Self::Name(name.clone()),
+            Self::Name(source) => Self::Name(name(source)),
             Self::Structured(text) => Self::Structured(text.clone()),
             Self::Call(function, arguments) => Self::Call(
-                function.clone(),
+                match function {
+                    Function::Named(name) => Function::Named(name.clone()),
+                    Function::Custom(source) => Function::Custom(name(source)),
+                },
                 arguments.iter().map(|_| Self::Missing).collect(),
             ),
             Self::Unary(operator, _) => Self::Unary(*operator, hole()),
@@ -224,25 +235,43 @@ impl Expr {
             Self::Paren(_) => Self::Paren(hole()),
         }
     }
+    /// Fill in the operands of `copy` and queue those with operands.
+    fn copy_operands<'a>(&'a self, copy: &'a mut Self, pending: &mut Vec<Copying<'a>>) {
+        let mut fill = |from: &'a Self, to: &'a mut Self| {
+            *to = from.without_operands();
+            if from.has_operands() {
+                pending.push((from, to));
+            }
+        };
+        match (self, copy) {
+            (Self::Call(_, from), Self::Call(_, to)) => {
+                for (from, to) in from.iter().zip(to) {
+                    fill(from, to);
+                }
+            },
+            (Self::Unary(_, from), Self::Unary(_, to))
+            | (Self::Percent(from), Self::Percent(to))
+            | (Self::Paren(from), Self::Paren(to)) => fill(from, to),
+            (Self::Binary(_, left, right), Self::Binary(_, to_left, to_right)) => {
+                fill(left, to_left);
+                fill(right, to_right);
+            },
+            _ => {},
+        }
+    }
 }
+
+/// An operand to copy and the place for its copy.
+type Copying<'a> = (&'a Expr, &'a mut Expr);
 
 impl Clone for Expr {
     fn clone(&self) -> Self {
-        let mut copy = Self::Missing;
-        let mut pending = vec![(self, &mut copy)];
-        while let Some((source, target)) = pending.pop() {
-            *target = source.without_children();
-            match (source, target) {
-                (Self::Call(_, from), Self::Call(_, to)) => pending.extend(from.iter().zip(to)),
-                (Self::Unary(_, from), Self::Unary(_, to))
-                | (Self::Percent(from), Self::Percent(to))
-                | (Self::Paren(from), Self::Paren(to)) => pending.push((from, to)),
-                (Self::Binary(_, left, right), Self::Binary(_, to_left, to_right)) => {
-                    pending.push((left, to_left));
-                    pending.push((right, to_right));
-                },
-                _ => {},
-            }
+        let mut copy = self.without_operands();
+        let mut pending = Vec::new();
+        let mut next = Some((self, &mut copy));
+        while let Some(node) = next {
+            node.0.copy_operands(node.1, &mut pending);
+            next = pending.pop();
         }
         copy
     }
@@ -253,6 +282,9 @@ impl Clone for Expr {
 /// characters or tokens, so the length of a formula keeps it low.
 impl Drop for Expr {
     fn drop(&mut self) {
+        if !self.has_operands() {
+            return;
+        }
         // Most formulas are shallow enough to be dropped as they are.
         let mut node = &*self;
         for _ in 0..SHALLOW {

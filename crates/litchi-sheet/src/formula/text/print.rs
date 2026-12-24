@@ -1,7 +1,7 @@
 //! Printing an expression as SpreadsheetML formula text.
 
 use super::{number, write_scope, write_string, write_target};
-use crate::formula::{Constant, Expr, Function, UnaryOp};
+use crate::formula::{Constant, Expr, Function, NameRef, UnaryOp};
 
 /// What remains to be written, last first.
 enum Step<'a> {
@@ -32,10 +32,7 @@ fn write_node<'a>(out: &mut String, mut expr: &'a Expr, pending: &mut Vec<Step<'
             Expr::Call(function, arguments) => {
                 match function {
                     Function::Named(name) => out.push_str(name),
-                    Function::Custom(name) => {
-                        write_scope(out, &name.scope);
-                        out.push_str(&name.name);
-                    },
+                    Function::Custom(name) => write_name(out, name),
                 }
                 out.push('(');
                 pending.push(Step::Text(")"));
@@ -77,7 +74,7 @@ fn write_node<'a>(out: &mut String, mut expr: &'a Expr, pending: &mut Vec<Step<'
 /// Write a node without operands.
 fn write_operand(out: &mut String, expr: &Expr) {
     match expr {
-        Expr::Number(value) => out.push_str(&number(*value)),
+        Expr::Number(value) => write_number(out, *value),
         Expr::Text(value) => write_string(out, value),
         Expr::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
         Expr::Error(error) => out.push_str(error.text()),
@@ -86,13 +83,21 @@ fn write_operand(out: &mut String, expr: &Expr) {
             write_scope(out, &reference.scope);
             write_target(out, reference.target);
         },
-        Expr::Name(name) => {
-            write_scope(out, &name.scope);
-            out.push_str(&name.name);
-        },
+        Expr::Name(name) => write_name(out, name),
         Expr::Structured(text) => out.push_str(text),
         _ => {},
     }
+}
+
+#[inline(never)]
+fn write_name(out: &mut String, name: &NameRef) {
+    write_scope(out, &name.scope);
+    out.push_str(&name.name);
+}
+
+#[inline(never)]
+fn write_number(out: &mut String, value: f64) {
+    out.push_str(&number(value));
 }
 
 fn write_array(out: &mut String, rows: &[Vec<Constant>]) {
@@ -106,7 +111,7 @@ fn write_array(out: &mut String, rows: &[Vec<Constant>]) {
                 out.push(',');
             }
             match value {
-                Constant::Number(value) => out.push_str(&number(*value)),
+                Constant::Number(value) => write_number(out, *value),
                 Constant::Text(value) => write_string(out, value),
                 Constant::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
                 Constant::Error(error) => out.push_str(error.text()),
