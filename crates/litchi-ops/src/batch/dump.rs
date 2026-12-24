@@ -2132,6 +2132,10 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         if xf.is_some() {
             if let Some(json) = source.dump_runs(&mut out.xls_runs.fonts) {
                 out.xls_runs.record(out.items.len(), props.is_empty());
+                if props.is_empty() {
+                    // A run array is the entire assignment in this case.
+                    props = Props::with_capacity(1);
+                }
                 props.push(crate::Key::wire("runs"), json);
             } else {
                 out.xls_runs.skipped = true;

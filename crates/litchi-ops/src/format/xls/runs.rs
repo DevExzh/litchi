@@ -97,7 +97,8 @@ fn cell_spans<'a>(
 ) -> Result<Vec<(&'a str, u16)>> {
     let book = file.owner();
     if let Some(source) = book.source_workbook() {
-        return Ok(source.shared_string_runs(cell.sst, text, cell.xf)?);
+        // The node checks the source at the end of the enclosing read.
+        return Ok(source.retained_string_runs(cell.sst, text, cell.xf)?);
     }
     let reader = book.reader_ref()?;
     let Some(props) = reader

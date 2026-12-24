@@ -119,7 +119,7 @@ pub(in crate::format::xls) fn json(
         .formatting
         .effective_extended_format(cell.xf)
         .and_then(|xf| styles.font(xf.font_index()));
-    let mut json = Vec::with_capacity(text.len() + 64 * spans.len());
+    let mut json = Vec::with_capacity(text.len() + 20 * spans.len());
     json.push(b'[');
     for (part, id) in spans {
         if cache.is_some() && write::validate_cell_text(part).is_err() {
@@ -130,6 +130,12 @@ pub(in crate::format::xls) fn json(
         }
         json.extend_from_slice(br#"{"text":"#);
         serde_json::to_writer(&mut json, part).ok()?;
+        // A run inherits its cell font. Only emit overrides so the array
+        // does not repeat an entire font for every short text span.
+        if base.is_some_and(|font| font.index() == id) {
+            json.push(b'}');
+            continue;
+        }
         let start = json.len();
         if let Some(fonts) = cache.as_deref_mut() {
             let index = usize::from(id);
@@ -159,6 +165,14 @@ pub(in crate::format::xls) fn json(
             let Some(Access::SetAndAdd(key)) = TABLE.access(i) else {
                 continue;
             };
+            if base.is_some_and(|parent| match key {
+                K::Font => font.name() == parent.name(),
+                K::Size => font.height_twips() == parent.height_twips(),
+                K::Color => font.color_index() == parent.color_index(),
+                _ => false,
+            }) {
+                continue;
+            }
             let Some(value) = font_value(font, color, key).or_else(|| {
                 let base = base?;
                 match key {
