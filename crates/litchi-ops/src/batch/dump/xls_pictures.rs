@@ -18,6 +18,14 @@ pub(super) fn emit(
     let Ok(reader) = book.owner().sheet_feature_reader() else {
         return;
     };
+    for sheet in 0..sheets {
+        if reader.has_chart(sheet) {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedElement,
+                format!("dump skipped charts on /sheet[{}]", sheet + 1),
+            ));
+        }
+    }
     let store = match reader.pictures() {
         Ok(None) => return,
         Ok(Some(store)) => Some(store),
