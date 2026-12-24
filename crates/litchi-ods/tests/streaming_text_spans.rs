@@ -88,8 +88,8 @@ fn reference_escape(value: &str) -> String {
             '"' => escaped.push_str("&quot;"),
             '\'' => escaped.push_str("&apos;"),
             '\r' => escaped.push_str("&#13;"),
-            '\n' => escaped.push_str("&#10;"),
-            '\t' => escaped.push_str("&#9;"),
+            '\n' => escaped.push_str("<text:line-break/>"),
+            '\t' => escaped.push_str("<text:tab/>"),
             character => escaped.push(character),
         }
     }

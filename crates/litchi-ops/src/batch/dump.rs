@@ -1191,10 +1191,20 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut tables = 0_usize;
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
+    #[cfg(feature = "docx")]
+    let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
         match child.kind() {
             ElementKind::Paragraph => {
+                #[cfg(feature = "docx")]
+                if !warned_controls && child.as_docx().is_some_and(|p| p.has_inline_controls()) {
+                    out.warnings.push(Error::new(
+                        Code::UnsupportedElement,
+                        "dump does not preserve inline content controls",
+                    ));
+                    warned_controls = true;
+                }
                 paragraphs += 1;
                 let paragraph_path = format!("{path}/p[{paragraphs}]");
                 if paragraph(
