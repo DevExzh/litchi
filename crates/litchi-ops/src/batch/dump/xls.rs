@@ -5,6 +5,7 @@ mod tests;
 
 type Sheet = (String, Props<'static>);
 
+use super::sheet::XlsLayout;
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
 
 pub(super) fn workbook(
@@ -12,6 +13,7 @@ pub(super) fn workbook(
     root: &Node<'_>,
     sheet_settings: Vec<Sheet>,
     source: usize,
+    layout: &mut XlsLayout,
 ) -> Result<(usize, usize)> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
@@ -67,9 +69,14 @@ pub(super) fn workbook(
             );
         }
     }
-    let start = out.items.len();
-    let keys = plan(out, source, settings, metadata, sheet_settings);
-    Ok((out.items.len() - start, keys))
+    Ok(plan(
+        out,
+        source,
+        settings,
+        metadata,
+        sheet_settings,
+        layout,
+    ))
 }
 
 fn plan(
@@ -78,23 +85,33 @@ fn plan(
     mut settings: Props<'static>,
     mut metadata: Props<'static>,
     sheets: Vec<Sheet>,
-) -> usize {
+    layout: &mut XlsLayout,
+) -> (usize, usize) {
     let added = settings
         .iter()
         .any(|(k, _)| k.as_str() != "workbook.date1904")
         || metadata
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
-    if added {
-        // The candidate includes split commands for protected sheets.
-        // Discard only this suffix on overflow, leaving the earlier column
-        // formats, quote prefixes, merges and their layout slots intact.
+    if added || out.xls_runs.present {
+        // Include every trailing edit, including print names split from
+        // protection. Run formatting yields before any existing settings.
         let start = out.items.len();
         append(out, settings.clone(), metadata.clone(), sheets.clone());
-        let Some(limit) = super::replay_cost::exceeded(&out.items, source, metadata.len()) else {
-            return metadata.len();
+        let trailing = out.items.len() - start;
+        let limit = |out: &Out| super::replay_cost::exceeded(&out.items, source, metadata.len());
+        let mut exceeded = limit(out);
+        if out.xls_runs.present
+            && exceeded.is_some()
+            && super::replay_cost::over_history(&out.items, source)
+        {
+            layout.remap(&plain_values(out));
+            exceeded = limit(out);
+        }
+        let Some(limit) = exceeded.filter(|_| added) else {
+            return (trailing, metadata.len());
         };
-        out.items.truncate(start);
+        out.items.truncate(out.items.len() - trailing);
         settings = settings
             .into_iter()
             .filter(|(k, _)| k.as_str() == "workbook.date1904")
@@ -112,8 +129,9 @@ fn plan(
         );
     }
     let keys = metadata.len();
+    let start = out.items.len();
     append(out, settings, metadata, sheets);
-    keys
+    (out.items.len() - start, keys)
 }
 
 fn append(
@@ -159,11 +177,10 @@ fn append(
     }
 }
 
-/// Replacing a value with a run array still costs one operation. At the
-/// history limit keep the plain value instead, without splitting the edit.
+/// Workbook-local state for projecting rich cells.
 #[derive(Default)]
 pub(super) struct Runs {
-    values: Vec<usize>,
+    pub(super) present: bool,
     // A sheet often uses one cell XF and a handful of run fonts. Each
     // font fragment depends on that XF through the inherited defaults.
     pub(super) xf: Option<u16>,
@@ -172,43 +189,43 @@ pub(super) struct Runs {
     pub(super) skipped: bool,
 }
 
-impl Runs {
-    pub(super) fn record(&mut self, slot: usize, value_only: bool) {
-        if value_only {
-            self.values.push(slot);
-        }
-    }
-
-    pub(super) fn finish(self, out: &mut Out, source: usize) {
-        if self.values.is_empty()
-            || super::replay_cost::exceeded(&out.items, source, 0) != Some("replay history limit")
-        {
-            return;
-        }
-        for slot in self.values {
-            let Some(props) = &mut out.items[slot].props else {
-                continue;
-            };
-            let Some(raw) = props
+/// Restore the ordinary XLS dump shape without walking the workbook again.
+/// A formatted cell needs a value command followed by its XF assignments.
+fn plain_values(out: &mut Out) -> Vec<usize> {
+    let mut slots = Vec::with_capacity(out.items.len() + 1);
+    for mut item in std::mem::take(&mut out.items) {
+        slots.push(out.items.len());
+        if let Some(props) = &mut item.props
+            && let Some(raw) = props
                 .get(crate::Key::wire("runs"))
                 .and_then(crate::PropValue::as_text)
-            else {
-                continue;
-            };
-            if let Ok(list) = serde_json::from_str::<Vec<Props<'_>>>(raw) {
-                let text: String = list
-                    .iter()
-                    .filter_map(|p| p.get(crate::Key::wire("text"))?.as_text())
+            && let Ok(list) = serde_json::from_str::<Vec<Props<'_>>>(raw)
+        {
+            let text: String = list
+                .iter()
+                .filter_map(|p| p.get(crate::Key::wire("text"))?.as_text())
+                .collect();
+            let plain = Props::with_capacity(1).with(crate::Key::wire("value"), text);
+            if props.len() == 1 {
+                *props = plain;
+            } else if let Some(path) = item.path.as_deref() {
+                out.set(path, plain);
+                *props = std::mem::take(props)
+                    .into_iter()
+                    .filter(|(key, _)| key.as_str() != "runs")
                     .collect();
-                *props = Props::new().with(crate::Key::wire("value"), text);
             }
         }
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped XLS rich text at the replay limit",
-            )
-            .with_property_wire("runs"),
-        );
+        out.items.push(item);
     }
+    slots.push(out.items.len());
+    out.xls_runs.present = false;
+    out.warnings.push(
+        Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped XLS rich text at the replay history limit",
+        )
+        .with_property_wire("runs"),
+    );
+    slots
 }

@@ -1991,8 +1991,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
             _ => 0,
         };
-        std::mem::take(&mut out.xls_runs).finish(out, source);
-        let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source)?;
+        let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source, &mut layout)?;
         layout.finish(out, source);
         if let File::Xls(book) = file {
             xls_pictures::emit(out, book, sheets, source, trailing, metadata);
@@ -2273,7 +2272,7 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
                     out.prefixes.record(col, row);
                     props = Props::new();
                 }
-                out.xls_runs.record(out.items.len(), props.is_empty());
+                out.xls_runs.present = true;
                 if props.is_empty() {
                     // A run array is the entire assignment in this case.
                     props = Props::with_capacity(1);
