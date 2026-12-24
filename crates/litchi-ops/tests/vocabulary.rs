@@ -885,6 +885,9 @@ fn render_keys(registry: &Registry) -> String {
                 );
                 let format_type = if format == "odp" && name == "underline" {
                     "tokens::Underline".to_owned()
+                } else if format == "odp" && element == "connector" && name == "shape" {
+                    // ODP published this key as text before preset validation.
+                    "Text".to_owned()
                 } else {
                     scoped_rust_type(
                         element,
