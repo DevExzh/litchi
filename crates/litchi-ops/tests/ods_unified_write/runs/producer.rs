@@ -121,19 +121,28 @@ fn script_changes_use_the_requested_format_in_both_orders() {
 }
 
 #[test]
-fn lossy_run_whitespace_is_refused_atomically() {
+fn run_whitespace_survives_styles_adds_and_repeated_edits() {
     for bytes in input("fo:language=\"en\"", "plain") {
         let file = open_bytes(bytes.clone()).must();
-        for bad in ["a\nb", "a\rb", "a\tb", "a  b"] {
-            let err = file
-                .set(
-                    PATH,
-                    props! {Key::wire("bold")=>true,Key::wire("text")=>bad},
-                )
-                .unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedProperty);
-            let add = file.add("/S/A1", NewNode::wire("run").prop(Key::wire("text"), bad));
-            assert_eq!(add.err().unwrap().code(), Code::UnsupportedProperty);
+        for value in ["a\nb", "a\rb", "a\tb", " a  b ", "\t\n x \t\t"] {
+            for props in [
+                props! {Key::wire("bold")=>true,Key::wire("text")=>value},
+                props! {Key::wire("text")=>value,Key::wire("bold")=>true},
+            ] {
+                let set = file.set(PATH, props).must();
+                assert_eq!(text(&set, PATH), value);
+                assert_eq!(text(&set, "/S/A1"), format!("q{value}"));
+                let same = set.set(PATH, props! {Key::wire("text")=>value}).must();
+                assert_eq!(set.to_bytes().must(), same.to_bytes().must());
+                let styled = same.set(PATH, props! {Key::wire("italic")=>true}).must();
+                assert_eq!(text(&styled, PATH), value);
+                let replaced = styled.set(PATH, props! {Key::wire("text")=>"other"}).must();
+                assert_eq!(text(&replaced, "/S/A1"), "qother");
+            }
+            let added = file
+                .add("/S/A1", NewNode::wire("run").prop(Key::wire("text"), value))
+                .must();
+            assert_eq!(text(&added.file, "/S/A1/run[3]"), value);
         }
         assert_eq!(file.to_bytes().must(), bytes);
     }

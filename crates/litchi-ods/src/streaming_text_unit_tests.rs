@@ -100,8 +100,8 @@ fn reference_pieces(value: &str) -> Vec<Vec<u8>> {
             '"' => b"&quot;".to_vec(),
             '\'' => b"&apos;".to_vec(),
             '\r' => b"&#13;".to_vec(),
-            '\n' => b"&#10;".to_vec(),
-            '\t' => b"&#9;".to_vec(),
+            '\n' => b"<text:line-break/>".to_vec(),
+            '\t' => b"<text:tab/>".to_vec(),
             character => character.to_string().into_bytes(),
         })
         .collect()
