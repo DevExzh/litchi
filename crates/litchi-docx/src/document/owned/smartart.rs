@@ -354,7 +354,7 @@ impl Edit<Package> {
     /// through `data_relationship_id`: its drawing in the main story (with
     /// its run when the run holds nothing else), its data, layout, quick
     /// style, colors and cached-drawing parts, and the main relationships
-    /// naming them. A part another main relationship still names stays.
+    /// naming them. A part another relationship still names stays.
     ///
     /// # Errors
     ///
@@ -447,7 +447,7 @@ impl Edit<Package> {
 
     /// The graph change that, staged backward, removes the main
     /// relationships `relationships` and the parts `names` (a part another
-    /// main relationship still names is kept), as the base package holds
+    /// relationship still names is kept), as the base package holds
     /// them.
     fn removal(&self, relationships: Vec<String>, names: &[String]) -> Result<GraphChange> {
         let opc = self.package.opc_package();
@@ -462,43 +462,12 @@ impl Edit<Package> {
                 external: relationship.is_external(),
             });
         }
-        let kept: std::collections::BTreeSet<String> = main
-            .rels()
+        let roots = names
             .iter()
-            .filter(|relationship| {
-                !relationship.is_external()
-                    && !relationships.iter().any(|id| id == relationship.r_id())
-            })
-            .filter_map(|relationship| {
-                relationship
-                    .target_partname()
-                    .ok()
-                    .map(|name| name.as_str().to_owned())
-            })
-            .collect();
-        let mut parts = Vec::with_capacity(names.len());
-        for name in names {
-            if kept.contains(name) || parts.iter().any(|part: &TransferPart| &part.name == name) {
-                continue;
-            }
-            let uri = PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
-            let part = opc.get_part(&uri).map_err(crate::Error::from)?;
-            parts.push(TransferPart {
-                name: name.clone(),
-                content_type: part.content_type().to_owned(),
-                blob: part.blob_arc(),
-                relationships: part
-                    .rels()
-                    .iter()
-                    .map(|relationship| TransferRelationship {
-                        id: relationship.r_id().to_owned(),
-                        relationship_type: relationship.reltype().to_owned(),
-                        target: relationship.target_ref().to_owned(),
-                        external: relationship.is_external(),
-                    })
-                    .collect(),
-            });
-        }
+            .map(|name| PackURI::new(name).map_err(crate::Error::Uri))
+            .collect::<crate::Result<Vec<_>>>()?;
+        let dropped = relationships.into_iter().collect();
+        let parts = self.unreachable_parts_without(&roots, &dropped, &Default::default(), false)?;
         Ok(GraphChange {
             relationships: removed.into(),
             parts: parts.into(),

@@ -860,6 +860,25 @@ fn transaction_noop_and_inverse_are_exact_and_source_checked() {
 }
 
 #[test]
+fn removal_and_undo_preserve_the_link_part_owned_by_the_package_root() {
+    let mut package = workbook_package();
+    package.relate_to("XL/externallinks/externalLink1.xml", "urn:opaque");
+    let mut bytes = Vec::new();
+    package.write_to(&mut bytes).unwrap();
+    let mut package = OpcPackage::from_bytes(&bytes, default_limits()).unwrap();
+    let before = snapshot(&package).unwrap();
+    let name = PackURI::new("/xl/externalLinks/externalLink1.xml").unwrap();
+    let original = package.get_part(&name).unwrap().blob().to_vec();
+    let mut edit = Transaction::new(&mut package).unwrap();
+    edit.remove(0).unwrap().unwrap();
+    let commit = edit.commit().unwrap();
+    assert!(load_links(&package).unwrap().is_empty());
+    assert_eq!(package.get_part(&name).unwrap().blob(), original);
+    commit.patch().inverse().apply(&mut package).unwrap();
+    assert_eq!(snapshot(&package).unwrap(), before);
+}
+
+#[test]
 fn package_crud_keeps_relationship_graph_bounded_and_inert() {
     let mut package = workbook_package();
     let added = add_external_link(
