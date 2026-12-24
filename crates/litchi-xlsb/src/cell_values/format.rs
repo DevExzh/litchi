@@ -217,12 +217,7 @@ impl Format {
             }
         }
         if let Some(code) = &self.number_format {
-            let units = code.encode_utf16().count();
-            if !(1..=255).contains(&units) || code.contains('\0') {
-                return Err(Error::InvalidFormat(
-                    "a number format must hold 1..=255 UTF-16 units and no NUL",
-                ));
-            }
+            validate_number_format(code)?;
         }
         if self
             .rotation
@@ -572,46 +567,47 @@ fn current_code(styles: &[u8], id: u16, code: &str, limits: crate::raw::Limits) 
     Ok(false)
 }
 
-// Check the structure of a newly authored column format before interning it.
-// Existing cell codes may contain producer-specific syntax.
-fn validate_column_code(code: &str) -> Result<()> {
+/// Validate an Excel number format before assigning it to a cell or column.
+///
+/// # Errors
+///
+/// Returns an error for a code outside 1–255 UTF-16 units or with malformed
+/// literals, brackets, character operands or sections.
+pub fn validate_number_format(code: &str) -> Result<()> {
+    if !(1..=255).contains(&code.encode_utf16().count()) {
+        return Err(Error::InvalidFormat(
+            "a number format must hold 1..=255 UTF-16 units",
+        ));
+    }
     if code.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
-        return Err(Error::InvalidFormat("invalid character in column number format"));
+        return Err(Error::InvalidFormat("invalid character in number format"));
     }
     let mut chars = code.chars();
     let mut sections = 1;
     while let Some(ch) = chars.next() {
         match ch {
             '"' if !chars.by_ref().any(|c| c == '"') => {
-                return Err(Error::InvalidFormat(
-                    "unclosed column number format literal",
-                ));
+                return Err(Error::InvalidFormat("unclosed number format literal"));
             },
             '\\' | '_' | '*' if chars.next().is_none() => {
                 return Err(Error::InvalidFormat(
-                    "missing column number format character operand",
+                    "missing number format character operand",
                 ));
             },
             '[' => {
                 let Some((body, rest)) = chars.as_str().split_once(']') else {
-                    return Err(Error::InvalidFormat(
-                        "unclosed column number format bracket",
-                    ));
+                    return Err(Error::InvalidFormat("unclosed number format bracket"));
                 };
                 if body.is_empty() || body.contains(['[', '"', ';']) {
-                    return Err(Error::InvalidFormat("invalid column number format bracket"));
+                    return Err(Error::InvalidFormat("invalid number format bracket"));
                 }
                 chars = rest.chars();
             },
             ']' => {
-                return Err(Error::InvalidFormat(
-                    "unmatched column number format bracket",
-                ));
+                return Err(Error::InvalidFormat("unmatched number format bracket"));
             },
             ';' if sections == 4 => {
-                return Err(Error::InvalidFormat(
-                    "column number format exceeds four sections",
-                ));
+                return Err(Error::InvalidFormat("number format exceeds four sections"));
             },
             ';' => sections += 1,
             _ => {},
@@ -632,7 +628,6 @@ pub(crate) fn column_number_format(
         ..Format::default()
     };
     format.validate()?;
-    validate_column_code(code)?;
     crate::writer::StylesWriter::supply_defaults(styles, limits)?;
 
     restyle(styles, old, &format, limits)

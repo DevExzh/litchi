@@ -615,7 +615,12 @@ impl Xlsb {
                 entry.prepare(Operation::Set, value, |_, scalar| {
                     match scalar {
                         Some(Scalar::Bool(value)) => fit = Some(value),
-                        Some(Scalar::Text(value)) => format = Some(value.to_owned()),
+                        Some(Scalar::Text(value)) => {
+                            xlsb::cell_values::validate_number_format(value).map_err(|error| {
+                                authored(error).with_property_wire(key.as_str().to_owned())
+                            })?;
+                            format = Some(value.to_owned());
+                        },
                         _ => return Err(Error::new(Code::InvalidValue, "invalid column property")),
                     }
                     Ok(())
