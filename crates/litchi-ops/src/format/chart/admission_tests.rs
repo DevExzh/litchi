@@ -182,6 +182,18 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
     let kept = source.apply_with(&duplicate, &options).unwrap();
     assert!(kept.value().changed);
     assert_eq!(kept.value().warnings[0].property_wire(), Some("DaTaLabels"));
+    let mut repeated = BatchItem::new("set");
+    repeated.path = Some(kept.value().path.as_ref().unwrap().to_string().into());
+    repeated.props = Some(Props::from_wire([
+        ("dataLabels", "true"),
+        ("DaTaLabels", "false"),
+    ]));
+    let edited = kept.file().apply_with(repeated, &options).unwrap();
+    assert!(edited.value().changed);
+    assert_eq!(
+        edited.value().warnings[0].property_wire(),
+        Some("DaTaLabels")
+    );
 
     for &family in FAMILIES {
         // Exercise every family on each host. The shared variant checks

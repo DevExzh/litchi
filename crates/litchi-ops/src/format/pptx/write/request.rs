@@ -335,6 +335,8 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
         })
         && key != name.as_str()
+        // A repeated chart key already names the later assignment exactly.
+        && !props.iter().any(|(k, _)| k.as_str() == key)
     {
         return err.with_property_wire(name.as_str());
     }
