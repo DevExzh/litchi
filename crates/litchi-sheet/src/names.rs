@@ -789,6 +789,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pivot_source_uses_the_last_separator_and_unquotes_only_the_sheet() {
+        assert_eq!(
+            split_pivot_source_name("[Book]'O''Brien! West'!Sales"),
+            (Some("O'Brien! West".into()), "Sales".into())
+        );
+        assert_eq!(split_pivot_source_name("Sales"), (None, "Sales".into()));
+    }
+
+    #[test]
     fn names_follow_the_grammar() {
         for valid in ["Total", "_x", "Sales.2024", "\\path", "Tax_Rate"] {
             assert!(is_valid(valid), "{valid}");

@@ -271,6 +271,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn note_names_honor_bindings_inside_the_shape() {
+        let drawing = new_drawing(0, 1, 2);
+        assert!(unambiguous_note_names(drawing.as_bytes()));
+        let rebound = drawing.replace("<x:Row>", r#"<x:Row xmlns:x="urn:other">"#);
+        assert!(!unambiguous_note_names(rebound.as_bytes()));
+    }
+
+    #[test]
     fn shape_scan_admits_the_selected_shape_count_before_retaining() {
         let xml = br#"<xml><v:shape id="_x0000_s1"/><v:shape id="_x0000_s2"/></xml>"#;
         let limits = Limits::new(xml.len(), 1);
