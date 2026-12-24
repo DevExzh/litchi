@@ -182,7 +182,9 @@ pub(super) fn locate_failure(
                 | Code::DocumentProtected
         )
     {
-        return error.with_item(first.index);
+        let failed = items.iter().find(|item| item.plan.changed).unwrap_or(first);
+        return super::super::scripts::named_refusal(failed.property_key.as_deref(), error)
+            .with_item(failed.index);
     }
     let middle = items.len() / 2;
     match replay(base, &items[..middle], limits) {
