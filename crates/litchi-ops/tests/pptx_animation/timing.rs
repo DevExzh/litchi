@@ -3,10 +3,14 @@ use super::*;
 use std::io::Cursor;
 
 fn xml(file: &File) -> String {
+    slide_xml(file, 1)
+}
+
+fn slide_xml(file: &File, slide: usize) -> String {
     use std::io::Read;
     let mut z = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
     let mut xml = String::new();
-    z.by_name("ppt/slides/slide1.xml")
+    z.by_name(&format!("ppt/slides/slide{slide}.xml"))
         .unwrap()
         .read_to_string(&mut xml)
         .unwrap();
@@ -153,4 +157,69 @@ fn a_trigger_edit_preserves_foreign_effect_metadata_but_cannot_discard_group_met
         .unwrap_err();
     assert_eq!(err.code(), Code::UnsupportedProperty);
     assert!(xml(&custom.set(FIRST, wire_entries(["delay=200"])).unwrap()).contains(hint));
+}
+
+#[test]
+fn removing_the_last_main_effect_restores_the_slide() {
+    for (bytes, slide) in [
+        // Interactive effects only.
+        (
+            include_bytes!("../../../../test-data/ooxml/pptx/trigger.pptx").as_slice(),
+            1,
+        ),
+        // Media playback only.
+        (
+            include_bytes!(
+                "../../../../test-data/microsoft-office/powerpoint/powerpoint-media-objects.pptx"
+            )
+            .as_slice(),
+            2,
+        ),
+    ] {
+        let original = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        let before = slide_xml(&original, slide);
+        assert!(before.contains("<p:timing"));
+        let shape = format!("/slide[{slide}]/shape[1]");
+        let changed = original
+            .add(
+                &shape,
+                NewNode::wire("animation").prop(Key::wire("effect"), "fade"),
+            )
+            .unwrap();
+        assert!(slide_xml(&changed.file, slide).contains("mainSeq"));
+        let removed = changed.file.remove(&changed.path).unwrap();
+        assert_eq!(slide_xml(&removed, slide), before);
+    }
+
+    let plain = deck();
+    let added = add(&plain, SHAPE, &["effect=fade"]);
+    assert_eq!(xml(&added.remove(FIRST).unwrap()), xml(&plain));
+}
+
+#[test]
+fn an_emptied_timing_tree_keeps_only_foreign_siblings() {
+    let d = add(&deck(), SHAPE, &["effect=fade"]);
+    let root = rewrite(&d, |s| {
+        s.replace(
+            r#"nodeType="tmRoot""#,
+            r#"nodeType="tmRoot" xmlns:x="urn:producer" x:hint="keep""#,
+        )
+    });
+    assert!(!xml(&root.remove(FIRST).unwrap()).contains("p:timing"));
+    let ext = r#"<p:extLst><p:ext uri="custom"/></p:extLst>"#;
+    let sibling = rewrite(&d, |s| {
+        s.replace("</p:timing>", &format!("{ext}</p:timing>"))
+    });
+    assert!(xml(&sibling.remove(FIRST).unwrap()).contains(&format!("<p:timing>{ext}</p:timing>")));
+    // A group that has more than its effects stays, without an empty list.
+    let end = r#"</p:childTnLst><p:endCondLst><p:cond delay="indefinite"/></p:endCondLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prev"#;
+    let custom = rewrite(&add(&d, SHAPE, &["effect=wipe"]), |s| {
+        s.replace(
+            "</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:prev",
+            end,
+        )
+    });
+    let s = xml(&custom.remove("/slide[1]/animation[2]").unwrap());
+    assert!(s.contains("<p:endCondLst>"));
+    assert!(!s.contains("<p:childTnLst></p:childTnLst>"));
 }

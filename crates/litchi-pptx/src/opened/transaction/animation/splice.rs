@@ -6,26 +6,32 @@ use crate::animations::{self, Repeat, Trigger};
 use std::collections::HashSet;
 
 impl Index<'_> {
+    /// Drop what has lost all its content, from the inner groups outwards. An
+    /// empty child list is invalid. The main sequence and the root go as a
+    /// whole, but stay for the effects that are about to be added.
     #[inline(never)]
-    fn remove_empty(&self, drop: &mut [bool]) {
+    fn remove_empty(&self, drop: &mut [bool], adding: bool) {
         for i in (1..self.tags.len()).rev() {
             let t = self.tag(i);
-            if t.name == b"p:childTnLst"
-                && self.in_main(i)
-                && t.parent != self.main
-                && self.children(i).any(|j| drop[j])
-                && self.children(i).all(|j| drop[j])
-            {
-                let par = self.tag(t.parent).parent;
-                if self.tag(par).name == b"p:par"
+            if t.name != b"p:childTnLst" || !self.all_dropped(drop, i) {
+                continue;
+            }
+            let whole = t.parent == self.main || t.parent == self.root;
+            if whole && adding {
+                continue;
+            }
+            let outer = self.tag(t.parent).parent;
+            let whole = whole
+                || (self.tag(outer).name == b"p:par"
                     && self
                         .children(t.parent)
-                        .all(|j| j == i || self.tag(j).name == b"p:stCondLst")
-                {
-                    drop[par] = true;
-                }
-            }
+                        .all(|j| j == i || self.tag(j).name == b"p:stCondLst"));
+            drop[if whole { outer } else { i }] = true;
         }
+    }
+
+    fn all_dropped(&self, drop: &[bool], i: usize) -> bool {
+        self.children(i).any(|j| drop[j]) && self.children(i).all(|j| drop[j])
     }
 
     #[inline(never)]
@@ -62,7 +68,7 @@ impl Index<'_> {
             }
             if !entries.is_empty() {
                 self.append(edits, list, entries)?;
-            } else if self.children(list).any(|i| drop[i]) && self.children(list).all(|i| drop[i]) {
+            } else if self.all_dropped(drop, list) {
                 drop[list] = true;
             }
         } else if !entries.is_empty() {
@@ -202,8 +208,20 @@ impl Index<'_> {
         if next.next().is_some() {
             return Err(Issue::Structure);
         }
-        self.remove_empty(&mut drop);
+        self.remove_empty(&mut drop, !added.is_empty());
         self.builds(&mut edits, &mut drop, old, kept, added)?;
+        if let Ok(list) = self.child(1, b"p:tnLst")
+            && self.all_dropped(&drop, list)
+        {
+            // Builds without any time node have nothing to build. Other
+            // content of the timing element stays in the slide.
+            for i in self.children(1) {
+                drop[i] |= matches!(self.tag(i).name, b"p:tnLst" | b"p:bldLst");
+            }
+            if self.all_dropped(&drop, 1) {
+                return Ok(Vec::new());
+            }
+        }
         if !added.is_empty() {
             self.extend(&mut edits, added, last, end, id, limit)?;
         }
@@ -221,11 +239,6 @@ impl Index<'_> {
             return Err(Issue::Structure);
         }
         let patched = super::super::action_extras::splice(self.xml, edits)?;
-        // Only discard an empty shell we authored. A custom root, its
-        // attributes and any opaque siblings must stay in the slide.
-        if kept.is_empty() && added.is_empty() && animations::empty_shell(&patched) {
-            return Ok(Vec::new());
-        }
         let out = if regroup {
             Self::regroup(&patched, kept, id, limit).map_err(|_| Issue::Trigger)?
         } else {

@@ -91,13 +91,6 @@ impl Trigger {
 
 pub(crate) const NAVIGATION: &str = r#"<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst>"#;
 const HEAD: &str = r#"<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>"#;
-pub(crate) fn empty_shell(xml: &[u8]) -> bool {
-    xml.strip_prefix(HEAD.as_bytes())
-        .and_then(|s| s.strip_prefix(b"</p:childTnLst></p:cTn>"))
-        .and_then(|s| s.strip_prefix(NAVIGATION.as_bytes()))
-        == Some(b"</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>".as_slice())
-}
-
 const END: &str = "</p:childTnLst></p:cTn></p:par>";
 
 #[inline(never)]
