@@ -1,8 +1,8 @@
 //! Splice one span and split its enclosing physical repetitions as needed.
 
 use super::super::{
-    Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, drawing, escape_xml,
-    row_markup, row_runs, run_markup, select_sheet, set_attr, splice_sheet,
+    Group, MAX_COLUMNS, MAX_ROWS, Splice, after_rows, bind, cell_runs, drawing, row_markup,
+    row_runs, run_markup, select_sheet, set_attr, splice_sheet,
 };
 use super::{Change, Result, Run, Span, Styles, TEXT, attribute, paragraphs, parse, scan};
 use crate::advanced::{
@@ -25,14 +25,6 @@ pub(crate) fn edit(
     }
     if let Some(text) = &change.text {
         validate_text(text, "run text")?;
-        if text.bytes().any(|b| matches!(b, b'\n' | b'\r' | b'\t'))
-            || text.as_bytes().windows(2).any(|pair| pair == b"  ")
-        {
-            return Err(super::unsupported_property(
-                "text",
-                "ODS run text cannot preserve line breaks, tabs or repeated spaces",
-            ));
-        }
     }
     let spans = scan(xml)?;
     super::check_prefix(xml, &spans)?;
@@ -92,6 +84,7 @@ pub(crate) fn edit(
             && !change.insert
             && change.text.is_none()
             && let Some(i) = target.and_then(|run| run.span)
+            && target.is_some_and(|r| r.range.end == spans[i].end)
             && !super::descendants(&spans, i).any(|(_, s)| super::is_element(s, TEXT, "span"))
         {
             let span = &spans[i];
@@ -320,27 +313,70 @@ fn inline(
         (_, Some(r)) => &xml[r.range.clone()],
         _ => "",
     };
+    let split = old.zip(span).is_some_and(|(run, s)| run.range.end != s.end);
     if raw.contains('<')
-        && (span.is_none()
-            || change.text.is_some()
-            || raw
-                .as_bytes()
-                .windows(b":span".len())
-                .any(|w| w == b":span"))
+        && (span.is_none() || change.text.is_some() || split || raw.contains(":span"))
+        && !only_controls(raw)
     {
-        return Err(if span.is_some() && change.text.is_some() {
+        return Err(if change.text.is_some() {
             super::unsupported_property("text", "cannot overwrite nested ODS run markup")
         } else {
             super::unsupported("cannot overwrite nested ODS run markup")
         });
     }
-    match change.text.as_deref() {
+    let text = change.text.as_deref().or_else(|| {
+        old.filter(|_| split || span.is_none())
+            .map(|r| r.text.as_ref())
+    });
+    match text {
         None | Some("") if change.insert => return invalid("a new ODS run needs text"),
-        Some(text) => tag.push_str(&escape_xml(text)),
+        Some(text) => return styled_text(&tag, text),
         None => tag.push_str(raw),
     }
     tag.push_str("</text:span>");
     Ok(tag)
+}
+
+// Keep other inline markup and extension attributes out of text replacements.
+pub(super) fn only_controls(raw: &str) -> bool {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(raw);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Empty(tag) | Event::Start(tag))
+                if matches!(
+                    tag.name().as_ref(),
+                    b"text:s" | b"text:tab" | b"text:line-break"
+                ) && tag
+                    .attributes()
+                    .all(|a| a.is_ok_and(|a| a.key.as_ref() == b"text:c")) => {},
+            Ok(Event::End(_) | Event::GeneralRef(_) | Event::Text(_) | Event::CData(_)) => {},
+            Ok(Event::Eof) => return true,
+            _ => return false,
+        }
+    }
+}
+
+pub(crate) fn styled_text(tag: &str, text: &str) -> Result<String> {
+    let mut out = String::new();
+    for part in text.split_inclusive(['\t', '\n']) {
+        crate::advanced::bounded_append(&mut out, tag, super::MAX_CONTENT_XML_BYTES)?;
+        let plain = part.trim_end_matches(['\t', '\n']);
+        out.push_str(&litchi_odf_common::text::inline(plain));
+        out.push_str("</text:span>");
+        if part.len() > plain.len() {
+            out.push_str(if part.ends_with('\t') {
+                super::TAB
+            } else {
+                super::BREAK
+            });
+        }
+    }
+    if text.is_empty() || text.ends_with(['\t', '\n']) {
+        crate::advanced::bounded_append(&mut out, tag, super::MAX_CONTENT_XML_BYTES)?;
+        out.push_str("</text:span>");
+    }
+    Ok(out)
 }
 
 fn span_tag(
@@ -364,7 +400,7 @@ fn span_tag(
 // indentation only at row and cell level. Explicit references keep
 // whitespace-only paragraph text distinct from that indentation.
 #[cold]
-fn split_markup(markup: String) -> Result<Vec<u8>> {
+pub(crate) fn split_markup(markup: String) -> Result<Vec<u8>> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_str(&markup);
     let offset = |n| {
