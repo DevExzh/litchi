@@ -236,6 +236,22 @@ fn warn_names_only_unsupported_assignments() {
 }
 
 #[test]
+fn pictures_of_other_formats_are_named() {
+    let file = open_bytes(SOURCE).unwrap();
+    for (src, name) in [
+        ("data:image/gif;base64,R0lGODlhAQABAAAAADs=", "GIF"),
+        ("data:image/bmp;base64,Qk0AAAAAAAA=", "BMP"),
+    ] {
+        let error = file.apply(item("picture", &[("Src", src)])).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("Src"));
+        assert!(error.to_string().contains(name), "{error}");
+    }
+    let broken = item("picture", &[("src", "data:image/png;base64,iVBORw0KGgo=")]);
+    assert_eq!(file.apply(broken).unwrap_err().code(), Code::InvalidValue);
+}
+
+#[test]
 fn word_picture_removal_takes_the_compatibility_copy_only() {
     let bytes = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.rtf");
     let file = open_bytes(bytes.as_slice()).unwrap();

@@ -1,9 +1,7 @@
 //! Complete field destinations, with inert instruction and cached result.
 
 use super::super::{Group, check_text, escape};
-use super::{
-    Bump, Error, Expected, InlineObject, Package, Source, Splices, UNSAFE, anchors, run_transport,
-};
+use super::{Error, Expected, InlineObject, Package, Source, Splices, UNSAFE};
 use std::collections::HashMap;
 
 impl InlineObject {
@@ -34,7 +32,10 @@ impl InlineObject {
 const RANGES: [[&[u8]; 2]; 2] = [[b"bkmkstart", b"bkmkend"], [b"atrfstart", b"atrfend"]];
 
 /// The group of every parsed field, in the order of the model.
-fn groups<'a>(source: &'a Source<'_>, package: &Package) -> Result<Vec<&'a Group>, Error> {
+pub(super) fn groups<'a>(
+    source: &'a Source<'_>,
+    package: &Package,
+) -> Result<Vec<&'a Group>, Error> {
     // The parser records fields at their closing brace. It reads a field in
     // another field's instruction as a part of that instruction.
     let mut groups = Vec::new();
@@ -56,48 +57,6 @@ fn groups<'a>(source: &'a Source<'_>, package: &Package) -> Result<Vec<&'a Group
     Ok(groups
         .into_iter()
         .filter_map(|(_, i)| source.groups.get(i))
-        .collect())
-}
-
-/// For every body paragraph, the number of fields of the body and its table
-/// cells that end before its first character and before its terminator.
-///
-/// # Errors
-/// Refuses sources whose fields or paragraphs cannot be located.
-pub fn main_story_field_counts(package: &Package) -> Result<Vec<[usize; 2]>, Error> {
-    let bytes = package.source_bytes().ok_or(UNSAFE)?;
-    let view = run_transport(bytes)?;
-    let input = view
-        .as_deref()
-        .or_else(|| std::str::from_utf8(bytes).ok())
-        .ok_or(UNSAFE)?;
-    let arena = Bump::new();
-    let source = Source::new(package, input, &arena)?;
-    let groups = groups(&source, package)?;
-    let mut ends = package
-        .fields()
-        .iter()
-        .zip(groups)
-        .filter(|(field, _)| {
-            matches!(
-                field.owner,
-                crate::FieldOwner::Body | crate::FieldOwner::TableCell(_)
-            )
-        })
-        .map(|(_, group)| group.range.end)
-        .peekable();
-    let mut count = 0;
-    let anchors = anchors(&source, package)?;
-    Ok(anchors
-        .into_iter()
-        .map(|range| {
-            [range.start, range.end].map(|at| {
-                while ends.next_if(|end| *end <= at).is_some() {
-                    count += 1;
-                }
-                count
-            })
-        })
         .collect())
 }
 

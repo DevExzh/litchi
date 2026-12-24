@@ -1,41 +1,35 @@
 //! Word inline picture groups, including paired legacy fallback groups.
 
-use super::super::{escape, picture::PicturePatch};
-use super::{Error, Expected, InlineObject, Package, Source, Splices, UNSAFE, paragraph_ranges};
+use super::super::{Group, escape, picture::PicturePatch};
+use super::{Error, Expected, InlineObject, InlinePlace, Package, SCOPE, Source, Splices, UNSAFE};
 use crate::edit::picture_payload::hex_digit;
+use crate::model::provenance::InlinePicture;
 use crate::{ImageType, Picture, PictureCompatibilityKind as Wrapper};
 use std::borrow::Cow;
 use std::io::Write as _;
 
-/// Sets the number of fallback characters that the description relies on.
-const SCOPE: &[u8] = br"{\uc1";
 const WRAPPER: &[u8] = br"{\*\shppict";
 
 /// Write a picture that shares its place with another one without the
 /// `\shppict` wrapper: a second such wrapper at one place is read as a
 /// duplicate of the first.
-pub(super) fn unwrap_neighbors(package: &Package, items: &mut [(usize, InlineObject)]) {
-    let ranges = paragraph_ranges(package);
+pub(super) fn unwrap_neighbors(package: &Package, items: &mut [(InlinePlace, InlineObject)]) {
     let taken = package.model().picture_compatibility_records();
     let mut last = None;
-    for (p, object) in items {
+    for (place, object) in items {
         if !matches!(object.expected, Expected::Picture(_)) {
             continue;
         }
-        let at = ranges
-            .get(*p)
-            .map(|r| if object.at_start { r.start } else { r.end });
-        let shared = last == at
-            || at.is_some_and(|at| {
-                taken
-                    .get(taken.partition_point(|record| record.position < at))
-                    .is_some_and(|record| record.position == at)
-            });
-        if shared {
+        let at = place.position;
+        if last == Some(at)
+            || taken
+                .binary_search_by_key(&at, |record| record.position)
+                .is_ok()
+        {
             object.bytes.drain(SCOPE.len()..SCOPE.len() + WRAPPER.len());
             object.bytes.pop();
         }
-        last = at;
+        last = Some(at);
     }
 }
 
@@ -113,13 +107,60 @@ impl InlineObject {
     }
 }
 
+/// The whole group of a parsed picture, with its wrapper and the Unicode scope
+/// that the encoder writes.
+fn group<'a>(source: &'a Source<'_>, anchor: &InlinePicture) -> Option<&'a Group> {
+    let groups = &source.groups;
+    let open = anchor.token.checked_sub(1)?;
+    let mut i = groups.binary_search_by_key(&open, |g| g.open).ok()?;
+    let pict = groups.get(i).filter(|g| g.word == b"pict")?;
+    let mut group = pict;
+    if anchor.wrapper.is_some() {
+        i = i.checked_sub(1)?;
+        group = groups.get(i)?;
+        let blank = |gap: std::ops::Range<usize>| {
+            let gap = source.bytes().get(gap);
+            gap.is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
+        };
+        if !matches!(group.word.as_slice(), b"shppict" | b"nonshppict")
+            || group.depth + 1 != pict.depth
+            || !blank(group.word_span.end..pict.range.start)
+            || !blank(pict.range.end..group.range.end.saturating_sub(1))
+        {
+            return None;
+        }
+    }
+    let scope = i.checked_sub(1).and_then(|i| groups.get(i)).filter(|g| {
+        g.close == group.close + 1
+            && source.bytes().get(g.range.start..group.range.start) == Some(SCOPE)
+    });
+    Some(scope.unwrap_or(group))
+}
+
+/// Where every picture of the body ends, a fallback copy included.
+pub(super) fn ends(source: &Source<'_>, package: &Package) -> Option<Vec<usize>> {
+    let mut ends = Vec::new();
+    let mut last = None;
+    for anchor in &package.model().text_provenance().pictures {
+        let end = group(source, anchor)?.range.end;
+        if anchor.wrapper != Some(Wrapper::NonShapePicture) {
+            ends.push(end);
+            last = Some(anchor.offset);
+        } else if last == Some(anchor.offset)
+            && let Some(last) = ends.last_mut()
+        {
+            *last = end;
+        }
+    }
+    Some(ends)
+}
+
 pub(super) fn remove(
     source: &Source<'_>,
     package: &Package,
     indices: &[usize],
     out: &mut Splices,
 ) -> Result<(), Error> {
-    let mut groups = source.groups.iter().enumerate();
     let mut twin = None;
     let mut found = 0;
     for anchor in &package.model().text_provenance().pictures {
@@ -137,44 +178,7 @@ pub(super) fn remove(
                 twin = Some(anchor.offset);
             }
         }
-        let (i, pict) = groups
-            .find(|(_, g)| g.open + 1 == anchor.token)
-            .ok_or(UNSAFE)?;
-        if pict.word != b"pict" {
-            return Err(UNSAFE);
-        }
-        let group = if anchor.wrapper.is_some() {
-            let parents = source.groups.get(..i).ok_or(UNSAFE)?;
-            let outer = parents.last().ok_or(UNSAFE)?;
-            if !matches!(outer.word.as_slice(), b"shppict" | b"nonshppict")
-                || outer.depth + 1 != pict.depth
-                || ![
-                    outer.word_span.end..pict.range.start,
-                    pict.range.end..outer.range.end.saturating_sub(1),
-                ]
-                .into_iter()
-                .all(|gap| {
-                    let gap = source.bytes().get(gap);
-                    gap.is_some_and(|gap| gap.iter().all(u8::is_ascii_whitespace))
-                })
-            {
-                return Err(UNSAFE);
-            }
-            outer
-        } else {
-            pict
-        };
-        // Consume only the exact Unicode scope emitted by the encoder.
-        let group = source
-            .groups
-            .get(..i)
-            .and_then(|parents| {
-                parents.iter().rev().take(2).find(|g| {
-                    g.close == group.close + 1
-                        && source.bytes().get(g.range.start..group.range.start) == Some(SCOPE)
-                })
-            })
-            .unwrap_or(group);
+        let group = group(source, anchor).ok_or(UNSAFE)?;
         out.push((group.range.clone(), Vec::new()));
     }
     if found != indices.len() {

@@ -448,6 +448,14 @@ impl<'s> Source<'s> {
         out
     }
 
+    /// The raw content of a group after its first control word.
+    fn payload(&self, group: &Group) -> &[u8] {
+        self.bytes()
+            .get(group.word_span.end..group.range.end.saturating_sub(1))
+            .unwrap_or_default()
+            .trim_ascii()
+    }
+
     /// The first child group of `group` named `word`.
     fn child_named(&self, group: &Group, word: &[u8]) -> Option<&Group> {
         self.groups.iter().find(|child| {
@@ -592,6 +600,13 @@ fn field_group<'a>(
         ))
 }
 
+/// The `\bkmkstart` groups that name a bookmark, in source order.
+fn bookmark_starts<'a>(source: &'a Source<'_>) -> impl Iterator<Item = &'a Group> + Clone {
+    source
+        .groups_named(b"bkmkstart")
+        .filter(|group| !source.payload(group).is_empty())
+}
+
 /// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
 fn bookmark_groups<'a>(
     source: &'a Source<'_>,
@@ -607,16 +622,7 @@ fn bookmark_groups<'a>(
     let missing = Error::unsupported_source(
         "the RTF bookmark's \\bkmkstart group is not found in the source",
     );
-    let payload = |group: &Group| {
-        source
-            .bytes()
-            .get(group.word_span.end..group.range.end.saturating_sub(1))
-            .unwrap_or_default()
-            .trim_ascii()
-    };
-    let mut starts = source
-        .groups_named(b"bkmkstart")
-        .filter(|group| !payload(group).is_empty());
+    let mut starts = bookmark_starts(source);
     let start = if starts.clone().count() == bookmarks.len() {
         starts.nth(bookmark)
     } else {
@@ -633,7 +639,8 @@ fn bookmark_groups<'a>(
     // The raw spelling also matches names with escaped characters.
     let end = source.groups_named(b"bkmkend").find(|group| {
         group.range.start > start.range.start
-            && (payload(group) == payload(start) || source.group_text(group).trim() == name)
+            && (source.payload(group) == source.payload(start)
+                || source.group_text(group).trim() == name)
     });
     Ok((start, end))
 }

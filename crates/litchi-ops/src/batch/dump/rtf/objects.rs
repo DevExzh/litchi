@@ -76,6 +76,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
     let max = SemanticLimits::default().max_operations();
     for (i, paragraph) in package.body().paragraphs().enumerate() {
         let range = paragraph.text_range();
+        let first = out.items.len();
         while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
             let item = if at != range.start && at != range.end || out.items.len() >= max {
                 None
@@ -118,6 +119,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
             item.props = Some(props);
             out.items.push(item);
         }
+        // Each object at the start goes before the ones already there.
+        let added = out.items.get_mut(first..).unwrap_or_default();
+        let start = added.partition_point(|item| item.index.is_some());
+        added[..start].reverse();
     }
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
