@@ -52,9 +52,7 @@ fn line(node: &NewNode<'_>, rows: bool) -> Result<Line> {
             && slot == 0
             && let Some(raw) = value.as_text()
             && raw.trim().ends_with(|c: char| c.is_ascii_alphabetic())
-            && raw
-                .parse::<crate::value::Length>()
-                .is_ok_and(|n| n.emu() >= 0)
+            && crate::value::Length::parse(raw).is_ok_and(|n| n.emu() >= 0)
         {
             return Err(Error::new(
                 Code::UnsupportedProperty,
