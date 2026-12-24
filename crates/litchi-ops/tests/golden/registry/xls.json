@@ -948,6 +948,12 @@
           "set": true,
           "get": true
         },
+        "runs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -3202,6 +3208,46 @@
           "aliases": [
             "font.italic"
           ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "aliases": [
+            "font.strike"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
+          "values": [
+            "single",
+            "double",
+            "singleAccounting",
+            "doubleAccounting",
+            "none"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dbl": "double",
+            "doubleacct": "doubleAccounting",
+            "false": "none",
+            "no": "none",
+            "off": "none",
+            "on": "single",
+            "singleacct": "singleAccounting",
+            "true": "single",
+            "yes": "single"
+          },
           "clearable": true,
           "add": true,
           "set": true,

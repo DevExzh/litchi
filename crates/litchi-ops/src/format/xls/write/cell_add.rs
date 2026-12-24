@@ -124,7 +124,9 @@ pub(crate) fn add_cell(
                     super::merges::ranges(value, limits)?
                 });
             },
-            Access::SetAndAdd(CellSetter::Value | CellSetter::Formula | CellSetter::Clear) => {
+            Access::SetAndAdd(
+                CellSetter::Runs | CellSetter::Value | CellSetter::Formula | CellSetter::Clear,
+            ) => {
                 payload.push(key.reborrow(), value.reborrow());
             },
             // An explicit pattern takes precedence over the default solid
@@ -166,7 +168,13 @@ pub(crate) fn add_cell(
     if merges.is_some() {
         super::merges::check_anchor(file, sheet, (at.row().into(), at.column().into()))?;
     }
+    let mut rich = None;
     match payload.assignment {
+        CellAssignment::Runs(runs) => {
+            rich = Some(runs);
+            edit.insert_cell(sheet, at, NativeValue::Text(String::new()))
+                .map_err(native_edit_error)?;
+        },
         CellAssignment::Formula(expression) => edit
             .insert_formula(sheet, at, &expression)
             .map_err(formula_error)?,
@@ -179,7 +187,19 @@ pub(crate) fn add_cell(
         CellAssignment::Format(_) => unreachable!("formatting was collected separately"),
     }
     let native = edit.commit().map_err(native_edit_error)?;
-    let commit = if let CellAssignment::Format(change) = format.assignment {
+    let commit = if let Some(runs) = rich {
+        let target = litchi_xls::sheet_features::edit::RichCell {
+            sheet,
+            cell: at,
+            runs: &runs.spans,
+        };
+        let change = if let CellAssignment::Format(change) = &format.assignment {
+            Some(change)
+        } else {
+            None
+        };
+        super::super::runs::publish(file, native, &[target], change, &runs.key, limits)?
+    } else if let CellAssignment::Format(change) = format.assignment {
         let charge = native.patch().retained_bytes();
         if charge > limits.max_snapshot_bytes() {
             return Err(snapshot_limit(charge, limits.max_snapshot_bytes()));

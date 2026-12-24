@@ -143,4 +143,5 @@ pub(crate) static RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
 );
 
 /// The run element's properties (read and capability table).
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
