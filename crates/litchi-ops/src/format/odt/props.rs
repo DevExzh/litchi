@@ -517,6 +517,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             _ => None,
         },
         Kind::ListItem | Kind::TextBox => match index {
+            1.. if kind == Kind::TextBox => super::write::drawing::value(leaf, index),
             0 => leaf.text().ok().map(Value::Text),
             _ => None,
         },
@@ -573,7 +574,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
         },
         Kind::Picture => match index {
             0 => text(leaf.attribute(Attribute::Href)),
-            _ => None,
+            _ => super::write::drawing::value(leaf, index),
         },
         Kind::Footnote | Kind::Endnote => match index {
             0 => leaf.text().ok().map(Value::Text),

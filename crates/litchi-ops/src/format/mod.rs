@@ -41,13 +41,19 @@ pub(crate) mod odf_chart;
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]
 pub(crate) mod odf_metadata;
-#[cfg(feature = "odp")]
-mod odf_picture;
+#[cfg(any(feature = "odp", feature = "odt"))]
+pub(crate) mod odf_picture;
 #[cfg(feature = "odt")]
 pub(crate) mod odf_table;
 #[cfg(odf_objects)]
 pub mod odf_tree;
-#[cfg(any(feature = "odp", feature = "odg", feature = "odc", feature = "odi"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "odp",
+    feature = "odg",
+    feature = "odc",
+    feature = "odi"
+))]
 pub(crate) mod odf_units;
 #[cfg(feature = "odp")]
 pub mod odp;
@@ -57,7 +63,7 @@ pub mod ods;
 pub mod odt;
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) mod ole_metadata;
-#[cfg(any(feature = "ods", feature = "odp", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "ods", feature = "odp", feature = "pptx"))]
 mod picture_source;
 #[cfg(feature = "ppt")]
 pub mod ppt;
@@ -120,6 +126,7 @@ pub(crate) enum LegacyOpen<T> {
     feature = "xlsb",
     feature = "xls",
     feature = "ods",
+    feature = "odt",
     feature = "odp",
     feature = "rtf",
     feature = "keynote"

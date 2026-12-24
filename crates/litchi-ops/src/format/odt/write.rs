@@ -46,6 +46,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
 pub(crate) mod find;
@@ -593,6 +594,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.check_source()?;
     let props = Props::from_props(props)?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n.kind, Kind::Picture | Kind::TextBox))
+    {
+        return drawing::set(file, &nodes, &props, limits);
+    }
     if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
         return styles::modify(file, &nodes, Some(&props), limits);
     }
@@ -1335,6 +1342,9 @@ pub(crate) fn add_with_limits<'p, 'n>(
         };
         return add_tab(file, &parent, node.props(), limits);
     }
+    if matches!(kind, Kind::Picture | Kind::TextBox) {
+        return drawing::add(file, &parent, kind, &node, limits);
+    }
     let leaf_child = leaf_kind(kind)
         .ok_or_else(|| refusal(Code::UnsupportedElement, "this ODT element cannot be added"))?;
     let parent = match node.placement() {
@@ -1485,6 +1495,11 @@ pub(crate) fn remove_with_limits<'p>(
                 "only elements of the ODT body can be removed",
             )
         })?;
+        let id = if matches!(node.kind, Kind::Picture | Kind::TextBox) {
+            leaf(node)?.removal_target()
+        } else {
+            id
+        };
         edit.remove(id).map_err(staging_error)?;
     }
     finish(file, edit, nodes.len(), limits)
@@ -1725,6 +1740,9 @@ pub(crate) fn plan(
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
+    if matches!(node.kind, Kind::Picture | Kind::TextBox) {
+        return Ok(None);
+    }
     let mut staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
     if formatting::unchanged(&node, props, &staged)? {
         staged.text_properties = TextPropertyUpdate::default();

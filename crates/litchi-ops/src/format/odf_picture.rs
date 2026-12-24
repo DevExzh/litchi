@@ -24,20 +24,25 @@ pub(super) fn payload(
             "the data URI media type does not match the picture",
         ));
     }
-    let size = litchi_imgconv::frame::dimensions(&bytes)
+    let size = dimensions(&bytes)?;
+    Ok((bytes, format, size))
+}
+
+pub(crate) fn dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
+    let size = litchi_imgconv::frame::dimensions(bytes)
         .ok_or_else(|| invalid("invalid or incomplete picture header"))?;
     // This path retains compressed images, including large cameras and
     // panoramas. Rendering limits belong to the bitmap decoder.
     if u64::from(size[0]) * u64::from(size[1]) > 256 * 1024 * 1024 {
         return Err(Error::new(
             Code::LimitExceeded,
-            "the picture exceeds the ODP limit of 268435456 pixels",
+            "the picture exceeds the ODF limit of 268435456 pixels",
         ));
     }
-    if !litchi_imgconv::frame::complete(&bytes) {
+    if !litchi_imgconv::frame::complete(bytes) {
         return Err(invalid("invalid or incomplete picture"));
     }
-    Ok((bytes, format, size))
+    Ok(size)
 }
 
 pub(super) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
