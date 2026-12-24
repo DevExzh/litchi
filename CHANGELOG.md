@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.
 - XLSX users can create tables over cell ranges, with headings, a style and a totals row, and remove tables while keeping their cells. Editing a heading cell renames the table column.
 - DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. `formula` is accepted wherever an equation takes `latex`. In `litchi-docx`, `text_box_stories()` returns the text boxes with their stories, `edit_text_box` edits one, `format_body_paragraph_runs` formats the runs of a paragraph, and `Refusal::TextBoxCopies` reports stored copies that differ.
