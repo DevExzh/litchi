@@ -1,5 +1,6 @@
 //! Slide and master background properties share the OfficeArt shape fill codecs.
 use super::{Change, Code, Error, Result, bitmap, fixed, gradient, invalid, paint, shadow_percent};
+use crate::format::presentation_values::color_with_alpha;
 use crate::{
     node::Value,
     value::{Color, ColorContext, Scalar},
@@ -71,7 +72,6 @@ pub(in crate::format::ppt) fn assign(
                 None => "none",
                 _ => return Err(invalid()),
             };
-            let hex = s.strip_prefix('#').unwrap_or(s);
             edit.paint = Some(
                 if ["clear", "none", "transparent"]
                     .iter()
@@ -87,14 +87,11 @@ pub(in crate::format::ppt) fn assign(
                     bitmap::image(src, limit)?
                 } else if let Some(tile) = s.strip_prefix("pattern:") {
                     bitmap::pattern(tile)?
-                } else if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    let [r, g, b, a] = u32::from_str_radix(hex, 16)
-                        .map_err(|_| invalid())?
-                        .to_be_bytes();
+                } else if let Some((rgb, a)) = color_with_alpha(s) {
                     if edit.opacity.replace(fixed(f64::from(a), 255.)?).is_some() {
                         return Err(invalid());
                     }
-                    Change::Fill(Some([r, g, b]))
+                    Change::Fill(Some(rgb))
                 } else if let Ok(Some(rgb)) = paint(s) {
                     Change::Fill(Some(rgb))
                 } else if Color::parse(s, ColorContext::Drawing).is_ok() {

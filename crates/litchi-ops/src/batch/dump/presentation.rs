@@ -87,6 +87,30 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             Command::Add,
             &["layout", "name", "hidden"],
         )?;
+        #[cfg(feature = "pptx")]
+        if let Some(slide) = child.as_pptx()
+            && let Some((text, exact)) = slide.replay_transition()?
+        {
+            let name = crate::Key::wire("transition");
+            props = props
+                .into_iter()
+                .filter(|(key, _)| *key != name)
+                .chain(text.map(|text| (name.clone(), text.into())))
+                .collect();
+            if !exact {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "dump cannot preserve the transition on {}",
+                            child.positional_path()
+                        ),
+                    )
+                    .with_format(FileFormat::Pptx)
+                    .with_property_wire("transition"),
+                );
+            }
+        }
         props.push(crate::Key::wire("layout"), layout);
         out.add("/", ElementKind::Slide, props);
         let path = format!("/slide[{slides}]");
