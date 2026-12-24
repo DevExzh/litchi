@@ -100,7 +100,8 @@ LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `bor
 Use `zorder=1` or `back` to put a drawing behind its siblings. Use `front`
 to bring it above them, or `forward` and `backward` to move one position.
 The count includes shapes, text boxes, pictures, connectors, tables, charts
-and groups. Group members move within their own group. Set `keepAspect=true`
+and groups. The named extremes also pass ink, which has no numbered
+position. Group members move within their own group. Set `keepAspect=true`
 with a group's width or height to scale the other dimension proportionally.
 Supplying both dimensions sets the exact size. Child font sizes stay the
 same, so text can wrap when the group shrinks.
@@ -115,6 +116,20 @@ Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
 `center`. For a specific zero-based connection site, use `fromIdx` or
 `toIdx` in place of that side. Use `none` to detach an end. Read the
 connections through `startShape`, `startIdx`, `endShape` and `endIdx`.
+
+Changing one end leaves the other end in place, even on a rotated line
+or when the other end is free. Retargeting keeps the site index unless
+you supply a new index or side. Pictures, tables and charts use sites
+0 to 3 for top, left, bottom and right. Presets can differ. For example,
+an ellipse uses 0, 2, 4 and 6. The `center` option places the drawn end
+at the centre and stores index 0, so an editor can reroute it on a drag.
+
+Litchi resolves sites on common presets and on custom shapes with a
+connection list and supported coordinate guides. An unavailable side
+returns `unsupported_property`. An unresolved numeric site still updates
+the connection but leaves that end of an existing line in place.
+On creation, an unresolved numeric site uses a facing edge for missing
+bounds. Explicit frame dimensions and flips take precedence.
 
 ## Pictures in ODP and FODP
 
