@@ -15,12 +15,12 @@ std::thread_local! {
     static STORAGE_EXECUTION_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+use litchi_iwa_codecs::text::storage as text_storage_codec;
 use litchi_iwa_common::Error as CommonWireError;
 use litchi_iwa_common::varint::{
     decode_varint_from_bytes, encode_varint_into, encoded_len as varint_len,
 };
 use litchi_iwa_common::wire::{RawWireField, RawWireFields as CommonRawWireFields};
-use litchi_iwa_protos::text_storage_codec;
 use litchi_iwa_text::storage::{Error as StorageError, Run, Storage};
 
 const ROOT_TEXT_FIELD: u32 = 3;

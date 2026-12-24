@@ -1060,10 +1060,10 @@ PUBLIC_PAGES_TABLE_SORT_TRANSACTION_MODULE = re.compile(
 # implementation remains the already-fuzzed Numbers source so Pages cannot
 # fork the field-44 wire policy.
 PAGES_TABLE_SORT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_sort_order_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/sort_order.rs"
 )
-PAGES_TABLE_SORT_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
-PAGES_TABLE_SORT_CODEC_MODULE = "table_sort_order_codec"
+PAGES_TABLE_SORT_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-codecs/src/table/mod.rs")
+PAGES_TABLE_SORT_CODEC_MODULE = "sort_order"
 PAGES_TABLE_SORT_CODEC_REQUIRED_APIS = (
     "SortOrderSnapshot",
     "decode_table_sort_order",
@@ -1083,10 +1083,10 @@ PAGES_TABLE_SORT_CODEC_REQUIRED_MARKERS = (
     "SORT_RULES_FIELD",
 )
 PAGES_TABLE_SORT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_sort_order_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_sort_order_codec.rs"
 )
 PAGES_TABLE_SORT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_sort_order_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_sort_order_codec"
 )
 PAGES_TABLE_SORT_FUZZ_SOURCE = Path(
     "crates/litchi-pages/fuzz/fuzz_targets/pages_body_table_sort_order.rs"
@@ -1637,10 +1637,10 @@ PAGES_TABLE_APPEARANCE_PROTO_ORIGINS = frozenset(
     {"buffa", "prost", "prost_types", "tst", "tsp", "tswp", "litchi_iwa_codecs", "litchi_iwa_protos"}
 )
 PAGES_TABLE_APPEARANCE_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/table_appearance_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/appearance.rs"
 )
-PAGES_TABLE_APPEARANCE_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-protos/src/lib.rs")
-PAGES_TABLE_APPEARANCE_CODEC_MODULE = "table_appearance_codec"
+PAGES_TABLE_APPEARANCE_CODEC_PUBLIC_SOURCE = Path("crates/litchi-iwa-codecs/src/table/mod.rs")
+PAGES_TABLE_APPEARANCE_CODEC_MODULE = "appearance"
 PAGES_TABLE_APPEARANCE_CODEC_REQUIRED_APIS = (
     "DecodeOptions",
     "DecodeError",
@@ -1667,11 +1667,11 @@ PAGES_TABLE_APPEARANCE_TEST_SOURCES = (
     Path("crates/litchi-pages/tests/body_table_appearance.rs"),
 )
 PAGES_TABLE_APPEARANCE_FUZZ_SOURCES = (
-    Path("crates/litchi-iwa-protos/fuzz/fuzz_targets/table_appearance.rs"),
+    Path("crates/litchi-iwa-codecs/fuzz/fuzz_targets/table_appearance.rs"),
     Path("crates/litchi-pages/fuzz/fuzz_targets/pages_body_table_appearance.rs"),
 )
 PAGES_TABLE_APPEARANCE_FUZZ_CORPORA = (
-    Path("crates/litchi-iwa-protos/fuzz/corpus/table_appearance"),
+    Path("crates/litchi-iwa-codecs/fuzz/corpus/table_appearance"),
     Path("crates/litchi-pages/fuzz/corpus/pages_body_table_appearance"),
 )
 PAGES_TABLE_APPEARANCE_OWNER_MARKER_GROUPS = {
@@ -3359,7 +3359,7 @@ def audit_pages_table_sort_facade_source_topology(root: Path = ROOT) -> list[str
             f"codec source: {PAGES_TABLE_SORT_CODEC_SOURCE}"
         )
     else:
-        codec_source = _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        codec_source = _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         codec_code = _mask_rust_non_code(codec_source)
         for api in PAGES_TABLE_SORT_CODEC_REQUIRED_APIS:
             if re.search(
@@ -3726,7 +3726,7 @@ def audit_pages_table_appearance_facade_source_topology(
             f"codec source: {PAGES_TABLE_APPEARANCE_CODEC_SOURCE}"
         )
     else:
-        codec_raw = codec_path.read_text(encoding="utf-8")
+        codec_raw = iwa_codec_source(codec_path)
         codec_source = _mask_rust_cfg_test_items(codec_raw)
         codec_code = _mask_rust_non_code(codec_source)
         for api in PAGES_TABLE_APPEARANCE_CODEC_REQUIRED_APIS:

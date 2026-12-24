@@ -20,6 +20,94 @@ pub(crate) enum ViewCollection {
 }
 
 impl ViewCollection {
+    /// Workbook cache IDs occupy their own future-record block. Preserve
+    /// the producer's wrapper on replacement, and remove it with the IDs
+    /// only if there is nothing else inside.
+    pub(crate) fn rewrite_cache_ids(
+        self,
+        data: &[u8],
+        existing: Option<(usize, usize)>,
+        replacement: Option<&[u8]>,
+    ) -> Result<Vec<u8>> {
+        let mut records = Records::new(data, Limits::DEFAULT);
+        let mut at = None;
+        let mut boundary = None;
+        let mut depth = 0usize;
+        while let Some(record) = records.next() {
+            let entry = record?;
+            if let Some((start, stop)) = existing
+                && records.offset() == start
+                && entry.kind() == kind::FRT_BEGIN
+            {
+                if let Some(bytes) = replacement {
+                    return Ok(splice(data, start..stop, bytes));
+                }
+                let mut tail = Records::new(&data[stop..], Limits::DEFAULT);
+                if tail
+                    .next()
+                    .transpose()?
+                    .is_some_and(|r| r.kind() == kind::FRT_END)
+                {
+                    return Ok(splice(data, entry.offset()..stop + tail.offset(), &[]));
+                }
+            }
+            match entry.kind() {
+                kind::FRT_BEGIN => {
+                    if depth == 0 {
+                        // [MS-XLSB] 2.1.7.61 FRTWORKBOOK. Skip the extension
+                        // groups that precede this collection in the grammar.
+                        let (next, _) =
+                            crate::raw::Header::parse(&data[records.offset()..], Limits::DEFAULT)?;
+                        let earlier = match next.kind() {
+                            kind::BEGIN_SLICER_CACHES_PIVOT_CACHE_IDS => true,
+                            kind::BEGIN_SLICER_CACHE_IDS
+                            | kind::BEGIN_TIMELINE_CACHE_PIVOT_CACHE_IDS => {
+                                matches!(self, Self::Timelines)
+                            },
+                            k => match k.get() {
+                                1036 => true, // BrtNameExt
+                                1117 | 2048 | 2051 => matches!(self, Self::Timelines),
+                                _ => false,
+                            },
+                        };
+                        if !earlier {
+                            at.get_or_insert(entry.offset());
+                        }
+                    }
+                    depth += 1;
+                },
+                kind::FRT_END => depth = depth.saturating_sub(1),
+                kind::END_BOOK => {
+                    if boundary.replace(entry.offset()).is_some() {
+                        return Err(super::invalid("duplicate workbook end"));
+                    }
+                },
+                _ if depth == 0 => at = None,
+                _ => {},
+            }
+        }
+        let (start, stop) = match existing {
+            Some(span) => span,
+            None if replacement.is_none() => return Ok(data.to_vec()),
+            None => {
+                let end = boundary.ok_or_else(|| super::invalid("missing workbook end"))?;
+                let offset = at.unwrap_or(end);
+                (offset, offset)
+            },
+        };
+        let mut block = Vec::new();
+        if let Some(bytes) = replacement {
+            let version = match self {
+                Self::Slicers => [2, 14, 0, 0],
+                Self::Timelines => [3, 15, 0, 0],
+            };
+            Encoder::new(&mut block, Limits::DEFAULT).write_record(kind::FRT_BEGIN, &version)?;
+            block.extend_from_slice(bytes);
+            Encoder::new(&mut block, Limits::DEFAULT).write_record(kind::FRT_END, &[])?;
+        }
+        Ok(splice(data, start..stop, &block))
+    }
+
     /// In [MS-XLSB] 2.1.7.62 both view references are inside a collection
     /// in their own FRT. Preserve existing wrappers on replacement, including
     /// older files with just the inner pair.

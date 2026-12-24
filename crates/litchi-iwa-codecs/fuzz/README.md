@@ -22,6 +22,14 @@
 | `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
 | `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
 | `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
+| `pages_section_text_codec` | Read and rewrite text in Pages sections. |
+| `table_appearance` | Read and rewrite table styles and appearance. |
+| `table_info_codec` | Read and rewrite table ownership and lock state. |
+| `table_model_discovery_codec` | Locate the canonical table model. |
+| `numbers_table_header_settings_codec` | Read and rewrite table dimensions and header settings. |
+| `numbers_table_title_codec` | Read and rewrite table-title settings. |
+| `numbers_table_sort_order_codec` | Read and rewrite a table's persisted sort order. |
+| `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
 
 ```sh
 cargo +nightly fuzz run <target>
