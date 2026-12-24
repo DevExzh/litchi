@@ -356,7 +356,7 @@ impl Pptx {
             }
         })
     }
-    fn set_inner(
+    pub(super) fn set_inner(
         &self,
         target: TargetArg<'_>,
         props: Props<'_>,

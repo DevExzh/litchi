@@ -29,8 +29,10 @@ fn unsupported(key: &str) -> Error {
 }
 
 #[inline(never)]
-pub(super) fn kind(name: &str) -> bool {
-    name.eq_ignore_ascii_case("animation") || name.eq_ignore_ascii_case("animate")
+pub(crate) fn kind(name: &str) -> bool {
+    ["animation", "animate"]
+        .iter()
+        .any(|k| name.eq_ignore_ascii_case(k))
 }
 
 fn path(slide: usize, index: usize) -> Path<'static> {
@@ -40,6 +42,7 @@ fn path(slide: usize, index: usize) -> Path<'static> {
     ])
 }
 
+#[inline(never)]
 fn new_effect(id: u32, paragraph: Option<u32>, chart: Option<GraphicChartBuildType>) -> Playback {
     Playback {
         timing: EffectInstance::new(id, Effect::Fade).with_group_id(0u32),
@@ -72,6 +75,7 @@ fn update(effects: &mut [Playback], index: usize, props: &Props<'_>) -> Result<(
 }
 
 impl Pptx {
+    #[inline(never)]
     fn publish_effects(
         &self,
         slide: usize,

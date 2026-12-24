@@ -36,7 +36,7 @@ impl Pptx {
     pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {
         match BatchOp::try_from(item) {
             Ok(BatchOp::Add { node, .. }) => {
-                node.kind_name().eq_ignore_ascii_case("animation")
+                crate::format::pptx::animation::kind(node.kind_name())
                     || Addition::parse(&node, limits).is_ok()
             },
             Ok(BatchOp::Remove { target }) => {
@@ -70,7 +70,7 @@ impl Pptx {
             .first()?
             .kind
             .as_deref()
-            .is_some_and(|k| k.eq_ignore_ascii_case("animation"))
+            .is_some_and(crate::format::pptx::animation::kind)
         {
             return self.direct_animations(items, limits);
         }

@@ -213,6 +213,7 @@ fn number(s: &str, max: u32) -> Option<u32> {
     s.parse::<u32>().ok().filter(|&n| n <= max)
 }
 
+#[inline(never)]
 fn assign(p: &mut Playback, fields: &[Option<String>; 15]) -> std::result::Result<(), Issue> {
     let get = |i: usize| fields[i].as_deref();
     let bad = |i| (i, true);

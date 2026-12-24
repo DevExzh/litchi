@@ -39,16 +39,17 @@ impl Pptx {
     ) -> Result<Commit> {
         let mut animation = None;
         let mut rest = Props::new();
-        for (k, v) in props.iter() {
+        charge(&props, limits)?;
+        for (k, v) in props {
             if k.eq_ignore_ascii_case("animation") {
                 if animation.replace((k, v)).is_some() {
                     return Err(error(Code::InvalidArgument, "animation assigned twice"));
                 }
             } else {
-                rest.push(k.reborrow(), v.reborrow());
+                rest.push(k, v);
             }
         }
-        let (key, v) = animation.expect("animation assignment");
+        let (key, v) = animation.ok_or_else(|| unsupported("animation"))?;
         let key = key.as_str();
         let path = target.path().ok_or_else(|| unsupported(key))?;
         let shape = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -57,7 +58,6 @@ impl Pptx {
             .shape()
             .and_then(|t| t.view().id())
             .ok_or_else(|| unsupported(key))?;
-        charge(&props, limits)?;
         let mut effects = self.animation_effects(slide)?.to_vec();
         let index = effects
             .iter()
@@ -70,14 +70,14 @@ impl Pptx {
             effects.push(p);
         }
         let values = parse(v.as_text().ok_or_else(|| unsupported(key))?);
-        update(&mut effects, index, &values).map_err(|e| e.with_property_wire(key.to_owned()))?;
+        update(&mut effects, index, &values).map_err(|e| e.with_property_wire(key))?;
         let first = self
-            .publish_effects(slide, &effects, limits, Some(&props))
-            .map_err(|e| e.with_property_wire(key.to_owned()))?;
+            .publish_effects(slide, &effects, limits, Some(&values))
+            .map_err(|e| e.with_property_wire(key))?;
         if rest.is_empty() {
             return Ok(first);
         }
-        let next = first.after.set_with_limits(target, rest, limits)?;
+        let next = first.after.set_inner(target, rest, limits)?;
         Ok(Commit::new(
             next.after,
             first.source,

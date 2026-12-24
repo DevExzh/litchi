@@ -149,7 +149,7 @@ pub(super) struct AnimationItem {
     pub(super) slide: u32,
     pub(super) shape: Option<TreeItem>,
     pub(super) index: u32,
-    pub(super) effects: Arc<[litchi_pptx::animations::Playback]>,
+    pub(super) effects: Arc<Vec<litchi_pptx::animations::Playback>>,
     pub(super) effect: usize,
 }
 
