@@ -3358,22 +3358,7 @@ fn write_attribute_value(output: &mut Vec<u8>, name: &str, value: &str) {
 }
 
 fn escape_attribute(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\'' => output.extend_from_slice(b"&apos;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            character => {
-                let mut buffer = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(output, value);
 }
 
 /// Immutable source-bound Survey catalog.

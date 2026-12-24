@@ -3474,7 +3474,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
     if bytes.windows(3).any(|window| window == b"]]>") {
         return Err(invalid("XML text contains the forbidden ]]> delimiter"));
     }
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("XML text contains an invalid XML character"))
@@ -3483,7 +3483,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
 
 fn validate_xml_characters(bytes: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(bytes).map_err(|error| Error::Invalid(error.to_string()))?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("XML value contains an invalid XML character"))
@@ -3646,13 +3646,6 @@ fn trim_xml_schema_whitespace(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\r', '\n'])
 }
 
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
-}
-
 fn is_xml_whitespace(bytes: &[u8]) -> bool {
     bytes
         .iter()
@@ -3677,21 +3670,7 @@ fn namespace_uri_escaped_len(value: &[u8]) -> Result<usize> {
 
 fn push_namespace_uri(output: &mut Vec<u8>, value: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(value).map_err(|error| Error::Invalid(error.to_string()))?;
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(output, value);
     Ok(())
 }
 
