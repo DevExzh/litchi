@@ -124,6 +124,26 @@ impl Edit {
         self.stage(1, |inner| inner.insert_named_slide(position, Some(name)))
     }
 
+    /// Insert a slide using a native layout and its title and body placeholders.
+    /// Newlines separate paragraphs. A title slide uses a centered title and subtitle.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::insert_slide`]. Also refuses missing master placeholders,
+    /// invalid slide names and text that exceeds the binary text atom limit.
+    pub fn insert_slide_with_text(
+        &mut self,
+        position: Position,
+        layout: crate::writer::spec::SlideLayoutType,
+        name: Option<&str>,
+        title: Option<&str>,
+        body: Option<&str>,
+    ) -> Result<()> {
+        self.stage(1, |inner| {
+            inner.insert_slide_with_text(position, layout, name, title, body)
+        })
+    }
+
     /// Set a native slide name independently of the title placeholder.
     ///
     /// # Errors

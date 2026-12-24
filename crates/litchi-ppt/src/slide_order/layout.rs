@@ -4,6 +4,7 @@ use crate::record_wire as wire;
 use crate::writer::spec::SlideLayoutType as Geometry;
 use crate::{PlaceholderAtom, PlaceholderContext, PlaceholderKind as P, RecordType, SourceLimits};
 
+pub(super) mod outline;
 mod title;
 
 /// The layout and inheritance fields of a presentation slide's `SlideAtom`.

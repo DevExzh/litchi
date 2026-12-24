@@ -16,6 +16,7 @@
 //! `EscherDggRecord.allocateShapeId` does; every other byte of the live
 //! document is copied exactly.
 
+use crate::writer::spec::SlideLayoutType as Geometry;
 use std::collections::BTreeMap;
 
 use super::{Error, PackageError, Refusal, Result};
@@ -45,6 +46,17 @@ impl Transaction {
         &mut self,
         position: Position,
         name: Option<&str>,
+    ) -> Result<()> {
+        self.insert_slide_with_text(position, Geometry::Blank, name, None, None)
+    }
+
+    pub(crate) fn insert_slide_with_text(
+        &mut self,
+        position: Position,
+        geometry: Geometry,
+        name: Option<&str>,
+        title: Option<&str>,
+        body: Option<&str>,
     ) -> Result<()> {
         self.require_change_allowed()?;
         let count = self.slide_count();
@@ -83,12 +95,22 @@ impl Transaction {
         if let Some(name) = name {
             record = layout::named_slide(&record, name)?;
         }
-        let payload = SlidePayload {
+        let mut payload = SlidePayload {
             group: slide_list_group(),
             record,
             master_id,
             pictures: Vec::new(),
         };
+        if geometry != Geometry::Blank || title.is_some() || body.is_some() {
+            layout::outline::populate(
+                &self.working,
+                &mut payload,
+                allocation.spid_base,
+                geometry,
+                title,
+                body,
+            )?;
+        }
         self.insert_payload(position, payload)
     }
 }
