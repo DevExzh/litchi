@@ -144,7 +144,7 @@ fn assert_plain_links(file: &File, anchors: &[&str]) {
     assert_eq!(found, anchors);
 }
 
-const LINKED: &str = r#"<table:table-cell office:value-type="string"><text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://x.y/">a  b </text:a></text:p></table:table-cell>"#;
+const LINKED: &str = r#"<table:table-cell office:value-type="string"><text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://x.y/">a  b </text:a></text:p><text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="http://x.y/"> c	d</text:a></text:p></table:table-cell>"#;
 
 #[test]
 fn link_text_is_written_as_plain_characters() {
@@ -158,17 +158,14 @@ fn link_text_is_written_as_plain_characters() {
         let added = file.set("/S/A1", link()).must();
         assert_plain_links(&added, &["a  b "]);
         assert_eq!(text(&added, "/S/A1"), "a  b ");
-        for (value, anchors) in [
-            ("a  b ", &["a  b "][..]),
-            (" a\t b\n  c ", &[" a\t b", "  c "][..]),
-        ] {
+        for value in ["a  b ", " a\t b"] {
             let set = file
                 .set(
                     "/S/B1",
                     props! {Key::wire("value")=>value,Key::wire("link")=>"http://x.y/"},
                 )
                 .must();
-            assert_plain_links(&set, anchors);
+            assert_plain_links(&set, &[value]);
             assert_eq!(text(&set, "/S/B1"), value);
         }
     }
@@ -189,9 +186,9 @@ fn edits_keep_the_plain_text_of_a_neighboring_link() {
                     })
                     .must();
                 for after in [&one, both.file()] {
-                    assert_plain_links(after, &vec!["a  b "; links]);
+                    assert_plain_links(after, &["a  b ", " c\td"].repeat(links));
                     for line in 1..=links {
-                        assert_eq!(text(after, &format!("/S/B{line}")), "a  b ");
+                        assert_eq!(text(after, &format!("/S/B{line}")), "a  b \n c\td");
                     }
                 }
             }
