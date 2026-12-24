@@ -204,11 +204,10 @@ impl Edit {
             ));
         }
         let shape_id = super::next_shape_id(&scene, "placeholder")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         drop(scene);
         let slots = self.layout_slots(slide)?;

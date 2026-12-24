@@ -1432,11 +1432,10 @@ impl Edit {
                 ));
             }
         }
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let next = super::property_guard::connector(
             xml,
@@ -1532,11 +1531,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "picture")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
@@ -1770,19 +1768,16 @@ impl Edit {
             destination_xml,
         );
         let floor = if plain {
-            let source_conformance = crate::media_parts::document_conformance_with_limits(
+            let source_conformance = crate::media_parts::edit_conformance(
                 source_owner.blob(),
-                source
-                    .semantic_limits()
-                    .media_parts()
-                    .constrained_by_source(source.package.read_limits()),
+                source.semantic_limits().media_parts(),
+                source.package.read_limits(),
             )?;
             if source_conformance
-                != crate::media_parts::document_conformance_with_limits(
+                != crate::media_parts::edit_conformance(
                     destination_xml,
-                    self.semantic_limits()
-                        .media_parts()
-                        .constrained_by_source(candidate.read_limits()),
+                    self.semantic_limits().media_parts(),
+                    candidate.read_limits(),
                 )?
             {
                 return Err(Error::refused(
@@ -2345,11 +2340,10 @@ impl Edit {
             .get_part_mut(&selected.part_name)?
             .relate_to(&chart_ref, relationship_type);
         let owner = candidate.get_part(&selected.part_name)?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = chart_frame(
             shape_id,
@@ -3195,11 +3189,10 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let scene = crate::shape::Scene::read(owner.blob(), self.semantic_limits().shape())?;
         let shape_id = next_shape_id(&scene, label)?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment =
             preset_shape_fragment(preset, label, bounds, fill_color, shape_id, conformance)?;
