@@ -566,12 +566,11 @@ impl Request {
                                 | TextSetter::BodyDirection
                                 | TextSetter::Wrap
                                 | TextSetter::Baseline
-                                | TextSetter::Border(_)
                         )
                     ) {
                         return Err(error(
                             Code::UnsupportedProperty,
-                            "the element has no such property",
+                            "this cell property cannot be combined with text",
                         )
                         .with_property_wire(name.to_owned()));
                     }

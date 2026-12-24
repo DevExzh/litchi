@@ -612,6 +612,23 @@ fn list_categories_preserve_numbering_punctuation_and_character_glyphs_on_reappl
 }
 
 #[test]
+fn cell_text_and_border_can_be_changed_together() {
+    let border = "border.left=2pt dash FF0000";
+    for fields in [[border, "text=New"], ["text=New", border]] {
+        let file = open(&fixture(), false);
+        let next = file
+            .set(CELL, litchi_ops::props::wire_entries(fields))
+            .unwrap();
+        let changed = reopen(&next, false);
+        assert_eq!(text(&changed, CELL), "New");
+        assert_eq!(
+            prop(&changed, CELL, "border.left").as_deref(),
+            Some("2pt dash #FF0000")
+        );
+    }
+}
+
+#[test]
 fn cell_borders_orientation_and_baseline_round_trip() {
     use litchi_ops::props::wire_entries;
     for eager in [false, true] {
