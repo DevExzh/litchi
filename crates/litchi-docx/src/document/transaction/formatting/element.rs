@@ -873,7 +873,7 @@ impl Edit {
 
     /// Replace the exact bytes of the element at `path`; the replay of
     /// [`Operation::ReplaceElement`].
-    pub(in crate::document::transaction) fn replace_element(
+    pub(in crate::document) fn replace_element(
         &mut self,
         path: &ElementPath,
         before: &Arc<Vec<u8>>,

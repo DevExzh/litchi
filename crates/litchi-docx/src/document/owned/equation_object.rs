@@ -291,7 +291,7 @@ fn with_ole_header(mtef: &[u8]) -> litchi_equation::Result<Vec<u8>> {
 /// document, or a header, footer or note story with the part that holds
 /// it, whose relationships its objects use.
 #[derive(Clone)]
-enum Owner<'a> {
+pub(super) enum Owner<'a> {
     Main,
     Story {
         target: StoryTarget<'a>,
@@ -307,7 +307,7 @@ const MAX_STYLE_DEPTH: usize = 32;
 
 impl Edit<Package> {
     /// The owner of `story`'s objects.
-    fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
+    pub(super) fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
         Ok(match story {
             None => Owner::Main,
             Some(target @ StoryTarget::Part(name)) => {
@@ -352,7 +352,7 @@ impl Edit<Package> {
 
     /// The owner part's relationships as this edit leaves them: (id, type,
     /// target part name for an internal one).
-    fn owner_relationships(
+    pub(super) fn owner_relationships(
         &self,
         owner: &Owner<'_>,
     ) -> Result<Vec<(String, String, Option<String>)>> {
@@ -418,7 +418,7 @@ impl Edit<Package> {
     }
 
     /// The internal part the owner relates through `id`.
-    fn owner_target(&self, owner: &Owner<'_>, id: &str) -> Result<Option<String>> {
+    pub(super) fn owner_target(&self, owner: &Owner<'_>, id: &str) -> Result<Option<String>> {
         Ok(self
             .owner_relationships(owner)?
             .into_iter()
@@ -428,7 +428,7 @@ impl Edit<Package> {
 
     /// Stage a new part related from the owner part and return its
     /// relationship identifier.
-    fn add_owner_part(
+    pub(super) fn add_owner_part(
         &mut self,
         owner: &Owner<'_>,
         (relationship_type, directory, stem, extension): (&str, &str, &str, &str),
@@ -537,7 +537,11 @@ impl Edit<Package> {
 
     /// Stage the removal of the owner relationships in `before` the owner
     /// part no longer names, with the parts only they reach.
-    fn drop_released(&mut self, owner: &Owner<'_>, before: &BTreeSet<String>) -> Result<()> {
+    pub(super) fn drop_released(
+        &mut self,
+        owner: &Owner<'_>,
+        before: &BTreeSet<String>,
+    ) -> Result<()> {
         let part = match owner {
             Owner::Main => return self.drop_released_relationships(before),
             Owner::Story { part, .. } => part.clone(),

@@ -630,7 +630,7 @@ const fn local_of(role: Role) -> &'static str {
     }
 }
 
-const fn relationships_namespace(strict: bool) -> &'static str {
+pub(super) const fn relationships_namespace(strict: bool) -> &'static str {
     if strict {
         STRICT_RELATIONSHIPS_NAMESPACE
     } else {
@@ -760,7 +760,7 @@ fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
 
 /// A `w:sectPr` fragment with `markup` after its last header or footer
 /// reference, or as its first child.
-fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
     let root = tree.root().map_err(Error::Document)?;
     if root.empty {
         let mut replacement = xml[root.start..root.tag_end - 2].to_vec();
