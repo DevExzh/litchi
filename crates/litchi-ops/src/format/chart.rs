@@ -956,7 +956,7 @@ fn label_position(text: &str) -> Option<DataLabelPosition> {
     Some(match text {
         "outsideend" | "outend" | "outside" => DataLabelPosition::OutsideEnd,
         "insideend" | "inend" | "inside" => DataLabelPosition::InsideEnd,
-        "insidebase" | "inbase" => DataLabelPosition::InsideBase,
+        "insidebase" | "inbase" | "base" => DataLabelPosition::InsideBase,
         "center" | "ctr" | "centre" => DataLabelPosition::Center,
         "bestfit" | "best" => DataLabelPosition::BestFit,
         "top" | "t" | "above" => DataLabelPosition::Top,
@@ -1337,6 +1337,8 @@ impl AddProps {
             FormatKey::ShowMarkers => {
                 if !flag() {
                     appearance.marker = Some(MarkerStyle::None);
+                } else if matches!(appearance.marker, None | Some(MarkerStyle::None)) {
+                    appearance.marker = Some(MarkerStyle::Auto);
                 }
             },
             FormatKey::LineWidth => appearance.line_width = Some(number()),
@@ -2555,8 +2557,19 @@ impl ChartEdit {
             edit.set_categories(categories)
                 .map_err(|error| native(error, "categories"))?;
         }
-        self.apply_series(&mut edit)
-            .map_err(|(key, e)| admission::series_error(e, key))?;
+        self.apply_series(&mut edit).map_err(|(key, e)| {
+            let error = native(e, key);
+            if error.code() == Code::InvalidValue
+                && self
+                    .formats
+                    .iter()
+                    .any(|(i, name, _)| i.is_none() && *name == key)
+            {
+                error.caused_by_argument(Code::UnsupportedProperty)
+            } else {
+                error
+            }
+        })?;
         for (id, title) in self.axis_titles {
             edit.set_axis_title(id, title.map(TitleText::from_string))
                 .map_err(|error| native(error, "title"))?;

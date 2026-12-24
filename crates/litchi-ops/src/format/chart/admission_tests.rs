@@ -82,6 +82,22 @@ fn matrix(format: FileFormat, parent: &str, child: Option<(&str, &str)>) {
             .unwrap()
             .file;
     }
+    let mut duplicate = BatchItem::new("add");
+    duplicate.parent = Some(parent.into());
+    duplicate.kind = Some("chart".into());
+    duplicate.props = Some(Props::from_wire([
+        ("data", "A:1,2"),
+        ("dataLabels", "false"),
+        ("DaTaLabels", "true"),
+    ]));
+    assert_eq!(
+        source.apply(&duplicate).unwrap_err().code(),
+        Code::UnsupportedProperty
+    );
+    let kept = source.apply_with(&duplicate, &options).unwrap();
+    assert!(kept.value().changed);
+    assert_eq!(kept.value().warnings[0].property_wire(), Some("DaTaLabels"));
+
     for family in [
         "column",
         "bar",

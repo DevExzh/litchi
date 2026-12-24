@@ -757,15 +757,14 @@ fn changing_chart_family_never_replays_old_axis_ids() {
         props! {Key::wire("chartType")=>"bar",Key::wire("tickLabelSkip")=>2},
     ));
     assert_eq!(prop(&bar, chart, "tickLabelSkip").as_deref(), Some("2"));
-    assert_eq!(
-        f.set(
+    let err = f
+        .set(
             chart,
-            props! {Key::wire("chartType")=>"pie",Key::wire("minorUnit")=>5}
+            props! {Key::wire("chartType")=>"pie",Key::wire("minorUnit")=>5},
         )
-        .unwrap_err()
-        .code(),
-        Code::UnsupportedCapability
-    );
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("minorUnit"));
 }
 
 #[test]

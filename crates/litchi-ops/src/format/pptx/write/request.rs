@@ -444,6 +444,12 @@ impl Request {
                 .iter()
                 .any(|field: &Field<'_>| field.key.eq_ignore_ascii_case(key))
             {
+                if kind == Kind::Chart {
+                    return Err(crate::format::chart::Assigned::duplicate(
+                        key,
+                        name.as_str(),
+                    ));
+                }
                 return Err(error(
                     Code::InvalidArgument,
                     "a property was assigned more than once",

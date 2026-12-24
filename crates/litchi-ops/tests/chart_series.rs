@@ -514,11 +514,13 @@ fn chart_properties_suggest_known_spellings_and_require_axes_for_gridlines() {
                 let err = file
                     .add(parent, chart("pie").prop(Key::wire(key), value))
                     .unwrap_err();
-                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(err.property_wire(), Some(key));
                 let err = pie
                     .set(&path, props! {Key::wire(key) => value})
                     .unwrap_err();
-                assert_eq!(err.code(), Code::UnsupportedCapability);
+                assert_eq!(err.code(), Code::UnsupportedProperty);
+                assert_eq!(err.property_wire(), Some(key));
             }
         }
     }

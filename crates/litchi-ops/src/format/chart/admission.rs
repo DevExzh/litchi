@@ -36,15 +36,16 @@ impl super::Assigned {
         if self.insert(index) {
             return Ok(());
         }
+        Err(Self::duplicate(name, wire))
+    }
+
+    pub(crate) fn duplicate(name: &str, wire: &str) -> Error {
         let code = if super::format_index(name).is_some() {
             Code::UnsupportedProperty
         } else {
             Code::InvalidArgument
         };
-        Err(
-            Error::new(code, "a chart property was assigned more than once")
-                .with_property_wire(wire),
-        )
+        Error::new(code, "a chart property was assigned more than once").with_property_wire(wire)
     }
 }
 
@@ -105,6 +106,9 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
                         compatible(kind)
                     }
             },
+            F::AutoTitleDeleted if extended => {
+                spec.appearance().auto_title_deleted == Some(spec.title().is_none())
+            },
             F::LineWidth | F::VaryColors | F::View3d => !extended,
             F::GapWidth => matches!(kind, K::Column | K::Bar | K::Combo) || extended && axes,
             F::Overlap => !variant.three_d && matches!(kind, K::Column | K::Bar | K::Combo),
@@ -118,8 +122,9 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
             },
             F::QuartileMethod => kind == K::BoxWhisker,
             F::ParentLabelLayout => kind == K::Treemap,
-            F::Smooth => !extended && !(kind == K::Line && variant.three_d),
-            F::Marker | F::MarkerSize | F::ScatterStyle | F::ShowMarkers => !extended,
+            F::Smooth => !(extended || kind == K::Line && variant.three_d),
+            F::ShowMarkers => matches!(kind, K::Line | K::Scatter | K::Radar | K::Combo),
+            F::Marker | F::MarkerSize | F::ScatterStyle => !extended,
             F::ComboTypes | F::ComboSplit => kind == K::Combo,
             _ => true,
         };
@@ -134,37 +139,66 @@ pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
 }
 
 pub(super) fn validate(spec: &Spec, keys: &[FormatKey]) -> Result<()> {
-    check(spec, keys)?;
-    spec.validate().map_err(|error| {
-        let message = error.to_string();
-        let refused =
-            |name| Error::new(Code::UnsupportedProperty, message.clone()).with_property_wire(name);
-        if message.contains("data-label position") {
-            return refused(if keys.contains(&FormatKey::LabelPos) {
-                "labelPos"
-            } else {
-                "dataLabels"
-            });
-        }
-        if message.contains("secondary axis") {
-            return refused("secondaryAxis");
-        }
-        let name = [
-            ("color", "colors"),
-            ("gridline", "gridlines"),
-            ("axis", "axisMin"),
-            ("marker, line width or 3D view", "marker"),
-            ("format value", "holeSize"),
-            ("combo", "comboTypes"),
-            ("series famil", "comboTypes"),
-            ("grouping or 3D form", "chartType"),
-            ("bin", "binCount"),
-        ]
+    use FormatKey as F;
+    let Err(error) = spec.validate() else {
+        return check(spec, keys);
+    };
+    // The authoring API can reject entire classes of options before it
+    // validates their ranges. Recover the particular assignment in those cases.
+    if spec.variant().kind.is_extended() && keys.iter().any(|k| matches!(k, F::Series(_)))
+        || spec.variant().kind != Kind::Combo
+            && keys
+                .iter()
+                .any(|k| matches!(k, F::ComboTypes | F::ComboSplit))
+    {
+        check(spec, keys)?;
+    }
+    let message = error.to_string();
+    if message.contains("data-label position") {
+        let name = if keys.contains(&F::LabelPos) {
+            "labelPos"
+        } else if keys.contains(&F::DataLabels) {
+            "dataLabels"
+        } else {
+            "chartType"
+        };
+        return Err(Error::new(Code::UnsupportedProperty, message).with_property_wire(name));
+    }
+    if message.contains("secondary axis") {
+        return Err(
+            Error::new(Code::UnsupportedProperty, message).with_property_wire("secondaryAxis")
+        );
+    }
+    static GROUPS: &[(&str, &[F])] = &[
+        (
+            "format value",
+            &[
+                F::GapWidth,
+                F::Overlap,
+                F::HoleSize,
+                F::FirstSliceAngle,
+                F::Explosion,
+            ],
+        ),
+        (
+            "marker, line width or 3D view",
+            &[F::Marker, F::MarkerSize, F::LineWidth, F::View3d],
+        ),
+        ("axis", &[F::AxisMin, F::AxisMax, F::MajorUnit]),
+        (
+            "bin",
+            &[F::BinCount, F::BinSize, F::OverflowBin, F::UnderflowBin],
+        ),
+        ("combo", &[F::ComboTypes, F::ComboSplit]),
+        ("color", &[F::Colors]),
+    ];
+    let name = GROUPS
         .iter()
         .find(|(needle, _)| message.contains(needle))
-        .map_or("data", |(_, name)| *name);
-        Error::new(Code::InvalidValue, message).with_property_wire(name)
-    })
+        .and_then(|(_, group)| keys.iter().find(|key| group.contains(key)))
+        .copied()
+        .map(property);
+    Err(Error::new(Code::InvalidValue, message).with_property_wire(name.unwrap_or("data")))
 }
 
 /// Consume the ChartEx options here so no classic editor sees a cx part.
@@ -225,15 +259,6 @@ pub(super) fn axis_error(error: Error, property: &'static str) -> Error {
         error
             .caused_by_argument(Code::UnsupportedProperty)
             .with_property_wire(property)
-    } else {
-        error
-    }
-}
-
-pub(super) fn series_error(error: litchi_drawingml::Error, key: &'static str) -> Error {
-    let error = super::native(error, key);
-    if error.code() == Code::InvalidValue && super::format_index(key).is_some() {
-        error.caused_by_argument(Code::UnsupportedProperty)
     } else {
         error
     }
