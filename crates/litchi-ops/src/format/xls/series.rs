@@ -1,7 +1,9 @@
 //! Workbook series vocabulary, following the XLSX series units.
 use super::feature_write::{native, parse_area};
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::{
+    Access, Alias, Constraint, Entry, Operation, PropAlias, PropertyIndex, Table,
+};
 use crate::value::{
     Color, ColorContext, Scalar,
     ValueType::{self, Bool, Int, Number, Text},
@@ -23,42 +25,47 @@ const fn read(name: &'static str, ty: ValueType) -> Entry<()> {
     Entry::read(PropSpec::new(name, ty))
 }
 
-pub(crate) static TABLE: Table<(), 21, 2> = Table::new(
-    [
-        settable("name", Text),
-        settable("values", Text),
-        settable("categories", Text),
-        settable("color", Text),
-        settable("lineWidth", Number),
-        settable("lineDash", Text),
-        settable("marker", Text),
-        settable("markerSize", Int),
-        settable("markerColor", Text),
-        settable("smooth", Bool),
-        settable("invertIfNeg", Bool),
-        read("nameRef", Text),
-        read("valuesRef", Text),
-        read("categoriesRef", Text),
-        read("bubbleSize", Text),
-        read("bubbleSizeRef", Text),
-        read("outlineColor", Text),
-        read("secondaryAxis", Bool),
-        read("scatterStyle", Text),
-        read("trendline.dispEq", Bool),
-        read("trendline.dispRSqr", Bool),
-    ],
-    [
-        Alias {
-            name: "title",
-            entry: 0,
-        },
-        Alias {
-            name: "marker.color",
-            entry: 8,
-        },
-    ],
-);
-pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
+// Only the index and the shared readable descriptors need runtime storage.
+const fn table() -> Table<(), 21, 2> {
+    Table::new(
+        [
+            settable("name", Text),
+            settable("values", Text),
+            settable("categories", Text),
+            settable("color", Text),
+            settable("lineWidth", Number),
+            settable("lineDash", Text),
+            settable("marker", Text),
+            settable("markerSize", Int),
+            settable("markerColor", Text),
+            settable("smooth", Bool),
+            settable("invertIfNeg", Bool),
+            read("nameRef", Text),
+            read("valuesRef", Text),
+            read("categoriesRef", Text),
+            read("bubbleSize", Text),
+            read("bubbleSizeRef", Text),
+            read("outlineColor", Text),
+            read("secondaryAxis", Bool),
+            read("scatterStyle", Text),
+            read("trendline.dispEq", Bool),
+            read("trendline.dispRSqr", Bool),
+        ],
+        [
+            Alias {
+                name: "title",
+                entry: 0,
+            },
+            Alias {
+                name: "marker.color",
+                entry: 8,
+            },
+        ],
+    )
+}
+static INDEX: PropertyIndex<21, 2> = table().index;
+pub(super) static PROPS: &[PropSpec] = &table().readable();
+pub(crate) static ALIASES: &[PropAlias] = &table().prop_aliases();
 
 static MARKERS: &[&str] = &[
     "none", "square", "diamond", "triangle", "x", "star", "dot", "dash", "circle", "plus",
@@ -391,10 +398,18 @@ pub(super) fn set(edit: &mut Edit, rows: &Rows, index: u32, props: &Props<'_>) -
     let mut seen = [const { None }; 11];
     for (key, value) in props.iter() {
         let name = key.as_str();
-        let (i, entry) = TABLE
-            .resolve(name)
+        let i = INDEX
+            .resolve(name, &|i| PROPS[i].name)
             .map_err(|e| e.with_property_wire(name))?;
-        let value = entry
+        let spec = PROPS[i];
+        if !spec.access.set {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "this series property is read-only",
+            )
+            .with_property_wire(name));
+        }
+        let value = settable(spec.name, spec.ty)
             .prepare(Operation::Set, value, |(), v| {
                 normalize(i, v.ok_or_else(invalid)?)
             })
