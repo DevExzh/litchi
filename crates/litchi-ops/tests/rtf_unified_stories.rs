@@ -423,7 +423,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
             .remove
     );
     assert!(
-        !capabilities
+        capabilities
             .element(ElementKind::Picture)
             .unwrap()
             .operations()

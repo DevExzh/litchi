@@ -154,7 +154,7 @@ fn field_and_toc_sets_rewrite_the_instruction_only() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
     let without = file.remove("/field[1]").unwrap();
-    assert_eq!(count(&without,"field"),2);
+    assert_eq!(count(&without, "field"), 2);
 }
 
 #[test]

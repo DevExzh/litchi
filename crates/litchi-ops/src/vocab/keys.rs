@@ -5091,7 +5091,7 @@ pub mod field {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `text` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `trueText` (string), scoped to the `field` element.
