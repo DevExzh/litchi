@@ -39,6 +39,8 @@ macro_rules! both {
 }
 
 mod cell;
+mod table;
+pub(super) use table::{apply_layout, check_structure, grid_error};
 mod find;
 mod paragraph_runs;
 pub(super) mod text_box;
@@ -530,7 +532,7 @@ impl Docx {
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
         if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
             let cell = targets[0].kind == TargetKind::Cell;
-            let layout = table_layout(&assignments, cell)?;
+            let layout = table_layout(&assignments, cell, command_text)?;
             if cell || layout.is_some() {
                 self.owner().check_source()?;
                 let mut work = WorkEdit::from(editor)?;
@@ -541,12 +543,21 @@ impl Docx {
                         ));
                     };
                     if let Some(update) = &layout {
-                        both!(&mut work, |edit| edit
-                            .set_table_properties_at(path, update)
-                            .map(|_| ()))?;
+                        if command_text {
+                            apply_layout(update, &props, cell, Operation::Set, &mut |u| {
+                                work.seed_table(path, u)
+                            })?;
+                        } else {
+                            work.seed_table(path, update)?;
+                        }
                     }
                     if cell {
                         work.format_cell(path, &assignments)?;
+                    } else if assignments
+                        .iter()
+                        .any(|a| !matches!(a.setter(), Setter::TableLayout(_)))
+                    {
+                        work.format_structure(target, &assignments)?;
                     }
                 }
                 return O::publish(work, self);
@@ -668,7 +679,10 @@ impl Docx {
         let kind = match stories[0].1 {
             Kind::Paragraph => TargetKind::Paragraph,
             Kind::Run => TargetKind::Run,
-            _ => return Err(unsupported("story paragraphs and runs are set")),
+            Kind::Table => TargetKind::Table,
+            Kind::Row => TargetKind::Row,
+            Kind::Cell => TargetKind::Cell,
+            _ => return Err(unsupported("this story element cannot be formatted")),
         };
         if stories.iter().any(|(_, other)| *other != stories[0].1) {
             return Err(unsupported("one DOCX mutation cannot mix target kinds"));
@@ -707,6 +721,10 @@ impl Docx {
             let group = &stories[index..end];
             eager.edit_story(super::story::target(&key), |story| -> Result<()> {
                 for ((_, path), _) in group {
+                    if matches!(kind, TargetKind::Table | TargetKind::Row | TargetKind::Cell) {
+                        table::format_story(story, path, kind, &assignments, props)?;
+                        continue;
+                    }
                     for assignment in &assignments {
                         apply_story(story, path, kind, assignment).map_err(|error| {
                             if kind == TargetKind::Paragraph && assignment.setter().paragraph_run()
@@ -1001,6 +1019,9 @@ impl WorkEdit {
                     if failure.is_some() {
                         break;
                     }
+                    if matches!(assignment.setter(), Setter::TableLayout(_)) {
+                        continue;
+                    }
                     if let Err(error) = assignment.entry.prepare(
                         Operation::Set,
                         &assignment.value,
@@ -1011,21 +1032,18 @@ impl WorkEdit {
                 }
             };
         let result = match target.kind {
-            TargetKind::Table => both!(self, |edit| edit
-                .format_table_at(path, |table| {
-                    stage(&mut |setter, value| setter.apply_table(table, value));
-                })
-                .map(|_| ())
-                .map_err(Error::from)),
-            _ => both!(self, |edit| edit
-                .format_row_at(path, |row| {
-                    stage(&mut |setter, value| setter.apply_row(row, value));
-                })
-                .map(|_| ())
-                .map_err(Error::from)),
+            TargetKind::Table => self.format_table_at(path, &mut |table| {
+                stage(&mut |setter, value| setter.apply_table(table, value));
+            }),
+            _ => self.format_row_at(path, &mut |row| {
+                stage(&mut |setter, value| setter.apply_row(row, value));
+            }),
         };
         // A refused value wins over what the staged change then did.
-        failure.map_or(result, Err)
+        failure.map_or_else(
+            || result.map_err(|error| table::direct_error(error, assignments)),
+            Err,
+        )
     }
 
     /// Apply one admitted assignment to an element reached by its leaf path.
@@ -1135,22 +1153,11 @@ impl WorkEdit {
                         })
                         .map(|_| ())
                         .map_err(Error::from))?,
-                    TargetKind::Table => both!(self, |edit| edit
-                        .format_table_at(path, |table| {
-                            if let Err(error) = setter.apply_table(table, value) {
-                                failure = Some(error);
-                            }
-                        })
-                        .map(|_| ())
-                        .map_err(Error::from))?,
-                    TargetKind::Row => both!(self, |edit| edit
-                        .format_row_at(path, |row| {
-                            if let Err(error) = setter.apply_row(row, value) {
-                                failure = Some(error);
-                            }
-                        })
-                        .map(|_| ())
-                        .map_err(Error::from))?,
+                    TargetKind::Table => self.format_table_at(path, &mut |t| {
+                        failure = setter.apply_table(t, value).err()
+                    })?,
+                    TargetKind::Row => self
+                        .format_row_at(path, &mut |r| failure = setter.apply_row(r, value).err())?,
                     TargetKind::Hyperlink | TargetKind::Cell => {
                         return Err(Error::new(
                             Code::UnsupportedProperty,
@@ -1436,10 +1443,32 @@ impl WorkEdit {
     pub(super) fn format_table_at(
         &mut self,
         path: &litchi_docx::document::ElementPath,
-        change: impl FnOnce(&mut litchi_docx::properties::Table),
+        change: &mut dyn FnMut(&mut litchi_docx::properties::Table),
     ) -> Result<()> {
         both!(self, |edit| edit
             .format_table_at(path, change)
+            .map(|_| ())
+            .map_err(Error::from))
+    }
+
+    fn format_row_at(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        change: &mut dyn FnMut(&mut litchi_docx::properties::Row),
+    ) -> Result<()> {
+        both!(self, |edit| edit
+            .format_row_at(path, change)
+            .map(|_| ())
+            .map_err(Error::from))
+    }
+
+    pub(super) fn seed_table(
+        &mut self,
+        path: &litchi_docx::document::ElementPath,
+        update: &litchi_docx::properties::TablePropertyUpdate,
+    ) -> Result<()> {
+        both!(self, |edit| edit
+            .set_table_properties_at(path, update)
             .map(|_| ())
             .map_err(Error::from))
     }
@@ -1449,10 +1478,14 @@ impl WorkEdit {
         table: &litchi_docx::document::ElementPath,
         at: Option<Position>,
         cells: Option<usize>,
+        props: litchi_docx::properties::Row,
     ) -> Result<Position> {
-        both!(self, |edit| edit
-            .insert_row_at(table, at, cells, &[])
-            .map_err(Error::from))
+        let raw = both!(&mut *self, |edit| edit.insert_row_at(table, at, cells, &[]))?;
+        if props != Default::default() {
+            let path = table.child(litchi_docx::document::ElementStep::Row(raw));
+            self.format_row_at(&path, &mut |row| row.clone_from(&props))?;
+        }
+        Ok(raw)
     }
 
     /// Insert a grid column into the table at `table`.
@@ -1734,30 +1767,34 @@ fn apply_story(
 /// never route a cell text replacement through the layout writer.
 fn table_layout(
     assignments: &[Assignment<'_>],
-    cell: bool,
+    separate_text: bool,
+    command: bool,
 ) -> Result<Option<litchi_docx::properties::TablePropertyUpdate>> {
-    if !assignments.iter().any(|a| {
-        matches!(
-            a.entry.access,
-            crate::registry::Access::Set(Setter::TableLayout(_))
-        )
-    }) {
+    if !assignments
+        .iter()
+        .any(|a| matches!(a.setter(), Setter::TableLayout(_)))
+    {
         return Ok(None);
     }
     let mut update = litchi_docx::properties::TablePropertyUpdate::default();
+    let text = separate_text && assignments.iter().any(|a| a.setter() == Setter::CellText);
     for assignment in assignments {
         assignment
             .entry
             .prepare(Operation::Set, &assignment.value, |setter, value| {
                 let Setter::TableLayout(key) = setter else {
-                    if cell && setter != Setter::CellText {
-                        return Ok(());
-                    }
-                    return Err(element::refusal(
-                        "set table layout separately from text, style or borders",
-                    ));
+                    return Ok(());
                 };
-                key.apply(&mut update, value)
+                key.apply(&mut update, value)?;
+                if text {
+                    let message = "set cell layout separately from replacement text";
+                    return Err(if command {
+                        Error::new(Code::UnsupportedProperty, message)
+                    } else {
+                        element::refusal(message)
+                    });
+                }
+                Ok(())
             })
             .map_err(|error| property_error(error, &assignment.key))?;
     }
@@ -1791,9 +1828,18 @@ fn admit_assignments<'a>(kind: TargetKind, props: &'a Props<'_>) -> Result<Few<A
             admit_table(&RUN_REGISTRY, kind, props)
         },
         TargetKind::Hyperlink => admit_table(&HYPERLINK_REGISTRY, kind, props),
-        TargetKind::Cell => admit_table(&CELL_REGISTRY, kind, props),
-        TargetKind::Table => admit_table(&TABLE_REGISTRY, kind, props),
-        TargetKind::Row => admit_table(&ROW_REGISTRY, kind, props),
+        TargetKind::Cell => {
+            check_structure(Kind::Cell, props)?;
+            admit_table(&CELL_REGISTRY, kind, props)
+        },
+        TargetKind::Table => {
+            check_structure(Kind::Table, props)?;
+            admit_table(&TABLE_REGISTRY, kind, props)
+        },
+        TargetKind::Row => {
+            check_structure(Kind::Row, props)?;
+            admit_table(&ROW_REGISTRY, kind, props)
+        },
     }
 }
 
@@ -1807,9 +1853,14 @@ fn admit_table<'a, const N: usize, const A: usize>(
         let (_, entry) = table
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
-        let entry = *entry;
+        let mut entry = *entry;
+        let value = if matches!(kind, TargetKind::Table | TargetKind::Cell | TargetKind::Row) {
+            super::setters::table::input(&mut entry, value)
+        } else {
+            value.reborrow()
+        };
         entry
-            .prepare(Operation::Set, value, |setter, value| {
+            .prepare(Operation::Set, &value, |setter, value| {
                 // Run the format conversion on a disposable typed property
                 // now.  This keeps leaf-domain failures before any editor
                 // operation, preserving all-or-nothing assignment admission.
@@ -1845,7 +1896,7 @@ fn admit_table<'a, const N: usize, const A: usize>(
             .map_err(|error| property_error(error, key))?;
         assignments.push(Assignment {
             key: key.reborrow(),
-            value: value.reborrow(),
+            value,
             entry,
         });
     }

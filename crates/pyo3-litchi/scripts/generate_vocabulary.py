@@ -151,7 +151,12 @@ def collect(schemas: Iterable[Schema]) -> Registry:
                             # Keep the published literals for named highlights and underline styles.
                             if name in ("highlight", "underline"):
                                 continue
-                        props.setdefault(name, PropertyType()).add(spec)
+                        prop = props.setdefault(name, PropertyType())
+                        prop.add(spec)
+                        # A plain DOC run fill still takes RGBColor alongside
+                        # the string form for a pattern and its two colors.
+                        if pair == ("doc", "run") and name == "shading":
+                            prop.atoms.add("RGBColor")
     return registry
 
 

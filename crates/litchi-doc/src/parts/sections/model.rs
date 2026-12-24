@@ -22,6 +22,9 @@ const MAX_VERTICAL_MARGIN_TWIPS: i16 = 31_665;
 #[derive(Debug, Clone, Default)]
 pub struct SectionsTable {
     pub(super) sections: Vec<Section>,
+    // Full-colour lines are sparse. Keep the public Word 97 model intact,
+    // including art borders, which have no paragraph line equivalent.
+    pub(crate) lines: Vec<(usize, [Option<crate::parts::pap::Border>; 4])>,
     pub(super) revisions: Vec<SectionRevisionMark>,
 }
 
@@ -73,25 +76,31 @@ pub(super) struct Properties {
     outline_numbering: Option<(Vec<u8>, Vec<u16>)>,
 }
 
+impl Default for PageLayout {
+    fn default() -> Self {
+        Self {
+            width_twips: 12_240,
+            height_twips: 15_840,
+            orientation: PageOrientation::Portrait,
+            margins: Margins {
+                left_twips: 1_800,
+                right_twips: 1_800,
+                top: VerticalMargin::Minimum(1_440),
+                bottom: VerticalMargin::Minimum(1_440),
+                gutter_twips: 0,
+            },
+            header_distance_twips: 720,
+            footer_distance_twips: 720,
+            vertical_justification: VerticalJustification::Top,
+        }
+    }
+}
+
 impl Default for Properties {
     fn default() -> Self {
         Self {
             break_kind: BreakKind::NewPage,
-            page: PageLayout {
-                width_twips: 12_240,
-                height_twips: 15_840,
-                orientation: PageOrientation::Portrait,
-                margins: Margins {
-                    left_twips: 1_800,
-                    right_twips: 1_800,
-                    top: VerticalMargin::Minimum(1_440),
-                    bottom: VerticalMargin::Minimum(1_440),
-                    gutter_twips: 0,
-                },
-                header_distance_twips: 720,
-                footer_distance_twips: 720,
-                vertical_justification: VerticalJustification::Top,
-            },
+            page: PageLayout::default(),
             column_count: 1,
             evenly_spaced: true,
             column_spacing_twips: 720,

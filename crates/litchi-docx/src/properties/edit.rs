@@ -32,7 +32,10 @@
 //! splice is checked by reading the result back with those readers.
 
 mod cell;
+mod conditional;
+use conditional::conditional;
 mod layout;
+mod row;
 
 pub(crate) use cell::{CellText, cell_refusal, cell_text, paragraph_runs, splice_cell};
 pub(crate) use layout::cell_scope;
@@ -983,19 +986,13 @@ fn height_plan(height: &Height) -> Result<Plan, Refusal> {
     ]))
 }
 
-/// The `w:trPr` changes from `current` to `target`. The flags `cantSplit`,
-/// `tblHeader` and `hidden` and the height are written; a change of any other
-/// property is refused.
-fn row_changes(current: &Row, target: &Row) -> Result<Vec<Change>, Refusal> {
-    let mut rest = target.clone();
-    rest.cant_split = current.cant_split;
-    rest.height = current.height;
-    rest.header = current.header;
-    rest.hidden = current.hidden;
-    if !same_row(&rest, current) {
+/// Changes to one row's own properties.
+fn row_changes(current: &Row, target: &Row, strict: bool) -> Result<Vec<Change>, Refusal> {
+    if current.justification != target.justification {
         return Err(Refusal::UnmodelledProperty);
     }
     let mut changes = Vec::new();
+    row::dimensions(current, target, strict, &mut changes)?;
     toggle(
         &mut changes,
         "cantSplit",
@@ -1010,6 +1007,16 @@ fn row_changes(current: &Row, target: &Row) -> Result<Vec<Change>, Refusal> {
         height_plan,
     )?;
     toggle(&mut changes, "tblHeader", current.header, target.header);
+    field(
+        &mut changes,
+        "tblCellSpacing",
+        &current.cell_spacing,
+        &target.cell_spacing,
+        |w| match w {
+            super::Width::Twips(super::Twips(0..)) => Ok(layout::width_plan(*w, strict)),
+            _ => Err(Refusal::InvalidPropertyValue),
+        },
+    )?;
     toggle(&mut changes, "hidden", current.hidden, target.hidden);
     Ok(changes)
 }
@@ -1876,7 +1883,17 @@ fn edit_container(
         return Ok(());
     }
     for change in changes {
-        let existing = child(container, change.local)?;
+        let existing = child(container, change.local).map_err(|error| {
+            if container.is("trPr") || container.is("tcPr") {
+                return Error::refused(
+                    litchi_core::edit::RefusalKind::UnsupportedProperty,
+                    change.local,
+                    "the row or cell contains multiple definitions of this property",
+                )
+                .into();
+            }
+            error
+        })?;
         match (existing, &change.plan) {
             (None, None) => {},
             (None, Some(plan)) => {
@@ -1899,6 +1916,9 @@ fn edit_container(
                 });
             },
             (Some(node), None) => {
+                if container.is("trPr") || container.is("tcPr") {
+                    row::check_clear(context, node, change.local)?;
+                }
                 if let Err(error) = removable(node, change.holds) {
                     if container.is("tcBorders") {
                         return Err(cell_refusal("remove the nested markup from the cell border before clearing or replacing it").into());
@@ -2531,12 +2551,13 @@ pub(crate) fn splice_row(
     xml: &[u8],
     current: &Row,
     target: &Row,
+    strict: bool,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     if same_row(current, target) {
         return Ok(None);
     }
-    let changes = row_changes(current, target)?;
+    let changes = row_changes(current, target, strict)?;
     if changes.is_empty() {
         return Ok(None);
     }

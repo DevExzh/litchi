@@ -48,6 +48,30 @@ pub enum DrawingChange {
     Fill(Option<[u8; 3]>),
     /// A two-color linear shade.
     Gradient(LinearGradient),
+    /// Linear RGB stops in increasing order along the clockwise gradient.
+    GradientStops {
+        /// Checked 16.16 positions from zero through one.
+        stops: std::sync::Arc<[crate::odraw::prop::gradient::Stop]>,
+        /// Clockwise degrees from the horizontal.
+        angle: u16,
+    },
+    /// Monochrome tile (top row first, high bit at left), foreground and background RGB.
+    Pattern([u8; 8], [[u8; 3]; 2]),
+    /// An embedded picture or repeating texture.
+    Image {
+        /// Native bitmap format.
+        kind: crate::writer::PictureKind,
+        /// Native bitmap payload, without a BMP file header.
+        data: std::sync::Arc<[u8]>,
+        /// Repeat the image instead of stretching it.
+        tiled: bool,
+    },
+    /// Clear only a patterned fill.
+    ClearPattern,
+    /// Retain an existing picture or texture fill without reading its bytes.
+    KeepImage,
+    /// Clear only a picture or texture fill.
+    ClearImage,
     /// Clear a gradient, preserving other fill types.
     ClearGradient,
     /// A solid RGB stroke or no stroke.
@@ -91,9 +115,12 @@ fn unsupported(reason: &'static str) -> Error {
 }
 
 mod background;
+mod bitmap;
 mod frames;
 mod gradient;
+mod pattern;
 mod pictures;
+mod stops;
 
 pub use gradient::LinearGradient;
 
@@ -223,7 +250,20 @@ impl Transaction {
                 },
             };
             if !allowed {
-                if matches!(change, Gradient(_) | ClearGradient) {
+                if matches!(
+                    change,
+                    Pattern(..) | Image { .. } | ClearImage | ClearPattern | KeepImage
+                ) {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: match change {
+                            Pattern(..) | ClearPattern => "pattern",
+                            KeepImage => "fill",
+                            _ => "image",
+                        },
+                        reason: "this frame cannot take a bitmap fill",
+                    }));
+                }
+                if matches!(change, Gradient(_) | GradientStops { .. } | ClearGradient) {
                     return Err(gradient::missing());
                 }
                 return Err(unsupported(
@@ -237,7 +277,29 @@ impl Transaction {
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
         let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
-        self.stage_records(Some(position), false, |view| {
+        if let Some(paint) = changes.iter().find(|change| change.is_bitmap()) {
+            use super::records::{Owner, Rewrite};
+            let store = pictures::FillStore::register(&presentation, &[paint])?;
+            let before = presentation.record_bytes_in_snapshot(persist_id)?;
+            let after = crate::hyperlink::edit::rewrite_slide_shape(before, id, &mut |shape| {
+                rewrite_fill(shape, changes, limits, &defaults, attached, store.slot(0))
+            })?;
+            if after == before {
+                return Ok(());
+            }
+            return store.publish(
+                self,
+                &presentation,
+                Rewrite {
+                    owner: Owner::Slide(Position::new(source_position)),
+                    before: before.into(),
+                    after: after.into(),
+                },
+            );
+        }
+        let bitmap = changes.iter().any(DrawingChange::replaces_paint)
+            && pictures::has_store_fill(&presentation, persist_id);
+        self.stage_records(Some(position), bitmap, |view| {
             let original = view
                 .slide
                 .ok_or_else(|| unsupported("the slide has no drawing"))?
@@ -261,8 +323,13 @@ impl Transaction {
                 })?
             };
             Ok(Replacement {
+                document: pictures::release_slots(
+                    &presentation,
+                    view.document,
+                    original,
+                    &updated,
+                )?,
                 slide: (updated != original).then_some(updated),
-                document: None,
             })
         })
         .map(drop)
@@ -470,6 +537,7 @@ impl Fields<'_> {
         // [MS-ODRAW] 2.3.4.1–2.3.4.4 leave fBid undefined. Keep the
         // producer's bit on replacement and leave it clear on insertion.
         let flags = match old {
+            None if id == Id::FillBlipName => 0xc000,
             None => 0x8000,
             Some(f) if f.flags & 0x8000 != 0 => f.flags,
             // A non-complex wzName of zero denotes an absent name.
@@ -488,7 +556,12 @@ impl Fields<'_> {
         );
         Ok(())
     }
-    fn apply(&mut self, change: &DrawingChange, inherited: &DrawingDefaults) -> Result<()> {
+    fn apply(
+        &mut self,
+        change: &DrawingChange,
+        inherited: &DrawingDefaults,
+        slot: u32,
+    ) -> Result<()> {
         use DrawingChange::*;
         match change {
             Name(text) => self.label(Id::GroupName, text),
@@ -513,7 +586,23 @@ impl Fields<'_> {
             },
             Hidden(on) => self.set_flag(inherited, 0x03bf, 2, *on),
             LockAspect(on) => self.set_flag(inherited, 0x007f, 1 << 7, *on),
+            KeepImage => {
+                if matches!(
+                    self.get(Id::FillType)?.or(inherited.scalar(Id::FillType)),
+                    Some(2 | 3)
+                ) && self.flag(inherited, 0x1bf, 16)? != Some(false)
+                {
+                    Ok(())
+                } else {
+                    Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: "fill",
+                        reason: "use image to supply a picture fill",
+                    }))
+                }
+            },
             Gradient(shade) => self.gradient(*shade),
+            GradientStops { angle, stops } => self.shade_stops(stops, *angle),
+            Pattern(..) | Image { .. } => self.bitmap(change, slot),
             Fill(rgb) | Line(rgb) => {
                 let (paint, color, terminal, mask) = if matches!(change, Fill(_)) {
                     (Id::FillType, Id::FillColor, 0x1bf, 16)
@@ -555,7 +644,7 @@ impl Fields<'_> {
             TableBorder(..) | ColumnWidths(_) | RowHeight(_) => {
                 Err(unsupported("a table border needs a grid"))
             },
-            Preset(_) | ClearGradient => Ok(()),
+            Preset(_) | ClearGradient | ClearImage | ClearPattern => Ok(()),
             Scalar(id, n) => {
                 let range = match id {
                     Id::LineWidth => 0..=20_116_800,
@@ -621,6 +710,17 @@ fn rewrite(
     limits: Limits,
     defaults: &super::effective::Defaults<'_>,
     attached: bool,
+) -> Result<Vec<u8>> {
+    rewrite_fill(shape, changes, limits, defaults, attached, (0, false))
+}
+
+fn rewrite_fill(
+    shape: &[u8],
+    changes: &[DrawingChange],
+    limits: Limits,
+    defaults: &super::effective::Defaults<'_>,
+    attached: bool,
+    (slot, appended): (u32, bool),
 ) -> Result<Vec<u8>> {
     let mut fields = Fields::default();
     let mut secondary = Vec::new();
@@ -690,8 +790,43 @@ fn rewrite(
     } else {
         DrawingDefaults::default()
     };
-    let repaint = fields.prepare_shade(&inherited, changes)?;
+    // A dangling fBid can coincide with the next slot. It proves
+    // neither an equal image nor a new reference to that slot.
+    if appended
+        && fields
+            .0
+            .get(&Id::FillBlip.raw())
+            .is_some_and(|f| f.flags == 0x4000 && f.value == slot as i32)
+    {
+        return Err(Error::Refused(Refusal::UnsupportedElement {
+            element: if changes
+                .iter()
+                .any(|c| matches!(c, DrawingChange::Pattern(..)))
+            {
+                "pattern"
+            } else {
+                "image"
+            },
+            reason: "the previous fill refers to a missing picture store entry",
+        }));
+    }
+    // A stored name, origin or scaling belongs to the original bitmap.
+    // Leave them alone when reapplying the same image with another edit.
+    let keep_image = slot != 0
+        && changes
+            .iter()
+            .any(|c| fields.same_image(c, &inherited, slot));
+    let repaint = if keep_image {
+        changes
+            .iter()
+            .any(|c| matches!(c, DrawingChange::Scalar(Id::FillOpacity, _)))
+    } else {
+        fields.prepare_shade(&inherited, changes)?
+    };
     for change in changes {
+        if keep_image && change.is_bitmap() {
+            continue;
+        }
         if let DrawingChange::Preset(kind) = change {
             if *kind == preset {
                 continue;
@@ -706,11 +841,11 @@ fn rewrite(
             }
             preset = *kind;
         }
-        fields.apply(change, &inherited)?;
+        fields.apply(change, &inherited, slot)?;
     }
     if secondary.into_iter().any(|(id, other, complex)| {
         let Some(field) = fields.0.get(&id) else {
-            return false;
+            return original.contains_key(&id);
         };
         let old = original.get(&id);
         if old == Some(field) {
@@ -808,150 +943,4 @@ fn rewrite(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn master_and_notes_placeholders_use_the_same_name_field() {
-        use crate::odraw::ShapeExt;
-        use crate::slide_order::{Snapshot, records};
-        use crate::{PlaceholderContext as Context, RecordType};
-
-        let bytes = include_bytes!("../../../../test-data/ole/ppt/SampleShow.ppt");
-        let source = Snapshot::from_bytes(bytes.to_vec()).unwrap();
-        let package = crate::Package::from_bytes(bytes).unwrap();
-        let reader = package.presentation().unwrap();
-        let masters = reader.masters().unwrap();
-        let slide = reader.slide_at(0).unwrap().unwrap();
-        let notes = slide.speaker_notes().unwrap().unwrap();
-        let limits = Limits::default();
-        for (persist, context) in [
-            (masters.main()[0].persist().id(), Context::MainMaster),
-            (
-                masters.notes().unwrap().persist().id(),
-                Context::NotesMaster,
-            ),
-            (notes.persist_id(), Context::NotesSlide),
-        ] {
-            let owner = records::Owner::Persist(persist);
-            let before = records::owner_record(&source, owner).unwrap();
-            let inspect = |bytes: &[u8]| {
-                let (record, _) = crate::Record::parse(bytes, 0, &reader.source_limits()).unwrap();
-                let drawing = record.find_child(RecordType::PPDrawing).unwrap();
-                let shapes = crate::odraw::parse(&drawing.data, &limits).unwrap();
-                let shape = &shapes[0];
-                (
-                    shape.id(),
-                    shape.placeholder_atom(context).unwrap().unwrap(),
-                    crate::odraw::shape_labels(shape).0,
-                )
-            };
-            let (id, atom, name) = inspect(&before);
-            assert!(name.is_some());
-            let change = DrawingChange::Name("見出し".into());
-            let after = crate::hyperlink::edit::rewrite_slide_shape(&before, id, &mut |bytes| {
-                rewrite(
-                    bytes,
-                    std::slice::from_ref(&change),
-                    limits,
-                    &Default::default(),
-                    false,
-                )
-            })
-            .unwrap();
-            let update = records::Rewrite {
-                owner,
-                before: before.into(),
-                after: after.into(),
-            };
-            let published = records::publish(&source, &[update]).unwrap();
-            let reopened = records::owner_record(&published, owner).unwrap();
-            assert_eq!(inspect(&reopened), (id, atom, Some("見出し".into())));
-        }
-    }
-
-    #[test]
-    fn empty_name_descriptor_becomes_complex_and_keeps_its_bid_bit() {
-        for flags in [0, 0x4000] {
-            let mut fields = Fields::default();
-            fields.set(Id::GroupName, 0).unwrap();
-            fields.0.get_mut(&Id::GroupName.raw()).unwrap().flags = flags;
-            fields.label(Id::GroupName, "A").unwrap();
-            let name = &fields.0[&Id::GroupName.raw()];
-            assert_eq!(name.flags, flags | 0x8000);
-            assert_eq!(name.data.as_ref(), b"A\0\0\0");
-        }
-    }
-
-    fn shape_with_fill_flags(other: u32) -> Vec<u8> {
-        let flags = |ty: RecordKind, value: u32| {
-            let mut payload = 0x01bfu16.to_le_bytes().to_vec();
-            payload.extend_from_slice(&value.to_le_bytes());
-            wire::encode(ty.raw(), 3, 1, &payload).unwrap()
-        };
-        wire::container(
-            RecordKind::SpContainer.raw(),
-            0,
-            &[
-                wire::encode(RecordKind::Sp.raw(), 2, 1, &[0; 8]).unwrap(),
-                flags(RecordKind::Opt, 0x0010_0000),
-                flags(RecordKind::TertiaryOpt, other),
-            ],
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn solid_paint_overrides_only_an_inherited_pattern() {
-        let mut fields = Fields::default();
-        let mut defaults =
-            DrawingDefaults::read(Some(0), &Default::default(), Limits::default()).unwrap();
-        defaults.values.insert(Id::FillType.raw(), 7);
-        let change = DrawingChange::Fill(Some([255, 170, 0]));
-        fields.apply(&change, &defaults).unwrap();
-        assert_eq!(fields.get(Id::FillType).unwrap(), Some(0));
-        assert_eq!(defaults.scalar(Id::FillType), Some(7));
-        fields.set(Id::FillType, 7).unwrap();
-        assert!(fields.apply(&change, &defaults).is_err());
-    }
-
-    #[test]
-    fn only_competing_boolean_bits_block_the_change() {
-        let paint = DrawingChange::Fill(Some([2, 4, 6]));
-        let change = std::slice::from_ref(&paint);
-        let different = shape_with_fill_flags(0x0060_0000);
-        let result = rewrite(
-            &different,
-            change,
-            Limits::default(),
-            &Default::default(),
-            false,
-        )
-        .unwrap();
-        assert_eq!(
-            wire::child_list(&different).unwrap().last(),
-            wire::child_list(&result).unwrap().last()
-        );
-        let competing = shape_with_fill_flags(0x0010_0000);
-        assert!(matches!(
-            rewrite(
-                &competing,
-                change,
-                Limits::default(),
-                &Default::default(),
-                false
-            ),
-            Err(Error::Refused(Refusal::UnsupportedElement { .. }))
-        ));
-        assert!(
-            rewrite(
-                &competing,
-                &[DrawingChange::Name("Fresh".into())],
-                Limits::default(),
-                &Default::default(),
-                false
-            )
-            .is_ok()
-        );
-    }
-}
+mod tests;

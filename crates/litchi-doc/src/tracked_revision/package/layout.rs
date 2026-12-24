@@ -1,6 +1,9 @@
 //! Physical ownership checks for run and paragraph formatting, and copy-on-write PAPX pages.
 
+mod character;
 mod direct;
+
+pub(super) use character::ordered;
 
 use super::{
     PLCFBTE_PAPX, Result, RevisionEditor, SectionBounds, align512, append_table_block,
@@ -19,7 +22,16 @@ impl RevisionEditor {
     /// This includes fast saves only when the CLX has no piece modifiers,
     /// every piece owns distinct bytes and the target lies in one piece.
     fn private_text_range(&self, start: u32, end: u32) -> Result<Option<PrivateRange>> {
-        if u16_at(&self.word, 8)? != 0 || start >= end || end > self.main_ccp {
+        self.private_range_in_story(start, end, self.main_ccp)
+    }
+
+    fn private_range_in_story(
+        &self,
+        start: u32,
+        end: u32,
+        limit: u32,
+    ) -> Result<Option<PrivateRange>> {
+        if u16_at(&self.word, 8)? != 0 || start >= end || end > limit {
             return Ok(None);
         }
         let mut pieces = self.fc_intervals(0, self.pieces.last().map_or(0, |p| p.end))?;
@@ -57,11 +69,16 @@ impl RevisionEditor {
             && end <= self.main_ccp
             && super::containing_piece(&self.pieces, start).is_some_and(|piece| end <= piece.end)
             && !self.crosses_section(start, end)
-            && self.has_uniform_character_format(start, end)?
+            && self.same_run_properties(start, end)?
             && !self.has_special_character_format(start, end)?)
     }
 
     pub(crate) fn can_format_run(&self, start: u32, end: u32) -> Result<bool> {
+        Ok(self.can_format_story_run(start, end, self.main_ccp)?
+            && self.same_run_properties(start, end)?)
+    }
+
+    pub(crate) fn can_format_story_run(&self, start: u32, end: u32, limit: u32) -> Result<bool> {
         if u16_at(&self.word, 2)? < 0x00C1
             || u16_at(&self.word, 10)? & 0x8100 != 0
             || self.section_bounds == SectionBounds::InvalidSource
@@ -69,7 +86,7 @@ impl RevisionEditor {
         {
             return Ok(false);
         }
-        let Some(range) = self.private_text_range(start, end)? else {
+        let Some(range) = self.private_range_in_story(start, end, limit)? else {
             return Ok(false);
         };
         // The FKP builder extends the preceding run across gaps. Staged
@@ -93,8 +110,9 @@ impl RevisionEditor {
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
-        Ok(self.has_uniform_character_format(start, end)?
-            && !self.has_special_character_format(start, end)?)
+        // A note or cell uses an exact snapshot for undo. The CHPX splice
+        // transforms each stored group separately, even for a single reader run.
+        Ok(!self.has_special_character_format(start, end)?)
     }
 
     /// A PAPX boundary inside a piece is interpreted as a paragraph end

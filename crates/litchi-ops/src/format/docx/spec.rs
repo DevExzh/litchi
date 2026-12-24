@@ -344,31 +344,7 @@ pub(crate) static LINE_RULE: Tokens = Tokens::new("line rule", &["auto", "exact"
 /// `direction`: `rtl` or `ltr`, from `w:bidi` (paragraphs) or `w:rtl` (runs).
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 
-/// Run `underline`: `ST_Underline`.
-pub(crate) static UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "none",
-        "single",
-        "words",
-        "double",
-        "thick",
-        "dotted",
-        "dottedHeavy",
-        "dash",
-        "dashedHeavy",
-        "dashLong",
-        "dashLongHeavy",
-        "dotDash",
-        "dashDotHeavy",
-        "dotDotDash",
-        "dashDotDotHeavy",
-        "wave",
-        "wavyHeavy",
-        "wavyDouble",
-    ],
-    &[],
-);
+pub(crate) use crate::format::word::UNDERLINE;
 
 /// Run `highlight`: `ST_HighlightColor`.
 pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
@@ -395,8 +371,7 @@ pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
     &[],
 );
 
-/// `font.hint`: `w:rFonts/@w:hint`.
-pub(crate) static FONT_HINT: Tokens = Tokens::new("font hint", &["default", "eastAsia", "cs"], &[]);
+pub(crate) use crate::format::word::FONT_HINT;
 
 /// `font.*Theme`: `ST_Theme`.
 pub(crate) static THEME_FONT: Tokens = Tokens::new(
@@ -1015,33 +990,33 @@ crate::registry::registry! {
 // `TableToNode`, in its order. `cols` and `rows` are strings there;
 // `width` is a string (`"5000"`, `"50%"`, `"auto"`) and `indent` a number
 // of twips or a percentage string.
-crate::registry::registry! {
-    pub(crate) TABLE_PROPS, TABLE_REGISTRY: Setter {
+#[rustfmt::skip]
+pub(crate) static TABLE_REGISTRY: crate::registry::Table<Setter, 34, 10> = crate::registry::Table::new([
     read_add("cols", ValueType::Text, Setter::TableColumns, Constraint::NotEmpty),
     read_add("rows", ValueType::Text, Setter::TableRows, Constraint::NotEmpty),
     // The style is set too.
     writable("style", ValueType::Text, Setter::TableStyle, Constraint::NotEmpty, false),
-    read_set("rowBandSize", ValueType::Int, Setter::TableLayout(LayoutKey::RowBandSize), Constraint::Int { min: 0, max: u32::MAX as i64 }),
-    read_set("colBandSize", ValueType::Int, Setter::TableLayout(LayoutKey::ColumnBandSize), Constraint::Int { min: 0, max: u32::MAX as i64 }),
-    read_set("width", ValueType::Text, Setter::TableLayout(LayoutKey::Width), Constraint::NotEmpty),
-    read_set("align", ValueType::Token(&TABLE_ALIGN), Setter::TableLayout(LayoutKey::Align), Constraint::None),
-    read_set("indent", ValueType::Text, Setter::TableLayout(LayoutKey::Indent), Constraint::NotEmpty),
-    read_set("cellSpacing", ValueType::Int, Setter::TableLayout(LayoutKey::CellSpacing), Constraint::Int { min: 0, max: i64::MAX }),
-    read_set("layout", ValueType::Token(&TABLE_LAYOUT), Setter::TableLayout(LayoutKey::Layout), Constraint::None),
-    crate::registry::Entry::read(PropSpec::new("tblLook", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("direction", ValueType::Token(&DIRECTION))),
-    read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
-    read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
-    read_set("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
-    read_set("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
-    crate::registry::Entry::read(PropSpec::new("firstRow", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("lastRow", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("firstCol", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("lastCol", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("bandedRows", ValueType::Bool)),
-    crate::registry::Entry::read(PropSpec::new("bandedCols", ValueType::Bool)),
-    read_set("caption", ValueType::Text, Setter::TableLayout(LayoutKey::Caption), Constraint::NotEmpty),
-    read_set("description", ValueType::Text, Setter::TableLayout(LayoutKey::Description), Constraint::NotEmpty),
+    read_set_add("rowBandSize", ValueType::Int, Setter::TableLayout(LayoutKey::RowBandSize), Constraint::Int { min: 0, max: u32::MAX as i64 }),
+    read_set_add("colBandSize", ValueType::Int, Setter::TableLayout(LayoutKey::ColumnBandSize), Constraint::Int { min: 0, max: u32::MAX as i64 }),
+    read_set_add("width", ValueType::Text, Setter::TableLayout(LayoutKey::Width), Constraint::NotEmpty),
+    read_set_add("align", ValueType::Token(&TABLE_ALIGN), Setter::TableLayout(LayoutKey::Align), Constraint::None),
+    read_set_add("indent", ValueType::Text, Setter::TableLayout(LayoutKey::Indent), Constraint::NotEmpty),
+    read_set_add("cellSpacing", ValueType::Int, Setter::TableLayout(LayoutKey::CellSpacing), Constraint::Int { min: 0, max: i64::MAX }),
+    read_set_add("layout", ValueType::Token(&TABLE_LAYOUT), Setter::TableLayout(LayoutKey::Layout), Constraint::None),
+    read_set_add("tblLook", ValueType::Text, Setter::TableLayout(LayoutKey::Look), Constraint::NotEmpty),
+    read_set_add("direction", ValueType::Token(&DIRECTION), Setter::TableLayout(LayoutKey::Direction), Constraint::None),
+    read_set_add("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
+    read_set_add("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
+    read_set_add("padding.left", ValueType::Int, Setter::TableLayout(LayoutKey::Left), Constraint::None),
+    read_set_add("padding.right", ValueType::Int, Setter::TableLayout(LayoutKey::Right), Constraint::None),
+    read_set_add("firstRow", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(0)), Constraint::None),
+    read_set_add("lastRow", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(1)), Constraint::None),
+    read_set_add("firstCol", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(2)), Constraint::None),
+    read_set_add("lastCol", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(3)), Constraint::None),
+    read_set_add("bandedRows", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(4)), Constraint::None),
+    read_set_add("bandedCols", ValueType::Bool, Setter::TableLayout(LayoutKey::Flag(5)), Constraint::None),
+    read_set_add("caption", ValueType::Text, Setter::TableLayout(LayoutKey::Caption), Constraint::NotEmpty),
+    read_set_add("description", ValueType::Text, Setter::TableLayout(LayoutKey::Description), Constraint::NotEmpty),
     read_add("colWidths", ValueType::Text, Setter::TableColumnWidths, Constraint::NotEmpty),
     add_only("data", ValueType::Text, Setter::TableData, Constraint::None),
     // `ApplyTableBorders`, `STYLE;SIZE;COLOR[;SPACE]`.
@@ -1052,30 +1027,43 @@ crate::registry::registry! {
     write_set_add("border.right", ValueType::Text, Setter::TableBorderRight, Constraint::NotEmpty),
     write_set_add("border.horizontal", ValueType::Text, Setter::TableBorderHorizontal, Constraint::NotEmpty),
     write_set_add("border.vertical", ValueType::Text, Setter::TableBorderVertical, Constraint::NotEmpty),
-    }
-}
+
+    crate::registry::Entry { clear: false, ..write_only("padding", ValueType::Int, Setter::TableLayout(LayoutKey::Padding)) },
+], [
+    crate::registry::Alias { name: "tblLook.firstRow", entry: 16 },
+    crate::registry::Alias { name: "tblLook.lastRow", entry: 17 },
+    crate::registry::Alias { name: "firstColumn", entry: 18 },
+    crate::registry::Alias { name: "tblLook.firstColumn", entry: 18 },
+    crate::registry::Alias { name: "lastColumn", entry: 19 },
+    crate::registry::Alias { name: "tblLook.lastColumn", entry: 19 },
+    crate::registry::Alias { name: "bandRow", entry: 20 },
+    crate::registry::Alias { name: "tblLook.bandRow", entry: 20 },
+    crate::registry::Alias { name: "bandCol", entry: 21 },
+    crate::registry::Alias { name: "tblLook.bandCol", entry: 21 },
+]);
+pub(crate) static TABLE_PROPS: &[PropSpec] = &TABLE_REGISTRY.readable();
 
 // `ReadRowProps`, in its order. Heights and widths are strings with a
 // `dxa` unit there, grid counts strings.
-crate::registry::registry! {
-    pub(crate) ROW_PROPS, ROW_REGISTRY: Setter {
-    // `height`, `header`, `cantSplit` and `hidden` are set.
-    read_set("height", ValueType::Text, Setter::RowHeight, Constraint::NotEmpty),
+#[rustfmt::skip]
+pub(crate) static ROW_REGISTRY: crate::registry::Table<Setter, 15, 0> = crate::registry::Table::new([
+    read_set_add("height", ValueType::Text, Setter::RowHeight, Constraint::NotEmpty),
     crate::registry::Entry::read(PropSpec::new("height.rule", ValueType::Token(&HEIGHT_RULE))),
-    read_set("header", ValueType::Bool, Setter::RowHeader, Constraint::None),
-    read_set("cantSplit", ValueType::Bool, Setter::RowCantSplit, Constraint::None),
+    read_set_add("header", ValueType::Bool, Setter::RowHeader, Constraint::None),
+    read_set_add("cantSplit", ValueType::Bool, Setter::RowCantSplit, Constraint::None),
     read_set("hidden", ValueType::Bool, Setter::RowHidden, Constraint::None),
     crate::registry::Entry::read(PropSpec::new("rowAlign", ValueType::Token(&TABLE_ALIGN))),
-    crate::registry::Entry::read(PropSpec::new("gridBefore", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("wBefore", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("gridAfter", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("wAfter", ValueType::Text)),
-    crate::registry::Entry::read(PropSpec::new("cellSpacing", ValueType::Int)),
+    read_set_add("gridBefore", ValueType::Text, Setter::RowGridBefore, Constraint::NotEmpty),
+    read_set_add("wBefore", ValueType::Text, Setter::RowWidthBefore, Constraint::NotEmpty),
+    read_set_add("gridAfter", ValueType::Text, Setter::RowGridAfter, Constraint::NotEmpty),
+    read_set_add("wAfter", ValueType::Text, Setter::RowWidthAfter, Constraint::NotEmpty),
+    read_set("cellSpacing", ValueType::Int, Setter::RowCellSpacing, Constraint::Int { min: 0, max: i64::MAX }),
+    read_set("cnfStyle",ValueType::Text,Setter::ConditionalStyle,Constraint::NotEmpty),
     add_only("cols", ValueType::Int, Setter::RowColumns, Constraint::Int { min: 1, max: 4096 }),
-    write_set("height.exact", ValueType::Text, Setter::RowHeightExact, Constraint::NotEmpty),
-    write_set("height.atLeast", ValueType::Text, Setter::RowHeightAtLeast, Constraint::NotEmpty),
-    }
-}
+    write_set_add("height.exact", ValueType::Text, Setter::RowHeightExact, Constraint::NotEmpty),
+    write_set_add("height.atLeast", ValueType::Text, Setter::RowHeightAtLeast, Constraint::NotEmpty),
+], []);
+pub(crate) static ROW_PROPS: &[PropSpec] = &ROW_REGISTRY.readable();
 
 // A table grid column, after OfficeCLI's virtual `column`
 // element: `width` (twips) and `text` seed a new column; Litchi also reads
@@ -1100,11 +1088,11 @@ const fn cell_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 33, 0> = crate::registry::Table::new([
-    read_add("width", ValueType::Text, Setter::CellWidth, Constraint::NotEmpty),
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 34, 0> = crate::registry::Table::new([
+    read_set_add("width", ValueType::Text, Setter::TableLayout(LayoutKey::CellWidth), Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
-    crate::registry::Entry::read(PropSpec::new("vmerge", ValueType::Token(&MERGE))),
-    crate::registry::Entry::read(PropSpec::new("hmerge", ValueType::Token(&MERGE))),
+    read_set("vmerge", ValueType::Token(&MERGE),Setter::CellVerticalMerge,Constraint::None),
+    read_set("hmerge", ValueType::Token(&MERGE),Setter::CellHorizontalMerge,Constraint::None),
     cell_set("colspan", ValueType::Int, Setter::CellSpan, Constraint::Int { min: 1, max: 4096 }),
     read_set("padding.top", ValueType::Int, Setter::TableLayout(LayoutKey::Top), Constraint::None),
     read_set("padding.bottom", ValueType::Int, Setter::TableLayout(LayoutKey::Bottom), Constraint::None),
@@ -1123,6 +1111,7 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 33, 0> = crate::
     writable("border.tl2br", ValueType::Text, Setter::CellTlBr, Constraint::NotEmpty, true),
     writable("border.tr2bl", ValueType::Text, Setter::CellTrBl, Constraint::NotEmpty, true),
     write_set("fitText", ValueType::Bool, Setter::CellFitRuns, Constraint::None),
+    read_set("cnfStyle",ValueType::Text,Setter::ConditionalStyle,Constraint::NotEmpty),
     cell_set("align", ValueType::Token(&ALIGN), Setter::ParagraphAlign, Constraint::None),
     writable("direction", ValueType::Token(&DIRECTION), Setter::ParagraphDirection, Constraint::None, true),
     cell_set("font", ValueType::Text, Setter::RunFontLatin, Constraint::NotEmpty),
