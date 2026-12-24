@@ -157,8 +157,8 @@ impl Connections {
                 },
                 (None, _) => continue,
             };
-            // Changing a reference alone preserves its site, including
-            // a nonzero index on a connector retargeted and then restored.
+            // A changed reference starts from the old index. It is checked
+            // against the new target's sites once both ends are known.
             let idx = self.indices[i]
                 .or_else(|| previous.map(|p| p.1))
                 .unwrap_or(0);
@@ -223,6 +223,15 @@ impl Connections {
             )
             .with_property_wire(key));
         }
+        for (i, old) in current.into_iter().enumerate() {
+            if self.indices[i].is_none()
+                && self.sides[i].is_none()
+                && let Some((id, idx)) = endpoints.sites[i]
+                && old.is_some_and(|old| old.0 != id)
+            {
+                endpoints.sites[i] = Some((id, endpoints.carried_index(i, idx)));
+            }
+        }
         Ok(endpoints)
     }
 
@@ -236,6 +245,39 @@ impl Connections {
 }
 
 impl Endpoints {
+    /// Keep an index carried over from the previous target only if the new
+    /// target has that site. Otherwise use the site facing the other end,
+    /// or zero for a target whose sites are unknown.
+    fn carried_index(&self, i: usize, idx: u32) -> u32 {
+        let (Some(connector), Some(target)) = (&self.connector, &self.targets[i]) else {
+            return 0;
+        };
+        let Ok(b) = target_bounds(target, "from") else {
+            return 0;
+        };
+        let mid = placement::center(b);
+        if sites::point(target, b, mid, Some(idx), None).is_some() {
+            return idx;
+        }
+        // An opposite end that changes too no longer lies where it is drawn.
+        let other = if self.sites[1 - i].is_some() {
+            self.targets[1 - i].as_ref().and_then(|h| {
+                let b = target_bounds(h, "from").ok()?;
+                placement::local(connector, h, placement::center(b))
+            })
+        } else {
+            let shape = connector.view();
+            shape
+                .bounds()
+                .zip(shape.transform().ok().flatten())
+                .map(|(b, t)| placement::ends(b, &t)[1 - i])
+        };
+        let other = other
+            .and_then(|p| placement::outward(connector, target, p))
+            .unwrap_or(mid);
+        sites::point(target, b, other, None, None).map_or(0, |(_, n)| n)
+    }
+
     pub(super) fn retarget(
         &mut self,
         input: &Connections,

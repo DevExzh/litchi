@@ -118,10 +118,12 @@ Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
 connections through `startShape`, `startIdx`, `endShape` and `endIdx`.
 
 Changing one end leaves the other end in place, even on a rotated line
-or when the other end is free. Retargeting keeps the site index unless
-you supply a new index or side. Pictures, tables and charts use sites
-0 to 3 for top, left, bottom and right. Presets can differ. For example,
-an ellipse uses 0, 2, 4 and 6. The `center` option places the drawn end
+or when the other end is free. Without a new index or side, retargeting
+keeps the site index if the new drawing has that site. Otherwise it uses
+the site facing the other end, or index 0 if the drawing's sites are
+unknown. Tables, charts and rectangular pictures use sites 0 to 3 for
+top, left, bottom and right. Presets can differ, also for a picture
+cropped to a shape. For example, an ellipse uses 0, 2, 4 and 6. The `center` option places the drawn end
 at the centre and stores index 0, so an editor can reroute it on a drag.
 
 Litchi resolves sites on common presets and on custom shapes with a

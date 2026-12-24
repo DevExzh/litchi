@@ -60,9 +60,15 @@ pub(super) fn point(
     let custom;
     let triangle;
     let mut right_triangle = false;
-    let sites: &[Point] = if matches!(shape, Shape::Auto(_)) {
+    let picture = matches!(shape, Shape::Picture(_));
+    let sites: &[Point] = if picture || matches!(shape, Shape::Auto(_)) {
         let appearance = Appearance::of_shape(shape).ok()?;
-        match appearance.geometry.as_deref()? {
+        // A picture without a geometry of its own is a plain rectangle.
+        match appearance
+            .geometry
+            .as_deref()
+            .or(picture.then_some("rect"))?
+        {
             "rect"
             | "roundRect"
             | "round1Rect"

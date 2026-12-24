@@ -42,10 +42,36 @@ pub(super) fn ends(b: Bounds, t: &Transform) -> [Point; 2] {
     [[x - u, y - v], [x + u, y + v]]
 }
 
+fn siblings(a: &Handle, b: &Handle) -> bool {
+    a.parent().map(|g| g.position()) == b.parent().map(|g| g.position())
+}
+
+/// Map a point in the connector's coordinate system to the target's, the
+/// inverse of [`local`].
+pub(super) fn outward(connector: &Handle, target: &Handle, mut p: Point) -> Option<Point> {
+    if siblings(connector, target) {
+        return Some(p);
+    }
+    let mut parent = connector.parent();
+    while let Some(g) = parent {
+        let t = g.view().transform().ok()??;
+        let b = g.view().bounds()?;
+        let o = t.child_offset()?;
+        let e = t.child_extent()?;
+        let u = (p[0] - o.x().as_emu()? as f64) / e.width().as_emu() as f64 - 0.5;
+        let v = (p[1] - o.y().as_emu()? as f64) / e.height().as_emu() as f64 - 0.5;
+        let [dx, dy] = orient([u * b.width() as f64, v * b.height() as f64], &t);
+        let [x, y] = center(b);
+        p = [x + dx, y + dy];
+        parent = g.parent();
+    }
+    p.iter().all(|v| v.is_finite()).then_some(p)
+}
+
 /// Walk the connector's parent chain into its child coordinate system.
 /// Sites on siblings are already expressed in that system.
 pub(super) fn local(connector: &Handle, target: &Handle, mut p: Point) -> Option<Point> {
-    if connector.parent().map(|g| g.position()) == target.parent().map(|g| g.position()) {
+    if siblings(connector, target) {
         return Some(p);
     }
     let mut groups = Vec::new();

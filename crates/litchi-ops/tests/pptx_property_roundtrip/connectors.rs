@@ -224,3 +224,90 @@ fn plain_frames_use_rectangle_site_numbers() {
         }
     }
 }
+
+#[test]
+fn a_site_missing_on_the_new_target_becomes_the_facing_one() {
+    const CURVED: &str = "ooxml/pptx/curvedConnectors.pptx";
+    const ELBOW: &str = "ooxml/pptx/elbowConnectors.pptx";
+    let path = "/slide[1]/connector[2]";
+    for (source, target, site, start) in [
+        (CURVED, "/slide[1]/shape[1]", "3", [2080181., 2240914.5]),
+        (CURVED, "/slide[1]/shape[2]", "3", [3013435., 4082625.5]),
+        (ELBOW, "/slide[1]/shape[@id=4]", "0", [4457308., 3959256.]),
+    ] {
+        let file = open_bytes(fixture(source)).unwrap();
+        let before = ends(&file, 8);
+        let changed = file.set(path, props! {Key::wire("from")=>target}).unwrap();
+        assert_eq!(value(&changed, path, "startIdx").as_deref(), Some(site));
+        let after = ends(&changed, 8);
+        near(after[0], start);
+        near(after[1], before[1]);
+        // An index the caller names is stored even if the target lacks it.
+        let typed = file
+            .set(path, Props::from_wire([("from", target), ("fromIdx", "6")]))
+            .unwrap();
+        assert_eq!(value(&typed, path, "startIdx").as_deref(), Some("6"));
+        assert_eq!(ends(&typed, 8), before);
+    }
+}
+
+#[test]
+fn swapped_ends_choose_sites_that_both_targets_have() {
+    let path = "/slide[1]/connector[2]";
+    let file = open_bytes(fixture("ooxml/pptx/curvedConnectors.pptx")).unwrap();
+    let swapped = file
+        .set(path, Props::from_wire([("from", "2"), ("to", "3")]))
+        .unwrap();
+    // The snipped rectangle has no site 6, and the ellipse keeps site 0.
+    assert_eq!(value(&swapped, path, "startIdx").as_deref(), Some("3"));
+    assert_eq!(value(&swapped, path, "endIdx").as_deref(), Some("0"));
+    let [start, end] = ends(&swapped, 8);
+    near(start, [8281448., 3432175.]);
+    near(end, [8248454., 1461155.]);
+}
+
+#[test]
+fn an_unknown_target_shape_stores_site_zero_and_keeps_the_line() {
+    let path = "/slide[1]/connector[2]";
+    let bytes = edit_part(&fixture("ooxml/pptx/curvedConnectors.pptx"), SLIDE, |s| {
+        s.replace("prst=\"rect\"", "prst=\"star17\"")
+    });
+    let file = open_bytes(bytes).unwrap();
+    let before = ends(&file, 8);
+    let changed = file
+        .set(path, props! {Key::wire("from")=>"/slide[1]/shape[1]"})
+        .unwrap();
+    assert_eq!(value(&changed, path, "startIdx").as_deref(), Some("0"));
+    assert_eq!(ends(&changed, 8), before);
+}
+
+#[test]
+fn a_round_picture_uses_the_sites_of_its_own_shape() {
+    let line = open_bytes(fixture(SHAPES))
+        .unwrap()
+        .add("/slide[1]", NewNode::wire("connector"))
+        .unwrap();
+    let path = line.path.to_string();
+    let bytes = edit_part(&line.file.to_bytes().unwrap(), SLIDE, |s| {
+        let at = s.find("<p:pic>").unwrap();
+        let (head, tail) = s.split_at(at);
+        format!(
+            "{head}{}",
+            tail.replacen("prst=\"rect\"", "prst=\"ellipse\"", 1)
+        )
+    });
+    let file = open_bytes(bytes).unwrap();
+    for (side, index) in [("top", "0"), ("left", "2"), ("bottom", "4"), ("right", "6")] {
+        let connected = file
+            .set(
+                path.as_str(),
+                Props::from_wire([("to", PICTURE), ("toSide", side)]),
+            )
+            .unwrap();
+        assert_eq!(
+            value(&connected, &path, "endIdx").as_deref(),
+            Some(index),
+            "{side}"
+        );
+    }
+}
