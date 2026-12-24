@@ -3061,7 +3061,7 @@ pub(super) static CONNECTOR_PROPS: &[PropSpec] = &{
     out[i + 8] = write_only("toIdx", ValueType::Int);
     out[i + 9] = write_only("fromSide", ValueType::Token(&SIDES));
     out[i + 10] = write_only("toSide", ValueType::Token(&SIDES));
-    out
+    super::frame::properties::<{ FRAME_PROPS.len() + 18 }>(Connector, &out)
 };
 
 static BLIP_COMPRESSION: Tokens = Tokens::new(
@@ -3291,7 +3291,7 @@ pub(crate) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &{
         props[i] = base[i];
         i += 1;
     }
-    props
+    super::frame::properties::<{ LINKED_FRAME_PROPS.len() + 1 }>(Group, &props)
 };
 pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
     SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;
