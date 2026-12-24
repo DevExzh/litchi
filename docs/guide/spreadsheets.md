@@ -196,6 +196,32 @@ Choose either a fixed `width` or `autofit=true` in one edit.
 Set `numberformat` on a column to change its default Excel format code.
 Existing cells keep their individual formats.
 
+## XLS worksheet filters
+
+Set `autoFilter` on a worksheet to an A1 range such as `B2:D50`. Use
+`true` for the used range and `false` or `none` to remove the filter.
+The first row contains the headings.
+
+To filter the data, add an `autofilter` with `range=B2:D50`, or set
+criteria on `/Sheet1/autofilter`. Column offsets start at zero, so
+`criteria0.contains=West` and `criteria2.gte=50` keep rows where column
+B contains West and column D is at least 50. A filter uses stored cell
+values, including cached formula results.
+
+- Compare with `equals`, `notEquals`, `gt`, `gte`, `lt` or `lte`.
+- Match text with `contains`, `doesNotContain`, `beginsWith` or `endsWith`.
+- Use `between=10,20` for an inclusive interval or `notBetween=10,20`
+  for values outside it. Two separate comparisons on one column match
+  if either holds.
+- Use `top`, `bottom`, `topPercent` or `bottomPercent` for numeric rankings.
+  Use `blanks=true` or `nonBlanks=true` to test for empty cells.
+
+Read back `criteria0`, `criteria1` and so on. A single condition uses
+`operator=value`, with Excel wildcards for text matches. Two conditions
+use a JSON string such as `["and","gte=10","lte=20"]`. You can pass
+either form back to the same key. Extended filters such as color and
+icon filters are read-only.
+
 ## XLS merged cells
 
 Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left

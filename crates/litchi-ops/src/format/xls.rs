@@ -54,6 +54,7 @@ fn map_text_output_error<E: Into<Error>>(error: TextOutputError<E>) -> TextOutpu
 pub(crate) mod calc;
 mod children;
 mod feature_write;
+pub(crate) use feature_write::filter::criteria::render as filter_value;
 mod features;
 mod layout;
 mod links;
