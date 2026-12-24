@@ -618,6 +618,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "odp")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
+                            edit.odp_replay = true;
+                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;
