@@ -637,7 +637,7 @@ fn remove_stored_cells_without_shifting_and_restore_exactly() {
             .unwrap();
         let after = reopen(commit.file(), eager);
         for path in ["/Sheet1/A1", "/Sheet1/A2", "/Sheet1/B2"] {
-            assert_eq!(text(&after, path), None);
+            assert_eq!(text(&after, path).as_deref(), Some("(empty)"));
             assert_eq!(prop(&after, path, "formula"), None);
             assert_ne!(prop(&after, path, "font.bold").as_deref(), Some("true"));
         }
@@ -654,7 +654,7 @@ fn remove_stored_cells_without_shifting_and_restore_exactly() {
             before
         );
         let cleared = after.remove("Sheet1!cell[value>0]").unwrap();
-        assert_eq!(text(&cleared, "/Sheet1/C2"), None);
+        assert_eq!(text(&cleared, "/Sheet1/C2").as_deref(), Some("(empty)"));
         assert!(after.remove("Sheet1!cell[value>0], row[1]").is_err());
         assert_eq!(
             after.remove("/Sheet1/A1:XFD1048576").unwrap_err().code(),
