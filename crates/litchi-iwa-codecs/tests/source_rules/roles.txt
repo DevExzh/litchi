@@ -237,6 +237,11 @@ src/pages/section_background/rewrite.rs raw
 src/pages/section_background/tests.rs test
 src/pages/section_background/wire.rs raw
 src/table/appearance.rs raw
+src/table/appearance/rewrite.rs raw
+src/table/appearance/style.rs raw
+src/table/appearance/stylesheet.rs raw
+src/table/appearance/tests.rs test
+src/table/appearance/wire.rs raw
 src/table/group_node_category.rs lazy buffa_group_node_category_generated
 src/table/header_settings.rs lazy buffa_numbers_table_header_settings_generated
 src/table/header_settings/rewrite.rs wire
