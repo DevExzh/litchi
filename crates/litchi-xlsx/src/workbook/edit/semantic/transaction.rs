@@ -376,7 +376,7 @@ pub struct Edit {
     #[allow(dead_code, reason = "the facade consumes the native capture budget")]
     capture_budget: Option<CaptureBudget>,
     /// Table headings that [`Self::check_table_heading`] projected.
-    headings: Vec<table_heading::Headings>,
+    headings: table_heading::Headings,
 }
 
 #[derive(Debug, Clone)]
@@ -1383,7 +1383,7 @@ impl Edit {
             svg_staged_payload_bytes: 0,
             svg_base_part_bytes: None,
             capture_budget,
-            headings: Vec::new(),
+            headings: table_heading::Headings::default(),
         })
     }
 
@@ -1404,8 +1404,7 @@ impl Edit {
         address: Address,
         content: Option<&Content>,
     ) -> Result<bool> {
-        table_heading::Headings::of(&mut self.headings, &self.base, position)
-            .check(&self.base, address, content)
+        self.headings.check(&self.base, position, address, content)
     }
 
     /// Reserve the native capture needed by one worksheet operation before
@@ -4150,7 +4149,7 @@ impl Edit {
         let mut drawing_graph = Vec::new();
         let mut svg_parts = Vec::new();
         let mut content_types = None;
-        table_heading::lower(&base, &mut headings, &mut sheets, &mut parts)?;
+        headings.lower(&base, &mut sheets, &mut parts)?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 
@@ -7014,6 +7013,7 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Internal(_) => JoinNormalization::Other,
         #[cfg(feature = "encryption")]
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
+        Error::UnreadableFormulas { .. } => JoinNormalization::Other,
     }
 }
 

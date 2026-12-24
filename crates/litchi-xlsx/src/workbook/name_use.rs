@@ -1,5 +1,6 @@
 //! Compare the bindings of unchanged formula text across a proposed catalog edit.
 
+mod columns;
 mod parts;
 
 use super::{
@@ -11,6 +12,7 @@ use crate::data_validation::ListSource;
 use crate::error::{Result, invalid};
 use crate::raw::{self, DefinedName};
 use crate::source_payload::SourcePayload;
+pub(crate) use columns::ColumnUse;
 use litchi_opc::{
     OpcPackage, PackURI, Relationships, SourceBackedPackage, constants::relationship_type as rt,
 };
@@ -55,65 +57,6 @@ pub(crate) struct CatalogChange<'a> {
     columns: Option<&'a ColumnUse>,
 }
 
-/// The columns of one table that structured references name.
-pub(crate) struct ColumnUse {
-    table: String,
-    columns: Vec<(String, std::cell::Cell<bool>)>,
-}
-
-impl ColumnUse {
-    pub(crate) fn new(table: &str, columns: &[String]) -> Self {
-        Self {
-            table: table.to_lowercase(),
-            columns: columns
-                .iter()
-                .map(|name| (Self::plain(name) + "]", std::cell::Cell::new(false)))
-                .collect(),
-        }
-    }
-
-    // An apostrophe escapes a bracket, a number sign or an apostrophe in a
-    // structured reference.
-    fn plain(text: &str) -> String {
-        text.replace('\'', "").to_lowercase()
-    }
-
-    fn note(&self, formula: &str) {
-        if !formula.contains('[') {
-            return;
-        }
-        let formula = Self::plain(formula);
-        if formula.contains(&self.table) {
-            // `Table[Name]`, `Table[[#Data],[Name]]` and `Table[@Name]`.
-            for (name, used) in &self.columns {
-                if !used.get()
-                    && formula
-                        .match_indices(name.as_str())
-                        .any(|(at, _)| formula[..at].trim_end().ends_with(['[', '@']))
-                {
-                    used.set(true);
-                }
-            }
-        }
-    }
-
-    /// A slicer of a table names the table column in its cache.
-    fn slicer(&self, xml: &[u8]) {
-        if memchr::memmem::find(xml, b"tableSlicerCache").is_some() {
-            for (_, used) in &self.columns {
-                used.set(true);
-            }
-        }
-    }
-
-    pub(crate) fn into_used(self) -> Vec<bool> {
-        self.columns
-            .into_iter()
-            .map(|(_, used)| used.get())
-            .collect()
-    }
-}
-
 impl<'a> CatalogChange<'a> {
     pub(crate) fn new(old: &'a [DefinedName], new: &'a [DefinedName]) -> Self {
         Self {
@@ -148,7 +91,7 @@ impl<'a> CatalogChange<'a> {
         })
     }
 
-    /// Mark every column that a formula of the package names.
+    /// Mark every column that a formula of the package names, in one scan.
     #[cold]
     pub(crate) fn column_dependency(
         package: &OpcPackage,
@@ -157,7 +100,10 @@ impl<'a> CatalogChange<'a> {
     ) -> Result<()> {
         let mut change = Self::new(names, names);
         change.columns = Some(columns);
-        change.in_package(package).map(|_| ())
+        change
+            .in_package(package)
+            .map(|_| ())
+            .map_err(|error| columns.unreadable(&error))
     }
 
     // A name-typed attribute can have the spelling of a constant or a cell
@@ -313,9 +259,23 @@ impl<'a> CatalogChange<'a> {
             let xml = payload.as_bytes();
             let scope = NameScope::Sheet(i);
             let used = |f: &str| changed(scope, scope, f);
-            if let Some(address) = cell_search::first_formula(xml, used)? {
+            // Say what is read, for a formula that cannot be.
+            let enter = |what: &str| {
+                if let Some(columns) = self.columns {
+                    columns.enter(what, &format!("/sheet[{}]", i + 1));
+                }
+            };
+            enter("the cells of ");
+            let cell = |at, f: &str| {
+                if let Some(columns) = self.columns {
+                    columns.enter_cell(i, at);
+                }
+                used(f)
+            };
+            if let Some(address) = cell_search::first_formula(xml, cell)? {
                 return Ok(Some(format!("/sheet[{}]/{address}", i + 1)));
             }
+            enter("the conditional formatting of ");
             for (n, rule) in
                 crate::conditional_formatting::parse_conditional_formattings(xml, usize::MAX)?
                     .iter()
@@ -326,6 +286,7 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(format!("/sheet[{}]/cf[{}]", i + 1, n + 1)));
                 }
             }
+            enter("the data validation of ");
             for (n, v) in crate::data_validation::parse_data_validation_collections(xml)?
                 .iter()
                 .flat_map(|g| g.validations())
@@ -337,6 +298,7 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(format!("/sheet[{}]/validation[{}]", i + 1, n + 1)));
                 }
             }
+            enter("the sparklines, controls or links of ");
             // Sparkline, control and internal hyperlink operands can live
             // outside the grid and the ordinary CF/DV collections.
             if parts::changed(self, Surface::Xml, xml, index, used)? {
@@ -361,6 +323,9 @@ impl<'a> CatalogChange<'a> {
             if !visited.insert(part_key(&uri)) {
                 continue;
             }
+            if let Some(columns) = self.columns {
+                columns.enter_part(uri.as_str());
+            }
             if let Some(payload) = read(&uri, false)?
                 && parts::changed(self, Surface::Cache, payload.as_bytes(), index, |f| {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
@@ -382,6 +347,9 @@ impl<'a> CatalogChange<'a> {
             let key = part_key(&uri);
             if visited.contains(&key) {
                 continue;
+            }
+            if let Some(columns) = self.columns {
+                columns.enter_part(uri.as_str());
             }
             if surface == Surface::Opaque {
                 if let Some(columns) = self.columns {
@@ -415,6 +383,9 @@ impl<'a> CatalogChange<'a> {
             if found {
                 return Ok(Some(uri.to_string()));
             }
+        }
+        if let Some(columns) = self.columns {
+            columns.enter("the defined names", "");
         }
         for (i, name) in self.old.iter().enumerate() {
             let entry = &self.before.entries()[i];

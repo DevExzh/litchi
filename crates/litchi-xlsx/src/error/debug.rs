@@ -121,6 +121,7 @@ debug_variants!(
         PatchConflict { part },
         SourceChanged { expected, observed },
         Unsupported { feature },
+        UnreadableFormulas { place, reason },
         CustomDataReferenced { id, connections }
     ],
     [ForeignStyle, Signed, UnsupportedSelector]

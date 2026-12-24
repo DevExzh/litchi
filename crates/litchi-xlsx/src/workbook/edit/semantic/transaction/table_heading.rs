@@ -11,6 +11,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::PackURI;
 use litchi_opc::constants::relationship_type as rt;
+use litchi_sheet::Rect;
 use quick_xml::events::Event;
 use std::sync::Arc;
 
@@ -29,72 +30,58 @@ fn formula() -> Error {
 struct Heading {
     uri: PackURI,
     table: String,
-    start: Address,
+    area: Rect,
     source: Vec<String>,
     names: Vec<String>,
     /// The folded `names`, for finding equal headings.
     keys: Vec<Box<str>>,
-    /// The columns that formulas name, read when a column is first renamed.
-    used: Option<Vec<bool>>,
+    /// The columns that formulas name; empty before the formulas are read.
+    used: Vec<bool>,
 }
 
-/// The tables with a visible heading row on one worksheet.
+/// The tables with a visible heading row, by worksheet position. A worksheet
+/// is read when an edit first needs it.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Headings {
-    position: usize,
-    tables: Vec<Heading>,
+pub(super) struct Headings(BTreeMap<usize, Vec<Heading>>);
+
+#[inline(never)]
+fn load(base: &Workbook, position: usize) -> Vec<Heading> {
+    let package = &base.inner.package;
+    let mut found = Vec::new();
+    let uris = base
+        .inner
+        .sheets
+        .get(position)
+        .and_then(|data| package.get_part(&data.part_uri).ok())
+        .and_then(|part| related_names(part.rels(), &[rt::TABLE, rt::STRICT_TABLE]).ok())
+        .unwrap_or_default();
+    for uri in uris {
+        // A cell edit does not depend on a table that cannot be read.
+        if let Ok(part) = package.get_part(&uri)
+            && let Ok(Some(table)) = crate::parse_table_xml(part.blob())
+            && let Ok(Some(_)) = table.header_range()
+            && let Ok(area) = table.range()
+        {
+            let source: Vec<_> = table.columns.iter().map(|c| c.heading()).collect();
+            found.push(Heading {
+                uri,
+                table: table.display_name,
+                area,
+                keys: source.iter().map(|name| key(name)).collect(),
+                names: source.clone(),
+                source,
+                used: Vec::new(),
+            });
+        }
+    }
+    found
 }
 
 impl Headings {
-    /// The headings of a worksheet, read when they are first needed.
-    pub(super) fn of<'a>(
-        known: &'a mut Vec<Self>,
-        base: &Workbook,
-        position: usize,
-    ) -> &'a mut Self {
-        let i = known
-            .iter()
-            .position(|h| h.position == position)
-            .unwrap_or_else(|| {
-                known.push(Self {
-                    position,
-                    tables: Self::load(base, position),
-                });
-                known.len() - 1
-            });
-        &mut known[i]
-    }
-
-    #[inline(never)]
-    fn load(base: &Workbook, position: usize) -> Vec<Heading> {
-        let package = &base.inner.package;
-        let mut found = Vec::new();
-        let uris = base
-            .inner
-            .sheets
-            .get(position)
-            .and_then(|data| package.get_part(&data.part_uri).ok())
-            .and_then(|part| related_names(part.rels(), &[rt::TABLE, rt::STRICT_TABLE]).ok())
-            .unwrap_or_default();
-        for uri in uris {
-            // A cell edit does not depend on a table that cannot be read.
-            if let Ok(part) = package.get_part(&uri)
-                && let Ok(Some(table)) = crate::parse_table_xml(part.blob())
-                && let Ok(Some(area)) = table.header_range()
-            {
-                let source: Vec<_> = table.columns.iter().map(|c| c.heading()).collect();
-                found.push(Heading {
-                    uri,
-                    table: table.display_name,
-                    start: area.start(),
-                    keys: source.iter().map(|name| key(name)).collect(),
-                    names: source.clone(),
-                    source,
-                    used: None,
-                });
-            }
-        }
-        found
+    fn on(&mut self, base: &Workbook, position: usize) -> &mut Vec<Heading> {
+        self.0
+            .entry(position)
+            .or_insert_with(|| load(base, position))
     }
 
     /// Check one heading before it is staged, given the headings that this
@@ -103,10 +90,11 @@ impl Headings {
     pub(super) fn check(
         &mut self,
         base: &Workbook,
+        position: usize,
         at: Address,
         content: Option<&Content>,
     ) -> Result<bool> {
-        for heading in &mut self.tables {
+        for (n, heading) in self.on(base, position).iter_mut().enumerate() {
             if let Some(i) = heading.column(at) {
                 let name = caption(content)?;
                 let before = heading.names[i].clone();
@@ -114,8 +102,8 @@ impl Headings {
                     return Ok(false);
                 }
                 heading.rename(i, name);
-                if let Err(error) = heading.validate(i, base) {
-                    heading.rename(i, before);
+                if let Err(error) = self.validate(base, position, n, i) {
+                    self.on(base, position)[n].rename(i, before);
                     return Err(error);
                 }
                 return Ok(true);
@@ -123,25 +111,14 @@ impl Headings {
         }
         Ok(false)
     }
-}
-
-impl Heading {
-    fn column(&self, at: Address) -> Option<usize> {
-        let i = at.column().get().checked_sub(self.start.column().get())? as usize;
-        (at.row() == self.start.row() && i < self.names.len()).then_some(i)
-    }
-
-    fn rename(&mut self, i: usize, name: String) {
-        self.keys[i] = key(&name);
-        self.names[i] = name;
-    }
 
     /// Check the changed name of one column against the other columns and
     /// the formulas.
     #[cold]
-    fn validate(&mut self, i: usize, base: &Workbook) -> Result<()> {
-        let name = &self.keys[i];
-        if self
+    fn validate(&mut self, base: &Workbook, position: usize, n: usize, i: usize) -> Result<()> {
+        let heading = &self.on(base, position)[n];
+        let name = &heading.keys[i];
+        if heading
             .keys
             .iter()
             .enumerate()
@@ -149,25 +126,104 @@ impl Heading {
         {
             return Err(refused("another column of the table already has this name"));
         }
-        if *name == key(&self.source[i]) {
+        if *name == key(&heading.source[i]) {
             return Ok(());
         }
-        if self.used.is_none() {
-            let columns = ColumnUse::new(&self.table, &self.source);
-            CatalogChange::column_dependency(
-                &base.inner.package,
-                &base.inner.defined_names,
-                &columns,
-            )
-            .map_err(|_| refused("the formulas that may use this table column cannot be read"))?;
-            self.used = Some(columns.into_used());
+        if heading.used.is_empty() {
+            self.read_formulas(base)?;
         }
-        if self.used.as_ref().is_some_and(|used| used[i]) {
+        if self.on(base, position)[n].used[i] {
             return Err(refused(
                 "a formula or a slicer uses this table column; change it before the heading",
             ));
         }
         Ok(())
+    }
+
+    /// Find the columns that formulas name, for all tables of the workbook
+    /// at once. A later heading of this edit needs no second scan.
+    #[cold]
+    fn read_formulas(&mut self, base: &Workbook) -> Result<()> {
+        let mut columns = ColumnUse::new();
+        for position in 0..base.inner.sheets.len() {
+            for heading in self.on(base, position) {
+                columns.push(
+                    heading.uri.as_str(),
+                    position,
+                    &heading.table,
+                    heading.area,
+                    &heading.source,
+                );
+            }
+        }
+        CatalogChange::column_dependency(&base.inner.package, &base.inner.defined_names, &columns)?;
+        for (heading, used) in self.0.values_mut().flatten().zip(columns.into_used()) {
+            heading.used = used;
+        }
+        Ok(())
+    }
+
+    /// Store changed heading cells as text and rename their table columns.
+    pub(super) fn lower(
+        &mut self,
+        base: &Workbook,
+        sheets: &mut BTreeMap<usize, SheetActions>,
+        parts: &mut Vec<PartChange>,
+    ) -> Result<()> {
+        for (&position, actions) in sheets {
+            if actions.cells.is_empty() {
+                continue;
+            }
+            for n in 0..self.on(base, position).len() {
+                let heading = &mut self.on(base, position)[n];
+                let mut changed = Vec::new();
+                for i in 0..heading.names.len() {
+                    let start = heading.area.start();
+                    let at = Address::at(start.row().get(), start.column().get() + i as u32)?;
+                    // The earlier check of an item saw only the items before it.
+                    let mut name = heading.source[i].clone();
+                    if let Some(action) = actions.cells.get_mut(&at)
+                        && let Some(staged) = staged(action)?
+                    {
+                        name = staged;
+                    }
+                    if name != heading.names[i] {
+                        heading.rename(i, name);
+                    }
+                    if heading.names[i] != heading.source[i] {
+                        changed.push(i);
+                    }
+                }
+                for &i in &changed {
+                    self.validate(base, position, n, i)?;
+                }
+                if !changed.is_empty() {
+                    let heading = &self.on(base, position)[n];
+                    let before = base.inner.package.get_part(&heading.uri)?.blob_arc();
+                    parts.push(PartChange {
+                        after: Arc::new(heading.rewrite(&before)?),
+                        before,
+                        uri: heading.uri.clone(),
+                        before_source: None,
+                        after_source: None,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Heading {
+    fn column(&self, at: Address) -> Option<usize> {
+        let start = self.area.start();
+        let i = at.column().get().checked_sub(start.column().get())? as usize;
+        (at.row() == start.row() && i < self.names.len()).then_some(i)
+    }
+
+    fn rename(&mut self, i: usize, name: String) {
+        self.keys[i] = key(&name);
+        self.names[i] = name;
     }
 
     /// The table part with the changed column names; other bytes are kept.
@@ -263,54 +319,4 @@ fn staged(action: &mut Action) -> Result<Option<String>> {
         *payload = Some(Payload::Set(Content::Value(Value::text(name.as_str()))));
     }
     Ok(Some(name))
-}
-
-/// Store changed heading cells as text and rename their table columns.
-pub(super) fn lower(
-    base: &Workbook,
-    known: &mut Vec<Headings>,
-    sheets: &mut BTreeMap<usize, SheetActions>,
-    parts: &mut Vec<PartChange>,
-) -> Result<()> {
-    for (position, actions) in sheets {
-        if actions.cells.is_empty() {
-            continue;
-        }
-        for heading in &mut Headings::of(known, base, *position).tables {
-            let mut changed = Vec::new();
-            for i in 0..heading.names.len() {
-                let at = Address::at(
-                    heading.start.row().get(),
-                    heading.start.column().get() + i as u32,
-                )?;
-                // The earlier check of an item saw only the items before it.
-                let mut name = heading.source[i].clone();
-                if let Some(action) = actions.cells.get_mut(&at)
-                    && let Some(staged) = staged(action)?
-                {
-                    name = staged;
-                }
-                if name != heading.names[i] {
-                    heading.rename(i, name);
-                }
-                if heading.names[i] != heading.source[i] {
-                    changed.push(i);
-                }
-            }
-            for &i in &changed {
-                heading.validate(i, base)?;
-            }
-            if !changed.is_empty() {
-                let before = base.inner.package.get_part(&heading.uri)?.blob_arc();
-                parts.push(PartChange {
-                    after: Arc::new(heading.rewrite(&before)?),
-                    before,
-                    uri: heading.uri.clone(),
-                    before_source: None,
-                    after_source: None,
-                });
-            }
-        }
-    }
-    Ok(())
 }

@@ -278,6 +278,15 @@ pub enum Error {
     /// behavior such as recalculation, refresh, or rendering.
     #[error("unsupported XLSX operation: {feature}")]
     Unsupported { feature: &'static str },
+    /// A table heading cannot be renamed because formulas that may use its
+    /// column cannot be read.
+    #[error("{place} may use this table column but cannot be read: {reason}")]
+    UnreadableFormulas {
+        /// The object or part that holds the formulas.
+        place: String,
+        /// Why they cannot be read.
+        reason: String,
+    },
     /// Removing this storage requires an explicit connection disposition.
     #[error("Custom Data storage '{id}' is referenced by {connections} connections")]
     CustomDataReferenced { id: String, connections: usize },

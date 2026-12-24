@@ -11,7 +11,7 @@ use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 
 pub(super) fn first_formula(
     xml: &[u8],
-    mut matches: impl FnMut(&str) -> bool,
+    mut matches: impl FnMut(Cell, &str) -> bool,
 ) -> Result<Option<Cell>> {
     find(xml, Search::Formula(&mut matches))
 }
@@ -32,7 +32,7 @@ pub(crate) fn new_overlap(xml: &[u8], area: Rect, before: Option<Rect>) -> Resul
 }
 
 enum Search<'a> {
-    Formula(&'a mut dyn FnMut(&str) -> bool),
+    Formula(&'a mut dyn FnMut(Cell, &str) -> bool),
     Occupied(Rect),
     Overlap(Rect, Option<Rect>, bool),
 }
@@ -198,9 +198,9 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                 match depth {
                     4 => {
                         value = false;
-                        if let (Some(text), Search::Formula(matches)) =
-                            (formula.take(), &mut search)
-                            && matches(&text)
+                        if let (Some(at), Some(text), Search::Formula(matches)) =
+                            (cell, formula.take(), &mut search)
+                            && matches(at, &text)
                         {
                             return Ok(cell);
                         }
