@@ -34,7 +34,7 @@ use super::ty::{Scalar, ValueType};
 const DISPLAY_CAPACITY: usize = 256;
 
 /// OfficeCLI's tolerance for unit-qualified length equality, in EMU.
-const DIMENSION_TOLERANCE: i128 = 500;
+pub(crate) const DIMENSION_TOLERANCE: i128 = 500;
 
 /// The operator of a compiled [`Test`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
