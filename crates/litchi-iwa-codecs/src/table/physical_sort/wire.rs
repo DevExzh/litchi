@@ -529,4 +529,4 @@ fn skip_group(
 // tests.  The physical-sort boundary is intentionally source-local: a future
 // checker must not be able to mistake an unrelated downstream test for proof
 // that this strict parser still rejects malformed mutable roots or still runs
-// the private Buffa parity pass.
+// the hidden Buffa parity pass.

@@ -5,14 +5,17 @@
 //! Pages, Numbers and Keynote share the following record families.
 //!
 //! - [`text`] handles [hyperlinks](text::hyperlink), [number attachments](text::number_attachment),
-//!   `annotation_author` and `comment_storage`, including comment lifecycle operations.
+//!   `storage`, `annotation_author` and `comment_storage`, including comment lifecycle operations.
 //! - [`drawable`] handles `parent`, `container`, `image_adjustments`, `movie_playback`,
 //!   `movie_caption`, `shape_properties` and `shape_style`.
 //! - [`chart`] handles `style`, `arrangement`, `metadata`, `data`, and `grid_creation`,
 //!   along with `axis_value_settings`, `axis_title`, `title`, `legend`, `caption`,
 //!   and `caption_graph`.
-//! - [`table`] handles `hidden_state` for table rows and columns.
+//! - [`table`] handles `info`, `model_discovery`, `appearance`, `title`, `header_settings`,
+//!   `hidden_state`, `group_node_category`, `sort_order`, `physical_sort` and `merge_formula`.
 //! - [`theme`] handles the [theme archive](theme::archive) and its `presets`.
+//!
+//! [Numbers](numbers) also handles sheet and table `names` and `sheet_order`.
 //!
 //! [Keynote](keynote) also has presentation codecs (`document`, `show`, `soundtrack_settings`
 //! and `theme`), slide codecs (`slide_background`, `slide_drawables`, `slide_number`,

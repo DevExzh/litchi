@@ -258,7 +258,7 @@ pub enum WireResourceLimit {
     Bytes { observed: usize, maximum: usize },
     Nesting { observed: u32, maximum: u32 },
 }
-/// Strict wire-preflight or private projection failure.
+/// Strict wire-preflight or hidden projection failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError(Kind);
 #[derive(Debug, Clone, PartialEq, Eq)]

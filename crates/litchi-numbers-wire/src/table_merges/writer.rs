@@ -4,7 +4,7 @@
 //! limited to one semantic operation.  It scans only the selected table-model
 //! closure, copies every retained wire field verbatim, and emits canonical
 //! bytes for fields that are newly created. Formula construction delegates to
-//! the bounded Buffa codec in the protobuf owner; the final candidate is
+//! the bounded table merge codec; the final candidate is
 //! checked by the borrowed Buffa reader in the parent module.
 
 use super::{

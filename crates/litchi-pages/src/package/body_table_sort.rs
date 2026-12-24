@@ -4,7 +4,7 @@
 //! Field 45 and every other model field remain opaque source bytes.  Rooted
 //! table selection and lock/ownership proof are delegated to `table_lock`;
 //! the strict source-preserving field projection is provided by the hidden
-//! `table_sort_order_codec`.
+//! `litchi_iwa_codecs::table::sort_order`.
 
 use std::fmt;
 use std::sync::Arc;

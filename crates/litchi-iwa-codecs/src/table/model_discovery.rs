@@ -4,7 +4,7 @@
 //! dimensions of a `TST.TableModelArchive`.  This codec deliberately keeps
 //! that boundary smaller than the complete generated model: the strict raw
 //! pass validates every field and preserves the caller-owned bytes, while the
-//! two existing private Buffa lazy views provide a generated-free parity
+//! two existing hidden Buffa lazy views provide a generated-free parity
 //! check for the selected scalar fields.  No generated value or collection
 //! crosses this module boundary.
 //!
@@ -118,7 +118,7 @@ impl DecodeOptions {
 
     /// Build a conservative source-sized policy for a trusted package scan.
     ///
-    /// The work ceiling includes one strict source pass and the two private
+    /// The work ceiling includes one strict source pass and the two hidden
     /// Buffa parity passes.  Callers with an aggregate operation budget should
     /// replace these values with their residual ceilings.
     #[must_use]

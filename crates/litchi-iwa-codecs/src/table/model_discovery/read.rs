@@ -45,7 +45,7 @@ pub(super) fn decode_parsed_model_with_report<'source>(
     let work_bytes = budget.finish()?;
 
     // Force both existing lazy Buffa projections only after the complete
-    // strict pass.  They are generated private implementation details; the
+    // strict pass.  They are hidden implementation details; the
     // source scan remains the preservation and unknown-field authority.
     let names: names_projection::NumbersTableModelArchiveLazyView<'_> = options
         .buffa()

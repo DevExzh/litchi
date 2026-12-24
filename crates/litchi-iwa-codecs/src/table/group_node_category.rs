@@ -59,7 +59,7 @@ impl DecodeOptions {
     }
 }
 
-/// Failure from the private Buffa `GroupNode` projection decoder.
+/// Failure from the hidden Buffa `GroupNode` projection decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError(buffa::DecodeError);
 
@@ -410,7 +410,7 @@ impl std::iter::FusedIterator for LengthDelimitedFields<'_> {}
 ///
 /// Buffa validates the node envelope with an empty generated shell. UUID and
 /// scalar fragments are decoded lazily on access, while recursive children are
-/// streamed directly from source bytes. Generated Buffa types remain private.
+/// streamed directly from source bytes. The codec API exposes no generated types.
 pub fn decode_group_node(
     source: &[u8],
     options: DecodeOptions,

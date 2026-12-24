@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for `TST.TableInfoArchive` model ownership.
+//! Strict hidden Buffa projection for `TST.TableInfoArchive` model ownership.
 //!
 //! The strict raw-wire pass canonicalizes every visited field framing before
 //! Buffa observes the source. It selects only the required model reference and

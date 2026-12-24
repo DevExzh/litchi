@@ -45,7 +45,7 @@ impl DecodeOptions {
     }
 }
 
-/// Failure from the private Buffa projection decoder.
+/// Failure from the hidden Buffa projection decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodeError(buffa::DecodeError);
 
@@ -93,8 +93,7 @@ impl<'source> StorageTextView<'source> {
 /// Decode one already-preflighted `TSWP.StorageArchive` text projection.
 ///
 /// Unknown fields remain opaque and are not exposed. The returned text
-/// fragments borrow the original input, while the generated Buffa view stays
-/// private to this crate.
+/// fragments borrow the original input, and the wrapper keeps the generated view private.
 pub fn decode_storage_text(
     source: &[u8],
     options: DecodeOptions,
