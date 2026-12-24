@@ -642,3 +642,18 @@ fn formula_is_an_equation_input_alias_only() {
             .is_err()
     );
 }
+
+#[cfg(feature = "markdown-equations")]
+#[test]
+fn malformed_formula_names_the_wire_key_after_rollback() {
+    let mut item = litchi_ops::BatchItem::new("add");
+    item.path = Some("/body".into());
+    item.kind = Some("equation".into());
+    item.props = Some(litchi_ops::Props::from_wire([
+        ("FoRmUlA", r"\frac{"),
+        ("mode", "display"),
+    ]));
+    let error = fixture(false).apply(item).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("FoRmUlA"));
+}
