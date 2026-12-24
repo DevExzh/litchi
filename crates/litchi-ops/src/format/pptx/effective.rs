@@ -6,14 +6,14 @@ mod cache;
 mod color;
 pub(super) use cache::Cache;
 
-use super::node::{Item, Node};
-use super::spec::{Kind, PRESENTATION_PROPS, ParagraphKey, ROOT_READ, RunKey};
+use super::node::{Item, Node, Props};
+use super::spec::{Kind, PRESENTATION_PROPS, ParagraphKey, ROOT_READ, RunKey, ShapeKey};
 use super::text;
 use crate::node::Value;
-use crate::value::{Color, Length, Scheme};
+use crate::value::Length;
+use litchi_drawingml::color::{Scheme, Value as Paint};
 use litchi_drawingml::text::body::{ParagraphProperties, RunProperties, Spacing};
-use litchi_drawingml::theme::Theme;
-use litchi_pptx::opened::TextStyles;
+use litchi_drawingml::theme::FontSet;
 use litchi_pptx::presentation_properties::metadata::color_map::Map;
 use std::borrow::Cow;
 
@@ -23,12 +23,8 @@ fn string(s: &str) -> Option<Value<'static>> {
     (!s.is_empty()).then(|| Value::Text(Cow::Owned(s.to_owned())))
 }
 
-fn font(theme: &Theme, major: bool, script: &str) -> Option<Value<'static>> {
-    let face = if major {
-        theme.fonts.major()
-    } else {
-        theme.fonts.minor()
-    };
+fn font(theme: &FontSet, major: bool, script: &str) -> Option<Value<'static>> {
+    let face = if major { theme.major() } else { theme.minor() };
     string(match script {
         "ea" => &face.east_asian,
         "cs" => &face.complex_script,
@@ -40,7 +36,7 @@ fn font(theme: &Theme, major: bool, script: &str) -> Option<Value<'static>> {
 // used by every query result and every child of a view.
 #[cold]
 #[inline(never)]
-pub(super) fn read(node: &Node<'_>) -> Values {
+pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
     let file = node.file();
     let (tree, paragraph, run, cell) = match node.item() {
         Item::Presentation => {
@@ -85,32 +81,17 @@ pub(super) fn read(node: &Node<'_>) -> Values {
         ),
         _ => return vec![],
     };
-    let local = match cell {
-        Some((row, col)) => tree
-            .handle
-            .table()
-            .ok()
-            .and_then(|table| table.cell(row as usize, col as usize).ok().flatten())
-            .and_then(|cell| TextStyles::cell(cell).ok()),
-        None => tree
-            .handle
-            .view()
-            .self_contained_xml()
-            .ok()
-            .and_then(|xml| TextStyles::read(&xml).ok()),
-    }
-    .unwrap_or_default()
-    .local;
     let p = paragraph.map(|p| &p.properties);
     let level = p.and_then(|p| p.level).unwrap_or(0);
     let mut values = vec![None; COUNT * 2 + 2];
-    values[COUNT * 2] = local.index.map(|idx| Value::Int(idx.into()));
-    cache::with_styles(file, tree, &mut |cx| {
-        let layout = cx.layout.layout_placeholder(&local);
+    cache::with_styles(file, tree, cell, &mut |cx| {
+        let local = cx.local;
+        values[COUNT * 2] = local.index.map(|idx| Value::Int(idx.into()));
+        let layout = cx.layout.layout_placeholder(local);
         if layout.is_some() {
             values[COUNT * 2 + 1] = Some(Value::Token("layout"));
         }
-        let identity = layout.unwrap_or(&local);
+        let identity = layout.unwrap_or(local);
         let master = cx.master.master_placeholder(identity);
         let idx = identity.master_index();
         let style = [
@@ -125,12 +106,24 @@ pub(super) fn read(node: &Node<'_>) -> Values {
         if let Some(p) = p {
             layers.push(("/paragraph/pPr", Some(p), p.default_run.as_deref()));
         }
-        for (path, layer) in [
-            ("/shape/txBody/lstStyle", Some(&local)),
-            ("/slideLayout/placeholder", layout),
-            ("/slideMaster/placeholder", master),
+        let mut fallback = [
             (style, Some(&cx.master.master[idx])),
             ("/presentation/defaultTextStyle", Some(&cx.defaults.local)),
+        ];
+        if local.kind.is_none() {
+            fallback.swap(0, 1);
+        }
+        let local_path = if cell.is_some() {
+            "/tc/txBody/lstStyle"
+        } else {
+            "/shape/txBody/lstStyle"
+        };
+        for (path, layer) in [
+            (local_path, Some(local)),
+            ("/slideLayout/placeholder", layout),
+            ("/slideMaster/placeholder", master),
+            fallback[0],
+            fallback[1],
         ] {
             let Some(layer) = layer else { continue };
             for para in layer.paragraphs(level) {
@@ -145,48 +138,62 @@ pub(super) fn read(node: &Node<'_>) -> Values {
                 layers.push((from, None, Some(r)));
             }
         }
-        let theme = cx.theme.as_ref().map(|t| &t.0);
         let mut size = None;
         for i in 0..COUNT {
             let mut source = "/theme";
-            let mut raw = None;
+            let mut rendered = None;
             for &(path, para, character) in &layers {
-                raw = value(i, para, character, size.as_ref());
-                if raw.is_some() || i == COLOR && character.is_some_and(|r| r.fill.is_some()) {
+                if i == COLOR
+                    && let Some(run) = character
+                {
+                    if run.hyperlink.is_some() {
+                        source = path;
+                        break;
+                    }
+                    if let Some(fill) = &run.fill {
+                        rendered = fill
+                            .solid_color()
+                            .and_then(|v| color::resolve(v, cx.palette, cx.colors))
+                            .map(Value::Color);
+                        source = path;
+                        break;
+                    }
+                    continue;
+                }
+                rendered = value(i, para, character, size.as_ref());
+                if rendered.is_some() {
                     source = path;
                     break;
                 }
             }
             if i == SIZE {
-                size = raw.clone();
+                size = rendered.clone();
             }
-            let rendered = match (&raw, theme) {
-                (Some(Value::Text(name)), Some(t)) if i <= 3 && name.starts_with('+') => {
-                    match name[1..].split_once('-') {
+            if i < 4 {
+                if let Some(Value::Text(name)) = &rendered
+                    && name.starts_with('+')
+                {
+                    rendered = match name[1..].split_once('-') {
                         Some((face @ ("mj" | "mn"), script @ ("lt" | "ea" | "cs"))) => {
-                            font(t, face == "mj", script)
+                            cx.fonts.and_then(|f| font(f, face == "mj", script))
                         },
-                        _ => raw.clone(),
-                    }
-                },
-                (Some(Value::Color(c)), _) => color::resolve(c, theme, cx.colors)
-                    .map(Value::Color)
-                    .or_else(|| raw.clone()),
-                (None, Some(t)) if source == "/theme" && i <= 3 => {
-                    font(t, idx == 0, ["lt", "lt", "ea", "cs"][i])
-                },
-                (None, Some(_)) if source == "/theme" && i == COLOR => {
-                    color::resolve(&Color::scheme(Scheme::Text1), theme, cx.colors)
-                        .map(Value::Color)
-                },
-                _ => raw.clone(),
+                        _ => None,
+                    };
+                } else if source == "/theme" {
+                    rendered = cx
+                        .fonts
+                        .and_then(|f| font(f, idx == 0, ["lt", "lt", "ea", "cs"][i]));
+                }
+            } else if i == COLOR && source == "/theme" {
+                rendered = color::resolve(&Paint::Scheme(Scheme::Text), cx.palette, cx.colors)
+                    .map(Value::Color);
+            }
+            let direct = if matches!(node.item(), Item::Tree(_)) {
+                Some(SHAPE[i] as usize)
+            } else {
+                RUN.get(i).map(|key| *key as usize)
             };
-            let direct = source == "/run"
-                && !(RUN.get(i) == Some(&RunKey::Underline) && raw == Some(Value::Token("none")))
-                || source == "/paragraph/pPr"
-                    && i >= RUN.len()
-                    && matches!(node.item(), Item::Tree(_));
-            if rendered.is_some() && (!direct || rendered != raw) {
+            if rendered.is_some() && direct.and_then(|key| props.get(key)) != rendered {
                 values[i] = rendered;
                 values[COUNT + i] = Some(Value::Token(source));
             }
@@ -215,6 +222,23 @@ const PARA: [ParagraphKey; 5] = [
     ParagraphKey::SpaceAfter,
 ];
 const COUNT: usize = RUN.len() + PARA.len();
+const SHAPE: [ShapeKey; COUNT] = [
+    ShapeKey::Font,
+    ShapeKey::FontLatin,
+    ShapeKey::FontEa,
+    ShapeKey::FontCs,
+    ShapeKey::Size,
+    ShapeKey::Color,
+    ShapeKey::Bold,
+    ShapeKey::Italic,
+    ShapeKey::Underline,
+    ShapeKey::Strike,
+    ShapeKey::Align,
+    ShapeKey::Direction,
+    ShapeKey::LineSpacing,
+    ShapeKey::SpaceBefore,
+    ShapeKey::SpaceAfter,
+];
 const SIZE: usize = 4;
 const COLOR: usize = 5;
 
@@ -227,11 +251,6 @@ fn value(
 ) -> Option<Value<'static>> {
     if let Some(&key) = RUN.get(i) {
         let run = character?;
-        if key == RunKey::Color
-            && let Some(litchi_drawingml::color::Value::Unknown(fragment)) = run.color()
-        {
-            return text::drawing_color(&fragment.display_color()?).map(Value::Color);
-        }
         if key == RunKey::Underline
             && run.underline == Some(litchi_drawingml::text::Underline::None)
         {

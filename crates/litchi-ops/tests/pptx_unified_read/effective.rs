@@ -382,3 +382,130 @@ fn inherited_keys_do_not_replace_writable_keys_or_reach_dump() {
         }
     }
 }
+
+#[test]
+fn plain_shapes_use_presentation_defaults_before_master_other_style() {
+    for file in files(fixture("poi/test-data/slideshow/prProps.pptx")) {
+        expect(
+            &file,
+            "/slide[1]/shape[1]",
+            &[
+                ("effective.align", "center"),
+                ("effective.align.src", "/presentation/defaultTextStyle"),
+            ],
+        );
+    }
+    for file in files(fixture("poi/test-data/slideshow/45545_Comment.pptx")) {
+        expect(
+            &file,
+            "/slide[1]/shape[3]",
+            &[("effective.size", "24pt"), ("effective.align", "center")],
+        );
+        expect(
+            &file,
+            "/slide[1]/shape[1]",
+            &[
+                ("effective.font", "Times New Roman"),
+                ("effective.color", "#FFFF00"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn mixed_shape_values_are_visible_and_placeholder_filters_agree_with_get() {
+    for file in files(fixture("poi/test-data/slideshow/bug62513.pptx")) {
+        expect(
+            &file,
+            "/slide[3]/shape[2]",
+            &[("effective.size", "32pt"), ("effective.size.src", "/run")],
+        );
+    }
+    for file in files(styled()) {
+        for query in [
+            "placeholder[phIndex=1]",
+            "placeholder[phIndex]",
+            "placeholder[inheritedFrom=layout]",
+        ] {
+            let paths = super::query_paths(&file, query);
+            assert!(paths.iter().any(|p| p == SHAPE), "{query}: {paths:?}");
+        }
+        assert!(
+            super::query_paths(&file, "run[effective.size=30pt]")
+                .iter()
+                .any(|p| p == "/slide[1]/shape[2]/paragraph[1]/run[1]")
+        );
+    }
+}
+
+#[test]
+fn placeholder_families_and_percent_spacing() {
+    let bytes = change(
+        &styled(),
+        LAYOUT,
+        r#"<p:ph type="body" idx="1"/>"#,
+        r#"<p:ph type="title"/>"#,
+    );
+    let bytes = change(
+        &bytes,
+        SLIDE,
+        r#"<p:ph idx="1"/>"#,
+        r#"<p:ph type="body"/>"#,
+    );
+    let bytes = change(
+        &bytes,
+        SLIDE,
+        r#"<a:pPr lvl="1">"#,
+        r#"<a:pPr lvl="1"><a:spcBef><a:spcPct val="20000"/></a:spcBef>"#,
+    );
+    for kind in ["body", "pic", "tbl", "dgm", "chart", "media", "clipArt"] {
+        let variant = change(
+            &bytes,
+            SLIDE,
+            r#"<p:ph type="body"/>"#,
+            &format!(r#"<p:ph type="{kind}"/>"#),
+        );
+        let file = litchi_ops::open_bytes(variant).unwrap();
+        expect(
+            &file,
+            SHAPE,
+            &[
+                ("effective.font", "Main"),
+                ("effective.spaceBefore", "6pt"),
+                ("effective.spaceBefore.src", "/paragraph/pPr"),
+            ],
+        );
+        assert!(property(&file.get(SHAPE).unwrap(), "inheritedFrom").is_none());
+    }
+}
+
+#[test]
+fn transforms_apply_to_resolved_colour_or_hide_the_key() {
+    let original = fixture("ooxml/pptx/shapes.pptx");
+    for (change_xml, expected) in [
+        (r#"<a:shade val="50000"/>"#, Some("#2F528F")),
+        (r#"<a:tint val="50000"/>"#, Some("#C0C9E4")),
+        (r#"<a:hueOff val="5400000"/>"#, Some("#C444B2")),
+        (r#"<a:lum val="0"/>"#, Some("#000000")),
+        ("<a:inv/>", None),
+        ("<a:unsupported/>", None),
+    ] {
+        let xml = format!(
+            r#"<a:rPr><a:solidFill><a:srgbClr val="4472C4">{change_xml}</a:srgbClr></a:solidFill><a:latin typeface="+zz-qq"/></a:rPr>"#
+        );
+        let bytes = change(
+            &original,
+            SLIDE,
+            r#"<a:rPr lang="en-US" dirty="0" smtClean="0"/>"#,
+            &xml,
+        );
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        let node = file.get("/slide[1]/shape[1]/run[1]").unwrap();
+        assert_eq!(
+            property(&node, "effective.color").as_deref(),
+            expected,
+            "{change_xml}"
+        );
+        assert!(property(&node, "effective.font").is_none());
+    }
+}

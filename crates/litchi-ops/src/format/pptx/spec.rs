@@ -1453,7 +1453,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 3).0,
+            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 1).0,
         ),
         element(
             Placeholder,
@@ -2672,6 +2672,7 @@ pub(super) static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec
     std::sync::LazyLock::new(|| {
         let mut props = SHAPE_FIELDS.to_vec();
         props[ShapeKey::Id as usize].raw = true;
+        props[ShapeKey::Zorder as usize] = SHAPE_PROPS[ShapeKey::Zorder as usize];
         for prop in &mut props {
             prop.access.add = matches!(prop.name, "phType" | "text");
         }

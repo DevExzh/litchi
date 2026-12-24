@@ -43,9 +43,17 @@ impl TextStyle {
         })
     }
 
+    fn family(&self) -> Option<&str> {
+        let kind = self.kind.as_deref()?;
+        Some(match kind {
+            "pic" | "tbl" | "chart" | "dgm" | "media" | "clipArt" => "body",
+            _ => placeholder_family(kind),
+        })
+    }
+
     /// Select title, body or other master text by placeholder family.
     pub fn master_index(&self) -> usize {
-        match self.kind.as_deref().map(placeholder_family) {
+        match self.family() {
             Some("title") => 0,
             Some("body") => 1,
             _ => 2,
@@ -64,18 +72,32 @@ impl TextStyles {
 
     /// Select the layout placeholder by index, including the default zero.
     pub fn layout_placeholder(&self, shape: &TextStyle) -> Option<&TextStyle> {
-        shape.kind.as_ref()?;
-        self.placeholders
-            .iter()
-            .find(|p| p.index.unwrap_or(0) == shape.index.unwrap_or(0))
+        let family = shape.family()?;
+        let same_index = |p: &&TextStyle| p.index.unwrap_or(0) == shape.index.unwrap_or(0);
+        let same_family = |p: &&TextStyle| p.family() == Some(family);
+        let mut candidates = self.placeholders.iter().filter(same_index);
+        candidates.clone().find(same_family).or_else(|| {
+            if family == "title" {
+                self.placeholders.iter().find(same_family)
+            } else if shape.index.is_some() {
+                candidates.find(|p| p.family() != Some("title"))
+            } else {
+                None
+            }
+        })
     }
 
-    /// A layout placeholder follows its master's type, independent of index.
+    /// A layout placeholder follows its master's family, independent of index.
     pub fn master_placeholder(&self, shape: &TextStyle) -> Option<&TextStyle> {
-        let kind = placeholder_family(shape.kind.as_deref()?);
+        let family = shape.family()?;
         self.placeholders
             .iter()
-            .find(|p| p.kind.as_deref() == Some(kind))
+            .find(|p| p.kind.as_deref() == Some(family))
+            .or_else(|| {
+                self.placeholders
+                    .iter()
+                    .find(|p| p.family() == Some(family))
+            })
     }
 
     /// Read the style-bearing children of a single owner. Invalid optional

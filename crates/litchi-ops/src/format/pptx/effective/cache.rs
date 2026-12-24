@@ -4,13 +4,17 @@
 use super::super::{Pptx, PptxOwner, eager_slide_part, node::TreeItem};
 use super::Map;
 use litchi_core::Position;
-use litchi_drawingml::theme::{Theme, codec};
+use litchi_drawingml::theme::{FontSet, Override, Palette, Theme, codec};
 use litchi_ooxml_common::properties::app;
 use litchi_opc::{
     PackURI, Relationships,
     constants::{content_type as ct, relationship_type as rt},
 };
-use litchi_pptx::{opened::TextStyles, presentation, shape::owned};
+use litchi_pptx::{
+    opened::{TextStyle, TextStyles},
+    presentation,
+    shape::owned,
+};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Default)]
@@ -21,13 +25,35 @@ pub(in crate::format::pptx) struct Cache {
     named: OnceLock<Option<Arc<Named>>>,
 }
 
-type Named = (Theme, Option<String>);
-type Parent = (PackURI, Arc<TextStyles>, Option<PackURI>);
+// The existing root keys require a fully validated theme. The effective
+// text view can also use individual slots of a producer's partial theme.
+type Named = (Theme, Option<String>, bool);
+type Cell = Option<(u32, u32)>;
+struct Local {
+    key: (u32, Position, Cell),
+    style: TextStyle,
+}
+#[derive(Clone, Default)]
+struct Links {
+    parent: Option<PackURI>,
+    override_uri: Option<PackURI>,
+}
+impl Links {
+    fn read(rels: &Relationships, relation: &str) -> Self {
+        Self {
+            parent: target(rels, relation),
+            override_uri: target(rels, rt::THEME_OVERRIDE),
+        }
+    }
+}
+type Parent = (PackURI, Arc<TextStyles>, Links);
 
 #[derive(Default)]
 struct Parts {
     defaults: Option<TextStyles>,
-    slides: Vec<Option<(Option<PackURI>, Option<Map>)>>,
+    slides: Vec<Option<(Links, Option<Map>)>>,
+    local: Option<Local>,
+    overrides: Vec<(PackURI, Option<Arc<Override>>)>,
     layouts: Vec<Parent>,
     masters: Vec<Parent>,
     themes: Vec<(PackURI, Option<Arc<Named>>)>,
@@ -46,7 +72,7 @@ fn target(rels: &Relationships, relation: &str) -> Option<PackURI> {
 }
 
 impl Pptx {
-    fn layout_uri(&self, slide: u32) -> Option<PackURI> {
+    fn slide_links(&self, slide: u32) -> Option<Links> {
         let position = slide as usize;
         let rels = match &self.0.owner {
             PptxOwner::Source(p) => {
@@ -62,7 +88,7 @@ impl Pptx {
             },
             PptxOwner::Eager(p) => eager_slide_part(self, p, position).ok()??.part.rels(),
         };
-        target(rels, rt::SLIDE_LAYOUT)
+        Some(Links::read(rels, rt::SLIDE_LAYOUT))
     }
 
     fn root_theme_uri(&self) -> Option<&PackURI> {
@@ -154,7 +180,7 @@ fn parent(
     uri: &PackURI,
     kind: &str,
     relation: &str,
-) -> (Arc<TextStyles>, Option<PackURI>) {
+) -> (Arc<TextStyles>, Links) {
     if let Some((_, style, next)) = entries.iter().find(|entry| &entry.0 == uri) {
         return (Arc::clone(style), next.clone());
     }
@@ -162,7 +188,7 @@ fn parent(
     file.read_style_part(uri, kind, &mut |xml, rels| {
         value = Some((
             Arc::new(TextStyles::read(xml).unwrap_or_default()),
-            target(rels, relation),
+            Links::read(rels, relation),
         ));
     });
     let (style, next) = value.unwrap_or_default();
@@ -171,13 +197,32 @@ fn parent(
 }
 
 impl Parts {
+    fn theme_override(&mut self, file: &Pptx, uri: &PackURI) -> Option<Arc<Override>> {
+        if let Some((_, theme)) = self.overrides.iter().find(|e| &e.0 == uri) {
+            return theme.clone();
+        }
+        let mut theme = None;
+        file.read_style_part(uri, ct::OFC_THEME_OVERRIDE, &mut |xml, _| {
+            theme = codec::read_override(xml, codec::Limits::DEFAULT)
+                .ok()
+                .map(Arc::new);
+        });
+        self.overrides.push((uri.clone(), theme.clone()));
+        theme
+    }
+
     fn theme(&mut self, file: &Pptx, uri: &PackURI) -> Option<Arc<Named>> {
         if let Some((_, theme)) = self.themes.iter().find(|entry| &entry.0 == uri) {
             return theme.clone();
         }
         let mut theme = None;
         file.read_style_part(uri, ct::OFC_THEME, &mut |xml, _| {
-            theme = codec::read_document_with_format_scheme(xml, codec::Limits::DEFAULT)
+            let limits = codec::Limits::DEFAULT;
+            theme = codec::read_document_with_format_scheme(xml, limits)
+                .map(|(t, f)| (t, f, true))
+                .or_else(|_| {
+                    codec::read_with_format_scheme(xml, limits).map(|(t, f)| (t, f, false))
+                })
                 .ok()
                 .map(Arc::new);
         });
@@ -191,10 +236,17 @@ pub(super) struct Context<'a> {
     pub layout: Arc<TextStyles>,
     pub master: Arc<TextStyles>,
     pub colors: Option<Map>,
-    pub theme: Option<Arc<Named>>,
+    pub fonts: Option<&'a FontSet>,
+    pub palette: Option<&'a Palette>,
+    pub local: &'a TextStyle,
 }
 
-pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Context<'_>)) {
+pub(super) fn with_styles(
+    file: &Pptx,
+    tree: &TreeItem,
+    cell: Cell,
+    read: &mut dyn FnMut(Context<'_>),
+) {
     let Some(slide) = tree.container.slide() else {
         return;
     };
@@ -208,11 +260,35 @@ pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Con
     else {
         return;
     };
+    // Runs of one shape share its list style. Retain only the most recent
+    // body so a selector never pins all the slide scenes or text runs.
+    let key = (slide, tree.handle.position(), cell);
+    if !parts.local.as_ref().is_some_and(|l| l.key == key) {
+        let local = match cell {
+            Some((row, col)) => tree
+                .handle
+                .table()
+                .ok()
+                .and_then(|t| t.cell(row as usize, col as usize).ok().flatten())
+                .and_then(|c| TextStyles::cell(c).ok()),
+            None => tree
+                .handle
+                .view()
+                .self_contained_xml()
+                .ok()
+                .and_then(|xml| TextStyles::read(&xml).ok()),
+        };
+        let Some(local) = local else { return };
+        parts.local = Some(Local {
+            key,
+            style: local.local,
+        });
+    }
     let position = slide as usize;
     if parts.slides.len() <= position {
         parts.slides.resize_with(position + 1, || None);
     }
-    let (layout_uri, map) = parts.slides[position]
+    let (slide_links, map) = parts.slides[position]
         .get_or_insert_with(|| {
             let scene = tree.handle.scene();
             let xml = owned::raw::xml(&scene);
@@ -221,10 +297,11 @@ pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Con
             } else {
                 None
             };
-            (file.layout_uri(slide), map)
+            (file.slide_links(slide).unwrap_or_default(), map)
         })
         .clone();
-    let (layout, master_uri) = layout_uri
+    let (layout, layout_links) = slide_links
+        .parent
         .map(|uri| {
             parent(
                 file,
@@ -235,7 +312,8 @@ pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Con
             )
         })
         .unwrap_or_default();
-    let (master, theme_uri) = master_uri
+    let (master, master_links) = layout_links
+        .parent
         .map(|uri| {
             parent(
                 file,
@@ -247,10 +325,28 @@ pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Con
         })
         .unwrap_or_default();
     let colors = map.or(layout.colors).or(master.colors);
-    let theme = theme_uri
+    let theme = master_links
+        .parent
         .as_ref()
         .or_else(|| file.root_theme_uri())
         .and_then(|uri| parts.theme(file, uri));
+    let mut fonts = theme.as_ref().map(|t| &t.0.fonts);
+    let mut palette = theme.as_ref().map(|t| &t.0.colors);
+    // ECMA-376 Part 1 §14.2.7. Each override replaces only the schemes
+    // it contains. A damaged relationship cannot prove an inherited value.
+    let overrides = [layout_links.override_uri, slide_links.override_uri]
+        .map(|uri| uri.map(|u| parts.theme_override(file, &u)));
+    for layer in overrides.iter().flatten() {
+        if let Some(t) = layer {
+            fonts = t.fonts.as_ref().or(fonts);
+            palette = t.colors.as_ref().or(palette);
+        } else {
+            fonts = None;
+            palette = None;
+        }
+    }
+    let parts = &mut *parts;
+    let Some(local) = &parts.local else { return };
     let defaults = parts
         .defaults
         .get_or_insert_with(|| file.defaults().unwrap_or_default());
@@ -259,6 +355,8 @@ pub(super) fn with_styles(file: &Pptx, tree: &TreeItem, read: &mut dyn FnMut(Con
         master,
         defaults,
         colors,
-        theme,
+        fonts,
+        palette,
+        local: &local.style,
     })
 }

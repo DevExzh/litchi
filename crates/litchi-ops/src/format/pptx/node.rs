@@ -73,6 +73,19 @@ const UNTITLED: &str = "(untitled)";
 
 /// A node of a PPTX presentation.
 ///
+/// Direct `get` views above depth zero show inherited text properties under
+/// `effective.*`. Shapes use their first text run. Sizes precede `normAutofit`
+/// scaling. Effective colours are resolved to hex, including theme references
+/// and supported transforms. Unresolved values and exact local duplicates are
+/// omitted. Local `color` retains the original scheme spelling.
+///
+/// The matching `.src` identifies the layer that supplied the value. Sources
+/// include `/run`, `/paragraph/pPr`, `/shape/txBody/lstStyle`, `/tc/txBody/lstStyle`,
+/// `/tableStyle/<region>`, `/slideLayout/placeholder`, `/slideMaster/placeholder`,
+/// `/slideMaster/txStyles/{titleStyle,bodyStyle,otherStyle}`,
+/// `/presentation/defaultTextStyle` and `/theme`. A font reference appends
+/// `/style/fontRef` to the shape or placeholder path.
+///
 /// Get one from the unified `get`, `find`, `query` and `children` reads; it
 /// borrows the [`Pptx`] handle it came from. The generic accessors live on
 /// [`crate::node::Node`]; the typed ones here give the leaf values.
@@ -1479,8 +1492,8 @@ impl<'f> Node<'f> {
                 let (width, height) = self.file.slide_size()?;
                 let metadata = self.file.cached_metadata()?;
                 let theme = match resolve.then(|| self.file.named_theme()).flatten() {
-                    Some(named) => Some(&named.0),
-                    None => optional(self.file.presentation_theme())?.map(AsRef::as_ref),
+                    Some(named) if named.2 => Some(&named.0),
+                    _ => optional(self.file.presentation_theme())?.map(AsRef::as_ref),
                 };
                 let (settings, font) = self.file.finish(|| {
                     use super::PptxOwner;
@@ -1693,12 +1706,9 @@ impl<'f> Node<'f> {
         let mut props = Props { kind };
         let mut visible = table;
         if resolve && let Some(full) = super::effective::table(self) {
+            let values = super::effective::read(self, &props);
             props = Props {
-                kind: PropKind::Resolved(Box::new((
-                    props,
-                    table.len(),
-                    super::effective::read(self),
-                ))),
+                kind: PropKind::Resolved(Box::new((props, table.len(), values))),
             };
             visible = full;
         }
