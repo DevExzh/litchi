@@ -169,6 +169,27 @@ impl Workbook {
         litchi_spreadsheet_drawing::edit::eager_elements(&self.package, &worksheet)
     }
 
+    /// Inspect media and chart links without decoding drawing objects.
+    ///
+    /// # Errors
+    /// Returns an error on a non-worksheet tab or an unresolved drawing.
+    pub fn drawing_links(&self, sheet: usize) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        let worksheet = crate::part_edit::worksheet_uri(self, sheet)?;
+        let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(
+            self.package.get_part(&worksheet)?.rels(),
+        )?
+        else {
+            return Ok(DrawingLinks::default());
+        };
+        let part = self.package.get_part(&uri)?;
+        let mut links = DrawingLinks::inspect(part.rels());
+        if !links.images && !links.charts {
+            links.present = memchr::memmem::find(part.blob(), b"Anchor").is_some();
+        }
+        Ok(links)
+    }
+
     /// The charts of the drawing of the worksheet at complete-catalog
     /// position `sheet`, in drawing order, with their chart part markup.
     ///

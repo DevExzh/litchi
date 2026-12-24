@@ -1015,29 +1015,8 @@ fn commit_file(commit: &Commit) -> &Xlsx {
 // ---------------------------------------------------------------------------
 // Hyperlinks
 
-/// Unsafe link schemes OfficeCLI refuses.
-fn check_url(key: &'static str, url: &str) -> Result<()> {
-    let lower = url.trim().to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "file:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(invalid(key, "the link scheme is not allowed"));
-    }
-    Ok(())
-}
-
-/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
-/// are internal, anything else an external target.
 fn link_target(key: &'static str, value: &str) -> Result<(Option<String>, Option<String>)> {
-    if let Some(location) = value.strip_prefix('#') {
-        return Ok((Some(location.to_owned()), None));
-    }
-    if !value.contains("://") && !value.contains(':') && value.contains('!') {
-        return Ok((Some(value.to_owned()), None));
-    }
-    check_url(key, value)?;
-    Ok((None, Some(value.to_owned())))
+    crate::format::workbook::links::target(key, value, FileFormat::Xlsx)
 }
 
 /// The hyperlink properties of one cell `set` (`link`, `tooltip`,
