@@ -237,6 +237,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wire_codes_keep_escapes_and_leave_locale_ids_unmapped() {
+        assert_eq!(builtin_code(5), Some(r##""$"#,##0_);\("$"#,##0\)"##));
+        assert_eq!(builtin_code(59), None);
+        assert_eq!(crate::number_format::builtin(59), Some("0"));
+    }
+
+    #[test]
     fn builtin_formats_and_tints() {
         assert_eq!(builtin_code(0), Some("General"));
         assert_eq!(builtin_code(49), Some("@"));
