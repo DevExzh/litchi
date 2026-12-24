@@ -1022,7 +1022,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         }
     }
     #[cfg(feature = "doc")]
-    let template_styles = doc.styles.len();
+    let template_styles = doc.styles.clone();
     #[cfg(feature = "doc")]
     if let Node::Doc(source) = root {
         doc_styles::emit(out, source, &mut doc.styles)?;
@@ -1047,7 +1047,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             {
                 // Repeat only an over-budget dump using the blank document's
                 // styles. This removes dependent references together.
-                doc.styles.truncate(template_styles);
+                doc.styles.clone_from(&template_styles);
                 *out = Out::new(format);
                 out.items.push(meta());
                 doc::warn(out, "dump skipped DOC styles at the batch item limit");

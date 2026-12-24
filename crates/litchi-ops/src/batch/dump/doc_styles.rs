@@ -5,6 +5,9 @@ use super::{Command, ElementKind, Node, Out, Props, Result, children, doc, style
 use crate::Key;
 use litchi_doc::StyleKind;
 
+// The two styles of a new document, by name.
+const TEMPLATE: [&str; 2] = ["Normal", "Default Paragraph Font"];
+
 pub(super) fn emit(
     out: &mut Out,
     root: &crate::format::doc::Node<'_>,
@@ -13,28 +16,25 @@ pub(super) fn emit(
     let Some(sheet) = root.style_sheet()? else {
         return Ok(());
     };
-    // All definitions precede the body, so their snapshots contain the
-    // template and an increasing number of accumulated STSH records.
-    let mut image = 0usize;
-    let mut history = 0usize;
-    let mut bytes = 65536usize;
-    for s in sheet.styles().iter().flatten() {
-        image = image.saturating_add(s.raw_std.len() + 64);
-        bytes = bytes.saturating_add(image);
-        history = history.saturating_add(bytes.saturating_mul(4));
-    }
-    if history > crate::transaction::SemanticLimits::default().max_snapshot_bytes() / 2 {
-        doc::warn(
-            out,
-            "dump skipped DOC styles to keep replay within the snapshot budget",
-        );
-        return Ok(());
-    }
     let mut references = Vec::new();
     let mut skipped = false;
-    let mut names = std::collections::HashSet::new();
-    for node in children(&Node::Doc(root.styles_node())) {
-        let node = node?;
+    // Names and ids the replay has taken, without regard to case. A new
+    // style keeps its id as an alternate name, so both must stay unique.
+    let mut names = std::collections::HashSet::from(
+        ["Normal", "DefaultParagraphFont", "Default Paragraph Font"].map(str::to_lowercase),
+    );
+    let styles = Node::Doc(root.styles_node());
+    // First rename the two template slots. Their old names can legally
+    // belong to a different, user-defined style in the source.
+    let mut nodes = children(&styles).collect::<Result<Vec<_>>>()?;
+    if let Some(at) = nodes.iter().position(|node| {
+        node.as_doc()
+            .and_then(|n| n.own_position())
+            .is_some_and(|p| p.get() == 10)
+    }) {
+        nodes[..=at].rotate_right(1);
+    }
+    for node in nodes {
         let Some(index) = node
             .as_doc()
             .and_then(|n| n.own_position())
@@ -49,19 +49,12 @@ pub(super) fn emit(
             skipped = true;
             continue;
         }
-        let duplicate = !names.insert(s.name.to_ascii_lowercase());
         let default = match index {
-            0 => Some("Normal"),
-            10 => Some("DefaultParagraphFont"),
+            0 => Some(("Normal", TEMPLATE[0])),
+            10 => Some(("DefaultParagraphFont", TEMPLATE[1])),
             _ => None,
         };
-        if default.is_some()
-            && s.name
-                == if index == 0 {
-                    "Normal"
-                } else {
-                    "Default Paragraph Font"
-                }
+        if default.is_some_and(|(_, name)| s.name == name)
             && s.character_properties().is_some_and(<[u8]>::is_empty)
             && s.paragraph_sprms().is_none_or(<[u8]>::is_empty)
             && s.base_style.is_none()
@@ -77,11 +70,26 @@ pub(super) fn emit(
             || id.encode_utf16().count() > 253
             || s.name.trim().is_empty()
             || s.name.encode_utf16().count() > 253
-            || (default.is_none() && known.iter().any(|k| k.eq_ignore_ascii_case(&id)))
         {
             skipped = true;
             continue;
         }
+        if let Some((original, name)) = default {
+            known.retain(|v| v != original);
+            names.remove(&original.to_lowercase());
+            names.remove(&name.to_lowercase());
+        }
+        let name = s.name.to_lowercase();
+        let duplicate = names.contains(&name);
+        let lower = id.to_lowercase();
+        if (duplicate || lower != name) && names.contains(&lower) && default.is_none() {
+            skipped = true;
+            continue;
+        }
+        if !duplicate {
+            names.insert(name);
+        }
+        names.insert(lower);
         let mut props = out.props(
             &node,
             ElementKind::Style,
@@ -92,14 +100,27 @@ pub(super) fn emit(
             },
             &["basedOn", "next", "linked"],
         )?;
-        if let Some(original) = default {
-            if s.name
-                == if index == 0 {
-                    "Normal"
-                } else {
-                    "Default Paragraph Font"
+        let separate = props.get(Key::wire("font.hAnsi")) != props.get(Key::wire("font"));
+        props = props
+            .into_iter()
+            .filter(|(key, value)| {
+                if key.as_str().starts_with("font")
+                    && value.as_text().is_some_and(|v| v.trim().is_empty())
+                {
+                    skipped = true;
+                    return false;
                 }
-            {
+                match key.as_str() {
+                    "font.latin" => false,
+                    "font" => !separate,
+                    "font.ascii" | "font.hAnsi" => separate,
+                    _ => true,
+                }
+            })
+            .collect();
+        if let Some((original, name)) = default {
+            skipped |= duplicate;
+            if duplicate || s.name == name {
                 props = props.into_iter().filter(|(key, _)| key != "name").collect();
             }
             out.set(&format!("/styles/{original}"), props);
@@ -112,11 +133,17 @@ pub(super) fn emit(
             }
             out.add("/styles", ElementKind::Style, props);
         }
-        if !known.contains(&id) {
+        if let (Some((original, _)), true) = (default, duplicate) {
+            // The slot keeps the name of the template.
+            known.push(original.to_owned());
+            references.push((s, original.to_owned()));
+        } else {
             known.push(id.clone());
+            references.push((s, id));
         }
-        references.push((s, id));
-        skipped |= s.revision.is_some() || s.invariant_id != 0xffe && default.is_none();
+        skipped |= !s.aliases.is_empty()
+            || s.revision.is_some()
+            || s.invariant_id != 0xffe && default.is_none();
     }
     for (s, id) in references {
         let mut props = Props::new();

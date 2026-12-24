@@ -52,12 +52,28 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         };
         image = image.saturating_add(bytes.saturating_mul(2));
     }
+    // Styles are staged before any body text and share one publication.
+    // Every later image holds the finished stylesheet once.
     let settings = image.saturating_mul(4);
     let mut groups = 0usize;
     let mut append = 0;
     let mut layout = false;
     let mut following_add = false;
     for item in &out.items[1..] {
+        if item.parent.as_deref() == Some("/styles")
+            || item
+                .path
+                .as_deref()
+                .is_some_and(|path| path.starts_with("/styles/"))
+        {
+            let text = |p: &Props<'_>| {
+                p.iter()
+                    .map(|(_, v)| 8 + v.as_text().map_or(0, str::len) * 2)
+                    .sum::<usize>()
+            };
+            image = image.saturating_add(item.props.as_ref().map_or(0, text) + 64);
+            continue;
+        }
         let props = item.props.as_ref();
         let count = props.map_or(0, Props::len);
         let text = props
