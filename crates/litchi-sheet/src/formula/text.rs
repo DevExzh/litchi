@@ -8,10 +8,13 @@
 //! precedence. Whitespace outside strings is insignificant except as the
 //! intersection operator between two operands.
 
+mod depth;
 mod grouping;
+mod print;
 
 pub use grouping::clean_rendered;
 pub use litchi_core::selector::column_letters;
+pub use print::print;
 
 use super::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, MAX_COLUMN, MAX_ROW, NameRef,
@@ -47,6 +50,7 @@ pub fn parse(text: &str) -> Result<Expr, ParseError> {
         chars: text.chars().collect(),
         position: 0,
         depth: 0,
+        height: 0,
     };
     let expr = parser.expression_with(0, true)?;
     parser.skip_spaces();
@@ -60,6 +64,7 @@ struct Parser {
     chars: Vec<char>,
     position: usize,
     depth: usize,
+    height: usize,
 }
 
 /// Postfix and prefix operator strengths, above every binary operator but
@@ -118,6 +123,7 @@ impl Parser {
         if self.depth > MAX_DEPTH {
             return Err(self.error());
         }
+        self.height = 0;
         let mut left = self.unary(union)?;
         loop {
             let save = self.position;
@@ -125,8 +131,10 @@ impl Parser {
             let Some((operator, width)) = self.binary_operator(union) else {
                 // Whitespace between two operands is the intersection.
                 if spaced && minimum <= BinaryOp::Intersect.precedence() && self.starts_operand() {
+                    let height = self.height;
                     let right =
                         self.expression_with(BinaryOp::Intersect.precedence() + 1, union)?;
+                    self.extend_tree(height)?;
                     left = Expr::Binary(BinaryOp::Intersect, Box::new(left), Box::new(right));
                     continue;
                 }
@@ -141,7 +149,9 @@ impl Parser {
             self.position += width;
             self.skip_spaces();
             // `^` is left-associative in Excel like every other operator.
+            let height = self.height;
             let right = self.expression_with(precedence + 1, union)?;
+            self.extend_tree(height)?;
             left = Expr::Binary(operator, Box::new(left), Box::new(right));
         }
         self.depth -= 1;
@@ -185,6 +195,7 @@ impl Parser {
         if let Some(operator) = operator {
             self.position += 1;
             let operand = self.expression_with(UNARY_PRECEDENCE, union)?;
+            self.extend_tree(0)?;
             return Ok(Expr::Unary(operator, Box::new(operand)));
         }
         let mut operand = self.primary()?;
@@ -192,6 +203,7 @@ impl Parser {
             let save = self.position;
             self.skip_spaces();
             if self.eat('%') {
+                self.extend_tree(0)?;
                 operand = Expr::Percent(Box::new(operand));
             } else {
                 self.position = save;
@@ -214,6 +226,7 @@ impl Parser {
                 let inner = self.expression_with(0, true)?;
                 self.skip_spaces();
                 self.expect(')')?;
+                self.extend_tree(0)?;
                 Ok(Expr::Paren(Box::new(inner)))
             },
             '"' => Ok(Expr::Text(self.string()?)),
@@ -562,6 +575,7 @@ impl Parser {
     fn arguments(&mut self) -> Result<Vec<Expr>, ParseError> {
         self.expect('(')?;
         let mut arguments = Vec::new();
+        let mut height = 0;
         self.skip_spaces();
         if self.eat(')') {
             return Ok(arguments);
@@ -572,12 +586,14 @@ impl Parser {
                 arguments.push(Expr::Missing);
             } else {
                 arguments.push(self.expression_with(0, false)?);
+                height = height.max(self.height);
             }
             self.skip_spaces();
             match self.peek() {
                 Some(',') => self.position += 1,
                 Some(')') => {
                     self.position += 1;
+                    self.extend_tree(height)?;
                     return Ok(arguments);
                 },
                 _ => return Err(self.error()),
@@ -762,94 +778,6 @@ fn scope_for(book: Option<u32>, sheets: Option<&str>) -> SheetScope {
     }
 }
 
-/// Prints an expression as SpreadsheetML formula text, without `=`.
-#[must_use]
-pub fn print(expr: &Expr) -> String {
-    let mut out = String::new();
-    write_expr(&mut out, expr);
-    out
-}
-
-fn write_expr(out: &mut String, expr: &Expr) {
-    match expr {
-        Expr::Number(value) => out.push_str(&number(*value)),
-        Expr::Text(value) => write_string(out, value),
-        Expr::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
-        Expr::Error(error) => out.push_str(error.text()),
-        Expr::Missing => {},
-        Expr::Array(rows) => {
-            out.push('{');
-            for (row_index, row) in rows.iter().enumerate() {
-                if row_index > 0 {
-                    out.push(';');
-                }
-                for (index, value) in row.iter().enumerate() {
-                    if index > 0 {
-                        out.push(',');
-                    }
-                    match value {
-                        Constant::Number(value) => out.push_str(&number(*value)),
-                        Constant::Text(value) => write_string(out, value),
-                        Constant::Bool(value) => {
-                            out.push_str(if *value { "TRUE" } else { "FALSE" })
-                        },
-                        Constant::Error(error) => out.push_str(error.text()),
-                        Constant::Empty => {},
-                    }
-                }
-            }
-            out.push('}');
-        },
-        Expr::Reference(reference) => {
-            write_scope(out, &reference.scope);
-            write_target(out, reference.target);
-        },
-        Expr::Name(name) => {
-            write_scope(out, &name.scope);
-            out.push_str(&name.name);
-        },
-        Expr::Structured(text) => out.push_str(text),
-        Expr::Call(function, arguments) => {
-            match function {
-                Function::Named(name) => out.push_str(name),
-                Function::Custom(name) => {
-                    write_scope(out, &name.scope);
-                    out.push_str(&name.name);
-                },
-            }
-            out.push('(');
-            for (index, argument) in arguments.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                write_expr(out, argument);
-            }
-            out.push(')');
-        },
-        Expr::Unary(operator, operand) => {
-            out.push(match operator {
-                UnaryOp::Plus => '+',
-                UnaryOp::Minus => '-',
-            });
-            write_expr(out, operand);
-        },
-        Expr::Binary(operator, left, right) => {
-            write_expr(out, left);
-            out.push_str(operator.text());
-            write_expr(out, right);
-        },
-        Expr::Percent(operand) => {
-            write_expr(out, operand);
-            out.push('%');
-        },
-        Expr::Paren(inner) => {
-            out.push('(');
-            write_expr(out, inner);
-            out.push(')');
-        },
-    }
-}
-
 fn write_string(out: &mut String, value: &str) {
     out.push('"');
     for c in value.chars() {
@@ -899,6 +827,7 @@ pub fn needs_quotes(name: &str) -> bool {
         chars: name.chars().collect(),
         position: 0,
         depth: 0,
+        height: 0,
     };
     if matches!(probe.cell_part(), Some(Part::Cell(_))) && probe.position == probe.chars.len() {
         return true;
@@ -1035,6 +964,7 @@ pub fn parse_range(text: &str) -> Option<(u32, u32, u32, u32)> {
         chars: text.trim().chars().collect(),
         position: 0,
         depth: 0,
+        height: 0,
     };
     let target = parser.try_target()?;
     if parser.position != parser.chars.len() {
