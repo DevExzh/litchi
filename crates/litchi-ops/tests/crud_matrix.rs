@@ -520,6 +520,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
@@ -667,6 +675,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[("rows", "2"), ("cols", "2"), ("data", "a,b;c,d")],
         start: false,
     },
     Recipe {
@@ -924,6 +940,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/Sheet1",
         props: &[("col", "4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("ref", "A1:B4"), ("columns", "Product,Quantity")],
         start: false,
     },
     // The XLSB worksheet features take the XLSX recipes.
@@ -1229,6 +1253,22 @@ const RECIPES: &[Recipe] = &[
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
         start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "row",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("height", "24pt")],
+        start: true,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "column",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("width", "14")],
+        start: true,
     },
     Recipe {
         format: "xls",

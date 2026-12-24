@@ -703,6 +703,10 @@ fn scoped_ident(element: &str, name: &str) -> String {
     {
         return name.split('.').map(screaming).collect::<Vec<_>>().join("_");
     }
+    // sheet::SORT already controls protection.sort.
+    if (element, name) == ("sheet", "sort") {
+        return "ROW_SORT".to_owned();
+    }
     // Cell padding already publishes TOP, LEFT, BOTTOM and RIGHT.
     if element == "tc" && (name.starts_with("border.") || name.starts_with("merge.")) {
         name.split('.').map(screaming).collect::<Vec<_>>().join("_")
@@ -722,9 +726,11 @@ fn scoped_ident(element: &str, name: &str) -> String {
     } else if (element, name) == ("style", "font.latin") {
         // LATIN already selects lang.latin.
         "FONT_LATIN".to_owned()
-    } else if element == "shape" && name.starts_with("effective.") {
-        // Keep EA and LATIN bound to the writable font properties.
-        format!("EFFECTIVE_{}", screaming(last))
+    } else if matches!(element, "shape" | "placeholder" | "run") && name.starts_with("effective.") {
+        // Preserve the writable font keys and distinguish every source pointer.
+        let field = name.trim_end_matches(".src").rsplit('.').next().unwrap();
+        let suffix = if last == "src" { "_SRC" } else { "" };
+        format!("EFFECTIVE_{}{suffix}", screaming(field))
     } else if element == "section" && name.contains('.') && !name.starts_with("columns.") {
         // Keep the section's type, note types, page sides and story
         // references distinct when several paths end in the same key.
@@ -883,6 +889,9 @@ fn render_keys(registry: &Registry) -> String {
                 );
                 let format_type = if format == "odp" && name == "underline" {
                     "tokens::Underline".to_owned()
+                } else if format == "odp" && element == "connector" && name == "shape" {
+                    // ODP published this key as text before preset validation.
+                    "Text".to_owned()
                 } else {
                     scoped_rust_type(
                         element,

@@ -34,7 +34,22 @@ static AUTOFIT: Entry<()> = Entry {
 
 pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
     let p = crate::format::workbook::dimensions::COLUMN_CAPABILITY_PROPS;
-    [p[0], p[1], p[2], p[3], p[4], p[5], AUTOFIT.readable()]
+    let mut width = p[0];
+    let mut hidden = p[1];
+    let mut name = super::spec::write_only("name", ValueType::Text);
+    width.access.add = true;
+    hidden.access.add = true;
+    name.access.add = true;
+    [
+        width,
+        hidden,
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        AUTOFIT.readable(),
+        name,
+    ]
 };
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -477,6 +492,32 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
         );
     }
     Ok(assignments)
+}
+
+/// Insertions use the same units, constraints and coercions as later sets.
+pub(super) fn insert_layout(
+    props: &Props<'_>,
+    rows: bool,
+) -> Result<(Option<xlsx::Height>, Option<xlsx::Width>, bool)> {
+    if rows {
+        let r = admit_rows(props)?;
+        let height = r
+            .height
+            .flatten()
+            .map(xlsx::Height::new)
+            .transpose()
+            .map_err(|_| invalid_property("height"))?;
+        Ok((height, None, r.hidden.flatten().unwrap_or_default()))
+    } else {
+        let c = admit_columns(props)?;
+        let width = c
+            .width
+            .flatten()
+            .map(xlsx::Width::new)
+            .transpose()
+            .map_err(|_| invalid_property("width"))?;
+        Ok((None, width, c.hidden.flatten().unwrap_or_default()))
+    }
 }
 
 fn assign_once<T>(slot: &mut Option<T>, key: &'static str) -> Result<()> {

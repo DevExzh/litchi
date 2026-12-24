@@ -54,6 +54,11 @@ impl<'a> Parser<'a> {
             ControlWord::Par | ControlWord::Line => {
                 let structural_table_boundary =
                     self.finalize_table_before_non_table_body_content(true)?;
+                if structural_table_boundary
+                    && let Some(table) = self.text_provenance.table_starts.last_mut()
+                {
+                    table.separator = Some(self.pos);
+                }
                 self.pos += 1;
                 // Paragraph break - flush current text
                 if !text_buffer.is_empty() {
