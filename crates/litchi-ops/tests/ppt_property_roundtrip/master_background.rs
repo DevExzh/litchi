@@ -332,6 +332,61 @@ fn tiled_background_aligns_picture_and_page_corners() {
 }
 
 #[test]
+fn changing_the_opacity_of_an_inherited_tile_keeps_its_origin() {
+    use litchi_ppt::odraw::prop::Id;
+    let ids = [
+        Id::FillOriginX,
+        Id::FillOriginY,
+        Id::FillShapeOriginX,
+        Id::FillShapeOriginY,
+    ];
+    let encode = |values: [i32; 4]| {
+        ids.iter()
+            .zip(values)
+            .flat_map(|(id, value)| [&id.raw().to_le_bytes()[..], &value.to_le_bytes()].concat())
+            .collect::<Vec<_>>()
+    };
+    let image = format!("background={}", picture_fill());
+    let tile = [image.as_str(), "background.mode=tile"];
+    let slide = "/slide[1]";
+
+    // The slide follows a tiled master and keeps a hidden tile of its own.
+    let local = set(&open(DECK), slide, &tile);
+    let hidden = set(&local, slide, &["background=none"]);
+    let tiled = set(&hidden, "/slideMaster[1]", &tile);
+    // Give the master an origin that differs from the one of new tiles.
+    let mut bytes = tiled.to_bytes().unwrap();
+    let origin = [1000, -2000, 3000, -4000];
+    let (old, new) = (encode([-32768; 4]), encode(origin));
+    let at = bytes.windows(old.len()).rposition(|w| w == old).unwrap();
+    bytes[at..at + new.len()].copy_from_slice(&new);
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+
+    let expect = |file: &litchi_ops::File, values: [i32; 4]| {
+        check_background(file, |p, data| {
+            assert_eq!(data, PNG);
+            assert_eq!(ids.map(|id| p.get_int(id)), values.map(Some));
+        });
+    };
+    for fields in [
+        &["background.alpha=60"][..],
+        &["background=image", "background.alpha=60"],
+        &["background.mode=tile", "background.alpha=60"],
+    ] {
+        let copy = set(&file, slide, fields);
+        assert_eq!(props(&copy, slide)["background.alpha"], "60");
+        expect(&copy, origin);
+        same(&copy, slide, fields);
+        let again = set(&copy, slide, &["background.alpha=30"]);
+        expect(&again, origin);
+    }
+    // A tile that the edit itself introduces starts in the corner.
+    let stretched = set(&file, slide, &["background.mode=stretch"]);
+    let new = set(&stretched, slide, &["background.mode=tile"]);
+    expect(&new, [-32768; 4]);
+}
+
+#[test]
 fn warning_mode_validates_numeric_colors_and_repeated_alpha_before_skipping() {
     use litchi_ops::{
         Code,

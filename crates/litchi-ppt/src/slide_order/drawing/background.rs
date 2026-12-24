@@ -1,5 +1,6 @@
 //! SlideAtom controls master background and color scheme inheritance
 //! independently. The local background shape can be dormant.
+use super::bitmap::{Placement, TOP_LEFT, placement};
 use super::{
     DrawingChange, DrawingDefaults, Id, Limits, PackageError, Position, Props, Record, RecordKind,
     Result, Transaction, unsupported, wire,
@@ -305,13 +306,14 @@ impl crate::Presentation {
     }
 }
 
+/// The visible fill and the placement of its bitmap.
 fn effective(
     snapshot: &Snapshot,
     source: &[u8],
     atom: &[u8],
     local: &Props<'_>,
     reader: &crate::Presentation,
-) -> Result<BackgroundEdit> {
+) -> Result<(BackgroundEdit, Placement)> {
     let limits = crate::odraw::limits_for_source(snapshot.limits);
     let needs_scheme = local.get_int(Id::FillType).unwrap_or(0) != 0
         || matches!(solid(local)?, FillColor::Scheme(_));
@@ -361,9 +363,9 @@ fn effective(
     }
     if flags & FOLLOW_BACKGROUND != 0 {
         let props = properties(background(fill_source, snapshot.limits)?, limits)?;
-        read(&props, scheme_source, reader)
+        Ok((read(&props, scheme_source, reader)?, placement(&props)))
     } else {
-        read(local, scheme_source, reader)
+        Ok((read(local, scheme_source, reader)?, placement(local)))
     }
 }
 
@@ -483,12 +485,20 @@ impl Transaction {
             && matches!(change.paint, Some(DrawingChange::Fill(None)));
         let main = wire::record_type(&page)? == RecordType::MainMaster.as_u16();
         let inherited = !main && atom[28] & FOLLOW_BACKGROUND != 0;
-        let current = effective(&self.working, &page, atom, &local, &reader)?;
+        let (current, visible) = effective(&self.working, &page, atom, &local, &reader)?;
         let edits = change.edits(&current, inherited, &local)?;
         if edits.is_empty() {
             return Ok(());
         }
+        let mut placement = None;
         let store = if let Some(bitmap) = edits.iter().find(|c| c.is_bitmap()) {
+            // Copying the visible bitmap to the page must not move it. Only
+            // a tile that this edit introduces starts in the corner.
+            if current.paint.as_ref() == Some(bitmap) {
+                placement = Some(visible);
+            } else if matches!(bitmap, DrawingChange::Image { tiled: true, .. }) {
+                placement = Some(TOP_LEFT);
+            }
             super::pictures::FillStore::register(&reader, &[bitmap])?
         } else {
             super::pictures::FillStore::default()
@@ -500,6 +510,7 @@ impl Transaction {
             &Defaults::default(),
             false,
             store.slot(0),
+            placement,
         )?;
         let mut after = replace_nested(&page, PATH, wire::payload(&result)?)?;
         // SlideAtom is the first direct child. Only fMasterBackground changes.
