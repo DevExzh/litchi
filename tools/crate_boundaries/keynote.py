@@ -43,6 +43,7 @@ from .common import (
     _rust_public_declarations,
     _rust_public_enum_variants,
     _rust_public_methods_in_impl,
+    _rust_root_level_module_declarations,
     field,
     re,
 )
@@ -12433,7 +12434,11 @@ def audit_keynote_slide_media_data_metadata_boundary_source_topology(
                     f"{marker}: {codec_path.relative_to(root)}"
                 )
 
-    validation = _rust_named_function_body(code, "validate_batch")
+    modules = _rust_root_level_module_declarations(code, frozenset({"validation"}))
+    validation = (
+        _rust_named_function_body(modules[0][3], "validate_batch")
+        if len(modules) == 1 else None
+    )
     if validation is None:
         violations.append(
             "focused litchi-keynote slide-media metadata boundary is missing "
