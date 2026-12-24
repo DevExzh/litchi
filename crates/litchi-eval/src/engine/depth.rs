@@ -76,11 +76,15 @@ pub(crate) fn run(cells: usize, pass: &(dyn Fn() + Sync)) {
         let thread = std::thread::Builder::new()
             .stack_size(size)
             .spawn_scoped(scope, || within(size - RESERVE, pass));
-        // Without a thread, the limit the first pass met is the result.
-        if let Ok(thread) = thread
-            && let Err(panic) = thread.join()
-        {
-            std::panic::resume_unwind(panic);
+        match thread {
+            Ok(thread) => {
+                if let Err(panic) = thread.join() {
+                    std::panic::resume_unwind(panic);
+                }
+            },
+            // Without a thread, the last attempt has the same share as the
+            // first one.
+            Err(_) => within(CALLER, pass),
         }
     });
 }
