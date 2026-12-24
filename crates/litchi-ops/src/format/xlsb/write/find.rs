@@ -15,6 +15,7 @@ use litchi_core::FileFormat;
 use litchi_core::sheet::{Cell as _, CellValue};
 use litchi_xlsb::sheet::{Rect, Selector as NativeSelector};
 
+use super::super::feature_write::table::headers::Headers;
 use super::super::node::{Grid, Item, Node};
 use super::super::owner::SheetHandle;
 use super::super::{Nav, Xlsb};
@@ -87,6 +88,7 @@ pub(crate) fn find_replace(
             &cells,
             changes,
             matches,
+            Some(crate::find::REPLACE),
             limits,
         )?;
         Ok((commit, matches))
@@ -125,6 +127,7 @@ pub(crate) fn merge(
             &cells,
             changes,
             summary.replacements().saturating_add(summary.fields()),
+            None,
             limits,
         )?;
         Ok((Some(commit), summary))
@@ -215,6 +218,7 @@ fn commit(
     cells: &[TextCell],
     changes: Vec<Change>,
     authored_operations: usize,
+    key: Option<&str>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     let mut by_sheet: BTreeMap<usize, Vec<(Reference, String)>> = BTreeMap::new();
@@ -234,6 +238,7 @@ fn commit(
     };
     let mut package = package;
     let mut patches = Vec::new();
+    let mut renamed = Vec::new();
     let mut retained_snapshot = cell_patch_container_bytes();
     for (sheet, assignments) in by_sheet {
         let native_limits = cell_transfer_limits(remaining_snapshot, limits)?;
@@ -251,9 +256,18 @@ fn commit(
                     "the XLSB worksheet position is out of range",
                 )
             })?;
+        let mut headers = Headers::read(file, sheet)?;
         for (reference, text) in assignments {
-            edit.set_scalar(reference, NativeScalar::Text(text))
+            let mut value = NativeScalar::Text(text);
+            if let Some(headers) = &mut headers {
+                headers.take(file, reference, Some(&mut value), None, key)?;
+            }
+            edit.set_scalar(reference, value)
                 .map_err(|error| caller_value_error(error, "value"))?;
+        }
+        if let Some(headers) = headers {
+            headers.check(key)?;
+            renamed.push(headers);
         }
         let (next, patch) = edit.commit().map_err(native_error)?.into_parts();
         let retained = patch.retained_bytes();
@@ -314,7 +328,7 @@ fn commit(
     }
     let canonical_sheet = canonical_sheet
         .ok_or_else(|| Error::new(Code::InternalError, "XLSB find lost its worksheet owner"))?;
-    let commit = Commit::from_cell_parts(
+    let mut commit = Commit::from_cell_parts(
         file,
         package,
         patches,
@@ -323,6 +337,10 @@ fn commit(
         limits.max_snapshot_bytes(),
         authored_operations,
     )?;
+    for headers in renamed {
+        commit = headers.finish(file, commit, limits.max_snapshot_bytes())?;
+    }
+    commit.operations = authored_operations;
     Ok(commit)
 }
 
