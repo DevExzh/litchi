@@ -20,10 +20,12 @@ use litchi_xlsb::builder::chart::Anchor;
 use litchi_xlsx::builder::chart::Anchor;
 
 pub(crate) use add::new_chart;
-pub(crate) use anchor::{Geometry, anchor_cells, anchor_range};
+#[cfg(feature = "xlsx")]
+pub(crate) use anchor::anchor_range;
+pub(crate) use anchor::{Geometry, anchor_cells};
 use budget::{ExpansionLedger, StageLedger, expanded_limit, scalar_text_bytes, staged_limit};
 pub(crate) use host::{Cells, Host, Stored};
-pub(crate) use set::{Change, Scope, Target, change, new_series};
+pub(crate) use set::{Scope, Target, change, new_series};
 pub(crate) use table::*;
 
 use crate::error::{Code, Error};

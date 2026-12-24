@@ -99,7 +99,7 @@ pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
 /// `autoSpaceDN` (bool): document, paragraph, style in doc, docx.
 pub const AUTO_SPACE_DN: PropKey<bool> = PropKey::new("autoSpaceDN");
 
-/// `autoTitleDeleted` (bool): chart in docx, pptx, xlsx.
+/// `autoTitleDeleted` (bool): chart in docx, pptx, xlsb, xlsx.
 pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
 /// `autofit` (bool): column, row in ods, xls, xlsb, xlsx.
@@ -174,10 +174,10 @@ pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 /// `bidi` (bool): style in docx.
 pub const BIDI: PropKey<bool> = PropKey::new("bidi");
 
-/// `binCount` (int): chart in docx, pptx, xlsx.
+/// `binCount` (int): chart in docx, pptx, xlsb, xlsx.
 pub const BIN_COUNT: PropKey<i64> = PropKey::new("binCount");
 
-/// `binSize` (number): chart in docx, pptx, xlsx.
+/// `binSize` (number): chart in docx, pptx, xlsb, xlsx.
 pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 
 /// `blankRows` (bool): pivottable in xlsx.
@@ -411,7 +411,7 @@ pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 /// `color` (color | string): cell, conditionalFormatting, connector, endnote, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, series, shape, sparkline, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLOR: PropKey<Color> = PropKey::new("color");
 
-/// `colors` (string): chart in docx, pptx, xlsx.
+/// `colors` (string): chart in docx, pptx, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
 /// `cols` (int | string): pivottable, row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
@@ -429,10 +429,10 @@ pub const COLUMN_SPACE: PropKey<Length> = PropKey::new("columnSpace");
 /// `columns` (int | string): detectedtable, document, drawing, placeholder, section, shape, table in doc, docx, odm, odt, oth, pages, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const COLUMNS: PropKey<i64> = PropKey::new("columns");
 
-/// `comboSplit` (int): chart in docx, pptx, xlsx.
+/// `comboSplit` (int): chart in docx, pptx, xlsb, xlsx.
 pub const COMBO_SPLIT: PropKey<i64> = PropKey::new("comboSplit");
 
-/// `comboTypes` (string): chart in docx, pptx, xlsx.
+/// `comboTypes` (string): chart in docx, pptx, xlsb, xlsx.
 pub const COMBO_TYPES: PropKey<Text> = PropKey::new("comboTypes");
 
 /// `command` (string): query in odb.
@@ -501,7 +501,7 @@ pub const CUSTOM_STYLE: PropKey<bool> = PropKey::new("customStyle");
 /// `customWidth` (bool, read only): column in xls, xlsb, xlsx.
 pub const CUSTOM_WIDTH: PropKey<bool> = PropKey::new("customWidth");
 
-/// `data` (string): chart, table in docx, keynote, pages, pptx, rtf, xlsx.
+/// `data` (string): chart, table in docx, keynote, pages, pptx, rtf, xlsb, xlsx.
 pub const DATA: PropKey<Text> = PropKey::new("data");
 
 /// `dataCaption` (string, read only): pivottable in xlsx.
@@ -513,7 +513,7 @@ pub const DATA_FIELD_COUNT: PropKey<i64> = PropKey::new("dataFieldCount");
 /// `dataFieldNumberFormats` (string, read only): pivottable in xlsx.
 pub const DATA_FIELD_NUMBER_FORMATS: PropKey<Text> = PropKey::new("dataFieldNumberFormats");
 
-/// `dataLabels` (string): chart in docx, pptx, xlsx.
+/// `dataLabels` (string): chart in docx, pptx, xlsb, xlsx.
 pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
 
 /// `dataOnRows` (bool, read only): pivottable in xlsx.
@@ -534,7 +534,7 @@ pub const DATE_AXIS: PropKey<bool> = PropKey::new("dateAxis");
 /// `decorative` (bool): picture in ods, xls, xlsb, xlsx.
 pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
-/// `decreaseColor` (string): chart in docx, pptx, xlsx.
+/// `decreaseColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
 /// `default` (bool | string, read only): formfield, style in doc, docx.
@@ -672,7 +672,7 @@ pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 /// `evenAndOddHeaders` (bool): document in doc, docx.
 pub const EVEN_AND_ODD_HEADERS: PropKey<bool> = PropKey::new("evenAndOddHeaders");
 
-/// `explosion` (int): chart in docx, pptx, xls, xlsx.
+/// `explosion` (int): chart in docx, pptx, xls, xlsb, xlsx.
 pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
 /// `expression` (string): field in docx.
@@ -723,7 +723,7 @@ pub const FIRST_ROW: PropKey<bool> = PropKey::new("firstRow");
 /// `firstSheet` (int): workbook in xlsb, xlsx.
 pub const FIRST_SHEET: PropKey<i64> = PropKey::new("firstSheet");
 
-/// `firstSliceAngle` (int): chart in docx, pptx, xls, xlsx.
+/// `firstSliceAngle` (int): chart in docx, pptx, xls, xlsb, xlsx.
 pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 
 /// `firstSlideNum` (int): presentation in ppt, pptx.
@@ -798,7 +798,7 @@ pub const FROM: PropKey<Text> = PropKey::new("from");
 /// `fromIdx` (int): connector in odp, pptx.
 pub const FROM_IDX: PropKey<i64> = PropKey::new("fromIdx");
 
-/// `gapWidth` (int): chart in docx, ods, ppt, pptx, xls, xlsx.
+/// `gapWidth` (int): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
 
 /// `gapdepth` (int): chart in docx, pptx, xls, xlsb, xlsx.
@@ -885,7 +885,7 @@ pub const HIGH_POINT: PropKey<bool> = PropKey::new("highPoint");
 /// `hilowlines` (string): chart in docx, pptx, xlsb, xlsx.
 pub const HILOWLINES: PropKey<Text> = PropKey::new("hilowlines");
 
-/// `holeSize` (int): chart in docx, pptx, xls, xlsx.
+/// `holeSize` (int): chart in docx, pptx, xls, xlsb, xlsx.
 pub const HOLE_SIZE: PropKey<i64> = PropKey::new("holeSize");
 
 /// `hyperlinks` (bool): toc in doc, docx, odm, odt, oth, rtf.
@@ -906,7 +906,7 @@ pub const IMPRINT: PropKey<bool> = PropKey::new("imprint");
 /// `inCellDropdown` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const IN_CELL_DROPDOWN: PropKey<bool> = PropKey::new("inCellDropdown");
 
-/// `increaseColor` (string): chart in docx, pptx, xlsx.
+/// `increaseColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const INCREASE_COLOR: PropKey<Text> = PropKey::new("increaseColor");
 
 /// `index` (int, read only): comment in ppt, pptx.
@@ -924,7 +924,7 @@ pub const INNER_SHADOW: PropKey<Text> = PropKey::new("innerShadow");
 /// `instruction` (string): field, toc in doc, docx, rtf.
 pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
 
-/// `intervalClosed` (string): chart in docx, pptx, xlsx.
+/// `intervalClosed` (string): chart in docx, pptx, xlsb, xlsx.
 pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
 
 /// `invertIfNeg` (bool): chart, series in docx, pptx, xls, xlsb, xlsx.
@@ -972,7 +972,7 @@ pub const LABEL: PropKey<Text> = PropKey::new("label");
 /// `labelOffset` (number): axis, chart in docx, pptx, xlsb, xlsx.
 pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
-/// `labelPos` (string): chart in docx, pptx, xlsx.
+/// `labelPos` (string): chart in docx, pptx, xlsb, xlsx.
 pub const LABEL_POS: PropKey<Text> = PropKey::new("labelPos");
 
 /// `labelRotation` (number): axis, chart in docx, pptx, xlsb, xlsx.
@@ -1320,13 +1320,13 @@ pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 /// `outlineLvl` (int): paragraph, style in doc, docx, odm, odt, oth, rtf.
 pub const OUTLINE_LVL: PropKey<i64> = PropKey::new("outlineLvl");
 
-/// `overflowBin` (number): chart in docx, pptx, xlsx.
+/// `overflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
 
 /// `overflowPunct` (bool): document, paragraph, style in doc, docx.
 pub const OVERFLOW_PUNCT: PropKey<bool> = PropKey::new("overflowPunct");
 
-/// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsx.
+/// `overlap` (int): chart in docx, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
 /// `padding` (int | length): cell, table, tc in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -1374,7 +1374,7 @@ pub const PARENT: PropKey<Text> = PropKey::new("parent");
 /// `parentId` (int): comment in docx.
 pub const PARENT_ID: PropKey<i64> = PropKey::new("parentId");
 
-/// `parentLabelLayout` (string): chart in docx, pptx, xlsx.
+/// `parentLabelLayout` (string): chart in docx, pptx, xlsb, xlsx.
 pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout");
 
 /// `parentMasterId` (int, read only): slideMaster in ppt.
@@ -1482,7 +1482,7 @@ pub const PROTECTION_ENFORCED: PropKey<bool> = PropKey::new("protectionEnforced"
 /// `qFormat` (bool): style in doc, docx.
 pub const Q_FORMAT: PropKey<bool> = PropKey::new("qFormat");
 
-/// `quartileMethod` (string): chart in docx, pptx, xlsx.
+/// `quartileMethod` (string): chart in docx, pptx, xlsb, xlsx.
 pub const QUARTILE_METHOD: PropKey<Text> = PropKey::new("quartileMethod");
 
 /// `queryCount` (int, read only): database in odb.
@@ -1494,7 +1494,7 @@ pub const QUOTE_PREFIX: PropKey<bool> = PropKey::new("quotePrefix");
 /// `rStyle` (string): hyperlink, paragraph, run in doc, docx, rtf.
 pub const R_STYLE: PropKey<Text> = PropKey::new("rStyle");
 
-/// `radarStyle` (string): chart in docx, pptx, xlsx.
+/// `radarStyle` (string): chart in docx, pptx, xlsb, xlsx.
 pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
 
 /// `range` (bool | string): autofilter, comment in docx, ods, xls, xlsb, xlsx.
@@ -1635,64 +1635,64 @@ pub const SECTION_COUNT: PropKey<i64> = PropKey::new("sectionCount");
 /// `semiHidden` (bool): style in doc, docx.
 pub const SEMI_HIDDEN: PropKey<bool> = PropKey::new("semiHidden");
 
-/// `series1` (string): chart in docx, pptx, xlsx.
+/// `series1` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES1: PropKey<Text> = PropKey::new("series1");
 
-/// `series10` (string): chart in docx, pptx, xlsx.
+/// `series10` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES10: PropKey<Text> = PropKey::new("series10");
 
-/// `series11` (string): chart in docx, pptx, xlsx.
+/// `series11` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES11: PropKey<Text> = PropKey::new("series11");
 
-/// `series12` (string): chart in docx, pptx, xlsx.
+/// `series12` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES12: PropKey<Text> = PropKey::new("series12");
 
-/// `series13` (string): chart in docx, pptx, xlsx.
+/// `series13` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES13: PropKey<Text> = PropKey::new("series13");
 
-/// `series14` (string): chart in docx, pptx, xlsx.
+/// `series14` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES14: PropKey<Text> = PropKey::new("series14");
 
-/// `series15` (string): chart in docx, pptx, xlsx.
+/// `series15` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES15: PropKey<Text> = PropKey::new("series15");
 
-/// `series16` (string): chart in docx, pptx, xlsx.
+/// `series16` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES16: PropKey<Text> = PropKey::new("series16");
 
-/// `series17` (string): chart in docx, pptx, xlsx.
+/// `series17` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES17: PropKey<Text> = PropKey::new("series17");
 
-/// `series18` (string): chart in docx, pptx, xlsx.
+/// `series18` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES18: PropKey<Text> = PropKey::new("series18");
 
-/// `series19` (string): chart in docx, pptx, xlsx.
+/// `series19` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES19: PropKey<Text> = PropKey::new("series19");
 
-/// `series2` (string): chart in docx, pptx, xlsx.
+/// `series2` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES2: PropKey<Text> = PropKey::new("series2");
 
-/// `series20` (string): chart in docx, pptx, xlsx.
+/// `series20` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES20: PropKey<Text> = PropKey::new("series20");
 
-/// `series3` (string): chart in docx, pptx, xlsx.
+/// `series3` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES3: PropKey<Text> = PropKey::new("series3");
 
-/// `series4` (string): chart in docx, pptx, xlsx.
+/// `series4` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES4: PropKey<Text> = PropKey::new("series4");
 
-/// `series5` (string): chart in docx, pptx, xlsx.
+/// `series5` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES5: PropKey<Text> = PropKey::new("series5");
 
-/// `series6` (string): chart in docx, pptx, xlsx.
+/// `series6` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES6: PropKey<Text> = PropKey::new("series6");
 
-/// `series7` (string): chart in docx, pptx, xlsx.
+/// `series7` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES7: PropKey<Text> = PropKey::new("series7");
 
-/// `series8` (string): chart in docx, pptx, xlsx.
+/// `series8` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES8: PropKey<Text> = PropKey::new("series8");
 
-/// `series9` (string): chart in docx, pptx, xlsx.
+/// `series9` (string): chart in docx, pptx, xlsb, xlsx.
 pub const SERIES9: PropKey<Text> = PropKey::new("series9");
 
 /// `seriesCount` (int, read only): chart in docx, odc, ppt, xls, xlsb, xlsx.
@@ -1758,7 +1758,7 @@ pub const SHOW_LAST_COLUMN: PropKey<bool> = PropKey::new("showLastColumn");
 /// `showMarker` (bool): chart in docx, pptx, xlsb, xlsx.
 pub const SHOW_MARKER: PropKey<bool> = PropKey::new("showMarker");
 
-/// `showMarkers` (bool): chart in docx, pptx, xlsx.
+/// `showMarkers` (bool): chart in docx, pptx, xlsb, xlsx.
 pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
 
 /// `showRowHeaders` (bool): pivottable in xlsx.
@@ -1980,7 +1980,7 @@ pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
 /// `topLinePunct` (bool): paragraph, style in doc, docx.
 pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 
-/// `totalColor` (string): chart in docx, pptx, xlsx.
+/// `totalColor` (string): chart in docx, pptx, xlsb, xlsx.
 pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
 /// `totalFunction` (string, read only): table in xlsb.
@@ -2025,7 +2025,7 @@ pub const TYPE_NAME: PropKey<Text> = PropKey::new("typeName");
 /// `uiPriority` (int): style in doc, docx.
 pub const UI_PRIORITY: PropKey<i64> = PropKey::new("uiPriority");
 
-/// `underflowBin` (number): chart in docx, pptx, xlsx.
+/// `underflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
 
 /// `unhideWhenUsed` (bool): style in doc, docx.
@@ -2067,10 +2067,10 @@ pub const VALUES_REF: PropKey<Text> = PropKey::new("valuesRef");
 /// `vanish` (bool): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const VANISH: PropKey<bool> = PropKey::new("vanish");
 
-/// `varyColors` (bool): chart in docx, ppt, pptx, xls, xlsx.
+/// `varyColors` (bool): chart in docx, ppt, pptx, xls, xlsb, xlsx.
 pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
 
-/// `view3d` (string): chart in docx, pptx, xlsx.
+/// `view3d` (string): chart in docx, pptx, xlsb, xlsx.
 pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
 
 /// `visible` (bool): axis, comment in docx, ods, pptx, xls, xlsb, xlsx.
@@ -3023,7 +3023,7 @@ pub mod chart {
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `anchor` (string), scoped to the `chart` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `areafill` (string), scoped to the `chart` element.
@@ -3031,7 +3031,7 @@ pub mod chart {
     pub const AREAFILL: PropKey<Text> = PropKey::new("areafill");
 
     /// `autoTitleDeleted` (bool), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const AUTO_TITLE_DELETED: PropKey<bool> = PropKey::new("autoTitleDeleted");
 
     /// `axisCount` (int, read only), scoped to the `chart` element.
@@ -3075,11 +3075,11 @@ pub mod chart {
     pub const AXIS_VISIBLE: PropKey<bool> = PropKey::new("axisVisible");
 
     /// `binCount` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const BIN_COUNT: PropKey<i64> = PropKey::new("binCount");
 
     /// `binSize` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const BIN_SIZE: PropKey<f64> = PropKey::new("binSize");
 
     /// `bubbleScale` (int), scoped to the `chart` element.
@@ -3119,15 +3119,15 @@ pub mod chart {
     pub const CHARTBORDER: PropKey<Text> = PropKey::new("chartborder");
 
     /// `colors` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
     /// `comboSplit` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const COMBO_SPLIT: PropKey<i64> = PropKey::new("comboSplit");
 
     /// `comboTypes` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const COMBO_TYPES: PropKey<Text> = PropKey::new("comboTypes");
 
     /// `crossBetween` (string), scoped to the `chart` element.
@@ -3143,15 +3143,15 @@ pub mod chart {
     pub const CROSSES_AT: PropKey<f64> = PropKey::new("crossesAt");
 
     /// `data` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const DATA: PropKey<Text> = PropKey::new("data");
 
     /// `dataLabels` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
 
     /// `dataRange` (string), scoped to the `chart` element.
-    /// Declared by odc, xlsx.
+    /// Declared by odc, xlsb, xlsx.
     pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 
     /// `dataTable` (bool), scoped to the `chart` element.
@@ -3159,7 +3159,7 @@ pub mod chart {
     pub const DATA_TABLE: PropKey<bool> = PropKey::new("dataTable");
 
     /// `decreaseColor` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 
     /// `dispBlanksAs` (string), scoped to the `chart` element.
@@ -3179,11 +3179,11 @@ pub mod chart {
     pub const ERR_BARS: PropKey<Text> = PropKey::new("errBars");
 
     /// `explosion` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xls, xlsx.
+    /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
     /// `firstSliceAngle` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xls, xlsx.
+    /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const FIRST_SLICE_ANGLE: PropKey<i64> = PropKey::new("firstSliceAngle");
 
     /// `flipH` (bool, read only), scoped to the `chart` element.
@@ -3195,7 +3195,7 @@ pub mod chart {
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `gapWidth` (int), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsx.
+    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const GAP_WIDTH: PropKey<i64> = PropKey::new("gapWidth");
 
     /// `gapdepth` (int), scoped to the `chart` element.
@@ -3211,7 +3211,7 @@ pub mod chart {
     pub const GRADIENTS: PropKey<Text> = PropKey::new("gradients");
 
     /// `gridlines` (string), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsx.
+    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 
     /// `height` (int | length), scoped to the `chart` element.
@@ -3223,7 +3223,7 @@ pub mod chart {
     pub const HILOWLINES: PropKey<Text> = PropKey::new("hilowlines");
 
     /// `holeSize` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xls, xlsx.
+    /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const HOLE_SIZE: PropKey<i64> = PropKey::new("holeSize");
 
     /// `id` (int, read only), scoped to the `chart` element.
@@ -3231,11 +3231,11 @@ pub mod chart {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `increaseColor` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const INCREASE_COLOR: PropKey<Text> = PropKey::new("increaseColor");
 
     /// `intervalClosed` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const INTERVAL_CLOSED: PropKey<Text> = PropKey::new("intervalClosed");
 
     /// `invertIfNeg` (bool), scoped to the `chart` element.
@@ -3247,7 +3247,7 @@ pub mod chart {
     pub const LABEL_OFFSET: PropKey<f64> = PropKey::new("labelOffset");
 
     /// `labelPos` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const LABEL_POS: PropKey<Text> = PropKey::new("labelPos");
 
     /// `labelRotation` (number), scoped to the `chart` element.
@@ -3275,7 +3275,7 @@ pub mod chart {
     pub const LINE_DASH: PropKey<Text> = PropKey::new("lineDash");
 
     /// `lineWidth` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
 
     /// `logBase` (number), scoped to the `chart` element.
@@ -3291,7 +3291,7 @@ pub mod chart {
     pub const MAJOR_UNIT: PropKey<f64> = PropKey::new("majorUnit");
 
     /// `marker` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MARKER: PropKey<Text> = PropKey::new("marker");
 
     /// `markerColor` (string), scoped to the `chart` element.
@@ -3299,11 +3299,11 @@ pub mod chart {
     pub const MARKER_COLOR: PropKey<Text> = PropKey::new("markerColor");
 
     /// `markerSize` (int), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const MARKER_SIZE: PropKey<i64> = PropKey::new("markerSize");
 
     /// `minorGridlines` (string), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsx.
+    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const MINOR_GRIDLINES: PropKey<Text> = PropKey::new("minorGridlines");
 
     /// `minorTickMark` (string), scoped to the `chart` element.
@@ -3315,7 +3315,7 @@ pub mod chart {
     pub const MINOR_UNIT: PropKey<f64> = PropKey::new("minorUnit");
 
     /// `name` (string), scoped to the `chart` element.
-    /// Declared by docx, keynote, odp, ppt, pptx, xlsx.
+    /// Declared by docx, keynote, odp, ppt, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `objectId` (int, read only), scoped to the `chart` element.
@@ -3323,15 +3323,15 @@ pub mod chart {
     pub const OBJECT_ID: PropKey<i64> = PropKey::new("objectId");
 
     /// `overflowBin` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const OVERFLOW_BIN: PropKey<f64> = PropKey::new("overflowBin");
 
     /// `overlap` (int), scoped to the `chart` element.
-    /// Declared by docx, ods, ppt, pptx, xls, xlsx.
+    /// Declared by docx, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const OVERLAP: PropKey<i64> = PropKey::new("overlap");
 
     /// `parentLabelLayout` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const PARENT_LABEL_LAYOUT: PropKey<Text> = PropKey::new("parentLabelLayout");
 
     /// `persistId` (int, read only), scoped to the `chart` element.
@@ -3355,11 +3355,11 @@ pub mod chart {
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
     /// `quartileMethod` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const QUARTILE_METHOD: PropKey<Text> = PropKey::new("quartileMethod");
 
     /// `radarStyle` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const RADAR_STYLE: PropKey<Text> = PropKey::new("radarStyle");
 
     /// `rotation` (number, read only), scoped to the `chart` element.
@@ -3371,91 +3371,91 @@ pub mod chart {
     pub const ROUNDED_CORNERS: PropKey<bool> = PropKey::new("roundedCorners");
 
     /// `scatterStyle` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SCATTER_STYLE: PropKey<Text> = PropKey::new("scatterStyle");
 
     /// `secondaryAxis` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SECONDARY_AXIS: PropKey<Text> = PropKey::new("secondaryAxis");
 
     /// `series1` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES1: PropKey<Text> = PropKey::new("series1");
 
     /// `series10` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES10: PropKey<Text> = PropKey::new("series10");
 
     /// `series11` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES11: PropKey<Text> = PropKey::new("series11");
 
     /// `series12` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES12: PropKey<Text> = PropKey::new("series12");
 
     /// `series13` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES13: PropKey<Text> = PropKey::new("series13");
 
     /// `series14` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES14: PropKey<Text> = PropKey::new("series14");
 
     /// `series15` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES15: PropKey<Text> = PropKey::new("series15");
 
     /// `series16` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES16: PropKey<Text> = PropKey::new("series16");
 
     /// `series17` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES17: PropKey<Text> = PropKey::new("series17");
 
     /// `series18` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES18: PropKey<Text> = PropKey::new("series18");
 
     /// `series19` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES19: PropKey<Text> = PropKey::new("series19");
 
     /// `series2` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES2: PropKey<Text> = PropKey::new("series2");
 
     /// `series20` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES20: PropKey<Text> = PropKey::new("series20");
 
     /// `series3` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES3: PropKey<Text> = PropKey::new("series3");
 
     /// `series4` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES4: PropKey<Text> = PropKey::new("series4");
 
     /// `series5` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES5: PropKey<Text> = PropKey::new("series5");
 
     /// `series6` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES6: PropKey<Text> = PropKey::new("series6");
 
     /// `series7` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES7: PropKey<Text> = PropKey::new("series7");
 
     /// `series8` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES8: PropKey<Text> = PropKey::new("series8");
 
     /// `series9` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SERIES9: PropKey<Text> = PropKey::new("series9");
 
     /// `seriesCount` (int, read only), scoped to the `chart` element.
@@ -3483,7 +3483,7 @@ pub mod chart {
     pub const SHOW_MARKER: PropKey<bool> = PropKey::new("showMarker");
 
     /// `showMarkers` (bool), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
 
     /// `shownegbubbles` (bool), scoped to the `chart` element.
@@ -3495,7 +3495,7 @@ pub mod chart {
     pub const SIZEREPRESENTS: PropKey<Text> = PropKey::new("sizerepresents");
 
     /// `smooth` (bool), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const SMOOTH: PropKey<bool> = PropKey::new("smooth");
 
     /// `source` (string, read only), scoped to the `chart` element.
@@ -3523,7 +3523,7 @@ pub mod chart {
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 
     /// `totalColor` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
     /// `transparency` (number), scoped to the `chart` element.
@@ -3535,7 +3535,7 @@ pub mod chart {
     pub const TRENDLINE: PropKey<Text> = PropKey::new("trendline");
 
     /// `underflowBin` (number), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
 
     /// `updownbars` (string), scoped to the `chart` element.
@@ -3551,11 +3551,11 @@ pub mod chart {
     pub const VAL_AXIS_VISIBLE: PropKey<bool> = PropKey::new("valAxisVisible");
 
     /// `varyColors` (bool), scoped to the `chart` element.
-    /// Declared by docx, ppt, pptx, xls, xlsx.
+    /// Declared by docx, ppt, pptx, xls, xlsb, xlsx.
     pub const VARY_COLORS: PropKey<bool> = PropKey::new("varyColors");
 
     /// `view3d` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const VIEW3D: PropKey<Text> = PropKey::new("view3d");
 
     /// `width` (int | length), scoped to the `chart` element.
@@ -3595,15 +3595,15 @@ pub mod chart {
     pub const LABEL_FONT_SIZE: PropKey<Length> = PropKey::new("labelFont.size");
 
     /// `legend.overlay` (bool), scoped to the `chart` element.
-    /// Declared by docx, pptx, xls, xlsx.
+    /// Declared by docx, pptx, xls, xlsb, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
 
     /// `series1.color` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
 
     /// `series1.values` (string), scoped to the `chart` element.
-    /// Declared by docx, pptx, xlsx.
+    /// Declared by docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series1.values");
 
     /// `title.bold` (bool), scoped to the `chart` element.
@@ -6178,7 +6178,7 @@ pub mod layer {
 pub mod legend {
     use super::*;
 
-    /// `legend.overlay` (bool): chart in docx, pptx, xls, xlsx.
+    /// `legend.overlay` (bool): chart in docx, pptx, xls, xlsb, xlsx.
     pub const OVERLAY: PropKey<bool> = PropKey::new("legend.overlay");
 
     /// `position` (string), scoped to the `legend` element.
@@ -10305,13 +10305,13 @@ pub mod series {
 pub mod series1 {
     use super::*;
 
-    /// `series1.color` (string): chart in docx, pptx, xlsx.
+    /// `series1.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series1.color");
 
-    /// `series1.name` (string): chart in docx, pptx, xlsx.
+    /// `series1.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series1.name");
 
-    /// `series1.values` (string): chart in docx, pptx, xlsx.
+    /// `series1.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series1.values");
 }
 
@@ -10319,13 +10319,13 @@ pub mod series1 {
 pub mod series10 {
     use super::*;
 
-    /// `series10.color` (string): chart in docx, pptx, xlsx.
+    /// `series10.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series10.color");
 
-    /// `series10.name` (string): chart in docx, pptx, xlsx.
+    /// `series10.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series10.name");
 
-    /// `series10.values` (string): chart in docx, pptx, xlsx.
+    /// `series10.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series10.values");
 }
 
@@ -10333,13 +10333,13 @@ pub mod series10 {
 pub mod series11 {
     use super::*;
 
-    /// `series11.color` (string): chart in docx, pptx, xlsx.
+    /// `series11.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series11.color");
 
-    /// `series11.name` (string): chart in docx, pptx, xlsx.
+    /// `series11.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series11.name");
 
-    /// `series11.values` (string): chart in docx, pptx, xlsx.
+    /// `series11.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series11.values");
 }
 
@@ -10347,13 +10347,13 @@ pub mod series11 {
 pub mod series12 {
     use super::*;
 
-    /// `series12.color` (string): chart in docx, pptx, xlsx.
+    /// `series12.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series12.color");
 
-    /// `series12.name` (string): chart in docx, pptx, xlsx.
+    /// `series12.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series12.name");
 
-    /// `series12.values` (string): chart in docx, pptx, xlsx.
+    /// `series12.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series12.values");
 }
 
@@ -10361,13 +10361,13 @@ pub mod series12 {
 pub mod series13 {
     use super::*;
 
-    /// `series13.color` (string): chart in docx, pptx, xlsx.
+    /// `series13.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series13.color");
 
-    /// `series13.name` (string): chart in docx, pptx, xlsx.
+    /// `series13.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series13.name");
 
-    /// `series13.values` (string): chart in docx, pptx, xlsx.
+    /// `series13.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series13.values");
 }
 
@@ -10375,13 +10375,13 @@ pub mod series13 {
 pub mod series14 {
     use super::*;
 
-    /// `series14.color` (string): chart in docx, pptx, xlsx.
+    /// `series14.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series14.color");
 
-    /// `series14.name` (string): chart in docx, pptx, xlsx.
+    /// `series14.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series14.name");
 
-    /// `series14.values` (string): chart in docx, pptx, xlsx.
+    /// `series14.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series14.values");
 }
 
@@ -10389,13 +10389,13 @@ pub mod series14 {
 pub mod series15 {
     use super::*;
 
-    /// `series15.color` (string): chart in docx, pptx, xlsx.
+    /// `series15.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series15.color");
 
-    /// `series15.name` (string): chart in docx, pptx, xlsx.
+    /// `series15.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series15.name");
 
-    /// `series15.values` (string): chart in docx, pptx, xlsx.
+    /// `series15.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series15.values");
 }
 
@@ -10403,13 +10403,13 @@ pub mod series15 {
 pub mod series16 {
     use super::*;
 
-    /// `series16.color` (string): chart in docx, pptx, xlsx.
+    /// `series16.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series16.color");
 
-    /// `series16.name` (string): chart in docx, pptx, xlsx.
+    /// `series16.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series16.name");
 
-    /// `series16.values` (string): chart in docx, pptx, xlsx.
+    /// `series16.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series16.values");
 }
 
@@ -10417,13 +10417,13 @@ pub mod series16 {
 pub mod series17 {
     use super::*;
 
-    /// `series17.color` (string): chart in docx, pptx, xlsx.
+    /// `series17.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series17.color");
 
-    /// `series17.name` (string): chart in docx, pptx, xlsx.
+    /// `series17.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series17.name");
 
-    /// `series17.values` (string): chart in docx, pptx, xlsx.
+    /// `series17.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series17.values");
 }
 
@@ -10431,13 +10431,13 @@ pub mod series17 {
 pub mod series18 {
     use super::*;
 
-    /// `series18.color` (string): chart in docx, pptx, xlsx.
+    /// `series18.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series18.color");
 
-    /// `series18.name` (string): chart in docx, pptx, xlsx.
+    /// `series18.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series18.name");
 
-    /// `series18.values` (string): chart in docx, pptx, xlsx.
+    /// `series18.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series18.values");
 }
 
@@ -10445,13 +10445,13 @@ pub mod series18 {
 pub mod series19 {
     use super::*;
 
-    /// `series19.color` (string): chart in docx, pptx, xlsx.
+    /// `series19.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series19.color");
 
-    /// `series19.name` (string): chart in docx, pptx, xlsx.
+    /// `series19.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series19.name");
 
-    /// `series19.values` (string): chart in docx, pptx, xlsx.
+    /// `series19.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series19.values");
 }
 
@@ -10459,13 +10459,13 @@ pub mod series19 {
 pub mod series2 {
     use super::*;
 
-    /// `series2.color` (string): chart in docx, pptx, xlsx.
+    /// `series2.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series2.color");
 
-    /// `series2.name` (string): chart in docx, pptx, xlsx.
+    /// `series2.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series2.name");
 
-    /// `series2.values` (string): chart in docx, pptx, xlsx.
+    /// `series2.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series2.values");
 }
 
@@ -10473,13 +10473,13 @@ pub mod series2 {
 pub mod series20 {
     use super::*;
 
-    /// `series20.color` (string): chart in docx, pptx, xlsx.
+    /// `series20.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series20.color");
 
-    /// `series20.name` (string): chart in docx, pptx, xlsx.
+    /// `series20.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series20.name");
 
-    /// `series20.values` (string): chart in docx, pptx, xlsx.
+    /// `series20.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series20.values");
 }
 
@@ -10487,13 +10487,13 @@ pub mod series20 {
 pub mod series3 {
     use super::*;
 
-    /// `series3.color` (string): chart in docx, pptx, xlsx.
+    /// `series3.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series3.color");
 
-    /// `series3.name` (string): chart in docx, pptx, xlsx.
+    /// `series3.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series3.name");
 
-    /// `series3.values` (string): chart in docx, pptx, xlsx.
+    /// `series3.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series3.values");
 }
 
@@ -10501,13 +10501,13 @@ pub mod series3 {
 pub mod series4 {
     use super::*;
 
-    /// `series4.color` (string): chart in docx, pptx, xlsx.
+    /// `series4.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series4.color");
 
-    /// `series4.name` (string): chart in docx, pptx, xlsx.
+    /// `series4.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series4.name");
 
-    /// `series4.values` (string): chart in docx, pptx, xlsx.
+    /// `series4.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series4.values");
 }
 
@@ -10515,13 +10515,13 @@ pub mod series4 {
 pub mod series5 {
     use super::*;
 
-    /// `series5.color` (string): chart in docx, pptx, xlsx.
+    /// `series5.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series5.color");
 
-    /// `series5.name` (string): chart in docx, pptx, xlsx.
+    /// `series5.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series5.name");
 
-    /// `series5.values` (string): chart in docx, pptx, xlsx.
+    /// `series5.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series5.values");
 }
 
@@ -10529,13 +10529,13 @@ pub mod series5 {
 pub mod series6 {
     use super::*;
 
-    /// `series6.color` (string): chart in docx, pptx, xlsx.
+    /// `series6.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series6.color");
 
-    /// `series6.name` (string): chart in docx, pptx, xlsx.
+    /// `series6.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series6.name");
 
-    /// `series6.values` (string): chart in docx, pptx, xlsx.
+    /// `series6.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series6.values");
 }
 
@@ -10543,13 +10543,13 @@ pub mod series6 {
 pub mod series7 {
     use super::*;
 
-    /// `series7.color` (string): chart in docx, pptx, xlsx.
+    /// `series7.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series7.color");
 
-    /// `series7.name` (string): chart in docx, pptx, xlsx.
+    /// `series7.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series7.name");
 
-    /// `series7.values` (string): chart in docx, pptx, xlsx.
+    /// `series7.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series7.values");
 }
 
@@ -10557,13 +10557,13 @@ pub mod series7 {
 pub mod series8 {
     use super::*;
 
-    /// `series8.color` (string): chart in docx, pptx, xlsx.
+    /// `series8.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series8.color");
 
-    /// `series8.name` (string): chart in docx, pptx, xlsx.
+    /// `series8.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series8.name");
 
-    /// `series8.values` (string): chart in docx, pptx, xlsx.
+    /// `series8.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series8.values");
 }
 
@@ -10571,13 +10571,13 @@ pub mod series8 {
 pub mod series9 {
     use super::*;
 
-    /// `series9.color` (string): chart in docx, pptx, xlsx.
+    /// `series9.color` (string): chart in docx, pptx, xlsb, xlsx.
     pub const COLOR: PropKey<Text> = PropKey::new("series9.color");
 
-    /// `series9.name` (string): chart in docx, pptx, xlsx.
+    /// `series9.name` (string): chart in docx, pptx, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("series9.name");
 
-    /// `series9.values` (string): chart in docx, pptx, xlsx.
+    /// `series9.values` (string): chart in docx, pptx, xlsb, xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("series9.values");
 }
 

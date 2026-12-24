@@ -2,6 +2,7 @@
 
 use std::mem::size_of;
 
+use litchi_core::FileFormat;
 use litchi_drawingml::chart::edit::SeriesFormat;
 
 use super::anchor::{Geometry, chart_anchor};
@@ -15,6 +16,7 @@ use crate::format::chart::{self as shared, ChartEdit, Role};
 use crate::props::Props;
 use crate::registry::Operation;
 use crate::transaction::SemanticLimits;
+use crate::value::Scalar;
 
 /// The node a chart `set` names.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -183,6 +185,14 @@ pub(crate) fn change(
                             .map_or_else(|| value.to_string().len(), str::len),
                         name,
                     )?;
+                    if format == FileFormat::Xlsb && matches!(name, "min" | "max") {
+                        let bound = match scalar {
+                            Some(Scalar::Number(bound)) => Some(bound),
+                            _ => None,
+                        };
+                        edit.any_axis_bound(axis, name == "max", bound);
+                        return Ok(());
+                    }
                     edit.set_axis(axis, shared::axis::PROPS[setter].name, scalar)
                 })?;
             },

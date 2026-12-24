@@ -106,6 +106,9 @@ const fn entry(
 }
 
 const CHART_BASE_COUNT: usize = 15;
+/// The position of `axisTitle` in the table.
+#[cfg(feature = "xlsb")]
+const AXIS_TITLE: usize = 8;
 const CHART_FORMAT_START: usize = CHART_BASE_COUNT;
 const CHART_NUMBERED_START: usize = CHART_FORMAT_START + shared::FORMAT_PROPS.len();
 const CHART_DOTTED_START: usize = CHART_NUMBERED_START + shared::NUMBERED_SERIES_PROPS.len();
@@ -253,14 +256,74 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
 /// The chart property table of a workbook form.
 pub(crate) type Table = shared::ChartTable<ChartSetter, CHART_WRITE_COUNT, 10>;
 
+#[cfg(feature = "xlsx")]
 pub(crate) static CHART_WRITE_TABLE: Table =
     shared::chart_table(chart_entries(), &[], CHART_FORMAT_START);
 
+#[cfg(feature = "xlsx")]
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
+#[cfg(feature = "xlsx")]
 pub(crate) const SERIES_CAPABILITY_PROPS: &[PropSpec] = SERIES_PROPS;
 
+#[cfg(feature = "xlsx")]
 pub(crate) use shared::axis::PROPS as AXIS_CAPABILITY_PROPS;
+
+/// The position of a formatting key in the table.
+#[cfg(feature = "xlsb")]
+const fn format_entry(name: &str) -> usize {
+    let mut index = 0;
+    while index < shared::FORMAT_PROPS.len() {
+        if shared::FORMAT_PROPS[index]
+            .1
+            .name
+            .eq_ignore_ascii_case(name)
+        {
+            return CHART_FORMAT_START + index;
+        }
+        index += 1;
+    }
+    panic!("a registered chart formatting key")
+}
+
+/// The table of a binary workbook. It reads the value axis title from the
+/// chart, and `null` clears the legend and the bounds of the value axis.
+#[cfg(feature = "xlsb")]
+pub(crate) const fn binary_table() -> Table {
+    let mut entries = chart_entries();
+    entries[AXIS_TITLE].spec.access.get = true;
+    entries[2].clear = true;
+    entries[format_entry("axisMin")].clear = true;
+    entries[format_entry("axisMax")].clear = true;
+    shared::chart_table(entries, &[], CHART_FORMAT_START)
+}
+
+/// The value of [`binary_table`]'s entry at `index`. The value axis is read
+/// from the chart itself, so charts without an authored form print it too.
+#[cfg(feature = "xlsb")]
+pub(crate) fn binary_value<'a>(
+    summary: &Summary,
+    part: &'a super::plot::Part,
+    cells: Option<[u32; 4]>,
+    index: usize,
+) -> Option<Value<'a>> {
+    let axis = || summary.axis(Role::Value);
+    if index == AXIS_TITLE {
+        return axis()?
+            .title
+            .clone()
+            .map(|title| Value::Text(Cow::Owned(title)));
+    }
+    let format = index
+        .checked_sub(CHART_FORMAT_START)
+        .and_then(|index| shared::FORMAT_PROPS.get(index));
+    match format.map(|(key, _)| *key) {
+        Some(shared::FormatKey::AxisMin) => axis()?.min.and_then(Value::number),
+        Some(shared::FormatKey::AxisMax) => axis()?.max.and_then(Value::number),
+        Some(shared::FormatKey::MajorUnit) => part.axis(axis()?.id, 7),
+        _ => chart_value_at(summary, cells, index),
+    }
+}
 
 /// The value of the chart write table's entry at `index`: a chart key, the
 /// anchor's cell geometry, or a formatting key read back from the chart.

@@ -320,11 +320,7 @@ impl Xlsx {
         let props = last.as_ref().unwrap_or(props);
         let sheet = node.sheet_position();
         let host = Book::new(self, sheet, limits);
-        let Change {
-            edit,
-            geometry,
-            scope,
-        } = change(
+        let change = change(
             &host,
             &CHART_WRITE_TABLE,
             (kind, item.child as usize),
@@ -332,9 +328,9 @@ impl Xlsx {
             props,
             limits,
         )?;
-        if matches!(scope, Scope::Chart) {
+        if matches!(change.scope, Scope::Chart) {
             return self
-                .publish_chart(sheet, item, edit, &geometry, limits)
+                .publish_chart(sheet, item, change.edit, &change.geometry, limits)
                 .map_err(|e| CHART_WRITE_TABLE.named(e, props))
                 .map(Some);
         }
@@ -345,15 +341,17 @@ impl Xlsx {
         let mut drawing = source.edit_drawings_with_options(
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;
-        let axis_format = matches!(scope, Scope::Axes);
-        if let Scope::Series(index, formats) = &scope {
+        let axis_format = matches!(change.scope, Scope::Axes);
+        if let Scope::Series(index, formats) = &change.scope {
             drawing.format_series(sheet, item.part.digest, *index, formats)
         } else {
-            drawing.format_axes(sheet, item.part.digest, &edit.axis_changes)
+            drawing.format_axes(sheet, item.part.digest, &change.edit.axis_changes)
         }
         .map_err(|err| match err {
-            xlsx::Error::Drawing(e) if axis_format => chart::axis::error(e, &edit.axis_changes),
-            xlsx::Error::Drawing(e) => chart::native(e, edit.formats[0].1),
+            xlsx::Error::Drawing(e) if axis_format => {
+                chart::axis::error(e, &change.edit.axis_changes)
+            },
+            xlsx::Error::Drawing(e) => chart::native(e, change.edit.formats[0].1),
             other => Error::from(other),
         })?;
         let commit = drawing.commit()?;

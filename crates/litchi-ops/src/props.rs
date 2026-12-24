@@ -657,10 +657,8 @@ impl<'a> PropValue<'a> {
         document_view,
         feature = "ppt",
         feature = "pptx",
-        feature = "xlsb",
         feature = "xlsx",
         feature = "odp",
-        feature = "xlsb",
         iwork_adapter,
         odf_objects
     ))]

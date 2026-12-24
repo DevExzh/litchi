@@ -953,6 +953,22 @@ const RECIPES: &[Recipe] = &[
     // The XLSB worksheet features take the XLSX recipes.
     Recipe {
         format: "xlsb",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "series",
+        fixture: "create() + add chart",
+        parent: "/Sheet1/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "sparkline",
         fixture: "create()",
         parent: "/Sheet1",

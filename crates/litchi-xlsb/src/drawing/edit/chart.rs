@@ -5,9 +5,10 @@
 //! per worksheet in drawing order, ordinary and extended ones together, as
 //! [`crate::Workbook::drawing_charts`] lists them.
 
+use litchi_drawingml::chart::edit::{AxisChange, SeriesFormat, format_worksheet_series};
 use litchi_opc::PackURI;
 use litchi_spreadsheet_drawing::Error as DrawingError;
-use litchi_spreadsheet_drawing::chart::frames;
+use litchi_spreadsheet_drawing::chart::{format, frames};
 use objects::ChartFrame;
 
 use super::{
@@ -20,6 +21,10 @@ use crate::builder::chart::Anchor;
 pub const MAX_CHARTS: usize = 4_096;
 
 // The package editors report package and chart errors under their own type.
+#[allow(
+    clippy::wildcard_enum_match_arm,
+    reason = "only the wrapped package and chart errors are told apart"
+)]
 fn shared(error: DrawingError) -> PackageError {
     match error {
         DrawingError::Opc(error) => error.into(),
@@ -151,6 +156,14 @@ impl Edit {
         self.staged.blob(&frame.target)
     }
 
+    fn ordinary_chart(&self, sheet: usize, index: usize) -> Result<&[u8]> {
+        let xml = self.chart(sheet, index)?;
+        if litchi_drawingml::chart::chartex::is_chartex(xml) {
+            return Err(unsupported_drawing());
+        }
+        Ok(xml)
+    }
+
     /// Replace the markup of the chart at `index` on a worksheet. Returns
     /// whether anything changed. With `formatting`, the worksheet must also
     /// link the chart in a form that spreadsheet programs render.
@@ -193,6 +206,43 @@ impl Edit {
             ));
         }
         self.staged.replace_blob(&target, xml)
+    }
+
+    /// Format the series with this `c:idx` of the chart at `index`. Returns
+    /// whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Edit::replace_chart`], and for an invalid series change.
+    pub fn format_chart_series(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        series: u32,
+        changes: &[SeriesFormat],
+    ) -> Result<bool> {
+        match format_worksheet_series(self.ordinary_chart(sheet, index)?, series, changes)? {
+            Some(xml) => self.replace_chart(sheet, index, xml, true),
+            None => Ok(false),
+        }
+    }
+
+    /// Format axes of the chart at `index` by their stable IDs. Returns
+    /// whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Edit::replace_chart`], and for an invalid axis change.
+    pub fn format_chart_axes(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        changes: &[(u32, AxisChange)],
+    ) -> Result<bool> {
+        match format::axes(self.ordinary_chart(sheet, index)?, changes)? {
+            Some(xml) => self.replace_chart(sheet, index, xml, true),
+            None => Ok(false),
+        }
     }
 
     /// Move or resize the chart at `index` on a worksheet. Returns whether

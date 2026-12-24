@@ -3513,7 +3513,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
@@ -3610,8 +3610,10 @@ impl Element {
         let remove = remove
             || (self.adapter == Adapter::Xlsb
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "cell" | "sheet" | "namedrange")
-                    || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "cell" | "sheet" | "namedrange" | "chart"
+                ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "xls")]
         let remove = remove
