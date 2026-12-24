@@ -58,6 +58,7 @@ debug_variants!(
         Internal,
         DurablePatch,
         Join,
+        #[cfg(feature = "equation")]
         Equation
     ],
     [
