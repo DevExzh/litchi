@@ -35,6 +35,8 @@ pub(super) fn admit(
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
     let mut all_scripts = false;
+    let mut crop = super::super::crop::Crop::default();
+    let mut crop_key = None;
     let mut clear_time = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
@@ -83,7 +85,7 @@ pub(super) fn admit(
                 "an ODP property was assigned more than once",
             )
             .with_format(FileFormat::Odp)
-            .with_property_wire(entry.spec.name));
+            .with_property_wire(key));
         }
         seen |= bit;
         // Clearing is a distinct request even on a slide timed at zero.
@@ -190,6 +192,20 @@ pub(super) fn admit(
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
                     },
+                    Setter::Crop(index) => {
+                        let Some(Scalar::Text(value)) = value else {
+                            unreachable!("picture crop")
+                        };
+                        values.reads_style = true;
+                        crop.set(usize::from(index), value)?;
+                        crop_key = Some(key);
+                    },
+                    Setter::Source => {
+                        let Some(Scalar::Text(src)) = value else {
+                            unreachable!("picture source")
+                        };
+                        values.src = Some(src.to_owned());
+                    },
                     Setter::Alt | Setter::Link => {
                         let Some(Scalar::Text(s)) = value else {
                             unreachable!("drawing text")
@@ -229,10 +245,20 @@ pub(super) fn admit(
                                 node.file().automatic_styles()?,
                                 object,
                             );
-                            use litchi_odf_common::drawing::GraphicAttribute::{
-                                Fill, ImageOpacity,
-                            };
-                            if !writable || matches!(key, Fill | ImageOpacity) {
+                            use litchi_odf_common::drawing::GraphicAttribute as Attr;
+                            if matches!(key, Attr::Fill | Attr::Opacity)
+                                && !node.scene().can_sync_paint(
+                                    node.file().content_xml()?,
+                                    node.file().automatic_styles()?,
+                                    object,
+                                    &values.graphic[before..],
+                                )
+                            {
+                                return Err(style_refusal());
+                            }
+                            if !writable
+                                || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                            {
                                 values.reads_style = true;
                                 if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);
@@ -307,6 +333,16 @@ pub(super) fn admit(
                             Setter::Width => 2,
                             _ => 3,
                         };
+                        if target.is_none()
+                            && kind == Kind::Picture
+                            && index >= 2
+                            && length.emu() <= 0
+                        {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "picture extents must be positive",
+                            ));
+                        }
                         values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
                     },
                     Setter::Bold | Setter::Italic | Setter::Underline => {
@@ -343,15 +379,14 @@ pub(super) fn admit(
                 Ok(())
             })
             .map_err(|error| {
-                let error =
-                    if kind == Kind::Picture && entry.spec.name == "opacity" && percentage(value) {
-                        Error::new(
-                            Code::UnsupportedProperty,
-                            "ODP picture opacity requires a fraction from zero to one",
-                        )
-                    } else {
-                        error
-                    };
+                let error = if entry.spec.name == "opacity" && percentage(value) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP opacity requires a fraction from zero to one",
+                    )
+                } else {
+                    error
+                };
                 error.with_format(FileFormat::Odp).with_property_wire(key)
             })?;
     }
@@ -395,6 +430,34 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    if let Some(key) = crop_key {
+        let before = values.graphic.len();
+        crop.apply(target, &mut values.graphic)
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        if target.is_none() {
+            values.crop_key = Some(key.to_owned());
+        } else if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(extent) = super::super::picture::size::existing(node)
+        {
+            super::super::picture::size::validate(&values.graphic, extent)
+                .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        }
+        if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(object) = node.object()
+            && (!node.scene().can_write_clip()
+                || !node.scene().can_edit_graphic_style(
+                    node.file().content_xml()?,
+                    node.file().automatic_styles()?,
+                    object,
+                ))
+        {
+            return Err(style_refusal()
+                .with_format(FileFormat::Odp)
+                .with_property_wire(key));
+        }
+    }
     Ok(values)
 }
 
@@ -416,7 +479,7 @@ fn percentage(value: &PropValue<'_>) -> bool {
     }
 }
 
-fn style_refusal() -> Error {
+pub(super) fn style_refusal() -> Error {
     Error::new(
         Code::UnsupportedProperty,
         "the target style has missing or alternate namespace prefixes",

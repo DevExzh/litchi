@@ -52,9 +52,7 @@ impl<'a> Style<'a> {
         } else {
             data.text.as_ref()
         })?;
-        xml::attributes(tag)
-            .find(|(name, _)| prefixes.is(name.as_bytes(), ns, local))
-            .map(|(_, v)| xml::unescape(v))
+        xml::attribute(tag, prefixes, ns, local)
     }
 
     /// Asian and complex-script fonts, in that order.
@@ -141,12 +139,15 @@ impl BodyEdits {
         {
             return Err(invalid("a character style cannot set paragraph properties"));
         }
-        if update.paragraph.tab_stops.is_some() || update.outline.is_some_and(|v| v > 10) {
-            return Err(invalid(
-                "invalid outline level or unsupported tab stop edit",
-            ));
+        if update.outline.is_some_and(|v| v > 10) {
+            return Err(invalid("expected an outline level from 0 to 10"));
         }
         update.text.validate()?;
+        if update.paragraph.numbering.is_some() {
+            return Err(invalid(
+                "numbering applies to a paragraph, not a named style",
+            ));
+        }
         update.paragraph.validate()?;
         let mut root = Vec::new();
         if held.is_none() {
@@ -211,21 +212,9 @@ impl BodyEdits {
                 text.push((Ns::Style, key, font.clone()));
             }
         }
-        // A minimal styles part may omit these namespace declarations.
-        // Declare missing prefixes on this style so the flat root stays intact.
-        let declare = |tag: &mut String| {
-            for ns in [Ns::Style, Ns::Fo] {
-                if !p.is_bound(ns)
-                    && !xml::attributes(tag)
-                        .any(|(k, _)| k.strip_prefix("xmlns:") == Some(p.prefix(ns)))
-                {
-                    let pos = tag.len() - if tag.ends_with("/>") { 2 } else { 1 };
-                    tag.insert_str(pos, &format!(" xmlns:{}=\"{}\"", p.prefix(ns), ns.uri()));
-                }
-            }
-        };
         let mut insert = String::new();
         let mut edits = Vec::new();
+        let tabs = update.paragraph.tab_stops_xml(p);
         for (local, range, attrs) in [
             (
                 "paragraph-properties",
@@ -238,7 +227,8 @@ impl BodyEdits {
                 text,
             ),
         ] {
-            if attrs.is_empty() {
+            let stops = tabs.as_deref().filter(|_| local == "paragraph-properties");
+            if attrs.is_empty() && stops.is_none() {
                 continue;
             }
             if let Some(range) = range {
@@ -264,16 +254,25 @@ impl BodyEdits {
                     }
                     changes.push((ns, key, Some(value)));
                 }
-                let original = p
+                let tag = p
                     .tags
                     .get(range.start)
                     .unwrap_or(&body.styles[range.clone()]);
-                let bytes = rewrite_tag(original, p, &changes);
+                let mut bytes = if local == "paragraph-properties" {
+                    super::edges::rewrite(tag, p, changes)
+                } else {
+                    rewrite_tag(tag, p, &changes)
+                };
+                if let (Some(stops), Some(style)) = (stops, held) {
+                    super::tabs::replace(style, &mut bytes, stops, &mut edits)?;
+                }
                 edits.push(Splice {
                     range,
-                    start_tag: !bytes.ends_with("/>"),
+                    start_tag: !tag.ends_with("/>"),
                     bytes,
                 });
+            } else if stops.is_some() {
+                super::push_paragraph_properties(&mut insert, p, &attrs, stops);
             } else {
                 push_property(&mut insert, p, local, &attrs);
             }
@@ -286,7 +285,7 @@ impl BodyEdits {
                 return Ok(());
             }
             let mut bytes = rewrite_tag(tag, p, &root);
-            declare(&mut bytes);
+            super::layout::declare(&mut bytes, p);
             let empty = tag.ends_with("/>");
             if empty && !insert.is_empty() {
                 bytes = format!("{}{insert}{}", open_form(&bytes), end_tag(tag));
@@ -320,7 +319,7 @@ impl BodyEdits {
             let mut tag = String::from("<");
             p.push_name(&mut tag, Ns::Style, "style");
             tag.push('>');
-            declare(&mut tag);
+            super::layout::declare(&mut tag, p);
             if body.tree.common_insert.is_none() {
                 return Err(invalid("missing ODT styles part"));
             }
