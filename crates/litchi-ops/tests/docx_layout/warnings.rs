@@ -170,7 +170,7 @@ fn control_warnings_preserve_lock_changes_and_equal_values_are_noops() {
                 path,
                 ("lock", "unlocked"),
                 &[("alias", "Z")],
-                Code::UnsupportedCapability,
+                Code::UnsupportedProperty,
                 reason,
             );
             check(
@@ -178,7 +178,7 @@ fn control_warnings_preserve_lock_changes_and_equal_values_are_noops() {
                 path,
                 ("lock", "contentLocked"),
                 &[("tag", "Z")],
-                Code::UnsupportedCapability,
+                Code::UnsupportedProperty,
                 reason,
             );
         } else {
@@ -187,7 +187,7 @@ fn control_warnings_preserve_lock_changes_and_equal_values_are_noops() {
                 path,
                 ("lock", "sdtLocked"),
                 &[("tag", "Z")],
-                Code::UnsupportedCapability,
+                Code::UnsupportedProperty,
                 reason,
             );
         }
