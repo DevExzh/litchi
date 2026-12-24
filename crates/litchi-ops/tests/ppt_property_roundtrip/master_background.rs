@@ -233,9 +233,9 @@ fn rgba_conflict_skips_only_the_separate_alpha_in_both_orders() {
         batch::{Options, Unsupported},
     };
     let options = Options::new().unsupported(Unsupported::Warn);
-    let check = |deck: &litchi_ops::File, path: &str| {
+    let check = |deck: &litchi_ops::File, path: &str, color: &'static str| {
         let mut fields = [
-            ("background", "FF000080"),
+            ("background", color),
             ("BackGround.Alpha", "40"),
             ("name", "Updated"),
         ];
@@ -252,19 +252,34 @@ fn rgba_conflict_skips_only_the_separate_alpha_in_both_orders() {
             assert_eq!(warnings[0].property_wire(), Some("BackGround.Alpha"));
             let values = props(changed.file(), path);
             assert_eq!(values["name"], "Updated");
+            assert!(values["background"].starts_with("#FF0000"), "{color}");
             assert_eq!(values["background.alpha"], "50");
             fields.reverse();
         }
     };
     let deck = open(DECK);
     for path in ["/slide[1]", "/slideMaster[1]", "/slideMaster[3]"] {
-        check(&deck, path);
+        for color in ["#FF000080", "80FF0000", "rgba(255,0,0,0.5)"] {
+            check(&deck, path, color);
+        }
+        for color in ["FFFF0000", "#FF0000FF"] {
+            let values = props(&set(&deck, path, &[&format!("background={color}")]), path);
+            assert_eq!(values["background"], "#FF0000", "{color}");
+        }
     }
     #[cfg(feature = "pptx")]
     {
         let xml = open("ooxml/pptx/shapes.pptx");
         for path in ["/slide[1]", "/slideMaster[1]", "/slideLayout[1]"] {
-            check(&xml, path);
+            for color in ["#FF000080", "80FF0000", "#F008", "hsla(0,100%,50%,0.5)"] {
+                if color != "#F008" {
+                    check(&xml, path, color);
+                }
+                let values = props(&set(&xml, path, &[&format!("background={color}")]), path);
+                assert!(values["background"].starts_with("#FF0000"), "{color}");
+            }
+            let values = props(&set(&xml, path, &["background=FFFF0000"]), path);
+            assert_eq!(values["background"], "#FF0000");
         }
     }
 }
@@ -410,8 +425,8 @@ fn warning_mode_validates_numeric_colors_and_repeated_alpha_before_skipping() {
         }
         let changed = result.unwrap();
         let values = props(changed.file(), "/slide[1]");
-        assert_eq!(values["background"], "#114422");
-        assert_eq!(values["background.alpha"], "0");
+        assert_eq!(values["background"], "#442200");
+        assert_eq!(values["background.alpha"], "7");
         assert_eq!(values["name"], "Updated");
     }
 }
