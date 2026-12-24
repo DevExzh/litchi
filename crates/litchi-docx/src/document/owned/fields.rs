@@ -2,7 +2,7 @@
 
 use litchi_core::Position;
 
-use super::super::transaction::fields::{Fields, Outcome, Update};
+use super::super::transaction::fields::{FieldOptions, Fields, Outcome, Update};
 use super::super::{
     ElementPath, Result,
     marks::{self, Change, Kind, Properties},
@@ -214,5 +214,21 @@ impl<P: Clone> Edit<P> {
     ) -> Result<Position> {
         self.inner_mut()?
             .insert_field_at(paragraph, at, instruction, result)
+    }
+
+    /// Insert a complex field with optional locking and vertical placement.
+    ///
+    /// # Errors
+    /// As [`Self::insert_field_at`].
+    pub fn insert_formatted_field_at(
+        &mut self,
+        paragraph: &ElementPath,
+        at: Option<Position>,
+        instruction: &str,
+        result: Option<&str>,
+        options: FieldOptions,
+    ) -> Result<Position> {
+        self.inner_mut()?
+            .insert_formatted_field_at(paragraph, at, instruction, result, options)
     }
 }

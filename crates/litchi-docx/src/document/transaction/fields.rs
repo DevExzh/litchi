@@ -38,8 +38,9 @@ use super::{
 use crate::namespace::is_wordprocessing_namespace;
 
 mod authoring;
-use authoring::field_markup;
+pub use authoring::FieldOptions;
 mod forms;
+mod parts;
 pub use forms::{FormChange, FormField, FormRefusal};
 
 #[cfg(test)]
@@ -135,7 +136,7 @@ struct Marker {
     run: Range<usize>,
     parent: usize,
     properties: Option<Range<usize>>,
-    /// The `w:fldChar` element, when it is an empty element.
+    /// The start tag or empty element of the field character.
     character: Option<Range<usize>>,
 }
 
@@ -383,6 +384,7 @@ pub struct Fields {
     xml: Arc<Vec<u8>>,
     paragraphs: Vec<Paragraph>,
     fields: Vec<Field>,
+    parts: Vec<parts::Part>,
     forms: Vec<FormField>,
     /// Hyperlinks containing a form field, with the start of each closing tag.
     form_links: Vec<(Range<usize>, usize)>,
@@ -477,6 +479,21 @@ impl Fields {
                 if separate.parent != begin.parent {
                     return Err(Refusal::FieldInterior);
                 }
+                if let (Some(left), Some(right)) = (&separate.character, &end.character) {
+                    if separate.run == end.run {
+                        let region = left.end..right.start;
+                        self.check_shared(&region)?;
+                        return Ok(TextRegion::Shared(region));
+                    }
+                    if self.has_content(left.end..separate.run.end)
+                        || self.has_content(end.run.start..right.start)
+                    {
+                        return Err(Refusal::FieldInterior);
+                    }
+                }
+                if separate.run.end > end.run.start {
+                    return Err(Refusal::FieldInterior);
+                }
                 let region = separate.run.end..end.run.start;
                 self.check_plain(&region)?;
                 Ok(TextRegion::Replace {
@@ -565,6 +582,7 @@ impl std::fmt::Debug for Fields {
 }
 
 enum TextRegion {
+    Shared(Range<usize>),
     Replace {
         region: Range<usize>,
         properties: Option<Range<usize>>,
@@ -707,9 +725,14 @@ pub enum Update {
     Instruction {
         /// The field index.
         field: usize,
-        /// The new instruction, written as one `w:instrText` (or the simple
-        /// field's `w:instr`).
+        /// The new instruction in the original `w:instrText` slots or
+        /// the simple field's `w:instr`.
         instruction: String,
+    },
+    /// Remove one field, including its result and nested fields.
+    RemoveField {
+        /// The field index.
+        field: usize,
     },
     /// Rename a bookmark.
     RenameBookmark {
@@ -812,7 +835,7 @@ struct Scanner<'x> {
     paragraphs: Vec<OpenParagraph>,
     runs: Vec<OpenRun>,
     text: Option<usize>,
-    instruction: Option<usize>,
+    instruction: Option<(usize, usize)>,
     complex: Vec<(usize, ScanState)>,
     simple: Vec<(usize, usize)>,
     skip: Option<usize>,
@@ -855,6 +878,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
             xml: Arc::clone(&xml),
             paragraphs: Vec::new(),
             fields: Vec::new(),
+            parts: Vec::new(),
             forms: Vec::new(),
             form_links: Vec::new(),
             bookmarks: Vec::new(),
@@ -1245,14 +1269,13 @@ impl Scanner<'_> {
                     }
                 },
                 b"t" if !empty => self.text = Some(start),
-                b"instrText" if !empty => self.instruction = Some(start),
+                b"instrText" if !empty => self.instruction = Some((start, end)),
                 b"tab" | b"ptab" => self.push_text("\t"),
                 b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
                 b"noBreakHyphen" => self.push_text("\u{2011}"),
                 b"fldChar" => {
                     let kind = attribute(reader, element, b"fldCharType")?;
-                    let character = empty.then_some(start..end);
-                    self.field_char(reader, element, kind.as_deref(), character)?;
+                    self.field_char(reader, element, kind.as_deref(), start..end, empty)?;
                 },
                 _ => {},
             },
@@ -1266,8 +1289,10 @@ impl Scanner<'_> {
         reader: &NsReader<&[u8]>,
         element: &BytesStart<'_>,
         kind: Option<&str>,
-        character: Option<Range<usize>>,
+        tag: Range<usize>,
+        empty: bool,
     ) -> Result<()> {
+        let character = Some(tag);
         let Some(paragraph) = self.current_paragraph() else {
             return Ok(());
         };
@@ -1290,7 +1315,7 @@ impl Scanner<'_> {
                 };
                 let index = self.new_field(field)?;
                 if self.read_forms
-                    && character.is_none()
+                    && !empty
                     && let Some(form) = FormField::read(reader.clone(), index, self.xml)
                 {
                     self.out.forms.push(form);
@@ -1339,6 +1364,7 @@ impl Scanner<'_> {
 
     fn close_word(&mut self, local: &[u8], start: usize, end: usize) -> Result<()> {
         let depth = self.depth;
+        self.record_part(local, start, end);
         match local {
             b"hyperlink" if self.read_forms => {
                 if let Some(&open) = self.stack.last()
@@ -1364,7 +1390,7 @@ impl Scanner<'_> {
                 self.push_text(&value);
             },
             b"instrText" if self.instruction.is_some() => {
-                let Some(open) = self.instruction.take() else {
+                let Some((open, _)) = self.instruction.take() else {
                     return Ok(());
                 };
                 let value = decode_text_fragment(
@@ -1668,6 +1694,9 @@ fn dirty_marker(element: &[u8], prefix: &str) -> Vec<u8> {
     if text.contains("dirty=") {
         return element.to_vec();
     }
+    if !text.ends_with("/>") {
+        return with_attribute(element, b"dirty", "true").unwrap_or_else(|| element.to_vec());
+    }
     let body = text.trim_end_matches("/>").trim_end();
     format!("{body} {prefix}dirty=\"true\"/>").into_bytes()
 }
@@ -1740,9 +1769,7 @@ impl Edit {
         instruction: &str,
         result: Option<&str>,
     ) -> Result<Position> {
-        self.insert_run_markup_at(paragraph, at, |prefix| {
-            field_markup(&qualifier(prefix), &[], instruction, result)
-        })
+        self.insert_formatted_field_at(paragraph, at, instruction, result, FieldOptions::default())
     }
 
     /// Apply `updates` planned over [`Self::fields`] of this edit. See
@@ -1796,6 +1823,11 @@ impl Edit {
                         range.as_ref().map_or(&[][..], |range| &xml[range.clone()])
                     };
                     match region {
+                        TextRegion::Shared(region) => {
+                            let mut content = String::new();
+                            run_content(&mut content, prefix, text);
+                            splices.push((region.start, region.end, content.into_bytes()));
+                        },
                         TextRegion::Replace {
                             region,
                             properties: begin,
@@ -1832,7 +1864,17 @@ impl Edit {
                             if text.is_empty() {
                                 continue;
                             }
-                            let tag = &xml[simple.element.clone()];
+                            // An instruction and the first cached value of an
+                            // empty simple field share the same opening tag.
+                            let pending = splices.pop_if(|(start, end, tag)| {
+                                *start == simple.element.start
+                                    && *end == simple.element.end
+                                    && tag.ends_with(b"/>")
+                            });
+                            let tag = pending.as_ref().map_or_else(
+                                || &xml[simple.element.clone()],
+                                |(_, _, tag)| tag.as_slice(),
+                            );
                             let tag = String::from_utf8_lossy(tag);
                             let open = tag.trim_end_matches("/>").trim_end();
                             let name_end = open[1..]
@@ -1984,54 +2026,15 @@ impl Edit {
                     if field.instruction == *instruction {
                         continue;
                     }
-                    let prefix = fields
-                        .paragraphs
-                        .get(field.begin_paragraph)
-                        .map_or("", |paragraph| paragraph.prefix.as_str());
-                    match &field.markup {
-                        Markup::Simple(simple) => {
-                            let tag = &xml[simple.element.start..simple.start_tag_end];
-                            let rewritten = with_attribute(tag, b"instr", instruction)
-                                .and_then(|tag| with_attribute(&tag, b"dirty", "true"))
-                                .ok_or_else(|| refused(*index, Refusal::FieldInterior))?;
-                            splices.push((simple.element.start, simple.start_tag_end, rewritten));
-                        },
-                        Markup::Complex { begin, stage } => {
-                            let next = stage
-                                .separate()
-                                .or(stage.end())
-                                .ok_or_else(|| refused(*index, Refusal::FieldInterior))?;
-                            // The markers must be separate runs of one parent.
-                            if next.parent != begin.parent || begin.run.end > next.run.start {
-                                return Err(refused(*index, Refusal::FieldInterior));
-                            }
-                            let region = begin.run.end..next.run.start;
-                            // A field nested in the instruction is not rewritten.
-                            if xml[region.clone()]
-                                .windows(b"fldChar".len())
-                                .any(|window| window == b"fldChar")
-                            {
-                                return Err(refused(*index, Refusal::FieldInterior));
-                            }
-                            let properties = begin
-                                .properties
-                                .as_ref()
-                                .map_or(&[][..], |range| &xml[range.clone()]);
-                            let mut run = format!("<{prefix}r>");
-                            run.push_str(&String::from_utf8_lossy(properties));
-                            run.push_str(&format!("<{prefix}instrText xml:space=\"preserve\">"));
-                            escape(&mut run, instruction);
-                            run.push_str(&format!("</{prefix}instrText></{prefix}r>"));
-                            splices.push((region.start, region.end, run.into_bytes()));
-                            if let Some(character) = &begin.character {
-                                splices.push((
-                                    character.start,
-                                    character.end,
-                                    dirty_marker(&xml[character.clone()], prefix),
-                                ));
-                            }
-                        },
-                    }
+                    fields
+                        .rewrite_instruction(*index, instruction, &mut splices)
+                        .map_err(|reason| refused(*index, reason))?;
+                    outcome.fields += 1;
+                },
+                Update::RemoveField { field } => {
+                    fields
+                        .remove(*field, &mut splices)
+                        .map_err(|reason| refused(*field, reason))?;
                     outcome.fields += 1;
                 },
                 Update::RenameBookmark { bookmark, name } => {
