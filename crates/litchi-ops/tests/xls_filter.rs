@@ -245,3 +245,66 @@ fn sheet_filter_and_multiple_columns_resolve_against_the_whole_request() {
         assert!(hidden(&cleared).is_empty());
     }
 }
+
+#[test]
+fn a_range_shortcut_does_not_discard_conditions_and_errors_retain_the_spelling() {
+    let book = sample()
+        .add(
+            SHEET,
+            NewNode::wire("autofilter")
+                .prop(Key::wire("range"), "A1:B5")
+                .prop(Key::wire("criteria1.gt"), "20")
+                .prop(Key::wire("criteria1.lt"), "10"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(hidden(&book), [4]);
+    let err = book
+        .set(
+            SHEET,
+            Props::from_wire([("AuToFilTer", "A1:B3"), ("zoom", "120")]),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("AuToFilTer"));
+    let changed = book
+        .set(FILTER, Props::from_wire([("range", "A1:B3")]))
+        .unwrap();
+    assert_eq!(
+        read(&changed, FILTER, "criteria1"),
+        read(&book, FILTER, "criteria1")
+    );
+    assert!(hidden(&changed).is_empty());
+    let e = book
+        .set(
+            "/Sheet1/B2:B5",
+            Props::from_wire([("FiLL", "#ABCDEF"), ("font.bold", "true")]),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), Code::UnsupportedProperty);
+    assert_eq!(e.property_wire(), Some("FiLL"));
+}
+
+#[test]
+fn a_pair_keeps_delimiters_and_rejects_an_extra_condition() {
+    let base = sample()
+        .set(SHEET, Props::from_wire([("autoFilter", "A1:B5")]))
+        .unwrap();
+    let pair = r#"["and","notEquals=aa,bb","notEquals=x=y"]"#;
+    let book = base
+        .set(FILTER, Props::from_wire([("criteria0", pair)]))
+        .unwrap();
+    let json = read(&book, FILTER, "criteria0");
+    assert_eq!(json, pair);
+    let repeated = book
+        .set(FILTER, Props::from_wire([("criteria0", json)]))
+        .unwrap();
+    assert_eq!(repeated.to_bytes().unwrap(), book.to_bytes().unwrap());
+    for props in [
+        [("criteria0", pair), ("criteria0.lt", "4")],
+        [("criteria0.lt", "4"), ("criteria0", pair)],
+    ] {
+        let err = base.set(FILTER, Props::from_wire(props)).unwrap_err();
+        assert_eq!(err.code(), Code::InvalidArgument);
+    }
+}

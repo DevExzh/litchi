@@ -51,18 +51,27 @@ pub(super) fn set_cells_with_limits(
         };
         return file.set_cell_link(cell.sheet, cell.reference, props, limits);
     }
-    let plan = admit_cell_property(props, limits)?;
+    let range_path = target
+        .path()
+        .and_then(|p| p.path().steps().last())
+        .is_some_and(|s| s.name().contains(':'));
+    let plan = admit_cell_property(props, limits).map_err(|e| {
+        if range_path
+            && let Some(name) = e.property_wire()
+            && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
+            return e.with_property_wire(key.as_str());
+        }
+        e
+    })?;
     let expression = match &plan.assignment {
         CellAssignment::Formula(text) => Some(text.as_str()),
         _ => None,
     };
     // Range formatting needs coordinates only. The native XF writer already
     // locates the target cells, including any packed blanks, in one pass.
-    let range_format = matches!(&plan.assignment, CellAssignment::Format(c) if c.format.quote_prefix.is_none())
-        && target
-            .path()
-            .and_then(|p| p.path().steps().last())
-            .is_some_and(|s| s.name().contains(':'));
+    let range_format = range_path
+        && matches!(&plan.assignment, CellAssignment::Format(c) if c.format.quote_prefix.is_none());
     let nav = if range_format {
         super::Nav::coordinates(file)
     } else {
@@ -89,7 +98,13 @@ pub(super) fn set_cells_with_limits(
         file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
         if change.number_format.is_some() || change.font != Default::default() {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-            return file.set_appearance(&cells, change, limits);
+            return file.set_appearance(&cells, change, limits).map_err(|e| {
+                if range_format {
+                    range_error(e, props)
+                } else {
+                    e
+                }
+            });
         }
         if change.format.quote_prefix.is_some() {
             return super::prefix::set(file, &targets, change, limits);
@@ -102,8 +117,12 @@ pub(super) fn set_cells_with_limits(
                 && targets.iter().all(|cell| cell.present))
         {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-            if let Ok(commit) = file.set_appearance(&cells, change, limits) {
-                return Ok(commit);
+            match file.set_appearance(&cells, change, limits) {
+                Ok(commit) => return Ok(commit),
+                Err(e) if range_format && e.property_wire() == Some("fill") => {
+                    return Err(range_error(e, props));
+                },
+                Err(_) => {},
             }
         }
         let native = format_cells(file, &targets, false, change, limits)?;
@@ -210,6 +229,31 @@ pub(super) fn set_cells_with_limits(
     }
     let native = edit.commit().map_err(native_edit_error)?;
     finish_commit(file, native, 1, limits)
+}
+
+// A color accepted by admission can still be missing from this workbook's
+// palette. Name that assignment so warning mode can keep the other formats.
+fn range_error(e: Error, props: &Props<'_>) -> Error {
+    let wanted = if e.property_wire() == Some("fill") && e.code() == Code::InvalidValue {
+        "fill"
+    } else if e.code() == Code::UnsupportedCapability {
+        if props
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("font.bold"))
+        {
+            "font.bold"
+        } else {
+            "numberformat"
+        }
+    } else {
+        return e;
+    };
+    let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(wanted)) else {
+        return e;
+    };
+    Error::new(Code::UnsupportedProperty, e.message().to_owned())
+        .with_format(FileFormat::Xls)
+        .with_property_wire(key.as_str())
 }
 
 pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
