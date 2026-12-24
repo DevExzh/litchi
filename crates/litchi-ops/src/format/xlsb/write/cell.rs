@@ -3,7 +3,7 @@
 use super::super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{
     CellAssignments, NativeFormat, NativeScalar, WRITE_ENTRY_OVERHEAD, allocation,
-    caller_value_error, is_xml_10_character, staged_limit,
+    caller_value_error, staged_limit,
 };
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::{fill::normalize_fill_pattern_value, spec::FILL_PATTERN};
@@ -523,11 +523,7 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
 }
 
 fn validate_cell_text(value: &str) -> Result<()> {
-    if value.encode_utf16().count() > 32_767
-        || value
-            .chars()
-            .any(|character| !is_xml_10_character(character))
-    {
+    if value.encode_utf16().count() > 32_767 || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::new(
             Code::InvalidValue,
             "cell text is outside the XLSB string domain",

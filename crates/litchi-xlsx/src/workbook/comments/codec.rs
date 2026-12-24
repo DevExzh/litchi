@@ -616,18 +616,9 @@ pub fn write_comments(value: &Comments) -> Result<Vec<u8>> {
 }
 
 fn escape_attribute(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|character| match character {
-            '&' => "&amp;".chars().collect::<Vec<_>>(),
-            '<' => "&lt;".chars().collect(),
-            '"' => "&quot;".chars().collect(),
-            '\t' => "&#x9;".chars().collect(),
-            '\n' => "&#xA;".chars().collect(),
-            '\r' => "&#xD;".chars().collect(),
-            _ => vec![character],
-        })
-        .collect()
+    let mut output = String::with_capacity(value.len());
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_string(&mut output, value);
+    output
 }
 
 fn escape_text(value: &str) -> String {

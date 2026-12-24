@@ -7,22 +7,7 @@ pub(in crate::web) fn format_f64(value: f64) -> String {
 }
 
 pub(in crate::web) fn escape_attr(out: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            // XML 1.0 normalizes literal attribute line endings and tabs.
-            // Numeric references retain the typed value when a model is
-            // serialized and reopened.
-            '\t' => out.push_str("&#x9;"),
-            '\n' => out.push_str("&#xA;"),
-            '\r' => out.push_str("&#xD;"),
-            _ => out.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_string(out, value);
 }
 
 pub(in crate::web) fn require_nonempty(label: &str, value: &str) -> Result<()> {

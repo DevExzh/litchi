@@ -9,14 +9,15 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{SourceCatalog, package::ExactArtifacts};
+use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::wire::WireView;
-use litchi_iwa_common::{decode_varint_from_bytes, table::coordinate::At};
 use litchi_iwa_core::ArchiveObject;
 use thiserror::Error;
 
 use super::{Package, PackageError, table_cells, table_lock};
 use crate::selector::BodyTableSelector;
-use litchi_iwa_common::table::read::{Comment, CommentReply};
+use litchi_iwa_common::table::read::Comment;
+use litchi_iwa_table::comments_native::read::{self, Operation};
 
 type CellPosition = At;
 
@@ -25,17 +26,9 @@ const LIST_MESSAGE_TYPE: u32 = 6_005;
 const COMMENT_LIST_TYPE: u64 = 10;
 const TILE_ROWS_FIELD: u32 = 5;
 const ROW_INDEX_FIELD: u32 = 1;
-const ROW_CELL_COUNT_FIELD: u32 = 2;
-const ROW_STORAGE_FIELD: u32 = 6;
-const ROW_OFFSETS_FIELD: u32 = 7;
-const ROW_WIDE_FIELD: u32 = 8;
 const LIST_TYPE_FIELD: u32 = 1;
 const LIST_NEXT_ID_FIELD: u32 = 2;
 const LIST_ENTRY_FIELD: u32 = 3;
-const ENTRY_KEY_FIELD: u32 = 1;
-const ENTRY_REFCOUNT_FIELD: u32 = 2;
-const ENTRY_STORAGE_FIELD: u32 = 10;
-const REFERENCE_IDENTIFIER_FIELD: u32 = 1;
 pub(crate) const MAX_COMMENT_TEXT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Finite resources charged by a focused Pages table-cell comment operation.
@@ -225,15 +218,6 @@ impl BodyTableCommentPath {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TableCommentSnapshot {
     comment: Option<Comment>,
-}
-
-#[derive(Debug, Clone)]
-enum Operation {
-    Set(Box<str>),
-    Clear,
-    AddReply(Box<str>),
-    SetReply { index: usize, text: Box<str> },
-    RemoveReply { index: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -718,7 +702,8 @@ fn commit_shared(
             None,
         ),
         Operation::AddReply(_) | Operation::SetReply { .. } | Operation::RemoveReply { .. } => {
-            let (reply_operation, expected) = plan_reply(&before, &operation)?;
+            let (reply_operation, expected) =
+                read::plan_reply(before.comment.as_ref(), &operation).map_err(map_read_fault)?;
             (
                 litchi_iwa_table::comments_native::rewrite_reply(
                     source,
@@ -738,7 +723,7 @@ fn commit_shared(
     let candidate = native.into_package();
     candidate.validate().map_err(map_reopen_package_error)?;
     let after = read_comment(&candidate, BodyTableSelector::index(edit.table), edit.cell)?;
-    if !snapshot_matches(&after, &TableCommentSnapshot { comment: expected }) {
+    if !read::snapshot_matches(after.as_ref(), expected.as_ref()) {
         return Err(BodyTableCommentError::Verification);
     }
     let source_bytes = source.state.source.shared_source();
@@ -758,6 +743,14 @@ fn commit_shared(
         },
         diagnostics: BodyTableCommentDiagnostics::published(touched_components),
     })
+}
+
+fn map_read_fault(fault: read::Fault) -> BodyTableCommentError {
+    match fault {
+        read::Fault::Native(fault) => map_native_fault(fault),
+        read::Fault::CommentNotFound => BodyTableCommentError::CommentNotFound,
+        read::Fault::ReplyNotFound { index } => BodyTableCommentError::ReplyNotFound { index },
+    }
 }
 
 fn map_native_fault(fault: litchi_iwa_table::comments_native::Fault) -> BodyTableCommentError {
@@ -840,35 +833,6 @@ fn map_wire_error(error: litchi_iwa_common::Error) -> BodyTableCommentError {
     }
 }
 
-fn map_bnc_error(error: litchi_numbers_wire::Error) -> BodyTableCommentError {
-    match error {
-        litchi_numbers_wire::Error::LimitExceeded {
-            kind,
-            observed,
-            maximum,
-        } => BodyTableCommentError::Limit {
-            kind: match kind {
-                litchi_numbers_wire::LimitKind::InputBytes => BodyTableCommentLimitKind::WireBytes,
-                litchi_numbers_wire::LimitKind::OutputBytes => {
-                    BodyTableCommentLimitKind::WireOutputBytes
-                },
-                litchi_numbers_wire::LimitKind::Fields => BodyTableCommentLimitKind::WireFields,
-                litchi_numbers_wire::LimitKind::TailBytes => {
-                    BodyTableCommentLimitKind::PayloadBytes
-                },
-                litchi_numbers_wire::LimitKind::Items => BodyTableCommentLimitKind::WireItems,
-                _ => return BodyTableCommentError::InvalidSource,
-            },
-            observed: observed as u64,
-            maximum: maximum as u64,
-        },
-        litchi_numbers_wire::Error::Allocation { requested } => {
-            BodyTableCommentError::Allocation { amount: requested }
-        },
-        _ => BodyTableCommentError::InvalidSource,
-    }
-}
-
 fn noop_commit(
     source: &Package,
     table: usize,
@@ -891,65 +855,6 @@ fn noop_commit(
     }
 }
 
-/// The shared reply operation and the expected thread after it.  An appended
-/// reply carries no source metadata; a replaced reply keeps its timestamp and
-/// author (the host clones the reply storage).
-fn plan_reply(
-    before: &TableCommentSnapshot,
-    operation: &Operation,
-) -> Result<(litchi_iwa_table::comments_native::ReplyOperation, Comment), BodyTableCommentError> {
-    use litchi_iwa_table::comments_native::ReplyOperation;
-    let comment = before
-        .comment
-        .as_ref()
-        .ok_or(BodyTableCommentError::CommentNotFound)?;
-    let source = comment.replies().unwrap_or(&[]);
-    let mut replies = Vec::new();
-    replies
-        .try_reserve_exact(source.len().saturating_add(1))
-        .map_err(|_| BodyTableCommentError::Allocation {
-            amount: source.len().saturating_add(1),
-        })?;
-    replies.extend(source.iter().cloned());
-    let reply_operation = match operation {
-        Operation::AddReply(text) => {
-            replies.push(CommentReply::new(text.as_ref()));
-            ReplyOperation::Append(text.clone())
-        },
-        Operation::SetReply { index, text } => {
-            let reply = replies
-                .get_mut(*index)
-                .ok_or(BodyTableCommentError::ReplyNotFound { index: *index })?;
-            *reply = CommentReply::with_metadata(
-                text.as_ref(),
-                reply.timestamp(),
-                reply.author().cloned(),
-            );
-            ReplyOperation::Replace {
-                index: *index,
-                text: text.clone(),
-            }
-        },
-        Operation::RemoveReply { index } => {
-            if *index >= replies.len() {
-                return Err(BodyTableCommentError::ReplyNotFound { index: *index });
-            }
-            replies.remove(*index);
-            ReplyOperation::Remove { index: *index }
-        },
-        Operation::Set(_) | Operation::Clear => return Err(BodyTableCommentError::Verification),
-    };
-    Ok((
-        reply_operation,
-        Comment::with_replies(
-            comment.text(),
-            comment.timestamp(),
-            comment.author().cloned(),
-            replies,
-        ),
-    ))
-}
-
 fn operation_is_noop(before: &TableCommentSnapshot, operation: &Operation) -> bool {
     match (before.comment.as_ref(), operation) {
         (None, Operation::Clear) => true,
@@ -958,38 +863,6 @@ fn operation_is_noop(before: &TableCommentSnapshot, operation: &Operation) -> bo
             .replies()
             .and_then(|replies| replies.get(*index))
             .is_some_and(|reply| reply.text() == text.as_ref()),
-        _ => false,
-    }
-}
-
-fn snapshot_matches(actual: &Option<Comment>, expected: &TableCommentSnapshot) -> bool {
-    match (actual.as_ref(), expected.comment.as_ref()) {
-        (None, None) => true,
-        (Some(actual), Some(expected)) => {
-            actual.text() == expected.text()
-                && expected
-                    .timestamp()
-                    .is_none_or(|timestamp| actual.timestamp() == Some(timestamp))
-                && expected
-                    .author()
-                    .is_none_or(|author| actual.author() == Some(author))
-                && expected.replies().is_none_or(|expected_replies| {
-                    actual.replies().is_some_and(|actual_replies| {
-                        actual_replies.len() == expected_replies.len()
-                            && actual_replies.iter().zip(expected_replies).all(
-                                |(actual, expected)| {
-                                    actual.text() == expected.text()
-                                        && expected.timestamp().is_none_or(|timestamp| {
-                                            actual.timestamp() == Some(timestamp)
-                                        })
-                                        && expected
-                                            .author()
-                                            .is_none_or(|author| actual.author() == Some(author))
-                                },
-                            )
-                    })
-                })
-        },
         _ => false,
     }
 }
@@ -1070,7 +943,10 @@ fn resolve_selection(
         validate_comment_list(package, list_identifier)?;
     }
     let root_identifier = match (key, list_identifier) {
-        (Some(key), Some(list)) => Some(read_list_entry(package, list, key)?),
+        (Some(key), Some(list)) => {
+            let (_, _, object) = find_object(package, list)?;
+            Some(read::read_list_entry(object, key).map_err(map_read_fault)?)
+        },
         (None, _) => None,
         (Some(_), None) => return Err(BodyTableCommentError::InvalidSource),
     };
@@ -1150,168 +1026,21 @@ fn read_tile_comment_key(
         }
         let row = WireView::parse(field.payload(), litchi_iwa_common::WireLimits::DEFAULT)
             .map_err(map_wire_error)?;
-        let row_value = unique_varint(&row, ROW_INDEX_FIELD)?;
+        let row_value = read::unique_varint(&row, ROW_INDEX_FIELD).map_err(map_read_fault)?;
         if row_value != u64::from(row_index) {
             continue;
         }
         if found
-            .replace(read_tile_row_comment_key(
-                field.payload(),
-                column,
-                table_columns,
-            )?)
+            .replace(
+                read::read_tile_row_comment_key(field.payload(), column, table_columns)
+                    .map_err(map_read_fault)?,
+            )
             .is_some()
         {
             return Err(BodyTableCommentError::InvalidSource);
         }
     }
     Ok(found.flatten())
-}
-
-fn read_tile_row_comment_key(
-    source: &[u8],
-    column: u32,
-    table_columns: u32,
-) -> Result<Option<u32>, BodyTableCommentError> {
-    let view =
-        WireView::parse(source, litchi_iwa_common::WireLimits::DEFAULT).map_err(map_wire_error)?;
-    let storage = unique_length(&view, ROW_STORAGE_FIELD)?;
-    let offsets = unique_length(&view, ROW_OFFSETS_FIELD)?;
-    let cell_count = usize::try_from(unique_varint(&view, ROW_CELL_COUNT_FIELD)?)
-        .map_err(|_| BodyTableCommentError::InvalidSource)?;
-    let wide = view
-        .fields()
-        .filter(|field| field.number() == ROW_WIDE_FIELD)
-        .map(|field| unique_field_varint(field))
-        .collect::<Result<Vec<_>, _>>()?;
-    if wide.len() > 1 {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    let unit = if wide.first().copied().unwrap_or(0) != 0 {
-        4
-    } else {
-        1
-    };
-    let column = usize::try_from(column).map_err(|_| BodyTableCommentError::InvalidSource)?;
-    let table_columns =
-        usize::try_from(table_columns).map_err(|_| BodyTableCommentError::InvalidSource)?;
-    if !offsets.payload().len().is_multiple_of(2) || column >= table_columns {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    let offset_count = offsets.payload().len() / 2;
-    if offset_count > litchi_iwa_common::WireLimits::MAX_FIELDS {
-        return Err(BodyTableCommentError::Limit {
-            kind: BodyTableCommentLimitKind::WireFields,
-            observed: offset_count as u64,
-            maximum: litchi_iwa_common::WireLimits::MAX_FIELDS as u64,
-        });
-    }
-    let mut starts = Vec::new();
-    starts
-        .try_reserve_exact(offset_count)
-        .map_err(|_| BodyTableCommentError::Allocation {
-            amount: offset_count,
-        })?;
-    for chunk in offsets.payload().chunks_exact(2) {
-        let value = u16::from_le_bytes([chunk[0], chunk[1]]);
-        starts.push(if value == u16::MAX {
-            None
-        } else {
-            Some(
-                usize::from(value)
-                    .checked_mul(unit)
-                    .ok_or(BodyTableCommentError::InvalidSource)?,
-            )
-        });
-    }
-    if starts
-        .iter()
-        .enumerate()
-        .any(|(index, start)| index >= table_columns && start.is_some())
-        || starts.iter().flatten().count() != cell_count
-    {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    let Some(start) = starts.get(column).copied().flatten() else {
-        return Ok(None);
-    };
-    let end = starts
-        .iter()
-        .skip(column + 1)
-        .flatten()
-        .next()
-        .copied()
-        .unwrap_or(storage.payload().len());
-    if start >= end || end > storage.payload().len() {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    let cell = litchi_numbers_wire::BncCell::parse(
-        &storage.payload()[start..end],
-        &litchi_numbers_wire::Limits::DEFAULT,
-    )
-    .map_err(map_bnc_error)?;
-    Ok(cell.comment_identifier())
-}
-
-fn read_list_entry(
-    package: &Package,
-    identifier: u64,
-    key: u32,
-) -> Result<u64, BodyTableCommentError> {
-    let (_, _, object) = find_object(package, identifier)?;
-    let messages = object
-        .messages
-        .iter()
-        .filter(|message| message.type_ == LIST_MESSAGE_TYPE)
-        .collect::<Vec<_>>();
-    if messages.len() != 1 {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    let view = WireView::parse(&messages[0].data, litchi_iwa_common::WireLimits::DEFAULT)
-        .map_err(map_wire_error)?;
-    let list_type = unique_varint(&view, LIST_TYPE_FIELD)?;
-    if list_type != COMMENT_LIST_TYPE {
-        return Err(BodyTableCommentError::UnsupportedDependency);
-    }
-    let mut result = None;
-    for field in view
-        .fields()
-        .filter(|field| field.number() == LIST_ENTRY_FIELD)
-    {
-        let entry = WireView::parse(field.payload(), litchi_iwa_common::WireLimits::DEFAULT)
-            .map_err(map_wire_error)?;
-        if entry.fields().any(|entry_field| {
-            !matches!(
-                entry_field.number(),
-                ENTRY_KEY_FIELD | ENTRY_REFCOUNT_FIELD | ENTRY_STORAGE_FIELD
-            )
-        }) {
-            return Err(BodyTableCommentError::UnsupportedDependency);
-        }
-        let entry_key = u32::try_from(unique_varint(&entry, ENTRY_KEY_FIELD)?)
-            .map_err(|_| BodyTableCommentError::InvalidSource)?;
-        if entry_key != key {
-            continue;
-        }
-        if result.is_some() {
-            return Err(BodyTableCommentError::InvalidSource);
-        }
-        let reference_count = unique_varint(&entry, 2)?;
-        if reference_count == 0 {
-            return Err(BodyTableCommentError::InvalidSource);
-        }
-        let reference = unique_length(&entry, ENTRY_STORAGE_FIELD)?;
-        result = Some(unique_varint(
-            &WireView::parse(reference.payload(), litchi_iwa_common::WireLimits::DEFAULT)
-                .map_err(map_wire_error)?,
-            REFERENCE_IDENTIFIER_FIELD,
-        )?);
-    }
-    let result = result.ok_or(BodyTableCommentError::InvalidSource)?;
-    if result == 0 {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    Ok(result)
 }
 
 fn validate_comment_list(package: &Package, identifier: u64) -> Result<(), BodyTableCommentError> {
@@ -1337,46 +1066,11 @@ fn validate_comment_list(package: &Package, identifier: u64) -> Result<(), BodyT
             return Err(BodyTableCommentError::InvalidSource);
         }
     }
-    if unique_varint(&view, LIST_TYPE_FIELD)? != COMMENT_LIST_TYPE {
+    if read::unique_varint(&view, LIST_TYPE_FIELD).map_err(map_read_fault)? != COMMENT_LIST_TYPE {
         return Err(BodyTableCommentError::UnsupportedDependency);
     }
-    unique_varint(&view, LIST_NEXT_ID_FIELD)?;
+    read::unique_varint(&view, LIST_NEXT_ID_FIELD).map_err(map_read_fault)?;
     Ok(())
-}
-
-fn unique_length<'a>(
-    view: &WireView<'a>,
-    number: u32,
-) -> Result<litchi_iwa_common::wire::WireFieldView<'a>, BodyTableCommentError> {
-    let mut found = None;
-    for field in view.fields().filter(|field| field.number() == number) {
-        if field.wire_type() != 2 || found.replace(field).is_some() {
-            return Err(BodyTableCommentError::InvalidSource);
-        }
-    }
-    found.ok_or(BodyTableCommentError::InvalidSource)
-}
-
-fn unique_varint(view: &WireView<'_>, number: u32) -> Result<u64, BodyTableCommentError> {
-    let mut found = None;
-    for field in view.fields().filter(|field| field.number() == number) {
-        if field.wire_type() != 0 || found.is_some() {
-            return Err(BodyTableCommentError::InvalidSource);
-        }
-        found = Some(unique_field_varint(field)?);
-    }
-    found.ok_or(BodyTableCommentError::InvalidSource)
-}
-
-fn unique_field_varint(
-    field: litchi_iwa_common::wire::WireFieldView<'_>,
-) -> Result<u64, BodyTableCommentError> {
-    let (value, used) = decode_varint_from_bytes(field.payload())
-        .map_err(|_| BodyTableCommentError::InvalidSource)?;
-    if used != field.payload().len() {
-        return Err(BodyTableCommentError::InvalidSource);
-    }
-    Ok(value)
 }
 
 fn copy_text(text: &str, budget: &mut ReadBudget) -> Result<Box<str>, BodyTableCommentError> {

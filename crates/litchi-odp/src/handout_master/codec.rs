@@ -1034,18 +1034,8 @@ fn render_open(source: &str, master: &Master) -> Result<String> {
 
 fn escape_attr(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            '\'' => output.push_str("&apos;"),
-            '\r' => output.push_str("&#13;"),
-            '\n' => output.push_str("&#10;"),
-            '\t' => output.push_str("&#9;"),
-            _ => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(&mut output, value);
     output
 }

@@ -16,17 +16,7 @@ pub(crate) fn text(value: &str, field: &str) -> Result<()> {
             "classic comments {field} exceeds the configured text bound"
         )));
     }
-    if value.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{9}'
-                | '\u{A}'
-                | '\u{D}'
-                | '\u{20}'..='\u{D7FF}'
-                | '\u{E000}'..='\u{FFFD}'
-                | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(format!(
             "classic comments {field} contains a character forbidden by XML 1.0"
         )));

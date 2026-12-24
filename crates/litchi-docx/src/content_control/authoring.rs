@@ -454,17 +454,7 @@ fn validate_view(view: &AuthoringView<'_>, limits: &Limits) -> Result<()> {
 }
 
 fn validate_xml_scalars(value: &str, label: &str) -> Result<()> {
-    if value.chars().all(|character| {
-        matches!(
-            character,
-            '\u{9}'
-                | '\u{A}'
-                | '\u{D}'
-                | '\u{20}'..='\u{D7FF}'
-                | '\u{E000}'..='\u{FFFD}'
-                | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::InvalidFormat(format!(
