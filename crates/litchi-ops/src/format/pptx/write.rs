@@ -366,7 +366,8 @@ impl Pptx {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let kind = request::target_kind(&target).unwrap_or(Kind::Shape);
-        let mut request = Request::admit(kind, &props, limits)?;
+        let mut request =
+            Request::admit(kind, &props, limits).map_err(|e| request::spelled(&props, e))?;
         self.apply_request(target, props, limits, &mut request)
     }
 
@@ -414,10 +415,22 @@ impl Pptx {
         {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_frame(&target, &props, total, request)? {
+        if let Some(commit) = self
+            .set_order(&target, &props, total, request)
+            .map_err(|e| request::spelled(&props, e))?
+        {
             return Ok(commit);
         }
-        if let Some(commit) = self.try_set_master(&target, &props, limits)? {
+        if let Some(commit) = self
+            .try_set_frame(&target, &props, total, request)
+            .map_err(|e| request::spelled(&props, e))?
+        {
+            return Ok(commit);
+        }
+        if let Some(commit) = self
+            .try_set_master(&target, &props, limits)
+            .map_err(|e| request::spelled(&props, e))?
+        {
             return Ok(commit);
         }
         if let Some(commit) = self.try_set_column(&target, &props, limits)? {
@@ -467,7 +480,9 @@ impl Pptx {
             return self.set_text(target, kind, &props, limits, request.include_paragraph_mark);
         }
         if slides::accepts(&target, &props) {
-            return self.set_slide_properties(target, &props, limits);
+            return self
+                .set_slide_properties(target, &props, limits)
+                .map_err(|e| request::spelled(&props, e));
         }
         // Admit caller payload before allocating a native edit or walking targets.
         let values = admit_shape_props(&props, limits)?;

@@ -66,7 +66,9 @@ pub(crate) fn json(out: &mut impl Write, value: &impl Serialize) -> Result<()> {
 /// Writes the node view as JSON, streaming it into `out` and keeping a view
 /// failure (`output_too_large`, a leaf read error) typed.
 pub(crate) fn view_json(out: &mut impl Write, view: &View<'_, '_>) -> Result<()> {
-    let mut serializer = serde_json::Serializer::with_formatter(&mut *out, PrettyFormatter::new());
+    // Avoid one stdout write per property line in a deep node view.
+    let mut out = std::io::BufWriter::new(out);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut out, PrettyFormatter::new());
     view.serialize_into(&mut serializer)
         .map_err(|error| match error {
             SerializeError::View(error) => error,
@@ -74,7 +76,9 @@ pub(crate) fn view_json(out: &mut impl Write, view: &View<'_, '_>) -> Result<()>
             // `SerializeError` is non-exhaustive.
             _ => Error::new(Code::InternalError, "serializing the node view failed"),
         })?;
-    writeln!(out).map_err(|error| io(&error))
+    writeln!(out)
+        .and_then(|()| out.flush())
+        .map_err(|error| io(&error))
 }
 
 /// Writes the views of `nodes` as OfficeCLI's `NodesResult`,
@@ -91,12 +95,16 @@ pub(crate) fn nodes_json(
         options,
         failure: &failure,
     };
-    let written = serde_json::to_writer_pretty(&mut *out, &result);
+    // Share the buffered node serializer with single-view output.
+    let mut out = std::io::BufWriter::new(out);
+    let written = serde_json::to_writer_pretty(&mut out, &result);
     if let Some(error) = failure.into_inner() {
         return Err(error);
     }
     written.map_err(|error| json_error(&error))?;
-    writeln!(out).map_err(|error| io(&error))
+    writeln!(out)
+        .and_then(|()| out.flush())
+        .map_err(|error| io(&error))
 }
 
 struct Nodes<'a, 'f> {

@@ -236,22 +236,45 @@ pub(super) fn master_plans(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
-    if props.len() != 1
-        || !props
-            .iter()
-            .all(|(k, _)| k.eq_ignore_ascii_case("background"))
-    {
-        return Err(unsupported_target(
-            "only solid slide master backgrounds can be edited",
-        ));
-    }
-    let rgb = admit_slide_props(nodes, props, limits)?
-        .background
-        .ok_or_else(|| invalid_geometry("expected a solid master background"))?;
-    nodes
+    for (k, _) in props.iter() {
+        if ![
+            "name",
+            "background",
+            "background.alpha",
+            "background.mode",
+            "background.scale",
+        ]
         .iter()
-        .map(|node| Ok(Plan::MasterBackground(master_id(node)?, rgb)))
-        .collect()
+        .any(|n| k.eq_ignore_ascii_case(n))
+        {
+            return Err(
+                Error::new(Code::UnsupportedProperty, "unsupported PPT master property")
+                    .with_property_wire(k.as_str()),
+            );
+        }
+    }
+    let values = admit_slide_props(nodes, props, limits)?;
+    let mut plans = Vec::new();
+    for node in nodes {
+        let id = master_id(node)?;
+        if let Some(name) = &values.name {
+            plans.push(Plan::MasterName(id, name.clone()));
+        }
+        if let Some(fill) = &values.background {
+            plans.push(Plan::MasterBackground(id, fill.clone()));
+        }
+    }
+    Ok(plans)
+}
+
+pub(super) fn named_error(error: Error, key: &str) -> Error {
+    let error = if error.code() == Code::UnsupportedCapability {
+        Error::new(Code::UnsupportedProperty, error.message().to_owned())
+            .with_format(FileFormat::Ppt)
+    } else {
+        error
+    };
+    error.with_property_wire(key)
 }
 
 fn has_round_trip_theme(reader: &litchi_ppt::Presentation) -> Result<bool> {

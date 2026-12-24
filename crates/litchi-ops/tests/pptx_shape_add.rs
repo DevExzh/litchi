@@ -283,7 +283,7 @@ fn shape_addition_has_strict_properties_placement_and_atomic_limits() {
         ),
         (
             shape().prop(litchi_ops::Key::wire("zorder"), "ignored?"),
-            Code::UnsupportedProperty,
+            Code::InvalidValue,
         ),
         (
             shape().prop(litchi_ops::Key::wire("opacity"), "0.5"),

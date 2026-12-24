@@ -570,9 +570,9 @@ fn appended_run_changes_are_reported_individually_and_never_reach_the_next_mark(
             .unwrap(),
         base.to_bytes().unwrap()
     );
-    commands[5].props = Some(Props::new().with(Key::wire("underline"), "wave"));
+    commands[5].props = Some(Props::new().with(Key::wire("underline"), "invalid"));
     let err = base.batch(&commands, BatchMode::Atomic).unwrap_err();
-    assert_eq!(err.code(), Code::UnsupportedCapability);
+    assert_eq!(err.code(), Code::InvalidValue);
     assert_eq!(err.item(), Some(5));
 }
 

@@ -83,7 +83,7 @@ impl Pptx {
     ) -> Result<(Commit, Path<'static>)> {
         self.check_source()?;
         let result = self
-            .add_inner(parent, node, limits)
+            .add_ordered(parent, node, limits)
             .and_then(|(commit, path)| {
                 // Drawings already proved the exact native ID and kind while
                 // assembling the private result. Verify the remaining paths
@@ -190,7 +190,7 @@ impl Pptx {
         Ok(())
     }
 
-    fn add_inner(
+    pub(super) fn add_inner(
         &self,
         parent: PathArg<'_>,
         node: NewNode<'_>,
@@ -218,7 +218,9 @@ impl Pptx {
             .iter()
             .any(|k| node.kind_name().eq_ignore_ascii_case(k))
         {
-            return self.add_connector(parent, node, limits);
+            return self
+                .add_connector(parent, &node, limits)
+                .map_err(|e| super::write::request::spelled(node.props(), e));
         }
         if ["picture", "image", "img"]
             .iter()

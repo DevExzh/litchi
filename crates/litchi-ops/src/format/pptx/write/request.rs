@@ -282,6 +282,13 @@ const RULES: &[Rules] = &[
         ],
     },
     Rules {
+        kinds: &[Kind::Group],
+        rules: &[
+            Rule::Retain("keepAspect", "width"),
+            Rule::Retain("keepAspect", "height"),
+        ],
+    },
+    Rules {
         kinds: &[Kind::Connector],
         rules: &[Rule::Compound("color", &["lineWidth", "lineDash"])],
     },
@@ -309,7 +316,46 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
     names.all(|k| k == Some(first)).then_some(first)
 }
 
+/// Connector sides have OfficeCLI aliases in addition to their wire names.
+pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
+    if key.eq_ignore_ascii_case("startSide") {
+        "fromSide"
+    } else if key.eq_ignore_ascii_case("endSide") {
+        "toSide"
+    } else {
+        key
+    }
+}
+
+/// A warning can only remove an assignment if it names the supplied key.
+pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
+    if let Some(key) = err.property_wire()
+        && let Some((name, _)) = props.iter().find(|(k, _)| {
+            connector_key(k.as_str()).eq_ignore_ascii_case(key)
+                || (key == "zorder" && super::super::stacking::key(k.as_str()))
+        })
+        && key != name.as_str()
+    {
+        return err.with_property_wire(name.as_str());
+    }
+    err
+}
+
 fn canonical(kind: Kind, key: &str) -> &str {
+    if kind == Kind::Connector {
+        let key = connector_key(key);
+        if let Some(p) = kind
+            .spec()
+            .props
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(key))
+        {
+            return p.name;
+        }
+    }
+    if super::super::stacking::supported(kind) && super::super::stacking::key(key) {
+        return "zorder";
+    }
     macro_rules! lookup {
         ($table:expr) => {
             $table.lookup(key).map(|(_, entry)| entry.spec.name)
@@ -439,6 +485,20 @@ impl Request {
                 )
                 .with_property_wire(key.to_owned()));
             }
+            if key == "id" && super::super::stacking::supported(kind) {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "drawing IDs are allocated automatically",
+                )
+                .with_property_wire(name.as_str()));
+            }
+            if kind == Kind::Connector && key.eq_ignore_ascii_case("text") {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "PresentationML connectors have no text body",
+                )
+                .with_property_wire(name.as_str()));
+            }
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
@@ -463,20 +523,28 @@ impl Request {
                     }
                 }
             }
-            if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout)
-                && fields.iter().any(|f| f.key == "background.alpha")
-                && fields.iter().any(|f| {
-                    f.key == "background"
-                        && f.value
-                            .as_text()
-                            .and_then(super::super::background::rgba)
-                            .is_some()
+            if matches!(kind, Kind::Slide | Kind::SlideMaster | Kind::SlideLayout) {
+                crate::format::presentation_values::check_background_alpha(props)
+                    .map_err(|e| e.with_format(FileFormat::Pptx))?;
+            }
+            // Explicit bounds and reflections override the frame inferred
+            // from connector ends, even if they match the old frame.
+            if kind == Kind::Connector
+                && let Some(driver) = fields.iter().position(|f| {
+                    matches!(
+                        f.key,
+                        "from" | "to" | "fromIdx" | "toIdx" | "fromSide" | "toSide"
+                    )
                 })
             {
-                return Err(error(
-                    Code::InvalidValue,
-                    "background already specifies an alpha channel",
-                ));
+                for (i, field) in fields.iter().enumerate() {
+                    if matches!(
+                        field.key,
+                        "x" | "y" | "width" | "height" | "flipH" | "flipV"
+                    ) {
+                        request.dependents.push((driver, i));
+                    }
+                }
             }
             request.include_paragraph_mark = kind == Kind::Paragraph
                 && fields

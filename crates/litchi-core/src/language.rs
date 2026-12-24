@@ -2,7 +2,7 @@
 //! tags WordprocessingML uses ([MS-LCID]).
 
 /// Every LCID with its tag. Lookups by tag ignore ASCII case.
-const TABLE: &[(u16, &str)] = &[
+static TABLE: &[(u16, &str)] = &[
     (0x0401, "ar-SA"),
     (0x0402, "bg-BG"),
     (0x0403, "ca-ES"),
