@@ -166,7 +166,7 @@ impl Workbook {
     /// drawing graph.
     pub fn drawing_elements(&self, sheet: usize) -> Result<Vec<Element>> {
         let worksheet = crate::part_edit::worksheet_uri(self, sheet)?;
-        crate::drawing::edit::eager_elements(&self.package, &worksheet)
+        litchi_spreadsheet_drawing::edit::eager_elements(&self.package, &worksheet)
     }
 
     /// Inspect media and chart links without decoding drawing objects.

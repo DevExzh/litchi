@@ -7,8 +7,8 @@
 use std::fmt::Write as _;
 use std::result::Result;
 
+use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_common::formula::render::{FormulaExpr, FormulaRenderBudget, FormulaRenderer};
-use litchi_iwa_protos::numbers_formula_codec;
 
 type RenderError<B> = <B as FormulaRenderBudget>::Error;
 type RenderResult<T, B> = Result<T, RenderError<B>>;

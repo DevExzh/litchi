@@ -151,7 +151,9 @@ pub(crate) fn try_set_merge(
         if let Some(assignments) = sheet_assignments {
             apply_sheet_assignments(file, &mut edit, &resolved.sheet_positions, &assignments)?;
         }
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit
+            .commit()
+            .map_err(|error| super::write::payload_error(native_error(error), props))?;
         Commit::from_native_with_limit(file, source, native, limits.max_snapshot_bytes()).map(Some)
     })();
     file.check_source_for_replay()?;

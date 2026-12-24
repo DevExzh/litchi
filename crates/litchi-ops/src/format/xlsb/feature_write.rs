@@ -2911,6 +2911,7 @@ fn apply_validation(
     operation: Operation,
 ) -> Result<()> {
     let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
+    let original_type = validation.validation_type;
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
         if *key == ValidationKey::Type {
@@ -2946,7 +2947,17 @@ fn apply_validation(
                 formula1_set = true;
                 validation.formula1 = arg
                     .text()
-                    .map(|value| validation_formula(name, &value, list))
+                    .map(|value| {
+                        // A reference list displays without the leading '='.
+                        // Keep its meaning even when the range changes too.
+                        if original_type == validation.validation_type
+                            && validation.formula1.as_ref() == Some(&value)
+                        {
+                            Ok(value)
+                        } else {
+                            validation_formula(name, &value, list)
+                        }
+                    })
                     .transpose()?;
                 validation.formula1_binary = None;
                 validation.list_formula = None;

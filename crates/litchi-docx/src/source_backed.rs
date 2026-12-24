@@ -3813,6 +3813,21 @@ impl Document {
         crate::textbox::load_text_boxes(xml)
     }
 
+    /// The boxes of [`Self::text_boxes`], each with its story.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the drawing markup is malformed.
+    pub fn text_box_stories(
+        &self,
+    ) -> Result<Vec<(crate::textbox::TextBox, Option<crate::textbox::Story>)>> {
+        self.check_selective_operation("document text boxes")?;
+        let DocumentPayload::Owned(xml) = &self.xml else {
+            unreachable!("managed document payload rejected above")
+        };
+        crate::textbox::load_with_stories(xml)
+    }
+
     /// Return the drawing objects of the main-story paragraphs in document
     /// order.
     ///

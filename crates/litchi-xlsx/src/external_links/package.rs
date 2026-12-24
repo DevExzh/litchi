@@ -478,7 +478,13 @@ pub fn validate_graph(package: &OpcPackage, limits: &SourceLimits) -> Result<()>
     for part in package.iter_parts().filter(|part| {
         part.content_type() == litchi_opc::constants::content_type::SML_EXTERNAL_LINK
     }) {
-        if !target_parts.contains(part.partname().as_str()) {
+        // A detached link may still be owned by an opaque relationship.
+        if !target_parts.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!(
                 "external-link part '{}' has no workbook owner",
                 part.partname()
@@ -539,7 +545,7 @@ fn apply_entries_in_place(
         }
         let workbook = package.get_part_mut(&workbook_uri)?;
         workbook.rels_mut().remove(&entry.relationship_id);
-        if !part_is_referenced(package, &entry.part_uri) {
+        if !package.inbound(&entry.part_uri).any() {
             package.remove_part(&entry.part_uri);
         }
     }
@@ -768,19 +774,6 @@ fn target_map(link: &Link) -> Result<HashMap<String, Target>> {
         }
     }
     Ok(targets)
-}
-
-fn part_is_referenced(package: &OpcPackage, part_uri: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-            .any(|relationship| {
-                relationship
-                    .target_partname()
-                    .is_ok_and(|target| target == *part_uri)
-            })
-    })
 }
 
 fn require_workbook(content_type: &str) -> Result<()> {
