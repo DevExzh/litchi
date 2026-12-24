@@ -39,6 +39,7 @@ pub(crate) fn decimal(value: f64, places: usize) -> String {
 
 /// A trailing alpha byte owns the opacity. Warning mode can then drop
 /// the redundant property and keep the complete color in either key order.
+#[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<()> {
     use crate::value::{Scalar, ValueType};
     use crate::{Code, Error};
@@ -92,6 +93,7 @@ pub(crate) fn check_background_alpha(props: &crate::Props<'_>) -> crate::Result<
 
 /// Presentation tab stops use twips for bare numbers. Alignment follows
 /// the [MS-PPT] TextTabTypeEnum order (left, center, right, decimal).
+#[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) fn tab_stops(value: Option<crate::value::Scalar<'_>>) -> crate::Result<Vec<(i32, u16)>> {
     use crate::value::Length;
     use crate::value::Scalar;
