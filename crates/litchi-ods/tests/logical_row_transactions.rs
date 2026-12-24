@@ -462,3 +462,44 @@ fn every_unrewritten_dependency_domain_is_refused_atomically() -> Result<()> {
     assert_eq!(style_edit.as_bytes(), style_source);
     Ok(())
 }
+
+#[test]
+fn physical_edits_count_rows_inside_titles_and_groups() -> Result<()> {
+    let body = concat!(
+        "<t:table-header-columns><t:table-column/></t:table-header-columns><t:table-column/>",
+        "<t:table-header-rows><t:table-row><table:table-cell><x:p>title</x:p></table:table-cell></t:table-row></t:table-header-rows>",
+        "<t:table-row><table:table-cell><x:p>middle</x:p></table:table-cell></t:table-row>",
+        "<t:table-row-group><t:table-rows><t:table-row><table:table-cell><x:p>end</x:p></table:table-cell></t:table-row></t:table-rows></t:table-row-group>"
+    );
+    let source = package_with_content(&ordinary_content(body).replace(
+        "xmlns:t=",
+        &format!("xmlns:table=\"{TABLE}\" xmlns:text=\"{TEXT}\" xmlns:t="),
+    ));
+    let snapshot = Package::from_bytes(&source)?;
+    let mut edit = snapshot.edit()?;
+    edit.set_cell_formula("Data", 0, 0, "of:=2+3")?;
+    edit.set_cell_style("Data", 2, 0, "Emphasis")?;
+    let book = Package::from_bytes(edit.as_bytes())?.workbook()?;
+    let sheet = book.sheet("Data").unwrap();
+    assert_eq!(
+        sheet.cell(0, 0).unwrap().formula.as_deref(),
+        Some("of:=2+3")
+    );
+    assert_eq!(sheet.cell(1, 0).unwrap().formula, None);
+    assert_eq!(
+        sheet.cell(2, 0).unwrap().style_name.as_deref(),
+        Some("Emphasis")
+    );
+    edit.append_row("Data", &text_row("last"))?;
+    assert_eq!(
+        logical_texts(edit.as_bytes())?,
+        ["title", "middle", "end", "last"]
+    );
+    edit.remove_row("Data", 2)?;
+    edit.remove_column("Data", 0)?;
+    assert_eq!(logical_texts(edit.as_bytes())?, ["title", "middle", "last"]);
+    let book = Package::from_bytes(edit.as_bytes())?.workbook()?;
+    assert!(!book.content_xml().contains("table-row-group"));
+    assert!(!book.content_xml().contains("table-header-columns"));
+    Ok(())
+}
