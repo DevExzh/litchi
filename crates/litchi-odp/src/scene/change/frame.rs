@@ -121,7 +121,7 @@ impl Planner<'_> {
         self.append_frame(index, markup)
     }
 
-    fn append_frame(&mut self, index: usize, markup: String) -> Result<()> {
+    pub(super) fn append_frame(&mut self, index: usize, markup: String) -> Result<()> {
         let page = self.page(index)?;
         if page.empty {
             return self.expand(page.range.clone(), &markup);
