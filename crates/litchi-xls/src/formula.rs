@@ -412,8 +412,9 @@ pub(crate) struct Formula3dSpan {
 
 /// Every reference of a fully validated token expression: the same-sheet
 /// `PtgRef`/`PtgArea` fields and the 3-D references with their XTI index.
-/// Defined-name operands (`PtgName`, `PtgNameX`) carry no coordinate and are
-/// accepted; shared-relative references and unknown tokens fail closed.
+/// Defined-name, array and `#REF!` operands (`PtgName`, `PtgNameX`,
+/// `PtgArray`, `PtgRefErr`, `PtgAreaErr`) carry no coordinate and are accepted;
+/// shared-relative references and unknown tokens fail closed.
 pub(crate) struct FormulaReferences {
     /// Same-sheet references.
     pub(crate) same_sheet: Vec<FormulaReferenceSpan>,
@@ -971,6 +972,20 @@ impl<'a> FormulaDecoder<'a> {
     fn decode_classified(&mut self, opcode: u8) -> Result<(), ()> {
         let base = (opcode & 0x1f) | 0x20;
         match base {
+            // Operands without an address: an array constant, whose values
+            // follow the tokens, and `#REF!` for a deleted cell or area.
+            // PtgElf* and PtgSxName (0x18) stay refused, because the first
+            // hold label positions a scan would miss and the second only
+            // occurs in PivotTables; PtgExp and PtgTbl are no expression.
+            0x20 | 0x2a | 0x2b if self.scan == ReferenceScan::Workbook => {
+                self.skip(match base {
+                    0x20 => 7,
+                    0x2a => 4,
+                    _ => 8,
+                })?;
+                self.push_text("_")
+            },
+            0x28 if self.scan == ReferenceScan::Workbook => self.skip(6),
             0x21 => {
                 let index = self.u16()?;
                 let metadata = function_metadata(index).ok_or(())?;

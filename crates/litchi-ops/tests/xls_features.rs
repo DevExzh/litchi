@@ -568,6 +568,23 @@ fn moving_a_validation_keeps_both_formula_targets() {
 }
 
 #[test]
+fn a_validation_of_a_deleted_area_moves() {
+    use litchi_ops::Key;
+    let file = litchi_ops::open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/spreadsheet/50939.xls").to_vec(),
+    )
+    .unwrap();
+    let path = "/sheet[1]/dataValidation[2]";
+    let moved = file.set(path, props! {Key::wire("ref")=>"Z40"}).unwrap();
+    let saved = litchi_ops::open_bytes(moved.to_bytes().unwrap()).unwrap();
+    assert_eq!(prop(&saved, path, "ref").as_deref(), Some("Z40"));
+    assert_eq!(
+        prop(&saved, path, "formula1"),
+        prop(&file, path, "formula1")
+    );
+}
+
+#[test]
 fn validations_autofilter_and_breaks() {
     let file = workbook()
         .add(

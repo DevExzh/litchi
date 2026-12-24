@@ -1,7 +1,7 @@
 //! Regression coverage for the BIFF8 data-validation owner.
 
 use super::codec::{parse_dv, parse_dval};
-use super::model::{ErrorStyle, Kind, Operator};
+use super::model::{ErrorStyle, Formula, Kind, Operator};
 use crate::Result;
 
 fn string(data: &mut Vec<u8>, value: &str) {
@@ -198,4 +198,32 @@ fn a_second_formula_the_operator_does_not_use_is_left_out() {
     assert!(unused.any_value && !unused.second);
     assert_eq!(rule.kind(), Kind::Any);
     assert!(rule.formula1().is_none() && rule.formula2().is_none());
+}
+
+#[test]
+fn operands_without_an_address_do_not_stop_a_move() {
+    // `#REF!` and its area, in each token class, stay as they are; the
+    // relative reference beside them keeps naming its cell.
+    for class in [0x00, 0x20, 0x40] {
+        for (base, length) in [(0x2A, 4), (0x2B, 8)] {
+            let mut tokens = vec![base + class];
+            tokens.resize(1 + length, 0);
+            tokens.extend_from_slice(&[0x24, 5, 0, 3, 0xC0, 0x03]);
+            let formula = Formula {
+                tokens: tokens.clone(),
+                rendered: None,
+            };
+            let at = 1 + length + 1;
+            tokens[at] = 3;
+            tokens[at + 2] = 2;
+            assert_eq!(formula.tokens_at((0, 0), (2, 1)), Some(tokens));
+        }
+    }
+    // Cached areas that failed carry a length only.
+    let tokens = vec![0x28, 0, 0, 0, 0, 5, 0, 0x24, 5, 0, 3, 0];
+    let formula = Formula {
+        tokens: tokens.clone(),
+        rendered: None,
+    };
+    assert_eq!(formula.tokens_at((0, 0), (2, 1)), Some(tokens));
 }
