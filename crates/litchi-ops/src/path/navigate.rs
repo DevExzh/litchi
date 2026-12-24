@@ -240,12 +240,47 @@ pub(crate) enum Select<'s> {
 pub(crate) struct Identities<'s> {
     predicates: &'s [Predicate<'s>],
     keys: &'static [Identity],
+    unique: bool,
 }
 
 impl<'s> Identities<'s> {
     /// Wraps predicates that are all identities of an element with `keys`.
     pub(crate) fn new(predicates: &'s [Predicate<'s>], keys: &'static [Identity]) -> Self {
-        Self { predicates, keys }
+        Self {
+            predicates,
+            keys,
+            unique: false,
+        }
+    }
+
+    /// Refuse a native identifier that several elements carry, instead of
+    /// taking the first. Raw paths keep the first.
+    pub(crate) fn only(mut self, unique: bool) -> Self {
+        self.unique = unique;
+        self
+    }
+
+    /// The first of the matching children.
+    ///
+    /// # Errors
+    ///
+    /// `invalid_path` when several match and the path must name exactly one.
+    pub(crate) fn pick(&self, mut matches: impl Iterator<Item = usize>) -> Result<Option<usize>> {
+        let first = matches.next();
+        self.sole(!self.unique || matches.next().is_none())?;
+        Ok(first)
+    }
+
+    /// Refuses a repeated identifier when the path must name exactly one.
+    pub(crate) fn sole(&self, sole: bool) -> Result<()> {
+        if sole || !self.unique {
+            return Ok(());
+        }
+        Err(crate::Error::new(
+            crate::Code::InvalidPath,
+            "several elements carry this identifier",
+        )
+        .with_suggestion("address the element by its position, such as [1]"))
     }
 
     /// Each identity with the value it must have, in path order.

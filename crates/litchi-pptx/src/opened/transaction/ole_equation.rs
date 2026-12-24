@@ -289,17 +289,10 @@ fn target(package: &OpcPackage, slide: &PackURI, id: &str) -> Result<Option<Pack
 
 /// How many relationships of the package name `part` as their target.
 fn references(package: &OpcPackage, part: &PackURI) -> usize {
-    let named = |relationship: &litchi_opc::Relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|target| target == *part)
-    };
-    package.rels().iter().filter(|r| named(r)).count()
-        + package
-            .iter_parts()
-            .map(|owner| owner.rels().iter().filter(|r| named(r)).count())
-            .sum::<usize>()
+    package
+        .inbound(part)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .count()
 }
 
 /// The element ranges of the VML shapes in `vml` whose `id` (or `o:spid`)
@@ -632,11 +625,10 @@ impl Edit {
             return Err(invalid("the equation text size must be 1 to 4000 points"));
         }
         let xml = self.working.get_part(&selected.part_name)?.blob().to_vec();
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             &xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let (pml, dml, rel) = conformance_namespaces(conformance);
         let (uri, object_relationship) = match conformance {
@@ -814,11 +806,10 @@ impl Edit {
             .cloned()
             .ok_or_else(|| refused(OPERATION, "the equation object has no picture fallback"))?;
 
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             &xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let mut candidate = self.working.clone();
         candidate.get_part_mut(&embedding)?.set_blob(object);

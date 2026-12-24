@@ -90,8 +90,8 @@ fn source_add_resolves_exact_layout_and_all_slide_placements() {
 
     let before = source.to_bytes().unwrap();
     let error = source
-        .add("/", slide("blank"))
-        .expect_err("layout matching is exact and case-sensitive");
+        .add("/", slide("missing"))
+        .expect_err("an unknown layout must fail");
     assert_eq!(error.code(), Code::NotFound);
     assert_eq!(source.to_bytes().unwrap(), before);
 
@@ -271,12 +271,11 @@ fn source_add_uses_the_same_layout_name_after_reopening_a_revision() {
 }
 
 #[test]
-fn source_add_keeps_format_and_source_diagnostics() {
+fn unknown_layout_lists_names() {
     let source = open_source(fixture());
-    let error = source
-        .add("/", NewNode::wire("slide"))
-        .expect_err("layout is required");
-    assert_eq!(error.code(), Code::MissingProperty);
+    let error = source.add("/", slide("missing")).unwrap_err();
+    assert_eq!(error.code(), Code::NotFound);
+    assert!(error.suggestion().unwrap().contains("Title Slide"));
     assert_eq!(error.format(), Some(FileFormat::Pptx));
     assert!(error.property_wire().is_some());
 }
@@ -398,8 +397,8 @@ fn slide_creation_properties_fail_atomically_before_publication() {
                 Code::InvalidArgument,
             ),
             (
-                NewNode::wire("slide").prop(litchi_ops::Key::wire("name"), "Missing layout"),
-                Code::MissingProperty,
+                slide("").prop(litchi_ops::Key::wire("name"), "Empty layout"),
+                Code::InvalidValue,
             ),
         ] {
             assert_eq!(source.add("/", node).unwrap_err().code(), code);
@@ -468,4 +467,145 @@ fn batches_preserve_creation_properties_and_isolate_invalid_items() {
         assert!(result.file().get("/slide[5]").is_err());
         assert_eq!(source.to_bytes().unwrap(), before);
     }
+}
+
+#[test]
+fn slide_layout_hints_follow_deck_order_and_staged_names() {
+    use litchi_ops::{Key, props};
+    let path = "/slide[1]";
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let source =
+            litchi_ops::open_bytes_with(empty_fixture(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let deck = source
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "Topic")
+                    .prop(Key::wire("text"), "Detail"),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(
+            slide_property(&deck, path, "layout").as_deref(),
+            Some("Title Slide")
+        );
+        for (index, expected) in [(1, "Topic"), (2, "Detail")] {
+            let shape = format!("{path}/shape[{index}]");
+            assert_eq!(
+                deck.get(&shape).unwrap().view().text().unwrap().as_deref(),
+                Some(expected)
+            );
+        }
+        for (hint, expected) in [
+            ("blank", "Blank"),
+            ("TiTle", "Title Slide"),
+            ("tWOoBJ", "Two Content"),
+            ("title_only", "Title Only"),
+            ("twoContent", "Two Content"),
+            ("3", "Section Header"),
+        ] {
+            let added = source.add("/", slide(hint)).unwrap().file;
+            assert_eq!(
+                slide_property(&added, path, "layout").as_deref(),
+                Some(expected)
+            );
+            let change = deck.set(path, props! {Key::wire("layout")=>hint}).unwrap();
+            assert_eq!(
+                slide_property(&change, path, "layout").as_deref(),
+                Some(expected)
+            );
+            assert_eq!(
+                change
+                    .set(path, props! {Key::wire("layout")=>hint})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                change.to_bytes().unwrap()
+            );
+        }
+        let changed = deck
+            .edit(|edit| {
+                edit.set("/slidelayout[2]", props! {Key::wire("name")=>"BLANK"})?;
+                edit.set(path, props! {Key::wire("layout")=>"BLANK"})?;
+                edit.set(path, props! {Key::wire("layout")=>"title"})
+            })
+            .unwrap();
+        assert_eq!(
+            slide_property(changed.file(), path, "layout").as_deref(),
+            Some("Title Slide")
+        );
+        let err = changed.file().add("/", slide("bLaNk")).unwrap_err();
+        let positions = err.suggestion().unwrap();
+        assert!(
+            positions.contains("2 (BLANK)") && positions.contains("7 (Blank)"),
+            "{positions}"
+        );
+        assert_eq!(
+            changed
+                .patch()
+                .inverse()
+                .apply(changed.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            deck.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_dump_restores_the_details_of_a_transition() {
+    use litchi_ops::{Key, props};
+    let source = open_source(fixture());
+    for value in [
+        "fade",
+        "fade-thru-black",
+        "push-right",
+        "wipe-up-slow",
+        "split-vertical-in",
+        "split-horizontal-out",
+        "cover-leftdown",
+        "wheel-8",
+        "morph-byword",
+        "vortex-down-1500",
+        "box-out",
+    ] {
+        let deck = source
+            .set("/slide[1]", props! { Key::wire("transition") => value })
+            .unwrap();
+        let dump = deck.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .all(|w| w.property_wire() != Some("transition")),
+            "{value}"
+        );
+        let restored = dump
+            .items()
+            .iter()
+            .filter_map(|item| item.props.as_ref())
+            .find_map(|props| props.get(Key::wire("transition")))
+            .and_then(|value| value.as_text())
+            .unwrap()
+            .to_owned();
+        let again = source
+            .set(
+                "/slide[1]",
+                props! { Key::wire("transition") => restored.as_str() },
+            )
+            .unwrap();
+        assert!(
+            again.to_bytes().unwrap() == deck.to_bytes().unwrap(),
+            "{value}: {restored}"
+        );
+    }
+    let error = source
+        .set(
+            "/slide[1]",
+            props! { Key::wire("transition") => "cube-left" },
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.suggestion().unwrap().contains("prism"));
 }

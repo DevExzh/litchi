@@ -78,7 +78,7 @@ fn unrepresentable_colors_are_refused() {
         (SHAPE, "lineGradient"),
     ] {
         for input in [
-            "00FF0080-0000FF-45",
+            "8000FF00-0000FF-45",
             "linear;#FF000080;0000FF;45",
             "80FF0000-0000FF",
             "80FF0000@0,FF0000@100,angle=40deg",
@@ -99,7 +99,7 @@ fn unrepresentable_colors_are_refused() {
 }
 
 #[test]
-fn opaque_argb_stops_are_only_supported_on_shapes() {
+fn opaque_argb_stops_match_rgb_stops() {
     let file = open_bytes(fixture(SHAPES)).unwrap();
     for (argb, rgb) in [
         ("FFFF0000-FF0000FF-45", "FF0000-0000FF-45"),
@@ -108,14 +108,14 @@ fn opaque_argb_stops_are_only_supported_on_shapes() {
             "000080@0,FF0000@100,angle=40deg",
         ),
     ] {
-        for key in ["gradient", "lineGradient"] {
-            let set = |paint: &str| file.set(SHAPE, props! {Key::wire(key)=>paint}).unwrap();
+        for (path, key) in [
+            (SHAPE, "gradient"),
+            (SHAPE, "lineGradient"),
+            (PATH, "background"),
+        ] {
+            let set = |paint: &str| file.set(path, props! {Key::wire(key)=>paint}).unwrap();
             assert!(set(argb).to_bytes().unwrap() == set(rgb).to_bytes().unwrap());
         }
-        assert!(
-            file.set(PATH, props! {Key::wire("background")=>argb})
-                .is_err()
-        );
     }
 }
 

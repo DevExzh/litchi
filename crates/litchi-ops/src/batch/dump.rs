@@ -27,6 +27,8 @@ mod charts;
 mod data_bars;
 #[cfg(feature = "xlsb")]
 mod xlsb;
+#[cfg(feature = "xlsx")]
+mod xlsx_tables;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -188,6 +190,10 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "rtf")]
+        if let File::Rtf(rtf) = self {
+            out.limit_rtf_scripts = rtf.near_replay_limit();
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self
             && rtf.has_section_settings()
@@ -370,6 +376,10 @@ struct Out {
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
     omitted_paragraph_properties: bool,
+    #[cfg(feature = "rtf")]
+    warned_rtf_scripts: bool,
+    #[cfg(feature = "rtf")]
+    limit_rtf_scripts: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
     format: FileFormat,
@@ -424,6 +434,10 @@ impl Out {
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
             omitted_paragraph_properties: false,
+            #[cfg(feature = "rtf")]
+            warned_rtf_scripts: false,
+            #[cfg(feature = "rtf")]
+            limit_rtf_scripts: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
             capabilities: Capabilities::of(format),
@@ -604,6 +618,18 @@ impl Out {
             if exclude.contains(&key) {
                 continue;
             }
+            #[cfg(feature = "rtf")]
+            if let Node::Rtf(rtf) = node
+                && element == ElementKind::Run
+                && rtf.skip_script_property(
+                    key,
+                    self.limit_rtf_scripts,
+                    &mut self.warned_rtf_scripts,
+                    &mut self.warnings,
+                )
+            {
+                continue;
+            }
             if self.format == FileFormat::Odt
                 && matches!(element, ElementKind::Run | ElementKind::Paragraph)
                 && (matches!(key, "font.latin" | "vertAlign")
@@ -746,7 +772,7 @@ impl Out {
                         && !text.starts_with('#');
                     #[cfg(feature = "rtf")]
                     if self.format == FileFormat::Rtf
-                        && key == "font"
+                        && (key == "font" || key.starts_with("font."))
                         && !litchi_rtf::edit::RunTables::can_append_font(&text)
                     {
                         dropped.push(key);
@@ -854,11 +880,9 @@ impl Out {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
         // These elements accept all writable properties on add.
-        if matches!(
-            (self.format, element),
-            (FileFormat::Rtf, ElementKind::Paragraph)
-                | (FileFormat::Odt, ElementKind::Run | ElementKind::Paragraph)
-        ) {
+        if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
+            && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+        {
             return Ok((add, Props::new()));
         }
         let middle = self.warnings.len();
@@ -1874,6 +1898,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let workbook_start = out.items.len();
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
+    #[cfg(feature = "xlsx")]
+    let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -1920,7 +1946,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
-        bars.collect(&child, sheets);
+        {
+            bars.collect(&child, sheets);
+            tables.collect(&child, sheets, out);
+        }
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.after_cells(out, node, sheets);
@@ -2064,6 +2093,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         }
         out.set("/", settings);
         bars.emit(out);
+        tables.emit(out);
     }
     Ok(())
 }
@@ -2195,18 +2225,6 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
-    #[cfg(feature = "xlsx")]
-    if let Some(node) = sheet.as_xlsx() {
-        let (tables, columns) = node.dump_omissions();
-        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
-            if omitted {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
-                ));
-            }
-        }
-    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

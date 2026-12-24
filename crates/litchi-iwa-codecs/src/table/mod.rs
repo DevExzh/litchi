@@ -3,6 +3,12 @@
 mod varint;
 
 #[doc(hidden)]
+pub mod cells;
+
+#[doc(hidden)]
+pub mod dimension;
+
+#[doc(hidden)]
 pub mod appearance;
 
 #[doc(hidden)]
@@ -31,3 +37,6 @@ pub mod sort_order;
 
 #[doc(hidden)]
 pub mod title;
+
+#[doc(hidden)]
+pub mod formula;

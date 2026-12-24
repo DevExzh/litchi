@@ -996,7 +996,7 @@ fn rgb(text: &str, property: &'static str) -> Result<Rgb> {
     }
 }
 
-/// Parse a series color: `RRGGBB` or `AARRGGBB`, `#` allowed.
+/// Parse a series color: `RRGGBB`, `AARRGGBB` or `#RRGGBBAA`.
 #[cfg_attr(
     not(any(feature = "pptx", feature = "xlsx")),
     allow(dead_code, reason = "DOCX charts have no series or axis nodes yet")
@@ -1005,10 +1005,19 @@ pub(crate) fn parse_color(text: &str, property: &'static str) -> Result<Argb> {
     argb(text, property)
 }
 
-/// `RRGGBB`, or `AARRGGBB` with an alpha byte (OfficeCLI's ARGB colors).
+/// `RRGGBB`, or `AARRGGBB` or `#RRGGBBAA` with an alpha byte, as OfficeCLI
+/// reads them.
 fn argb(text: &str, property: &'static str) -> Result<Argb> {
-    let color = text.trim().trim_start_matches('#');
+    let text = text.trim();
+    let color = text.trim_start_matches('#');
     if matches!(color.len(), 6 | 8) && color.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let argb;
+        let color = if color.len() == 8 && text.starts_with('#') {
+            argb = format!("{}{}", &color[6..], &color[..6]);
+            &argb
+        } else {
+            color
+        };
         color
             .parse()
             .map_err(|_| invalid("a chart color is not RRGGBB or AARRGGBB", property))

@@ -8,19 +8,17 @@
 
 use core::{cmp::Ordering, fmt, mem::size_of};
 
+use litchi_iwa_codecs::table::cells::storage::{
+    DecodeError, DecodeOptions, DecodeReport, StorageVisitor, TableDataListEntrySnapshot,
+    decode_table_data_list_entry_with_report, decode_table_data_list_segment_with_visitor,
+    decode_table_data_list_with_visitor,
+};
 use litchi_iwa_common::{
     WireLimits,
     varint::{encode_varint_into, encoded_len},
     wire::{WireField, parse_wire_fields},
 };
-use litchi_iwa_protos::{
-    numbers_table_cell_storage_codec::{
-        DecodeError, DecodeOptions, DecodeReport, StorageVisitor, TableDataListEntrySnapshot,
-        decode_table_data_list_entry_with_report, decode_table_data_list_segment_with_visitor,
-        decode_table_data_list_with_visitor,
-    },
-    tst,
-};
+use litchi_iwa_protos::tst;
 
 const ENTRY_FIELD: u32 = 3;
 const NEXT_LIST_ID_FIELD: u32 = 2;
@@ -2272,7 +2270,8 @@ mod tests {
         preparation_requirements, prepare_string_list, string_key_matches,
         string_segment_key_matches,
     };
-    use litchi_iwa_protos::{numbers_table_cell_storage_codec::DecodeOptions, tsp, tst};
+    use litchi_iwa_codecs::table::cells::storage::DecodeOptions;
+    use litchi_iwa_protos::{tsp, tst};
 
     fn string_list(next: u32, entries: &[(u32, u32, &str)]) -> Vec<u8> {
         tst::TableDataList {

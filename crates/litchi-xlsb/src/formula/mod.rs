@@ -48,3 +48,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub use codec::{Compiler, Parser, Resolution};
 pub(crate) use codec::{FormulaStreams, GroupFrame};
 pub use model::*;
+
+/// Wrap a reference expression with the operand class required by its owner.
+pub(crate) fn wrap_reference(tokens: &mut Vec<u8>, value: bool) -> Result<()> {
+    let [lo, hi] = u16::try_from(tokens.len())
+        .map_err(|_error| {
+            Error::InvalidFormula("reference expression exceeds the memory token length")
+        })?
+        .to_le_bytes();
+    let token = if value { 0x49 } else { ptg_types::PTG_MEM_FUNC };
+    tokens.splice(..0, [token, lo, hi]);
+    Ok(())
+}

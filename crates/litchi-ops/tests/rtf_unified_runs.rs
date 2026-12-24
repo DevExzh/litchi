@@ -191,6 +191,22 @@ fn run_capabilities_admit_sets_adds_and_removal_with_ordering_gaps() {
         "subscript",
         "vertAlign",
         "charSpacing",
+        "font.latin",
+        "font.ascii",
+        "font.hAnsi",
+        "font.ea",
+        "font.cs",
+        "font.asciiTheme",
+        "font.hAnsiTheme",
+        "font.eaTheme",
+        "font.csTheme",
+        "lang.latin",
+        "lang.ea",
+        "lang.cs",
+        "size.cs",
+        "bold.cs",
+        "italic.cs",
+        "kern",
     ];
     for property in run.properties() {
         assert!(property.get());

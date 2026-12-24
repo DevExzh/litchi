@@ -21,6 +21,7 @@ pub mod layout;
 pub(crate) use content::splice_sheet;
 pub mod runs;
 pub(crate) mod view;
+pub use litchi_core::selector::column_letters;
 pub use view::ViewChange;
 
 use std::collections::BTreeMap;
@@ -244,20 +245,6 @@ fn column_of(letters: &str) -> Option<u32> {
             .checked_add(u32::from(byte.to_ascii_uppercase() - b'A') + 1)?;
     }
     column.checked_sub(1).filter(|column| *column < MAX_COLUMNS)
-}
-
-/// The letters of a zero-based column.
-#[must_use]
-pub fn column_letters(column: u32) -> String {
-    let mut letters = Vec::new();
-    let mut value = column + 1;
-    while value > 0 {
-        let rem = (value - 1) % 26;
-        letters.push(b'A' + rem as u8);
-        value = (value - 1) / 26;
-    }
-    letters.reverse();
-    String::from_utf8(letters).unwrap_or_default()
 }
 
 /// A cell `A1` (dollar signs ignored) as zero-based `(row, column)`.
