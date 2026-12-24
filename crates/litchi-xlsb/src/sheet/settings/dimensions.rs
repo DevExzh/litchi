@@ -1,4 +1,7 @@
-//! Single row and column edits on the original worksheet stream.
+//! Row and column edits on the original worksheet stream.
+
+mod resize;
+pub use resize::Resize;
 
 use super::{Edit, Encoder, Error, Limits, Records, Result, kind};
 use crate::part_edit::splice;
@@ -176,6 +179,42 @@ fn outline_max(data: &mut [u8], limits: Limits, target: crate::raw::Kind) -> Res
     Ok(())
 }
 
+fn height(header: &mut [u8], value: Option<u16>, default: u16) -> Result<bool> {
+    if value.is_some_and(|h| h > 8192) {
+        return Err(Error::InvalidFormat("row height exceeds 8192 twips"));
+    }
+    let twips = value.unwrap_or(default).to_le_bytes();
+    let changed = header[8..10] != twips || (header[11] & 32 != 0) != value.is_some();
+    header[8..10].copy_from_slice(&twips);
+    flag(&mut header[11], 32, Some(value.is_some()));
+    Ok(changed)
+}
+
+fn width(info: &mut [u8; 18], value: Option<u16>, default: u16, missing: bool) -> bool {
+    let units = u32::from(value.unwrap_or(default)).to_le_bytes();
+    let resized = info[8..12] != units;
+    let old = info[16];
+    info[8..12].copy_from_slice(&units);
+    if value.is_none() || missing || resized {
+        flag(&mut info[16], 2, Some(value.is_some()));
+    }
+    if resized {
+        info[16] &= !4;
+    }
+    resized || info[16] != old
+}
+
+fn emit(
+    writer: &mut Encoder<&mut Vec<u8>>,
+    mut info: [u8; 18],
+    start: u32,
+    end: u32,
+) -> crate::raw::Result<()> {
+    info[..4].copy_from_slice(&start.to_le_bytes());
+    info[4..8].copy_from_slice(&end.to_le_bytes());
+    writer.write_record(kind::COL_INFO, &info)
+}
+
 impl Edit {
     /// Change a row while keeping its cell spans and style intact.
     pub fn set_row_layout(&mut self, sheet: usize, row: Row, layout: &Layout) -> Result<()> {
@@ -194,12 +233,8 @@ impl Edit {
             slot.payload
         };
         let mut changed = header.to_vec();
-        if let Some(height) = layout.size {
-            if height.is_some_and(|h| h > 8192) {
-                return Err(Error::InvalidFormat("row height exceeds 8192 twips"));
-            }
-            changed[8..10].copy_from_slice(&height.unwrap_or(slot.default).to_le_bytes());
-            flag(&mut changed[11], 32, Some(height.is_some()));
+        if let Some(size) = layout.size {
+            height(&mut changed, size, slot.default)?;
         }
         flag(&mut changed[11], 16, layout.hidden);
         layout.group(&mut changed[11], 8)?;
@@ -249,15 +284,8 @@ impl Edit {
             (read_u32_le_at(&original, 0)?, read_u32_le_at(&original, 4)?)
         };
         let mut changed = original;
-        if let Some(width) = layout.size {
-            changed[8..12].copy_from_slice(&u32::from(width.unwrap_or(slot.default)).to_le_bytes());
-            let resized = changed[8..12] != original[8..12];
-            if width.is_none() || slot.span.is_empty() || resized {
-                flag(&mut changed[16], 2, Some(width.is_some()));
-            }
-            if resized {
-                changed[16] &= !4;
-            }
+        if let Some(size) = layout.size {
+            width(&mut changed, size, slot.default, slot.span.is_empty());
         }
         flag(&mut changed[16], 1, layout.hidden);
         flag(&mut changed[16], 4, best_fit);
@@ -283,17 +311,12 @@ impl Edit {
         if slot.wrap {
             writer.write_record(kind::BEGIN_COL_INFOS, &[])?;
         }
-        let mut emit = |mut info: [u8; 18], start: u32, end: u32| {
-            info[..4].copy_from_slice(&start.to_le_bytes());
-            info[4..8].copy_from_slice(&end.to_le_bytes());
-            writer.write_record(kind::COL_INFO, &info)
-        };
         if first < index {
-            emit(original, first, index - 1)?;
+            emit(&mut writer, original, first, index - 1)?;
         }
-        emit(changed, index, index)?;
+        emit(&mut writer, changed, index, index)?;
         if last > index {
-            emit(original, index + 1, last)?;
+            emit(&mut writer, original, index + 1, last)?;
         }
         if slot.wrap {
             writer.write_record(kind::END_COL_INFOS, &[])?;
