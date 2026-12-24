@@ -2779,10 +2779,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
     };
     entries[SlideKey::Transition as usize] = Entry {
         spec: SLIDE_PROPS[SlideKey::Transition as usize],
-        // Set only: a source-backed slide insertion refuses markup
-        // compatibility in the new slide, which Morph and the PowerPoint
-        // 2010+ effects need; set the transition after adding the slide.
-        access: Access::Set(SlideProperty::Transition),
+        access: Access::SetAndAdd(SlideProperty::Transition),
         constraint: Constraint::None,
         clear: true,
     };

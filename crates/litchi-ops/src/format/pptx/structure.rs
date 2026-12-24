@@ -15,6 +15,38 @@ use litchi_core::{FileFormat, Position};
 use std::sync::Arc;
 
 impl Pptx {
+    #[cold]
+    pub(super) fn layout_error(&self, cause: litchi_pptx::Error, key: &str) -> Error {
+        let err = match cause {
+            litchi_pptx::Error::SlideLayoutNameNotFound(_) => super::write::native_error(cause),
+            litchi_pptx::Error::AmbiguousSlideLayoutName { .. } => {
+                error(Code::InvalidValue, "ambiguous slide layout name")
+            },
+            _ => return super::write::native_error(cause),
+        }
+        .with_property_wire(key.to_owned());
+        let mut names = Vec::new();
+        match &self.0.owner {
+            PptxOwner::Source(presentation) => {
+                for master in 0..self.masters_in_catalog().unwrap_or_default() {
+                    if let Ok(Some(layouts)) = presentation.layouts(Position::new(master)) {
+                        names.extend(
+                            layouts
+                                .iter()
+                                .filter_map(|layout| layout.name().map(str::to_owned)),
+                        );
+                    }
+                }
+            },
+            PptxOwner::Eager(package) => {
+                if let Ok(layouts) = package.presentation().and_then(|p| p.slide_layouts()) {
+                    names.extend(layouts.iter().filter_map(|layout| layout.name().ok()));
+                }
+            },
+        }
+        err.with_suggestion(format!("available layouts are {}", names.join(", ")))
+    }
+
     /// Whether this owner can add an empty slide through the source-native
     /// transaction.  Source owners retain the original package and can stage
     /// the presentation binding plus a fresh slide/layout relationship.
@@ -281,10 +313,12 @@ impl Pptx {
         }
         debug_assert!(node.kind_name().eq_ignore_ascii_case("slide"));
         let mut layout = None;
+        let mut layout_key = "layout";
         let mut name = None;
         let mut hidden = None;
         let mut background = None;
         let mut advance = super::advance::Advance::default();
+        let mut transition = None;
         // OfficeCLI's title and body shorthand.
         let mut title = None;
         let mut body = None;
@@ -301,7 +335,7 @@ impl Pptx {
                 )
                 .with_property_wire(entry.spec.name));
             }
-            entry.prepare(Operation::Add, value, |property, value| {
+            let prepared = entry.prepare(Operation::Add, value, |property, value| {
                 match property {
                     SlideProperty::Layout
                     | SlideProperty::Name
@@ -328,7 +362,10 @@ impl Pptx {
                             .map_err(|source| Error::from(TxError::Allocation { source }))?;
                         owned.push_str(value);
                         match property {
-                            SlideProperty::Layout => layout = Some(owned),
+                            SlideProperty::Layout => {
+                                layout = Some(owned);
+                                layout_key = key.as_str();
+                            },
                             SlideProperty::Name => name = Some(owned),
                             SlideProperty::Title => title = Some(owned),
                             SlideProperty::Text => body = Some(owned),
@@ -349,7 +386,9 @@ impl Pptx {
                         advance.assign(property, value)
                     },
                     SlideProperty::Notes => unreachable!("notes are not an add setter"),
-                    SlideProperty::Transition => unreachable!("transitions are not an add setter"),
+                    SlideProperty::Transition => {
+                        transition = Some(super::write::transition::assignment(value)?)
+                    },
                     SlideProperty::Hidden => {
                         let Some(Scalar::Bool(value)) = value else {
                             unreachable!("slide visibility coercion")
@@ -364,15 +403,23 @@ impl Pptx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        let layout = layout.ok_or_else(|| {
-            error(
-                Code::MissingProperty,
-                "slide insertion requires an exact layout name",
+        if advance.assigned() && matches!(transition, Some(None)) {
+            return Err(error(
+                Code::InvalidValue,
+                "cannot clear the transition and assign its timing together",
             )
-            .with_property_wire("layout")
-        })?;
+            .with_property_wire("transition"));
+        }
+        let transition = if advance.assigned() {
+            advance.apply(transition.flatten())
+        } else {
+            transition.flatten()
+        };
+        // Explicit empty values fail the registry's NotEmpty check.
+        let layout = layout.unwrap_or_default();
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let count = self.slides_in_catalog()?;
         let relative = |path: &PathArg<'_>| -> Result<usize> {
@@ -411,7 +458,7 @@ impl Pptx {
         // promoted for a slide added with `title` or `text`, as comment and
         // notes writes promote it.
         let shorthand =
-            title.is_some() || body.is_some() || advance.assigned() || background.is_some();
+            title.is_some() || body.is_some() || transition.is_some() || background.is_some();
         let native_limit = native_snapshot_budget(limits);
         let (target, proof, after, inserted) = match &source {
             Editable::Source(_) | Editable::Eager(_) if shorthand => {
@@ -419,12 +466,14 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                let (_, inserted) = edit
+                    .insert_slide_located(Position::new(index), &layout)
+                    .map_err(|e| self.layout_error(e, layout_key))?;
                 edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 if let Some(bg) = &background {
                     edit.set_slide_backgrounds(&[inserted], bg)?;
                 }
-                if let Some(transition) = advance.apply(None) {
+                if let Some(transition) = transition {
                     edit.set_slide_transition(inserted, Some(&transition))?;
                 }
                 if let Some(title) = &title {
@@ -458,7 +507,9 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                let (_, inserted) = edit
+                    .insert_slide_located(Position::new(index), &layout)
+                    .map_err(|e| self.layout_error(e, layout_key))?;
                 edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let after = self.adopt_source(target.clone())?;
@@ -473,7 +524,9 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_limit))
                     .map_err(super::write::native_error)?;
-                let (_, inserted) = edit.insert_slide_located(Position::new(index), &layout)?;
+                let (_, inserted) = edit
+                    .insert_slide_located(Position::new(index), &layout)
+                    .map_err(|e| self.layout_error(e, layout_key))?;
                 edit.set_slide_properties(inserted, name.as_deref(), hidden)?;
                 let (target, patch) = edit.commit()?.into_parts();
                 let target = Arc::new(target);

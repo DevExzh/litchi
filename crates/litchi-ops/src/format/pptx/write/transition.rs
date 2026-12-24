@@ -24,6 +24,23 @@ fn invalid(message: &'static str) -> Error {
         .with_suggestion("use TYPE[-DIRECTION][-SPEED|-MS], for example fade, push-right or split-vertical-in, or none")
 }
 
+#[cfg(feature = "pptx")]
+pub(in crate::format::pptx) fn assignment(
+    value: Option<crate::value::Scalar<'_>>,
+) -> Result<Option<Transition>> {
+    let Some(crate::value::Scalar::Text(text)) = value else {
+        return Ok(None);
+    };
+    parse(text).map_err(|err| {
+        if err.code() == Code::UnsupportedCapability {
+            error(Code::UnsupportedProperty, "the transition is not supported")
+                .with_property_wire("transition")
+        } else {
+            err
+        }
+    })
+}
+
 /// Parse `text`; `Ok(None)` removes the transition.
 pub(in crate::format) fn parse(text: &str) -> Result<Option<Transition>> {
     let text = text.trim();

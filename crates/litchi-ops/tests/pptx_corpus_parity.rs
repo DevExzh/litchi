@@ -219,14 +219,27 @@ fn slide_transitions_set_and_clear() {
         assert_eq!(error.property_wire(), Some("transition"));
         assert_eq!(file.to_bytes().unwrap(), bytes);
 
-        // A transition is set after the slide is added, not on `add`.
-        let node = NewNode::wire("slide")
-            .with_props(props! { litchi_ops::Key::wire("layout") => "Blank", litchi_ops::Key::wire("transition") => "fade" })
-            .unwrap();
-        assert_eq!(
-            file.add("/", node).unwrap_err().code(),
-            Code::UnsupportedProperty
-        );
+        for effect in ["fade", "morph"] {
+            let node = NewNode::wire("slide")
+                .prop(litchi_ops::Key::wire("advanceTime"), 1250)
+                .prop(litchi_ops::Key::wire("transition"), effect)
+                .prop(litchi_ops::Key::wire("advanceClick"), false);
+            let result = file.add("/", node).unwrap().file;
+            let reopened = open(&result.to_bytes().unwrap(), eager);
+            assert_eq!(
+                prop(&reopened, "/slide[2]", "advanceTime").as_deref(),
+                Some("1250")
+            );
+            assert_eq!(
+                prop(&reopened, "/slide[2]", "advanceClick").as_deref(),
+                Some("false")
+            );
+            assert!(
+                prop(&reopened, "/slide[2]", "transition")
+                    .unwrap()
+                    .starts_with(effect)
+            );
+        }
     }
 }
 

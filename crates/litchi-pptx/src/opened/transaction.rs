@@ -395,8 +395,11 @@ impl Edit {
         position: litchi_core::Position,
         layout_name: &str,
     ) -> Result<Slide> {
-        self.insert_slide_located(position, layout_name)
-            .map(|(slide, _)| slide)
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Exact(layout_name),
+        )
+        .map(|(slide, _)| slide)
     }
 
     /// Insert a slide and locate its new package identity in the staged order.
@@ -405,6 +408,17 @@ impl Edit {
         &mut self,
         position: litchi_core::Position,
         layout_name: &str,
+    ) -> Result<(Slide, litchi_core::Position)> {
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Hint(layout_name),
+        )
+    }
+
+    fn insert_selected(
+        &mut self,
+        position: litchi_core::Position,
+        layout_name: crate::master_layout::selection::Selector<'_>,
     ) -> Result<(Slide, litchi_core::Position)> {
         self.ensure_ready()?;
         let (limits, physical_source_provenance) = {
