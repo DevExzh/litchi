@@ -29,6 +29,7 @@ use crate::value::Scalar;
 /// semantic equality without serializing and reopening the workbook.
 pub(crate) struct Commit {
     pub(crate) check_settings_ownership: bool,
+    pub(crate) skipped_anchors: bool,
     after_xlsx: Xlsx,
     source: xlsx::Package,
     target: xlsx::Package,
@@ -91,6 +92,7 @@ impl Commit {
             };
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx,
                 source,
                 target,
@@ -145,6 +147,7 @@ impl Commit {
             }
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx: base.clone(),
                 source: original,
                 target,
@@ -160,6 +163,7 @@ impl Commit {
             .saturating_add(native_patch_bytes);
         let commit = Self {
             check_settings_ownership: false,
+            skipped_anchors: false,
             after_xlsx,
             source,
             target,
@@ -3597,6 +3601,7 @@ pub(crate) mod coalesce {
                         base.clone(),
                         Commit {
                             check_settings_ownership: false,
+                            skipped_anchors: false,
                             after_xlsx: base.clone(),
                             source: original.clone(),
                             target,

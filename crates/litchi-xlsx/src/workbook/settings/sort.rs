@@ -8,6 +8,7 @@ use litchi_opc::PackURI;
 use quick_xml::events::Event;
 use std::ops::Range;
 
+mod anchors;
 mod plan;
 mod related;
 mod state;
@@ -59,9 +60,30 @@ impl Package {
         header: Option<bool>,
         options: EditOptions,
     ) -> Result<crate::opc::Commit> {
+        let (commit, skipped) =
+            self.sort_rows_with_diagnostics(position, range, keys, header, options)?;
+        if skipped {
+            return Err(refused("some drawing anchors cannot follow their rows"));
+        }
+        Ok(commit)
+    }
+
+    /// Sort as in [Self::sort_rows] and report whether unsafe drawing
+    /// anchors remained in place. The boolean is true for a partial drawing move.
+    ///
+    /// # Errors
+    /// Returns the errors of [Self::sort_rows] except for skipped drawing anchors.
+    pub fn sort_rows_with_diagnostics(
+        &self,
+        position: usize,
+        range: Option<Rect>,
+        keys: &[(ColumnIndex, bool)],
+        header: Option<bool>,
+        options: EditOptions,
+    ) -> Result<(crate::opc::Commit, bool)> {
         let mut staged = Staged::new_with_options(self, "sort", options)?;
-        self.apply_sort(&mut staged, position, range, keys, header)?;
-        Ok(crate::opc::Commit::new(staged.commit()?))
+        let skipped = self.apply_sort(&mut staged, position, range, keys, header)?;
+        Ok((crate::opc::Commit::new(staged.commit()?), skipped))
     }
 
     fn apply_sort(
@@ -71,7 +93,7 @@ impl Package {
         range: Option<Rect>,
         keys: &[Key],
         header: Option<bool>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let uri = staged.worksheet(position)?;
         let book = self.workbook_ref();
         let sheet = book
@@ -86,7 +108,8 @@ impl Package {
         }
         let xml = staged.blob(&uri)?;
         if keys.is_empty() {
-            return state::clear(staged, &sheet, &uri, range);
+            state::clear(staged, &sheet, &uri, range)?;
+            return Ok(false);
         }
         let filter = state::filter(xml)?;
         let requested = match range {
@@ -156,9 +179,10 @@ impl Package {
         }
         let order = Order::new(&sheet, area, keys, book.date_system())?;
         if same.is_some() && !order.changed() {
-            return Ok(());
+            return Ok(false);
         }
         let mut bytes = raw::worksheet::edit::sort::reorder(xml, &sheet, requested, &order)?;
+        let mut skipped = false;
         if order.changed() {
             if memchr::memmem::find(&bytes, b"hyperlink").is_some()
                 || memchr::memmem::find(&bytes, b"dataValidation").is_some()
@@ -166,6 +190,9 @@ impl Package {
                 bytes = order.references(&bytes)?;
             }
             order.notes(staged, &uri)?;
+            // Drawing edits stage only after all marker splices are ready.
+            // An unreadable drawing stays intact and gets one warning.
+            skipped = order.drawings(self, staged, &sheet, &uri).unwrap_or(true);
             let main = guard::owner(self.opc())?;
             staged.replace_blob(main.partname(), raw::recalc::invalidate(main.blob())?)?;
             crate::workbook::edit::drop_chain(book, staged)?;
@@ -173,7 +200,7 @@ impl Package {
         if same.is_some() {
             // Preserve unmodelled sort attributes when only the rows changed.
             staged.replace_blob(&uri, bytes)?;
-            return Ok(());
+            return Ok(skipped);
         }
         if let Some(part) = table {
             let name = PackURI::new(part.part_name())?;
@@ -188,6 +215,6 @@ impl Package {
             bytes = state::write(&bytes, area, keys, false, filtered)?;
         }
         staged.replace_blob(&uri, bytes)?;
-        Ok(())
+        Ok(skipped)
     }
 }

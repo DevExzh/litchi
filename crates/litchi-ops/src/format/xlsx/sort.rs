@@ -139,8 +139,8 @@ pub(super) fn set(
         (commit.into_parts().2, bytes)
     };
     let options = super::feature_write::part_edit_options(&input, max);
-    let native = input
-        .sort_rows(position, area, &keys, header, options)
+    let (native, skipped) = input
+        .sort_rows_with_diagnostics(position, area, &keys, header, options)
         .map_err(|e| {
             Error::from(e)
                 .with_format(FileFormat::Xlsx)
@@ -149,7 +149,9 @@ pub(super) fn set(
     proof = proof.saturating_add(native.patch().retained_bytes());
     let after = native.into_package();
     let changed = !source.same_content(&after)?;
-    file.publish_with_limit(source, after, changed, proof, max)
+    let mut commit = file.publish_with_limit(source, after, changed, proof, max)?;
+    commit.skipped_anchors = skipped;
+    Ok(commit)
 }
 
 fn display(state: &SortState) -> Option<(Rect, String)> {

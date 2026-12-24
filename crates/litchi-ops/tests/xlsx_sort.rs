@@ -311,3 +311,6 @@ fn validation_formula_moves_relative_to_its_new_anchor() {
 
 #[path = "xlsx_sort/reapply.rs"]
 mod reapply;
+
+#[path = "xlsx_sort/drawings.rs"]
+mod drawings;
