@@ -204,6 +204,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "row" => XLSX_ROW_ALIASES,
             "col" => XLSX_COLUMN_ALIASES,
             "picture" => XLSX_PICTURE_ALIASES,
+            "table" => crate::format::xlsx::tables::ALIASES,
             _ => &[],
         };
     }

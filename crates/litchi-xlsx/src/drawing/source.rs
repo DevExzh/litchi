@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use litchi_core::xml::ReaderOrigin;
 use litchi_drawingml::svg_blip::{self, Namespace, NamespaceContext, SvgBlip};
+use litchi_ooxml_common::xml::prefix::{Binding, XML_NAMESPACE, XMLNS_NAMESPACE, resolve_prefix};
 use litchi_spreadsheet_drawing::shape::{
     Anchor as DrawingAnchor, CellMarker, EditAs, Emu, EmuExtent, EmuOffset,
 };
@@ -38,8 +39,6 @@ const STRICT_RELATIONSHIPS: &[u8] = b"http://purl.oclc.org/ooxml/officeDocument/
 const SVG_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/drawing/2016/SVG/main";
 const SVG_EXTENSION_URI: &[u8] = b"{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
-const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &[u8] = b"http://www.w3.org/2000/xmlns/";
 
 /// The source member's bounded XML ceiling.
 pub const MAX_XML_BYTES: usize = 32 * 1024 * 1024;
@@ -2818,13 +2817,6 @@ impl Default for ScanLimits {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Binding {
-    prefix: Vec<u8>,
-    uri: Vec<u8>,
-    depth: usize,
-}
-
 /// Active namespace bindings.  Bindings are pushed once and popped once; a
 /// candidate stores an `Arc` chain instead of cloning the full active scope on
 /// every XML event.
@@ -2998,7 +2990,7 @@ impl Namespaces {
     fn resolve_element(&self, name: QName<'_>) -> Result<Option<&[u8]>> {
         let (_, prefix) = name.decompose();
         match prefix {
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), true),
+            Some(prefix) => resolve_prefix(&self.by_prefix, prefix.as_ref(), true).map_err(invalid),
             None => Ok(self
                 .by_prefix
                 .get(&[][..])
@@ -3011,23 +3003,10 @@ impl Namespaces {
         let (_, prefix) = name.decompose();
         match prefix {
             None => Ok(None),
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), false),
+            Some(prefix) => {
+                resolve_prefix(&self.by_prefix, prefix.as_ref(), false).map_err(invalid)
+            },
         }
-    }
-
-    fn resolve_prefix(&self, prefix: &[u8], prefixed: bool) -> Result<Option<&[u8]>> {
-        if prefix == b"xml" {
-            return Ok(Some(XML_NAMESPACE));
-        }
-        let Some(binding) = self.by_prefix.get(prefix).and_then(|stack| stack.last()) else {
-            return Err(invalid("XML name uses an unbound namespace prefix"));
-        };
-        if binding.uri.is_empty() && prefixed {
-            return Err(invalid(
-                "a prefixed XML name cannot use an empty namespace binding",
-            ));
-        }
-        Ok((!binding.uri.is_empty()).then_some(binding.uri.as_slice()))
     }
 }
 
@@ -3474,7 +3453,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
     if bytes.windows(3).any(|window| window == b"]]>") {
         return Err(invalid("XML text contains the forbidden ]]> delimiter"));
     }
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("XML text contains an invalid XML character"))
@@ -3483,7 +3462,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
 
 fn validate_xml_characters(bytes: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(bytes).map_err(|error| Error::Invalid(error.to_string()))?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("XML value contains an invalid XML character"))
@@ -3646,13 +3625,6 @@ fn trim_xml_schema_whitespace(value: &str) -> &str {
     value.trim_matches([' ', '\t', '\r', '\n'])
 }
 
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
-}
-
 fn is_xml_whitespace(bytes: &[u8]) -> bool {
     bytes
         .iter()
@@ -3677,21 +3649,7 @@ fn namespace_uri_escaped_len(value: &[u8]) -> Result<usize> {
 
 fn push_namespace_uri(output: &mut Vec<u8>, value: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(value).map_err(|error| Error::Invalid(error.to_string()))?;
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(output, value);
     Ok(())
 }
 

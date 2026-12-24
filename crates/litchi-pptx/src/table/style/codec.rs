@@ -8,6 +8,7 @@ use super::{
 };
 use crate::Result;
 use litchi_core::xml::ReaderOrigin;
+pub(super) use litchi_core::xml::is_xml_char as xml_char;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
@@ -822,11 +823,6 @@ fn append(output: &mut String, value: &str) -> Result<()> {
         .map_err(|source| allocation("table-style XML encoding", source))?;
     output.push_str(value);
     Ok(())
-}
-
-pub(super) fn xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(value as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x10_FFFF)
 }
 
 fn checked_depth(depth: usize) -> Result<usize> {

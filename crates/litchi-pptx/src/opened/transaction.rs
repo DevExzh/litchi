@@ -23,6 +23,7 @@ mod text;
 mod theme;
 
 pub use background::BackgroundEdit;
+use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
@@ -407,8 +408,11 @@ impl Edit {
         position: litchi_core::Position,
         layout_name: &str,
     ) -> Result<Slide> {
-        self.insert_slide_located(position, layout_name)
-            .map(|(slide, _)| slide)
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Exact(layout_name),
+        )
+        .map(|(slide, _)| slide)
     }
 
     /// Insert a slide and locate its new package identity in the staged order.
@@ -417,6 +421,17 @@ impl Edit {
         &mut self,
         position: litchi_core::Position,
         layout_name: &str,
+    ) -> Result<(Slide, litchi_core::Position)> {
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Hint(layout_name),
+        )
+    }
+
+    fn insert_selected(
+        &mut self,
+        position: litchi_core::Position,
+        layout_name: crate::master_layout::selection::Selector<'_>,
     ) -> Result<(Slide, litchi_core::Position)> {
         self.ensure_ready()?;
         let (limits, physical_source_provenance) = {
@@ -1313,11 +1328,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "text box")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = text_shape_fragment(
             preset,
@@ -1353,11 +1367,10 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let id = next_shape_id(&crate::shape::Scene::read(xml, limits)?, "connector")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let (pml, dml, _) = conformance_namespaces(conformance);
         let (x, y, cx, cy) = bounds;
@@ -1420,11 +1433,10 @@ impl Edit {
                 ));
             }
         }
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let next = super::property_guard::connector(
             xml,
@@ -1520,11 +1532,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "picture")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let part_name = available_transfer_name(&preferred, &transfer_reservations(&self.working))?;
         let mut candidate = self.working.clone();
@@ -1758,19 +1769,16 @@ impl Edit {
             destination_xml,
         );
         let floor = if plain {
-            let source_conformance = crate::media_parts::document_conformance_with_limits(
+            let source_conformance = crate::media_parts::edit_conformance(
                 source_owner.blob(),
-                source
-                    .semantic_limits()
-                    .media_parts()
-                    .constrained_by_source(source.package.read_limits()),
+                source.semantic_limits().media_parts(),
+                source.package.read_limits(),
             )?;
             if source_conformance
-                != crate::media_parts::document_conformance_with_limits(
+                != crate::media_parts::edit_conformance(
                     destination_xml,
-                    self.semantic_limits()
-                        .media_parts()
-                        .constrained_by_source(candidate.read_limits()),
+                    self.semantic_limits().media_parts(),
+                    candidate.read_limits(),
                 )?
             {
                 return Err(Error::refused(
@@ -2158,11 +2166,10 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "table")?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = table_fragment(
             cells,
@@ -2334,11 +2341,10 @@ impl Edit {
             .get_part_mut(&selected.part_name)?
             .relate_to(&chart_ref, relationship_type);
         let owner = candidate.get_part(&selected.part_name)?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = chart_frame(
             shape_id,
@@ -3184,11 +3190,10 @@ impl Edit {
         let owner = self.working.get_part(&selected.part_name)?;
         let scene = crate::shape::Scene::read(owner.blob(), self.semantic_limits().shape())?;
         let shape_id = next_shape_id(&scene, label)?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment =
             preset_shape_fragment(preset, label, bounds, fill_color, shape_id, conformance)?;
@@ -3488,26 +3493,7 @@ fn remove_unreferenced_dependencies(package: &mut OpcPackage, roots: Vec<PackURI
             Err(litchi_opc::OpcError::PartNotFound(_)) => continue,
             Err(error) => return Err(error.into()),
         }
-        if package
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-            .any(|relationship| {
-                relationship
-                    .target_partname()
-                    .is_ok_and(|target| target == name)
-            })
-            || package.iter_parts().any(|part| {
-                part.rels()
-                    .iter()
-                    .filter(|relationship| !relationship.is_external())
-                    .any(|relationship| {
-                        relationship
-                            .target_partname()
-                            .is_ok_and(|target| target == name)
-                    })
-            })
-        {
+        if package.inbound(&name).any() {
             continue;
         }
         let dependencies: Vec<_> = package
@@ -4024,7 +4010,7 @@ fn validate_shape_text(text: &str, limits: super::Limits, label: &str) -> Result
             maximum: limits.max_text_bytes(),
         });
     }
-    if !text.chars().all(is_xml_char) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid(format!(
             "opened-presentation {label} contains an invalid XML character"
         )));
@@ -4298,10 +4284,6 @@ fn table_fragment(
     }
     xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     Ok(xml)
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 fn plan_transfer(

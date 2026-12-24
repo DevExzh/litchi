@@ -42,37 +42,36 @@ pub(crate) fn is_reference_syntax(expr: &Expr) -> bool {
 pub(crate) fn evaluate_with_origin(
     ctx: EvalCtx<'_>,
     current_sheet: &str,
-    expr: &Expr,
+    mut expr: &Expr,
 ) -> Result<(CellValue, bool)> {
-    let Expr::FunctionCall { name, args } = expr else {
-        let from_reference = is_reference_syntax(expr);
-        return Ok((
-            evaluate_expression(ctx, current_sheet, expr)?,
-            from_reference,
-        ));
-    };
-    let branch = match name.as_str() {
-        "IF" => super::logical::if_branch(ctx, current_sheet, args)?,
-        "IFS" => super::logical::ifs_branch(ctx, current_sheet, args)?,
-        "SWITCH" => super::logical::switch_branch(ctx, current_sheet, args)?,
-        "CHOOSE" => super::lookup::choose_branch(ctx, current_sheet, args)?,
-        "INDEX" => {
-            let from_reference = args.first().is_some_and(is_reference_syntax);
-            return Ok((
-                evaluate_expression(ctx, current_sheet, expr)?,
-                from_reference,
-            ));
-        },
-        "XLOOKUP" => match super::lookup::xlookup_branch(ctx, current_sheet, args)? {
-            (Branch::Value(value), from_reference) => return Ok((value, from_reference)),
-            (branch, _) => branch,
-        },
-        _ => return Ok((evaluate_expression(ctx, current_sheet, expr)?, false)),
-    };
-    match branch {
-        Branch::Expr(chosen) => evaluate_with_origin(ctx, current_sheet, chosen),
-        Branch::Value(value) => Ok((value, false)),
+    while let Expr::FunctionCall { name, args } = expr {
+        let branch = match name.as_str() {
+            "IF" => super::logical::if_branch(ctx, current_sheet, args)?,
+            "IFS" => super::logical::ifs_branch(ctx, current_sheet, args)?,
+            "SWITCH" => super::logical::switch_branch(ctx, current_sheet, args)?,
+            "CHOOSE" => super::lookup::choose_branch(ctx, current_sheet, args)?,
+            "INDEX" => {
+                let from_reference = args.first().is_some_and(is_reference_syntax);
+                return Ok((
+                    evaluate_expression(ctx, current_sheet, expr)?,
+                    from_reference,
+                ));
+            },
+            "XLOOKUP" => match super::lookup::xlookup_branch(ctx, current_sheet, args)? {
+                (Branch::Value(value), from_reference) => return Ok((value, from_reference)),
+                (branch, _) => branch,
+            },
+            _ => return Ok((evaluate_expression(ctx, current_sheet, expr)?, false)),
+        };
+        match branch {
+            Branch::Expr(chosen) => expr = chosen,
+            Branch::Value(value) => return Ok((value, false)),
+        }
     }
+    Ok((
+        evaluate_expression(ctx, current_sheet, expr)?,
+        is_reference_syntax(expr),
+    ))
 }
 
 /// Visit each value an aggregate argument supplies, with whether it came

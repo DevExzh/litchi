@@ -3,7 +3,7 @@
 use super::super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{
     CellAssignments, NativeFormat, NativeScalar, WRITE_ENTRY_OVERHEAD, allocation,
-    caller_value_error, is_xml_10_character, staged_limit,
+    caller_value_error, staged_limit,
 };
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::{fill::normalize_fill_pattern_value, spec::FILL_PATTERN};
@@ -204,6 +204,8 @@ pub(super) fn admit_cell_properties(
                         let Some(Scalar::Text(code)) = value else {
                             return Err(invalid_cell_value(property, "number format must be text"));
                         };
+                        litchi_xlsb::cell_values::validate_number_format(code)
+                            .map_err(|err| caller_value_error(err, property))?;
                         format.number_format = Some(code.to_owned());
                     },
                     CellSetter::Horizontal => {
@@ -253,7 +255,14 @@ pub(super) fn admit_cell_properties(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Xlsb))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xlsb);
+                if entry.spec.name == "numberformat" {
+                    error.with_property_wire(key.as_str().to_owned())
+                } else {
+                    error
+                }
+            })?;
     }
     for (side, line) in lines.iter_mut().enumerate() {
         if line.is_none() && all_line.is_some() {
@@ -505,11 +514,7 @@ fn native_scalar(value: Scalar<'_>) -> Result<NativeScalar> {
 }
 
 fn validate_cell_text(value: &str) -> Result<()> {
-    if value.encode_utf16().count() > 32_767
-        || value
-            .chars()
-            .any(|character| !is_xml_10_character(character))
-    {
+    if value.encode_utf16().count() > 32_767 || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::new(
             Code::InvalidValue,
             "cell text is outside the XLSB string domain",

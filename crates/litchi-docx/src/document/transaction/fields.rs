@@ -1687,18 +1687,9 @@ fn qualifier(prefix: &[u8]) -> String {
 
 fn escaped_attribute(value: &str) -> String {
     let mut escaped = String::new();
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\t' => escaped.push_str("&#9;"),
-            '\n' => escaped.push_str("&#10;"),
-            '\r' => escaped.push_str("&#13;"),
-            other => escaped.push(other),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN
+        .decimal()
+        .write_string(&mut escaped, value);
     escaped
 }
 

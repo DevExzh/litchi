@@ -863,8 +863,13 @@ fn character_colors_and_effects_are_scoped_and_reversible() {
         "w14reflection",
         "font.csTheme",
     ] {
+        let token = if key == "font.csTheme" {
+            "majorBidi"
+        } else {
+            "unsupported"
+        };
         let err = changed
-            .set(path, props! {Key::wire(key)=>"unsupported"})
+            .set(path, props! {Key::wire(key)=>token})
             .unwrap_err();
         assert_eq!(err.code(), Code::UnsupportedProperty);
         assert_eq!(err.property_wire(), Some(key));

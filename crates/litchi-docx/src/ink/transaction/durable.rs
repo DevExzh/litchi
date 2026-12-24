@@ -2447,7 +2447,7 @@ fn apply_delta(
         }
     }
     for name in &removed_names {
-        if has_incoming(package, name)? {
+        if package.inbound(name).try_any()? {
             return Err(invalid_durable(
                 "Ink durable removal leaves a foreign incoming edge",
             ));
@@ -2718,24 +2718,6 @@ fn proof_add_metadata(
     *topology = proof_add_size(*topology, additional, topology_maximum)?;
     *total = proof_add_size(*total, additional, proof_maximum)?;
     Ok(())
-}
-
-fn has_incoming(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()?.is_equivalent_to(target) {
-            return Ok(true);
-        }
-    }
-    for owner in package.iter_parts() {
-        for relationship in owner.rels().iter() {
-            if !relationship.is_external()
-                && relationship.target_partname()?.is_equivalent_to(target)
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn find_new_part_owner(

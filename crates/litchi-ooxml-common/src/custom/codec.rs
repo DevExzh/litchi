@@ -784,19 +784,9 @@ fn escape_text(value: &str) -> String {
 /// value normalization would read literal ones back as spaces.
 fn escape_attribute(value: &str) -> String {
     let mut escaped = String::with_capacity(escaped_attribute_len(value));
-    for character in value.chars() {
-        match character {
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '&' => escaped.push_str("&amp;"),
-            '\'' => escaped.push_str("&apos;"),
-            '"' => escaped.push_str("&quot;"),
-            '\r' => escaped.push_str("&#13;"),
-            '\n' => escaped.push_str("&#10;"),
-            '\t' => escaped.push_str("&#9;"),
-            other => escaped.push(other),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(&mut escaped, value);
     escaped
 }
 

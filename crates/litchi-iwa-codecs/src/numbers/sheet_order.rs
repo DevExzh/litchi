@@ -9,9 +9,7 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../scalar.rs"]
-mod scalar;
-use scalar::{canonical_bool, encoded_varint_len};
+use crate::scalar::canonical_bool;
 #[path = "../reference.rs"]
 mod reference;
 use reference::canonical_int32;
@@ -454,7 +452,8 @@ fn project_reference(source: &[u8], budget: &mut Budget) -> Result<ReferenceSnap
                 if deprecated_is_external.is_some() {
                     return Err(DecodeError::invalid());
                 }
-                deprecated_is_external = Some(canonical_bool(field.varint()?)?);
+                deprecated_is_external =
+                    Some(canonical_bool(field.varint()?).ok_or_else(DecodeError::invalid)?);
             },
             _ => {},
         }
@@ -539,25 +538,31 @@ fn next_field<'source>(
     if charge_field {
         budget.charge_field()?;
     }
-    let tag = take_varint(remaining)?;
+    let tag = crate::input::take_canonical_varint(remaining).ok_or_else(DecodeError::invalid)?;
     let number = u32::try_from(tag >> 3).map_err(|_conversion| DecodeError::invalid())?;
     let wire_type = u8::try_from(tag & 7).map_err(|_conversion| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
         return Err(DecodeError::invalid());
     }
     let value = match wire_type {
-        0 => StrictValue::Varint(take_varint(remaining)?),
+        0 => StrictValue::Varint(
+            crate::input::take_canonical_varint(remaining).ok_or_else(DecodeError::invalid)?,
+        ),
         1 => {
-            take(remaining, 8)?;
+            crate::input::take_exact(remaining, 8).map_err(|_| DecodeError::invalid())?;
             StrictValue::Fixed64
         },
         2 => {
-            let length = usize::try_from(take_varint(remaining)?)
-                .map_err(|_conversion| DecodeError::invalid())?;
-            StrictValue::LengthDelimited(take(remaining, length)?)
+            let length = usize::try_from(
+                crate::input::take_canonical_varint(remaining).ok_or_else(DecodeError::invalid)?,
+            )
+            .map_err(|_conversion| DecodeError::invalid())?;
+            StrictValue::LengthDelimited(
+                crate::input::take_exact(remaining, length).map_err(|_| DecodeError::invalid())?,
+            )
         },
         5 => {
-            take(remaining, 4)?;
+            crate::input::take_exact(remaining, 4).map_err(|_| DecodeError::invalid())?;
             StrictValue::Fixed32
         },
         _ => return Err(DecodeError::invalid()),
@@ -567,39 +572,6 @@ fn next_field<'source>(
         wire_type,
         value,
     }))
-}
-
-fn take<'source>(
-    remaining: &mut &'source [u8],
-    amount: usize,
-) -> Result<&'source [u8], DecodeError> {
-    if remaining.len() < amount {
-        return Err(DecodeError::invalid());
-    }
-    let (selected, rest) = remaining.split_at(amount);
-    *remaining = rest;
-    Ok(selected)
-}
-
-fn take_varint(remaining: &mut &[u8]) -> Result<u64, DecodeError> {
-    let source = *remaining;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *source.get(index).ok_or_else(DecodeError::invalid)?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let width = encoded_varint_len(value);
-            if width != index + 1 {
-                return Err(DecodeError::invalid());
-            }
-            *remaining = &source[index + 1..];
-            return Ok(value);
-        }
-    }
-    Err(DecodeError::invalid())
 }
 
 struct Budget {

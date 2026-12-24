@@ -56,13 +56,17 @@ pub(in crate::format::docx) const TABLE: Table<&str, 9, 2> = Table::new(
 );
 pub(in crate::format::docx) const PROPS: &[PropSpec] = &TABLE.readable();
 
+pub(in crate::format::docx) fn type_name(kind: FormKind) -> &'static str {
+    match kind {
+        FormKind::Text => "text",
+        FormKind::CheckBox => "checkbox",
+        FormKind::DropDown => "dropdown",
+    }
+}
+
 pub(in crate::format::docx) fn value<'a>(form: &FormField, index: usize) -> Option<NodeValue<'a>> {
     Some(match PROPS.get(index)?.name {
-        "type" => NodeValue::Token(match form.kind {
-            FormKind::Text => "text",
-            FormKind::CheckBox => "checkbox",
-            FormKind::DropDown => "dropdown",
-        }),
+        "type" => NodeValue::Token(type_name(form.kind)),
         "name" => text_value(form.name.as_deref()?),
         "text" => text_value(&form.text),
         "checked" => NodeValue::Bool(form.checked?),

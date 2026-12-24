@@ -992,7 +992,8 @@ fn is_predefined_or_numeric_reference(reference: &[u8]) -> bool {
             && std::str::from_utf8(hex)
                 .ok()
                 .and_then(|value| u32::from_str_radix(value, 16).ok())
-                .is_some_and(is_valid_xml_character);
+                .and_then(char::from_u32)
+                .is_some_and(litchi_core::xml::is_xml_char);
     }
     if let Some(decimal) = reference.strip_prefix(b"#") {
         return !decimal.is_empty()
@@ -1000,7 +1001,8 @@ fn is_predefined_or_numeric_reference(reference: &[u8]) -> bool {
             && std::str::from_utf8(decimal)
                 .ok()
                 .and_then(|value| value.parse::<u32>().ok())
-                .is_some_and(is_valid_xml_character);
+                .and_then(char::from_u32)
+                .is_some_and(litchi_core::xml::is_xml_char);
     }
     false
 }
@@ -1015,10 +1017,6 @@ fn immutable_hard_limits() -> Result<GeneratedXmlLimits> {
         xml_minifier::audit::Limits::TEXT_BYTE_CEILING,
     )
     .map_err(|error| invalid_generated_xml(format!("invalid immutable XML limits: {error}")))
-}
-
-const fn is_valid_xml_character(value: u32) -> bool {
-    matches!(value, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 fn owned_bytes(bytes: &[u8], resource: &'static str) -> Result<Vec<u8>> {

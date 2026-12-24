@@ -39,7 +39,7 @@ use std::ops::Range;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, PackURI};
 use litchi_spreadsheet_drawing::vml::{
-    Limits as VmlLimits, SHAPE_TYPE, contains, note_shape, rfind, shapes,
+    Limits as VmlLimits, SHAPE_TYPE, contains, note_shape, rfind, shapes, unambiguous_note_names,
 };
 use quick_xml::events::Event;
 
@@ -1098,36 +1098,6 @@ fn note_ref_span(xml: &[u8], opening: Range<usize>, source: &str) -> Option<Rang
         }
     }
     found
-}
-
-// The VML splicer supports the ordinary Excel ClientData spelling.
-// Resolve every binding first, including declarations inside the shape.
-fn unambiguous_note_names(drawing: &[u8]) -> bool {
-    use quick_xml::{NsReader, events::Event, name::ResolveResult};
-    let mut reader = NsReader::from_reader(drawing);
-    loop {
-        match reader.read_resolved_event() {
-            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
-                let expected: &[u8] = match e.local_name().as_ref() {
-                    b"AlternateContent" => return false,
-                    b"shape" => b"urn:schemas-microsoft-com:vml",
-                    b"ClientData" | b"Row" | b"Column" => {
-                        if !e.name().as_ref().starts_with(b"x:") {
-                            return false;
-                        }
-                        b"urn:schemas-microsoft-com:office:excel"
-                    },
-                    _ => continue,
-                };
-                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
-                    return false;
-                }
-            },
-            Ok((_, Event::Eof)) => return true,
-            Err(_) | Ok((_, Event::DocType(_))) => return false,
-            Ok(_) => {},
-        }
-    }
 }
 
 #[cfg(test)]
