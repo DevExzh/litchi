@@ -923,8 +923,6 @@ enum Refusal {
     Invalid,
     /// A fuzzer-made or garbage file.
     Fuzzed,
-    /// Valid input the reader does not support yet (a follow-up).
-    Gap,
     /// Valid input past a default resource bound; it opens once the caller
     /// raises the bound.
     Limit,
@@ -940,12 +938,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "limit_exceeded",
         Refusal::Limit,
         "links an external workbook of 342 sheets, past the default 256 of `ExternalLinkLimits`",
-    ),
-    (
-        "libreoffice-core/chart2/qa/extras/data/fods/stacked-column-chart.fods",
-        "corrupt_file",
-        Refusal::Gap,
-        "a chart object inlined as a nested office:document in draw:object (valid flat ODF); the flat ODS validator takes its office:body for a second body",
     ),
     (
         "libreoffice-core/sc/qa/unit/data/functions/mathematical/fods/aggregate.fods",
