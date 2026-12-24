@@ -1,5 +1,5 @@
 use super::{XML, bytes_with_xml, items, layout_value, main_document_xml};
-use litchi_ops::{BatchMode, Code, Key, NewNode, props};
+use litchi_ops::{BatchMode, Key, NewNode, props};
 
 #[test]
 fn field_options_apply_to_all_runs_and_seq_renaming_keeps_switches() {
@@ -136,23 +136,52 @@ fn field_codes_and_typed_edits_are_atomic() {
     ] {
         assert!(file.set(path, props).is_err());
     }
+}
+
+#[test]
+fn raw_instructions_are_stored_inertly_and_reapply_without_dirtying_the_field() {
+    let file = litchi_ops::open_bytes(super::bytes()).unwrap();
+    let path = "/field[1]";
     for code in [
-        " Dde app",
-        "DDEAUTO cmd",
-        "includetext file",
-        "INCLUDEPICTURE file",
+        r#"INCLUDEPICTURE "x.png""#,
+        r#"INCLUDETEXT "file""#,
+        "DDEAUTO app",
+        "INCLUDE file",
     ] {
-        let error = file
-            .set(path, props! {Key::wire("CoDe")=>code})
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("CoDe"));
-        assert!(
-            file.add(
+        let added = file
+            .add(
                 "/body",
-                NewNode::wire("field").prop(Key::wire("instruction"), code)
+                NewNode::wire("field")
+                    .prop(Key::wire("instr"), code)
+                    .prop(Key::wire("text"), "cached"),
             )
-            .is_err()
+            .unwrap()
+            .file;
+        let before = added.to_bytes().unwrap();
+        let kind = code.split_whitespace().next().unwrap().to_ascii_lowercase();
+        for props in [
+            props! {Key::wire("type")=>kind},
+            props! {Key::wire("CoDe")=>code},
+        ] {
+            assert_eq!(added.set(path, props).unwrap().to_bytes().unwrap(), before);
+        }
+        let edited = added
+            .set(
+                path,
+                props! {Key::wire("instruction")=>code,Key::wire("text")=>"new"},
+            )
+            .unwrap();
+        assert!(main_document_xml(&edited).contains(">new<"));
+        assert_eq!(
+            layout_value(&edited, path, "instruction").as_deref(),
+            Some(code)
+        );
+        let changed = edited
+            .set(path, props! {Key::wire("code")=>"DDE another"})
+            .unwrap();
+        assert_eq!(
+            layout_value(&changed, path, "instruction").as_deref(),
+            Some("DDE another")
         );
     }
 }
@@ -201,11 +230,7 @@ fn unsupported_field_operands_leave_the_cache_edit_in_warning_mode() {
         .unwrap()
         .file;
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        for invalid in [
-            ("IdEnTiFiEr", "Figure"),
-            ("CoDe", "DDEAUTO app"),
-            ("Name", "Ref"),
-        ] {
+        for invalid in [("IdEnTiFiEr", "Figure"), ("TyPe", "ref"), ("Name", "Ref")] {
             let mut item = BatchItem::new("set");
             item.path = Some("/field[1]".into());
             item.props = Some(Props::from_wire([invalid, ("text", "cached")]));

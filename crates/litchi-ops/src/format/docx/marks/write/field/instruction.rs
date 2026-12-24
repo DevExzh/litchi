@@ -80,32 +80,6 @@ pub(super) fn named(name: &str, quote: bool) -> String {
 }
 
 fn check(code: &str, key: &str) -> Result<()> {
-    let command = code
-        .trim_start_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '"' | '{' | '=' | '\u{feff}')
-        })
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .next()
-        .unwrap_or("");
-    if [
-        "INCLUDETEXT",
-        "INCLUDEPICTURE",
-        "DDE",
-        "DDEAUTO",
-        "IMPORT",
-        "LINK",
-        "DATABASE",
-        "MACROBUTTON",
-    ]
-    .iter()
-    .any(|k| k.eq_ignore_ascii_case(command))
-    {
-        return Err(error(
-            Code::UnsupportedProperty,
-            "external and command fields cannot be authored",
-        )
-        .with_property_wire(key));
-    }
     if code.trim().is_empty() {
         return Err(
             error(Code::InvalidValue, "a field instruction cannot be blank")
