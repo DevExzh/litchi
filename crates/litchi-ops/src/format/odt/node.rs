@@ -389,10 +389,6 @@ impl<'f> Project<'f> for Node<'f> {
         let props = match self.kind {
             Kind::Paragraph => spec::PARAGRAPH_PROPS,
             Kind::Heading => spec::HEADING_PROPS,
-            // A bare run has no local declarations or parent style.
-            Kind::Run if self.leaf().is_some_and(|leaf| leaf.style_name().is_none()) => {
-                return Ok(Format::empty());
-            },
             Kind::Run => spec::RUN_PROPS,
             Kind::Hyperlink => spec::HYPERLINK_PROPS,
             Kind::List => spec::LIST_PROPS,

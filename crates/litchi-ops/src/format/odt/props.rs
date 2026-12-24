@@ -177,8 +177,21 @@ impl<'a> Props<'a> {
         }
     }
 
-    /// Skip contiguous blocks of absent layout and list keys during iteration.
-    pub(crate) fn next_paragraph_property(&mut self, index: usize) -> usize {
+    /// Skip contiguous blocks of absent properties. The leading style
+    /// lookup has already cached the style, including a missing one.
+    pub(crate) fn next_styled_property(&mut self, index: usize) -> usize {
+        if let Self::Body(Kind::Run, leaf) = self {
+            return match index {
+                2 if leaf.effective().is_none() => super::spec::RUN_PROPS.len(),
+                14 if !leaf.effective().is_some_and(Style::has_extended_text) => {
+                    super::spec::RUN_PROPS.len()
+                },
+                _ => index,
+            };
+        }
+        if index == 14 {
+            return index;
+        }
         let Self::Body(Kind::Paragraph | Kind::Heading, leaf) = self else {
             return index;
         };
@@ -199,12 +212,9 @@ impl<'a> Props<'a> {
                 return 26;
             }
         }
-        if leaf.node.is_numbered() {
+        if index <= 42 && leaf.node.is_numbered() {
             42
-        } else if leaf
-            .effective()
-            .is_some_and(|style| style.formatting_groups().1)
-        {
+        } else if leaf.effective().is_some_and(Style::has_extended_text) {
             super::spec::PARAGRAPH_CHARACTER
         } else {
             super::spec::PARAGRAPH_PROPS.len()
