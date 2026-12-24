@@ -31,7 +31,23 @@ pub(super) fn rgba(text: &str) -> Option<(&str, u32)> {
     Some((&hex[..6], u32::from(a) * 100_000 / 255))
 }
 
-pub(super) fn gradient(text: &str, background: bool) -> Option<LinearGradient> {
+/// Whether a stop of a gradient or a color of a pattern has an opacity,
+/// which the opaque colors of those paints cannot hold.
+pub(super) fn alpha_stop(text: &str) -> bool {
+    text.split([';', ',', '-', ':', '@'])
+        .any(|part| rgba(part).is_some_and(|(_, alpha)| alpha != 100_000))
+}
+
+/// An opaque color of a presentation, where eight digits are `RRGGBBAA`.
+pub(super) fn opaque(text: &str) -> Option<Color> {
+    match rgba(text) {
+        Some((rgb, 100_000)) => color(rgb),
+        Some(_) => None,
+        None => color(text),
+    }
+}
+
+pub(super) fn gradient(text: &str, presentation: bool) -> Option<LinearGradient> {
     let mut parts = text
         .split([';', ',', '-'])
         .map(str::trim)
@@ -68,12 +84,13 @@ pub(super) fn gradient(text: &str, background: bool) -> Option<LinearGradient> {
         } else {
             stop
         };
-        // Backgrounds use trailing alpha, which a bare DrawingML ARGB
-        // stop could silently reinterpret. Shapes accept opaque ARGB.
-        if background && rgba(name).is_some() {
-            return None;
-        }
-        colors.push(color(name)?);
+        // Presentations use trailing alpha, which a bare DrawingML ARGB
+        // stop could silently reinterpret. Sheets accept opaque ARGB.
+        colors.push(if presentation {
+            opaque(name)?
+        } else {
+            color(name)?
+        });
     }
     if !positions.is_empty() && positions.len() != colors.len() {
         return None;

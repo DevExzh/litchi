@@ -504,22 +504,16 @@ impl Request {
         if fields.len() > 1 {
             if matches!(kind, Kind::Shape | Kind::Placeholder) {
                 for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
-                    if fields.iter().any(|f| f.key == opacity)
-                        && fields.iter().any(|f| {
-                            f.key == key
-                                && f.value
-                                    .as_text()
-                                    .and_then(|s| {
-                                        super::super::background::rgba(s.split(':').next()?)
-                                    })
-                                    .is_some()
-                        })
+                    let assigned = |key| fields.iter().position(|f| f.key == key);
+                    if let (Some(paint), Some(i)) = (assigned(key), assigned(opacity))
+                        && super::paint::contradicts(fields[paint].value, fields[i].value)
+                        && let Some((name, _)) = props.iter().nth(i)
                     {
                         return Err(error(
-                            Code::InvalidValue,
-                            "color already specifies an alpha channel",
+                            Code::UnsupportedProperty,
+                            "the color already supplies an alpha channel",
                         )
-                        .with_property_wire(key));
+                        .with_property_wire(name.as_str()));
                     }
                 }
             }

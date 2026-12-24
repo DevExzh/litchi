@@ -1,6 +1,7 @@
 //! Shape fill and effect values in the PowerPoint property vocabulary.
 use super::spec::ShapeKey as Key;
-use crate::format::chart::formatting::{color, color_name};
+use crate::format::chart::formatting::color_name;
+pub(super) use crate::format::paint::alpha_stop;
 pub(super) use crate::format::paint::gradient;
 use crate::format::paint::{self, points, shadow};
 use crate::{Code, Error, Result, value::Scalar};
@@ -43,7 +44,18 @@ impl Assignments {
                 "only linear shape gradients are supported",
             ));
         }
-        self.parse(key, v).ok_or_else(|| invalid(key))
+        self.parse(key, v).ok_or_else(|| {
+            let paint = matches!(key, Key::Gradient | Key::LineGradient | Key::Pattern);
+            if paint && matches!(v, Some(Scalar::Text(s)) if alpha_stop(s)) {
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "gradients and patterns take opaque colors",
+                )
+                .with_suggestion("use opaque colors and set opacity for the whole paint")
+            } else {
+                invalid(key)
+            }
+        })
     }
 
     fn parse(&mut self, key: Key, v: Option<Scalar<'_>>) -> Option<()> {
@@ -74,7 +86,7 @@ impl Assignments {
         match key {
             Key::Gradient | Key::LineGradient => {
                 let g = match text {
-                    Some(t) => Some(gradient(t, false)?),
+                    Some(t) => Some(gradient(t, true)?),
                     None => None,
                 };
                 self.bytes += text.map_or(0, str::len);
@@ -88,8 +100,8 @@ impl Assignments {
                 style.pattern = Some(if let Some(s) = text {
                     let mut p = s.split(':');
                     let kind = PatternType::from_token(p.next()?)?;
-                    let fg = color(p.next().unwrap_or("000000"))?;
-                    let bg = color(p.next().unwrap_or("FFFFFF"))?;
+                    let fg = paint::opaque(p.next().unwrap_or("000000"))?;
+                    let bg = paint::opaque(p.next().unwrap_or("FFFFFF"))?;
                     if p.next().is_some() {
                         return None;
                     }

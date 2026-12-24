@@ -60,6 +60,11 @@ fn parse(value: Option<Scalar<'_>>, limits: &SemanticLimits) -> Result<SlideBack
                 Code::UnsupportedProperty,
                 "use a solid color, a linear background gradient, image:SOURCE or none",
             )
+        } else if value.contains(['-', ';', ',']) && super::style::alpha_stop(value) {
+            Error::new(
+                Code::UnsupportedProperty,
+                "background gradients take opaque colors",
+            )
         } else if transformed(value)
             || value
                 .split([';', ',', '-'])

@@ -1307,7 +1307,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
                 "a table cell border was assigned twice",
             ));
         }
-        if matches!(border, Some(CellBorder::Stroke { width, .. }) if width > 20_116_800) {
+        if border.is_some_and(CellBorder::too_wide) {
             return Err(invalid_property_value(
                 "the cell border width exceeds the DrawingML range",
             ));
@@ -3926,6 +3926,16 @@ fn rewrite_scoped_cell(
                         CellBorder::Stroke { width, dash, color } => {
                             line.line_width = Some(width);
                             line.line_fill = Some(ShapeFill::Solid(color));
+                            line.dash = Some(dash);
+                        },
+                        CellBorder::Translucent {
+                            width,
+                            dash,
+                            color,
+                            alpha,
+                        } => {
+                            line.line_width = Some(width);
+                            line.line_fill = Some(ShapeFill::Rgba(color, alpha));
                             line.dash = Some(dash);
                         },
                     }

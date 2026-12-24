@@ -1228,16 +1228,9 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
         if matches!(entry.access, crate::registry::Access::Set(TextSetter::Fill))
             && let Some(text) = value.as_text()
             && text.contains(['-', ';'])
-            && let Some((colors, positions, angle)) = super::super::style::gradient(text, true)
+            && let Some(fill) = super::paint::cell_gradient(text)
         {
-            let ([a, b], []) = (colors.as_slice(), positions.as_slice()) else {
-                return Err(error(
-                    Code::UnsupportedProperty,
-                    "cell gradients require two endpoint colors",
-                )
-                .with_property_wire(key.as_str()));
-            };
-            values.fill = Some(Some(CellFill::Linear([*a, *b], angle)));
+            values.fill = Some(Some(fill.map_err(|e| e.with_property_wire(key.as_str()))?));
             continue;
         }
         let rgba = super::paint::input(entry.spec.ty, value);

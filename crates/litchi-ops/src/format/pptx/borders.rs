@@ -1,6 +1,6 @@
 //! OfficeCLI table-cell border descriptors.
 
-use crate::value::{Color, ColorContext, Length, LengthContext, LengthStyle, Scalar};
+use crate::value::{Length, LengthContext, LengthStyle, Scalar};
 use crate::{Code, Error, Result};
 use litchi_drawingml::line::PresetDash;
 use litchi_pptx::opened::Rgb;
@@ -23,7 +23,7 @@ pub(super) fn parse(value: Scalar<'_>) -> Result<CellBorder> {
     let invalid = || {
         Error::new(
             Code::InvalidValue,
-            "a border takes a width, a preset dash and an opaque RGB color",
+            "a border takes a width, a preset dash and an RGB color",
         )
     };
     let Scalar::Text(value) = value else {
@@ -70,33 +70,45 @@ pub(super) fn parse(value: Scalar<'_>) -> Result<CellBorder> {
     if !(0..=20_116_800).contains(&width) {
         return Err(invalid());
     }
-    let color = Color::parse(color, ColorContext::Drawing).map_err(|_| invalid())?;
+    let color = super::write::paint::parse(color).ok_or_else(invalid)?;
     let crate::value::Base::Rgb(rgb) = color.base() else {
         return Err(invalid());
     };
-    if rgb.alpha() != 255 || !color.transforms().is_empty() {
+    if !color.transforms().is_empty() {
         return Err(invalid());
     }
-    Ok(CellBorder::Stroke {
-        width: width as u32,
-        dash,
-        color: Rgb([rgb.red(), rgb.green(), rgb.blue()]),
+    let (width, color) = (width as u32, Rgb([rgb.red(), rgb.green(), rgb.blue()]));
+    Ok(match rgb.alpha() {
+        255 => CellBorder::Stroke { width, dash, color },
+        alpha => CellBorder::Translucent {
+            width,
+            dash,
+            color,
+            alpha,
+        },
     })
 }
 
 pub(super) fn display(border: CellBorder) -> Option<String> {
-    match border {
-        CellBorder::NoFill => Some("none".to_owned()),
-        CellBorder::Stroke {
+    let (width, dash, Rgb([r, g, b]), alpha) = match border {
+        CellBorder::NoFill => return Some("none".to_owned()),
+        CellBorder::Stroke { width, dash, color } => (width, dash, color, 255),
+        CellBorder::Translucent {
             width,
             dash,
-            color: Rgb([r, g, b]),
-        } => Some(format!(
-            "{} {dash} #{r:02X}{g:02X}{b:02X}",
-            Length::from_emu(i64::from(width)).display(LengthStyle::PointsFirst)
-        )),
-        _ => None,
+            color,
+            alpha,
+        } => (width, dash, color, alpha),
+        _ => return None,
+    };
+    let mut text = format!(
+        "{} {dash} #{r:02X}{g:02X}{b:02X}",
+        Length::from_emu(i64::from(width)).display(LengthStyle::PointsFirst)
+    );
+    if alpha != 255 {
+        text.push_str(&format!("{alpha:02X}"));
     }
+    Some(text)
 }
 
 /// Apply interior dividers on both facing edges and perimeter strokes on
