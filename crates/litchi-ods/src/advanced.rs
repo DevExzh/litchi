@@ -718,24 +718,26 @@ pub(crate) fn edit_logical_rows(
     let spans = scan(&xml)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
-    let wrapped = xml.contains("table:print-ranges=")
-        || xml.contains("table:formula=")
-        || spans.iter().any(|s| {
-            is_element(s, CALCEXT, "conditional-formats")
-                || s.namespace.as_deref() == Some(TABLE)
-                    && matches!(
-                        s.local.as_str(),
-                        "database-ranges"
-                            | "named-range"
-                            | "content-validation"
-                            | "table-row-group"
-                            | "table-header-rows"
-                            | "table-rows"
-                            | "table-column-group"
-                            | "table-header-columns"
-                            | "table-columns"
-                    )
-        });
+    let wrapped = spans.iter().any(|s| {
+        is_element(s, CALCEXT, "conditional-formats")
+            || is_element(s, TABLE, "table")
+                && xml[s.start..s.tag_end].contains("table:print-ranges")
+            || is_element(s, TABLE, "table-cell")
+                && xml[s.start..s.tag_end].contains("table:formula")
+            || s.namespace.as_deref() == Some(TABLE)
+                && matches!(
+                    s.local.as_str(),
+                    "database-ranges"
+                        | "named-range"
+                        | "content-validation"
+                        | "table-row-group"
+                        | "table-header-rows"
+                        | "table-rows"
+                        | "table-column-group"
+                        | "table-header-columns"
+                        | "table-columns"
+                )
+    });
     audit_logical_row_package(&package, wrapped)?;
     if wrapped {
         return sheet_features::layout::shift::shift(
@@ -1978,9 +1980,7 @@ pub(crate) fn rename_sheet(source: &[u8], sheet: &str, name: &str, max: usize) -
 
 /// Reorder one complete worksheet owner while retaining every source fragment byte.
 ///
-/// This closure is deliberately narrower than general spreadsheet editing.  It
-/// accepts only ordinary, independent sheets and refuses every known owner of
-/// sheet names or ordinal coordinates before constructing the replacement.
+/// Database addresses identify sheets by name and survive the permutation.
 pub(crate) fn move_sheet(
     source: &[u8],
     sheet: &str,
@@ -2036,11 +2036,6 @@ pub(crate) fn move_sheet(
     // The table slots remain at their exact lexical positions.  Only the
     // complete table fragments occupying those slots are permuted; whitespace
     // and all bytes between slots remain in their original positions.
-    let first = spans[tables[0]].start;
-    let last = spans[*tables
-        .last()
-        .ok_or_else(|| invalid_error("ODS sheet inventory unexpectedly became empty"))?]
-    .end;
     let mut order = Vec::new();
     order
         .try_reserve_exact(tables.len())
@@ -2048,41 +2043,25 @@ pub(crate) fn move_sheet(
     order.extend(0..tables.len());
     let moved = order.remove(from);
     order.insert(final_position, moved);
-    let replaced_len = last
-        .checked_sub(first)
-        .ok_or_else(|| invalid_error("ODS sheet-move span is invalid"))?;
-    let mut replacement = Vec::new();
-    replacement
-        .try_reserve_exact(replaced_len)
-        .map_err(|_error| invalid_error("ODS sheet-move replacement allocation failed"))?;
+    let part = XmlSourcePart::load(package.package(), CONTENT_PATH)?;
+    let mut publication = XmlSplicePublication::new(part.clone());
     for (slot, origin) in order.into_iter().enumerate() {
-        let origin_span = &spans[tables[origin]];
-        replacement.extend_from_slice(
-            xml.as_bytes()
-                .get(origin_span.start..origin_span.end)
-                .ok_or_else(|| invalid_error("ODS sheet source fragment is invalid"))?,
-        );
-        if slot + 1 < tables.len() {
-            let gap_start = spans[tables[slot]].end;
-            let gap_end = spans[tables[slot + 1]].start;
-            replacement.extend_from_slice(
-                xml.as_bytes()
-                    .get(gap_start..gap_end)
-                    .ok_or_else(|| invalid_error("ODS sheet interstitial span is invalid"))?,
-            );
+        if slot == origin {
+            continue;
         }
+        let dst = &spans[tables[slot]];
+        let src = &spans[tables[origin]];
+        let range = dst.start..dst.end;
+        let proof = part.checked_range(range.clone(), &xml.as_bytes()[range])?;
+        publication.replace(
+            proof,
+            AuthoredXmlFragment::relocated(&part, src.start..src.end)?,
+        )?;
     }
-    if replacement.len() != replaced_len {
-        return invalid("ODS sheet move changed the checked content span length");
-    }
-    splice_content(source, first..last, replacement, max_output)
+    rebuild_package_with_xml_splices(package.package(), vec![publication], max_output)
 }
 
-/// Clone one dependency-free worksheet owner and rename only its copied name attribute.
-///
-/// The source table fragment remains byte-exact apart from the required `table:name`
-/// value replacement. All semantic audits run before the replacement allocation or
-/// package publication.
+/// Clone a worksheet and its database ranges under unique names.
 pub(crate) fn copy_sheet(
     source: &[u8],
     source_sheet: &str,
@@ -2205,6 +2184,9 @@ pub(crate) fn copy_sheet(
     if edits.is_empty() {
         return splice_content(source, insertion..insertion, replacement, max_output);
     }
+    let replacement = sheet_features::layout::compact(
+        String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
+    )?;
     edits.push((insertion..insertion, replacement));
     sheet_features::splice_sheet(source, edits, max_output)
 }

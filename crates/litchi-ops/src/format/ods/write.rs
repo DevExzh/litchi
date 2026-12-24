@@ -635,7 +635,8 @@ fn set_sheet(
     let name = changes.name.as_ref().unwrap_or(current);
     let mut edit = file.leaf_edit()?;
     if current != name {
-        validate_sheet_name(file, Some(position as usize), name)?;
+        validate_sheet_name(file, Some(position as usize), name)
+            .map_err(|e| e.with_property_wire(changes.name_key().unwrap_or("name")))?;
         if !file.layout_index().is_some_and(|idx| idx.has_auto_filter()) {
             refuse_sheet_dependencies(file, current)?;
         }
@@ -915,7 +916,7 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                     },
                     _ => None,
                 },
-                "an ODS row removal takes one row per call",
+                "an ODS line removal takes one row or column per call",
             )?;
             let name = sheet_name(file, sheet)?;
             let mut edit = file.leaf_edit()?;

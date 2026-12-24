@@ -30,7 +30,12 @@ impl Grid<'_> {
         }
         let mut clear = Vec::new();
         for (i, s) in spans.iter().enumerate() {
-            if !is_element(s, TABLE, "database-range") {
+            if !is_element(s, TABLE, "database-range")
+                || !s.parent.is_some_and(|p| {
+                    is_element(&spans[p], TABLE, "database-ranges")
+                        && spans[p].parent == spans[table].parent
+                })
+            {
                 continue;
             }
             let target = "table:target-range-address";
@@ -78,7 +83,11 @@ impl Grid<'_> {
                             attribute(xml, s, b"table:contains-header")?.as_deref(),
                             Some("false" | "0")
                         );
-                    if let Some((first, last)) = action.range(lo, hi).filter(|_| !header) {
+                    // End the filter but keep a named database as a formula target.
+                    let named = header
+                        && attribute(xml, s, b"table:name")?
+                            .is_some_and(|n| !n.starts_with("__Anonymous_"));
+                    if let Some((first, last)) = action.range(lo, hi).filter(|_| !header || named) {
                         if fields && self.fields(i, action, lo, first, last, edits)? {
                             clear.push((rect.0, rect.2));
                         }
@@ -91,10 +100,18 @@ impl Grid<'_> {
                             if rect.2 >= super::MAX_ROWS || rect.3 >= super::MAX_COLUMNS {
                                 return invalid("ODS database-range would exceed the grid");
                             }
-                            edits.push((
-                                s.start..s.tag_end,
-                                replace(tag, target, &address(&owner, rect))?.into_bytes(),
-                            ));
+                            let mut out = replace(tag, target, &address(&owner, rect))?;
+                            if header {
+                                clear.push((rect.0, hi));
+                                out = set_attr(&out, "table:display-filter-buttons", None)?;
+                                for child in spans[i + 1..].iter().take_while(|c| c.start < s.end) {
+                                    if child.parent == Some(i) && is_element(child, TABLE, "filter")
+                                    {
+                                        edits.push((child.start..child.end, Vec::new()));
+                                    }
+                                }
+                            }
+                            edits.push((s.start..s.tag_end, out.into_bytes()));
                         }
                     } else {
                         clear.push((rect.0, rect.2));
@@ -167,6 +184,9 @@ impl Grid<'_> {
                 }
                 cleared |= outer.local == "filter";
                 removed = outer.end;
+                if edits.last().is_some_and(|(r, _)| r.start == outer.start) {
+                    edits.pop();
+                }
                 edits.push((outer.start..outer.end, Vec::new()));
             }
         }

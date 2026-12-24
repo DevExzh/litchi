@@ -119,13 +119,9 @@ impl Grid<'_> {
             let original = &xml[s.start..s.tag_end];
             for (key, value) in tag_parts(original)?.1 {
                 let new = match key.as_str() {
-                    "table:name"
-                        if s.start == spans[table].start && matches!(change, Change::Rename(_)) =>
-                    {
-                        let Change::Rename(name) = change else {
-                            continue;
-                        };
-                        name.to_owned()
+                    "table:name" if s.start == spans[table].start => match change {
+                        Change::Rename(name) => name.to_owned(),
+                        _ => continue,
                     },
                     "table:name" if s.local == "named-range" || validation => continue,
                     "table:content-validation-name" => continue,
@@ -148,6 +144,9 @@ impl Grid<'_> {
                             return invalid("ODS sheet copy cannot retarget print ranges");
                         }
                         self.addresses(&value, change, selected)?
+                    },
+                    "table:condition" if value.contains("[.") => {
+                        return invalid("ODS relative validation formula requires its base cell");
                     },
                     "table:formula" | "table:condition" | "calcext:value" => {
                         self.formula(&value, change, selected)?
@@ -181,10 +180,25 @@ impl Grid<'_> {
             if !out.is_empty() {
                 out.push(' ');
             }
+            if addr.is_empty() {
+                continue;
+            }
+            let parts = sf::split_unquoted(&addr, ':');
             let Some((owner, mut r)) = sf::parse_address(&addr) else {
                 return invalid("unsupported ODS range address");
             };
-            if !owner.as_deref().map_or(local, |name| name == self.sheet) {
+            if parts.len() > 2
+                || parts
+                    .get(1)
+                    .and_then(|p| sf::address_cell(p)?.0)
+                    .is_some_and(|n| Some(&n) != owner.as_ref())
+            {
+                return invalid("unsupported ODS cross-sheet range endpoints");
+            }
+            if !owner
+                .as_deref()
+                .map_or(local, |name| name.eq_ignore_ascii_case(self.sheet))
+            {
                 out.push_str(&addr);
                 continue;
             }
@@ -205,7 +219,15 @@ impl Grid<'_> {
                     continue;
                 }
                 (*a, *b) = pair;
-                for (i, part) in sf::split_unquoted(&addr, ':').iter().enumerate() {
+                if let Some((_, (row, col))) = sf::address_cell(&parts[0]) {
+                    if row > r.0 {
+                        std::mem::swap(&mut r.0, &mut r.2);
+                    }
+                    if col > r.1 {
+                        std::mem::swap(&mut r.1, &mut r.3);
+                    }
+                }
+                for (i, part) in parts.iter().enumerate() {
                     if i > 0 {
                         out.push(':');
                     }
@@ -223,7 +245,7 @@ impl Grid<'_> {
                     out.push_str(&(1 + if i == 0 { r.0 } else { r.2 }).to_string());
                 }
             } else if let Change::Rename(name) = change {
-                for (i, part) in sf::split_unquoted(&addr, ':').iter().enumerate() {
+                for (i, part) in parts.iter().enumerate() {
                     if i > 0 {
                         out.push(':');
                     }
@@ -323,7 +345,7 @@ pub(in crate::advanced) fn shift(
             grid.lines(
                 &row_runs(xml, spans, table)?,
                 action,
-                "",
+                columns::Runs::Rows,
                 after_rows(spans, table),
                 &mut edits,
             )?;
@@ -359,8 +381,14 @@ pub(in crate::advanced) fn shift(
         return invalid("ODS range updates require a single logical row insertion");
     }
     let total = rows.last().map_or(0, |r| r.first.saturating_add(r.repeat));
-    if at > total || insert.is_none() && at == total {
-        return invalid("invalid row position");
+    // A database may extend far beyond the last materialized row.
+    if at >= total && (at > total || insert.is_none()) {
+        if edits.is_empty() || at >= MAX_ROWS {
+            return invalid("invalid row position");
+        }
+        if insert.is_none() {
+            return splice_sheet(source, edits, max);
+        }
     }
     if let Some(data) = &insert
         && data == &sf::row_markup(1, &[], "", None)
@@ -444,6 +472,9 @@ pub(in crate::advanced) fn shift(
     } else {
         let pos = after_rows(spans, table);
         markup = insert.unwrap_or_default();
+        if at > total {
+            markup.insert_str(0, &sf::row_markup(at - total, &[], "", None));
+        }
         if sheet.tag_end == sheet.end {
             markup.insert_str(0, "<table:table-column/>");
         }

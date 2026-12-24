@@ -42,20 +42,13 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 )
         })
         .map_or(spans[table].close_start, |s| s.start);
-    grid.lines(&cols, action, "<table:table-column/>", before, &mut edits)?;
+    grid.lines(&cols, action, Runs::Columns, before, &mut edits)?;
     for row in sf::row_runs(xml, &spans, table)? {
-        let cells = sf::cell_runs(xml, &spans, row.span)?
-            .into_iter()
-            .map(|r| RowRun {
-                span: r.span,
-                first: r.first,
-                repeat: r.repeat,
-            })
-            .collect::<Vec<_>>();
+        let cells = sf::cell_runs(xml, &spans, row.span)?;
         grid.lines(
             &cells,
             action,
-            "<table:table-cell/>",
+            Runs::Cells,
             spans[row.span].close_start,
             &mut edits,
         )?;
@@ -66,18 +59,29 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
     splice_sheet(source, edits, max)
 }
 
+pub(super) enum Runs {
+    Rows,
+    Columns,
+    Cells,
+}
+
 impl Grid<'_> {
     pub(super) fn lines(
         &self,
         runs: &[RowRun],
         action: Action,
-        blank: &str,
+        kind: Runs,
         end: usize,
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let Self { xml, spans, .. } = *self;
-        let rows = blank.is_empty();
-        let columns = blank == "<table:table-column/>";
+        let rows = matches!(kind, Runs::Rows);
+        let columns = matches!(kind, Runs::Columns);
+        let blank = match kind {
+            Runs::Rows => "",
+            Runs::Columns => "<table:table-column/>",
+            Runs::Cells => "<table:table-cell/>",
+        };
         let repeat = if rows {
             "table:number-rows-repeated"
         } else {
@@ -112,7 +116,7 @@ impl Grid<'_> {
         let mut data = blank.to_owned();
         if let Some(r) = cut.and_then(find) {
             let s = &spans[r.span];
-            if put.is_some_and(|i| i >= r.first && i <= r.first + r.repeat) {
+            if put.is_some_and(|i| i >= r.first && i <= r.first.saturating_add(r.repeat)) {
                 return Ok(());
             }
             if put.is_some() {

@@ -86,3 +86,28 @@ fn structural_changes_keep_the_filter_with_its_cells() {
         assert_eq!(json(&shrunk, "/S/D5")["format"]["value"], "X");
     }
 }
+
+#[test]
+fn sparse_filter_accepts_edits_before_materializing_its_rows() {
+    for input in styled_inputs(
+        "",
+        "<table:table-column/><table:table-row><table:table-cell/></table:table-row>",
+    ) {
+        let file = open_bytes(input)
+            .must()
+            .set("/S", props! {Key::wire("autoFilter")=>"A1:C500"})
+            .must();
+        let shrunk = file.remove("/S/row[300]").must();
+        assert_eq!(json(&shrunk, "/S/autofilter")["format"]["range"], "A1:C499");
+        let grown = shrunk
+            .add(
+                "/S",
+                NewNode::wire("row").at(litchi_ops::Placement::Position(
+                    litchi_core::Position::new(100),
+                )),
+            )
+            .must()
+            .file;
+        assert_eq!(json(&grown, "/S/autofilter")["format"]["range"], "A1:C500");
+    }
+}

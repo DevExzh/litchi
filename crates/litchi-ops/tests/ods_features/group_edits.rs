@@ -536,7 +536,7 @@ fn filter_follows_renamed_and_moved_sheet() {
 }
 
 #[test]
-fn copied_database_and_relative_fields_follow_logical_columns() {
+fn named_database_and_relative_fields_follow_logical_columns() {
     let xml = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3"><office:body><office:spreadsheet>
 <table:table table:name="Data" table:print-ranges="Data.B2:Data.D6"><table:table-column table:number-columns-repeated="4"/><table:table-row table:number-rows-repeated="2"/><table:table-row table:visibility="filter"/><table:table-row table:visibility="collapse"/><table:table-row table:number-rows-repeated="2"/></table:table>
 <table:table table:name="Summary"><table:table-row><table:table-cell table:formula="of:=SUM(Database)+[Data.$C$4]"/></table:table-row></table:table>
@@ -571,7 +571,11 @@ fn copied_database_and_relative_fields_follow_logical_columns() {
         );
     }
     let removed = part(&change.remove("/Data/row[2]").must(), "content.xml");
-    assert!(!removed.contains("target-range-address"));
+    assert!(
+        removed.contains(r#"table:name="Database" table:target-range-address="Data.B2:Data.E5""#)
+    );
+    assert!(!removed.contains("display-filter-buttons"));
+    assert!(!removed.contains("filter-condition"));
     assert!(!removed.contains(r#"visibility="filter""#));
     assert!(removed.contains(r#"visibility="collapse""#));
 }
@@ -599,4 +603,56 @@ fn copying_a_filtered_sheet_has_an_independent_database_name() {
         prop(&changed, "/Sheet2", "autoFilter").as_deref(),
         Some("A1:B2")
     );
+}
+
+#[test]
+fn inserting_before_a_validation_moves_the_binding_and_its_base() {
+    let file = workbook()
+        .add(
+            "/Sheet1/B2:B3",
+            NewNode::wire("dataValidation")
+                .prop(Key::wire("type"), "whole")
+                .prop(Key::wire("operator"), "between")
+                .prop(Key::wire("formula1"), "1")
+                .prop(Key::wire("formula2"), "10"),
+        )
+        .must()
+        .file
+        .set("/Sheet1", props! {Key::wire("autoFilter")=>"A1:C3"})
+        .must();
+    let after = file
+        .add("/Sheet1", NewNode::wire("row").at(Placement::Start))
+        .must()
+        .file;
+    assert_eq!(
+        prop(&after, "/Sheet1/dataValidation[1]", "ref").as_deref(),
+        Some("B3:B4")
+    );
+    assert!(part(&after, "content.xml").contains("table:base-cell-address=\"Sheet1.B3\""));
+}
+
+#[test]
+fn unsupported_filter_rename_skips_only_the_spelled_key() {
+    let file = layout_file(r#" table:future="keep""#, "<table:table-row/>")
+        .set("/Data", props! {Key::wire("autoFilter")=>"A1:B3"})
+        .must();
+    for assignments in [
+        [("NaMe", "After"), ("tabColor", "#11AA44")],
+        [("tabColor", "#11AA44"), ("NaMe", "After")],
+    ] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Data".into());
+        item.props = Some(Props::from_wire(assignments));
+        let options = Options::new().unsupported(Unsupported::Warn);
+        let single = file.apply_with(&item, &options).must();
+        assert_eq!(single.value().warnings[0].property_wire(), Some("NaMe"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = file.batch_with([&item], &options.mode(mode)).must();
+            assert_eq!(
+                prop(commit.file(), "/Data", "tabColor").as_deref(),
+                Some("#11AA44")
+            );
+            assert!(part(commit.file(), "content.xml").contains(r#"table:future="keep""#));
+        }
+    }
 }
