@@ -5,8 +5,8 @@
 //! native edit knows the exact size, and it checks it before it rebuilds the
 //! workbook, so a run is divided after a refusal and never on an estimate.
 
+use super::super::native_edit_error;
 use super::super::{NativeValue, Result, StepPatch, WriteCommit, Xls};
-use super::super::{finish_commit, native_edit_error};
 use super::{Action, Item, apply_item, locate_failure};
 use crate::error::Error;
 use crate::transaction::SemanticLimits;
@@ -96,7 +96,7 @@ impl Parts {
                 .map_err(native_edit_error)
                 .and_then(|native| {
                     let limits = self.limits.with_snapshot_budget(self.remaining);
-                    finish_commit(&self.current, native, count, &limits)
+                    super::publish_values(&self.current, native, part, &limits)
                 })
                 .map_err(|error: Error| locate_failure(&self.current, &source, part, error))?;
             if let StepPatch::Primary(patch) = &commit.patch {

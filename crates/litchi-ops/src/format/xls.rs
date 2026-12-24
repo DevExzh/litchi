@@ -65,7 +65,7 @@ mod runs;
 mod series;
 pub(crate) use feature_write::workbook::default_setting;
 pub(crate) use features::{CHART_TABLE, PICTURE_TABLE, picture_props};
-pub(crate) use runs::TABLE as RUN_WRITE_TABLE;
+pub(crate) use runs::{ReplayFonts, TABLE as RUN_WRITE_TABLE};
 pub(crate) use series::ALIASES as SERIES_ALIASES;
 mod spec;
 mod structure;

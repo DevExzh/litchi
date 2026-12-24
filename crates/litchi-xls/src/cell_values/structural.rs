@@ -236,30 +236,12 @@ pub(super) fn update_shared_strings(
         retained,
         inserted,
         None,
+        None,
     )
 }
 
-/// Replace a private slot, or append if another LabelSst still uses it.
-pub(crate) fn write_run_string(
-    workbook: &mut Vec<u8>,
-    count: usize,
-    field: usize,
-    text: String,
-    formatting_runs: Vec<crate::records::SharedStringFormatRun>,
-) -> Result<()> {
-    let change = if formatting_runs.is_empty() {
-        super::ResourceChange::SharedString { text, insert: true }
-    } else {
-        super::ResourceChange::RichSharedString {
-            text,
-            formatting_runs,
-            insert: true,
-        }
-    };
-    let slot = binary::read_u32_le_at(workbook, field)? as usize;
-    super::write_field(workbook, field, &(count as u32).to_le_bytes())?;
-    publish_strings(workbook, count, count, vec![&change], Some((slot, field)))
-}
+mod runs;
+pub(crate) use runs::write_run_strings;
 
 fn publish_strings(
     workbook: &mut Vec<u8>,
@@ -267,6 +249,7 @@ fn publish_strings(
     retained: usize,
     inserted: Vec<&super::ResourceChange>,
     mut private: Option<(usize, usize)>,
+    extension: Option<&[u8]>,
 ) -> Result<()> {
     let globals = workbook_globals(workbook)?;
     let sst = globals.iter().find(|record| record.kind == super::SST);
@@ -439,7 +422,7 @@ fn publish_strings(
             _ => return Err(Error::Internal("expected a staged shared string")),
         };
         encoded.locations.push((length + 4, 4));
-        for record in encode_sst_tail_records(text, runs)? {
+        for record in encode_sst_tail_records(text, runs, extension)? {
             length += record.len();
             encoded.records.push(record);
         }
@@ -714,15 +697,19 @@ impl<'a> RawSstCursor<'a> {
 }
 
 fn source_sst_entries(source: &super::Snapshot) -> Result<Vec<Option<RawSstEntry>>> {
+    raw_sst_entries(
+        &source.inner.workbook_stream,
+        source.inner.shared_strings.is_empty(),
+    )
+}
+
+fn raw_sst_entries(workbook: &[u8], empty: bool) -> Result<Vec<Option<RawSstEntry>>> {
     let mut segments = Vec::new();
     segments
         .try_reserve(1)
         .map_err(|_error| Error::Allocation("retaining source SST records"))?;
     let mut found = false;
-    for item in Records::new(
-        &source.inner.workbook_stream,
-        litchi_biff::Limits::default(),
-    )? {
+    for item in Records::new(workbook, litchi_biff::Limits::default())? {
         let record = item?;
         if !found {
             if record.kind().get() == super::SST {
@@ -739,7 +726,7 @@ fn source_sst_entries(source: &super::Snapshot) -> Result<Vec<Option<RawSstEntry
         }
     }
     if !found {
-        if source.inner.shared_strings.is_empty() {
+        if empty {
             return Ok(Vec::new());
         }
         return Err(Error::refused(
@@ -758,7 +745,7 @@ fn source_sst_entries(source: &super::Snapshot) -> Result<Vec<Option<RawSstEntry
     }
     let unique = usize::try_from(unique)
         .map_err(|_error| Error::InvalidData("source SST unique count exceeds usize".into()))?;
-    if unique > source.inner.workbook_stream.len().saturating_sub(8) / 3 {
+    if unique > workbook.len().saturating_sub(8) / 3 {
         return Err(Error::InvalidData(
             "source SST declares more entries than its stream can contain".into(),
         ));
@@ -1108,7 +1095,7 @@ pub(super) fn certify_sst_insertion(candidate: &super::ResourceChange) -> Result
             return Ok(());
         },
     };
-    encode_sst_tail_records(text, formatting_runs).map(drop)
+    encode_sst_tail_records(text, formatting_runs, None).map(drop)
 }
 
 fn operation_sheet(change: &StructuralChange) -> usize {
@@ -1205,6 +1192,7 @@ fn ext_sst_bucket_size(unique: u32) -> Result<u16> {
 fn encode_sst_tail_records(
     text: &str,
     formatting_runs: &[crate::records::SharedStringFormatRun],
+    extension: Option<&[u8]>,
 ) -> Result<Vec<Vec<u8>>> {
     let unit_count = text.encode_utf16().count();
     let count = u16::try_from(unit_count).map_err(|_error| {
@@ -1229,7 +1217,7 @@ fn encode_sst_tail_records(
         .map_err(|_error| Error::Allocation("retaining continued SST records"))?;
     loop {
         let prefix = if first {
-            3 + if formatting_runs.is_empty() { 0 } else { 2 }
+            3 + usize::from(!formatting_runs.is_empty()) * 2 + usize::from(extension.is_some()) * 4
         } else {
             1
         };
@@ -1254,6 +1242,7 @@ fn encode_sst_tail_records(
         }
         payload.push(
             u8::from(!compressed)
+                | (u8::from(first && extension.is_some()) << 2)
                 | if first && !formatting_runs.is_empty() {
                     1 << 3
                 } else {
@@ -1266,6 +1255,9 @@ fn encode_sst_tail_records(
                     .map_err(|_error| Error::InvalidData("SST rich-run count exceeds u16".into()))?
                     .to_le_bytes(),
             );
+        }
+        if first && let Some(ext) = extension {
+            payload.extend_from_slice(&(ext.len() as u32).to_le_bytes());
         }
         for unit in &units[offset..end] {
             if compressed {
@@ -1341,6 +1333,7 @@ fn encode_sst_tail_records(
             offset += count;
         }
     }
+    runs::append_extension(&mut records, extension)?;
     Ok(records)
 }
 
