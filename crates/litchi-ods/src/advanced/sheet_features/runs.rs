@@ -12,9 +12,10 @@ use super::{
 };
 use crate::worksheet::validation::{MAX_CONTENT_XML_BYTES, MAX_TEXT_BYTES};
 use litchi_core::Result;
+use litchi_odf_common::text::push_control;
 pub use styles::Property;
 use styles::Styles;
-pub(crate) use write::edit;
+pub(crate) use write::{edit, split_markup, styled_text};
 
 /// A direct character span or an intervening plain text run.
 #[derive(Clone, Debug)]
@@ -140,7 +141,7 @@ fn parse(
         let mut start = paragraph.tag_end;
         let plain = |range: Range<usize>, runs: &mut Vec<Run>, budget: &mut usize| -> Result<()> {
             if !range.is_empty() {
-                let text = characters(&xml[range.clone()], budget)?;
+                let text = characters(xml, spans, range.clone(), budget)?;
                 if !text.is_empty() {
                     runs.push(Run {
                         text,
@@ -152,19 +153,45 @@ fn parse(
             }
             Ok(())
         };
-        for i in super::drawing::direct(spans, p, TEXT, "span") {
+        let mut styled = super::drawing::direct(spans, p, TEXT, "span")
+            .into_iter()
+            .peekable();
+        while let Some(i) = styled.next() {
             let s = &spans[i];
             plain(start..s.start, &mut runs, &mut budget)?;
+            let mut end = s.end;
+            // Calc needs tabs and line breaks outside the span. Rejoin
+            // the pieces of one authored run across its paired controls.
+            while let Some(&next) = styled.peek() {
+                let next = &spans[next];
+                if !matches!(&xml[end..next.start], TAB | BREAK)
+                    || xml[s.start..s.tag_end] != xml[next.start..next.tag_end]
+                    || !write::only_controls(&xml[next.tag_end..next.close_start])
+                {
+                    break;
+                }
+                end = next.end;
+                styled.next();
+            }
             let name = attribute(xml, s, b"text:style-name")?;
             runs.push(Run {
-                text: characters(&xml[s.tag_end..s.close_start], &mut budget)?,
+                text: characters(
+                    xml,
+                    spans,
+                    if end == s.end {
+                        s.tag_end..s.close_start
+                    } else {
+                        s.start..end
+                    },
+                    &mut budget,
+                )?,
                 style: name
                     .and_then(|n| styles.index(&n))
                     .map(|i| (styles.clone(), i)),
-                range: s.start..s.end,
+                range: s.start..end,
                 span: Some(i),
             });
-            start = s.end;
+            start = end;
         }
         plain(start..paragraph.close_start, &mut runs, &mut budget)?;
     }
@@ -172,41 +199,95 @@ fn parse(
     Ok(runs)
 }
 
-fn characters(raw: &str, budget: &mut usize) -> Result<Arc<str>> {
+const TAB: &str = "<text:tab></text:tab>";
+const BREAK: &str = "<text:line-break></text:line-break>";
+
+fn characters(
+    xml: &str,
+    spans: &[Span],
+    range: Range<usize>,
+    budget: &mut usize,
+) -> Result<Arc<str>> {
+    let raw = &xml[range.clone()];
     if !raw.bytes().any(|b| matches!(b, b'<' | b'&' | b'\r')) {
         return Ok(Arc::from(raw));
     }
-    inline_text(raw, budget).ok_or_else(|| invalid_error("invalid or oversized ODS run text"))
+    let mut text = String::new();
+    inline_text(xml, spans, range, budget, &mut text)?;
+    Ok(text.into())
 }
 
-fn inline_text(raw: &str, budget: &mut usize) -> Option<Arc<str>> {
+pub(super) fn inline_text(
+    xml: &str,
+    spans: &[Span],
+    range: Range<usize>,
+    budget: &mut usize,
+    text: &mut String,
+) -> Result<()> {
     use quick_xml::events::Event;
-    let mut reader = quick_xml::Reader::from_str(raw);
-    let mut text = String::new();
+    let mut reader = quick_xml::Reader::from_str(&xml[range.clone()]);
+    let invalid = || invalid_error("invalid ODS inline text");
     loop {
-        match reader.read_event().ok()? {
-            Event::Eof => return Some(text.into()),
-            Event::Text(t) => {
-                text.push_str(&t.xml_content(quick_xml::XmlVersion::Explicit1_0).ok()?)
+        let at = range.start + usize::try_from(reader.buffer_position()).map_err(|_| invalid())?;
+        match reader.read_event().map_err(|_| invalid())? {
+            Event::Eof => return Ok(()),
+            Event::Text(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| invalid())?,
+            ),
+            Event::CData(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| invalid())?,
+            ),
+            Event::GeneralRef(r) => {
+                text.push(crate::xml_reference::decode(r.as_ref()).map_err(|_| invalid())?)
             },
-            Event::CData(t) => text.push_str(&t.decode().ok()?),
-            Event::GeneralRef(r) => text.push(crate::xml_reference::decode(r.as_ref()).ok()?),
-            Event::Empty(tag) | Event::Start(tag) => match tag.name().as_ref() {
-                b"text:line-break" => text.push('\n'),
-                b"text:tab" => text.push('\t'),
-                b"text:s" => {
-                    let n = tag
-                        .try_get_attribute("text:c")
-                        .ok()
-                        .flatten()
-                        .and_then(|a| std::str::from_utf8(&a.value).ok()?.parse::<usize>().ok())
-                        .unwrap_or(1);
-                    // Character data is already bounded by the XML owner, but
-                    // text:c may expand a few bytes to many megabytes.
-                    *budget = budget.checked_sub(n)?;
-                    text.extend(std::iter::repeat_n(' ', n));
-                },
-                _ => {},
+            Event::Start(tag)
+                if matches!(tag.name().as_ref(), b"text:note" | b"office:annotation") =>
+            {
+                reader.read_to_end(tag.name()).map_err(|_| invalid())?;
+            },
+            Event::Empty(tag) | Event::Start(tag)
+                if matches!(tag.local_name().as_ref(), b"s" | b"tab" | b"line-break") =>
+            {
+                let i = spans.partition_point(|s| s.start < at);
+                if spans
+                    .get(i)
+                    .is_none_or(|s| s.start != at || s.namespace.as_deref() != Some(TEXT))
+                {
+                    continue;
+                }
+                let (ch, n) = match tag.local_name().as_ref() {
+                    b"tab" => ('\t', 1),
+                    b"line-break" => ('\n', 1),
+                    _ => {
+                        let count = if tag.attributes_raw().is_empty() {
+                            None
+                        } else if tag.name().as_ref() == b"text:s"
+                            && let Some(attr) =
+                                tag.try_get_attribute("text:c").map_err(|_| invalid())?
+                        {
+                            Some(
+                                attr.decoded_and_normalized_value(
+                                    quick_xml::XmlVersion::Explicit1_0,
+                                    reader.decoder(),
+                                )
+                                .map_err(|_| invalid())?
+                                .into_owned(),
+                            )
+                        } else {
+                            crate::advanced::resolved_attribute(xml, spans, i, TEXT, "c")?
+                        };
+                        (
+                            ' ',
+                            // A damaged count stands for a single space.
+                            count.as_deref().map_or(1, |count| {
+                                litchi_odf_common::text::parse_count(count).unwrap_or(1)
+                            }),
+                        )
+                    },
+                };
+                push_control(text, ch, n, budget)?;
             },
             _ => {},
         }
