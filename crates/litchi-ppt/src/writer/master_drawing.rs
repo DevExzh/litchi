@@ -85,10 +85,9 @@ pub mod placeholder_text {
 
 /// Placeholder anchor positions
 pub mod anchor {
-    /// Title placeholder: left=173, top=288, right=5493, bottom=893
-    pub const TITLE: (i32, i32, i32, i32) = (0x00AD, 0x0120, 0x1575, 0x037D);
-    /// Body placeholder: left=1008, top=288, right=5493, bottom=3859
-    pub const BODY: (i32, i32, i32, i32) = (0x03F0, 0x0120, 0x1575, 0x0F13);
+    /// Title and body rectangles in logical left, top, right, bottom order.
+    pub const TITLE: (i32, i32, i32, i32) = (288, 173, 5472, 893);
+    pub const BODY: (i32, i32, i32, i32) = (288, 1008, 5472, 3859);
     /// Date placeholder
     pub const DATE: (i32, i32, i32, i32) = (0x00AD, 0x0F80, 0x0CAD, 0x1020);
     /// Footer placeholder
@@ -712,6 +711,30 @@ pub(crate) fn build_authored_master(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_placeholder_bounds() {
+        let drawing = build_master_ppdrawing();
+        let shapes = crate::odraw::parse(&drawing[8..], &Default::default()).unwrap();
+        let bounds: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| {
+                let a = crate::odraw::anchor(s).unwrap()?;
+                Some((a.left(), a.top(), a.right(), a.bottom()))
+            })
+            .collect();
+        assert_eq!(
+            bounds,
+            [
+                (288, 173, 5472, 893),
+                (288, 1008, 5472, 3859),
+                (173, 3968, 3245, 4128),
+                (3661, 3968, 5493, 4128),
+                (5621, 3968, 6005, 4128),
+            ]
+        );
+        assert!(bounds[0].3 < bounds[1].1);
+    }
 
     #[test]
     fn test_master_ppdrawing_structure() {
