@@ -164,7 +164,7 @@ impl<'a> Properties<'a> {
 }
 
 // Avoid indexing the common styles solely for warnings if the part does
-// not even mention a dash or marker. The normal automatic styles index
+// not even mention a connector effect. The normal automatic styles index
 // already supplies the direct stroke color and width.
 #[derive(Default)]
 pub(crate) struct Decorations<'a> {
@@ -179,21 +179,28 @@ impl<'a> Decorations<'a> {
         scene: &Scene,
         xml: &str,
         object: &Object,
-    ) -> [bool; 2] {
+    ) -> [bool; 4] {
         let styles = self.styles.get_or_init(|| {
             let common = file
                 .styles_xml()
                 .ok()
                 .flatten()
-                .filter(|raw| raw.contains(":marker-") || raw.contains("dash"))
+                .filter(|raw| !file.is_flat() || raw.contains(":styles"))
+                .filter(|raw| {
+                    [":marker-", "dash", ":shadow", ":stroke-opacity"]
+                        .iter()
+                        .any(|s| raw.contains(s))
+                })
                 .and_then(|_| file.common_styles().ok());
-            Some((file.automatic_styles().ok()?, common))
+            let automatic = file.automatic_styles().ok()?;
+            (common.is_some() || automatic.has_connector_decorations())
+                .then_some((automatic, common))
         });
         match *styles {
             Some((automatic, common)) => {
                 scene.connector_decorations(xml, object, automatic, common.unwrap_or(&self.empty))
             },
-            None => [false; 2],
+            None => [false; 4],
         }
     }
 }

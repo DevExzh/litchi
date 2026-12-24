@@ -36,7 +36,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let decorations = connector::Decorations::default();
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
-        let mut lost = [false; 5];
+        let mut lost = [false; 7];
         let mut omitted = page.notes().is_some() || page.style_name().is_some();
         let mut props = Props::new();
         if let Some(name) = page
@@ -76,14 +76,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
-                if !lost[0] || !lost[1] {
-                    let [dash, markers] = decorations.get(file, scene, xml, object);
-                    lost[0] |= dash;
-                    lost[1] |= markers;
+                if lost[..4].contains(&false) {
+                    for (seen, active) in lost
+                        .iter_mut()
+                        .zip(decorations.get(file, scene, xml, object))
+                    {
+                        *seen |= active;
+                    }
                 }
                 let route = scene.connector_routing(xml, object);
-                lost[2] |= route.kind.as_deref() == Some("lines");
-                lost[3] |= route.skew;
+                lost[4] |= route.kind.as_deref() == Some("lines");
+                lost[5] |= route.skew;
                 shape = connector::preset(object, route.kind.as_deref());
                 let Some(mut coords) = connector::points(scene, xml, object) else {
                     omitted = true;
@@ -108,7 +111,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         .copy_from_slice(&connector::glue_points(rect)[site as usize]);
                 }
                 let [x, y, u, v] = coords;
-                lost[4] |= ends == [None; 2] && (x > u || y > v);
+                lost[6] |= ends == [None; 2] && (x > u || y > v);
                 Some(coords)
             } else if object.children().is_empty()
                 && object.table().is_none()
@@ -185,6 +188,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         for (skip, what) in lost.into_iter().zip([
             "connector dash patterns",
             "connector arrowheads",
+            "connector shadow",
+            "connector stroke opacity",
             "connector draw:type=lines routing",
             "connector draw:line-skew",
             "connector free line direction",

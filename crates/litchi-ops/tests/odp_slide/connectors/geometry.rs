@@ -298,3 +298,40 @@ fn replay_updates_each_still_attached_end_independently() {
         }
     }
 }
+
+#[test]
+fn dump_warns_for_shadow_and_stroke_opacity_unless_overridden() {
+    let graphic = r#"<style:style style:name="Base" style:family="graphic"><style:graphic-properties d:shadow="visible" svg:stroke-opacity="35%"/></style:style>"#;
+    for (overrides, shadow, opacity) in [
+        ("", 1, 1),
+        (r#"d:shadow="hidden" svg:stroke-opacity="100%""#, 0, 0),
+        (r#"svg:stroke-opacity="1""#, 1, 0),
+        (r#"d:shadow="hidden" svg:stroke-opacity="0.5""#, 0, 1),
+    ] {
+        let style = format!(
+            r#"{graphic}<style:style style:name="S" style:family="graphic" style:parent-style-name="Base"><style:graphic-properties {overrides}/></style:style>"#
+        );
+        let line =
+            r#"<d:line d:style-name="S" svg:x1="1cm" svg:y1="2cm" svg:x2="4cm" svg:y2="4cm"/>"#;
+        let source = deck()
+            .replace(" d:style-name=\"dp\"", "")
+            .replace(
+                "</office:automatic-styles>",
+                &format!("{style}</office:automatic-styles>"),
+            )
+            .replace("</d:page>", &format!("{line}{line}</d:page>"));
+        for file in presentations(&source) {
+            let dump = file.dump().unwrap();
+            for (name, count) in [("shadow", shadow), ("stroke opacity", opacity)] {
+                assert_eq!(
+                    dump.warnings()
+                        .iter()
+                        .filter(|e| e.message().contains(name))
+                        .count(),
+                    count,
+                    "{overrides} {name}"
+                );
+            }
+        }
+    }
+}

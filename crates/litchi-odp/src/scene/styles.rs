@@ -51,8 +51,9 @@ pub struct AutomaticStyle {
     pub(crate) projected: Option<Box<str>>,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
-    dashed: bool,
-    markers: [Option<bool>; 2],
+    // Dash, start/end markers, shadow and stroke transparency. Explicit
+    // defaults override inherited effects independently.
+    decorations: [Option<bool>; 5],
     cell_solid: Option<bool>,
     cell_color: Option<RGBColor>,
     cell_background: Option<Option<RGBColor>>,
@@ -103,6 +104,14 @@ pub struct AutomaticStyles {
 }
 
 impl AutomaticStyles {
+    /// Whether any style has connector effects that cannot be replayed.
+    #[must_use]
+    pub fn has_connector_decorations(&self) -> bool {
+        self.styles
+            .iter()
+            .any(|s| s.decorations.contains(&Some(true)))
+    }
+
     /// The styles, in document order.
     #[must_use]
     pub fn as_slice(&self) -> &[AutomaticStyle] {
@@ -534,8 +543,7 @@ pub(crate) fn parse(
                         text: TextProperties::default(),
                         projected: None,
                         stroke: None,
-                        dashed: false,
-                        markers: [None; 2],
+                        decorations: [None; 5],
                         cell_solid: None,
                         cell_color: None,
                         cell_background: None,
@@ -647,12 +655,29 @@ pub(crate) fn parse(
                         {
                             let mode = super::parts::property_value(raw, prefix, "stroke");
                             current.stroke = mode.as_deref().map(|m| matches!(m, "dash" | "solid"));
-                            current.dashed = mode.as_deref() == Some("dash");
+                            let effects = &mut current.decorations;
+                            effects[0] = mode.as_deref().map(|m| m == "dash");
                             if raw.contains(":marker-") {
-                                current.markers = ["marker-start", "marker-end"].map(|name| {
-                                    super::parts::property_value(raw, prefix, name)
-                                        .map(|v| !v.is_empty())
-                                });
+                                for (i, name) in
+                                    ["marker-start", "marker-end"].into_iter().enumerate()
+                                {
+                                    effects[i + 1] =
+                                        super::parts::property_value(raw, prefix, name)
+                                            .map(|v| !v.is_empty());
+                                }
+                            }
+                            if raw.contains(":shadow") {
+                                effects[3] = super::parts::property_value(raw, prefix, "shadow")
+                                    .map(|v| v == "visible");
+                            }
+                            if raw.contains(":stroke-opacity")
+                                && let Some(svg) = prefixes.svg.as_deref()
+                                && let Some(v) =
+                                    super::parts::property_value(raw, svg, "stroke-opacity")
+                            {
+                                let (number, opaque) =
+                                    v.strip_suffix('%').map_or((v.as_ref(), 1.), |n| (n, 100.));
+                                effects[4] = Some(number.parse::<f64>() != Ok(opaque));
                             }
                         }
                         if name.strip_prefix(style_prefix.as_bytes())
@@ -783,7 +808,7 @@ impl super::Scene {
         }
     }
 
-    /// Whether the connector uses a dashed stroke and whether either end has a marker.
+    /// Whether the connector has a dash, marker, shadow or translucent stroke, in that order.
     #[must_use]
     pub fn connector_decorations(
         &self,
@@ -791,21 +816,18 @@ impl super::Scene {
         object: &super::Object,
         styles: &AutomaticStyles,
         common: &CommonStyles,
-    ) -> [bool; 2] {
+    ) -> [bool; 4] {
         let Some(family) = self.graphic_family(xml, object) else {
-            return [false; 2];
+            return [false; 4];
         };
-        let mut dash = None;
-        let mut markers = [None; 2];
+        let mut active = [None; 5];
         for style in styles.chain(common, family, object.style_name()) {
-            if style.stroke.is_some() {
-                dash.get_or_insert(style.dashed);
-            }
-            for (marker, local) in markers.iter_mut().zip(style.markers) {
-                *marker = marker.or(local);
+            for (effect, local) in active.iter_mut().zip(style.decorations) {
+                *effect = effect.or(local);
             }
         }
-        [dash.unwrap_or(false), markers.contains(&Some(true))]
+        let [dash, start, end, shadow, opacity] = active.map(Option::unwrap_or_default);
+        [dash, start || end, shadow, opacity]
     }
 
     /// Whether an object's style chain already paints a solid or dashed outline.
