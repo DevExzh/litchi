@@ -387,3 +387,6 @@ mod tests {
         assert!(collector.finish().is_err());
     }
 }
+
+#[cfg(test)]
+mod fixtures;
