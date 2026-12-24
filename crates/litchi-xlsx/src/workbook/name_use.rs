@@ -106,6 +106,22 @@ impl<'a> CatalogChange<'a> {
             .map_err(|error| columns.unreadable(&error))
     }
 
+    /// Tell the column scan which formulas are read next.
+    #[inline(never)]
+    fn enter(&self, what: &str, sheet: Option<usize>) {
+        if let Some(columns) = self.columns {
+            let place = sheet.map_or_else(String::new, |i| format!("/sheet[{}]", i + 1));
+            columns.enter(what, &place);
+        }
+    }
+
+    #[inline(never)]
+    fn enter_part(&self, uri: &PackURI) {
+        if let Some(columns) = self.columns {
+            columns.enter_part(uri.as_str());
+        }
+    }
+
     // A name-typed attribute can have the spelling of a constant or a cell
     // reference. It is a directory key, not an expression to tokenize.
     fn changed_name(&self, scope: NameScope, spelling: &str) -> bool {
@@ -260,11 +276,7 @@ impl<'a> CatalogChange<'a> {
             let scope = NameScope::Sheet(i);
             let used = |f: &str| changed(scope, scope, f);
             // Say what is read, for a formula that cannot be.
-            let enter = |what: &str| {
-                if let Some(columns) = self.columns {
-                    columns.enter(what, &format!("/sheet[{}]", i + 1));
-                }
-            };
+            let enter = |what| self.enter(what, Some(i));
             enter("the cells of ");
             let cell = |at, f: &str| {
                 if let Some(columns) = self.columns {
@@ -323,9 +335,7 @@ impl<'a> CatalogChange<'a> {
             if !visited.insert(part_key(&uri)) {
                 continue;
             }
-            if let Some(columns) = self.columns {
-                columns.enter_part(uri.as_str());
-            }
+            self.enter_part(&uri);
             if let Some(payload) = read(&uri, false)?
                 && parts::changed(self, Surface::Cache, payload.as_bytes(), index, |f| {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
@@ -348,9 +358,7 @@ impl<'a> CatalogChange<'a> {
             if visited.contains(&key) {
                 continue;
             }
-            if let Some(columns) = self.columns {
-                columns.enter_part(uri.as_str());
-            }
+            self.enter_part(&uri);
             if surface == Surface::Opaque {
                 if let Some(columns) = self.columns {
                     if let Some(payload) = read(&uri, false)? {
@@ -384,9 +392,7 @@ impl<'a> CatalogChange<'a> {
                 return Ok(Some(uri.to_string()));
             }
         }
-        if let Some(columns) = self.columns {
-            columns.enter("the defined names", "");
-        }
+        self.enter("the defined names", None);
         for (i, name) in self.old.iter().enumerate() {
             let entry = &self.before.entries()[i];
             // Follow retained aliases across insertion, removal or reordering.

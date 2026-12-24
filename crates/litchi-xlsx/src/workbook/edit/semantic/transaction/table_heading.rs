@@ -40,9 +40,9 @@ struct Heading {
 }
 
 /// The tables with a visible heading row, by worksheet position. A worksheet
-/// is read when an edit first needs it.
+/// is `None` until an edit first needs it.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Headings(BTreeMap<usize, Vec<Heading>>);
+pub(super) struct Headings(Vec<Option<Vec<Heading>>>);
 
 #[inline(never)]
 fn load(base: &Workbook, position: usize) -> Vec<Heading> {
@@ -78,10 +78,12 @@ fn load(base: &Workbook, position: usize) -> Vec<Heading> {
 }
 
 impl Headings {
-    fn on(&mut self, base: &Workbook, position: usize) -> &mut Vec<Heading> {
-        self.0
-            .entry(position)
-            .or_insert_with(|| load(base, position))
+    #[inline(never)]
+    fn on(&mut self, base: &Workbook, position: usize) -> &mut [Heading] {
+        if self.0.len() <= position {
+            self.0.resize_with(position + 1, || None);
+        }
+        self.0[position].get_or_insert_with(|| load(base, position))
     }
 
     /// Check one heading before it is staged, given the headings that this
@@ -157,7 +159,13 @@ impl Headings {
             }
         }
         CatalogChange::column_dependency(&base.inner.package, &base.inner.defined_names, &columns)?;
-        for (heading, used) in self.0.values_mut().flatten().zip(columns.into_used()) {
+        for (heading, used) in self
+            .0
+            .iter_mut()
+            .flatten()
+            .flatten()
+            .zip(columns.into_used())
+        {
             heading.used = used;
         }
         Ok(())
