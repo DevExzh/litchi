@@ -35,27 +35,63 @@ pub fn retarget_vml(
             return None;
         }
     }
-    let span = span?;
+    rewrite_box(bytes, span?, from, to)
+}
+
+// Share the XML splice between single-note moves and the one-box slices
+// supplied by worksheet permutations, regardless of the shape iterator.
+#[inline(never)]
+fn rewrite_box(bytes: &[u8], span: Range<usize>, from: Cell, to: Cell) -> Option<Vec<u8>> {
     let xml = std::str::from_utf8(bytes).ok()?;
     let body = xml.get(span.clone())?;
-    if xml.contains("<!") || body.matches("<x:ClientData").count() != 1 {
+    if xml.as_bytes().windows(2).any(|w| w == b"<!") {
         return None;
     }
-    let (_, data) = body.split_once("<x:ClientData")?;
-    let (data, _) = data.split_once("</x:ClientData>")?;
-    let mut updated = body.to_owned();
-    for (field, old, new) in [
-        ("Row", from.row().get(), to.row().get()),
-        ("Column", from.column().get(), to.column().get()),
-    ] {
-        let tag = format!("<x:{field}>");
-        let original = format!("{tag}{old}</x:{field}>");
-        if body.matches(&tag).count() != 1 || !data.contains(&original) {
+    let unique = |tag: &str| {
+        let mut hits = body
+            .match_indices('<')
+            .filter(|(i, _)| body[*i..].starts_with(tag));
+        let at = hits.next()?.0;
+        hits.next().is_none().then_some(at + tag.len())
+    };
+    let start = unique("<x:ClientData")?;
+    let end = body[start..]
+        .match_indices('<')
+        .find(|(i, _)| body[start + *i..].starts_with("</x:ClientData>"))?
+        .0
+        + start;
+    let field = |open: &str, close: &str, old: u32, new: u32| {
+        let at = unique(open)?;
+        let value = old.to_string();
+        let after = at + value.len();
+        if at < start
+            || !body.get(at..end)?.starts_with(&value)
+            || !body.get(after..end)?.starts_with(close)
+        {
             return None;
         }
-        updated = updated.replacen(&original, &format!("{tag}{new}</x:{field}>"), 1);
+        Some((span.start + at..span.start + after, new))
+    };
+    let mut fields = [
+        field("<x:Row>", "</x:Row>", from.row().get(), to.row().get())?,
+        field(
+            "<x:Column>",
+            "</x:Column>",
+            from.column().get(),
+            to.column().get(),
+        )?,
+    ];
+    if fields[0].0.start > fields[1].0.start {
+        fields.swap(0, 1);
     }
-    let mut result = bytes.to_vec();
-    result.splice(span, updated.into_bytes());
-    Some(result)
+    // Copy each byte outside the two coordinates once, even for a large box.
+    let mut out = Vec::with_capacity(bytes.len() + 16);
+    let mut pos = 0;
+    for (range, value) in fields {
+        out.extend_from_slice(&bytes[pos..range.start]);
+        out.extend_from_slice(value.to_string().as_bytes());
+        pos = range.end;
+    }
+    out.extend_from_slice(&bytes[pos..]);
+    Some(out)
 }

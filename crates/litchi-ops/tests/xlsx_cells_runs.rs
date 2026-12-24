@@ -424,7 +424,7 @@ fn capabilities_claim_the_run_element_and_cell_add() {
         .elements()
         .find(|element| element.name() == "cell")
         .unwrap();
-    assert!(cell.operations().add && !cell.operations().remove);
+    assert!(cell.operations().add && cell.operations().remove);
     assert!(cell.property(litchi_ops::Key::wire("type")).unwrap().set());
     assert!(cell.property(litchi_ops::Key::wire("ref")).unwrap().add());
 }
@@ -613,4 +613,52 @@ fn chart_series_values_come_from_another_sheet() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
+}
+
+#[test]
+fn remove_stored_cells_without_shifting_and_restore_exactly() {
+    let file = workbook()
+        .set("/Sheet1/A1:C2", props! { litchi_ops::Key::wire("value") => 42, litchi_ops::Key::wire("font.bold") => true })
+        .unwrap()
+        .set("/Sheet1/A1", props! { litchi_ops::Key::wire("formula") => "C2+1" })
+        .unwrap();
+    for eager in [false, true] {
+        let original = reopen(&file, eager);
+        let before = original.to_bytes().unwrap();
+        assert_eq!(
+            original.remove("/Sheet1/D5").unwrap().to_bytes().unwrap(),
+            before
+        );
+        let commit = original
+            .edit(|edit| {
+                edit.remove("/Sheet1/A1")?;
+                edit.remove("/Sheet1/B2:A2")
+            })
+            .unwrap();
+        let after = reopen(commit.file(), eager);
+        for path in ["/Sheet1/A1", "/Sheet1/A2", "/Sheet1/B2"] {
+            assert_eq!(text(&after, path).as_deref(), Some("(empty)"));
+            assert_eq!(prop(&after, path, "formula"), None);
+            assert_ne!(prop(&after, path, "font.bold").as_deref(), Some("true"));
+        }
+        assert_eq!(text(&after, "/Sheet1/B1").as_deref(), Some("42"));
+        assert_eq!(text(&after, "/Sheet1/C2").as_deref(), Some("42"));
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let cleared = after.remove("Sheet1!cell[value>0]").unwrap();
+        assert_eq!(text(&cleared, "/Sheet1/C2").as_deref(), Some("(empty)"));
+        assert!(after.remove("Sheet1!cell[value>0], row[1]").is_err());
+        assert_eq!(
+            after.remove("/Sheet1/A1:XFD1048576").unwrap_err().code(),
+            Code::LimitExceeded
+        );
+    }
 }

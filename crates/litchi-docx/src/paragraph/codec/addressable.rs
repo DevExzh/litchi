@@ -147,6 +147,23 @@ impl Paragraph {
         Ok(runs)
     }
 
+    /// The path ordinal of a new run inserted before a direct run, or at
+    /// the end for `None`. Tracked runs count here and comment references do not.
+    ///
+    /// # Errors
+    /// Returns the same XML and resource errors as [`Self::addressable_runs`].
+    pub fn run_insertion_ordinal(
+        &self,
+        before: Option<litchi_core::Position>,
+    ) -> Result<litchi_core::Position> {
+        let candidates = self.run_candidates::<true>()?;
+        let count = candidates.iter()
+            .take_while(|candidate| !matches!(candidate.location, Some(RunLocation::Direct(at)) if Some(at) == before))
+            .filter(|candidate| candidate.addressable)
+            .count();
+        Ok(litchi_core::Position::new(count))
+    }
+
     /// Locate an addressable run in this paragraph's own markup. Returns `None`
     /// for a missing run or a wrapper whose edit ownership is ambiguous.
     ///

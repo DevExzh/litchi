@@ -545,12 +545,7 @@ pub(super) struct RowRun {
 }
 
 /// One cell run of a row.
-#[derive(Debug, Clone, Copy)]
-struct CellRun {
-    span: usize,
-    first: u32,
-    repeat: u32,
-}
+type CellRun = RowRun;
 
 fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
     Ok(match attribute(xml, span, name)? {

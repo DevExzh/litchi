@@ -33,12 +33,6 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "word-math-navigation",
-        "read",
-        "hyperlinks",
-        "The DOCX contents entries have generated bookmark links.",
-    ),
-    (
-        "word-math-navigation",
         "write",
         "body",
         "The RTF writer emits the LaTeX text of Office Math equations.",

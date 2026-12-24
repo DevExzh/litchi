@@ -1,5 +1,7 @@
 //! Property coercion for the native RTF table editor.
 
+pub(super) mod structure;
+
 use super::super::{node, spec};
 use super::{Commit, Rtf, bound, destination};
 use crate::error::{Code, Error, Result};

@@ -80,9 +80,9 @@ pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
 
-#[cfg(any(feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 mod paint;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 #[path = "ppt/values.rs"]
 mod presentation_values;
 

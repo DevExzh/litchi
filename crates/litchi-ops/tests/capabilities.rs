@@ -251,10 +251,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             | "endnote" => (true, true, true),
             "tab" | "ptab" | "permStart" => (true, true, true),
             "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
-            // Bookmarks and tables of contents are set, added
-            // and removed; fields are set and added.
-            "bookmark" | "formfield" | "toc" => (true, true, true),
-            "field" => (true, true, false),
+            "bookmark" | "formfield" | "field" | "toc" | "watermark" => (true, true, true),
             _ => (false, false, false),
         };
         assert_eq!(operations.set, set, "{} set", element.name());
@@ -1045,7 +1042,15 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "printTitleCols"
                 );
             let autofit = element.name() == "column" && property.name() == "autofit";
-            let write_only = layout_write
+            let sort = matches!(element.name(), "sheet" | "range")
+                && matches!(property.name(), "sort" | "sortHeader");
+            let dimension_add = matches!(
+                (element.name(), property.name()),
+                ("row", "height" | "hidden" | "cols") | ("column", "width" | "hidden" | "name")
+            );
+            let write_only = (dimension_add && matches!(property.name(), "cols" | "name"))
+                || (sort && property.name() == "sortHeader")
+                || layout_write
                 || autofit
                 || (cell_write
                     && ((element.name() == "range" && property.name() != "merge")
@@ -1072,7 +1077,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                (cell_write && property.name() != "ref")
+                sort || (cell_write && property.name() != "ref")
                     || sheet_write
                     || dimension_write
                     || autofit
@@ -1090,7 +1095,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
                 property.add(),
-                (sheet_write && property.name() != "visibility") || cell_add || sheet_add,
+                (sheet_write && property.name() != "visibility")
+                    || cell_add
+                    || sheet_add
+                    || dimension_add,
                 "{}",
                 property.name()
             );

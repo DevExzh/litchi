@@ -34,6 +34,11 @@ pub(super) fn add_text_props<'a>(
     {
         return Ok(std::borrow::Cow::Borrowed(props));
     }
+    if format == Some(FileFormat::Rtf)
+        && (kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc"))
+    {
+        return Ok(inline_text_props(props));
+    }
     if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {
         if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {
             text_semantics(props)?;

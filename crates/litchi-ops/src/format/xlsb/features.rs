@@ -35,11 +35,11 @@ use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
 use super::{Xlsb, XlsbOwner};
 use crate::error::{Code, Error, Result};
-use crate::node::spec::{Access as Flags, GapSpec, PropSpec, Subject};
+use crate::node::spec::{GapSpec, PropSpec, Subject};
 use crate::node::{PathStep, Preview, Value};
 use crate::path::navigate::{Lookup, Select};
-use crate::registry::{Access, Alias, Constraint, Entry, Table};
-use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
+use crate::registry::{Access, Table};
+use crate::value::{Color, Length};
 
 use crate::format::workbook::objects::{self, Object};
 
@@ -663,50 +663,10 @@ impl<'f> Node<'f> {
 // ---------------------------------------------------------------------------
 // Property tables
 
-const fn read(name: &'static str, ty: ValueType) -> PropSpec {
-    PropSpec::new(name, ty)
-}
-
-const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
-    let mut spec = PropSpec::new(name, ty);
-    spec.access = Flags {
-        get: false,
-        set: false,
-        add: false,
-    };
-    spec
-}
-
-const fn entry<S: Copy>(spec: PropSpec, access: Access<S>) -> Entry<S> {
-    Entry {
-        spec,
-        access,
-        constraint: Constraint::None,
-        clear: false,
-    }
-}
-
-const fn clearable<S: Copy>(spec: PropSpec, access: Access<S>) -> Entry<S> {
-    Entry {
-        spec,
-        access,
-        constraint: Constraint::None,
-        clear: true,
-    }
-}
-
-const fn alias(name: &'static str, entry: usize) -> Alias {
-    Alias { name, entry }
-}
-
-const TEXT: ValueType = ValueType::Text;
-const BOOL: ValueType = ValueType::Bool;
-const INT: ValueType = ValueType::Int;
-const NUMBER: ValueType = ValueType::Number;
-const SCALAR: ValueType = ValueType::Scalar;
-const SHEET_COLOR: ValueType = ValueType::Color(ColorContext::Spreadsheet);
-const DRAWING_COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
-const FONT_SIZE: ValueType = ValueType::Length(LengthSpec::FONT_SIZE);
+use crate::format::workbook::feature::{
+    BOOL, FONT_SIZE, INT, SCALAR, SHEET_COLOR, TEXT, alias, clearable, entry, keyed, read,
+    write_only,
+};
 
 // Pending setters refuse with `unsupported_property`, so `--unsupported
 // warn` skips them as OfficeCLI skips what it cannot apply.
@@ -732,40 +692,6 @@ static CRITERIA_GAP: GapSpec = GapSpec {
     follow_up: "XLSB auto-filter criteria",
     reason: "XLSB auto-filter column criteria (`criteriaN.op`, BrtBeginFilterColumn) are not authored yet; the filter range is",
 };
-
-const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedProperty,
-        follow_up: "drawing effects, crops and gradient fills",
-        reason: "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet",
-    }
-}
-
-static PICTURE_CROP_GAP: GapSpec = effect_gap("picture", "crop");
-static PICTURE_OPACITY_GAP: GapSpec = effect_gap("picture", "opacity");
-static PICTURE_SHADOW_GAP: GapSpec = effect_gap("picture", "shadow");
-static PICTURE_GLOW_GAP: GapSpec = effect_gap("picture", "glow");
-static PICTURE_REFLECTION_GAP: GapSpec = effect_gap("picture", "reflection");
-static PICTURE_SOFT_EDGE_GAP: GapSpec = effect_gap("picture", "softEdge");
-static SHAPE_GRADIENT_GAP: GapSpec = effect_gap("shape", "gradientFill");
-static SHAPE_SHADOW_GAP: GapSpec = effect_gap("shape", "shadow");
-static SHAPE_GLOW_GAP: GapSpec = effect_gap("shape", "glow");
-static SHAPE_REFLECTION_GAP: GapSpec = effect_gap("shape", "reflection");
-static SHAPE_SOFT_EDGE_GAP: GapSpec = effect_gap("shape", "softEdge");
-
-macro_rules! keyed {
-    ($key:ident, $setter:ty, $table:ident, $props:ident, $keys:ident, [$($entry:expr => $variant:ident),+ $(,)?], [$($alias:expr),* $(,)?]) => {
-        pub(crate) const $table: Table<
-            $setter,
-            { <[&str]>::len(&[$(stringify!($variant)),+]) },
-            { <[&str]>::len(&[$(stringify!($alias)),*]) },
-        > =
-            Table::new([$($entry),+], [$($alias),*]);
-        pub(crate) const $props: &[PropSpec] = &$table.readable();
-        const $keys: &[$key] = &[$($key::$variant),+];
-    };
-}
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -821,142 +747,11 @@ fn hyperlink_value(link: &xlsb::hyperlinks::Hyperlink, key: HyperlinkKey) -> Opt
     }
 }
 
-/// Picture keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PictureKey {
-    Name,
-    Alt,
-    Title,
-    Decorative,
-    Hyperlink,
-    X,
-    Y,
-    Width,
-    Height,
-    AnchorMode,
-    Rotation,
-    Flip,
-    ContentType,
-    FileSize,
-    Src,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Pending,
-}
-
-keyed!(PictureKey, PictureKey, PICTURE_TABLE, PICTURE_PROPS, PICTURE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
-    clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    entry(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
-    entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
-    entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
-    entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(PictureKey::Flip)) => Flip,
-    entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
-    entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(write_only("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
-    entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(PictureKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(PictureKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(PictureKey::FlipBoth)) => FlipBoth,
-    entry(write_only("crop", TEXT), Access::Gap(&PICTURE_CROP_GAP)) => Pending,
-    entry(write_only("opacity", TEXT), Access::Gap(&PICTURE_OPACITY_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&PICTURE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
-], [
-    alias("alttext", 1),
-    alias("description", 1),
-    alias("image", 14),
-    alias("path", 14),
-]);
-
-/// Shape keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ShapeKey {
-    Name,
-    Text,
-    Geometry,
-    X,
-    Y,
-    Width,
-    Height,
-    Fill,
-    Line,
-    Font,
-    Size,
-    Bold,
-    Italic,
-    Underline,
-    Color,
-    Align,
-    Valign,
-    Rotation,
-    Flip,
-    Hyperlink,
-    Alt,
-    Anchor,
-    FlipH,
-    FlipV,
-    FlipBoth,
-    Margin,
-    Pending,
-}
-
-keyed!(ShapeKey, ShapeKey, SHAPE_TABLE, SHAPE_PROPS, SHAPE_KEYS, [
-    entry(read("name", TEXT), Access::SetAndAdd(ShapeKey::Name)) => Name,
-    entry(read("text", TEXT), Access::SetAndAdd(ShapeKey::Text)) => Text,
-    entry(read("geometry", TEXT), Access::SetAndAdd(ShapeKey::Geometry)) => Geometry,
-    entry(read("x", SCALAR), Access::SetAndAdd(ShapeKey::X)) => X,
-    entry(read("y", SCALAR), Access::SetAndAdd(ShapeKey::Y)) => Y,
-    entry(read("width", SCALAR), Access::SetAndAdd(ShapeKey::Width)) => Width,
-    entry(read("height", SCALAR), Access::SetAndAdd(ShapeKey::Height)) => Height,
-    entry(read("fill", TEXT), Access::SetAndAdd(ShapeKey::Fill)) => Fill,
-    entry(read("line", TEXT), Access::SetAndAdd(ShapeKey::Line)) => Line,
-    entry(read("font", TEXT), Access::SetAndAdd(ShapeKey::Font)) => Font,
-    entry(read("size", FONT_SIZE), Access::SetAndAdd(ShapeKey::Size)) => Size,
-    entry(read("bold", BOOL), Access::SetAndAdd(ShapeKey::Bold)) => Bold,
-    entry(read("italic", BOOL), Access::SetAndAdd(ShapeKey::Italic)) => Italic,
-    entry(read("underline", TEXT), Access::SetAndAdd(ShapeKey::Underline)) => Underline,
-    entry(read("color", DRAWING_COLOR), Access::SetAndAdd(ShapeKey::Color)) => Color,
-    entry(read("align", TEXT), Access::SetAndAdd(ShapeKey::Align)) => Align,
-    entry(read("valign", TEXT), Access::SetAndAdd(ShapeKey::Valign)) => Valign,
-    entry(read("rotation", NUMBER), Access::SetAndAdd(ShapeKey::Rotation)) => Rotation,
-    entry(read("flip", TEXT), Access::SetAndAdd(ShapeKey::Flip)) => Flip,
-    entry(read("hyperlink", TEXT), Access::ReadOnly) => Hyperlink,
-    clearable(read("alt", TEXT), Access::SetAndAdd(ShapeKey::Alt)) => Alt,
-    entry(write_only("anchor", TEXT), Access::Add(ShapeKey::Anchor)) => Anchor,
-    entry(write_only("flipH", BOOL), Access::SetAndAdd(ShapeKey::FlipH)) => FlipH,
-    entry(write_only("flipV", BOOL), Access::SetAndAdd(ShapeKey::FlipV)) => FlipV,
-    entry(write_only("flipBoth", BOOL), Access::SetAndAdd(ShapeKey::FlipBoth)) => FlipBoth,
-    entry(read("margin", TEXT), Access::SetAndAdd(ShapeKey::Margin)) => Margin,
-    entry(write_only("gradientFill", TEXT), Access::Gap(&SHAPE_GRADIENT_GAP)) => Pending,
-    entry(write_only("shadow", TEXT), Access::Gap(&SHAPE_SHADOW_GAP)) => Pending,
-    entry(write_only("glow", TEXT), Access::Gap(&SHAPE_GLOW_GAP)) => Pending,
-    entry(write_only("reflection", TEXT), Access::Gap(&SHAPE_REFLECTION_GAP)) => Pending,
-    entry(write_only("softEdge", TEXT), Access::Gap(&SHAPE_SOFT_EDGE_GAP)) => Pending,
-], [
-    alias("border", 8),
-    alias("font.bold", 11),
-    alias("font.color", 14),
-    alias("font.italic", 12),
-    alias("font.name", 9),
-    alias("font.size", 10),
-    alias("font.underline", 13),
-    alias("linecolor", 8),
-    alias("preset", 2),
-    alias("ref", 21),
-    alias("rot", 17),
-    alias("rotate", 17),
-]);
+use crate::format::paint;
+use crate::format::workbook::drawing::{PICTURE_KEYS, SHAPE_KEYS, effects};
+pub(crate) use crate::format::workbook::drawing::{
+    PICTURE_PROPS, PICTURE_TABLE, PictureKey, SHAPE_PROPS, SHAPE_TABLE, ShapeKey,
+};
 
 fn flip(h: bool, v: bool) -> Option<Value<'static>> {
     match (h, v) {
@@ -1027,8 +822,16 @@ fn picture_value(element: &Element, key: PictureKey) -> Option<Value<'_>> {
         | PictureKey::Anchor
         | PictureKey::FlipH
         | PictureKey::FlipV
-        | PictureKey::FlipBoth
-        | PictureKey::Pending => None,
+        | PictureKey::FlipBoth => None,
+        PictureKey::Crop
+        | PictureKey::CropLeft
+        | PictureKey::CropTop
+        | PictureKey::CropRight
+        | PictureKey::CropBottom
+        | PictureKey::Opacity => key.percentage(element.crop, element.opacity),
+        PictureKey::SoftEdge | PictureKey::Reflection | PictureKey::Glow | PictureKey::Shadow => {
+            effects::value(element.effects(paint::project)?, key.effect()?)
+        },
     }
 }
 
@@ -1110,11 +913,12 @@ fn shape_value(element: &Element, key: ShapeKey) -> Option<Value<'_>> {
                 )
             }
         }),
-        ShapeKey::Anchor
-        | ShapeKey::FlipH
-        | ShapeKey::FlipV
-        | ShapeKey::FlipBoth
-        | ShapeKey::Pending => None,
+        ShapeKey::Anchor | ShapeKey::FlipH | ShapeKey::FlipV | ShapeKey::FlipBoth => None,
+        ShapeKey::Shadow
+        | ShapeKey::Glow
+        | ShapeKey::Reflection
+        | ShapeKey::SoftEdge
+        | ShapeKey::GradientFill => effects::value(element.effects(paint::project)?, key),
     }
 }
 
