@@ -378,7 +378,8 @@ fn complete_definitions_reset_the_parent_and_direct_overrides_survive() {
     for k in ["keepNext", "keepLines", "pageBreakBefore"] {
         assert_eq!(value(&next, P, k), "false", "{k}");
     }
-    for k in ["border.top", "tabs", "lineSpacing", "outlineLvl"] {
+    assert_eq!(value(&next, P, "outlineLvl"), "9");
+    for k in ["border.top", "tabs", "lineSpacing"] {
         assert_eq!(get(&next, P, k), None, "{k}");
     }
     assert_eq!(value(&next, R, "bold"), "false");
@@ -387,6 +388,7 @@ fn complete_definitions_reset_the_parent_and_direct_overrides_survive() {
     let again = next.set(P, props! {Key::wire("style")=>"Parent"}).unwrap();
     assert_eq!(value(&again, P, "spaceAfter"), "20pt");
     assert_eq!(value(&again, R, "kern"), "24");
+    assert_eq!(value(&again, P, "outlineLvl"), "1");
     let direct = parent
         .set(
             P,

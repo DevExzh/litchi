@@ -126,7 +126,11 @@ pub(super) fn apply(
                 b.page_break_before,
             ),
             P::WidowControl => inherit(&mut p.widow_control, a.widow_control, b.widow_control),
-            P::OutlineLevel => inherit(&mut p.outline_level, a.outline_level, b.outline_level),
+            P::OutlineLevel => {
+                if p.outline_level.unwrap_or(9) == a.outline_level.unwrap_or(9) {
+                    p.outline_level = b.outline_level;
+                }
+            },
             // Word often repeats the physical indent as a logical one
             // even if the stylesheet only implies it. Compare effective
             // values and replace both controls together.
@@ -212,6 +216,25 @@ pub(super) fn apply(
         edit::scripts::Scripts::capture(&edit::run_format::plain(source)),
         u64::MAX,
     );
+    // Writer inherits a parent's outline level even after \pard. Spell
+    // out body text when applying a complete style such as TOC Heading
+    // based on Heading 1, or Writer adds it to the document outline.
+    if p.outline_level.is_none()
+        && source
+            .model()
+            .style_declarations
+            .get(next.get())
+            .is_some_and(|d| d.complete)
+        && let Some(parent) = source.styles().get(next.get()).and_then(|s| s.based_on)
+        && let Some(base) = lookup(source, position(source, parent), P::OutlineLevel)
+        && base
+            .paragraph
+            .as_ref()
+            .and_then(|p| p.outline_level)
+            .is_some_and(|level| level < 9)
+    {
+        p.outline_level = Some(9);
+    }
     // A direct height and its units must survive together.
     if (p.spacing.line, p.spacing.line_multiple) == (old_line.line, old_line.line_multiple) {
         p.spacing.line = new_line.line;
