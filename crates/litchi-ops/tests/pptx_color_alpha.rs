@@ -294,7 +294,7 @@ fn a_batch_writes_gradient_fills_and_skips_refused_ones() {
         let warnings = &changed.value().warnings;
         assert_eq!(warnings.len(), 1, "{path}");
         assert_eq!(warnings[0].property_wire(), Some(refused.0));
-        let alone = file.apply(&item(path, vec![kept])).unwrap();
+        let alone = file.apply(item(path, vec![kept])).unwrap();
         assert_eq!(
             changed.file().to_bytes().unwrap(),
             alone.file().to_bytes().unwrap()
