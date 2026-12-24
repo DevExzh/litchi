@@ -27,16 +27,16 @@ pub(super) fn extension(
     const RULES: &[u8] = b"conditionalFormattings conditionalFormatting cfRule cfvo dataBar \
         iconSet colorScale color fillColor borderColor negativeFillColor negativeBorderColor \
         axisColor cfIcon dataValidations dataValidation formula1 formula2 id dxf";
-    let names: &[u8] = match (workbook, uri) {
-        (true, REVISION) if empty => b"revisionPtr",
-        (true, X15 | X14) if empty => b"workbookPr",
-        (true, CALC) => b"calcFeatures feature",
-        (true, COMPAT) => b"version",
-        (true, b"http://schemas.libreoffice.org/") => b"extCalcPr",
-        (true, MAC) if empty => b"ArchID",
-        (false, MAC) if empty => b"PLV",
-        (false, XM) => b"f sqref",
-        (false, X14) => RULES,
+    let names: &[u8] = match workbook {
+        true if empty && uri == REVISION => b"revisionPtr",
+        true if empty && (uri == X15 || uri == X14) => b"workbookPr",
+        true if uri == CALC => b"calcFeatures feature",
+        true if uri == COMPAT => b"version",
+        true if uri == b"http://schemas.libreoffice.org/" => b"extCalcPr",
+        true if empty && uri == MAC => b"ArchID",
+        false if empty && uri == MAC => b"PLV",
+        false if uri == XM => b"f sqref",
+        false if uri == X14 => RULES,
         _ => b"",
     };
     if names.split(|&b| b == b' ').any(|token| token == name) {

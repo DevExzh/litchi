@@ -300,16 +300,16 @@ const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014
 // or additional choice could introduce an independent settings owner.
 pub(super) fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> Result<()> {
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
-        (ResolveResult::Bound(Namespace(MC)), Event::Start(tag))
-            if tag.local_name().as_ref() == b"Choice" =>
+        (ResolveResult::Bound(Namespace(uri)), Event::Start(tag))
+            if uri == MC && tag.local_name().as_ref() == b"Choice" =>
         {
             check_tag(&tag, calculation)?
         },
         _ => return Err(ambiguous()),
     }
     match reader.read_resolved_event().map_err(|_| ambiguous())? {
-        (ResolveResult::Bound(Namespace(AC)), Event::Empty(tag))
-            if tag.local_name().as_ref() == b"absPath" =>
+        (ResolveResult::Bound(Namespace(uri)), Event::Empty(tag))
+            if uri == AC && tag.local_name().as_ref() == b"absPath" =>
         {
             check_tag(&tag, calculation)?
         },
@@ -317,8 +317,8 @@ pub(super) fn folder_choice(reader: &mut NsReader<&[u8]>, calculation: bool) -> 
     }
     for name in [b"Choice".as_slice(), b"AlternateContent"] {
         match reader.read_resolved_event().map_err(|_| ambiguous())? {
-            (ResolveResult::Bound(Namespace(MC)), Event::End(tag))
-                if tag.local_name().as_ref() == name => {},
+            (ResolveResult::Bound(Namespace(uri)), Event::End(tag))
+                if uri == MC && tag.local_name().as_ref() == name => {},
             _ => return Err(ambiguous()),
         }
     }
