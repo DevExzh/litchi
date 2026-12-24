@@ -74,9 +74,9 @@ pub enum Kind {
     Style,
     /// The document properties (`/metadata`).
     Metadata,
-    /// A master-page header region (`/header[N]`).
+    /// A header region (`/header[N]`), shared by the pages that use its master page.
     Header,
-    /// A master-page footer region (`/footer[N]`).
+    /// A footer region (`/footer[N]`), shared by the pages that use its master page.
     Footer,
     /// The list styles (`/numbering`).
     Numbering,
