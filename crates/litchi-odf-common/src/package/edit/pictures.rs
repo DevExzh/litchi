@@ -52,6 +52,14 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
         ));
         additions.push(RegeneratedEntry::new(path, bytes));
     }
+    append_manifest(source, entries, additions)
+}
+
+pub(super) fn append_manifest(
+    source: &OwnedPackage,
+    entries: String,
+    additions: Vec<RegeneratedEntry>,
+) -> Result<Vec<u8>> {
     let part = XmlSourcePart::load(source, ODF_MANIFEST)?;
     let raw = part.bytes();
     let xml = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
