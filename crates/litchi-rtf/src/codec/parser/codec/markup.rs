@@ -54,6 +54,7 @@ fn require_body_markup(parser: &Parser<'_>, vocabulary: &str) -> crate::Result<(
 
 impl Parser<'_> {
     pub(super) fn parse_bookmark_destination(&mut self) -> crate::Result<()> {
+        self.text_provenance.cell_marks |= self.current_state().is_ok_and(|s| s.in_table);
         self.pos += 1; // ignorable-destination marker
         let is_start = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::BookmarkStart)) => true,

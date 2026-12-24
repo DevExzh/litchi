@@ -225,21 +225,31 @@ impl Docx {
                         ));
                     },
                 };
-                // Hyperlink runs make the addressable run axis differ from
-                // the direct runs the body route counts.
-                if let Value::Paragraph {
+                let Value::Paragraph {
                     paragraph: value, ..
                 } = &parent.value
-                    && super::element::run_locations(self, value)
-                        .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
+                else {
+                    return Err(internal("a run parent has no paragraph"));
+                };
+                if super::nav::inlines(self, value).is_ok_and(|inlines| {
+                    inlines
+                        .iter()
+                        .any(|inline| matches!(inline, litchi_docx::Inline::Hyperlink(_)))
+                }) && super::element::run_locations(self, value)
+                    .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
                 {
                     return self.add_nested(editor, &parent, kind, &node);
                 }
                 let run = new_run(node.props())?;
                 let at = run_position(self, &parent, placement.as_ref())?;
+                let ordinal = value.run_insertion_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
-                    PlannedAnchor::Run { paragraph, at },
+                    PlannedAnchor::Run {
+                        paragraph,
+                        at,
+                        ordinal,
+                    },
                 )
             },
             (NewKind::Run, _) => {
@@ -293,11 +303,18 @@ impl Docx {
                         list,
                     )?;
                 }
-                paragraph_path(position)
+                paragraph_path(super::story::body_paragraph(self, anchor)?)
             },
-            (PlannedNode::Run(run), PlannedAnchor::Run { paragraph, at }) => {
-                let position = edit.insert_run(paragraph, at, &run)?;
-                run_path(paragraph, position)
+            (
+                PlannedNode::Run(run),
+                PlannedAnchor::Run {
+                    paragraph,
+                    at,
+                    ordinal,
+                },
+            ) => {
+                edit.insert_run(paragraph, at, &run)?;
+                super::element::path_with(&parent, Some((Kind::Run, ordinal)))
             },
             _ => return Err(internal("DOCX add plan does not match its parent")),
         };
@@ -552,6 +569,7 @@ enum PlannedAnchor {
     Run {
         paragraph: Position,
         at: Option<Position>,
+        ordinal: Position,
     },
 }
 

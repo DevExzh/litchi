@@ -24,6 +24,8 @@ mod odt;
 #[cfg(feature = "ppt")]
 mod ppt;
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
@@ -378,6 +380,8 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
+    #[cfg(feature = "rtf")]
+    rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
@@ -438,6 +442,8 @@ impl Out {
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
+            #[cfg(feature = "rtf")]
+            rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
@@ -1282,6 +1288,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     single_runs.insert(paragraph_path);
                 }
             },
+            #[cfg(feature = "rtf")]
+            ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
@@ -1319,6 +1327,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "rtf")]
+    if !out.rtf_tables.pending.is_empty() {
+        rtf::order(out, first_item);
     }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
