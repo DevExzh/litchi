@@ -959,10 +959,11 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
                 scanner.depth -= 1;
             },
             Event::End(element) => {
-                match scanner.skip {
-                    Some(depth) if depth == scanner.depth => scanner.skip = None,
-                    Some(_) => {},
-                    None => scanner.close(element.local_name().as_ref(), word, start, end)?,
+                if scanner.skip == Some(scanner.depth) {
+                    scanner.skip = None;
+                }
+                if scanner.skip.is_none() {
+                    scanner.close(element.local_name().as_ref(), word, start, end)?;
                 }
                 scanner.stack.pop();
                 scanner.depth = scanner
@@ -981,6 +982,7 @@ fn scan_fields(xml: Arc<Vec<u8>>, read_forms: bool) -> Result<Fields> {
         scanner.out.text_width = width.checked_sub(left).and_then(|w| w.checked_sub(right));
     }
     let mut out = scanner.out;
+    debug_assert!(out.parts_in_order());
     if read_forms {
         // Preserve literal leading and trailing line breaks in form results.
         out.forms.retain(|form| form.matches(&out.fields));
@@ -1302,24 +1304,29 @@ impl Scanner<'_> {
                     self.simple.push((index, depth));
                 }
             },
-            _ if self.run_child() => match local {
-                b"rPr" => {
-                    if let Some(run) = self.runs.last_mut() {
-                        run.properties_start = Some(start);
-                        if empty {
-                            run.properties = Some(start..end);
+            _ if self.run_child() => {
+                match local {
+                    b"rPr" => {
+                        if let Some(run) = self.runs.last_mut() {
+                            run.properties_start = Some(start);
+                            if empty {
+                                run.properties = Some(start..end);
+                            }
                         }
-                    }
-                },
-                b"t" if !empty => self.text = Some(start),
-                b"instrText" if !empty => self.instruction = Some((start, end)),
-                b"tab" | b"ptab" => self.push_text("\t"),
-                b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
-                b"noBreakHyphen" => self.push_text("\u{2011}"),
-                b"fldChar" => {
-                    self.field_char(reader, element, start..end, empty)?;
-                },
-                _ => {},
+                    },
+                    b"t" if !empty => self.text = Some(start),
+                    b"instrText" if !empty => self.instruction = Some((start, end)),
+                    b"tab" | b"ptab" => self.push_text("\t"),
+                    b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
+                    b"noBreakHyphen" => self.push_text("\u{2011}"),
+                    b"fldChar" => self.field_char(reader, element, start..end, empty)?,
+                    _ => {},
+                }
+                // A marker owns its fldData, ffData, numberingChange and extensions.
+                // Index each atomic run child once, when the whole element closes.
+                if !empty && parts::atomic(local) {
+                    self.skip = Some(depth);
+                }
             },
             _ => {},
         }

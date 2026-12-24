@@ -129,6 +129,22 @@ impl Part {
     }
 }
 
+pub(super) fn atomic(local: &[u8]) -> bool {
+    matches!(
+        local,
+        b"instrText"
+            | b"fldChar"
+            | b"t"
+            | b"tab"
+            | b"ptab"
+            | b"br"
+            | b"cr"
+            | b"noBreakHyphen"
+            | b"softHyphen"
+            | b"sym"
+    )
+}
+
 impl Scanner<'_> {
     pub(super) fn open_result_item(
         &mut self,
@@ -164,8 +180,12 @@ impl Scanner<'_> {
                     | b"endnoteReference"
                     | b"delText"
                     | b"delInstrText"
-                    | b"fldData"
-            ) && (self.run_child() || name == b"fldData")
+            ) && self.run_child()
+                || name == b"fldData"
+                    && self
+                        .simple
+                        .last()
+                        .is_some_and(|(_, depth)| self.depth == depth + 1)
         } else if matches!(name, b"oMath" | b"oMathPara" | b"AlternateContent") {
             let (ns, _) = reader.resolver().resolve_element(element.name());
             matches!(ns,ResolveResult::Bound(ns) if matches!(ns.as_ref(),b"http://schemas.openxmlformats.org/officeDocument/2006/math"|b"http://purl.oclc.org/ooxml/officeDocument/math"|super::MARKUP_COMPATIBILITY))
@@ -182,20 +202,19 @@ impl Scanner<'_> {
     pub(super) fn record_part(&mut self, local: &[u8], start: usize, end: usize) {
         if (self.simple.is_empty() && self.complex.is_empty() && local != b"fldChar")
             || !self.run_child()
+            || !atomic(local)
         {
             return;
         }
         let Some(&open) = self.stack.last() else {
             return;
         };
-        let code = match local {
-            b"instrText" => self
-                .instruction
+        let code = if local == b"instrText" {
+            self.instruction
                 .as_ref()
-                .map(|(_, content)| *content as u32..start as u32),
-            b"fldChar" | b"t" | b"tab" | b"ptab" | b"br" | b"cr" | b"noBreakHyphen"
-            | b"softHyphen" | b"sym" => None,
-            _ => return,
+                .map(|(_, content)| *content as u32..start as u32)
+        } else {
+            None
         };
         self.out.parts.push(Part {
             range: open as u32..end as u32,
@@ -207,6 +226,36 @@ impl Scanner<'_> {
 }
 
 impl Field {
+    // Every delimiter of a removed field must lie in a cut, and no
+    // delimiter of an enclosing field may lie in one.
+    fn check_markers(
+        &self,
+        cuts: &[(usize, usize, Vec<u8>)],
+        removing: bool,
+    ) -> Result<(), Refusal> {
+        let Markup::Complex { begin, stage } = &self.markup else {
+            return Ok(());
+        };
+        if removing && stage.end().is_none() {
+            return Err(Refusal::OpenRange);
+        }
+        for marker in [Some(begin), stage.separate(), stage.end()]
+            .into_iter()
+            .flatten()
+        {
+            let tag = marker.character().ok_or(Refusal::OpenRange)?;
+            let at = cuts.partition_point(|(_, end, _)| *end <= tag.start);
+            if cuts
+                .get(at)
+                .is_some_and(|(a, b, _)| *a <= tag.start && tag.end <= *b)
+                != removing
+            {
+                return Err(Refusal::OpenRange);
+            }
+        }
+        Ok(())
+    }
+
     fn extent(&self) -> Option<Range<usize>> {
         match &self.markup {
             Markup::Simple(simple) => Some(simple.element.clone()),
@@ -268,6 +317,10 @@ impl Fields {
         }
     }
 
+    pub(super) fn parts_in_order(&self) -> bool {
+        self.parts.is_sorted_by_key(|p| p.range.start)
+    }
+
     fn parts(&self, span: Range<usize>) -> &[Part] {
         let first = self
             .parts
@@ -300,7 +353,7 @@ impl Fields {
 
     pub(super) fn remove(&self, index: usize, splices: &mut Splices) -> Result<(), Refusal> {
         let field = self.fields.get(index).ok_or(Refusal::FieldNotFound)?;
-        let span = field.extent().ok_or(Refusal::FieldInterior)?;
+        let span = field.extent().ok_or(Refusal::OpenRange)?;
         // A simple field contributes its two tags separately. Range
         // boundaries and comment references in its result survive unwrapped.
         // A drawing can itself enclose runs, so consume only outermost items.
@@ -317,18 +370,30 @@ impl Fields {
             }
         }
         if cursor < span.end {
-            return Err(Refusal::FieldInterior);
+            return Err(Refusal::OpenRange);
         }
         let last = splices.len();
+        let mut parent = field.parent;
+        while let Some(i) = parent {
+            self.fields[i].check_markers(&splices[first..last], false)?;
+            parent = self.fields[i].parent;
+        }
         for candidate in &self.fields[index..] {
-            let Markup::Simple(simple) = &candidate.markup else {
-                if candidate.extent().is_none_or(|r| r.start >= span.end) {
-                    break;
-                }
-                continue;
+            let simple = match &candidate.markup {
+                Markup::Simple(simple) => simple,
+                Markup::Complex { begin, .. } => {
+                    if begin.character().is_some_and(|tag| tag.start >= span.end) {
+                        break;
+                    }
+                    candidate.check_markers(&splices[first..last], true)?;
+                    continue;
+                },
             };
             if simple.element.start >= span.end {
                 break;
+            }
+            if simple.element.end > span.end {
+                return Err(Refusal::OpenRange);
             }
             if simple.close_start.is_some()
                 && self.xml[simple.element.start..simple.start_tag_end]
