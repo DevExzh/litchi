@@ -7231,6 +7231,8 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
     Err(invalid_error(message))
 }
 
+#[cold]
+#[inline(never)]
 fn invalid_error(message: impl Into<String>) -> Error {
     Error::InvalidFormat(message.into())
 }
