@@ -464,6 +464,7 @@ check_format_spec!(SPEC);
 pub(crate) const SETTABLE: &[&str] = &[
     "workbook",
     "chart",
+    "series",
     "axis",
     "namedrange",
     "cell",
