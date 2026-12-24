@@ -7,6 +7,24 @@ use litchi_opc::PackURI;
 use litchi_spreadsheet_drawing::vml::Limits;
 use quick_xml::events::Event;
 
+// The cells a validation formula can count from: the start of the first
+// area, and the top left corner of the box around all areas. Producers
+// disagree, so a formula moves only if both lead to the same result.
+fn origins<'a>(areas: impl Iterator<Item = &'a str>) -> Result<[Address; 2]> {
+    let mut found: Option<[Address; 2]> = None;
+    for area in areas {
+        let at = Rect::from_a1(area)?.start();
+        found = Some(match found {
+            None => [at; 2],
+            Some([first, corner]) => [
+                first,
+                Address::new(corner.row().min(at.row()), corner.column().min(at.column())),
+            ],
+        });
+    }
+    found.ok_or_else(|| refused("a validation has no range"))
+}
+
 impl Order {
     // Split at the edges of the sorted band, then coalesce consecutive
     // destinations. A rule covering all sorted rows retains its original ref.
@@ -52,7 +70,7 @@ impl Order {
     pub(super) fn references(&self, xml: &[u8]) -> Result<Vec<u8>> {
         let mut reader = quick_xml::NsReader::from_reader(xml);
         let mut edits = Vec::new();
-        let mut anchors: Option<(Address, Address)> = None;
+        let mut anchors: Option<[(Address, Address); 2]> = None;
         loop {
             let start = xml.len() - reader.get_ref().len();
             let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
@@ -81,10 +99,10 @@ impl Order {
                 }
                 continue;
             }
-            // Validation expressions are relative to the first sqref cell.
+            // Validation expressions are relative to one cell of the rule.
             if !empty
                 && matches!(local.as_ref(), b"formula1" | b"formula2")
-                && let Some((from, to)) = anchors
+                && let Some(origins) = anchors
             {
                 let offset = xml.len() - reader.get_ref().len();
                 let bytes = reader.read_text(tag.name()).map_err(malformed)?;
@@ -93,13 +111,20 @@ impl Order {
                     return Err(refused("cannot move complex validation formula markup"));
                 }
                 let formula = quick_xml::escape::unescape(raw).map_err(malformed)?;
-                let shifted = crate::raw::formula::translate(
-                    &formula,
-                    from.row().get(),
-                    from.column().get(),
-                    to.row().get(),
-                    to.column().get(),
-                );
+                let [shifted, other] = origins.map(|(from, to)| {
+                    crate::raw::formula::translate(
+                        &formula,
+                        from.row().get(),
+                        from.column().get(),
+                        to.row().get(),
+                        to.column().get(),
+                    )
+                });
+                if shifted != other {
+                    return Err(refused(
+                        "sorting would split a validation with relative references over several columns",
+                    ));
+                }
                 if shifted != formula {
                     edits.push((
                         offset..offset + bytes.len(),
@@ -138,15 +163,24 @@ impl Order {
                 }
                 edits.push((start..end, replacement));
             } else {
-                let text = ranges.join(" ");
+                let mut text = ranges.join(" ");
                 if text != original {
                     if key == b"sqref" && !empty {
-                        let first = |s: &str| {
-                            Rect::from_a1(s.split_ascii_whitespace().next().unwrap_or_default())
-                                .map(|r| r.start())
-                        };
-                        let (from, to) = (first(original)?, first(&text)?);
-                        anchors = (from != to).then_some((from, to));
+                        let from = origins(original.split_ascii_whitespace())?;
+                        let mut to = origins(ranges.iter().map(String::as_str))?;
+                        if from[0] == from[1] && to[0] != to[1] {
+                            // List the area at the corner first, so that
+                            // both readings keep naming the same cell.
+                            for i in 1..ranges.len() {
+                                if Rect::from_a1(&ranges[i])?.start() == to[1] {
+                                    ranges.swap(0, i);
+                                    text = ranges.join(" ");
+                                    to[0] = to[1];
+                                    break;
+                                }
+                            }
+                        }
+                        anchors = (from != to).then_some([(from[0], to[0]), (from[1], to[1])]);
                     }
                     edits.push((span, text));
                 }

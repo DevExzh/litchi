@@ -106,7 +106,10 @@ pub(super) struct Steps {
 #[cfg(feature = "xlsx")]
 impl super::Edit {
     pub(crate) fn skipped_sort_anchors(&self) -> bool {
-        matches!(self.steps.last.as_ref().map(|s|&s.leaf),Some(Leaf::Xlsx(pair)) if pair.skipped_anchors)
+        self.steps
+            .last
+            .as_ref()
+            .is_some_and(|step| matches!(&step.leaf, Leaf::Xlsx(pair) if pair.skipped_anchors))
     }
 }
 

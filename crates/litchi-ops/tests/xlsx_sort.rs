@@ -314,3 +314,6 @@ mod reapply;
 
 #[path = "xlsx_sort/drawings.rs"]
 mod drawings;
+
+#[path = "xlsx_sort/regions.rs"]
+mod regions;

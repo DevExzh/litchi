@@ -139,7 +139,8 @@ fit in one row follow it. The command warns once if a drawing spans rows or
 its anchor cannot move safely.
 
 Formulas outside the selection, fixed-position drawings, conditional formats,
-protected ranges, ignored errors and cell watches keep their addresses.
+sparklines, protected ranges, ignored errors and cell watches keep their
+addresses.
 The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
 again after editing the data. Set `sort=none` or pass an empty `sort`
 value to clear the saved setting without rearranging the rows.

@@ -55,9 +55,15 @@ pub(super) fn apply_item(
             .and_then(|props| props.iter().find(|(k, _)| k.eq_ignore_ascii_case("sort")))
     {
         let mut warnings = result.warnings.into_vec();
-        warnings.push(Error::new(Code::UnsupportedElement,
-            "sort left one or more drawing objects in place because they span rows or have unsafe anchors")
-            .with_property_wire(key.as_str()).with_format(litchi_core::FileFormat::Xlsx).with_item(index));
+        warnings.push(
+            Error::new(
+                Code::UnsupportedElement,
+                "sort left drawing objects in place that span rows or have unsafe anchors",
+            )
+            .with_property_wire(key.as_str())
+            .with_format(litchi_core::FileFormat::Xlsx)
+            .with_item(index),
+        );
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
             ..result
