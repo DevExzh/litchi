@@ -567,10 +567,13 @@ mod tests {
     #[test]
     fn a_moved_rule_keeps_the_text_of_its_formulas() {
         let mut edit = Package::new().unwrap().edit_data_validations().unwrap();
-        let mut rule = Validation::new(1, "D5:D9".to_owned());
-        rule.formula1 = Some("$A1+B$2+XFD1048576".to_owned());
-        rule.formula2 = Some("SUM(C4:$E6)+$F$7".to_owned());
-        edit.add(0, rule).unwrap();
+        let rule = |range: &str| {
+            let mut rule = Validation::new(1, range.to_owned());
+            rule.formula1 = Some("$A1+B$2+XFD1048576".to_owned());
+            rule.formula2 = Some("SUM(C4:$E6)+$F$7".to_owned());
+            rule
+        };
+        edit.add(0, rule("D5:D9")).unwrap();
         let source = edit.commit().unwrap().into_package();
         for range in ["J20", "A1:B2 D5", "XFD1048576"] {
             let mut edit = source.edit_data_validations().unwrap();
@@ -585,11 +588,8 @@ mod tests {
             assert_eq!(after.formula1, before.formula1, "{range}");
             assert_eq!(after.formula2, before.formula2, "{range}");
             // The tokens are the ones the text compiles to at the new place.
-            let mut typed = Validation::new(1, range.to_owned());
-            typed.formula1 = before.formula1.clone();
-            typed.formula2 = before.formula2.clone();
             edit.remove(0, 0).unwrap();
-            edit.add(0, typed).unwrap();
+            edit.add(0, rule(range)).unwrap();
             let typed = edit.validations(0).unwrap().remove(0);
             assert_eq!(after.formula1_binary, typed.formula1_binary, "{range}");
             assert_eq!(after.formula2_binary, typed.formula2_binary, "{range}");
