@@ -186,3 +186,71 @@ fn staged_sources_multiple_values_and_noop_followup() {
     assert_eq!(prop(edit.file(), "/Report/D8", "display"), "30");
     assert!(matches!(&edit.value()[3],litchi_ops::ItemResult::Applied(a) if !a.changed));
 }
+
+#[test]
+fn table_and_defined_name_resolve_on_the_source_sheet() {
+    let input = include_bytes!("../../../test-data/ooxml/defined-names/pv-tablename.xlsx");
+    let file = litchi_ops::open_bytes(input.to_vec()).unwrap();
+    for (name, sum) in [("PivotSrc", "6"), ("Tabelle1", "66")] {
+        let added = file
+            .add(
+                "/Tabelle2",
+                NewNode::wire("pivot")
+                    .prop(Key::wire("source"), name)
+                    .prop(Key::wire("position"), "G3")
+                    .prop(Key::wire("rows"), "Field1")
+                    .prop(Key::wire("values"), "Field2"),
+            )
+            .unwrap();
+        let result = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert_eq!(prop(&result, "/Tabelle2/pivottable[2]", "source"), name);
+        assert_eq!(prop(&result, "/Tabelle2/H7", "display"), sum);
+        assert_eq!(
+            prop(&result, "/Tabelle2/pivottable[1]", "location"),
+            "A3:D7"
+        );
+    }
+}
+
+#[test]
+fn warning_retries_keep_the_other_settings_and_aggregate_order() {
+    let file = source();
+    for properties in [
+        r#""values":"Price,Price:max","aggregate":"avg""#,
+        r#""aggregate":"avg","values":"Price,Price:max""#,
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","parent":"/Sheet1","type":"pivottable","props":{{"source":"A1:D4","row":"Sales region","CoLs":"Year:quarter",{properties}}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let err = file.apply(&items[0]).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("CoLs"));
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let options = batch::Options::new()
+                .mode(mode)
+                .unsupported(batch::Unsupported::Warn);
+            let commit = file.batch_with(&items, &options).unwrap();
+            let litchi_ops::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("pivot failed")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some("CoLs"));
+            assert_eq!(
+                prop(commit.file(), "/Sheet1/pivottable[1]", "values"),
+                "Price:avg,Price:max"
+            );
+            assert_eq!(prop(commit.file(), "/Sheet1/G3", "display"), "15");
+        }
+    }
+    let err = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("pivot")
+                .prop(Key::wire("source"), "A1:D4")
+                .prop(Key::wire("valueFields"), "Price:sum,Price:min,Price:max"),
+        )
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("valueFields"));
+}

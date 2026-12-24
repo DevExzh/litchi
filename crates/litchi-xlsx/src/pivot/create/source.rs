@@ -14,6 +14,9 @@ pub(super) struct Source {
     pub area: Rect,
     pub cache: Definition,
     pub records: Records,
+    // A date-formatted number keeps its serial for arithmetic, while its
+    // cached member uses the ISO representation required by SpreadsheetML.
+    pub serials: Vec<Vec<Option<f64>>>,
 }
 
 fn resolve(
@@ -114,6 +117,7 @@ impl Source {
             ..Definition::default()
         };
         let mut records = Records::default();
+        let mut serials = vec![Vec::new(); width];
         let mut dictionaries = vec![HashMap::new(); width];
         let mut cells = sheet.cells(area)?.peekable();
         let mut headings = HashSet::new();
@@ -128,6 +132,7 @@ impl Source {
                         && at.column().get() == area.start().column().get() + i as u32
                 });
                 let mut item = Item::Missing;
+                let mut serial = None;
                 if let Some((at, cell)) = next {
                     let value = match cell {
                         Cell::Empty => None,
@@ -168,6 +173,7 @@ impl Source {
                                     )
                                     .to_string();
                                     crate::cell::Date::new(date.clone())?;
+                                    serial = Some(n);
                                     item = Item::DateTime(date);
                                 }
                             }
@@ -205,6 +211,10 @@ impl Source {
                     .or_insert_with(|| {
                         let index = field.shared_items.len() as u32;
                         bytes += label.len();
+                        if serial.is_some() {
+                            serials[i].resize(index as usize + 1, None);
+                            serials[i][index as usize] = serial;
+                        }
                         field.shared_items.push(item);
                         index
                     });
@@ -225,6 +235,7 @@ impl Source {
             area,
             cache,
             records,
+            serials,
         })
     }
 }

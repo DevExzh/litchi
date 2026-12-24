@@ -99,7 +99,8 @@ fn main() -> litchi::Result<()> {
 List fields in display order, separated by commas. Use `rows` and `cols`
 to group values and `filters` to add report filters initially set to all
 items. Each field in `values` takes an optional aggregate after a colon.
-The `aggregate` property supplies the default, initially `sum`. Other
+Use at most two different measures per source field so that LibreOffice
+can refresh them independently. The `aggregate` property supplies the default, initially `sum`. Other
 choices are `count`, `avg` or `average`, `min`, `max`, `product`,
 `countNums`, `stdDev`, `stdDevp`, `var` and `varp`.
 

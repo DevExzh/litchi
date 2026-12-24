@@ -98,6 +98,14 @@ impl View {
         }
         for (name, subtotal) in &request.values {
             let i = find("values", name)?;
+            // Calc aliases the third measure on a single source column to
+            // the first when refreshing the pivot.
+            if view.data.iter().filter(|d| d.fld as usize == i).count() >= 2 {
+                return Err(unsupported(
+                    "values",
+                    "use at most two measures per source field",
+                ));
+            }
             let function = match subtotal {
                 Subtotal::Sum => "Sum",
                 Subtotal::Count => "Count",

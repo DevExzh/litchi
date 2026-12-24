@@ -79,7 +79,13 @@ impl Grid {
         let col_ids = cols.order(false);
         let left = anchor.column().get() as usize;
         let top = anchor.row().get() as usize + np + usize::from(np > 0);
-        let dx = if compact { 1 } else { nr.max(1) };
+        let dx = if nr == 0 && nc == 0 {
+            0
+        } else if compact {
+            1
+        } else {
+            nr.max(1)
+        };
         let dy = 1 + nc + usize::from(multi);
         let width = dx + col_ids.len() * measures;
         let height = dy + row_ids.len();
@@ -95,9 +101,13 @@ impl Grid {
                 "pivot output exceeds one million cells",
             ));
         }
-        let area = Rect::new(anchor, (top + height) as u32, (left + width) as u32)
-            .map_err(|_| bad("position", "pivot output exceeds worksheet bounds"))?;
-        let location = Rect::at(top as u32, left as u32, area.end().0, area.end().1)?;
+        let area = Rect::new(
+            anchor,
+            (top + height) as u32,
+            (left + width.max(if np > 0 { 2 } else { 1 })) as u32,
+        )
+        .map_err(|_| bad("position", "pivot output exceeds worksheet bounds"))?;
+        let location = Rect::at(top as u32, left as u32, area.end().0, (left + width) as u32)?;
         view.location = Location {
             reference: location.a1(),
             first_header_row: 1,
@@ -118,10 +128,30 @@ impl Grid {
             key(row, &view.cols, &mut path);
             cols.contributors(&path, &mut c);
             for (m, data) in view.data.iter().enumerate() {
-                let item = &columns[data.fld as usize].shared_items[member(row, data.fld) as usize];
+                let field = data.fld as usize;
+                let index = member(row, data.fld) as usize;
+                let item = &columns[field].shared_items[index];
                 let value = match item {
                     Item::Missing => Datum::Missing,
                     Item::Number(n) => Datum::Number(*n),
+                    Item::Boolean(b) => Datum::Number(f64::from(*b)),
+                    Item::DateTime(_) => match source.serials[field].get(index) {
+                        Some(Some(n)) => Datum::Number(*n),
+                        _ if matches!(
+                            data.subtotal,
+                            crate::pivot::fields::Subtotal::Count
+                                | crate::pivot::fields::Subtotal::CountNums
+                        ) =>
+                        {
+                            Datum::Number(0.0)
+                        },
+                        _ => {
+                            return Err(unsupported(
+                                "values",
+                                "date arithmetic requires numeric worksheet dates",
+                            ));
+                        },
+                    },
                     Item::Error(e) => Datum::Error(e),
                     _ => Datum::Other,
                 };
@@ -183,8 +213,11 @@ impl Grid {
                 }
             }
         }
+        if nc == 0 && multi {
+            put(top, dx, Value::text("Values"))?;
+        }
         if nr == 0 && !multi {
-            put(y + 1, 0, caption(0))?;
+            put(y + usize::from(nc > 0), 0, caption(0))?;
         }
         let mut previous: &[u32] = &[];
         for (j, &id) in col_ids.iter().enumerate() {

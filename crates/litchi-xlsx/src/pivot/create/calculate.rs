@@ -15,7 +15,7 @@ pub(super) struct Axis {
 #[derive(Default)]
 struct Group {
     path: Vec<u32>,
-    children: Vec<usize>,
+    children: Vec<(u32, usize)>,
 }
 
 impl Axis {
@@ -33,7 +33,7 @@ impl Axis {
         for (i, &member) in key.iter().enumerate() {
             parent = *self.edges.entry((parent, member)).or_insert_with(|| {
                 let id = self.groups.len();
-                self.groups[parent].children.push(id);
+                self.groups[parent].children.push((member, id));
                 self.groups.push(Group {
                     path: key[..=i].to_vec(),
                     children: Vec::new(),
@@ -63,7 +63,12 @@ impl Axis {
 
     // Outline groups get a heading even without a subtotal. Tabular
     // subtotals follow the last child in the group.
-    pub(super) fn order(&self, outline: bool) -> Vec<usize> {
+    pub(super) fn order(&mut self, outline: bool) -> Vec<usize> {
+        // Every parent uses the field's item order, even if its first
+        // source record happened to encounter a different member first.
+        for group in &mut self.groups {
+            group.children.sort_unstable();
+        }
         let mut order = Vec::new();
         self.visit(0, outline, &mut order);
         order
@@ -74,7 +79,7 @@ impl Axis {
         if children.is_empty() || (id != 0 && outline) {
             order.push(id);
         }
-        for &child in children {
+        for &(_, child) in children {
             self.visit(child, outline, order);
         }
         if !children.is_empty()
@@ -141,9 +146,11 @@ impl<'a> Summary<'a> {
     pub(super) fn result(&self, function: &str) -> Datum<'a> {
         let n = f64::from(self.numbers);
         let result = match function {
+            _ if self.count == 0 => return Datum::Missing,
             "count" => f64::from(self.count),
-            "countNums" => n,
             _ if self.error.is_some() => return Datum::Error(self.error.unwrap_or_default()),
+            _ if self.numbers == 0 => return Datum::Missing,
+            "countNums" => n,
             "sum" => self.sum,
             "min" => self.min,
             "max" => self.max,
