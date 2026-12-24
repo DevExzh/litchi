@@ -14,16 +14,21 @@ impl<'a> Parser<'a> {
             self.text_provenance.set_table_start(
                 self.tables.len(),
                 self.body_text_len.max(self.body_after_last_paragraph_break),
-                self.current_state()
-                    .is_ok_and(|s| s.destination == Destination::DocumentBody)
-                    .then_some(
-                        self.body_paragraph_breaks
-                            + usize::from(
-                                self.body_text_len > self.body_after_last_paragraph_break,
-                            ),
-                    ),
+                Some(
+                    self.body_paragraph_breaks
+                        + usize::from(self.body_text_len > self.body_after_last_paragraph_break),
+                ),
             );
             self.current_table = Some(super::super::super::table::Table::new());
+        }
+        // A different story may start a row before a body paragraph
+        // closes the previous table. A mixed grid cannot be replayed.
+        if self
+            .current_state()
+            .is_ok_and(|s| s.destination != Destination::DocumentBody)
+            && let Some(table) = self.text_provenance.table_starts.last_mut()
+        {
+            table.body = None;
         }
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());

@@ -108,3 +108,12 @@ fn rich_cells_warn_once() {
         );
     }
 }
+
+#[test]
+fn contiguous_rows_from_different_stories_do_not_become_a_body_table() {
+    let input=br"{\rtf1\ansi\trowd\cellx1440\pard\intbl body\cell\row {\header\trowd\cellx1440\pard\intbl header\cell\row\pard\par}}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(!dump.warnings().is_empty());
+    assert!(cells(&replay(input)).len() <= 1);
+}

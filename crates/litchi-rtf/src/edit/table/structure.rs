@@ -348,22 +348,14 @@ impl TableChange<'_> {
                 .zip(after.body().paragraphs())
                 .any(|(a, b)| a.format().raw() != b.format().raw() || a.to_text() != b.to_text())
             || !super::super::same_source_runs(before, after)
-            || before.fields().len() != after.fields().len()
-            || before.pictures().len() != after.pictures().len()
             || before.sections().len() != after.sections().len()
+            || before.revisions().len() != after.revisions().len()
             || !before
                 .opaque()
                 .iter()
                 .filter(keep)
                 .map(|n| n.source())
                 .eq(after.opaque().iter().filter(keep).map(|n| n.source()))
-            || before.notes().len() != after.notes().len()
-            || before.shapes().len() != after.shapes().len()
-            || before.objects().len() != after.objects().len()
-            || before.annotations().len() != after.annotations().len()
-            || before.revisions().len() != after.revisions().len()
-            || before.model().bookmarks().bookmarks().len()
-                != after.model().bookmarks().bookmarks().len()
         {
             return false;
         }
@@ -473,33 +465,32 @@ impl Edit {
         self.admit_replacement(edits.iter().map(|(_, b)| b.len()).sum())?;
         let output = splice_body_ranges(bytes, &edits, source.limits())?;
         let candidate = Package::from_bytes_with_options(&output, source.options())?;
-        if bytes == output || !change.verify(source, &candidate) {
-            if matches!(change, TableChange::Remove(_)) {
-                let reason = if source.fields().len() != candidate.fields().len() {
-                    "RTF table removal would drop a field or hyperlink"
-                } else if source.pictures().len() != candidate.pictures().len()
-                    || source.shapes().len() != candidate.shapes().len()
-                    || source.objects().len() != candidate.objects().len()
-                {
-                    "RTF table removal would drop a drawing or embedded object"
-                } else if source.notes().len() != candidate.notes().len()
-                    || source.annotations().len() != candidate.annotations().len()
-                {
-                    "RTF table removal would drop a note or comment"
-                } else if source.model().bookmarks().bookmarks().len()
-                    != candidate.model().bookmarks().bookmarks().len()
-                {
-                    "RTF table removal would drop a bookmark"
-                } else if source.opaque().len() != candidate.opaque().len() {
-                    "RTF table removal would drop an unknown control or destination"
-                } else {
-                    "RTF table removal would change a neighbouring row, paragraph or its formatting"
-                };
-                return Err(Error::unsupported_source(reason));
-            }
-            return Err(Error::unsupported_source(
-                "RTF table edit would change other content or leave an incomplete row",
-            ));
+        let conflict = if source.fields().len() != candidate.fields().len() {
+            Some("RTF table edit would affect a field or hyperlink")
+        } else if source.pictures().len() != candidate.pictures().len()
+            || source.shapes().len() != candidate.shapes().len()
+            || source.objects().len() != candidate.objects().len()
+        {
+            Some("RTF table edit would affect a drawing or embedded object")
+        } else if source.notes().len() != candidate.notes().len()
+            || source.annotations().len() != candidate.annotations().len()
+        {
+            Some("RTF table edit would affect a note or comment")
+        } else if source.model().bookmarks().bookmarks().len()
+            != candidate.model().bookmarks().bookmarks().len()
+        {
+            Some("RTF table edit would affect a bookmark")
+        } else if bytes == output || !change.verify(source, &candidate) {
+            Some(if source.opaque().len() != candidate.opaque().len() {
+                "RTF table edit would affect an unknown control or destination"
+            } else {
+                "RTF table edit would change a neighbouring row, paragraph or its formatting"
+            })
+        } else {
+            None
+        };
+        if let Some(reason) = conflict {
+            return Err(Error::unsupported_source(reason));
         }
         let delta = Change::RootTransfer {
             vocabulary: "mark.transfer",
