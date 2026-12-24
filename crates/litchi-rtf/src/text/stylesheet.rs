@@ -164,13 +164,47 @@ pub enum StyleProperty {
     AutoBefore,
     /// Automatic spacing after the paragraph.
     AutoAfter,
+    /// Low ANSI font.
+    AsciiFont,
+    /// High ANSI font.
+    HighAnsiFont,
+    /// Double-byte font.
+    EastAsianFont,
+    /// Complex-script font.
+    ComplexFont,
+    /// Complex-script font size.
+    ComplexSize,
+    /// Kerning threshold.
+    Kerning,
+    /// Primary language.
+    Language,
+    /// East Asian language.
+    EastAsianLanguage,
+    /// Complex-script language.
+    ComplexLanguage,
+    /// Primary language retained with proofing disabled.
+    ProofLanguage,
+    /// East Asian language retained with proofing disabled.
+    EastAsianProofLanguage,
+    /// Complex-script bold.
+    ComplexBold,
+    /// Complex-script italic.
+    ComplexItalic,
+    /// Disable proofing.
+    NoProof,
+    /// List override index.
+    ListOverride,
+    /// List level.
+    ListLevel,
 }
 
 // Keep source provenance separate from the public raw style values. An
 // explicit reset such as `\b0` has the same raw value as an omitted control.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StyleDeclarations {
-    pub(crate) mask: u32,
+    pub(crate) mask: u64,
+    /// A complete paragraph definition carries its own defaults.
+    pub(crate) complete: bool,
     /// First declaration that cannot accompany a paragraph style reference.
     pub(crate) unsupported: Option<&'static str>,
     /// Character settings the paragraph editor can retain but cannot synthesize.
@@ -182,7 +216,7 @@ pub(crate) struct StyleDeclarations {
 pub(crate) type DeclarationTable = smallvec::SmallVec<[StyleDeclarations; 8]>;
 
 impl StyleProperty {
-    pub(crate) const fn bit(self) -> u32 {
+    pub(crate) const fn bit(self) -> u64 {
         1 << self as u32
     }
 }
