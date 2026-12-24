@@ -278,3 +278,13 @@ fn native_copy_remaps_the_shape_target() {
     );
     assert_eq!(get(&file, "/slide[1]/animation[2]", "effect"), "wipe");
 }
+
+#[test]
+fn a_preserved_ink_effect_names_the_requested_key() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-ink-replay.pptx");
+    let f = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let err = f.set(FIRST, wire_entries(["DuR=400"])).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("DuR"));
+}

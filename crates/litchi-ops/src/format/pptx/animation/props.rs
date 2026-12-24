@@ -201,8 +201,18 @@ pub(super) fn apply(p: &mut Playback, props: &Props<'_>) -> Result<()> {
         values[i] = Some(value);
     }
     assign(p, &values).map_err(|(i, known)| {
-        let k = keys[i].unwrap_or(KEYS[i].name);
-        if known { invalid(k) } else { unsupported(k) }
+        // An uneditable source preset may be the problem even when the
+        // user only assigned timing. Name an actual assignment for retry.
+        match keys[i] {
+            Some(k) if known => invalid(k),
+            Some(k) => unsupported(k),
+            None => unsupported(
+                props
+                    .iter()
+                    .next()
+                    .map_or(KEYS[i].name, |(k, _)| k.as_str()),
+            ),
+        }
     })
 }
 
