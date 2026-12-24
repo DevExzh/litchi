@@ -56,5 +56,6 @@ pub(super) fn omitted(opc: &OpcPackage, rels: &Relationships) -> Vec<Category> {
             },
         }
     }
+    kinds.sort_unstable();
     kinds
 }

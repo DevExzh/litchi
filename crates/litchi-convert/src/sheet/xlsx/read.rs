@@ -32,7 +32,7 @@ struct RuleSources {
     validations: bool,
     formats: bool,
     filters: bool,
-    dxfs: Vec<crate::sheet::model::Dxf>,
+    dxfs: Vec<(crate::sheet::model::Dxf, bool)>,
 }
 
 // Only worksheet members already read for their grids can own these
@@ -1432,7 +1432,7 @@ fn xml_color(xml: &str) -> Option<Color> {
 /// format sets.
 fn differential(
     source: &litchi_xlsx::conditional_formatting::Differential,
-) -> crate::sheet::model::Dxf {
+) -> (crate::sheet::model::Dxf, bool) {
     let mut dxf = crate::sheet::model::Dxf::default();
     if let Some(font) = &source.font {
         let xml = String::from_utf8_lossy(font.raw_xml()).into_owned();
@@ -1467,7 +1467,14 @@ fn differential(
     if let Some(format) = &source.number_format {
         dxf.number_format = Some((u16::try_from(format.id).unwrap_or(0), format.code.clone()));
     }
-    dxf
+    // An empty dxf is a legitimate no-op. A border-only style,
+    // for example, also projects to an empty Dxf but does lose formatting.
+    let omitted = source.border.is_some()
+        || source.alignment.is_some()
+        || source.protection.is_some()
+        || !source.extensions.is_empty()
+        || (source.font.is_some() && dxf == crate::sheet::model::Dxf::default());
+    (dxf, omitted)
 }
 
 fn ranges_of<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Range> {
@@ -1671,19 +1678,16 @@ fn read_features(
                     continue;
                 },
             };
-            let style = match &rule.differential_format {
+            let (style, omitted) = match &rule.differential_format {
                 Some(DifferentialRef::StylesIndex(position)) => rules
                     .dxfs
                     .get(*position as usize)
                     .cloned()
                     .unwrap_or_default(),
                 Some(DifferentialRef::Inline(inline)) => differential(inline),
-                None => crate::sheet::model::Dxf::default(),
+                None => Default::default(),
             };
-            if rules.to_xlsb
-                && rule.differential_format.is_some()
-                && style == crate::sheet::model::Dxf::default()
-            {
+            if rules.to_xlsb && omitted && style == crate::sheet::model::Dxf::default() {
                 recorder.degraded(
                     Category::ConditionalFormatting,
                     location,
