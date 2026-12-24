@@ -5,9 +5,9 @@ use super::*;
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, Key, PropValue, Props};
 
-const TABLE: &str = "/Sheet1/table[1]";
+pub(super) const TABLE: &str = "/Sheet1/table[1]";
 
-fn text(file: &File, path: &str) -> String {
+pub(super) fn text(file: &File, path: &str) -> String {
     let node = file.get(path).unwrap();
     node.view()
         .text()
@@ -27,7 +27,7 @@ fn value(path: &str, value: impl Into<PropValue<'static>>) -> BatchItem<'static>
     item
 }
 
-fn filled(cells: &[(&str, &'static str)]) -> File {
+pub(super) fn filled(cells: &[(&str, &'static str)]) -> File {
     let items: Vec<_> = cells
         .iter()
         .map(|(cell, text)| value(&format!("/Sheet1/{cell}"), *text))
@@ -38,7 +38,7 @@ fn filled(cells: &[(&str, &'static str)]) -> File {
         .into_file()
 }
 
-fn table(file: &File, range: &'static str) -> litchi_ops::Result<File> {
+pub(super) fn table(file: &File, range: &'static str) -> litchi_ops::Result<File> {
     file.add(
         "/Sheet1",
         NewNode::wire("table").prop(Key::wire("ref"), range),
@@ -46,7 +46,7 @@ fn table(file: &File, range: &'static str) -> litchi_ops::Result<File> {
     .map(|added| added.file)
 }
 
-fn sales() -> File {
+pub(super) fn sales() -> File {
     table(
         &filled(&[("A1", "Item"), ("B1", "Qty"), ("C1", "Cost")]),
         "A1:C4",
@@ -54,7 +54,7 @@ fn sales() -> File {
     .unwrap()
 }
 
-fn office(name: &str) -> File {
+pub(super) fn office(name: &str) -> File {
     let root = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-data/microsoft-office/excel/"

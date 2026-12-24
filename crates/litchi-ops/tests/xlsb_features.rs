@@ -12,6 +12,8 @@ mod picture;
 mod source;
 #[path = "xlsb_features/table.rs"]
 mod table;
+#[path = "xlsb_features/table_header_moves.rs"]
+mod table_header_moves;
 #[path = "xlsb_features/table_headers.rs"]
 mod table_headers;
 #[path = "xlsb_features/titles.rs"]

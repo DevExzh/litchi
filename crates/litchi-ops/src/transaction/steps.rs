@@ -119,6 +119,14 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "xlsb")]
+impl super::Edit {
+    /// Whether an XLSB table at `path` has filter criteria now.
+    pub(crate) fn filters_table(&self, path: Option<&str>) -> bool {
+        matches!((&self.current, path), (File::Xlsb(file), Some(path)) if file.filters_table(path))
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         #[cfg(feature = "xls")]

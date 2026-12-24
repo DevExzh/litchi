@@ -185,6 +185,21 @@ pub(crate) fn write_header_filter<W: std::io::Write>(
     Ok(writer.write_record(rt::END_A_FILTER, &[])?)
 }
 
+/// The records of one column.
+pub(crate) fn write_column<W: std::io::Write>(
+    writer: &mut Encoder<W>,
+    column: &Column,
+) -> Result<()> {
+    writer.write_record(rt::BEGIN_LIST_COL, &column_payload(column))?;
+    if let Some(formula) = &column.calculated_column_formula {
+        writer.write_record(rt::LIST_CC_FMLA, &formula_payload(formula))?;
+    }
+    if let Some(formula) = &column.totals_row_formula {
+        writer.write_record(rt::LIST_TR_FMLA, &formula_payload(formula))?;
+    }
+    Ok(writer.write_record(rt::END_LIST_COL, &[])?)
+}
+
 /// Serialize one table into its complete table-part stream.
 pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
     write_list(table, false)
@@ -211,14 +226,7 @@ pub(crate) fn write_list(table: &Table, default_filter: bool) -> Result<Vec<u8>>
             .map_err(|_| malformed("BrtBeginListCols", "column count overflow"))?;
         writer.write_record(rt::BEGIN_LIST_COLS, &declared.to_le_bytes())?;
         for column in &table.columns {
-            writer.write_record(rt::BEGIN_LIST_COL, &column_payload(column))?;
-            if let Some(formula) = &column.calculated_column_formula {
-                writer.write_record(rt::LIST_CC_FMLA, &formula_payload(formula))?;
-            }
-            if let Some(formula) = &column.totals_row_formula {
-                writer.write_record(rt::LIST_TR_FMLA, &formula_payload(formula))?;
-            }
-            writer.write_record(rt::END_LIST_COL, &[])?;
+            write_column(&mut writer, column)?;
         }
         writer.write_record(rt::END_LIST_COLS, &[])?;
     }

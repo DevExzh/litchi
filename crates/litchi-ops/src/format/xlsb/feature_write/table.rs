@@ -11,6 +11,8 @@ use crate::node::spec::PropSpec;
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::ValueType;
 
+use std::collections::HashMap;
+
 use headers::Names;
 use litchi_core::sheet::{Cell as _, CellValue};
 use litchi_xlsb::{
@@ -346,6 +348,32 @@ impl<'a> Request<'a> {
         Ok(())
     }
 
+    /// Move the columns of an existing table below a range that starts at
+    /// `first`. A column that keeps its place in the sheet stays as it is.
+    fn shift(&mut self, old: u32, first: u32) -> Result<()> {
+        let table = &mut self.table;
+        if table.table_type != Type::Range {
+            return Err(unavailable(
+                self.keys[2].unwrap_or("ref"),
+                "cannot move mapped or query table columns",
+            ));
+        }
+        let mut id = table.columns.iter().map(|c| c.id).max().unwrap_or(0);
+        let before = std::mem::take(&mut table.columns);
+        let width = u32::try_from(before.len()).unwrap_or(u32::MAX);
+        let mut kept: HashMap<u32, Column> = (old..).zip(before).collect();
+        for c in first..first.saturating_add(width) {
+            table.columns.push(kept.remove(&c).unwrap_or_else(|| {
+                id = id.saturating_add(1);
+                Column {
+                    id,
+                    ..Column::default()
+                }
+            }));
+        }
+        Ok(())
+    }
+
     /// Plan the column captions and tell whether any of them changes.
     fn captions(&mut self, shown: Vec<String>) -> Result<bool> {
         let table = &mut self.table;
@@ -357,7 +385,13 @@ impl<'a> Request<'a> {
         let texts = match self.columns.take() {
             // The wire value is comma-joined and a source caption itself may
             // contain a comma. Keep the original boundaries on equal input.
-            Some(text) if !adding && text == columns(table) => return Ok(false),
+            Some(text)
+                if !adding
+                    && text == columns(table)
+                    && table.columns.iter().all(|c| caption(c).is_some()) =>
+            {
+                return Ok(false);
+            },
             Some(text) => text.split(',').map(str::to_owned).collect(),
             None => {
                 // A later distinct heading keeps its text: a name made for an
@@ -417,6 +451,41 @@ impl<'a> Request<'a> {
             changed = true;
         }
         Ok(changed)
+    }
+}
+
+/// Refuse to show a header row whose cells hold anything but the captions.
+fn returnable(book: &xlsb::Workbook, ws: &xlsb::Worksheet, table: &List, key: &str) -> Result<()> {
+    let r = table.range;
+    for (col, column) in (r.first_column..).zip(&table.columns) {
+        let Some(cell) = ws.get_cell(r.first_row, col) else {
+            continue;
+        };
+        let text = shown(book, cell).filter(|_| !cell.is_formula());
+        if text.is_none_or(|text| !text.is_empty() && Some(&text) != caption(column)) {
+            let at = litchi_sheet::Rect::at(r.first_row, col, r.first_row + 1, col + 1)
+                .map_or_else(|_| String::new(), litchi_sheet::Rect::a1);
+            return Err(error(
+                Code::UnsupportedProperty,
+                format!(
+                    "cell {at} holds other data than the column name; \
+                     move it, or give new names with columns"
+                ),
+            )
+            .with_property_wire(key));
+        }
+    }
+    Ok(())
+}
+
+/// A refusal by the XLSB package, for the property that asked for it.
+#[cold]
+fn refused(key: &str, err: xlsb::package::PackageError) -> crate::error::Error {
+    match err {
+        xlsb::package::PackageError::Refused(_) => {
+            error(Code::UnsupportedProperty, err.to_string()).with_property_wire(key)
+        },
+        err => authored(err),
     }
 }
 
@@ -481,7 +550,31 @@ fn overlaps(
         })
 }
 
+/// Whether a property of a new table is the range it cannot be made without.
+pub(crate) fn is_range(key: &str) -> bool {
+    FIELDS.lookup(key).is_some_and(|(i, _)| i == 2)
+}
+
+/// Whether one of the properties shows or hides the header row.
+pub(crate) fn sets_header(props: &Props<'_>) -> bool {
+    props
+        .iter()
+        .any(|(key, _)| FIELDS.lookup(key.as_str()).is_some_and(|(i, _)| i == 8))
+}
+
 impl Xlsb {
+    /// Whether the table at a path has filter criteria.
+    pub(crate) fn filters_table(&self, path: &str) -> bool {
+        crate::path::IntoPath::into_path(path)
+            .and_then(|path| crate::path::resolve::get(&super::Nav::new(self), &path))
+            .is_ok_and(|node| match node.item() {
+                super::Item::Table(table) => table.part.auto_filter.as_ref().is_some_and(|f| {
+                    f.has_unmodeled_records() || f.columns().iter().any(|c| c.values().is_some())
+                }),
+                _ => false,
+            })
+    }
+
     pub(in crate::format::xlsb) fn write_table(
         &self,
         sheet: usize,
@@ -532,11 +625,25 @@ impl Xlsb {
         }
         let renamed =
             old.is_none_or(|t| t.name != table.name || t.display_name != table.display_name);
-        let sync = table.header_row_count == 1
-            && (keys[2].is_some() || keys[8].is_some() || keys[10].is_some());
+        // What the header cells of a new place hold names the columns. In
+        // the old place, the captions return only to cells that are free.
+        let header = table.header_row_count == 1;
+        let given = keys[10].is_some();
+        let away = old.is_none_or(|t| {
+            (t.range.first_row, t.range.first_column) != (r.first_row, r.first_column)
+        });
+        let returns = header && !away && !given && old.is_some_and(|t| t.header_row_count == 0);
+        let sync = header && (away || given || returns);
         if renamed {
             request.identity(book, old)?;
         }
+        let shifted = old
+            .map(|t| t.range.first_column)
+            .filter(|first| *first != r.first_column);
+        if let Some(first) = shifted {
+            request.shift(first, r.first_column)?;
+        }
+        let shifted = shifted.is_some();
         let maximum = limits.max_snapshot_bytes();
         let mut cells = None;
         if moved || sync || keys[10].is_some() || renamed {
@@ -559,9 +666,13 @@ impl Xlsb {
                 ));
             }
             let blocks = if moved {
-                headers::settings(&base, maximum)?
-                    .formula_blocks(sheet)
-                    .map_err(authored)?
+                let mut probe = headers::settings(&base, maximum)?;
+                if shifted {
+                    probe
+                        .set_table_columns(sheet, index, &request.table.columns)
+                        .map_err(|err| refused(keys[2].unwrap_or("ref"), err))?;
+                }
+                probe.formula_blocks(sheet).map_err(authored)?
             } else {
                 Vec::new()
             };
@@ -573,10 +684,21 @@ impl Xlsb {
                 ));
             }
             let key = keys[10].or(keys[2]).or(keys[8]).unwrap_or("columns");
-            let mut heads = Vec::new();
-            if sync {
-                for c in r.first_column..=r.last_column {
+            if returns {
+                returnable(book, ws, &request.table, keys[8].unwrap_or("headerRow"))?;
+            }
+            let mut recaptioned = false;
+            if adding || given || shifted || (header && away) {
+                let mut heads = Vec::new();
+                for (i, c) in (r.first_column..=r.last_column).enumerate() {
                     let head = match ws.get_cell(r.first_row, c) {
+                        _ if !header => request
+                            .table
+                            .columns
+                            .get(i)
+                            .and_then(caption)
+                            .cloned()
+                            .unwrap_or_default(),
                         Some(cell) => shown(book, cell).ok_or_else(|| {
                             unavailable(
                                 keys[2].unwrap_or(key),
@@ -587,8 +709,8 @@ impl Xlsb {
                     };
                     heads.push(head);
                 }
+                recaptioned = request.captions(heads)?;
             }
-            let recaptioned = (adding || keys[10].is_some()) && request.captions(heads)?;
             if request.table.totals_row_count == 1 && (moved || keys[9].is_some()) {
                 // The text of a visible totals cell is also the column's
                 // total ([MS-XLSB] 2.4.101).
@@ -631,6 +753,9 @@ impl Xlsb {
             let Some(before) = old else {
                 return edit.add_table(sheet, &table);
             };
+            if shifted {
+                edit.set_table_columns(sheet, index, &table.columns)?;
+            }
             edit.set_table_labels(sheet, index, &table)?;
             if table.style_info != before.style_info
                 && let Some(style) = &table.style_info
@@ -691,9 +816,7 @@ impl Xlsb {
             cells
                 .set_scalar(at, xlsb::cell_values::Scalar::Text(name.clone()))
                 .map_err(|err| match err {
-                    xlsb::package::PackageError::Refused(_) => {
-                        unavailable(key, "cannot update the table header cells")
-                    },
+                    err @ xlsb::package::PackageError::Refused(_) => refused(key, err),
                     err => authored(err),
                 })?;
         }

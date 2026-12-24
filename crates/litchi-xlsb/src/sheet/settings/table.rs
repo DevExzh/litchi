@@ -1,5 +1,7 @@
 //! Insert a ListObject in worksheet order and edit its identifying strings.
 
+mod columns;
+
 use super::{Edit, Encoder, Rank, Records, Result, SheetLayout, kind};
 use crate::package::table::{self, Table};
 use crate::part_edit::{invalid, splice};

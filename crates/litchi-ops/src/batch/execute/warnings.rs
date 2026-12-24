@@ -17,6 +17,11 @@ pub(super) fn apply_item(
         && matches!(verb, Verb::Set | Verb::Add);
     // A failed earlier find must not lend its count to this command.
     let _ = edit.take_matched();
+    #[cfg(feature = "xlsb")]
+    let filtered = format == Some(litchi_core::FileFormat::Xlsb)
+        && verb == Verb::Set
+        && (item.props.as_ref()).is_some_and(crate::format::xlsb::sets_header)
+        && edit.filters_table(item.path.as_deref());
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
@@ -38,6 +43,22 @@ pub(super) fn apply_item(
             Error::new(Code::StalePreview, message)
                 .with_format(litchi_core::FileFormat::Ppt)
                 .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
+    #[cfg(feature = "xlsb")]
+    if filtered && result.changed && !edit.filters_table(item.path.as_deref()) {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "a table without a header row has no filter; its filter criteria were removed",
+            )
+            .with_format(litchi_core::FileFormat::Xlsb)
+            .with_item(index),
         );
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
@@ -124,7 +145,21 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
+        // A table cannot be made without its range, so the refusal of the
+        // range is the error of the command.
+        #[cfg(feature = "xlsb")]
+        let vital = format == Some(litchi_core::FileFormat::Xlsb)
+            && verb == Verb::Add
+            && (item.kind.as_deref()).is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("listobject")
+            })
+            && (error.property_wire()).is_some_and(crate::format::xlsb::is_range);
+        #[cfg(not(feature = "xlsb"))]
+        let vital = false;
+        let rest = props
+            .filter(|_| !vital)
+            .and_then(|props| without_refused(format, props, &error));
+        let Some(rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
