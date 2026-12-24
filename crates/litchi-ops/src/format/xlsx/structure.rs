@@ -1,10 +1,4 @@
-//! Structural XLSX sheet verbs.
-//!
-//! The unified structural surface is intentionally limited to workbook sheet
-//! tabs.  Sheet names, tab order and removal dependencies remain owned by the
-//! native workbook transaction; this adapter only resolves the public path and
-//! property contracts and hands the native commit to the ordinary XLSX write
-//! result.  No XML is rebuilt by the unified layer.
+//! Structural XLSX edits through native workbook transactions.
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -168,12 +162,12 @@ impl Xlsx {
         Ok((result, path))
     }
 
-    /// Remove one worksheet selected by a structural path.
+    /// Remove worksheet tabs or stored cells.
     pub(crate) fn remove<'p>(&self, target: TargetArg<'p>) -> Result<Commit> {
         self.remove_with_limits(target, &SemanticLimits::default())
     }
 
-    /// Remove one or more sheet tabs selected by a bounded structural path or
+    /// Remove sheets or cells selected by a bounded path or
     /// scoped query in one native workbook transaction.
     pub(crate) fn remove_with_limits<'p>(
         &self,
@@ -200,18 +194,33 @@ impl Xlsx {
             return Ok(commit);
         }
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        let positions = super::sheet_write::resolve_sheet_targets(self, &target, limits)?
-            .ok_or_else(unsupported_removal_target)?;
-        check_removal_limits(positions.len(), limits)?;
-        self.check_source()?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        for position in positions {
-            if edit.remove(position).map_err(native_error)?.is_none() {
-                return Err(Error::new(
-                    Code::NotFound,
-                    "the XLSX sheet was not available for removal",
-                )
-                .with_format(FileFormat::Xlsx));
+        if let Some(positions) = super::sheet_write::resolve_sheet_targets(self, &target, limits)? {
+            check_removal_limits(positions.len(), limits)?;
+            self.check_source()?;
+            for position in positions {
+                edit.remove(position)
+                    .map_err(native_error)?
+                    .ok_or_else(|| not_found("the XLSX sheet was not available for removal"))?;
+            }
+        } else {
+            let cells = super::write::admit_targets(
+                self,
+                &target,
+                REMOVE_ENTRY_OVERHEAD,
+                limits,
+                Some(&source),
+            )?;
+            for group in cells.chunk_by(|a, b| a.sheet == b.sheet) {
+                let mut sheet = edit
+                    .sheet(group[0].sheet)
+                    .map_err(native_error)?
+                    .ok_or_else(|| not_found("the XLSX worksheet was not available"))?;
+                for cell in group {
+                    sheet
+                        .remove(cell.address)
+                        .map_err(super::write::native_error)?;
+                }
             }
         }
         let native = edit.commit().map_err(native_error)?;
@@ -592,14 +601,6 @@ fn check_removal_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
         .with_format(FileFormat::Xlsx));
     }
     Ok(())
-}
-
-fn unsupported_removal_target() -> Error {
-    Error::new(
-        Code::UnsupportedElement,
-        "the XLSX sheet removal target must be a sheet",
-    )
-    .with_format(FileFormat::Xlsx)
 }
 
 fn refusal(message: &'static str) -> Error {

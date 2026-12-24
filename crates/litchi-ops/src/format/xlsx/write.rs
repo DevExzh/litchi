@@ -326,9 +326,9 @@ impl CellAssignments {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct CellTarget {
-    sheet: usize,
-    address: Address,
+pub(super) struct CellTarget {
+    pub(super) sheet: usize,
+    pub(super) address: Address,
 }
 
 // The write registries omit read-only keys. Consult the complete property
@@ -566,7 +566,7 @@ impl PreparedCells {
     }
 }
 
-fn admit_targets(
+pub(super) fn admit_targets(
     file: &Xlsx,
     target: &TargetArg<'_>,
     per_target_charge: usize,

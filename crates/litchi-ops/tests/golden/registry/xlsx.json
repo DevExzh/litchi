@@ -852,7 +852,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1678,7 +1678,7 @@
         "set": true,
         "get": true,
         "query": false,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
