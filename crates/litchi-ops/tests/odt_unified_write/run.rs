@@ -1,4 +1,5 @@
 use super::{FileFormat, prop, regressions::document, reopen, text};
+use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, Props};
 
 const P: &str = "/body/p[1]";
@@ -174,7 +175,6 @@ fn decorations_keep_their_color_and_script_through_replay() {
 
 #[test]
 fn conflicting_effects_report_the_spelling_and_warn_applies_the_other_key() {
-    use litchi_ops::{Options, Unsupported};
     let file = document(STYLE, BODY);
     for pairs in [
         [("emboss", "true"), ("ImPrint", "true")],

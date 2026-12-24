@@ -4,7 +4,7 @@ use super::{COLOR, PropSpec, SIGNED, SIZE, Tokens, ValueType, create};
 static POSITION: Tokens = Tokens::new(
     "vertical alignment",
     &["baseline", "superscript", "subscript"],
-    &[("super", 1), ("sub", 2)],
+    &[("sub", 2), ("super", 1)],
 );
 static EMPHASIS: Tokens = Tokens::new(
     "emphasis",
