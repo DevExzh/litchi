@@ -16,6 +16,7 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+pub(super) mod inline;
 pub(super) mod picture;
 
 use std::ops::Range;
