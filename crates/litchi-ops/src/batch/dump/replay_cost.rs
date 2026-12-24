@@ -82,7 +82,7 @@ fn cost(item: &BatchItem<'_>) -> Cost {
                 formula_bytes = 8 * value.as_text().map_or(0, str::len);
                 kind
             },
-            "value" => {
+            "value" | "runs" => {
                 text = value.as_text().unwrap_or_default();
                 if kind == Kind::Single {
                     Kind::Value

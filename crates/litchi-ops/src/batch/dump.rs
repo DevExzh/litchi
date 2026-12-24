@@ -349,6 +349,8 @@ struct Out {
     omitted_paragraph_properties: bool,
     #[cfg(feature = "xls")]
     prefixes: sheet::Prefixes,
+    #[cfg(feature = "xls")]
+    xls_runs: xls::Runs,
     format: FileFormat,
     capabilities: Capabilities,
     /// The registry's writable properties per element kind, looked up once
@@ -399,6 +401,8 @@ impl Out {
             omitted_paragraph_properties: false,
             #[cfg(feature = "xls")]
             prefixes: sheet::Prefixes::default(),
+            #[cfg(feature = "xls")]
+            xls_runs: xls::Runs::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
             #[cfg(feature = "doc")]
@@ -1856,6 +1860,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             File::Xls(book) => book.owner().reader_ref()?.get_ref().get_ref().len(),
             _ => 0,
         };
+        std::mem::take(&mut out.xls_runs).finish(out, source);
         let (trailing, metadata) = xls::workbook(out, root, sheet_settings, source)?;
         layout.finish(out, source);
         if let File::Xls(book) = file {
@@ -2069,6 +2074,10 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.xlsb_styles
             .end_sheet(index, &mut out.items, &mut out.warnings);
     }
+    #[cfg(feature = "xls")]
+    if std::mem::take(&mut out.xls_runs.skipped) {
+        out.skip_sheet_format(index, "XLS rich text with unavailable fonts or colors");
+    }
     // A formatting item per cell would split consecutive values into
     // separate workbook commits and could exhaust the replay budget.
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -2100,14 +2109,34 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     #[cfg(feature = "xls")]
     if let Some(node) = cell.as_xls() {
         let source = node.dump_cell()?;
-        let (kind, formula, builtin) = source.dump_content();
-        let format = source.dump_format(&mut out.omitted_cell_styles);
-        let mut props =
-            out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
-        if let Some(code) = builtin {
-            props.push(crate::Key::wire("numberformat"), code);
+        let xf = source.dump_run_xf();
+        let (kind, formula, mut props) = if xf.is_some() && xf == out.xls_runs.xf {
+            (None, None, out.xls_runs.props.clone())
+        } else {
+            let warnings = out.warnings.len();
+            let (kind, formula, builtin) = source.dump_content();
+            let format = source.dump_format(&mut out.omitted_cell_styles);
+            let mut props =
+                out.props_from(cell, ElementKind::Cell, Command::Set, EXCLUDE, Some(format))?;
+            if let Some(code) = builtin {
+                props.push(crate::Key::wire("numberformat"), code);
+            }
+            source.dump_font(&mut props, &mut out.warnings, _path);
+            if xf.is_some() {
+                out.xls_runs.fonts.clear();
+                out.xls_runs.xf = xf.filter(|_| warnings == out.warnings.len());
+                out.xls_runs.props = props.clone();
+            }
+            (kind, formula, props)
+        };
+        if xf.is_some() {
+            if let Some(json) = source.dump_runs(&mut out.xls_runs.fonts) {
+                out.xls_runs.record(out.items.len(), props.is_empty());
+                props.push(crate::Key::wire("runs"), json);
+            } else {
+                out.xls_runs.skipped = true;
+            }
         }
-        source.dump_font(&mut props, &mut out.warnings, _path);
         return Ok((kind, formula, props));
     }
     let (kind, formula) = cell_content(cell)?;
@@ -2150,6 +2179,11 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             .filter(|(key, _)| key.as_str() != "numberformat")
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+    }
+    #[cfg(feature = "xls")]
+    if separate && props.get(crate::Key::wire("runs")).is_some() {
+        out.set(&path, props);
+        return Ok(());
     }
     let text = text(cell)?;
     let mut content = Props::new();

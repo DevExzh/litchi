@@ -158,3 +158,57 @@ fn append(
         out.set(&path, settings);
     }
 }
+
+/// Replacing a value with a run array still costs one operation. At the
+/// history limit keep the plain value instead, without splitting the edit.
+#[derive(Default)]
+pub(super) struct Runs {
+    values: Vec<usize>,
+    // A sheet often uses one cell XF and a handful of run fonts. Each
+    // font fragment depends on that XF through the inherited defaults.
+    pub(super) xf: Option<u16>,
+    pub(super) props: Props<'static>,
+    pub(super) fonts: Vec<Vec<u8>>,
+    pub(super) skipped: bool,
+}
+
+impl Runs {
+    pub(super) fn record(&mut self, slot: usize, value_only: bool) {
+        if value_only {
+            self.values.push(slot);
+        }
+    }
+
+    pub(super) fn finish(self, out: &mut Out, source: usize) {
+        if self.values.is_empty()
+            || super::replay_cost::exceeded(&out.items, source, 0) != Some("replay history limit")
+        {
+            return;
+        }
+        for slot in self.values {
+            let Some(props) = &mut out.items[slot].props else {
+                continue;
+            };
+            let Some(raw) = props
+                .get(crate::Key::wire("runs"))
+                .and_then(crate::PropValue::as_text)
+            else {
+                continue;
+            };
+            if let Ok(list) = serde_json::from_str::<Vec<Props<'_>>>(raw) {
+                let text: String = list
+                    .iter()
+                    .filter_map(|p| p.get(crate::Key::wire("text"))?.as_text())
+                    .collect();
+                *props = Props::new().with(crate::Key::wire("value"), text);
+            }
+        }
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLS rich text at the replay limit",
+            )
+            .with_property_wire("runs"),
+        );
+    }
+}
