@@ -57,8 +57,10 @@ impl StyleTags {
                         ) == Some(crate::namespace::OFFICENS.as_bytes())
                     {
                         break;
-                    } else if matches!(tag.local_name().as_ref(), b"style" | b"default-style")
-                        || tag.local_name().as_ref().ends_with(b"-properties")
+                    } else if matches!(
+                        tag.local_name().as_ref(),
+                        b"style" | b"default-style" | b"tab-stop"
+                    ) || tag.local_name().as_ref().ends_with(b"-properties")
                     {
                         let end = bom + reader.buffer_position() as usize;
                         if let Some(raw) = xml.get(at..end)

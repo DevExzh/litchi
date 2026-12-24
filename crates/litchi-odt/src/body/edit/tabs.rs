@@ -49,7 +49,7 @@ impl<'a> Style<'a> {
     pub fn tab_stops(self) -> Option<Vec<TabStop<'a>>> {
         let range = self.tab_range().ok()??;
         let (source, p) = self.source();
-        Some(read_tabs(&source[range], p))
+        Some(read_tabs(&source[range.clone()], p, range.start))
     }
 }
 

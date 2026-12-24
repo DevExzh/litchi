@@ -1815,10 +1815,14 @@ pub fn tab_stops(node: Node<'_>) -> Vec<TabStop<'_>> {
     let Some(style) = node.automatic_style() else {
         return Vec::new();
     };
-    read_tabs(style.xml(), node.body().prefixes())
+    style.tab_stops().unwrap_or_default()
 }
 
-pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop<'a>> {
+pub(super) fn read_tabs<'a>(
+    source: &'a str,
+    prefixes: &'a Prefixes,
+    offset: usize,
+) -> Vec<TabStop<'a>> {
     let mut stops = Vec::new();
     let mut cursor = 0;
     while let Some(found) = source[cursor..].find('<') {
@@ -1826,7 +1830,10 @@ pub(super) fn read_tabs<'a>(source: &'a str, prefixes: &Prefixes) -> Vec<TabStop
         let Some(end) = xml::tag_end(source.as_bytes(), start) else {
             break;
         };
-        let tag = &source[start..end];
+        let tag = prefixes
+            .tags
+            .get(offset + start)
+            .unwrap_or(&source[start..end]);
         if prefixes.is(xml::tag_name(tag).as_bytes(), Ns::Style, "tab-stop") {
             let read = |local: &str| attribute(tag, prefixes, Ns::Style, local);
             if let Some(position) = read("position") {

@@ -141,6 +141,26 @@ fn matching_typed_aliases_agree_in_either_order() {
 }
 
 #[test]
+fn disabling_a_double_strike_after_setting_another_effect() {
+    let file = blank()
+        .set(RUN, Props::from_wire([("dstrike", "true")]))
+        .unwrap();
+    let items = [
+        assignment(
+            RUN,
+            false,
+            Props::from_wire([("strike", "true"), ("vertAlign", "subscript")]),
+        )
+        .0,
+        assignment(RUN, false, Props::from_wire([("dstrike", "false")])).0,
+    ];
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let edit = file.batch(&items, mode).unwrap();
+        assert_eq!(prop(edit.file(), RUN, "strike").as_deref(), Some("false"));
+    }
+}
+
+#[test]
 fn disabling_double_strike_sees_the_staged_line_type() {
     let file = blank();
     let items = [
