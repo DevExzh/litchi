@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from .iwa_codecs import WIRE_CRATE
+from .iwa_codecs import WIRE_CRATE, check_cell_projection
 from .codec_source import iwa_codec_source
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
-    IWA_CODEC_BUILD_SOURCE,
-    IWA_CODEC_PRODUCTION_GUARD_SOURCE,
+    IWA_CODEC_ROLES,
     IWA_COMMON_TABLE_READ_IMPORT_STATEMENT,
     IWA_DEPENDENCY_CODEC_PUBLIC_PHYSICAL,
     IWA_FOCUSED_TABLE_MERGES_RAW_ID_PARAMETER,
@@ -64,7 +63,6 @@ from .common import (
     _rust_any_function_body,
     _rust_balanced_delimited_end,
     _rust_canonical_exports,
-    _rust_generated_module_include_is_valid,
     _rust_impl_headers,
     _rust_named_struct_body,
     _rust_public_declarations,
@@ -72,7 +70,6 @@ from .common import (
     _rust_public_methods_in_impl,
     _rust_public_module_body,
     _rust_root_canonical_exports,
-    _rust_root_generated_public_leaks,
     _rust_root_level_matches,
     _rust_root_level_module_declarations,
     _rust_statement_end,
@@ -575,13 +572,13 @@ NUMBERS_TABLE_CELL_POP_UP_MENU_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_pop_up_menu"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/mod.rs"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_MODULE = (
-    "numbers_table_cell_pop_up_menu_codec"
+    "pop_up_menu"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_REQUIRED_APIS = (
     "decode_popup_menu_model_with_report",
@@ -736,10 +733,10 @@ NUMBERS_TABLE_CELL_POP_UP_MENU_OWNER_REQUIRED_MARKERS = {
     ),
 }
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_pop_up_menu_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_pop_up_menu_codec.rs"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_pop_up_menu_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_pop_up_menu_codec"
 )
 NUMBERS_TABLE_CELL_POP_UP_MENU_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_pop_up_menu.rs"
@@ -764,12 +761,12 @@ NUMBERS_TABLE_CELL_CONTROL_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_control"
 )
 NUMBERS_TABLE_CELL_CONTROL_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_control_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/control.rs"
 )
 NUMBERS_TABLE_CELL_CONTROL_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/mod.rs"
 )
-NUMBERS_TABLE_CELL_CONTROL_CODEC_MODULE = "numbers_table_cell_control_codec"
+NUMBERS_TABLE_CELL_CONTROL_CODEC_MODULE = "control"
 NUMBERS_TABLE_CELL_CONTROL_CODEC_REQUIRED_APIS = (
     "decode_cell_spec_with_report",
     "prepare_cell_spec_write",
@@ -1124,10 +1121,10 @@ NUMBERS_TABLE_CELL_NUMBER_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_number_format"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_number_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/number_format.rs"
 )
 NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_display_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/display_format.rs"
 )
 # The shared display-format core lives in `litchi-iwa-table`;
 # the Numbers facades reach it through the `table_cell_display_format_native`
@@ -1136,10 +1133,10 @@ NUMBERS_TABLE_CELL_DISPLAY_FORMAT_NATIVE_SOURCE = Path(
     "crates/litchi-iwa-table/src/cell_format/display.rs"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/mod.rs"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_number_format_codec"
+    "number_format"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_number_format_generated"
@@ -1151,7 +1148,7 @@ NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULE = (
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULES = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULE,
@@ -1419,10 +1416,10 @@ NUMBERS_TABLE_CELL_NUMBER_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_number_format.rs"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_number_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_number_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_number_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_number_format_codec"
 )
 NUMBERS_TABLE_CELL_NUMBER_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_number_format.rs"
@@ -1475,13 +1472,13 @@ NUMBERS_TABLE_CELL_TEXT_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_text_format"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_text_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/text_format.rs"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_text_format_codec"
+    "text_format"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_text_format_generated"
@@ -1492,7 +1489,7 @@ NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_GENERATED_MODULES = (
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_TEXT_FORMAT_SEMANTIC_SOURCE,
@@ -1707,10 +1704,10 @@ NUMBERS_TABLE_CELL_TEXT_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_text_format.rs"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_text_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_text_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_text_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_text_format_codec"
 )
 NUMBERS_TABLE_CELL_TEXT_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_text_format.rs"
@@ -1764,13 +1761,13 @@ NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_OWNER_SOURCE = Path(
     "crates/litchi-numbers/src/package/table_cell_date_time_format.rs"
 )
 NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_date_time_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/date_time_format.rs"
 )
 NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/mod.rs"
 )
 NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_date_time_format_codec"
+    "date_time_format"
 )
 NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_date_time_format_generated"
@@ -1858,13 +1855,13 @@ NUMBERS_TABLE_CELL_DURATION_FORMAT_OWNER_SOURCE = Path(
     "crates/litchi-numbers/src/package/table_cell_duration_format.rs"
 )
 NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_duration_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/duration_format.rs"
 )
 NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/mod.rs"
 )
 NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_duration_format_codec"
+    "duration_format"
 )
 NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_duration_format_generated"
@@ -2090,13 +2087,13 @@ NUMBERS_TABLE_CELL_CUSTOM_FORMAT_NATIVE_SOURCE = Path(
     "crates/litchi-iwa-table/src/cell_format/display.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_custom_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/numbers/custom_format.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/lib.rs"
+    "crates/litchi-iwa-codecs/src/numbers/mod.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_custom_format_codec"
+    "custom_format"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_custom_format_generated"
@@ -2270,10 +2267,10 @@ NUMBERS_TABLE_CELL_CUSTOM_FORMAT_EXAMPLE = Path(
     "crates/litchi-numbers/examples/edit_table_cell_custom_format.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_custom_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_custom_format_codec"
 )
 NUMBERS_TABLE_CELL_CUSTOM_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_custom_format.rs"
@@ -2330,16 +2327,16 @@ NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_percentage_format"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_percentage_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/percentage_format.rs"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_percentage_format_codec"
+    "percentage_format"
 )
 NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_display_format_codec"
+    "display_format"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_percentage_format_generated"
@@ -2356,7 +2353,7 @@ NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_GENERATED_MODULES = (
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_SEMANTIC_TYPES = ("Percentage",)
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_TRANSACTION_TYPES = (
@@ -2545,10 +2542,10 @@ NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_percentage_format.rs"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_percentage_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_percentage_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_percentage_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_percentage_format_codec"
 )
 NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_percentage_format.rs"
@@ -2612,13 +2609,13 @@ NUMBERS_TABLE_CELL_CURRENCY_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_currency_format"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_currency_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/currency_format.rs"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_currency_format_codec"
+    "currency_format"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_currency_format_generated"
@@ -2633,7 +2630,7 @@ NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_GENERATED_MODULES = (
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_SEMANTIC_TYPES = (
     "Currency",
@@ -2828,10 +2825,10 @@ NUMBERS_TABLE_CELL_CURRENCY_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_currency_format.rs"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_currency_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_currency_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_currency_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_currency_format_codec"
 )
 NUMBERS_TABLE_CELL_CURRENCY_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_currency_format.rs"
@@ -2893,13 +2890,13 @@ NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_scientific_format"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_scientific_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/scientific_format.rs"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_scientific_format_codec"
+    "scientific_format"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_scientific_format_generated"
@@ -2915,7 +2912,7 @@ NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_GENERATED_MODULES = (
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_SEMANTIC_TYPES = ("Scientific",)
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_TRANSACTION_TYPES = (
@@ -3105,10 +3102,10 @@ NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_scientific_format.rs"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_scientific_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_scientific_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_scientific_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_scientific_format_codec"
 )
 NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_scientific_format.rs"
@@ -3176,13 +3173,13 @@ NUMBERS_TABLE_CELL_FRACTION_FORMAT_OWNER_HELPER_ROOT = Path(
     "crates/litchi-numbers/src/package/table_cell_fraction_format"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_fraction_format_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/fraction_format.rs"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE = (
     NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_MODULE = (
-    "numbers_table_cell_fraction_format_codec"
+    "fraction_format"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_GENERATED_MODULE = (
     "buffa_numbers_table_cell_fraction_format_generated"
@@ -3198,7 +3195,7 @@ NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_GENERATED_MODULES = (
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_IMPLEMENTATION_SOURCES = (
     NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_SOURCE,
     NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-    Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+    Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_SEMANTIC_TYPES = (
     "Fraction",
@@ -3416,10 +3413,10 @@ NUMBERS_TABLE_CELL_FRACTION_FORMAT_INTEGRATION_SOURCE = Path(
     "crates/litchi-numbers/tests/table_cell_fraction_format.rs"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_fraction_format_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_fraction_format_codec.rs"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_fraction_format_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_fraction_format_codec"
 )
 NUMBERS_TABLE_CELL_FRACTION_FORMAT_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_fraction_format.rs"
@@ -3672,10 +3669,10 @@ IWA_NUMBERS_TABLE_CELL_NUMBER_FORMAT_README_CALL = re.compile(
     r"reset_table_cell_number_format)\b[ \t\r\n]*\("
 )
 NUMBERS_TABLE_CELL_CONTROL_CODEC_FUZZ_SOURCE = Path(
-    "crates/litchi-iwa-protos/fuzz/fuzz_targets/numbers_table_cell_control_codec.rs"
+    "crates/litchi-iwa-codecs/fuzz/fuzz_targets/numbers_table_cell_control_codec.rs"
 )
 NUMBERS_TABLE_CELL_CONTROL_CODEC_FUZZ_CORPUS = Path(
-    "crates/litchi-iwa-protos/fuzz/corpus/numbers_table_cell_control_codec"
+    "crates/litchi-iwa-codecs/fuzz/corpus/numbers_table_cell_control_codec"
 )
 NUMBERS_TABLE_CELL_CONTROL_FUZZ_SOURCE = Path(
     "crates/litchi-numbers/fuzz/fuzz_targets/numbers_table_cell_control.rs"
@@ -4512,9 +4509,8 @@ IWA_NUMBERS_WIRE_FORMULA_RENDER_COMMON_IMPORT = re.compile(
     r"\blitchi_iwa_common[ \t\r\n]*::[ \t\r\n]*formula"
     r"[ \t\r\n]*::[ \t\r\n]*render\b"
 )
-IWA_NUMBERS_WIRE_FORMULA_RENDER_PROTOS_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"numbers_formula_codec\b"
+IWA_NUMBERS_WIRE_FORMULA_RENDER_CODEC_IMPORT = re.compile(
+    r"\blitchi_iwa_codecs\s*::\s*table\s*::\s*formula\b"
 )
 # The Numbers cell-storage value envelope has one low-level semantic owner.
 # The owner returns only scalar values and unresolved table references; it
@@ -4794,9 +4790,8 @@ IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_REQUIRED_MARKERS = (
 IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_COMMON_IMPORT = re.compile(
     r"\blitchi_iwa_common[ \t\r\n]*::"
 )
-IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PROTOS_IMPORT = re.compile(
-    r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*"
-    r"numbers_formula_codec\b"
+IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_CODEC_IMPORT = re.compile(
+    r"\blitchi_iwa_codecs\s*::\s*table\s*::\s*formula\b"
 )
 IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PUBLIC_ENTRY = re.compile(
     r"(?m)^[ \t]*pub[ \t]+fn[ \t]+"
@@ -7382,7 +7377,7 @@ def audit_numbers_table_cell_pop_up_menu_facade_source_topology(
 
     codec_path = root / NUMBERS_TABLE_CELL_POP_UP_MENU_CODEC_SOURCE
     codec_source = (
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         if codec_path.is_file()
         else ""
     )
@@ -7556,7 +7551,7 @@ def _numbers_table_cell_number_format_owner_present(root: Path) -> bool:
         else ""
     )
     codec_source = (
-        _mask_rust_cfg_test_items(codec_path.read_text(encoding="utf-8"))
+        _mask_rust_cfg_test_items(iwa_codec_source(codec_path))
         if codec_path.is_file()
         else ""
     )
@@ -7614,7 +7609,7 @@ def _numbers_table_cell_number_format_api_present(
 def audit_numbers_table_cell_number_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Number-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Number-format codec seam."""
 
     if not _numbers_table_cell_number_format_owner_present(root):
         return []
@@ -7631,7 +7626,7 @@ def audit_numbers_table_cell_number_format_codec_source_topology(
     # actual implementation/projection together so a reexport cannot hide an
     # eager or unbounded path, while avoiding a duplicate parser requirement.
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -7709,7 +7704,7 @@ def audit_numbers_table_cell_number_format_codec_source_topology(
             f"{NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_SOURCE}"
         )
 
-    # Keep the generated view private while making the strict codec available
+    # Keep the generated view hidden while making the strict codec available
     # only as a doc-hidden implementation seam to the focused package.
     codec_lib_path = root / NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE
     codec_lib_raw = (
@@ -7728,39 +7723,10 @@ def audit_numbers_table_cell_number_format_codec_source_topology(
             f"codec module {NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_MODULE}: "
             f"{NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Number-format public API is missing private "
-            "Buffa generated projection module (one of "
-            f"{', '.join(NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULES)}): "
-            f"{NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    else:
-        for module, visibility, shape, body, line_number in generated_declarations:
-            if visibility is not None:
-                violations.append(
-                    "focused litchi-numbers Number-format generated projection module "
-                    f"must remain private: {NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-                )
-            if shape == "invalid" or (
-                shape == "inline" and not _rust_generated_module_include_is_valid(body)
-            ):
-                violations.append(
-                    "focused litchi-numbers Number-format generated projection "
-                    f"module has invalid include shape: {NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-                )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Number-format public API reexports its Buffa "
-            f"generated projection: {NUMBERS_TABLE_CELL_NUMBER_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
 
     # Every strict codec has a cfg(test) round-trip/hostile-wire harness.  The
     # exact native acceptance evidence belongs to the Rust test suite; this
@@ -8353,7 +8319,7 @@ def _is_numbers_table_cell_text_format_public_declaration(
 def audit_numbers_table_cell_text_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Text-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Text-format codec seam."""
 
     if not _numbers_table_cell_text_format_owner_present(root):
         return []
@@ -8361,7 +8327,7 @@ def audit_numbers_table_cell_text_format_codec_source_topology(
     violations: list[str] = []
     codec_path = root / NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_SOURCE
     dedicated_raw = (
-        codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+        iwa_codec_source(codec_path) if codec_path.is_file() else ""
     )
     dedicated_production = _mask_rust_cfg_test_items(dedicated_raw)
     dedicated_code = _mask_rust_non_code(dedicated_production)
@@ -8385,7 +8351,7 @@ def audit_numbers_table_cell_text_format_codec_source_topology(
             f"source: {NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_SOURCE}"
         )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -8478,37 +8444,10 @@ def audit_numbers_table_cell_text_format_codec_source_topology(
             f"{NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
 
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Text-format public API is missing a private "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    else:
-        for module, visibility, shape, body, line_number in generated_declarations:
-            if visibility is not None:
-                violations.append(
-                    "focused litchi-numbers Text-format generated projection module "
-                    f"must remain private: {NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-                )
-            if shape == "invalid" or (
-                shape == "inline" and not _rust_generated_module_include_is_valid(body)
-            ):
-                violations.append(
-                    "focused litchi-numbers Text-format generated projection module "
-                    f"has invalid include shape: {NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-                )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Text-format public API reexports its Buffa "
-            f"generated projection: {NUMBERS_TABLE_CELL_TEXT_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,4096}"
         r"#\s*\[\s*test\s*\]",
@@ -9018,7 +8957,7 @@ def _numbers_table_cell_date_time_format_public_leak(
 def audit_numbers_table_cell_date_time_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Date & Time codec seam."""
+    """Enforce the hidden strict Buffa/lazy Date & Time codec seam."""
 
     if not _numbers_table_cell_date_time_format_owner_present(root):
         return []
@@ -9031,7 +8970,7 @@ def audit_numbers_table_cell_date_time_format_codec_source_topology(
         if (root / path).is_file()
     )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -9117,36 +9056,10 @@ def audit_numbers_table_cell_date_time_format_codec_source_topology(
             f"codec module {NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_MODULE}: "
             f"{NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated = _rust_root_level_module_declarations(
-        public_production,
+    violations.extend(check_cell_projection(
+        root, public_production,
         frozenset({NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_GENERATED_MODULE}),
-    )
-    if not generated:
-        violations.append(
-            "focused litchi-numbers Date & Time-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for _module, visibility, shape, body, line_number in generated:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Date & Time-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Date & Time-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public_production,
-        frozenset({NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "focused litchi-numbers Date & Time-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_DATE_TIME_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
 
     # The dedicated wrapper must carry an explicit hostile-wire test module;
     # shared-core tests alone are not enough to prove the Date & Time seam is
@@ -9155,7 +9068,7 @@ def audit_numbers_table_cell_date_time_format_codec_source_topology(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,4096}"
         r"#\s*\[\s*test\s*\]",
         _mask_rust_non_code(
-            codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+            iwa_codec_source(codec_path) if codec_path.is_file() else ""
         ),
     ) is None:
         violations.append(
@@ -9424,7 +9337,7 @@ def _numbers_table_cell_duration_format_public_leak(
 def audit_numbers_table_cell_duration_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Duration-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Duration-format codec seam."""
 
     if not _numbers_table_cell_duration_format_owner_present(root):
         return []
@@ -9438,13 +9351,13 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
         if (root / path).is_file()
     )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
     if not codec_path.is_file() or not _mask_rust_non_code(
         _mask_rust_cfg_test_items(
-            codec_path.read_text(encoding="utf-8")
+            iwa_codec_source(codec_path)
             if codec_path.is_file()
             else ""
         )
@@ -9471,7 +9384,7 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
     # implementation must remain in the shared source-preserving walker.
     shared_code = _mask_rust_non_code(
         _mask_rust_cfg_test_items(
-            shared_path.read_text(encoding="utf-8") if shared_path.is_file() else ""
+            iwa_codec_source(shared_path) if shared_path.is_file() else ""
         )
     )
     for api in NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_REQUIRED_APIS:
@@ -9549,11 +9462,11 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
 
     dedicated_code = _mask_rust_non_code(
         _mask_rust_cfg_test_items(
-            codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+            iwa_codec_source(codec_path) if codec_path.is_file() else ""
         )
     )
     if re.search(
-        r"\buse\s+crate\s*::\s*numbers_table_cell_pop_up_menu_codec\s+as\s+core\b",
+        r"\buse\s+crate\s*::\s*table\s*::\s*cells\s*::\s*pop_up_menu\s+as\s+core\b",
         dedicated_code,
     ) is None:
         violations.append(
@@ -9579,46 +9492,10 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
             f"codec module {NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_MODULE}: "
             f"{NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated = _rust_root_level_module_declarations(
-        public_production,
+    violations.extend(check_cell_projection(
+        root, public_production,
         frozenset({NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_GENERATED_MODULE}),
-    )
-    if not generated:
-        violations.append(
-            "focused litchi-numbers Duration-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for _module, visibility, shape, body, line_number in generated:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Duration-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline"
-            and (
-                not _rust_generated_module_include_is_valid(body)
-                or re.search(
-                    r"buffa[^\"\n]*duration[^\"\n]*|"
-                    r"duration[^\"\n]*buffa[^\"\n]*",
-                    _mask_rust_comments(body),
-                    re.IGNORECASE,
-                )
-                is None
-            )
-        ):
-            violations.append(
-                "focused litchi-numbers Duration-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public_production,
-        frozenset({NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "focused litchi-numbers Duration-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
 
     # The dedicated wrapper must carry an explicit hostile-wire test module;
     # shared-core tests alone are not sufficient evidence for this family
@@ -9627,7 +9504,7 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,4096}"
         r"#\s*\[\s*test\s*\]",
         _mask_rust_non_code(
-            codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+            iwa_codec_source(codec_path) if codec_path.is_file() else ""
         ),
     ) is None:
         violations.append(
@@ -10019,14 +9896,14 @@ def _numbers_table_cell_custom_format_transaction_source(
 def audit_numbers_table_cell_custom_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Custom-registry codec seam."""
+    """Enforce the hidden strict Buffa/lazy Custom-registry codec seam."""
 
     if not _numbers_table_cell_custom_format_owner_present(root):
         return []
 
     violations: list[str] = []
     codec_path = root / NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_SOURCE
-    codec_raw = codec_path.read_text(encoding="utf-8") if codec_path.is_file() else ""
+    codec_raw = iwa_codec_source(codec_path) if codec_path.is_file() else ""
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
     if not codec_path.is_file() or not codec_code.strip():
@@ -10149,36 +10026,10 @@ def audit_numbers_table_cell_custom_format_codec_source_topology(
             f"{NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
 
-    generated = _rust_root_level_module_declarations(
-        public_production,
+    violations.extend(check_cell_projection(
+        root, public_production,
         frozenset({NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE}),
-    )
-    if not generated:
-        violations.append(
-            "focused litchi-numbers Custom-format public API is missing a private "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for _module, visibility, shape, body, line_number in generated:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Custom-format generated projection module "
-                f"must remain private: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Custom-format generated projection module "
-                f"has invalid include shape: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        public_production,
-        frozenset({NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE}),
-    ):
-        violations.append(
-            "focused litchi-numbers Custom-format public API reexports its Buffa "
-            f"generated projection: {NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
 
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,4096}"
@@ -10626,7 +10477,7 @@ def _numbers_table_cell_percentage_format_codec_paths(
     candidates = (
         NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_SOURCE,
         NUMBERS_TABLE_CELL_DISPLAY_FORMAT_CODEC_SOURCE,
-        Path("crates/litchi-iwa-protos/src/numbers_table_cell_pop_up_menu_codec.rs"),
+        Path("crates/litchi-iwa-codecs/src/table/cells/pop_up_menu.rs"),
     )
     return tuple(root / path for path in candidates if (root / path).is_file())
 
@@ -11338,7 +11189,7 @@ def audit_numbers_table_cell_display_format_shared_core_source_topology(
 def audit_numbers_table_cell_percentage_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Percentage-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Percentage-format codec seam."""
 
     if not _numbers_table_cell_percentage_format_owner_present(root):
         return []
@@ -11346,7 +11197,7 @@ def audit_numbers_table_cell_percentage_format_codec_source_topology(
     violations: list[str] = []
     codec_paths = _numbers_table_cell_percentage_format_codec_paths(root)
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -11470,36 +11321,10 @@ def audit_numbers_table_cell_percentage_format_codec_source_topology(
             "focused litchi-numbers Percentage-format public API is missing a "
             f"hidden codec module: {NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Percentage-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for module, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Percentage-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Percentage-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Percentage-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_PERCENTAGE_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,1200}"
         r"#\s*\[\s*test\s*\]",
@@ -11515,7 +11340,7 @@ def audit_numbers_table_cell_percentage_format_codec_source_topology(
 def audit_numbers_table_cell_currency_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Currency-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Currency-format codec seam."""
 
     if not _numbers_table_cell_currency_format_owner_present(root):
         return []
@@ -11527,7 +11352,7 @@ def audit_numbers_table_cell_currency_format_codec_source_topology(
         if (root / path).is_file()
     )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -11645,36 +11470,10 @@ def audit_numbers_table_cell_currency_format_codec_source_topology(
             "focused litchi-numbers Currency-format public API is missing a "
             f"hidden codec module: {NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Currency-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for module, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Currency-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Currency-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Currency-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_CURRENCY_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,1200}"
         r"#\s*\[\s*test\s*\]",
@@ -11690,7 +11489,7 @@ def audit_numbers_table_cell_currency_format_codec_source_topology(
 def audit_numbers_table_cell_fraction_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Fraction-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Fraction-format codec seam."""
 
     if not _numbers_table_cell_fraction_format_owner_present(root):
         return []
@@ -11702,7 +11501,7 @@ def audit_numbers_table_cell_fraction_format_codec_source_topology(
         if (root / path).is_file()
     )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -11890,36 +11689,10 @@ def audit_numbers_table_cell_fraction_format_codec_source_topology(
             "focused litchi-numbers Fraction-format public API is missing a "
             f"hidden codec module: {NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Fraction-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for module, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Fraction-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Fraction-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Fraction-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_FRACTION_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,1200}"
         r"#\s*\[\s*test\s*\]",
@@ -12349,7 +12122,7 @@ def audit_numbers_table_cell_percentage_format_facade_source_topology(
 def audit_numbers_table_cell_scientific_format_codec_source_topology(
     root: Path = ROOT,
 ) -> list[str]:
-    """Enforce the private strict Buffa/lazy Scientific-format codec seam."""
+    """Enforce the hidden strict Buffa/lazy Scientific-format codec seam."""
 
     if not _numbers_table_cell_scientific_format_owner_present(root):
         return []
@@ -12361,7 +12134,7 @@ def audit_numbers_table_cell_scientific_format_codec_source_topology(
         if (root / path).is_file()
     )
     codec_raw = "\n".join(
-        path.read_text(encoding="utf-8") for path in codec_paths
+        iwa_codec_source(path) for path in codec_paths
     )
     codec_production = _mask_rust_cfg_test_items(codec_raw)
     codec_code = _mask_rust_non_code(codec_production)
@@ -12479,36 +12252,10 @@ def audit_numbers_table_cell_scientific_format_codec_source_topology(
             "focused litchi-numbers Scientific-format public API is missing a "
             f"hidden codec module: {NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE}"
         )
-    generated_declarations = _rust_root_level_module_declarations(
-        codec_lib_production,
+    violations.extend(check_cell_projection(
+        root, codec_lib_production,
         frozenset(NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_GENERATED_MODULES),
-    )
-    if not generated_declarations:
-        violations.append(
-            "focused litchi-numbers Scientific-format public API is missing a "
-            f"private Buffa generated projection: {NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
-    for module, visibility, shape, body, line_number in generated_declarations:
-        if visibility is not None:
-            violations.append(
-                "focused litchi-numbers Scientific-format generated projection "
-                f"must remain private: {NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-        if shape == "invalid" or (
-            shape == "inline" and not _rust_generated_module_include_is_valid(body)
-        ):
-            violations.append(
-                "focused litchi-numbers Scientific-format generated projection "
-                f"module has invalid include shape: {NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE}:{line_number}"
-            )
-    if _rust_root_generated_public_leaks(
-        codec_lib_production,
-        frozenset(NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_GENERATED_MODULES),
-    ):
-        violations.append(
-            "focused litchi-numbers Scientific-format public API reexports its "
-            f"Buffa generated projection: {NUMBERS_TABLE_CELL_SCIENTIFIC_FORMAT_CODEC_PUBLIC_SOURCE}"
-        )
+    ))
     if re.search(
         r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\][\s\S]{0,1200}"
         r"#\s*\[\s*test\s*\]",
@@ -16401,7 +16148,7 @@ def audit_iwa_numbers_wire_formula_render_ownership(
             "Numbers wire formula renderer is missing the common expression "
             f"arena import: {IWA_NUMBERS_WIRE_FORMULA_RENDER_SOURCE}"
         )
-    if IWA_NUMBERS_WIRE_FORMULA_RENDER_PROTOS_IMPORT.search(wire_code) is None:
+    if IWA_NUMBERS_WIRE_FORMULA_RENDER_CODEC_IMPORT.search(wire_code) is None:
         violations.append(
             "Numbers wire formula renderer is missing its sanctioned generated "
             "codec import: "
@@ -16774,7 +16521,7 @@ def audit_iwa_numbers_wire_formula_envelope_ownership(
             "Numbers wire FormulaArchive envelope owner is missing its common "
             f"wire import: {IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_SOURCE}"
         )
-    if IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_PROTOS_IMPORT.search(envelope_code) is None:
+    if IWA_NUMBERS_WIRE_FORMULA_ENVELOPE_CODEC_IMPORT.search(envelope_code) is None:
         violations.append(
             "Numbers wire FormulaArchive envelope owner is missing its "
             "generated-free codec import: "
@@ -16819,7 +16566,7 @@ def audit_numbers_extractor_no_eager_table_data_list_source_topology(
     """Keep the Numbers table-data-list ingress free of eager Prost reads.
 
     The table-data-list and segment payloads have bounded wire projections in
-    ``numbers_table_cell_storage_codec``.  Reconstructing either generated
+    ``table::cells::storage``.  Reconstructing either generated
     ``TableDataList`` message in production would bypass those limits after
     projection and retain the complete legacy envelope.  The checker is
     intentionally scoped to the extractor's production slice: test-only
@@ -18824,14 +18571,14 @@ IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_FORBIDDEN_IMPORT = re.compile(
     r"litchi_numbers|litchi_pages|litchi_keynote)(?![A-Za-z0-9_])"
 )
 IWA_NUMBERS_DEPENDENCY_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_dependency_codec.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/dependency.rs"
 )
 IWA_NUMBERS_DEPENDENCY_REMOVAL_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_dependency_codec/removal.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/dependency/removal.rs"
 )
 IWA_NUMBERS_DEPENDENCY_REMOVAL_MODULE = "removal"
 IWA_NUMBERS_DEPENDENCY_INBOUND_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/numbers_table_cell_dependency_codec/inbound.rs"
+    "crates/litchi-iwa-codecs/src/table/cells/dependency/inbound.rs"
 )
 IWA_NUMBERS_DEPENDENCY_INBOUND_MODULE = "inbound"
 IWA_NUMBERS_DEPENDENCY_INBOUND_TYPES = (
@@ -18960,7 +18707,7 @@ IWA_NUMBERS_WIRE_TABLE_CELLS_REQUIRED_TRAITS = frozenset(
     {"TableCellReadBudget", "CellValueSink"}
 )
 IWA_NUMBERS_WIRE_TABLE_CELLS_REQUIRED_IMPORTS = (
-    re.compile(r"\blitchi_iwa_protos[ \t\r\n]*::[ \t\r\n]*numbers_table_cell_storage_codec\b"),
+    re.compile(r"\blitchi_iwa_codecs\s*::\s*table\s*::\s*cells\s*::\s*storage\b"),
     re.compile(r"\bcrate[ \t\r\n]*::[ \t\r\n]*cell_value\b"),
 )
 IWA_NUMBERS_WIRE_TABLE_CELLS_REQUIRED_MARKERS = (
@@ -19526,8 +19273,8 @@ def audit_iwa_numbers_table_cell_dependency_removal_source_topology(
         prepared_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PUBLIC_PREPARED,
         prepare_pattern=IWA_NUMBERS_DEPENDENCY_REMOVAL_PREPARE_FUNCTION,
         marker_groups=IWA_NUMBERS_DEPENDENCY_REMOVAL_MARKER_GROUPS,
-        build_marker='println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec.rs");',
-        guard_marker='include_str!("numbers_table_cell_dependency_codec/removal.rs")',
+        build_marker=None,
+        guard_marker="src/table/cells/dependency/removal.rs raw",
     )
 
 
@@ -19561,7 +19308,7 @@ def audit_iwa_numbers_table_cell_dependency_inbound_source_topology(
         violations.append(f"Numbers dependency inbound codec child is missing: {child_path}")
         return violations
 
-    parent_code = _mask_rust_non_code(parent_source)
+    parent_code = _mask_rust_non_code(_mask_rust_cfg_test_items(iwa_codec_source(parent_absolute)))
     child_source = _mask_rust_cfg_test_items(child_absolute.read_text(encoding="utf-8"))
     child_code = _mask_rust_non_code(child_source)
 
@@ -19631,30 +19378,13 @@ def audit_iwa_numbers_table_cell_dependency_inbound_source_topology(
                 f"{child_path}:{line}"
             )
 
-    build_absolute = root / IWA_CODEC_BUILD_SOURCE
-    build_marker = 'println!("cargo:rerun-if-changed=src/numbers_table_cell_dependency_codec/inbound.rs");'
-    if not build_absolute.is_file():
-        violations.append(
-            "Numbers dependency inbound codec build source is missing: "
-            f"{IWA_CODEC_BUILD_SOURCE}"
-        )
-    elif build_marker not in build_absolute.read_text(encoding="utf-8"):
-        violations.append(
-            "Numbers dependency inbound codec build is missing its rerun marker: "
-            f"{IWA_CODEC_BUILD_SOURCE}"
-        )
-
-    guard_absolute = root / IWA_CODEC_PRODUCTION_GUARD_SOURCE
-    guard_marker = 'include_str!("numbers_table_cell_dependency_codec/inbound.rs")'
-    if not guard_absolute.is_file():
-        violations.append(
-            "Numbers dependency inbound codec production inventory source is missing: "
-            f"{IWA_CODEC_PRODUCTION_GUARD_SOURCE}"
-        )
-    elif guard_marker not in guard_absolute.read_text(encoding="utf-8"):
+    inventory = root / IWA_CODEC_ROLES.relative_to(ROOT)
+    if not inventory.is_file() or "src/table/cells/dependency/inbound.rs raw" not in (
+        inventory.read_text(encoding="utf-8").splitlines()
+    ):
         violations.append(
             "Numbers dependency inbound codec child is missing production inventory "
-            f"registration: {IWA_CODEC_PRODUCTION_GUARD_SOURCE}"
+            f"registration: {inventory.relative_to(root)}"
         )
 
     return sorted(set(violations))

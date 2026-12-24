@@ -13,13 +13,13 @@ use std::collections::HashSet;
 use std::fmt;
 use std::num::NonZeroU64;
 
+use litchi_iwa_codecs::table::cells::storage;
+use litchi_iwa_codecs::table::formula as numbers_formula_codec;
 use litchi_iwa_codecs::text::comment_storage as comment_storage_codec;
 use litchi_iwa_common::table::cell::value::{FiniteF64, FormulaCachedValue, Value};
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::{Cell, FormulaResult};
 use litchi_iwa_common::table::read::{CellComment, Comment, CommentTimestamp};
-use litchi_iwa_protos::numbers_formula_codec;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 
 use crate::cell_value::{CachedValueSource, CellValueSource, ValueSource};
 use crate::formula_envelope;
