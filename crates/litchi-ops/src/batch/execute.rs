@@ -249,7 +249,10 @@ impl File {
     /// cell payload assignments; repeated cells, fonts and selectors close the
     /// group. XLSB batches group explicit row heights and column widths with
     /// compatible direct cell values. Atomic batches also group direct cell
-    /// removals. Best effort retries failed XLSB groups in command order.
+    /// removals. Best effort records individual XLSB failures within a
+    /// group. If the whole group fails at a known item, the coordinator
+    /// retries the preceding items together and dispatches that item alone.
+    /// A second failure or a group limit resumes ordinary execution.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
     /// XLSX row and drawing commands can share

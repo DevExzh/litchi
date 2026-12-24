@@ -773,6 +773,8 @@ impl StreamError for StreamingError {
     type Kind = PublicationFailureKind;
     const SINK: Self::Kind = PublicationFailureKind::Sink;
 
+    // The ODS producer never records Source or Invalid. Its public Invalid
+    // variant has no byte count, so neither mapping can report partial output.
     fn source_error(error: Error, _written: u64) -> Self {
         Self::Invalid(error)
     }
