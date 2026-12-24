@@ -461,10 +461,20 @@ pub(super) fn papx_grpprl(body: &[u8]) -> Result<Grpprl<'_>> {
 pub(super) fn split_transform_chpx(
     runs: &mut Vec<FcRun>,
     intervals: &[(u32, u32)],
-    transform: impl Fn(&[u8]) -> Result<Vec<u8>>,
+    merged: bool,
+    transform: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
 ) -> Result<()> {
+    // The first edit normalizes the full list. Later edits need only
+    // the covered runs and one neighbour on each side for coalescing.
+    let range = if merged && let [(start, end)] = intervals {
+        let first = runs.partition_point(|run| run.end <= *start);
+        let last = runs.partition_point(|run| run.start < *end);
+        first.saturating_sub(1)..(last + 1).min(runs.len())
+    } else {
+        0..runs.len()
+    };
     let mut output = Vec::new();
-    for run in runs.iter() {
+    for run in &runs[range.clone()] {
         let mut cuts = BTreeSet::from([run.start, run.end]);
         for (a, b) in intervals {
             if *a > run.start && *a < run.end {
@@ -506,7 +516,11 @@ pub(super) fn split_transform_chpx(
         return Err(corrupted("tracked range is outside CHPX coverage"));
     }
     merge_fc_runs(&mut output);
-    *runs = output;
+    if range.len() == runs.len() {
+        *runs = output;
+    } else {
+        runs.splice(range, output);
+    }
     Ok(())
 }
 

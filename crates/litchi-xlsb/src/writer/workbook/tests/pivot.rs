@@ -62,6 +62,17 @@ fn pivot_chart_round_trips_with_lossless_view_and_cache_graph() {
     workbook.build().unwrap().write_to(&mut output).unwrap();
     let bytes = output.into_inner();
     let package = OpcPackage::from_bytes(&bytes, litchi_opc::SourceLimits::default()).unwrap();
+    let book = package
+        .get_part(&PackURI::new("/xl/workbook.bin").unwrap())
+        .unwrap();
+    let kinds: Vec<_> = crate::raw::Records::new(book.blob(), crate::raw::Limits::DEFAULT)
+        .map(|record| record.unwrap().kind())
+        .collect();
+    assert!(
+        kinds
+            .windows(2)
+            .any(|w| w == [kind::CALC_PROP, kind::BEGIN_PIVOT_CACHE_IDS])
+    );
     let sheet_part = package
         .get_part(&PackURI::new("/xl/worksheets/sheet1.bin").unwrap())
         .unwrap();

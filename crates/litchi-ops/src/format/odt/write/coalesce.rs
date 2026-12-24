@@ -118,6 +118,10 @@ impl Run {
         let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
             return Ok(None);
         };
+        // A pending numbered paragraph can close at the insertion point.
+        if kind == Kind::Paragraph && !self.replaced.is_empty() {
+            return Ok(None);
+        }
         let Ok(parent) = super::body_node(&self.base, parent) else {
             return Ok(None);
         };
@@ -130,6 +134,12 @@ impl Run {
         let Ok(new) = append_node(kind, node, body) else {
             return Ok(None);
         };
+        if self.base.is_flat()
+            && !body.has_automatic_styles()
+            && matches!(new, LeafNew::FormattedParagraph { .. })
+        {
+            return Ok(None);
+        }
         let Some(authored) = new.append_size(body) else {
             return Ok(None);
         };
@@ -261,6 +271,12 @@ impl Run {
             return true;
         }
         let BodyPlan { id, range, staged } = plan;
+        // An equal-value check must see the previous set on this paragraph.
+        if staged.reads_paragraph
+            && (self.touched.contains_key(&range.start) || self.changed_parent(*id))
+        {
+            return true;
+        }
         if self.has_appends() {
             return self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
@@ -287,6 +303,30 @@ impl Run {
                 .range(range.start..range.end)
                 .any(|(_, (_, node))| *node != *id);
         inside_replaced || replaces_touched
+    }
+
+    fn changed_parent(&self, id: NodeId) -> bool {
+        if self.styles.is_empty() {
+            return false;
+        }
+        let Ok(body) = self.base.body() else {
+            return true;
+        };
+        let Some(name) = body.node(id).and_then(|p| p.common_style_name()) else {
+            return false;
+        };
+        let mut parent = body.common_style_in("paragraph", &name);
+        // At most one visit per common style even on a cyclic chain.
+        for _ in body.common_styles() {
+            let Some(style) = parent else {
+                break;
+            };
+            if self.styles.get(style.ordinal()).copied().unwrap_or(false) {
+                return true;
+            }
+            parent = style.parent_style();
+        }
+        false
     }
 
     fn formatting_size(&self, plan: &BodyPlan) -> usize {
@@ -359,7 +399,7 @@ impl Run {
         self.operations = operations;
         self.staged_bytes = staged_bytes;
         self.first_index.get_or_insert(index);
-        Ok(true)
+        Ok(plan.operations() != 0)
     }
 
     /// Commit the run's edit as one leaf transaction.
@@ -375,7 +415,7 @@ impl Run {
 
 /// Single adds can format the inserted node in a second edit. An append run
 /// instead supplies those same properties when rendering the paragraph.
-fn append_node(
+pub(super) fn append_node(
     kind: Kind,
     node: &NewNode<'_>,
     body: litchi_odt::body::Body<'_>,
@@ -388,7 +428,10 @@ fn append_node(
     if props.is_empty() {
         return Ok(LeafNew::Paragraph { text, style });
     }
-    let format = super::translate(kind, &props, body)?;
+    let format = super::translate(kind, &props, body, None)?;
+    if format.paragraph_properties.is_empty() && format.text_properties.is_empty() {
+        return Ok(LeafNew::Paragraph { text, style });
+    }
     Ok(LeafNew::FormattedParagraph {
         text,
         style,

@@ -14,52 +14,6 @@ mod tests {
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
         ),
-        (
-            "keynote_document",
-            include_str!("keynote_document_codec.rs"),
-        ),
-        (
-            "keynote_movie_caption",
-            include_str!("keynote_movie_caption_codec.rs"),
-        ),
-        (
-            "keynote_movie_geometry",
-            include_str!("keynote_movie_geometry_codec.rs"),
-        ),
-        (
-            "keynote_placeholder_text",
-            include_str!("keynote_placeholder_text_codec.rs"),
-        ),
-        (
-            "keynote_speaker_notes",
-            include_str!("keynote_speaker_notes_codec.rs"),
-        ),
-        (
-            "keynote_slide_number",
-            include_str!("keynote_slide_number_codec.rs"),
-        ),
-        (
-            "keynote_soundtrack_settings",
-            include_str!("keynote_soundtrack_settings_codec.rs"),
-        ),
-        ("keynote_media", include_str!("keynote_media_codec.rs")),
-        (
-            "keynote_media_lifecycle",
-            include_str!("keynote_media_lifecycle_codec.rs"),
-        ),
-        (
-            "keynote_media_lifecycle_node_cache",
-            include_str!("keynote_media_lifecycle_codec/node_cache.rs"),
-        ),
-        (
-            "keynote_slide_transition",
-            include_str!("keynote_slide_transition_codec.rs"),
-        ),
-        (
-            "keynote_slide_background",
-            include_str!("keynote_slide_background_codec.rs"),
-        ),
-        ("keynote_show", include_str!("keynote_show_codec.rs")),
         ("numbers_names", include_str!("numbers_names_codec.rs")),
         (
             "numbers_sheet_order",
@@ -99,38 +53,6 @@ mod tests {
         ),
         ("numbers_formula", include_str!("numbers_formula_codec.rs")),
         ("table_info", include_str!("table_info_codec.rs")),
-        ("pages_section", include_str!("pages_section_codec.rs")),
-        (
-            "pages_header_footer",
-            include_str!("pages_header_footer_codec.rs"),
-        ),
-        (
-            "pages_section_background",
-            include_str!("pages_section_background_codec.rs"),
-        ),
-        ("pages_body", include_str!("pages_body_codec.rs")),
-        (
-            "pages_hidden_state",
-            include_str!("pages_hidden_state_codec.rs"),
-        ),
-        ("pages_media", include_str!("pages_media_codec.rs")),
-        (
-            "pages_movie_caption",
-            include_str!("pages_movie_caption_codec.rs"),
-        ),
-        ("pages_footnote", include_str!("pages_footnote_codec.rs")),
-        (
-            "pages_footnote_marker",
-            include_str!("pages_footnote_marker_codec.rs"),
-        ),
-        (
-            "pages_page_layout",
-            include_str!("pages_page_layout_codec.rs"),
-        ),
-        (
-            "pages_document_settings",
-            include_str!("pages_document_settings_codec.rs"),
-        ),
     ];
 
     #[test]
@@ -550,9 +472,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         for (name, _) in FOCUSED_CODECS {
             let source_path = match *name {
-                "keynote_media_lifecycle_node_cache" => {
-                    "keynote_media_lifecycle_codec/node_cache.rs".to_owned()
-                },
                 "numbers_table_cell_dependency_inbound" => {
                     "numbers_table_cell_dependency_codec/inbound.rs".to_owned()
                 },
@@ -623,7 +542,6 @@ mod oracle {
     fn build_script_pins_pages_hidden_state_projection_boundary() {
         let build_script = include_str!("../build.rs");
         let projection = include_str!("buffa-projections/TSTPagesHiddenStateProjection.proto");
-        let codec = include_str!("pages_hidden_state_codec.rs");
         let library = include_str!("lib.rs");
 
         assert_eq!(projection.len(), 3_043);
@@ -638,18 +556,13 @@ mod oracle {
                 .lines()
                 .any(|line| line.trim().starts_with("repeated "))
         );
-        assert!(!has_forbidden_codec_marker(codec));
-        assert!(library.contains("mod buffa_pages_hidden_state_generated {"));
+        assert!(library.contains("#[doc(hidden)]\npub mod buffa_pages_hidden_state_generated {"));
 
         for marker in [
             "fn enforce_pages_hidden_state_projection_provenance(",
             "const EXPECTED_PROJECTION_BYTES: usize = 3_043;",
             "a95c09076d1d35556287828365a21049f37f839b1289f7f2f591457cf649b713",
             "const EXPECTED_NATIVE_MESSAGE_DIGESTS: [(&str, &str); 13]",
-            "const PRIVATE_MODULE_DECLARATION: &str = \"mod buffa_pages_hidden_state_generated {\";",
-            "const STRICT_WRAPPER_CALLS: [(&str, &str); 8]",
-            "options.buffa().decode_lazy_view(",
-            "pub const COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_267;",
             "enforce_pages_hidden_state_projection_budget(",
             "430_432",
             "0b37b70f730c6d4eae37fdbea1ba34831849eea2dca8bcb84ce2fbdbffe1dcf7",
@@ -666,7 +579,6 @@ mod oracle {
         let build_script = include_str!("../build.rs");
         let canonical = include_str!("protos/KNArchives.proto");
         let projection = include_str!("buffa-projections/KNSoundtrackSettingsArchive.proto");
-        let codec = include_str!("keynote_soundtrack_settings_codec.rs");
         let library = include_str!("lib.rs");
 
         assert_eq!(
@@ -690,7 +602,6 @@ mod oracle {
         assert!(projection.contains("optional double volume = 1;"));
         assert!(projection.contains("optional int32 mode = 2 [default = 0];"));
         assert!(!projection.contains("repeated "));
-        assert!(codec.contains("projection::SoundtrackArchiveLazyView"));
         assert!(library.contains("mod buffa_keynote_soundtrack_settings_generated"));
 
         for marker in [

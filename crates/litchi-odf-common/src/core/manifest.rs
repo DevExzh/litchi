@@ -214,7 +214,7 @@ impl TypedManifestObserver {
                 if self.opening_package
                     && matches!(
                         path.as_str(),
-                        crate::constants::ODF_CONTENT | "encrypted-package"
+                        crate::constants::ODF_CONTENT | crate::error::ENCRYPTED_PACKAGE
                     )
                 {
                     return Err(Error::Refused(crate::error::ENCRYPTED_OPEN));
@@ -386,13 +386,27 @@ impl Manifest {
     }
 
     // Standalone manifest inspection can still decode encryption descriptors.
-    pub(super) fn for_package(xml: &str) -> Result<Self> {
+    pub(super) fn for_package(xml: &str, has_password: bool) -> Result<Self> {
         let observer = TypedManifestObserver {
             #[cfg(not(feature = "encryption"))]
             opening_package: true,
             ..TypedManifestObserver::default()
         };
-        Self::parse_with_observer(xml, XmlStreamLimits::owner_default_value(), observer)
+        let manifest =
+            Self::parse_with_observer(xml, XmlStreamLimits::owner_default_value(), observer)?;
+        // A single encrypted package contains the inner document, including content.xml.
+        if manifest
+            .get_entry(crate::error::ENCRYPTED_PACKAGE)
+            .is_some_and(|e| e.encryption.is_some())
+            && !manifest.has_path(crate::constants::ODF_CONTENT)
+        {
+            return Err(Error::Refused(if has_password {
+                crate::error::UNSUPPORTED_ENCRYPTED_PACKAGE
+            } else {
+                crate::error::password_required(crate::error::ENCRYPTED_PACKAGE)
+            }));
+        }
+        Ok(manifest)
     }
 
     fn parse_with_observer(

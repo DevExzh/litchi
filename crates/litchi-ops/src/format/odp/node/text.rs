@@ -40,6 +40,51 @@ fn shared_keys() -> impl Iterator<Item = &'static str> {
 }
 
 impl Props<'_> {
+    /// Check each effective style, even when all Western values agree.
+    pub(in crate::format::odp) fn scripts_agree(
+        &self,
+        edit: &litchi_odp::scene::TextPropertyUpdate,
+    ) -> bool {
+        use litchi_odp::scene::TextAttribute::{Asian, Complex};
+        if edit.font.is_none()
+            && edit.size.is_none()
+            && edit.bold.is_none()
+            && edit.italic.is_none()
+            && !edit
+                .attributes
+                .iter()
+                .any(|(key, _)| matches!(key, Asian | Complex))
+        {
+            return true;
+        }
+        let (file, paragraphs, inherited) = match &self.values {
+            PropValues::Run(_, resolved) => return resolved.scripts_agree(edit),
+            PropValues::Object(object, Some(story), file, _) => {
+                (file, story.paragraphs(), shape_style(file, object))
+            },
+            PropValues::Paragraph(p, file, resolved) => {
+                (file, std::slice::from_ref(*p), Some((**resolved).clone()))
+            },
+            _ => return false,
+        };
+        let (Ok(styles), Ok(common)) = (file.automatic_styles(), file.common_styles()) else {
+            return false;
+        };
+        paragraphs.iter().all(|p| {
+            let mut base = styles.resolve_paragraph(common, p);
+            if let Some(parent) = &inherited {
+                base.inherit(parent);
+            }
+            if p.runs().is_empty() {
+                return base.scripts_agree(edit);
+            }
+            p.runs().iter().all(|r| {
+                !styles.nested_override(common, r, edit)
+                    && styles.resolve_run_in(common, r, &base).scripts_agree(edit)
+            })
+        })
+    }
+
     /// The character property `key` every run of `story` shares.
     pub(in crate::format::odp) fn shared(
         &self,

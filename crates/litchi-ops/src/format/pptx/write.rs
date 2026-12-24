@@ -3,6 +3,7 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
+pub(super) use notes::notes_error;
 mod paint;
 mod reapply;
 pub(super) mod request;
@@ -10,7 +11,7 @@ use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
 pub(super) mod text;
-mod transition;
+pub(in crate::format) mod transition;
 
 use super::node::Item;
 use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};

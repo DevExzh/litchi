@@ -1,15 +1,23 @@
 //! Keep field routing and encoding restrictions beside the handwritten codecs.
 
-use super::{ROLES, fs, production_codec_source};
+use super::{Path, ROLES, fs, production_codec_source};
 
 fn production(codec: &str) -> String {
     let file = format!("src/{codec}.rs");
     let directory = format!("src/{codec}/");
+    let root = fs::read_to_string(&file).unwrap();
     let mut source = String::new();
     for row in ROLES.lines() {
         let mut fields = row.split_ascii_whitespace();
         let path = fields.next().unwrap();
-        if (path == file || path.starts_with(&directory)) && fields.next() != Some("test") {
+        // Sibling codecs can share a leaf module with their own local types.
+        let shared = (path == "src/input.rs" && root.contains("#[path = \"../input.rs\"]"))
+            || Path::new(&file)
+                .parent()
+                .and_then(|parent| Path::new(path).strip_prefix(parent).ok())
+                .is_some_and(|name| root.contains(&format!("#[path = \"{}\"]", name.display())));
+        if (path == file || path.starts_with(&directory) || shared) && fields.next() != Some("test")
+        {
             source.push_str(&production_codec_source(&fs::read_to_string(path).unwrap()));
             source.push('\n');
         }

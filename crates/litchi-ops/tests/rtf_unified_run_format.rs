@@ -293,17 +293,21 @@ fn invalid_values_and_unsupported_run_properties_leave_source_unchanged() {
         props! {litchi_ops::Key::wire("font")=>"bad\nname"}
             .into_iter()
             .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("font.eaTheme")=>"majorEastAsia"}
-            .into_iter()
-            .collect::<Props<'_>>(),
-        props! {litchi_ops::Key::wire("align")=>"center"}
-            .into_iter()
-            .collect::<Props<'_>>(),
     ] {
         assert_eq!(
             source.set("/body/p[1]/r[2]", props).unwrap_err().code(),
             Code::UnsupportedCapability
         );
+    }
+    for (key, value) in [("font.eaTheme", "majorEastAsia"), ("align", "center")] {
+        let error = source
+            .set(
+                "/body/p[1]/r[2]",
+                props! {litchi_ops::Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
     }
     assert!(
         source
@@ -862,7 +866,7 @@ fn character_colors_and_effects_are_scoped_and_reversible() {
         let err = changed
             .set(path, props! {Key::wire(key)=>"unsupported"})
             .unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability);
+        assert_eq!(err.code(), Code::UnsupportedProperty);
         assert_eq!(err.property_wire(), Some(key));
     }
 }

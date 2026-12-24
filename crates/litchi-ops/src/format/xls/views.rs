@@ -22,8 +22,9 @@ struct Worksheet<'f> {
 }
 
 impl Worksheet<'_> {
+    /// No view prints a formula's text.
     fn grid(&self) -> Result<Grid> {
-        self.handle.grid()
+        self.handle.value_grid()
     }
 }
 

@@ -9,9 +9,9 @@
 
 use std::mem::size_of;
 
+use litchi_iwa_codecs::keynote::media_lifecycle as lifecycle_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::{Archive, ArchiveObject, Limits as ArchiveLimits, RawMessage};
-use litchi_iwa_protos::keynote_media_lifecycle_codec as lifecycle_codec;
 
 use super::budget::LifecycleBudget;
 use super::graph::MediaGraphSelection;

@@ -67,7 +67,9 @@ impl Addition {
                             None => "",
                             _ => unreachable!("text coercion"),
                         };
-                        validate_text(value)?;
+                        for segment in value.split('\u{b}') {
+                            validate_text(segment)?;
+                        }
                         let mut owned = String::new();
                         owned
                             .try_reserve_exact(value.len())
@@ -183,21 +185,19 @@ impl Pptx {
             )]
         };
         let link = click.for_add(self.slides_in_catalog()?)?;
+        let text = text.as_deref().unwrap_or("");
+        let multiline = text.contains(['\n', '\u{b}']);
+        let initial = if multiline { "" } else { text };
         let (target, proof, after, ordinal, id) = match &source {
-            // Names and click actions need the eager editor.
-            Editable::Source(package) if link.is_none() && name.is_none() => {
+            // Multiline text uses the same paragraph writer as a shape text set.
+            Editable::Source(package) if link.is_none() && name.is_none() && !multiline => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
                 let id = if let Some(preset) = preset {
-                    edit.add_auto_shape(
-                        Position::new(slide),
-                        preset,
-                        text.as_deref().unwrap_or(""),
-                        bounds,
-                    )?
+                    edit.add_auto_shape(Position::new(slide), preset, initial, bounds)?
                 } else {
-                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?
+                    edit.add_text_box(Position::new(slide), initial, bounds)?
                 };
                 let (scene_index, ordinal) =
                     edit.inserted_shape_location(Position::new(slide), id)?;
@@ -221,20 +221,18 @@ impl Pptx {
                     .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
                 let id = if let Some(preset) = preset {
-                    edit.add_auto_shape(
-                        Position::new(slide),
-                        preset,
-                        text.as_deref().unwrap_or(""),
-                        bounds,
-                    )?
+                    edit.add_auto_shape(Position::new(slide), preset, initial, bounds)?
                 } else {
-                    edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?
+                    edit.add_text_box(Position::new(slide), initial, bounds)?
                 };
                 let (scene_index, ordinal) = edit.inserted_shape_location(
                     Position::new(slide),
                     id,
                     litchi_pptx::opened::InsertedKind::Shape,
                 )?;
+                if multiline {
+                    edit.set_shape_text(slide, scene_index.get(), text)?;
+                }
                 if !format.is_empty() {
                     edit.set_text_properties(Position::new(slide), &assignment(scene_index))
                         .map_err(super::write::shape_error)?;
@@ -268,7 +266,8 @@ impl Pptx {
                 source,
                 target,
                 proof,
-                1 + usize::from(!format.is_empty())
+                1 + usize::from(multiline)
+                    + usize::from(!format.is_empty())
                     + usize::from(link.is_some())
                     + usize::from(name.is_some()),
             ),

@@ -676,6 +676,11 @@ pub(crate) fn read(
                 _ => sheet.columns.push(info),
             }
         }
+        // XLSB resolves overlaps to the first record. The SpreadsheetML
+        // writer resolves them to the last, then emits disjoint spans.
+        if target == FileFormat::Xlsx && sheet.columns.windows(2).any(|w| w[0].last >= w[1].first) {
+            sheet.columns.reverse();
+        }
         for row in worksheet.row_infos() {
             let info = RowInfo {
                 height: row.height.map(|height| (height * 20.0).round() as u16),

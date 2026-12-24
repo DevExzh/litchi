@@ -1,0 +1,471 @@
+//! Slide settings on shared and private drawing-page styles.
+#![cfg(feature = "odp")]
+
+#[path = "odp_slide/links.rs"]
+mod links;
+#[path = "odp_slide/paint.rs"]
+mod paint;
+#[path = "odp_slide/pictures.rs"]
+mod pictures;
+#[path = "odp_slide/warnings.rs"]
+mod warnings;
+
+use litchi_odf_common::flat::{Limits, Parts};
+use litchi_ops::{File, Key, NewNode, props};
+
+const FIRST: &str = "/slide[1]";
+const SECOND: &str = "/slide[2]";
+const FLAT: &str = r##"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+ xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+ xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+ xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ xmlns:xlink="http://www.w3.org/1999/xlink"
+ xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0"
+ xmlns:m="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0"
+ xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"
+ office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">
+ <office:automatic-styles>
+ <style:style style:name="dp" style:family="drawing-page"><style:drawing-page-properties d:fill="solid" d:fill-color="#abcdef" p:visibility="visible"/></style:style>
+ </office:automatic-styles>
+ <office:body><office:presentation>
+ <d:page d:name="One" d:style-name="dp" d:master-page-name="Default" p:presentation-page-layout-name="Layout">
+ <d:frame p:class="title"><d:text-box><text:p>Title</text:p></d:text-box></d:frame>
+ <d:g><d:rect><text:p>Body</text:p></d:rect></d:g>
+ <p:notes><d:frame p:class="notes"><d:text-box><text:p>Speak</text:p></d:text-box></d:frame></p:notes>
+ </d:page>
+ <d:page d:name="Two" d:style-name="dp" d:master-page-name="Default"/>
+ </office:presentation></office:body></office:document>"##;
+
+fn presentations(xml: &str) -> [File; 2] {
+    let limits = Limits::default();
+    let zip = Parts::split(xml.as_bytes(), &limits)
+        .unwrap()
+        .to_bytes(&limits)
+        .unwrap();
+    [zip, xml.as_bytes().to_vec()].map(|bytes| litchi_ops::open_bytes(bytes).unwrap())
+}
+
+fn check(file: &File, path: &str, key: &str, expected: &str) {
+    let value = file
+        .get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.to_string());
+    assert_eq!(value.as_deref(), Some(expected), "{path} {key}");
+}
+
+fn xml(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    if bytes.starts_with(b"PK") {
+        litchi_odp::Package::from_bytes(&bytes)
+            .unwrap()
+            .presentation()
+            .unwrap()
+            .content_xml()
+            .to_owned()
+    } else {
+        String::from_utf8(bytes).unwrap()
+    }
+}
+
+#[test]
+fn slide_edits_preserve_the_other_owner_and_reuse_the_copy() {
+    for file in presentations(FLAT) {
+        for (key, want) in [
+            ("title", "Title"),
+            ("text", "Title\nBody"),
+            ("layout", "Layout"),
+            ("notes", "Speak"),
+        ] {
+            check(&file, FIRST, key, want);
+        }
+        let edit = file.edit(|tx| {
+            tx.set(FIRST, props!{ Key::wire("hidden") => true, Key::wire("advanceTime") => 3250, Key::wire("advanceClick") => false, Key::wire("transition") => "fade", Key::wire("background") => "ff7733" })?;
+            Ok(())
+        }).unwrap();
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        let edited = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        check(&edited, SECOND, "hidden", "false");
+        check(&edited, SECOND, "background", "#ABCDEF");
+        for (key, want) in [
+            ("hidden", "true"),
+            ("advanceClick", "false"),
+            ("advanceTime", "3250"),
+            ("transition", "fade"),
+            ("background", "#FF7733"),
+        ] {
+            check(&edited, FIRST, key, want);
+            let same = edited.set(FIRST, props! {Key::wire(key) => want}).unwrap();
+            assert!(
+                same.to_bytes().unwrap() == edited.to_bytes().unwrap(),
+                "{key}"
+            );
+        }
+        assert!(xml(&edited).contains(r#"m:type="fade""#));
+        let cleared = edited.set(FIRST, props!{Key::wire("background")=>"none",Key::wire("transition")=>"none",Key::wire("advanceClick")=>true}).unwrap();
+        check(&cleared, FIRST, "advanceTime", "0");
+        check(&cleared, FIRST, "background", "none");
+        check(&cleared, FIRST, "transition", "none");
+        assert_eq!(
+            xml(&cleared)
+                .matches("style:drawing-page-properties")
+                .count(),
+            2
+        );
+        let added = cleared
+            .add("/", NewNode::wire("slide").prop(Key::wire("hidden"), false))
+            .unwrap();
+        assert_eq!(added.file.query("slide").unwrap().count(), 3);
+    }
+}
+
+#[test]
+fn slide_timing_uses_both_keys_and_independent_slides_commit_together() {
+    for file in presentations(FLAT) {
+        for props in [
+            props! {Key::wire("advanceClick")=>true, Key::wire("advanceTime")=>300},
+            props! {Key::wire("advanceTime")=>300, Key::wire("advanceClick")=>true},
+            props! {Key::wire("hidden")=>true, Key::wire("HIDDEN")=>false},
+        ] {
+            assert!(file.set(FIRST, props).is_err());
+        }
+        let batch = file
+            .edit(|tx| {
+                tx.set(
+                    FIRST,
+                    props! {Key::wire("advanceClick")=>false,Key::wire("advanceTime")=>1234},
+                )?;
+                tx.set(
+                    SECOND,
+                    props! {Key::wire("advanceTime")=>4321,Key::wire("advanceClick")=>false},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(batch.diagnostics().commits(), 1);
+        check(batch.file(), FIRST, "advanceTime", "1234");
+        check(batch.file(), SECOND, "advanceTime", "4321");
+        let changed = batch
+            .file()
+            .edit(|tx| {
+                tx.set(SECOND, props! {Key::wire("advanceClick")=>true})?;
+                tx.set(SECOND, props! {Key::wire("advanceTime")=>4321})?;
+                Ok(())
+            })
+            .unwrap();
+        check(changed.file(), SECOND, "advanceTime", "4321");
+    }
+}
+
+#[test]
+fn picture_metadata_and_clicks_are_independent_of_the_image_source() {
+    let picture = r#"<d:frame d:name="Image" svg:width="2cm" svg:height="2cm"><d:image xlink:href="Pictures/one.png"/><svg:desc>Old</svg:desc></d:frame>"#;
+    let data = FLAT.replace("<p:notes>", &format!("{picture}<p:notes>"));
+    let path = "/slide[1]/picture[1]";
+    for file in presentations(&data) {
+        let edit = file.edit(|tx| {
+            tx.set(path, props!{Key::wire("alt")=>"A & B", Key::wire("name")=>"Logo", Key::wire("opacity")=>0.65, Key::wire("link")=>"slide[2]"})?;
+            tx.set("/slide[1]/shape[1]",props!{Key::wire("link")=>"https://example.org/"})?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(edit.diagnostics().commits(), 1);
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+        let edited = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (key, want) in [
+            ("name", "Logo"),
+            ("alt", "A & B"),
+            ("opacity", "0.65"),
+            ("link", "slide[2]"),
+        ] {
+            check(&edited, path, key, want);
+            let same = edited.set(path, props! {Key::wire(key)=>want}).unwrap();
+            assert!(
+                same.to_bytes().unwrap() == edited.to_bytes().unwrap(),
+                "{key}"
+            );
+        }
+        check(&edited, path, "source", "Pictures/one.png");
+        check(
+            &edited,
+            "/slide[1]/shape[1]",
+            "link",
+            "https://example.org/",
+        );
+        let source = xml(&edited);
+        assert!(source.contains("<svg:desc>A &amp; B</svg:desc>"));
+        assert!(source.contains(r#"d:image-opacity="65%""#));
+        assert!(
+            edited
+                .set(
+                    path,
+                    props! {Key::wire("name")=>"Invalid", Key::wire("link")=>"file:bad"}
+                )
+                .is_err()
+        );
+        let cleared = edited
+            .set(path, props! {Key::wire("link")=>"none"})
+            .unwrap();
+        assert!(!xml(&cleared).contains("#Two"));
+        check(&cleared, path, "source", "Pictures/one.png");
+    }
+}
+
+#[test]
+fn blank_slide_names_and_agreeing_font_keys_are_accepted() {
+    let source = FLAT.replace(r#"p:class="title""#, "");
+    let target = "/slide[1]/shape[1]";
+    for file in presentations(&source) {
+        let added = file
+            .add("/", NewNode::wire("slide").prop(Key::wire("name"), ""))
+            .unwrap()
+            .file;
+        check(&added, "/slide[3]", "name", "");
+        check(&added, "/slide[3]", "background", "#ABCDEF");
+        for reverse in [false, true] {
+            let fonts = |other: &'static str| {
+                if reverse {
+                    props! {Key::wire("font.latin")=>other,Key::wire("font")=>"Courier"}
+                } else {
+                    props! {Key::wire("font")=>"Courier",Key::wire("font.latin")=>other}
+                }
+            };
+            let edited = file.set(target, fonts("Courier")).unwrap();
+            for key in ["font", "font.ea", "font.cs"] {
+                check(&edited, target, key, "Courier");
+            }
+            let same = edited.set(target, fonts("Courier")).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), edited.to_bytes().unwrap());
+            assert!(edited.set(target, fonts("Arial")).is_err());
+        }
+    }
+}
+
+#[test]
+fn background_replaces_transparency_and_visibility_and_clears_lone_colours() {
+    let original = r##"d:fill="solid" d:fill-color="#abcdef""##;
+    for attrs in [
+        format!(r#"{original} d:opacity="30%""#),
+        format!(r#"{original} d:opacity-name="faded""#),
+        format!(r#"{original} p:background-visible="false""#),
+        r##"d:fill-color="#00ff00""##.into(),
+    ] {
+        for file in presentations(&FLAT.replace(original, &attrs)) {
+            for (input, expected) in [("ABCDEF", "#ABCDEF"), ("none", "none")] {
+                let edited = file
+                    .set(FIRST, props! {Key::wire("background")=>input})
+                    .unwrap();
+                let data = xml(&edited);
+                let copy = data
+                    .rsplit_once("<style:drawing-page-properties ")
+                    .unwrap()
+                    .1
+                    .split_once("/>")
+                    .unwrap()
+                    .0;
+                assert!(
+                    !copy.contains("d:opacity")
+                        && !copy.contains(r#"p:background-visible="false""#)
+                );
+                assert_eq!(copy.contains("d:fill-color"), input != "none");
+                assert!(data.contains(&attrs));
+                check(&edited, FIRST, "background", expected);
+                let same = edited
+                    .set(FIRST, props! {Key::wire("background")=>expected})
+                    .unwrap();
+                assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn directional_transitions_report_the_preset_and_keep_the_direction() {
+    for file in presentations(FLAT) {
+        for (name, subtype, reverse) in [
+            ("push-right", "fromRight", false),
+            ("push-up", "fromBottom", false),
+            ("cover-up", "fromBottom", false),
+            ("cover-ld", "fromTopRight", false),
+            ("wipe-up", "topToBottom", true),
+            ("split", "horizontal", false),
+            ("split-v-in", "vertical", true),
+        ] {
+            let edited = file
+                .set(FIRST, props! {Key::wire("transition")=>name})
+                .unwrap();
+            let source = xml(&edited);
+            assert!(source.contains(&format!(r#"m:subtype="{subtype}""#)));
+            assert_eq!(source.contains(r#"m:direction="reverse""#), reverse);
+            let preset = name.split('-').next().unwrap();
+            check(&edited, FIRST, "transition", preset);
+            let same = edited
+                .set(FIRST, props! {Key::wire("transition")=>preset})
+                .unwrap();
+            assert_eq!(edited.to_bytes().unwrap(), same.to_bytes().unwrap());
+        }
+        for wrong in ["unknown", "push-in", "split-in-out"] {
+            let error = file
+                .set(FIRST, props! {Key::wire("transition")=>wrong})
+                .unwrap_err();
+            assert_eq!(error.property_wire(), Some("transition"));
+            assert!(error.to_string().contains("push-right"));
+        }
+    }
+}
+
+#[test]
+fn transition_type_alone_does_not_establish_equality() {
+    for (stored, reported, replacement) in [
+        (
+            r#"m:type="slideWipe" m:subtype="fromRight" m:direction="reverse""#,
+            Some("pull"),
+            "cover",
+        ),
+        (
+            r#"m:type="pushWipe" m:subtype="combHorizontal""#,
+            Some("comb"),
+            "push",
+        ),
+        (
+            r#"m:type="pushWipe" m:subtype="combVertical""#,
+            Some("comb"),
+            "push",
+        ),
+        (r#"m:type="fade" m:subtype="fadeOverColor""#, None, "fade"),
+    ] {
+        for file in presentations(&FLAT.replace(r#"p:visibility="visible""#, stored)) {
+            if let Some(name) = reported {
+                check(&file, FIRST, "transition", name);
+                let same = file
+                    .set(FIRST, props! {Key::wire("transition")=>name})
+                    .unwrap();
+                assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+            } else {
+                assert!(
+                    !file
+                        .get(FIRST)
+                        .unwrap()
+                        .view()
+                        .format()
+                        .unwrap()
+                        .any(|p| p.key() == "transition")
+                );
+            }
+            let edited = file
+                .set(FIRST, props! {Key::wire("transition")=>replacement})
+                .unwrap();
+            check(&edited, FIRST, "transition", replacement);
+            assert_ne!(xml(&edited), xml(&file));
+            if let Some(name) = reported {
+                check(&edited, SECOND, "transition", name);
+            }
+        }
+    }
+}
+
+#[test]
+fn drawing_and_slide_refusals_identify_the_responsible_batch_item() {
+    let source = FLAT.replace(
+        "<d:g>",
+        r#"<d:rect/><d:frame><d:image xlink:type="simple" xlink:href="logo.png"/></d:frame><d:g>"#,
+    );
+    for file in presentations(&source) {
+        for (target, key, value) in [
+            ("/slide[1]/picture[1]", "alt", " x "),
+            ("/slide[1]/shape[2]", "link", "https://example.org/"),
+            (SECOND, "name", "One"),
+            (SECOND, "name", "Pending"),
+        ] {
+            let error = file
+                .edit(|tx| {
+                    tx.set(FIRST, props! {Key::wire("hidden")=>true})?;
+                    tx.set(SECOND, props! {Key::wire("background")=>"112233"})?;
+                    if value == "Pending" {
+                        tx.set(FIRST, props! {Key::wire("name")=>"Pending"})?;
+                    }
+                    tx.set(target, props! {Key::wire(key)=>value})
+                })
+                .unwrap_err();
+            assert_eq!(
+                error.item(),
+                Some(if value == "Pending" { 3 } else { 2 }),
+                "{error}"
+            );
+            check(&file, FIRST, "hidden", "false");
+        }
+        let slide = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("name"), "First")
+                    .prop(Key::wire("name"), "Last"),
+            )
+            .unwrap();
+        check(&slide.file, "/slide[3]", "name", "Last");
+    }
+}
+
+#[test]
+fn picture_alt_can_supply_its_own_svg_namespace() {
+    let xml = FLAT
+        .replace(
+            r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
+            "",
+        )
+        .replace(
+            "<p:notes>",
+            r#"<d:frame><d:image xlink:href="Pictures/test.png"/></d:frame><p:notes>"#,
+        );
+    let path = "/slide[1]/picture[1]";
+    for file in presentations(&xml) {
+        let changed = file.set(path, props! {Key::wire("alt")=>"Logo"}).unwrap();
+        let saved = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+        check(&saved, path, "alt", "Logo");
+        let again = saved.set(path, props! {Key::wire("alt")=>"Logo"}).unwrap();
+        assert!(again.to_bytes().unwrap() == saved.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
+    let path = "/slide[1]/shape[1]";
+    for mode in [r#"d:fill="solid""#, ""] {
+        let xml = FLAT.replace(r#"p:class="title""#,r#"d:style-name="G""#)
+            .replace("</office:automatic-styles>",&format!(r##"<style:style style:name="G" style:family="graphic"><style:graphic-properties {mode} d:fill-color="#ffffff"/></style:style></office:automatic-styles>"##));
+        for file in presentations(&xml) {
+            check(&file, path, "fill", "#FFFFFF");
+            let same = file
+                .set(path, props! {Key::wire("fill")=>"#FFFFFF"})
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == file.to_bytes().unwrap());
+            let result = file
+                .edit(|tx| {
+                    tx.set(path, props! {Key::wire("fill")=>"0000FF"})?;
+                    tx.set(path, props! {Key::wire("fill")=>"#FFFFFF"})
+                })
+                .unwrap();
+            check(result.file(), path, "fill", "#FFFFFF");
+        }
+    }
+}

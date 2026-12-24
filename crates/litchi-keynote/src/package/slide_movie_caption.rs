@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
-use litchi_iwa_protos::{keynote_movie_caption_codec, pages_movie_caption_codec};
+use litchi_iwa_codecs::drawable::movie_caption as pages_movie_caption_codec;
+use litchi_iwa_codecs::keynote::movie_caption as keynote_movie_caption_codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, PhysicalSource, ReadError, SemanticLimitKind};

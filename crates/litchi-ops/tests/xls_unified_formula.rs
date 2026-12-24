@@ -222,7 +222,9 @@ fn ranges_broadcast_one_formula_in_one_native_commit() {
 fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
     let bytes = fixture();
     let owner = open_owner(&bytes, true);
-    let cases: [(&str, Code); 4] = [
+    let overflow = "9".repeat(400);
+    let cases: [(&str, Code); 5] = [
+        (&overflow, Code::InvalidValue),
         ("=A1", Code::InvalidValue),
         ("", Code::InvalidValue),
         ("Other!A1", Code::InvalidValue),
@@ -286,9 +288,37 @@ fn formula_writes_are_refused_on_signed_workbooks() {
 }
 
 #[test]
+fn formula_readback_keeps_explicit_biff_parentheses() {
+    let mut builder = litchi_xls::Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    builder.write_formula(sheet, 0, 0, "+12345").unwrap();
+    builder.write_formula(sheet, 1, 0, "+12345+1").unwrap();
+    let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+    // Replace the unary plus after PtgInt with the one-byte PtgParen.
+    for index in 3..bytes.len() {
+        if bytes[index - 3..=index] == [0x1e, 0x39, 0x30, 0x12] {
+            bytes[index] = 0x15;
+        }
+    }
+    for eager in [false, true] {
+        let file = open_owner(&bytes, eager);
+        assert_eq!(
+            property(&file, "/Data/A1", "formula").as_deref(),
+            Some("(12345)")
+        );
+        assert_eq!(
+            property(&file, "/Data/A2", "formula").as_deref(),
+            Some("(12345)+1")
+        );
+    }
+}
+
+#[test]
 fn formula_readback_preserves_grouping_and_quoted_text() {
     let owner = open_owner(&fixture(), true);
     for expression in [
+        "1+(A1:B1)%",
+        "1+(A1 B1)%",
         "IF(A1>0,(A1+1)*2,-(B1-1))",
         "IF(A1>0,(A1+1)%,A1-(B1-C1))",
         "SUM(A1:B2 B1:C3)",
@@ -311,5 +341,161 @@ fn formula_readback_preserves_grouping_and_quoted_text() {
             property(&written, "/Data/B2", "formula").as_deref(),
             Some(expression)
         );
+    }
+}
+
+#[test]
+fn small_decimal_formula_dump_replays_without_exponents() {
+    use litchi_ops::{BatchMode, Key, create};
+    let blank = || create(litchi_core::FileFormat::Xls).unwrap();
+    let formula = "A1*0.0000000001";
+    let book = blank()
+        .set("/Sheet1/A1", props! {Key::wire("value") => 5})
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("formula") => formula})
+        .unwrap();
+    for eager in [false, true] {
+        let file = open_owner(&book.to_bytes().unwrap(), eager);
+        let dump = file.dump().unwrap();
+        let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+        assert_eq!(
+            property(&file, "/Sheet1/B1", "formula").as_deref(),
+            Some(formula)
+        );
+        assert_eq!(
+            property(replay.file(), "/Sheet1/B1", "formula").as_deref(),
+            Some(formula)
+        );
+    }
+}
+
+#[test]
+fn written_parentheses_keep_replayable_numeric_literals() {
+    use litchi_ops::{BatchMode, Key, create};
+    let blank = create(litchi_core::FileFormat::Xls).unwrap();
+    for literal in ["0.0000000001", "70000.0"] {
+        let formula = format!("+A1*{literal}");
+        let file = blank
+            .set(
+                "/Sheet1/B1",
+                props! {Key::wire("formula") => formula.as_str()},
+            )
+            .unwrap();
+        let mut bytes = file.to_bytes().unwrap();
+        // Replace the unary plus on A1 with PtgParen, keeping the record size.
+        let start = bytes
+            .windows(6)
+            .position(|b| b == [0x24, 0, 0, 0, 0xc0, 0x12])
+            .unwrap();
+        bytes[start + 5] = 0x15;
+        let file = open_owner(&bytes, true);
+        let expected = format!("(A1)*{}", literal.trim_end_matches(".0"));
+        assert_eq!(property(&file, "/Sheet1/B1", "formula"), Some(expected));
+        blank
+            .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+    }
+}
+
+#[test]
+fn written_groups_and_numbers_replay_to_identical_tokens() {
+    use litchi_ops::{BatchMode, Key, create};
+
+    fn tokens(bytes: &[u8]) -> Vec<u8> {
+        let package = litchi_xls::Package::from_bytes(bytes).unwrap();
+        let sheet = package.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        sheet
+            .get_cell(0, 3)
+            .unwrap()
+            .formula_bytes()
+            .unwrap()
+            .to_vec()
+    }
+
+    let blank = create(litchi_core::FileFormat::Xls).unwrap();
+    let data = blank
+        .set("/Sheet1/A1", props! {Key::wire("value") => 2})
+        .unwrap()
+        .set("/Sheet1/B1", props! {Key::wire("value") => 3})
+        .unwrap();
+    for (source, expected) in [
+        ("A1*100000.0", "A1*100000"),
+        ("ROUND((A1/1000000.0)*100,2)", "ROUND((A1/1000000)*100,2)"),
+        ("A1*65536.0", "A1*65536"),
+        ("A1*65535", "A1*65535"),
+        ("(A1+B1)*2", "(A1+B1)*2"),
+        ("(A1+1)*1.7E+308", "(A1+1)*1.7E+308"),
+        ("(A1+B1)%", "(A1+B1)%"),
+        ("A1-(B1-C1)", "A1-(B1-C1)"),
+        ("2^(3^2)", "2^(3^2)"),
+        ("SUM(100000,(A1+1)*2)", "SUM(100000,(A1+1)*2)"),
+        ("(A1+1)*100000", "(A1+1)*100000"),
+        ("((A1+B1))*2", "((A1+B1))*2"),
+        ("SUM((A1,B1,C1))", "SUM((A1,B1,C1))"),
+        ("SUM(((A1,B1),C1))", "SUM(((A1,B1),C1))"),
+        ("SUM((A1,B1,C1,A2))", "SUM((A1,B1,C1,A2))"),
+        ("(A1:B1)%", "(A1:B1)%"),
+        ("(A1:B2 B2:C2)%", "(A1:B2 B2:C2)%"),
+        ("(A1^2)%", "(A1^2)%"),
+        ("-(A1^2)", "-(A1^2)"),
+        ("(-A1)^2", "(-A1)^2"),
+        ("-(A1%)", "-(A1%)"),
+    ] {
+        let bytes = data
+            .set("/Sheet1/D1", props! {Key::wire("formula") => source})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        for eager in [false, true] {
+            let file = open_owner(&bytes, eager);
+            assert_eq!(
+                property(&file, "/Sheet1/D1", "formula").as_deref(),
+                Some(expected)
+            );
+            let dump = file.dump().unwrap();
+            let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+            assert_eq!(tokens(&bytes), tokens(&replay.file().to_bytes().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn setting_the_displayed_formula_keeps_the_cache_and_original_record() {
+    let bytes = fixture();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let formula = property(&owner, "/Data/A3", "formula").unwrap();
+        let props = || props! {litchi_ops::Key::wire("formula") => formula.as_str()};
+        let once = owner.set("/Data/A3", props()).unwrap();
+        let twice = once.set("/Data/A3", props()).unwrap();
+        assert_eq!(twice.to_bytes().unwrap(), bytes);
+        let range = twice.set("/Data/A3:A4", props()).unwrap();
+        assert_eq!(
+            property(&range, "/Data/A3", "cachedValue").as_deref(),
+            Some("6")
+        );
+        assert_eq!(property(&range, "/Data/A4", "formula"), Some(formula));
+    }
+}
+
+#[test]
+fn zero_depth_sheet_counts_distinct_rows_including_uncalculated_formulas() {
+    let bytes = litchi_ops::create(litchi_core::FileFormat::Xls)
+        .unwrap()
+        .set(
+            "/Sheet1/C3:D5",
+            props! {litchi_ops::Key::wire("formula") => "(A1+B1)*2"},
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    for eager in [false, true] {
+        let owner = open_owner(&bytes, eager);
+        let sheet = owner.get("/Sheet1").unwrap();
+        let view = sheet.view_with(litchi_ops::node::ViewOptions::DEFAULT.depth(0));
+        assert_eq!(view.child_count().unwrap(), Some(3));
+        assert_eq!(view.children().count(), 0);
+        assert_eq!(sheet.children().count(), 3);
+        assert_eq!(view.child_count().unwrap(), Some(3));
     }
 }

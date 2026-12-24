@@ -13,6 +13,15 @@
 | `keynote_chart_caption` | Read and rewrite Keynote chart captions. |
 | `keynote_chart_legend_codec` | Read and rewrite Keynote chart legend settings. |
 | `keynote_chart_title_codec` | Read and rewrite Keynote chart titles. |
+| `keynote_movie_caption` | Read and rewrite Keynote movie captions. |
+| `keynote_movie_geometry_codec` | Read and rewrite Keynote movie geometry. |
+| `pages_section_codec` | Read and rewrite Pages section settings. |
+| `pages_drawable_order_codec` | Read and rewrite Pages drawable stacking order. |
+| `pages_header_footer_codec` | Read and rewrite Pages section headers and footers. |
+| `pages_body_footnote_codec` | Read and rewrite footnotes in the document body. |
+| `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
+| `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
+| `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
 
 ```sh
 cargo +nightly fuzz run <target>

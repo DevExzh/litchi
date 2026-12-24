@@ -18,7 +18,7 @@
 
 use crate::Workbook;
 use crate::package::error::{Error, Result};
-use crate::raw::{Encoder as BinaryEncoder, Header, Limits as RawLimits, Records, kind};
+use crate::raw::{Limits as RawLimits, Records, kind};
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
@@ -1797,52 +1797,13 @@ fn attach_drawing_to_worksheet(
             rt::DRAWING
         },
     );
-    let mut payload = Vec::new();
-    BinaryEncoder::new(&mut payload, raw_limits).write_wide_string(&relationship_id)?;
-    let mut output = Vec::new();
-    let mut inserted = false;
-    for item in Records::new(&worksheet_source, raw_limits) {
-        let record = item?;
-        if !inserted && matches!(record.kind(), kind::BEGIN_LIST_PARTS | kind::END_SHEET) {
-            BinaryEncoder::new(&mut output, raw_limits).write_record(kind::DRAWING, &payload)?;
-            inserted = true;
-        }
-        copy_record(&worksheet_source, &record, raw_limits, &mut output)?;
-    }
-    if !inserted {
-        return Err(Error::InvalidFormat(
-            "worksheet has no safe BrtDrawing insertion boundary",
-        ));
-    }
+    let output = crate::part_edit::SheetLayout::insert_drawing(
+        &worksheet_source,
+        &relationship_id,
+        raw_limits,
+    )?;
     crate::worksheet_index::maintain(package, &worksheet_uri, &worksheet_source, &output)?;
     package.get_part_mut(&worksheet_uri)?.set_blob(output);
-    Ok(())
-}
-
-fn copy_record(
-    source: &[u8],
-    record: &crate::raw::Record<'_>,
-    raw_limits: RawLimits,
-    output: &mut Vec<u8>,
-) -> Result<()> {
-    let record_source = source.get(record.offset()..).ok_or(Error::InvalidFormat(
-        "record offset is outside worksheet.bin",
-    ))?;
-    let (_, header_len) = Header::parse(record_source, raw_limits)?;
-    let end = record
-        .offset()
-        .checked_add(header_len)
-        .and_then(|offset| offset.checked_add(record.len()))
-        .ok_or(Error::CapacityOverflow {
-            resource: "worksheet record range",
-        })?;
-    output.extend_from_slice(
-        source
-            .get(record.offset()..end)
-            .ok_or(Error::InvalidFormat(
-                "record range is outside worksheet.bin",
-            ))?,
-    );
     Ok(())
 }
 

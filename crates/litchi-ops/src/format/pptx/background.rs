@@ -81,7 +81,7 @@ fn transformed(text: &str) -> bool {
         .is_ok_and(|c| !c.transforms().is_empty())
 }
 
-pub(super) fn paint(text: &str) -> Option<SlideBackground> {
+pub(in crate::format) fn paint(text: &str) -> Option<SlideBackground> {
     if ["none", "clear", "transparent"]
         .iter()
         .any(|s| s.eq_ignore_ascii_case(text))

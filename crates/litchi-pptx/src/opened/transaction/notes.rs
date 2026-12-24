@@ -71,11 +71,30 @@ impl Edit {
             });
         }
         let name = self.free_notes_name()?;
-        let mut part = BlobPart::new(
-            name.clone(),
-            ct::PML_NOTES_SLIDE.to_owned(),
-            crate::notes::write_text(text, self.notes_limits())?,
-        );
+        if text
+            .match_indices('\r')
+            .any(|(i, _)| text.as_bytes().get(i + 1) != Some(&b'\n'))
+        {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_notes_text",
+                "use a line feed for a new paragraph in speaker notes",
+            ));
+        }
+        let xml = if text.contains('\n') {
+            let template = crate::notes::write_text("", self.notes_limits())?;
+            rewrite_notes_body(
+                &template,
+                text,
+                "set_notes_text",
+                self.semantic_limits().shape(),
+                self.source_ref()?.limits.max_text_bytes(),
+            )?
+            .ok_or_else(|| invalid("the new notes body did not receive its text"))?
+        } else {
+            crate::notes::write_text(text, self.notes_limits())?
+        };
+        let mut part = BlobPart::new(name.clone(), ct::PML_NOTES_SLIDE.to_owned(), xml);
         part.relate_to(&slide.relative_ref(name.base_uri()), rt::SLIDE);
         part.relate_to(&master.relative_ref(name.base_uri()), rt::NOTES_MASTER);
         let mut candidate = self.working.clone();

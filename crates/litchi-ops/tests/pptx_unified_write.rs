@@ -358,7 +358,7 @@ fn invalid_text_and_staging_limits_leave_input_unchanged() {
 
 #[cfg(any(unix, windows))]
 #[test]
-fn unsigned_revision_keeps_source_freshness_for_reads_edits_and_save() {
+fn unsigned_revision_keeps_its_edits_when_the_source_changes() {
     use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     let origin = dir.path().join("signed.pptx");
@@ -384,19 +384,13 @@ fn unsigned_revision_keeps_source_freshness_for_reads_edits_and_save() {
         .unwrap()
         .write_all(b"changed")
         .unwrap();
-    assert_eq!(updated.get(FIRST).unwrap_err().code(), Code::IoError);
-    assert_eq!(
-        updated
-            .set(FIRST, props! { litchi_ops::Key::wire("text") => "again" })
-            .unwrap_err()
-            .code(),
-        Code::IoError
-    );
-    assert_eq!(updated.to_bytes().unwrap_err().code(), Code::IoError);
+    assert_eq!(text(&updated, FIRST), "unsigned");
+    let again = updated
+        .set(FIRST, props! { litchi_ops::Key::wire("text") => "again" })
+        .unwrap();
     let target = dir.path().join("target.pptx");
-    std::fs::write(&target, b"unchanged").unwrap();
-    assert_eq!(updated.save_as(&target).unwrap_err().code(), Code::IoError);
-    assert_eq!(std::fs::read(&target).unwrap(), b"unchanged");
+    again.save_as(&target).unwrap();
+    assert_eq!(text(&litchi_ops::open(target).unwrap(), FIRST), "again");
 }
 
 #[test]

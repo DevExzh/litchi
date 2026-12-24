@@ -13,6 +13,7 @@ use std::fmt;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use litchi_iwa_codecs::table::hidden_state as codec;
 use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
 use litchi_iwa_common::{decode_varint_from_bytes, varint::encoded_len};
 use litchi_iwa_core::archive::ObjectReferenceTransition;
@@ -22,7 +23,6 @@ use litchi_iwa_core::{
 };
 use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency_codec;
 use litchi_iwa_protos::numbers_table_physical_sort_codec as uid_codec;
-use litchi_iwa_protos::pages_hidden_state_codec as codec;
 use litchi_iwa_protos::table_appearance_codec as style_codec;
 use thiserror::Error as ThisError;
 

@@ -108,6 +108,100 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "pageWidth": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pageHeight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginTop": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginBottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginRight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pageNumFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columnSpace": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -403,6 +497,132 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "listStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numLevel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -645,6 +865,132 @@
           "type": "bool",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "listStyle": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numLevel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         },
         "level": {
@@ -2235,6 +2581,94 @@
             "ltr",
             "rtl"
           ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contextualSpacing": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tabs": {
+          "type": "list",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.top": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.bottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.left": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "padding.right": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": true

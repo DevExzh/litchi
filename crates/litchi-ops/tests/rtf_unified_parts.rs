@@ -297,13 +297,13 @@ fn section_sets_rewrite_page_setup_controls() {
         )
         .unwrap();
     assert_one_splice(&file, &margin, r"\marglsxn1440", r"\marglsxn2160");
-    let error = file
-        .set(
-            "/section[1]",
-            props! { litchi_ops::Key::wire("pageStart") => 3 },
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let page = file
+        .set("/section[1]", litchi_ops::wire_props! {"pageStart"=>3})
+        .unwrap();
+    assert_eq!(
+        prop(&page, "/section[1]", "pageStart").as_deref(),
+        Some("3")
+    );
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn read_only_parts_refuse_writes() {
 }
 
 #[test]
-fn numbering_direction_and_column_separators_are_read_only() {
+fn numbering_and_direction_ignore_embedded_section_breaks() {
     for body in [
         r"{\shp{\*\shpinst{\sp{\sn wzName}{\sv A\sect B}}}}",
         r"{\object\objemb{\*\objdata 00{\field{\*\fldinst PAGE}{\fldrslt A\sect B}}00}{\result Test}}",
@@ -331,21 +331,32 @@ fn numbering_direction_and_column_separators_are_read_only() {
             r"{{\rtf1\ansi\sectd\cols2\pard Begin {body} End\par\sect\sectd\cols4\pard Control\par}}"
         );
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        for (key, value) in [
-            ("columns.separator", "true"),
-            ("pageStart", "7"),
-            ("pageNumFmt", "lowerRoman"),
-            ("direction", "rtl"),
-        ] {
-            let error = file
-                .set(
-                    "/section[1]",
-                    props! { litchi_ops::Key::wire(key) => value },
-                )
-                .unwrap_err();
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{key}");
-            assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
-        }
+        let edited = file
+            .set(
+                "/section[1]",
+                litchi_ops::wire_props! {
+                    "pageStart"=>7,"pageNumFmt"=>"lowerRoman","direction"=>"rtl"
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&edited, "/section[1]", "pageNumFmt").as_deref(),
+            Some("lowerRoman")
+        );
+        assert_eq!(prop(&edited, "/section[2]", "pageStart"), None);
+        assert_eq!(prop(&edited, "/section[2]", "direction"), None);
+        assert!(
+            String::from_utf8(edited.to_bytes().unwrap())
+                .unwrap()
+                .contains(body)
+        );
+        let error = file
+            .set(
+                "/section[1]",
+                litchi_ops::wire_props! {"columns.separator"=>true},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
     }
 }
 

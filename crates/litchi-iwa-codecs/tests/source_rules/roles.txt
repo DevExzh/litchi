@@ -8,9 +8,17 @@ fuzz/fuzz_targets/keynote_chart_axis_value_settings_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_caption.rs fuzz
 fuzz/fuzz_targets/keynote_chart_legend_codec.rs fuzz
 fuzz/fuzz_targets/keynote_chart_title_codec.rs fuzz
+fuzz/fuzz_targets/keynote_movie_caption.rs fuzz
+fuzz/fuzz_targets/keynote_movie_geometry_codec.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
+fuzz/fuzz_targets/pages_body_footnote_codec.rs fuzz
+fuzz/fuzz_targets/pages_drawable_order_codec.rs fuzz
+fuzz/fuzz_targets/pages_footnote_codec.rs fuzz
+fuzz/fuzz_targets/pages_footnote_graph_codec.rs fuzz
+fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
+fuzz/fuzz_targets/pages_movie_caption_codec.rs fuzz
+fuzz/fuzz_targets/pages_section_codec.rs fuzz
 src/chart/arrangement.rs wire
-src/chart/arrangement/limits.rs raw
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
 src/chart/arrangement/rewrite.rs wire
 src/chart/arrangement/tests.rs test
@@ -19,7 +27,6 @@ src/chart/axis_title.rs wire
 src/chart/axis_title/read.rs lazy buffa_keynote_chart_axis_title_generated
 src/chart/axis_title/rewrite.rs wire
 src/chart/axis_title/tests.rs test
-src/chart/axis_title/wire.rs wire
 src/chart/axis_value_settings.rs wire
 src/chart/axis_value_settings/limits.rs wire
 src/chart/axis_value_settings/model.rs raw
@@ -49,7 +56,6 @@ src/chart/grid_creation/parity_tests.rs test
 src/chart/grid_creation/plan.rs raw
 src/chart/grid_creation/tests.rs test
 src/chart/legend.rs wire
-src/chart/legend/limits.rs raw
 src/chart/legend/read.rs lazy buffa_keynote_chart_legend_generated
 src/chart/legend/rewrite.rs wire
 src/chart/legend/tests.rs test
@@ -59,6 +65,7 @@ src/chart/metadata/read.rs lazy buffa_chart_metadata_generated
 src/chart/metadata/tests.rs test
 src/chart/metadata/wire.rs wire
 src/chart/mod.rs structural
+src/chart/rewrite_limits.rs raw
 src/chart/style.rs raw
 src/chart/style/extension.rs raw
 src/chart/style/links.rs raw
@@ -70,7 +77,7 @@ src/chart/title.rs wire
 src/chart/title/read.rs lazy buffa_keynote_chart_title_generated
 src/chart/title/rewrite.rs wire
 src/chart/title/tests.rs test
-src/chart/title/wire.rs wire
+src/chart/title_wire.rs wire
 src/drawable/container.rs lazy buffa_drawable_container_generated
 src/drawable/container/tests.rs test
 src/drawable/image_adjustments.rs lazy buffa_image_adjustments_generated
@@ -79,6 +86,11 @@ src/drawable/image_adjustments/rewrite.rs raw
 src/drawable/image_adjustments/scan.rs raw
 src/drawable/image_adjustments/tests.rs test
 src/drawable/mod.rs structural
+src/drawable/movie_caption.rs wire
+src/drawable/movie_caption/read.rs lazy buffa_pages_movie_caption_generated
+src/drawable/movie_caption/rewrite.rs wire
+src/drawable/movie_caption/tests.rs test
+src/drawable/movie_caption/wire.rs wire
 src/drawable/movie_playback.rs lazy buffa_movie_playback_generated
 src/drawable/movie_playback/rewrite.rs raw
 src/drawable/movie_playback/scan.rs raw
@@ -95,7 +107,146 @@ src/drawable/shape_properties/wire.rs raw
 src/drawable/shape_style.rs raw
 src/drawable/shape_style/native.rs raw
 src/drawable/shape_style/tests.rs test
+src/fill.rs raw
+src/input.rs wire
+src/keynote/build_creation.rs bounded buffa_keynote_build_creation_generated
+src/keynote/document.rs lazy buffa_keynote_document_generated
+src/keynote/document/tests.rs test
+src/keynote/media.rs lazy buffa_data_reference_generated
+src/keynote/media_creation.rs bounded buffa_keynote_media_creation_generated
+src/keynote/media_creation/tests.rs test
+src/keynote/media_lifecycle.rs wire
+src/keynote/media_lifecycle/emit.rs raw
+src/keynote/media_lifecycle/node_cache.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle/node_cache/tests.rs test
+src/keynote/media_lifecycle/read.rs lazy buffa_keynote_media_lifecycle_generated
+src/keynote/media_lifecycle/rewrite.rs raw
+src/keynote/media_lifecycle/tests.rs test
+src/keynote/media_lifecycle/wire.rs wire
+src/keynote/media_properties.rs wire
+src/keynote/media_properties/emit.rs raw
+src/keynote/media_properties/limits.rs wire
+src/keynote/media_properties/read.rs lazy buffa_keynote_media_properties_generated
+src/keynote/media_properties/rewrite.rs raw
+src/keynote/media_properties/tests.rs test
+src/keynote/media_properties/wire.rs raw
+src/keynote/media_varint.rs raw
+src/keynote/mod.rs structural
+src/keynote/movie_caption.rs wire
+src/keynote/movie_caption/read.rs lazy buffa_keynote_movie_caption_generated
+src/keynote/movie_caption/rewrite.rs wire
+src/keynote/movie_caption/tests.rs test
+src/keynote/movie_caption/wire.rs wire
+src/keynote/movie_geometry.rs wire
+src/keynote/movie_geometry/emit.rs raw
+src/keynote/movie_geometry/limits.rs raw
+src/keynote/movie_geometry/measure.rs raw
+src/keynote/movie_geometry/read.rs lazy buffa_keynote_movie_geometry_generated
+src/keynote/movie_geometry/rewrite.rs raw
+src/keynote/movie_geometry/tests.rs test
+src/keynote/movie_geometry/wire.rs raw
+src/keynote/placeholder_text.rs lazy buffa_keynote_placeholder_text_generated
+src/keynote/placeholder_text/tests.rs test
+src/keynote/root_field.rs wire
+src/keynote/shape_creation.rs bounded buffa_keynote_shape_creation_generated
+src/keynote/show.rs wire
+src/keynote/show/read.rs lazy buffa_keynote_show_generated
+src/keynote/show/tests.rs test
+src/keynote/show/wire.rs wire
+src/keynote/slide_background.rs wire
+src/keynote/slide_background/measure.rs raw
+src/keynote/slide_background/read.rs lazy buffa_keynote_slide_background_generated
+src/keynote/slide_background/rewrite.rs raw
+src/keynote/slide_background/tests.rs test
+src/keynote/slide_background/wire.rs wire
+src/keynote/slide_drawables.rs lazy buffa_keynote_slide_drawables_generated
+src/keynote/slide_drawables/tests.rs test
+src/keynote/slide_number.rs lazy buffa_keynote_slide_number_generated
+src/keynote/slide_transition.rs wire
+src/keynote/slide_transition/opaque.rs wire
+src/keynote/slide_transition/read.rs lazy buffa_keynote_slide_transition_generated
+src/keynote/slide_transition/tests.rs test
+src/keynote/slide_transition/wire.rs wire
+src/keynote/soundtrack_settings.rs lazy buffa_keynote_soundtrack_settings_generated
+src/keynote/speaker_notes.rs wire
+src/keynote/speaker_notes/read.rs lazy buffa_keynote_speaker_notes_generated
+src/keynote/speaker_notes/tests.rs test
+src/keynote/speaker_notes/wire.rs wire
+src/keynote/text_reference.rs wire
+src/keynote/theme.rs wire
+src/keynote/theme/builder.rs raw
+src/keynote/theme/limits.rs raw
+src/keynote/theme/plan.rs raw
+src/keynote/theme/read.rs lazy buffa_keynote_theme_generated
+src/keynote/theme/rewrite.rs raw
+src/keynote/theme/tests.rs test
+src/keynote/theme/wire.rs raw
 src/lib.rs structural
+src/pages/body.rs wire
+src/pages/body/read.rs lazy buffa_pages_body_generated
+src/pages/body/tests.rs test
+src/pages/body/wire.rs wire
+src/pages/document_settings.rs lazy buffa_pages_body_generated
+src/pages/document_settings/tests.rs test
+src/pages/drawable_order.rs wire
+src/pages/drawable_order/budget.rs raw
+src/pages/drawable_order/iter.rs raw
+src/pages/drawable_order/read.rs lazy buffa_pages_drawable_order_generated
+src/pages/drawable_order/rewrite.rs raw
+src/pages/drawable_order/tests.rs test
+src/pages/footnote.rs lazy buffa_pages_footnote_generated
+src/pages/footnote/tests.rs test
+src/pages/footnote_graph.rs raw
+src/pages/footnote_graph/canonical.rs raw
+src/pages/footnote_graph/graph.rs raw
+src/pages/footnote_graph/iter.rs raw
+src/pages/footnote_graph/rewrite.rs raw
+src/pages/footnote_graph/storage.rs raw
+src/pages/footnote_graph/table.rs raw
+src/pages/footnote_graph/tests.rs test
+src/pages/footnote_graph/wire.rs raw
+src/pages/footnote_marker.rs lazy buffa_pages_footnote_marker_generated
+src/pages/footnote_wire.rs wire
+src/pages/header_footer.rs wire
+src/pages/header_footer/budget.rs raw
+src/pages/header_footer/iter.rs raw
+src/pages/header_footer/read.rs lazy buffa_pages_drawable_order_generated
+src/pages/header_footer/rewrite.rs raw
+src/pages/header_footer/tests.rs test
+src/pages/media.rs lazy buffa_pages_media_generated
+src/pages/mod.rs structural
+src/pages/page_layout.rs lazy buffa_pages_body_generated
+src/pages/reference_wire.rs wire
+src/pages/section.rs lazy buffa_pages_section_generated
+src/pages/section/tests.rs test
+src/pages/section_background.rs wire
+src/pages/section_background/read.rs lazy buffa_pages_section_background_generated
+src/pages/section_background/rewrite.rs raw
+src/pages/section_background/tests.rs test
+src/pages/section_background/wire.rs raw
+src/table/hidden_state.rs wire
+src/table/hidden_state/accounting.rs wire
+src/table/hidden_state/canonical.rs raw
+src/table/hidden_state/collect.rs raw
+src/table/hidden_state/dependencies.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/emit.rs raw
+src/table/hidden_state/encode.rs raw
+src/table/hidden_state/identifiers.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/index.rs raw
+src/table/hidden_state/limits.rs raw
+src/table/hidden_state/measure.rs raw
+src/table/hidden_state/measure_state.rs raw
+src/table/hidden_state/model.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/preserve.rs raw
+src/table/hidden_state/read.rs raw
+src/table/hidden_state/rewrite.rs raw
+src/table/hidden_state/source.rs wire
+src/table/hidden_state/state.rs lazy buffa_pages_hidden_state_generated
+src/table/hidden_state/tests.rs test
+src/table/hidden_state/tests/requirements_tests.rs test
+src/table/hidden_state/validate.rs raw
+src/table/hidden_state/wire.rs wire
+src/table/mod.rs structural
 src/text/annotation_author.rs wire
 src/text/annotation_author/encode.rs bounded buffa_annotation_author_generated
 src/text/annotation_author/read.rs lazy buffa_annotation_author_generated
@@ -130,6 +281,10 @@ src/theme/presets/emit.rs raw
 src/theme/presets/measure.rs raw
 src/theme/presets/tests.rs test
 src/theme/presets/wire.rs raw
+tests/pages_hidden_state_limits.rs test
 tests/source_rules.rs test
 tests/source_rules/chart.rs test
+tests/source_rules/hidden_state.rs test
+tests/source_rules/keynote.rs test
+tests/source_rules/pages.rs test
 tests/source_rules/projections.rs test

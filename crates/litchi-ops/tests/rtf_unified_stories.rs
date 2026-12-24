@@ -8,6 +8,9 @@ use litchi_ops::capabilities::Verb;
 use litchi_ops::query::Query;
 use litchi_ops::{BatchItem, BatchMode, Code, ElementKind, File, Props, open_bytes, props};
 
+#[path = "rtf_unified_stories/style_paths.rs"]
+mod style_paths;
+
 const PNG: &str = "89504e470d0a1a0a0000000d49484452";
 
 fn input() -> String {
@@ -312,11 +315,8 @@ fn unsupported_story_writes_are_typed_refusals() {
     let source = file();
     let refusal = |result: litchi_ops::Result<File>| result.unwrap_err().code();
     let link = "/body/p[2]/hyperlink[1]";
-    let picture = "/body/p[3]/picture[1]";
     for (path, key, value) in [
         ("/body/tbl[1]/tr[1]/tc[1]", "vmerge", "restart"),
-        (picture, "width", "96pt"),
-        (picture, "height", "96pt"),
         ("/field[1]", "fldLock", "true"),
         (link, "url", "https://example.org/new"),
         (link, "anchor", "Target"),

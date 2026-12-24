@@ -98,14 +98,17 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::package::Catalog;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog};
+use litchi_iwa_codecs::pages::body::{
+    self as pages_body_codec, DecodeOptions as PagesBodyDecodeOptions,
+};
+use litchi_iwa_codecs::pages::footnote as pages_footnote_codec;
+use litchi_iwa_codecs::pages::footnote_marker as pages_footnote_marker_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{WireFieldView, WireView},
 };
 use litchi_iwa_detect::Format;
 use litchi_iwa_detect::PreparedSource;
-use litchi_iwa_protos::pages_body_codec::{self, DecodeOptions as PagesBodyDecodeOptions};
-use litchi_iwa_protos::{pages_footnote_codec, pages_footnote_marker_codec};
 use litchi_iwa_text::storage::{Run, Storage};
 use plist::Value;
 use thiserror::Error;

@@ -8,9 +8,10 @@
 //! not discover arbitrary descendants or treat unknown archive-header edges as
 //! proof of ownership.
 
+use litchi_iwa_codecs::drawable::movie_caption as pages_movie_caption_codec;
+use litchi_iwa_codecs::keynote::movie_caption as keynote_movie_caption_codec;
 use litchi_iwa_common::WireLimits;
 use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::{keynote_movie_caption_codec, pages_movie_caption_codec};
 
 use super::budget::LifecycleBudget;
 use super::{Error, Package};

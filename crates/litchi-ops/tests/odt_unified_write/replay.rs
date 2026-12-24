@@ -198,3 +198,131 @@ fn flat_appends_reuse_an_earlier_declaration_after_allocating_a_new_one() {
     assert_eq!(grouped.diagnostics().commits(), 1);
     assert!(grouped.file().to_bytes().unwrap() == individual.file().to_bytes().unwrap());
 }
+
+#[test]
+fn hyperlink_url_follows_scoped_xlink_declarations() {
+    let file = document(
+        "",
+        r#"
+        <text:p xmlns:xl="http://www.w3.org/1999/xlink">
+          <text:a xl:href="https://one/">one</text:a>
+          <text:a xmlns:xl="urn:other" xl:href="ignore" link:href="https://two/?a&amp;b" xmlns:link="http://www.w3.org/1999/xlink">two</text:a>
+          <text:a xl:href="https://three/">three</text:a>
+        </text:p>"#,
+    );
+    let check = |doc: &File| {
+        for (i, url) in ["https://one/", "https://two/?a&b", "https://three/"]
+            .iter()
+            .enumerate()
+        {
+            let path = format!("/body/p[1]/hyperlink[{}]", i + 1);
+            assert_eq!(prop(doc, &path, "url").as_deref(), Some(*url));
+        }
+    };
+    check(&file);
+    let path = "/body/p[1]/hyperlink[2]";
+    let same = file
+        .set(path, Props::from_wire([("url", "https://two/?a&b")]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let edited = file
+        .set(path, Props::from_wire([("url", "https://new/")]))
+        .unwrap();
+    assert_eq!(prop(&edited, path, "url").as_deref(), Some("https://new/"));
+    assert!(
+        String::from_utf8(edited.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"link:href="https://new/""#)
+    );
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    check(replay.file());
+}
+
+#[test]
+fn a_batch_can_restore_the_source_url() {
+    let flat = document(
+        "",
+        r#"<text:p><text:a xmlns:q="http://www.w3.org/1999/xlink" q:href='http://a/'>link</text:a></text:p>"#,
+    );
+    let path = "/body/p[1]/hyperlink[1]";
+    let set = |url: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([("url", url)]));
+        item
+    };
+    let package = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(flat.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for file in [&flat, package.file()] {
+        let items = [set("http://a/"), set("http://b/"), set("http://a/")];
+        for commands in [&items[..], &items[1..]] {
+            let commit = file.batch(commands, BatchMode::Atomic).unwrap();
+            assert_eq!(
+                prop(commit.file(), path, "url").as_deref(),
+                Some("http://a/")
+            );
+            assert_eq!(file.to_bytes().unwrap(), commit.file().to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
+fn a_foreign_href_is_never_the_destination_of_an_edit() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let path = "/body/p[1]/hyperlink[1]";
+    let foreign =
+        r#"<text:p xmlns:xlink="urn:other"><text:a xlink:href="foreign">label</text:a></text:p>"#;
+    let file = document("", foreign);
+    assert_eq!(prop(&file, path, "url"), None);
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.property_wire() == Some("url"))
+            .count(),
+        1
+    );
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(text(replay.file(), "/body/p[1]"), "label");
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire([
+        ("URL", "http://new/"),
+        ("tooltip", "kept"),
+    ]));
+    let err = file
+        .batch(std::slice::from_ref(&item), BatchMode::Atomic)
+        .unwrap_err();
+    assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("URL"));
+    let kept = file
+        .batch_with(&[item], &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    assert_eq!(prop(kept.file(), path, "tooltip").as_deref(), Some("kept"));
+    assert!(
+        String::from_utf8(kept.file().to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"xlink:href="foreign""#)
+    );
+    let file = document(
+        "",
+        &foreign.replace(
+            "<text:a ",
+            r#"<text:a xmlns:x="http://www.w3.org/1999/xlink" "#,
+        ),
+    );
+    let edited = file
+        .set(path, Props::from_wire([("url", "http://new/")]))
+        .unwrap();
+    assert_eq!(prop(&edited, path, "url").as_deref(), Some("http://new/"));
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"xlink:href="foreign""#) && xml.contains(r#"x:href="http://new/""#));
+}

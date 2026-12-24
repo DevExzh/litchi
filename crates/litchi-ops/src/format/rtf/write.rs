@@ -8,9 +8,9 @@
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_rtf::edit::{
-    EditOptions, ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
+    ParagraphAlignmentUpdate, ParagraphLayoutPatch, ParagraphLayoutUpdate,
     ParagraphTextReplacement, Patch, RunFormatPatch, RunFormatUpdate, RunTables,
-    RunTextReplacement, SemanticLimits as NativeLimits,
+    RunTextReplacement,
 };
 
 use super::{Nav, Node, Rtf};
@@ -22,6 +22,8 @@ use crate::props::{IntoProps, Props};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
+use super::paragraph::named as name_eq;
+mod appearance;
 pub(crate) mod append;
 pub(crate) mod coalesce;
 mod destination;
@@ -33,8 +35,10 @@ use formatting::{
 };
 mod marks;
 mod metadata;
+mod picture;
 pub(crate) mod removal;
-mod table;
+pub(super) mod table;
+mod update;
 
 // Staging charges describe semantic work. Keep the existing charges when
 // more optional fields fit on the same operation. Table bytes are charged once.
@@ -175,7 +179,7 @@ pub(crate) fn add_command(
 ) -> Result<(Commit, Path<'static>)> {
     file.admit_edit()?;
     let parent = resolve_exact(file, &parent)?;
-    if node.kind_name().eq_ignore_ascii_case("r") || node.kind_name().eq_ignore_ascii_case("run") {
+    if name_eq(node.kind_name(), "r") || name_eq(node.kind_name(), "run") {
         if parent.element_kind() != super::Kind::Paragraph {
             return Err(Error::new(
                 Code::UnsupportedType,
@@ -185,7 +189,7 @@ pub(crate) fn add_command(
         }
         return add_run_with_limits(file, parent, node, limits, replay);
     }
-    if node.kind_name().eq_ignore_ascii_case("tab") {
+    if name_eq(node.kind_name(), "tab") {
         let paragraph = parent
             .body_paragraph()
             .and(parent.paragraph_position())
@@ -208,9 +212,7 @@ pub(crate) fn add_command(
         )
         .with_format(FileFormat::Rtf));
     }
-    if !node.kind_name().eq_ignore_ascii_case("p")
-        && !node.kind_name().eq_ignore_ascii_case("paragraph")
-    {
+    if !name_eq(node.kind_name(), "p") && !name_eq(node.kind_name(), "paragraph") {
         return Err(Error::new(
             Code::UnsupportedElement,
             "the RTF structural verb supports paragraph nodes only",
@@ -221,6 +223,8 @@ pub(crate) fn add_command(
     let mut run = RunFormatPatch::new();
     let mut tables = RunTables::new(&file.0.package);
     let properties = paragraph_fields(props, Some((file, &mut run, &mut tables)))?;
+    let styled = !properties.appearance.is_empty();
+    let appearance = appearance::parse(file, &properties, &mut tables)?;
     let text = properties.text.unwrap_or_default();
     if !run.is_empty() && text.is_empty() {
         return Err(Error::new(
@@ -243,28 +247,37 @@ pub(crate) fn add_command(
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(
         LimitKind::StagedBytes,
-        staged_bytes.saturating_add(tables.staged_bytes()),
+        staged_bytes
+            .saturating_add(tables.staged_bytes())
+            .saturating_add(if styled {
+                appearance::staged_bytes(&appearance)
+            } else {
+                0
+            }),
         limits.max_staged_bytes(),
     )?;
 
     let mut edit = native_edit(file, limits)?;
-    let native =
-        if properties.layout.is_some() || properties.alignment.is_some() || !run.is_empty() {
-            tables.commit(edit, |edit| {
-                edit.commit_formatted_paragraph(
-                    Position::new(position),
-                    text,
-                    properties.alignment,
-                    properties.layout.unwrap_or_default(),
-                    run,
-                )
-            })
+    let native = if styled
+        || properties.layout.is_some()
+        || properties.alignment.is_some()
+        || !run.is_empty()
+    {
+        tables.commit(edit, |edit| {
+            edit.commit_styled_paragraph(Position::new(position), text, &appearance, run)
+        })
+    } else {
+        edit.insert_paragraph(Position::new(position), text)
+            .map_err(Error::from)?;
+        edit.commit()
+    }
+    .map_err(|e| {
+        if styled {
+            appearance::refusal(e, appearance::key(&properties))
         } else {
-            edit.insert_paragraph(Position::new(position), text)
-                .map_err(Error::from)?;
-            edit.commit()
+            Error::from(e)
         }
-        .map_err(Error::from)?;
+    })?;
 
     Ok((
         publish_format(file, native, limits)?,
@@ -467,11 +480,20 @@ pub(crate) fn set_with_limits<'p, 'v>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit()?;
-    let props = Props::from_props(props)?;
+    set_properties(file, target, Props::from_props(props)?, limits)
+}
+
+fn set_properties(
+    file: &Rtf,
+    target: TargetArg<'_>,
+    props: Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Commit> {
     if metadata::is_target(&target) {
         return metadata::set(file, &props, limits);
     }
-    if let Some(path) = target.path()
+    let named_style = super::nav::style_path(&target)?;
+    if let Some(path) = target.path().or(named_style.as_ref())
         && matches!(path.path().steps(), [styles, _] if styles.name().eq_ignore_ascii_case("styles"))
         && let super::node::Item::Style(style) = resolve_exact(file, path)?.item
     {
@@ -510,6 +532,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
             color: local(litchi_rtf::style::Property::Color).and_then(|f| f.foreground()),
             ..Resources::default()
         };
+        let mut tables = RunTables::existing(package);
         let mut patch = RunFormatPatch::new();
         for (key, value) in props.iter() {
             let name = key.as_str();
@@ -524,7 +547,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 .with_property_wire(name.to_owned())
                 .with_format(FileFormat::Rtf));
             }
-            patch = run_property(file, patch, current, name, value, None)?;
+            patch = run_property(file, patch, current, name, value, &mut tables)?;
         }
         let native = file
             .0
@@ -543,7 +566,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let compare_resources = props.iter().any(|(key, _)| {
         formatting::TABLE_KEYS
             .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
+            .any(|name| name_eq(key.as_str(), name))
     });
     let mut current: Option<Resources<'_>> = None;
     let mut before_text_bytes = 0usize;
@@ -552,7 +575,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedType,
-        |node| {
+        &mut |node| {
             if let Some(run) = node.native_run() {
                 before_text_bytes = before_text_bytes.saturating_add(run.text().len());
                 if compare_resources {
@@ -578,12 +601,8 @@ pub(crate) fn set_with_limits<'p, 'v>(
         MutationTargets::Destination(targets) => {
             return destination::publish_texts(file, targets.as_slice(), &props, limits);
         },
-        MutationTargets::Picture(_) => {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "RTF picture properties are read-only; replace or remove the picture",
-            )
-            .with_format(FileFormat::Rtf));
+        MutationTargets::Picture(indices) => {
+            return picture::set(file, indices.as_slice(), &props, limits);
         },
         MutationTargets::Mark(targets) => {
             return marks::set(file, targets.as_slice(), &props, limits);
@@ -591,11 +610,16 @@ pub(crate) fn set_with_limits<'p, 'v>(
         MutationTargets::Paragraph(positions) => positions,
     };
     let positions = positions.as_slice();
+    let properties = paragraph_properties(&props)?;
+    if !properties.appearance.is_empty() {
+        return appearance::set(file, positions, &properties, limits);
+    }
     let ParagraphProperties {
         text,
         alignment,
         layout,
-    } = paragraph_properties(&props)?;
+        ..
+    } = properties;
 
     let property_count = usize::from(text.is_some())
         .checked_add(usize::from(alignment.is_some()))
@@ -741,12 +765,13 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
 /// stories, pictures) is rejected while it is being collected, so the
 /// selector is traversed once and no partially resolved native batch can be
 /// published.
+#[inline(never)]
 fn resolve_mutation_targets(
     file: &Rtf,
     target: &TargetArg<'_>,
     maximum: usize,
     unsupported_kind: Code,
-    mut selected: impl FnMut(Node<'_>),
+    selected: &mut dyn FnMut(Node<'_>),
 ) -> Result<MutationTargets> {
     let mut kind = None;
     let mut paragraphs = Vec::new();
@@ -967,15 +992,10 @@ fn publish_run_updates(
 }
 
 fn native_edit(file: &Rtf, limits: &SemanticLimits) -> Result<litchi_rtf::edit::Edit> {
-    let native_limits = NativeLimits::builder()
-        .max_operations(limits.max_operations())
-        .map_err(Error::from)?
-        .max_replacement_bytes(limits.max_staged_bytes())
-        .map_err(Error::from)?
-        .build()
-        .map_err(Error::from)?;
-    let options = EditOptions::new().semantic_limits(native_limits);
-    Ok(file.0.package.edit_with_options(options))
+    Ok(file
+        .0
+        .package
+        .edit_with_options(destination::native_options(limits)?))
 }
 
 fn publish_format(
@@ -1060,7 +1080,7 @@ pub(crate) fn remove_with_limits<'p>(
         &target,
         limits.max_expanded_targets(),
         Code::UnsupportedCapability,
-        |node| {
+        &mut |node| {
             let bytes = node.native_run().map_or_else(
                 || node.body_paragraph().map_or(0, |paragraph| paragraph.len()),
                 |run| run.text().len(),

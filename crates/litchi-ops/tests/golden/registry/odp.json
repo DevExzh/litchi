@@ -199,7 +199,7 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -225,6 +225,48 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "notes": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "background": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "transition": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceTime": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "advanceClick": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -283,6 +325,12 @@
           "type": "string",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "link": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "shapeType": {
@@ -689,6 +737,12 @@
           "set": false,
           "get": true
         },
+        "link": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "shapeType": {
           "type": "string",
           "add": false,
@@ -1058,7 +1112,7 @@
         "pic"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1075,14 +1129,14 @@
           "constraint": {
             "notEmpty": true
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alt": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "source": {
@@ -1094,14 +1148,14 @@
         "x": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
           "unit": "emu",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1112,7 +1166,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1123,7 +1177,7 @@
             "minEmu": 0,
             "maxEmu": 9223372036854775807
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1132,6 +1186,58 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "link": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "opacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3273,7 +3379,7 @@
       "context": "picture-table-chart",
       "code": "unsupported_capability",
       "followUp": "ODP media and table creation",
-      "reason": "only text boxes are added; pictures, tables, charts and media need package resources the scene splice does not author"
+      "reason": "tables, charts and media require additional package resources"
     },
     {
       "subject": "operation",

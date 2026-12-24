@@ -151,7 +151,13 @@ impl<'f> Nav<'f> {
                 } else {
                     sheet.cell(row as usize, column as usize)
                 };
-                Lookup::Found(Node::new_cell(self.file, position, (row, column), cell))
+                Lookup::Found(Node::new_cell(
+                    self.file,
+                    position,
+                    (row, column),
+                    cell,
+                    self.file.is_rich(position, row, cell)?,
+                ))
             },
             (Kind::Range, Select::Range(range)) => {
                 Lookup::Found(Node::new_range(self.file, position, rect(range)))
@@ -271,6 +277,31 @@ impl<'f> Navigate<'f> for Nav<'f> {
         match (parent.item(), step.kind) {
             (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
             (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
+            (Item::Cell(cell), Kind::Run) => {
+                let sheet = parent.sheet_position();
+                let runs = if cell.has_runs {
+                    self.file.indexed_runs(sheet, cell.at)?
+                } else {
+                    &[]
+                };
+                let index = match step.select {
+                    Select::None => 0,
+                    Select::Ordinal(n) => n.get(),
+                    Select::Last => runs.len().saturating_sub(1),
+                    _ => return Ok(Lookup::NotApplicable),
+                };
+                Ok(runs.get(index).map_or(Lookup::Missing, |run| {
+                    Lookup::Found(Node::in_sheet_item(
+                        self.file,
+                        sheet,
+                        Item::Run {
+                            at: cell.at,
+                            index,
+                            run,
+                        },
+                    ))
+                }))
+            },
             (Item::Sheet(_), kind) => self.in_sheet(parent, kind, step.select),
             (Item::Feature(f), Kind::Axis) if f.kind == Kind::Chart => {
                 super::charts::lookup(parent, f, step.select)
@@ -336,6 +367,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
         Ok(match node.item() {
             Item::Cell(_) => node.cell_text(),
+            Item::Run { run, .. } => Some(Cow::Borrowed(run.text.as_ref())),
             Item::Row(row) => Some(Cow::Owned(super::node::joined_text(
                 node,
                 (row.index, 0, row.index, u32::MAX),

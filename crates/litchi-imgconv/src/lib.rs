@@ -12,10 +12,12 @@
 #![allow(non_ascii_idents)]
 
 mod codec;
+pub mod density;
 pub mod dib;
 pub mod emf;
 pub mod emfplus;
 mod file;
+pub mod frame;
 pub mod metafile_bitmap;
 pub mod pict;
 mod raster;

@@ -385,6 +385,15 @@ impl BindingTracker {
         }
     }
 
+    /// Named declarations, newest first. Only the first occurrence of
+    /// each prefix is in scope. Borrow both sides for style alias checks.
+    pub(crate) fn named_bindings(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+        self.bindings
+            .iter()
+            .rev()
+            .filter_map(|b| Some((b.prefix(&self.buffer)?, b.value(&self.buffer))))
+    }
+
     /// Resolve a prefix using the newest in-scope declaration.
     pub fn resolve_prefix(
         &self,

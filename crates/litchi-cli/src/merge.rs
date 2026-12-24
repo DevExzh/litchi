@@ -186,7 +186,12 @@ pub(crate) fn merge(args: &Merge, json: bool, out: &mut impl Write) -> Result<u8
         )
         .with_suggestion("pass --force to replace it"));
     }
-    let template = crate::limits::open(&args.template)?;
+    // With several records, one of the outputs may be the template.
+    let template = if paths.len() > 1 {
+        crate::limits::open_for_saves(&args.template)?
+    } else {
+        crate::limits::open(&args.template)?
+    };
     let edit_options = litchi_ops::EditOptions::new().semantic_limits(limits);
     let mut results = Vec::with_capacity(data.len());
     for (record, path) in data.records().iter().zip(&paths) {

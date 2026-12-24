@@ -9,6 +9,7 @@ pub mod cross_slide_copy;
 mod deferred;
 mod durable;
 mod insertion;
+mod retained;
 mod shape_batch;
 pub mod svg;
 mod topology;
@@ -1772,6 +1773,7 @@ impl Edit {
     }
 
     /// Add one plain DrawingML text box to an existing effective slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// The slide payload is staged through the native source-backed shape
     /// authoring path. The operation is failure-atomic, composes with earlier
@@ -1787,6 +1789,7 @@ impl Edit {
     }
 
     /// Append a preset DrawingML shape and its text to the selected slide.
+    /// Text is stored in one run, including any literal line feeds.
     ///
     /// # Errors
     ///

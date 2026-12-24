@@ -8,7 +8,16 @@ use std::io::{self, Write};
 use std::path::Path;
 impl Pptx {
     pub(crate) fn save_to(&self, path: &Path, options: &SaveOptions) -> Result<u64> {
-        self.check_owner()?;
+        let fence = || -> Result<()> {
+            self.check_owner()?;
+            if let Some(revision) = &self.0.one_shot
+                && let Some(path) = self.origin()
+            {
+                revision.check(&path)?;
+            }
+            Ok(())
+        };
+        fence()?;
         #[cfg(feature = "encryption")]
         if options.reencrypt.is_some() && !self.requires_reencryption() {
             return Err(Error::new(
@@ -51,7 +60,6 @@ impl Pptx {
                 bytes = counted.bytes;
                 Ok(())
             };
-            let fence = || self.check_owner();
             match options.overwrite {
                 Overwrite::Replace => litchi_opc::atomic::replace_guarded_with_durability(
                     path,

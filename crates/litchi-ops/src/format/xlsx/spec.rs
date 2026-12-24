@@ -135,34 +135,7 @@ pub(crate) const MERGE_WRITE_TABLE: Table<MergeSetter, 1, 0> = Table::new(
 /// Read/capability metadata derived from the merge setter registry.
 pub(crate) const MERGE_WRITE_PROPS: &[PropSpec] = &MERGE_WRITE_TABLE.readable();
 
-/// XLSX cell underline values.  `none` remains distinct from a JSON null:
-/// the former authors an explicit SpreadsheetML `<u val="none"/>`, while the
-/// latter removes the local underline element.  The textual boolean and short token
-/// spellings are the OfficeCLI cell aliases and are canonicalized here before
-/// native font admission.
-pub(super) static XLSX_UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "single",
-        "double",
-        "singleAccounting",
-        "doubleAccounting",
-        "none",
-    ],
-    &[
-        ("0", 4),
-        ("1", 0),
-        ("dbl", 1),
-        ("doubleacct", 3),
-        ("false", 4),
-        ("no", 4),
-        ("off", 4),
-        ("on", 0),
-        ("singleacct", 2),
-        ("true", 0),
-        ("yes", 0),
-    ],
-);
+use crate::format::workbook::runs::XLSX_UNDERLINE;
 
 /// Border line tokens accepted by the XLSX writer. The shared read table
 /// omits `none` because an absent side is represented by a missing value;
@@ -1331,8 +1304,9 @@ pub(crate) static WORKBOOK_CAPABILITY_PROPS: [PropSpec; WORKBOOK_PROPS.len()] = 
     props
 };
 
+pub(crate) use super::dimension_write::COLUMN_CAPABILITY_PROPS;
 use crate::format::workbook::dimensions;
-pub(crate) use dimensions::{COLUMN_CAPABILITY_PROPS, COLUMN_WRITE_TABLE};
+pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
 pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
@@ -1486,10 +1460,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
         &workbook::SPEC.elements[5],
         workbook::SPEC.elements[5].props,
     ),
-    with_props(
-        &workbook::SPEC.elements[6],
-        crate::format::workbook::table::PROPS,
-    ),
+    with_props(&workbook::SPEC.elements[6], super::names::TABLE_PROPS),
     with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),
     XLSX_CHART,

@@ -656,31 +656,7 @@ const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// A picture source: a base64 `data:` URI or a local file path.
 fn read_source(src: &str) -> Result<Vec<u8>> {
-    if let Some(rest) = src.strip_prefix("data:") {
-        let (header, payload) = rest
-            .split_once(',')
-            .ok_or_else(|| invalid("src", "a data URI needs a comma before its payload"))?;
-        if !header.ends_with(";base64") {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "only base64 data URIs are accepted",
-            )
-            .with_property_wire("src"));
-        }
-        if payload.len() / 4 * 3 > MAX_IMAGE_BYTES {
-            return Err(invalid("src", "the image is too large"));
-        }
-        use base64::Engine as _;
-        return base64::engine::general_purpose::STANDARD
-            .decode(payload.trim())
-            .map_err(|_| invalid("src", "the data URI payload is not base64"));
-    }
-    crate::format::picture_bytes(src, MAX_IMAGE_BYTES, |size| {
-        if size > MAX_IMAGE_BYTES {
-            return Err(invalid("src", "the image is too large"));
-        }
-        Ok(())
-    })
+    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
 }
 
 /// The extension and media type of image bytes.
@@ -2217,7 +2193,12 @@ fn set_validation(
 // The auto-filter
 
 fn filter_range(key: &'static str, value: &str) -> Result<Rect> {
-    parse_rect(value).ok_or_else(|| invalid(key, "the range is not an A1 range"))
+    parse_rect(value)
+        .filter(|r| {
+            !value.contains(':')
+                || value.split_once(':').and_then(|(s, _)| parse_cell(s)) == Some((r.0, r.1))
+        })
+        .ok_or_else(|| invalid(key, "expected an ordered A1 filter range"))
 }
 
 fn add_autofilter(
@@ -2259,6 +2240,9 @@ fn set_autofilter(
         if key == AutofilterKey::Range {
             range = filter_range(name, &arg.text().unwrap_or_default())?;
         }
+    }
+    if range == current.range {
+        return finish(file, file.leaf_edit()?, 0, limits);
     }
     let name = sheet_name(file, sheet)?;
     publish(file, limits, |edit| {
