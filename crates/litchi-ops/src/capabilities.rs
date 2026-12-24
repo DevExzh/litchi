@@ -3498,6 +3498,7 @@ impl Element {
                         | "formfield"
                         | "field"
                         | "toc"
+                        | "sdt"
                         // Cells and grid columns.
                         | "tc"
                         | "col"
@@ -3575,8 +3576,6 @@ impl Element {
                 && self.retains_source != Some(false)
                 && self.data().canonical == "range"
                 && readable);
-        // DOCX content controls are removable but not yet addable; cells
-        // and grid columns are both.
         #[cfg(feature = "docx")]
         let remove = remove
             || (self.adapter == Adapter::Docx

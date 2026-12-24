@@ -375,7 +375,8 @@ impl Region {
         if namespace == Some(TEXT_NAMESPACE) {
             match local.as_ref() {
                 b"s" => {
-                    let count = text_space_count(reader, element)?.unwrap_or(1);
+                    let count =
+                        crate::text::space_count(element, reader.resolver(), reader.decoder())?;
                     self.add_spaces(count)?;
                     self.push_token(Inline::Space { count })?;
                 },
@@ -516,7 +517,7 @@ impl Region {
     ) -> Result<()> {
         match element.local_name().as_ref() {
             b"s" => {
-                let count = text_space_count(reader, element)?.unwrap_or(1);
+                let count = crate::text::space_count(element, reader.resolver(), reader.decoder())?;
                 self.add_spaces(count)?;
                 self.active_field_mut()?
                     .field
@@ -914,20 +915,6 @@ fn namespaced_attr(
         }
     }
     Ok(None)
-}
-
-fn text_space_count(
-    reader: &ResolvedReader<'_>,
-    element: &BytesStart<'_>,
-) -> Result<Option<usize>> {
-    let count_lexical = namespaced_attr(reader, element, TEXT_NAMESPACE, b"c")?;
-    count_lexical
-        .map(|lexical_value| {
-            lexical_value.parse::<usize>().map_err(|error| {
-                Error::InvalidFormat(format!("invalid text:c count in header/footer: {error}"))
-            })
-        })
-        .transpose()
 }
 
 fn canonical_attribute_name(namespace_bytes: Option<&[u8]>, local_bytes: &[u8]) -> Result<String> {
