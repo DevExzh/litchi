@@ -518,7 +518,8 @@ fn mixed_or_inexact_styles_fail_atomically() {
     }
     let properties = Props::new().with(Key::wire("font.bold"), true);
     let error = file.set("/Data/A1:B1", properties.clone()).unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
+    assert_eq!(error.property_wire(), Some("font.bold"));
     assert!(
         file.set("/Data/A1", properties.with(Key::wire("value"), 2))
             .is_err()

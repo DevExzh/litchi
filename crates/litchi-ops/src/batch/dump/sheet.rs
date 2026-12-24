@@ -190,7 +190,7 @@ impl XlsLayout {
         if self.late_slots.is_empty() {
             return;
         }
-        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0) else {
+        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0, &mut None) else {
             return;
         };
         let kept = self.extras.len() - self.late_slots.len();

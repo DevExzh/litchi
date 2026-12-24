@@ -130,6 +130,26 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "xls")]
+impl super::Edit {
+    /// How many rows the latest XLS command left out of a filter, because it
+    /// depends on formulas without a stored result.
+    pub(crate) fn unfiltered_rows(&self) -> Option<usize> {
+        use crate::format::xls::write::StepPatch;
+        let leaf = match &self.steps.last.as_ref()?.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        match leaf {
+            Leaf::Xls(patch) => match patch.as_ref() {
+                StepPatch::Filtered(_, rows) => Some(*rows),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
 #[cfg(feature = "xlsb")]
 impl super::Edit {
     /// What the latest XLSB command had to drop.

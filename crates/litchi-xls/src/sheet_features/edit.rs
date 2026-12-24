@@ -37,6 +37,8 @@ pub use objects::{
 mod appearance;
 pub use appearance::{CellAppearance, ColumnFormat, FontChange, RichCell, RunEdit};
 mod choices;
+mod filter;
+pub use filter::FilterColumn;
 mod links;
 mod merges;
 pub use merges::{MergeChange, MergeIndex};
@@ -1048,6 +1050,11 @@ impl Edit {
             .map(|_| read::filter_database(&self.stream, &globals, sheet).map(|(_, area)| area));
         if current == Some(area.map(Some).unwrap_or(None)) && area.is_some() {
             return Ok(());
+        }
+        if let Some(Some(old)) = current
+            && layout.find(FILTER_MODE).is_some()
+        {
+            filter::clear_rows(&mut self.stream, &layout, old);
         }
         // Drop the existing filter records and drop-down objects.
         if current.is_some() {
