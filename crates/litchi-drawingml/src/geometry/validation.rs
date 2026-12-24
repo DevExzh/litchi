@@ -348,12 +348,7 @@ fn validate_guide_name(name: &str, field: &'static str, mode: Mode) -> Result<()
     if name.len() > MAX_GUIDE_NAME_BYTES {
         return Err(guide_name(field, GuideNameDefect::TooLong));
     }
-    if name.chars().any(|character| {
-        !matches!(
-            character as u32,
-            0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(name) {
         return Err(guide_name(field, GuideNameDefect::InvalidXmlCharacter));
     }
     Ok(())

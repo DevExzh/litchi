@@ -226,14 +226,7 @@ fn check_control_length(body: &str) -> Result<()> {
 }
 
 fn validate_note_text(value: &str, context: &str) -> Result<()> {
-    if value.len() > MAX_NOTE_TEXT_BYTES
-        || value.chars().any(|character| {
-            matches!(
-                character,
-                '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
-            )
-        })
-    {
+    if value.len() > MAX_NOTE_TEXT_BYTES || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(format!("invalid {context}")));
     }
     Ok(())

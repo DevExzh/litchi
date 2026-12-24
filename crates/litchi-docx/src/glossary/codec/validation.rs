@@ -10,6 +10,8 @@ use super::super::model::{Catalog, Category, Conformance, Entry, Insert, Kind};
 use super::super::{Caseless, ContentType, Error, PackURI, Result, UnicodeNormalization, ct};
 use super::super::{MAX_GRAPH_BYTES, MAX_NAME_KEY, MAX_PARTS, MAX_STRING, R, RS, VML, W, WS};
 use super::xml::{Content, Node};
+pub(in crate::glossary) use litchi_core::xml::is_ncname as valid_ncname;
+pub(in crate::glossary) use litchi_core::xml::is_xml_char as xml_char;
 
 pub(in crate::glossary) fn validate_catalog_fields(v: &Catalog) -> Result<()> {
     if v.entries.len() > MAX_PARTS {
@@ -318,40 +320,6 @@ pub(in crate::glossary) fn canonical_id(value: &str) -> bool {
         })
 }
 
-pub(in crate::glossary) fn valid_ncname(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters.next().is_some_and(is_ncname_start) && characters.all(is_ncname_char)
-}
-
-pub(in crate::glossary) fn is_ncname_start(character: char) -> bool {
-    matches!(
-        character,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{00c0}'..='\u{00d6}'
-            | '\u{00d8}'..='\u{00f6}'
-            | '\u{00f8}'..='\u{02ff}'
-            | '\u{0370}'..='\u{037d}'
-            | '\u{037f}'..='\u{1fff}'
-            | '\u{200c}'..='\u{200d}'
-            | '\u{2070}'..='\u{218f}'
-            | '\u{2c00}'..='\u{2fef}'
-            | '\u{3001}'..='\u{d7ff}'
-            | '\u{f900}'..='\u{fdcf}'
-            | '\u{fdf0}'..='\u{fffd}'
-            | '\u{10000}'..='\u{effff}'
-    )
-}
-
-pub(in crate::glossary) fn is_ncname_char(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character,
-            '-' | '.' | '0'..='9' | '\u{00b7}' | '\u{0300}'..='\u{036f}' | '\u{203f}'..='\u{2040}'
-        )
-}
-
 pub(in crate::glossary) fn kids(n: &Node) -> Result<Vec<&Node>> {
     let count = n
         .content
@@ -579,7 +547,7 @@ pub(in crate::glossary) fn bounded(v: &str) -> Result<()> {
     if v.len() > MAX_STRING {
         return Err(invalid("glossary metadata string exceeds 1 MiB"));
     }
-    if !v.chars().all(xml_char) {
+    if !litchi_core::xml::is_xml_text(v) {
         return Err(invalid(
             "glossary metadata contains a character forbidden by XML 1.0",
         ));
@@ -595,7 +563,7 @@ pub(in crate::glossary) fn bounded_with_limits(v: &str, limits: &Limits) -> Resu
             maximum: limits.string_bytes(),
         });
     }
-    if !v.chars().all(xml_char) {
+    if !litchi_core::xml::is_xml_text(v) {
         return Err(invalid(
             "glossary metadata contains a character forbidden by XML 1.0",
         ));
@@ -603,12 +571,6 @@ pub(in crate::glossary) fn bounded_with_limits(v: &str, limits: &Limits) -> Resu
     Ok(())
 }
 
-pub(in crate::glossary) fn xml_char(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
-}
 pub(in crate::glossary) fn invalid(value: impl Into<String>) -> Error {
     Error::Invalid(value.into())
 }

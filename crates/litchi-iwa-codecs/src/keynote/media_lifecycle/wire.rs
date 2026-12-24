@@ -226,7 +226,8 @@ fn parse_item<'source>(
     options: DecodeOptions,
     budget: &mut Budget,
 ) -> Result<ParseItem<'source>, DecodeError> {
-    let (tag, canonical_key) = take_varint(input)?;
+    let (tag, canonical_key) =
+        crate::input::take_varint_consuming(input).map_err(|_| DecodeError::invalid())?;
     let number = u32::try_from(tag >> 3).map_err(|_| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
         return Err(DecodeError::invalid());
@@ -239,20 +240,24 @@ fn parse_item<'source>(
     let canonical_value;
     let value = match wire {
         0 => {
-            let (value, canonical) = take_varint(input)?;
+            let (value, canonical) =
+                crate::input::take_varint_consuming(input).map_err(|_| DecodeError::invalid())?;
             canonical_value = canonical;
             FieldValue::Varint(value)
         },
         1 => {
-            let _ = take_exact(input, 8)?;
+            let _ = crate::input::take_exact(input, 8).map_err(|_| DecodeError::invalid())?;
             canonical_value = true;
             FieldValue::Other
         },
         2 => {
-            let (length, canonical) = take_varint(input)?;
+            let (length, canonical) =
+                crate::input::take_varint_consuming(input).map_err(|_| DecodeError::invalid())?;
             canonical_value = canonical;
             let length = usize::try_from(length).map_err(|_| DecodeError::invalid())?;
-            FieldValue::Bytes(take_exact(input, length)?)
+            FieldValue::Bytes(
+                crate::input::take_exact(input, length).map_err(|_| DecodeError::invalid())?,
+            )
         },
         3 => {
             let child_depth = depth.checked_add(1).ok_or_else(DecodeError::invalid)?;
@@ -267,7 +272,7 @@ fn parse_item<'source>(
             FieldValue::Other
         },
         5 => {
-            let _ = take_exact(input, 4)?;
+            let _ = crate::input::take_exact(input, 4).map_err(|_| DecodeError::invalid())?;
             canonical_value = true;
             FieldValue::Other
         },
@@ -301,35 +306,6 @@ fn skip_group(
             ParseItem::EndGroup(_) => return Err(DecodeError::invalid()),
         }
     }
-}
-
-fn take_exact<'source>(
-    input: &mut &'source [u8],
-    length: usize,
-) -> Result<&'source [u8], DecodeError> {
-    if input.len() < length {
-        return Err(DecodeError::invalid());
-    }
-    let (selected, remaining) = input.split_at(length);
-    *input = remaining;
-    Ok(selected)
-}
-
-fn take_varint(input: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let mut value = 0u64;
-    for index in 0..10 {
-        let byte = *input.first().ok_or_else(DecodeError::invalid)?;
-        *input = &input[1..];
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let canonical = encoded_varint_len(value) == index + 1;
-            return Ok((value, canonical));
-        }
-    }
-    Err(DecodeError::invalid())
 }
 
 pub(super) fn encoded_varint_len(mut value: u64) -> usize {
