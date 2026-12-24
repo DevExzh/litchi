@@ -371,7 +371,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
-        Kind::Theme => lookup!(THEME_WRITE_TABLE),
+        Kind::Theme => THEME_WRITE_TABLE.name(key),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),
         Kind::Slide => SLIDE_WRITE_TABLE.name(key),
         Kind::Audio | Kind::Video | Kind::Media => lookup!(MEDIA_WRITE_TABLE),
