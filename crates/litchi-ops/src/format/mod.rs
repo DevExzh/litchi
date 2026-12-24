@@ -41,6 +41,8 @@ pub(crate) mod odf_chart;
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]
 pub(crate) mod odf_metadata;
+#[cfg(feature = "odp")]
+mod odf_picture;
 #[cfg(feature = "odt")]
 pub(crate) mod odf_table;
 #[cfg(odf_objects)]
