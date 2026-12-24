@@ -462,6 +462,12 @@ impl Docx {
         {
             return Ok(Err(editor));
         }
+        if let [node] = nodes
+            && let Value::Mark(mark) = &node.value
+            && let MarkValue::Watermark(shape) = mark.as_ref()
+        {
+            return self.watermark(editor, Some(props), Some(shape)).map(Ok);
+        }
         if super::inline::KINDS.contains(&nodes[0].kind) {
             return self.change_inline_marks(editor, nodes, Some(props)).map(Ok);
         }
@@ -482,7 +488,7 @@ impl Docx {
         if nodes.iter().any(|node| node.element_kind() != Kind::Tab) {
             return Err(error(
                 Code::UnsupportedCapability,
-                "tab stops, bookmarks, fields and tables of contents are set; breaks, watermarks and text boxes are read-only here",
+                "tab stops, bookmarks, fields and tables of contents are set; breaks and text boxes are read-only here",
             ));
         }
         // Admit on a scratch stop first, so a refused key stages nothing.
@@ -643,6 +649,9 @@ impl Docx {
                 .all(|node| node.element_kind() == Kind::FormField)
         {
             return self.edit_forms(editor, nodes, None);
+        }
+        if nodes.len() == 1 && nodes[0].kind == Kind::Watermark {
+            return self.watermark(editor, None, None);
         }
         enum Removal {
             Tab(ElementPath, usize),
