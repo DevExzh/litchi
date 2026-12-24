@@ -85,10 +85,7 @@ macro_rules! graph_family {
     ($what:literal) => {
         crate::package::family::graph_family!($what, own_limits);
 
-        #[doc = concat!(
-                    "The configured budgets of the ", $what, " family. It has none of its ",
-                    "own yet: the package's open limits bound every part it reads."
-                )]
+        #[doc = concat!("The ", $what, " family uses the package's open limits for every part it reads.")]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         pub enum LimitKind {}
