@@ -143,6 +143,17 @@ exits 9.
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 
+When editing a DOCX file, use `query FILE field` to find fields in document
+order. Nested fields have their own positions, so a table of contents can
+occupy several field positions. Its displayed text includes the cached page
+numbers of the nested references.
+
+Use `fieldType` and its operands for a typed field, or give the whole code
+with `instruction`. A raw instruction takes precedence on `add`. A `set`
+that supplies both must give the same type. The `text` property sets the
+cached result independently. Litchi stores external references and command
+instructions as text and never runs them or loads their targets.
+
 Use `litchi query FILE chart` to include embedded charts that `*` omits.
 For a binary PowerPoint chart such as `/slide[1]/chart[1]`, use `get` on
 `series[1]` below the chart to read its name, categories and values.
