@@ -135,6 +135,7 @@ fn refusals_preserve_the_callers_key() {
     for (key, val, code) in [
         ("chartAreaFill", "#12345680", Code::UnsupportedProperty),
         ("plotFill", "FF0000-0000FF:45", Code::UnsupportedProperty),
+        ("plotFill", "accent1", Code::UnsupportedProperty),
         ("chartFill", "garbage", Code::InvalidValue),
         ("holeSize", "91", Code::InvalidValue),
         ("HoleSize", "55", Code::UnsupportedProperty),

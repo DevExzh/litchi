@@ -129,19 +129,19 @@ fn fill(s: &str) -> Result<FrameFill> {
     if s.eq_ignore_ascii_case("none") {
         return Ok(FrameFill::None);
     }
-    let unsupported = || {
-        Error::new(
-            Code::UnsupportedProperty,
-            "use an opaque RGB color or none for this Excel frame",
-        )
-    };
+    let unsupported = |reason| Error::new(Code::UnsupportedProperty, reason);
     if let Ok(c) = Color::parse(s, ColorContext::Drawing) {
-        if c.base() == Base::Scheme(Scheme::Background1) && c.transforms().is_empty() {
-            return Ok(FrameFill::Background);
+        if let Base::Scheme(scheme) = c.base() {
+            if scheme == Scheme::Background1 && c.transforms().is_empty() {
+                return Ok(FrameFill::Background);
+            }
+            return Err(unsupported(
+                "bg1 is the only theme color available for an XLS chart frame",
+            ));
         }
         return super::super::style::rgb(Some(Scalar::Color(c)))
             .map(FrameFill::Solid)
-            .ok_or_else(unsupported);
+            .ok_or_else(|| unsupported("use an opaque RGB color for an XLS chart frame"));
     }
     let stops = s
         .rsplit_once(':')
@@ -152,7 +152,9 @@ fn fill(s: &str) -> Result<FrameFill> {
             .split('-')
             .all(|v| Color::parse(v.trim(), ColorContext::Drawing).is_ok())
     {
-        return Err(unsupported());
+        return Err(unsupported(
+            "use a solid color instead of a gradient for an XLS chart frame",
+        ));
     }
     Err(invalid())
 }
