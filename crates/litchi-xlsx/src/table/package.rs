@@ -1,7 +1,5 @@
 //! `SpreadsheetML` table-part serialization.
 
-use std::fmt::Write as FmtWrite;
-
 use crate::error::{Result, allocation, invalid};
 use crate::sort::SortState;
 
@@ -26,7 +24,7 @@ pub(crate) fn write_in(table: &Table, strict: bool, sort: Option<&SortState>) ->
             "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
         },
     )?;
-    output.attribute_display("id", table.id)?;
+    output.attribute_number("id", table.id)?;
     output.attribute("name", &table.name)?;
     output.attribute("displayName", &table.display_name)?;
     output.attribute("ref", &table.ref_range)?;
@@ -37,10 +35,10 @@ pub(crate) fn write_in(table: &Table, strict: bool, sort: Option<&SortState>) ->
         output.attribute("tableType", value.as_str())?;
     }
     if let Some(value) = table.header_row_count {
-        output.attribute_display("headerRowCount", value)?;
+        output.attribute_number("headerRowCount", value)?;
     }
     if let Some(value) = table.totals_row_count {
-        output.attribute_display("totalsRowCount", value)?;
+        output.attribute_number("totalsRowCount", value)?;
     }
     if let Some(value) = table.totals_row_shown {
         output.attribute_bool("totalsRowShown", value)?;
@@ -62,7 +60,7 @@ pub(crate) fn write_in(table: &Table, strict: bool, sort: Option<&SortState>) ->
     }
 
     output.literal("<tableColumns")?;
-    output.attribute_display("count", table.columns.len())?;
+    output.attribute_number("count", table.columns.len() as u32)?;
     output.literal(">")?;
     for column in &table.columns {
         write_table_column(&mut output, column)?;
@@ -114,13 +112,13 @@ fn write_sort_state(output: &mut BoundedXml, sort_state: &SortState) -> Result<(
             output.attribute("customList", value)?;
         }
         if let Some(value) = condition.dxf_id {
-            output.attribute_display("dxfId", value)?;
+            output.attribute_number("dxfId", value)?;
         }
         if let Some(value) = condition.icon_set {
             output.attribute("iconSet", value.as_str())?;
         }
         if let Some(value) = condition.icon_id {
-            output.attribute_display("iconId", value)?;
+            output.attribute_number("iconId", value)?;
         }
         output.close_empty_element()?;
     }
@@ -129,7 +127,7 @@ fn write_sort_state(output: &mut BoundedXml, sort_state: &SortState) -> Result<(
 
 fn write_table_column(output: &mut BoundedXml, column: &TableColumn) -> Result<()> {
     output.literal("<tableColumn")?;
-    output.attribute_display("id", column.id)?;
+    output.attribute_number("id", column.id)?;
     output.attribute("name", &column.name)?;
     if let Some(value) = column.unique_name.as_deref() {
         output.attribute("uniqueName", value)?;
@@ -244,11 +242,9 @@ impl BoundedXml {
         self.literal("\"")
     }
 
-    fn attribute_display(&mut self, name: &str, value: impl std::fmt::Display) -> Result<()> {
-        let mut text = String::new();
-        write!(&mut text, "{value}")
-            .map_err(|_source| invalid("failed to format table XML value"))?;
-        self.attribute(name, &text)
+    #[inline(never)]
+    fn attribute_number(&mut self, name: &str, value: u32) -> Result<()> {
+        self.attribute(name, itoa::Buffer::new().format(value))
     }
 
     fn attribute_bool(&mut self, name: &str, value: bool) -> Result<()> {

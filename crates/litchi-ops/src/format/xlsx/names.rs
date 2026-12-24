@@ -244,13 +244,6 @@ impl Xlsx {
     }
 }
 
-pub(super) static TABLE_PROPS: &[PropSpec] = &{
-    let mut fields = *crate::format::workbook::table::PROPS;
-    fields[0].access.set = true;
-    fields[1].access.set = true;
-    fields
-};
-
 type Rename<'a> = Option<(&'a str, &'a str)>;
 
 pub(super) fn table_changes<'a>(
@@ -261,14 +254,14 @@ pub(super) fn table_changes<'a>(
     let mut rest = Props::new();
     for (key, value) in props.iter() {
         let spelling = key.as_str();
-        let Some(index) = TABLE_PROPS[..2]
+        let Some(index) = super::tables::PROPS[..2]
             .iter()
             .position(|prop| spelling.eq_ignore_ascii_case(prop.name))
         else {
-            let canonical = super::tables::TABLE
-                .lookup(spelling)
-                .map_or(spelling, |(_, e)| e.spec.name);
-            rest.push(crate::Key::wire(canonical), value.reborrow());
+            rest.push(
+                crate::Key::wire(super::tables::canonical(spelling)),
+                value.reborrow(),
+            );
             continue;
         };
         if names[index].is_some() {

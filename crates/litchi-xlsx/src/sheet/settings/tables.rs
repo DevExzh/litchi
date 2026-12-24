@@ -7,7 +7,6 @@ use crate::sheet::key;
 use crate::workbook::worksheet::{parse_pivot, related_names};
 use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
 use litchi_core::edit::RefusalKind;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::BlobPart;
 use litchi_opc::constants::{content_type::SML_TABLE, relationship_type as rt};
 use std::collections::{HashMap, HashSet};
@@ -18,7 +17,7 @@ fn identity(package: &Package, table: &mut Table) -> Result<()> {
     for n in package.workbook_ref().defined_names() {
         used.insert(key(&n.name));
     }
-    let mut ids = HashSet::new();
+    let mut highest = 0;
     let package = package.opc();
     for part in package
         .iter_parts()
@@ -26,13 +25,13 @@ fn identity(package: &Package, table: &mut Table) -> Result<()> {
     {
         let other = crate::parse_table_xml(package.get_part(part.partname())?.blob())?
             .ok_or_else(|| invalid("missing table"))?;
-        ids.insert(other.id);
+        highest = highest.max(other.id);
         used.insert(key(&other.name));
         used.insert(key(&other.display_name));
     }
-    table.id = (1..=u32::MAX)
-        .find(|n| !ids.contains(n))
-        .ok_or_else(|| invalid("no free table ID"))?;
+    table.id = highest
+        .checked_add(1)
+        .ok_or_else(|| invalid("table ID overflow"))?;
     if table.name.is_empty() {
         table.name = (table.id..=u32::MAX)
             .map(|n| format!("Table{n}"))
@@ -325,7 +324,13 @@ fn table_parts(xml: &[u8], layout: &WorksheetLayout, id: &str, count: usize) -> 
     let body = &xml[child.span.clone()];
     // The layout already delimits the entire container, including its close.
     let edited = if body.ends_with(b"/>") {
-        super::set_child(body, "tablePart", |_, _| Ok(Some(item.into_bytes())))?
+        let stop = body
+            .iter()
+            .position(|b| b.is_ascii_whitespace() || *b == b'/')
+            .ok_or_else(|| invalid("missing tableParts name"))?;
+        let name = std::str::from_utf8(&body[1..stop]).map_err(malformed)?;
+        let tail = format!(">{item}</{name}>");
+        splice(body, body.len() - 2..body.len(), tail.as_bytes())
     } else {
         let close =
             memchr::memrchr(b'<', body).ok_or_else(|| invalid("missing tableParts close"))?;
@@ -359,10 +364,12 @@ fn plain_headings(
     while let Some(at) = headings.first() {
         match reader.read_event().map_err(malformed)? {
             Event::Start(e) if e.local_name().as_ref() == b"c" => {
-                selected = e
-                    .checked_attributes()
-                    .flatten()
-                    .any(|a| a.key.as_ref() == b"r" && a.value.as_ref() == at.as_bytes());
+                let address = litchi_ooxml_common::xml::unqualified_attribute_value(
+                    &e,
+                    b"r",
+                    reader.decoder(),
+                )?;
+                selected = address.as_ref() == Some(at);
             },
             Event::Start(e) if selected && e.local_name().as_ref() == b"t" => {
                 if e.as_ref().ends_with(SPACE) {

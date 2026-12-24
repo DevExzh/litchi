@@ -139,30 +139,29 @@ fn properties(
     {
         return None;
     }
-    let mut props = Props::new()
-        .with(Key::wire("ref"), area.a1())
-        .with(Key::wire("name"), table.name.clone())
-        .with(Key::wire("headerRow"), header != 0)
-        .with(Key::wire("totalRow"), total != 0)
-        .with(
-            Key::wire("style"),
-            style
-                .and_then(|s| s.name.clone())
-                .unwrap_or_else(|| "none".into()),
-        );
+    let mut props = Props::new();
+    props.push(Key::wire("ref"), area.a1());
+    props.push(Key::wire("name"), table.name.clone());
+    props.push(
+        Key::wire("style"),
+        style
+            .and_then(|s| s.name.as_deref())
+            .unwrap_or("none")
+            .to_owned(),
+    );
     if sheet.dump_table_columns(table, area)? {
         props.push(Key::wire("columns"), table.column_names().join(","));
     }
-    if let Some(s) = style {
-        for (k, flag) in [
-            ("firstCol", s.show_first_column),
-            ("lastCol", s.show_last_column),
-            ("bandedRows", s.show_row_stripes),
-            ("bandedCols", s.show_column_stripes),
-        ] {
-            if let Some(flag) = flag {
-                props.push(Key::wire(k), flag);
-            }
+    for (key, flag) in [
+        ("headerRow", Some(header != 0)),
+        ("totalRow", Some(total != 0)),
+        ("firstCol", style.and_then(|s| s.show_first_column)),
+        ("lastCol", style.and_then(|s| s.show_last_column)),
+        ("bandedRows", style.and_then(|s| s.show_row_stripes)),
+        ("bandedCols", style.and_then(|s| s.show_column_stripes)),
+    ] {
+        if let Some(flag) = flag {
+            props.push(Key::wire(key), flag);
         }
     }
     if total != 0

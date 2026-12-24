@@ -5,7 +5,7 @@ use super::node::{Item, Node, has_content};
 use super::{Xlsx, write::Commit};
 use crate::error::{Code, Error, Result};
 use crate::node::spec::PropSpec;
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, PropAlias, Table};
+use crate::registry::PropAlias;
 use crate::value::{Scalar, ValueType};
 use crate::{NewNode, Placement, transaction::SemanticLimits};
 use litchi_core::{
@@ -19,58 +19,57 @@ pub(super) fn is_table(name: &str) -> bool {
     name.eq_ignore_ascii_case("table") || name.eq_ignore_ascii_case("listobject")
 }
 
-const fn alias(name: &'static str, entry: usize) -> Alias {
-    Alias { name, entry }
-}
-
-pub(super) static TABLE: Table<usize, 13, 18> = {
-    let mut fields = [Entry::read(PropSpec::new("", ValueType::Text)); 13];
+pub(super) static PROPS: &[PropSpec] = &{
+    let mut fields = [PropSpec::new("", ValueType::Text); 13];
     let mut i = 0;
     while i < fields.len() {
-        let mut spec = match i {
+        fields[i] = match i {
             11 => PropSpec::new("autoExpand", ValueType::Bool),
             12 => PropSpec::new("totalsRowFunction", ValueType::Text),
-            _ => super::names::TABLE_PROPS[i],
+            _ => crate::format::workbook::table::PROPS[i],
         };
-        spec.access.get = i < 11;
-        fields[i] = Entry {
-            spec,
-            access: if i < 10 {
-                Access::SetAndAdd(i)
-            } else {
-                Access::Add(i)
-            },
-            clear: i == 3,
-            constraint: Constraint::None,
-        };
+        fields[i].access.get = i < 11;
+        fields[i].access.set = i < 10;
+        fields[i].access.add = true;
         i += 1;
     }
-    Table::new(
-        fields,
-        [
-            alias("range", 2),
-            alias("tableStyle", 3),
-            alias("tableStyleId", 3),
-            alias("showRowStripes", 4),
-            alias("showBandedRows", 4),
-            alias("bandRows", 4),
-            alias("showColumnStripes", 5),
-            alias("showBandedColumns", 5),
-            alias("bandedColumns", 5),
-            alias("showColStripes", 5),
-            alias("bandCols", 5),
-            alias("showFirstColumn", 6),
-            alias("firstColumn", 6),
-            alias("showLastColumn", 7),
-            alias("lastColumn", 7),
-            alias("showHeader", 8),
-            alias("totalsRow", 9),
-            alias("showTotals", 9),
-        ],
-    )
+    fields
 };
-pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
-pub(crate) static ALIASES: &[PropAlias] = &TABLE.prop_aliases();
+
+const fn alias(alias: &'static str, entry: usize) -> PropAlias {
+    PropAlias {
+        alias,
+        name: PROPS[entry].name,
+    }
+}
+
+pub(crate) static ALIASES: &[PropAlias] = &[
+    alias("range", 2),
+    alias("tableStyle", 3),
+    alias("tableStyleId", 3),
+    alias("showRowStripes", 4),
+    alias("showBandedRows", 4),
+    alias("bandRows", 4),
+    alias("showColumnStripes", 5),
+    alias("showBandedColumns", 5),
+    alias("bandedColumns", 5),
+    alias("showColStripes", 5),
+    alias("bandCols", 5),
+    alias("showFirstColumn", 6),
+    alias("firstColumn", 6),
+    alias("showLastColumn", 7),
+    alias("lastColumn", 7),
+    alias("showHeader", 8),
+    alias("totalsRow", 9),
+    alias("showTotals", 9),
+];
+
+pub(super) fn canonical(spelling: &str) -> &str {
+    ALIASES
+        .iter()
+        .find(|p| p.alias.eq_ignore_ascii_case(spelling))
+        .map_or(spelling, |p| p.name)
+}
 
 #[cold]
 fn invalid(key: &str, reason: &'static str) -> Error {
@@ -120,7 +119,11 @@ impl Xlsx {
         flags[8] = true;
         for (key, value) in node.props().iter() {
             let k = key.as_str();
-            let (i, entry) = TABLE.resolve(k).map_err(|e| e.with_property_wire(k))?;
+            let name = canonical(k);
+            let i = PROPS
+                .iter()
+                .position(|p| p.name.eq_ignore_ascii_case(name))
+                .ok_or_else(|| unsupported(k, "unknown table property"))?;
             if keys[i].replace(k).is_some() {
                 return Err(Error::new(
                     Code::InvalidArgument,
@@ -128,11 +131,11 @@ impl Xlsx {
                 )
                 .with_property_wire(k));
             }
-            if entry.spec.ty == ValueType::Bool {
-                entry
-                    .prepare(Operation::Add, value, |_, v| {
-                        flags[i] = matches!(v, Some(Scalar::Bool(true)));
-                        Ok(())
+            if PROPS[i].ty == ValueType::Bool {
+                flags[i] = value
+                    .with_coerced(ValueType::Bool, |v| match v {
+                        Some(Scalar::Bool(b)) => Ok(b),
+                        _ => Err(invalid(k, "expected a table flag")),
                     })
                     .map_err(|e| e.with_property_wire(k))?;
             } else if i == 3 && value.is_null() {

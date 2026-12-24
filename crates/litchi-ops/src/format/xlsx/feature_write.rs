@@ -463,9 +463,9 @@ impl Xlsx {
                     } else {
                         "totalRow"
                     };
-                    let key = props
-                        .iter()
-                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(field));
+                    let key = props.iter().find(|(k, _)| {
+                        super::tables::canonical(k.as_str()).eq_ignore_ascii_case(field)
+                    });
                     return error(Code::UnsupportedProperty, err.to_string())
                         .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
                 }
