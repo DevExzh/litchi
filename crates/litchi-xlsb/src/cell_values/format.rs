@@ -633,6 +633,7 @@ pub(crate) fn column_number_format(
     };
     format.validate()?;
     validate_column_code(code)?;
+    crate::writer::StylesWriter::supply_defaults(styles, limits)?;
 
     restyle(styles, old, &format, limits)
 }
