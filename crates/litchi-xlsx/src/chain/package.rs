@@ -143,13 +143,19 @@ fn remove_staged(package: &mut OpcPackage) -> Result<bool> {
     };
     validate_part_set(package, Some(&existing.part_name))?;
     validate_part(package, &existing.part_name)?;
-    let retain_part = package
-        .inbound(&existing.part_name)
-        .excluding(litchi_opc::Exclude::Relationship(
-            &workbook_uri,
-            &existing.relationship_id,
-        ))
-        .try_any()?;
+    let incoming =
+        package
+            .inbound(&existing.part_name)
+            .excluding(litchi_opc::Exclude::Relationship(
+                &workbook_uri,
+                &existing.relationship_id,
+            ));
+    // A malformed root target must not hide a part owner that already
+    // establishes retention. Without that proof, propagate the error.
+    let retain_part = match incoming.try_any() {
+        Err(_) if incoming.any() => true,
+        result => result?,
+    };
     if package.is_signed() {
         return Err(Error::Signed);
     }
