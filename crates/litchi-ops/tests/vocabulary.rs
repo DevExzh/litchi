@@ -461,6 +461,10 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // Watermark colors were exposed as text before they became writable.
+    if (element, name) == ("watermark", "color") {
+        return KeyType::Plain("Text");
+    }
     // The published run key takes a color. The format-qualified keys
     // also accept a shading pattern and two colors as text.
     if (element, name) == ("run", "shading") && property.formats.len() > 1 {

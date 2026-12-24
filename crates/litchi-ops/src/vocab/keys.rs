@@ -894,7 +894,7 @@ pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 /// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, footnote, group, permEnd, permStart, picture, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
-/// `image` (string): shape in ppt.
+/// `image` (string): shape, watermark in docx, ppt.
 pub const IMAGE: PropKey<Text> = PropKey::new("image");
 
 /// `imprint` (bool): heading, paragraph, run in doc, docx, odm, odt, oth, rtf.
@@ -12506,29 +12506,41 @@ pub mod view3d {
 pub mod watermark {
     use super::*;
 
-    /// `color` (string, read only), scoped to the `watermark` element.
+    /// `color` (color), scoped to the `watermark` element.
     /// Declared by docx.
     pub const COLOR: PropKey<Text> = PropKey::new("color");
 
-    /// `font` (string, read only), scoped to the `watermark` element.
+    /// `font` (string), scoped to the `watermark` element.
     /// Declared by docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
-    /// `opacity` (string, read only), scoped to the `watermark` element.
+    /// `height` (string), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const HEIGHT: PropKey<Text> = PropKey::new("height");
+
+    /// `image` (string), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const IMAGE: PropKey<Text> = PropKey::new("image");
+
+    /// `opacity` (string), scoped to the `watermark` element.
     /// Declared by docx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
-    /// `rotation` (int, read only), scoped to the `watermark` element.
+    /// `rotation` (int), scoped to the `watermark` element.
     /// Declared by docx.
     pub const ROTATION: PropKey<i64> = PropKey::new("rotation");
 
-    /// `size` (string, read only), scoped to the `watermark` element.
+    /// `size` (string), scoped to the `watermark` element.
     /// Declared by docx.
     pub const SIZE: PropKey<Text> = PropKey::new("size");
 
-    /// `text` (string, read only), scoped to the `watermark` element.
+    /// `text` (string), scoped to the `watermark` element.
     /// Declared by docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
+
+    /// `width` (string), scoped to the `watermark` element.
+    /// Declared by docx.
+    pub const WIDTH: PropKey<Text> = PropKey::new("width");
 }
 
 /// The `workbook.*` properties.
