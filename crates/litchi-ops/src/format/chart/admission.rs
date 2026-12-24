@@ -58,6 +58,25 @@ pub(super) fn property(key: FormatKey) -> &'static str {
         .name
 }
 
+pub(super) fn axis_title(spec: Spec, category: bool, title: Option<String>) -> Result<Spec> {
+    let kind = spec.variant().kind;
+    let name = if category { "catTitle" } else { "axisTitle" };
+    if matches!(
+        kind,
+        Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst
+    ) || !category && kind == Kind::Funnel
+    {
+        return Err(unsupported(name, "the chart has no such axis"));
+    }
+    let title =
+        title.ok_or_else(|| unsupported(name, "a rebuilt chart cannot clear an axis title"))?;
+    Ok(if category {
+        spec.with_category_axis_title(title)
+    } else {
+        spec.with_value_axis_title(title)
+    })
+}
+
 /// Check the final combination, independent of the order of chartType,
 /// scatterStyle, series and the keys they affect.
 pub(super) fn check(spec: &Spec, keys: &[FormatKey]) -> Result<()> {

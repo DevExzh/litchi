@@ -1500,26 +1500,6 @@ impl AddProps {
             let values = data.iter().map(|series| series.values[0]).collect();
             data = vec![Series::new("Series 1", values)];
         }
-        if matches!(
-            variant.kind,
-            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst
-        ) && self.category_axis_title.is_some()
-        {
-            return Err(admission::unsupported(
-                "catTitle",
-                "the chart has no category axis",
-            ));
-        }
-        if matches!(
-            variant.kind,
-            Kind::Pie | Kind::Doughnut | Kind::Treemap | Kind::Sunburst | Kind::Funnel
-        ) && self.value_axis_title.is_some()
-        {
-            return Err(admission::unsupported(
-                "axisTitle",
-                "the chart has no value axis",
-            ));
-        }
         let mut spec = Spec::new(variant);
         if let Some(title) = self.title {
             spec = spec.with_title(title);
@@ -1534,10 +1514,10 @@ impl AddProps {
             spec = spec.with_legend(legend);
         }
         if let Some(title) = self.category_axis_title {
-            spec = spec.with_category_axis_title(title);
+            spec = admission::axis_title(spec, true, Some(title))?;
         }
         if let Some(title) = self.value_axis_title {
-            spec = spec.with_value_axis_title(title);
+            spec = admission::axis_title(spec, false, Some(title))?;
         }
         let secondary = series::axis_indices(
             self.secondary.as_deref().unwrap_or_default(),
@@ -2169,6 +2149,9 @@ pub(crate) struct ChartEdit {
     pub(crate) axis_ranges: Vec<(u32, Option<f64>, Option<f64>)>,
     /// The spec a rebuild writes, once a key needs one.
     pub(crate) rebuild: Option<Spec>,
+    /// The formatting assignment that needs a rebuild. Other keys can still
+    /// use the source-preserving editor if this one is skipped.
+    pub(crate) rebuild_format: Option<FormatKey>,
     /// Whether the rebuild replaced the series (`data`).
     pub(crate) data_replaced: bool,
 }
@@ -2283,6 +2266,9 @@ impl ChartEdit {
         value: Option<Scalar<'_>>,
     ) -> Result<()> {
         self.requested.push(key);
+        if self.rebuild.is_none() && summary.extended {
+            self.rebuild_format = Some(key);
+        }
         if let FormatKey::Formatting(index) = key {
             if summary.extended {
                 self.rebuild(summary, property)?;
@@ -2354,7 +2340,7 @@ impl ChartEdit {
                 FormatKey::Marker | FormatKey::MarkerSize => {
                     !matches!(v.kind, Kind::Line | Kind::Scatter | Kind::Radar)
                 },
-                FormatKey::Smooth => !matches!(v.kind, Kind::Line | Kind::Scatter) || v.three_d,
+                FormatKey::Smooth => !matches!(v.kind, Kind::Line | Kind::Scatter),
                 FormatKey::ScatterStyle => v.kind != Kind::Scatter,
                 _ => false,
             }
@@ -2379,6 +2365,9 @@ impl ChartEdit {
             self.formats
                 .extend(formats.into_iter().map(|f| (None, property, f)));
             return Ok(());
+        }
+        if self.rebuild.is_none() {
+            self.rebuild_format = Some(key);
         }
         let spec = self.rebuild(summary, property)?;
         let mut props = AddProps {
@@ -2721,28 +2710,10 @@ impl ChartEdit {
             let index = position(index, &spec).ok_or_else(|| missing_series("color"))?;
             spec.series_mut()[index].color = color;
         }
-        if matches!(spec.variant().kind, Kind::Pie | Kind::Doughnut)
-            && (!self.axis_ranges.is_empty() || !self.axis_titles.is_empty())
-        {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "the requested chart type has no axes",
-            ));
-        }
         for (id, title) in self.axis_titles {
             let category = original.variant().kind.is_extended() && id == 0
                 || (!original.variant().kind.is_extended() && id == CATEGORY_AXIS_ID);
-            spec = match (category, title) {
-                (true, Some(title)) => spec.with_category_axis_title(title),
-                (false, Some(title)) => spec.with_value_axis_title(title),
-                (_, None) => {
-                    return Err(Error::new(
-                        Code::UnsupportedCapability,
-                        "an axis title of a rebuilt chart can be replaced, not cleared",
-                    )
-                    .with_property_wire("title"));
-                },
-            };
+            spec = admission::axis_title(spec, category, title)?;
         }
         for (id, min, max) in self.axis_ranges {
             let value_axis = if original.variant().kind.is_extended() {
@@ -2772,9 +2743,9 @@ impl ChartEdit {
         let output = if authored {
             spec.to_xml(parsed.external_data.as_deref())
         } else {
-            let refused = || match self.requested.first() {
+            let refused = || match self.rebuild_format {
                 Some(key) => admission::unsupported(
-                    admission::property(*key),
+                    admission::property(key),
                     "the chart contains formatting this edit cannot preserve",
                 ),
                 None => not_authored("chart"),

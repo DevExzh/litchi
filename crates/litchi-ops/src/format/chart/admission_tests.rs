@@ -284,3 +284,52 @@ fn extended_fonts_axes_and_series_survive_multiple_edits() {
         }
     }
 }
+
+#[test]
+fn warning_retries_drop_only_the_key_that_needs_a_rebuild() {
+    let file = crate::create(FileFormat::Xlsx).unwrap();
+    for (family, paint, key, value, kept, other) in [
+        ("column", false, "axisMIN", "0", "chartType", "pie"),
+        (
+            "boxWhisker",
+            false,
+            "VTitle",
+            "Cost",
+            "chartType",
+            "sunburst",
+        ),
+        ("column", true, "oVerlap", "25", "title.bold", "true"),
+        ("line3d", false, "Smooth", "true", "title", "Next"),
+    ] {
+        let mut chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), family)
+            .prop(Key::wire("data"), "A:1,2")
+            .prop(Key::wire("title"), "Old");
+        if paint {
+            chart = chart.prop(Key::wire("chartFill"), "114477");
+        }
+        let added = file.add("/Sheet1", chart).unwrap();
+        let mut set = BatchItem::new("set");
+        let path = "/Sheet1/chart[1]";
+        set.path = Some(path.into());
+        for fields in [[(key, value), (kept, other)], [(kept, other), (key, value)]] {
+            set.props = Some(Props::from_wire(fields));
+            let edit = added
+                .file
+                .apply_with(&set, &Options::new().unsupported(Unsupported::Warn))
+                .unwrap();
+            assert_eq!(edit.value().warnings.len(), 1);
+            assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+            let node = edit.file().get(path).unwrap();
+            let got = node
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == kept)
+                .unwrap()
+                .value()
+                .to_string();
+            assert_eq!(got, other);
+        }
+    }
+}
