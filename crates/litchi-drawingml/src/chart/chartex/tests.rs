@@ -267,7 +267,7 @@ fn chartex_requires_one_complete_root_and_a_restricted_prolog() {
 #[test]
 fn extended_text_preserves_schema_order_and_escaping() {
     use crate::chart::edit::formatting::Color;
-    let mut spec = sample(Kind::BoxWhisker);
+    let mut spec = sample(Kind::BoxWhisker).with_value_axis_title("USD");
     let text = spec.extended_text_mut();
     text.title.bold = Some(true);
     text.title.name = Some("A&B".into());
@@ -275,13 +275,13 @@ fn extended_text_preserves_schema_order_and_escaping() {
     text.number_format = Some("\"$<\"0".into());
     let xml = spec.to_xml(None).unwrap();
     let wire = std::str::from_utf8(&xml).unwrap();
-    assert!(wire.contains(
-        r#"</cx:tx><cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr b="1"><a:latin typeface="A&amp;B"/>"#
-    ));
+    assert!(wire.contains(r#"<a:defRPr b="1"><a:latin typeface="A&amp;B"/></a:defRPr></a:pPr><a:r><a:rPr b="1"><a:latin typeface="A&amp;B"/></a:rPr>"#));
+    assert!(!wire.contains("</cx:tx><cx:txPr>"));
+    assert!(wire.contains("</a:rPr><a:t>USD</a:t>"));
     assert!(wire.contains(
         r#"<cx:tickLabels/><cx:numFmt formatCode="&quot;$&lt;&quot;0" sourceLinked="0"/><cx:txPr>"#
     ));
-    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 2);
+    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 4);
     let parsed = read(&xml, &Limits::DEFAULT).unwrap();
     assert_eq!(parsed.spec.extended_text(), spec.extended_text());
     assert!(parsed.is_authored(&xml, &Limits::DEFAULT));

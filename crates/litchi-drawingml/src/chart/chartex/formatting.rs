@@ -31,11 +31,36 @@ impl Spec {
     }
 }
 
-pub(super) fn write(xml: &mut BoundedXml, font: &Font) {
-    if *font == Font::default() {
-        return;
+/// Excel uses the run's properties in rich titles. Keep the paragraph
+/// default in sync so subsequent typing inherits the same style.
+pub(super) fn title(xml: &mut BoundedXml, spec: &Spec, chart: bool, value: &str) {
+    xml.push_str(if chart {
+        r#"<cx:title pos="t" align="ctr" overlay="0">"#
+    } else {
+        "<cx:title>"
+    });
+    xml.push_str("<cx:tx><cx:rich><a:bodyPr/><a:p>");
+    let font = spec
+        .extended_text()
+        .map(|text| if chart { &text.title } else { &text.axis })
+        .filter(|font| **font != Font::default());
+    if let Some(font) = font {
+        xml.push_str("<a:pPr><a:defRPr");
+        properties(xml, font);
+        xml.push_str("</a:defRPr></a:pPr><a:r><a:rPr");
+        properties(xml, font);
+        xml.push_str("</a:rPr>");
+    } else {
+        xml.push_str("<a:r>");
     }
-    xml.push_str("<cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr");
+    let _ = write!(
+        xml,
+        "<a:t>{}</a:t></a:r></a:p></cx:rich></cx:tx></cx:title>",
+        Escaped(value)
+    );
+}
+
+fn properties(xml: &mut BoundedXml, font: &Font) {
     if let Some(size) = font.size {
         let _ = write!(xml, r#" sz="{}""#, size.get());
     }
@@ -51,7 +76,6 @@ pub(super) fn write(xml: &mut BoundedXml, font: &Font) {
     if let Some(name) = &font.name {
         let _ = write!(xml, r#"<a:latin typeface="{}"/>"#, Escaped(name));
     }
-    xml.push_str("</a:defRPr></a:pPr></a:p></cx:txPr>");
 }
 
 pub(super) fn end_axis(xml: &mut BoundedXml, spec: &Spec, numeric: bool) {
@@ -64,30 +88,43 @@ pub(super) fn end_axis(xml: &mut BoundedXml, spec: &Spec, numeric: bool) {
                 Escaped(code)
             );
         }
-        write(xml, &text.axis);
+        if text.axis != Font::default() {
+            xml.push_str("<cx:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr");
+            properties(xml, &text.axis);
+            xml.push_str("</a:defRPr></a:pPr></a:p></cx:txPr>");
+        }
     }
     xml.push_str("</cx:axis>");
 }
 
 fn font(parent: &Node) -> Option<Font> {
-    let run = parent
-        .child("txPr")?
-        .drawing_child("p")?
-        .drawing_child("pPr")?
-        .drawing_child("defRPr")?;
-    let color = run.drawing_child("solidFill").and_then(|fill| {
+    let paragraph = parent
+        .child("tx")
+        .and_then(|tx| tx.child("rich"))
+        .or_else(|| parent.child("txPr"))?
+        .drawing_child("p")?;
+    let defaults = paragraph
+        .drawing_child("pPr")
+        .and_then(|p| p.drawing_child("defRPr"));
+    let run = paragraph
+        .drawing_child("r")
+        .and_then(|r| r.drawing_child("rPr"))
+        .or(defaults)?;
+    let attr = |name: &str| run.attribute(name).or_else(|| defaults?.attribute(name));
+    let child = |name: &str| {
+        run.drawing_child(name)
+            .or_else(|| defaults?.drawing_child(name))
+    };
+    let color = child("solidFill").and_then(|fill| {
         if let Some(rgb) = fill.drawing_child("srgbClr") {
             return Rgb::parse(rgb.attribute("val")?).ok().map(Color::Rgb);
         }
         Scheme::from_token(fill.drawing_child("schemeClr")?.attribute("val")?).map(Color::Scheme)
     });
     Some(Font {
-        size: run
-            .attribute("sz")
-            .and_then(|v| TextSize::new(v.parse().ok()?).ok()),
-        bold: run.attribute("b").map(|v| matches!(v, "1" | "true")),
-        name: run
-            .drawing_child("latin")
+        size: attr("sz").and_then(|v| TextSize::new(v.parse().ok()?).ok()),
+        bold: attr("b").map(|v| matches!(v, "1" | "true")),
+        name: child("latin")
             .and_then(|n| n.attribute("typeface"))
             .map(str::to_owned),
         color,
