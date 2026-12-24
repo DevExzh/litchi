@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 pub(crate) use litchi_opc::patch::is_referenced;
 use litchi_opc::patch::{
-    PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
+    PartChange as Delta, PartState as State, PatchError, PublicationPolicy, RelationshipState,
     optional_part,
 };
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
@@ -476,7 +476,7 @@ impl PartPatch {
         // not part payloads.  They are metadata-only to inspect, so account
         // them before any State::of call can inflate a source member.
         if let Some((root_before, root_after)) =
-            RelationshipState::root(before, after, RelationshipPolicy::Deferred)?
+            RelationshipState::root(before, after, PublicationPolicy::Deferred)?
         {
             accounting.add_relationship_state(&root_before, true);
             accounting.add_relationship_state(&root_after, true);
@@ -671,10 +671,10 @@ impl PartPatch {
         let mut deltas = Vec::new();
         for name in names {
             let before = optional_part(before, &name)?
-                .map(|part| State::read(before, part, RelationshipPolicy::Deferred))
+                .map(|part| State::read(before, part, PublicationPolicy::Deferred))
                 .transpose()?;
             let after = optional_part(after, &name)?
-                .map(|part| State::read(after, part, RelationshipPolicy::Deferred))
+                .map(|part| State::read(after, part, PublicationPolicy::Deferred))
                 .transpose()?;
             if before != after {
                 deltas.push(Delta {
@@ -687,7 +687,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: RelationshipState::root(before, after, RelationshipPolicy::Deferred)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;
@@ -763,10 +763,10 @@ impl PartPatch {
 
         for name in changed_names {
             let before_state = optional_part(before, &name)?
-                .map(|part| State::read(before, part, RelationshipPolicy::Deferred))
+                .map(|part| State::read(before, part, PublicationPolicy::Deferred))
                 .transpose()?;
             let after_state = optional_part(after, &name)?
-                .map(|part| State::read(after, part, RelationshipPolicy::Deferred))
+                .map(|part| State::read(after, part, PublicationPolicy::Deferred))
                 .transpose()?;
             push(Delta {
                 name,
@@ -778,7 +778,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: RelationshipState::root(before, after, RelationshipPolicy::Deferred)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;

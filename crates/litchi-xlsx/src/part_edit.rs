@@ -19,10 +19,9 @@
 
 use std::collections::BTreeSet;
 
-use litchi_opc::patch::ContentTypesChange;
 use litchi_opc::patch::{
-    PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
-    optional_part, same_part,
+    ContentTypesChange, PartChange as Delta, PartState as State, PatchError, PublicationPolicy,
+    RelationshipState, optional_part, same_part,
 };
 use litchi_opc::{OpcPackage, PackURI, Part};
 
@@ -301,12 +300,12 @@ impl PartPatch {
             let before = before
                 .get_part(&name)
                 .ok()
-                .map(|part| State::read(before, part, RelationshipPolicy::TrackSource))
+                .map(|part| State::read(before, part, PublicationPolicy::TrackSource))
                 .transpose()?;
             let after = after
                 .get_part(&name)
                 .ok()
-                .map(|part| State::read(after, part, RelationshipPolicy::TrackSource))
+                .map(|part| State::read(after, part, PublicationPolicy::TrackSource))
                 .transpose()?;
             if before != after {
                 deltas.push(Delta {
@@ -318,7 +317,7 @@ impl PartPatch {
         }
         Self {
             deltas,
-            root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::TrackSource)?,
             content_types: None,
         }
         .with_manifests(before, after)
@@ -355,9 +354,9 @@ impl PartPatch {
                 Some(other) if same_part(before, part, after, other)? => {},
                 other => push(Delta {
                     name: name.clone(),
-                    before: Some(State::read(before, part, RelationshipPolicy::TrackSource)?),
+                    before: Some(State::read(before, part, PublicationPolicy::TrackSource)?),
                     after: other
-                        .map(|part| State::read(after, part, RelationshipPolicy::TrackSource))
+                        .map(|part| State::read(after, part, PublicationPolicy::TrackSource))
                         .transpose()?,
                 })?,
             }
@@ -368,14 +367,14 @@ impl PartPatch {
                 push(Delta {
                     name: part.partname().clone(),
                     before: None,
-                    after: Some(State::read(after, part, RelationshipPolicy::TrackSource)?),
+                    after: Some(State::read(after, part, PublicationPolicy::TrackSource)?),
                 })?;
             }
         }
         deltas.sort_unstable_by(|left, right| left.name.as_str().cmp(right.name.as_str()));
         Self {
             deltas,
-            root: RelationshipState::root(before, after, RelationshipPolicy::TrackSource)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::TrackSource)?,
             content_types: None,
         }
         .with_manifests(before, after)
@@ -423,7 +422,7 @@ impl PartPatch {
         }
         if let Some(change) = &self.content_types {
             change
-                .apply_to(source, &mut target, RelationshipPolicy::TrackSource)
+                .apply_to(source, &mut target, PublicationPolicy::TrackSource)
                 .map_err(content_types_error)?;
         }
         Ok(target)

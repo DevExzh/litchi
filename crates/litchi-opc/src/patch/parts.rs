@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{PatchError, RelationshipPolicy, RelationshipState};
+use super::{PatchError, PublicationPolicy, RelationshipState};
 use crate::{BlobPart, OpcError, OpcPackage, PackURI, Part, Result};
 
 /// Read a part, treating only a missing name as absence.
@@ -61,7 +61,7 @@ impl PartState {
     ///
     /// # Errors
     /// Propagates failures reading or authoring the relationship member.
-    pub fn read(package: &OpcPackage, part: &dyn Part, policy: RelationshipPolicy) -> Result<Self> {
+    pub fn read(package: &OpcPackage, part: &dyn Part, policy: PublicationPolicy) -> Result<Self> {
         Ok(Self {
             content_type: part.content_type().to_owned(),
             blob: part.blob_arc(),

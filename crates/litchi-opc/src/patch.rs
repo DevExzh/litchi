@@ -6,13 +6,14 @@
 mod content_types;
 mod family;
 mod graph;
-pub use content_types::ContentTypesChange;
 mod parts;
 mod relationships;
-pub use parts::{PartChange, PartState, optional_part, same_part};
-pub use relationships::{RelationshipPolicy, RelationshipState};
 mod staged;
+
+pub use content_types::ContentTypesChange;
 pub use graph::GraphPatch;
+pub use parts::{PartChange, PartState, optional_part, same_part};
+pub use relationships::{PublicationPolicy, RelationshipState};
 pub use staged::Staged;
 
 /// Failure when replaying a change against a package.

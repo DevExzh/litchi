@@ -14,10 +14,9 @@
 
 use std::sync::Arc;
 
-use litchi_opc::patch::ContentTypesChange;
 use litchi_opc::patch::{
-    PartChange as Delta, PartState as State, PatchError, RelationshipPolicy, RelationshipState,
-    optional_part, same_part,
+    ContentTypesChange, PartChange as Delta, PartState as State, PatchError, PublicationPolicy,
+    RelationshipState, optional_part, same_part,
 };
 use litchi_opc::{OpcPackage, PackURI, Part, SourceLimitKind};
 
@@ -205,9 +204,9 @@ impl PartPatch {
                 Some(other) if same_part(before, part, after, other)? => {},
                 other => push(Delta {
                     name: name.clone(),
-                    before: Some(State::read(before, part, RelationshipPolicy::Published)?),
+                    before: Some(State::read(before, part, PublicationPolicy::Published)?),
                     after: other
-                        .map(|part| State::read(after, part, RelationshipPolicy::Published))
+                        .map(|part| State::read(after, part, PublicationPolicy::Published))
                         .transpose()?,
                 })?,
             }
@@ -232,7 +231,7 @@ impl PartPatch {
                 push(Delta {
                     name: part.partname().clone(),
                     before: None,
-                    after: Some(State::read(after, part, RelationshipPolicy::Published)?),
+                    after: Some(State::read(after, part, PublicationPolicy::Published)?),
                 })?;
             }
         }
@@ -281,7 +280,7 @@ impl PartPatch {
                     })?;
             }
         }
-        let root = RelationshipState::root(before, after, RelationshipPolicy::Published)?;
+        let root = RelationshipState::root(before, after, PublicationPolicy::Published)?;
         let content_types = ContentTypesChange::between(before, after, &deltas)?;
         Ok(Self {
             deltas,
@@ -350,7 +349,7 @@ impl PartPatch {
         }
         if let Some(change) = &self.content_types {
             change
-                .apply_to(source, &mut target, RelationshipPolicy::Published)
+                .apply_to(source, &mut target, PublicationPolicy::Published)
                 .map_err(patch_error)?;
         }
         if let Some(validate) = validate {

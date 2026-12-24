@@ -179,7 +179,7 @@ impl ContentTypesChange {
         &self,
         source: &OpcPackage,
         target: &mut OpcPackage,
-        policy: super::RelationshipPolicy,
+        policy: super::PublicationPolicy,
     ) -> std::result::Result<(), PatchError> {
         let needs_restore = self.exact
             || self.after.retained.as_ref().is_some_and(|expected| {
@@ -190,7 +190,7 @@ impl ContentTypesChange {
                 let current = ContentTypesImage::publication_bytes(target)?;
                 let replacement = self.after.bytes_for(target)?;
                 if current != replacement
-                    || (policy == super::RelationshipPolicy::TrackSource
+                    || (policy == super::PublicationPolicy::TrackSource
                         && self.exact
                         && self.after.retained.is_some())
                 {

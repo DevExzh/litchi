@@ -24,7 +24,6 @@ macro_rules! graph_family {
             pub fn inverse(&self) -> Self {
                 Self(self.0.inverse())
             }
-
         }
     };
     ($what:literal, $patch:ty, $package:ty, $staged:ty, $error:ty) => {

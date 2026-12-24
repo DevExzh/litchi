@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use crate::{OpcPackage, PackURI, Relationships, Result, TargetMode};
 
-/// How a reversible change treats a relationship member.
+/// How a reversible change handles the XML of publication manifests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelationshipPolicy {
+pub enum PublicationPolicy {
     /// Compare and restore exact published bytes regardless of provenance.
     Published,
     /// Preserve the distinction between retained XML and authored output.
@@ -50,14 +50,14 @@ impl Image {
         package: &OpcPackage,
         owner: &PackURI,
         graph: &Relationships,
-        policy: RelationshipPolicy,
+        policy: PublicationPolicy,
     ) -> Result<(Self, bool)> {
         let retained = package.retained_relationships_xml(owner)?;
         let present = retained.as_ref().map_or_else(
             || owner.as_str() == "/" || !graph.is_empty(),
             |(_, present)| *present,
         );
-        if policy == RelationshipPolicy::Deferred {
+        if policy == PublicationPolicy::Deferred {
             return Ok((Self::Deferred(retained.map(|(xml, _)| xml)), present));
         }
         let source = retained.is_some();
@@ -65,7 +65,7 @@ impl Image {
             Some((bytes, _)) => bytes,
             None => package.authored_relationships_xml(owner, package.read_limits())?,
         };
-        let image = if policy == RelationshipPolicy::Published {
+        let image = if policy == PublicationPolicy::Published {
             Self::Published(bytes)
         } else if source {
             Self::Retained(bytes)
@@ -75,11 +75,11 @@ impl Image {
         Ok((image, present))
     }
 
-    fn policy(&self) -> RelationshipPolicy {
+    fn policy(&self) -> PublicationPolicy {
         match self {
-            Self::Published(_) => RelationshipPolicy::Published,
-            Self::Retained(_) | Self::Authored(_) => RelationshipPolicy::TrackSource,
-            Self::Deferred(_) => RelationshipPolicy::Deferred,
+            Self::Published(_) => PublicationPolicy::Published,
+            Self::Retained(_) | Self::Authored(_) => PublicationPolicy::TrackSource,
+            Self::Deferred(_) => PublicationPolicy::Deferred,
         }
     }
 
@@ -105,17 +105,17 @@ impl RelationshipState {
     /// # Errors
     /// Returns a source error if the retained relationship member cannot be read.
     pub fn read(package: &OpcPackage, owner: &PackURI, graph: &Relationships) -> Result<Self> {
-        Self::capture(package, owner, graph, RelationshipPolicy::Deferred)
+        Self::capture(package, owner, graph, PublicationPolicy::Deferred)
     }
 
     pub(super) fn capture(
         package: &OpcPackage,
         owner: &PackURI,
         graph: &Relationships,
-        policy: RelationshipPolicy,
+        policy: PublicationPolicy,
     ) -> Result<Self> {
         let (image, member_present) = Image::read(package, owner, graph, policy)?;
-        let entries = if owner.as_str() == "/" && policy == RelationshipPolicy::Published {
+        let entries = if owner.as_str() == "/" && policy == PublicationPolicy::Published {
             // Replay replaces the whole root member from its exact image.
             Vec::new()
         } else {
@@ -135,7 +135,7 @@ impl RelationshipState {
     pub fn root(
         before: &OpcPackage,
         after: &OpcPackage,
-        policy: RelationshipPolicy,
+        policy: PublicationPolicy,
     ) -> Result<Option<(Self, Self)>> {
         let owner = PackURI::new("/")?;
         let same_entries = before.rels().same_entries(after.rels());
@@ -147,7 +147,7 @@ impl RelationshipState {
             Self::capture(after, &owner, after.rels(), policy)?,
         );
         Ok(
-            (policy == RelationshipPolicy::Deferred || !same_entries || pair.0 != pair.1)
+            (policy == PublicationPolicy::Deferred || !same_entries || pair.0 != pair.1)
                 .then_some(pair),
         )
     }
@@ -181,6 +181,17 @@ impl RelationshipState {
         self.matches(package, &PackURI::new("/")?, package.rels())
     }
 
+    fn matches_entries(&self, graph: &Relationships) -> bool {
+        graph.len() == self.entries.len()
+            && self.entries.iter().all(|state| {
+                graph.get(&state.id).is_some_and(|candidate| {
+                    candidate.reltype() == state.kind
+                        && candidate.target_ref() == state.target
+                        && candidate.target_mode() == state.mode
+                })
+            })
+    }
+
     pub(super) fn matches(
         &self,
         package: &OpcPackage,
@@ -188,18 +199,11 @@ impl RelationshipState {
         graph: &Relationships,
     ) -> Result<bool> {
         let root = owner.as_str() == "/";
-        if !(root && matches!(self.image, Image::Published(_)))
-            && (graph.len() != self.entries.len()
-                || !self.entries.iter().all(|state| {
-                    graph.get(&state.id).is_some_and(|candidate| {
-                        candidate.reltype() == state.kind
-                            && candidate.target_ref() == state.target
-                            && candidate.target_mode() == state.mode
-                    })
-                }))
-        {
+        let image_only = root && matches!(self.image, Image::Published(_));
+        if !image_only && !self.matches_entries(graph) {
             return Ok(false);
         }
+        // An authored root is replayed by rebuilding its typed edges.
         if root && matches!(self.image, Image::Authored(_)) {
             return Ok(true);
         }
@@ -207,15 +211,15 @@ impl RelationshipState {
         if self.member_present != present {
             return Ok(false);
         }
-        match (&self.image, current) {
+        match (&self.image, &current) {
             (Image::Deferred(_), _) if !present => Ok(true),
             (Image::Deferred(None), Image::Deferred(Some(bytes)))
             | (Image::Deferred(Some(bytes)), Image::Deferred(None)) => {
                 let authored = package.authored_relationships_xml(owner, package.read_limits())?;
                 Ok(authored.as_slice() == bytes.as_slice())
             },
-            (Image::Authored(expected), Image::Retained(actual)) => Ok(*expected == actual),
-            (expected, current) => Ok(*expected == current),
+            (Image::Authored(expected), Image::Retained(actual)) => Ok(expected == actual),
+            (expected, current) => Ok(expected == current),
         }
     }
 
@@ -229,10 +233,6 @@ impl RelationshipState {
             )?;
         }
         Ok(())
-    }
-
-    pub(super) fn same_image(&self, other: &Self) -> bool {
-        self.member_present == other.member_present && self.image == other.image
     }
 
     fn replace(
@@ -290,7 +290,7 @@ impl RelationshipState {
         if matches!(self.image, Image::Deferred(_)) {
             self == other
         } else {
-            self.same_image(other)
+            self.member_present == other.member_present && self.image == other.image
         }
     }
 }

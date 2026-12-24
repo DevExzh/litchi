@@ -14,23 +14,19 @@
 
 use std::sync::Arc;
 
-use crate::OpcPackage;
-use crate::packuri::PackURI;
-use crate::part::{BlobPart, Part};
-use crate::rel::Relationships;
-
 use super::{PartChange, PatchError, optional_part};
-use crate::Result;
+use crate::{BlobPart, OpcPackage, PackURI, Part, Relationships, Result};
 
-/// One part's complete observable state.
+/// Keep the source relationship collection intact, including IDs that were
+/// admitted on read but could not be created as new relationships.
 #[derive(Clone)]
-struct PartState {
+struct SemanticState {
     content_type: Arc<str>,
     blob: Arc<Vec<u8>>,
     rels: Arc<Relationships>,
 }
 
-impl PartState {
+impl SemanticState {
     fn of(part: &dyn Part) -> Result<Self> {
         part.ensure_payload()?;
         Ok(Self {
@@ -56,9 +52,9 @@ impl PartState {
     }
 }
 
-impl PartChange<PartState> {
+impl PartChange<SemanticState> {
     fn same(&self, other: &Self) -> bool {
-        fn same_state(left: Option<&PartState>, right: Option<&PartState>) -> bool {
+        fn same_state(left: Option<&SemanticState>, right: Option<&SemanticState>) -> bool {
             match (left, right) {
                 (Some(left), Some(right)) => left.same(right),
                 (None, None) => true,
@@ -71,10 +67,13 @@ impl PartChange<PartState> {
     }
 }
 
-/// The exact before and after state of everything an edit changed.
+/// Reversible changes to payloads, content types and typed relationships.
+///
+/// Checks the unchanged owners of changed parts. Edits to XML spelling
+/// alone are outside this semantic patch.
 #[derive(Clone, Default)]
 pub struct GraphPatch {
-    parts: Arc<[PartChange<PartState>]>,
+    parts: Arc<[PartChange<SemanticState>]>,
     package_rels: Option<Arc<(Relationships, Relationships)>>,
     /// Unchanged owners of a changed part (their relationships target it):
     /// the topology the change was made in. `None` is the package itself.
@@ -92,8 +91,12 @@ impl GraphPatch {
     pub fn between(base: &OpcPackage, next: &OpcPackage) -> Result<Self> {
         let mut parts = Vec::new();
         for name in next.changed_parts(base) {
-            let before = optional_part(base, &name)?.map(PartState::of).transpose()?;
-            let after = optional_part(next, &name)?.map(PartState::of).transpose()?;
+            let before = optional_part(base, &name)?
+                .map(SemanticState::of)
+                .transpose()?;
+            let after = optional_part(next, &name)?
+                .map(SemanticState::of)
+                .transpose()?;
             let change = PartChange {
                 name,
                 before,
@@ -167,7 +170,7 @@ impl GraphPatch {
             }
         }
         for change in self.parts.iter() {
-            change.check_with(package, PartState::matches)?;
+            change.check_with(package, SemanticState::matches)?;
         }
         Ok(())
     }
@@ -270,7 +273,7 @@ impl GraphPatch {
 fn owners_of(
     base: &OpcPackage,
     next: &OpcPackage,
-    parts: &[PartChange<PartState>],
+    parts: &[PartChange<SemanticState>],
     package_rels_changed: bool,
 ) -> Vec<(Option<PackURI>, Arc<(Relationships, Relationships)>)> {
     let mut owners = Vec::new();
