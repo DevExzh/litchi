@@ -173,7 +173,7 @@ impl Scripts {
             .or(defaults.primary)
             .unwrap_or(0);
         let languages = source.model().language_defaults();
-        let lang = |n: Option<LanguageId>| n.unwrap_or(LanguageId::UNDEFINED).value();
+
         let values = [
             latin,
             latin,
@@ -184,12 +184,23 @@ impl Scripts {
                 .unwrap_or(latin),
             size.map_or(24, NonZeroU16::get),
             0,
-            lang(languages.primary),
-            lang(languages.east_asian),
-            lang(languages.complex_script),
         ];
-        for (i, n) in values.into_iter().enumerate() {
-            if old.get(i).is_some() && self.get(i).is_none() {
+        // A sparse style and a document without a default language leave
+        // the run's language alone. 1024 would explicitly disable it.
+        let ids = [
+            languages.primary,
+            languages.east_asian,
+            languages.complex_script,
+        ];
+        let defaults = values
+            .into_iter()
+            .map(Some)
+            .chain(ids.map(|id| id.map(LanguageId::value)));
+        for (i, value) in defaults.enumerate() {
+            if let Some(n) = value
+                && old.get(i).is_some()
+                && self.get(i).is_none()
+            {
                 self.set(i, n);
             }
         }

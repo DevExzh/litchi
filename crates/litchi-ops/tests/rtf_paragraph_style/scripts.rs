@@ -416,3 +416,21 @@ fn an_equal_theme_is_a_noop_across_named_style_variants() {
             .is_err()
     );
 }
+
+#[test]
+fn sparse_list_styles_preserve_the_language_of_grouped_runs() {
+    let raw = include_bytes!(
+        "../../../../test-data/libreoffice-core/sw/qa/extras/rtfimport/data/tdf108947.rtf"
+    );
+    let f = open_bytes(raw.as_slice()).unwrap();
+    for (i, style) in [(1, "Star List"), (6, "Hand List")] {
+        let path = format!("/body/p[{i}]");
+        let next = f
+            .set(path.as_str(), props! {Key::wire("style")=>style})
+            .unwrap();
+        assert_eq!(value(&next, &path, "style"), style);
+        let run = format!("{path}/r[1]");
+        assert_eq!(value(&next, &run, "lang.latin"), "en-CA");
+        assert_eq!(next.text().unwrap(), f.text().unwrap());
+    }
+}
