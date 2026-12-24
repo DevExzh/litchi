@@ -471,16 +471,16 @@ pub const CRITERIA0: PropKey<Text> = PropKey::new("criteria0");
 /// `crop` (string): picture in docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP: PropKey<Text> = PropKey::new("crop");
 
-/// `cropBottom` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
+/// `cropBottom` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
-/// `cropLeft` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
+/// `cropLeft` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
-/// `cropRight` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
+/// `cropRight` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
-/// `cropTop` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsx.
+/// `cropTop` (number | string): picture in docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
 /// `crossBetween` (string): chart in docx, pptx, xlsb, xlsx.
@@ -7877,19 +7877,19 @@ pub mod picture {
     pub const CROP: PropKey<Text> = PropKey::new("crop");
 
     /// `cropBottom` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_BOTTOM: PropKey<f64> = PropKey::new("cropBottom");
 
     /// `cropLeft` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_LEFT: PropKey<f64> = PropKey::new("cropLeft");
 
     /// `cropRight` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_RIGHT: PropKey<f64> = PropKey::new("cropRight");
 
     /// `cropTop` (number | string), scoped to the `picture` element.
-    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsx.
+    /// Declared by docx, odp, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
@@ -14364,6 +14364,12 @@ pub mod xlsb {
         /// `width` in `xlsb`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<f64> = PropKey::new("width");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `opacity` in `xlsb`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const OPACITY: PropKey<f64> = PropKey::new("opacity");
     }
     pub mod run {
         use super::super::*;

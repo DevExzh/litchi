@@ -1459,4 +1459,6 @@ fn source_not_retained() -> Error {
 }
 
 #[cfg(test)]
+mod table_batch_tests;
+#[cfg(test)]
 mod tests;
