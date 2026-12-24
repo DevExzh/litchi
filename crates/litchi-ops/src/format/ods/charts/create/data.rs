@@ -78,7 +78,6 @@ pub(super) fn build(
         ..Default::default()
     });
     let mut styles = String::new();
-    let mut series_styles = Vec::new();
     let (name, (row, col, end, last)) = if let Some(range) = range {
         if input.data.is_some() || !input.numbered.is_empty() || input.categories.is_some() {
             return Err(Error::new(
@@ -137,13 +136,6 @@ pub(super) fn build(
             ));
         }
         definition.cached_table = Some(cache(&spec, n as u32, xy));
-        for (i, s) in spec.series().iter().enumerate() {
-            series_styles.push(s.color.map(|_| format!("s{i}")));
-            if let Some(color) = s.color {
-                let rgb = color.rgb();
-                styles.push_str(&format!(r##"<style:style style:name="s{i}" style:family="chart"><style:graphic-properties draw:fill="solid" draw:fill-color="#{rgb}" svg:stroke-color="#{rgb}"/></style:style>"##));
-            }
-        }
         (
             "local-table".into(),
             (0, 0, n as u32, spec.series().len() as u32),
@@ -223,7 +215,6 @@ pub(super) fn build(
             }),
             values_cell_range_address: Some(values(c)),
             label_cell_address: Some(address(&name, (row, c, row, c))),
-            style_name: series_styles.get_mut(i as usize).and_then(Option::take),
             ..Default::default()
         };
         if xy {
@@ -242,18 +233,14 @@ pub(super) fn build(
     }
     let mut xml =
         serialize_content(&definition).map_err(|_| invalid("data", "invalid chart content"))?;
-    // The shared writer emits the chart body. Calc reads grouping and
-    // series colors from automatic styles immediately before it.
+    // Calc reads the plot and axis styles before the chart body.
     if !styles.is_empty() {
         let at = xml
             .find("<office:body>")
             .ok_or_else(|| invalid("data", "missing ODF chart body"))?;
         xml.insert_str(
             at,
-            &format!(
-                r#"<office:automatic-styles xmlns:draw="{}">{styles}</office:automatic-styles>"#,
-                namespace::DRAWNS
-            ),
+            &format!("<office:automatic-styles>{styles}</office:automatic-styles>"),
         );
     }
     Ok(Frame { range, bounds, xml })

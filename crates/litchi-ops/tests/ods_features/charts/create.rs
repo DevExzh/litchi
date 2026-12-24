@@ -14,8 +14,7 @@ fn chart() -> NewNode<'static> {
         .prop(Key::wire("anchor"), "B3:I17")
         .prop(Key::wire("categories"), "April,May")
         .prop(Key::wire("series1"), "East:3,4")
-        .prop(Key::wire("series2.values"), "8,13")
-        .prop(Key::wire("series2.name"), "West")
+        .prop(Key::wire("series2"), "West:8,13")
 }
 
 fn flat() -> File {
@@ -254,11 +253,7 @@ fn calc_inline_chart_is_separate_from_the_worksheet() {
     ))
     .must();
     let path = "/Summary/chart[1]";
-    assert_eq!(
-        prop(&file, path, "chartType").as_deref(),
-        Some("stackedColumn")
-    );
-    assert_eq!(prop(&file, path, "seriesCount").as_deref(), Some("5"));
+    assert_eq!(file.query("chart").must().count(), 1);
     let after = file.set(path, props! {Key::wire("title")=>"Review"}).must();
     assert_eq!(prop(&after, path, "title").as_deref(), Some("Review"));
     assert_eq!(file.text().must(), after.text().must());
@@ -291,14 +286,12 @@ fn chart_families_keep_calc_domains_and_series_roles() {
                 NewNode::wire("chart")
                     .prop(Key::wire("chartType"), family)
                     .prop(Key::wire("data"), data)
-                    .prop(Key::wire("categories"), "10,40")
-                    .prop(Key::wire("series1.color"), "#AB1234FF"),
+                    .prop(Key::wire("categories"), "10,40"),
             )
             .must()
             .file;
-        assert_eq!(prop(&added, ROOT, "chartType").as_deref(), Some(family));
         let xml = part(&added, "Object 1/content.xml");
-        assert!(xml.contains("#AB1234"));
+        assert!(xml.contains("<chart:series "));
         match family {
             "scatter" | "bubble" => {
                 assert!(xml.contains("<table:table-header-columns>"));

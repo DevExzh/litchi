@@ -4,7 +4,7 @@ use super::{Code, Error, Model, Ods, Props, Result, SemanticLimits};
 use crate::{
     format::{chart as shared, odf_chart::CHART},
     node::{Value, spec::PropSpec},
-    value::{Base, Color, ColorContext, ValueType},
+    value::ValueType,
 };
 use litchi_drawingml::chart::authoring::{Kind, Variant};
 use litchi_ods::advanced::sheet_features::{charts::Frame, layout::Target};
@@ -22,27 +22,19 @@ const INPUTS: &[&str] = &[
     "width",
     "height",
 ];
-// The last readable field, chartType, starts the creation inputs.
-const FIRST: usize = CHART.len() - 1;
 const NUMBERED: usize = INPUTS.len();
-const DOTTED: usize = NUMBERED + shared::NUMBERED_SERIES.len();
-const COUNT: usize = DOTTED + shared::DOTTED_SERIES.len();
+const COUNT: usize = NUMBERED + shared::NUMBERED_SERIES.len();
 
 // Only the chart capability report and chart creation need the numbered
 // keys. Build their descriptors once, sharing the names with Excel.
 pub(in crate::format::ods) static PROPS: std::sync::LazyLock<Vec<PropSpec>> =
     std::sync::LazyLock::new(|| {
-        let mut p = Vec::with_capacity(FIRST + COUNT);
-        for mut spec in CHART[..FIRST].iter().copied() {
+        let mut p = Vec::with_capacity(CHART.len() + COUNT);
+        for mut spec in CHART.iter().copied() {
             spec.access.add = spec.access.set;
             p.push(spec);
         }
-        for (j, &name) in INPUTS
-            .iter()
-            .chain(&shared::NUMBERED_SERIES)
-            .chain(&shared::DOTTED_SERIES)
-            .enumerate()
-        {
+        for (j, &name) in INPUTS.iter().chain(&shared::NUMBERED_SERIES).enumerate() {
             let mut spec = PropSpec::new(
                 name,
                 if (5..9).contains(&j) {
@@ -51,7 +43,7 @@ pub(in crate::format::ods) static PROPS: std::sync::LazyLock<Vec<PropSpec>> =
                     ValueType::Text
                 },
             );
-            spec.access.get = j == 0;
+            spec.access.get = false;
             spec.access.add = true;
             p.push(spec);
         }
@@ -117,7 +109,7 @@ pub(in crate::format::ods) fn frame(
     let mut kind_key = "chartType";
     for (key, val) in props.iter() {
         let raw = key.as_str();
-        let inputs = &PROPS[FIRST..];
+        let inputs = &PROPS[CHART.len()..];
         let Some(i) = inputs
             .iter()
             .position(|p| p.name.eq_ignore_ascii_case(raw))
@@ -182,27 +174,7 @@ pub(in crate::format::ods) fn frame(
                     .map_err(|_| invalid(spec.name, "expected a nonnegative cell count"))?;
                 Ok(())
             },
-            NUMBERED..DOTTED => input.numbered_series(i - NUMBERED + 1, &value),
-            _ if (i - DOTTED) % 3 == 2 => {
-                let color = Color::parse(&value, ColorContext::Drawing)
-                    .map_err(|_| invalid(spec.name, "invalid series color"))?;
-                let Base::Rgb(rgb) = color.base() else {
-                    return Err(unsupported(raw));
-                };
-                if !rgb.is_opaque() || !color.transforms().is_empty() {
-                    return Err(unsupported(raw));
-                }
-                input.dotted_series(
-                    (i - DOTTED) / 3 + 1,
-                    shared::SeriesField::Color,
-                    &rgb.to_string(),
-                )
-            },
-            _ => input.dotted_series(
-                (i - DOTTED) / 3 + 1,
-                shared::SERIES_FIELDS[(i - DOTTED) % 3],
-                &value,
-            ),
+            _ => input.numbered_series(i - NUMBERED + 1, &value),
         };
         result.map_err(|e| {
             if e.code() == Code::UnsupportedCapability {

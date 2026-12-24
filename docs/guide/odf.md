@@ -58,9 +58,8 @@ litchi remove sales.ods '/Sheet1/chart[1]'
 
 For data held inside the chart, use `data=East:3,4;West:8,13` with
 `categories=April,May`. You can also give each series separately using
-`series1=East:3,4`, `series2.name=West` and `series2.values=8,13`.
-Use equal numbers of points in every series. A series can have an opaque
-RGB color such as `series1.color=#2266AA`.
+`series1=East:3,4` and `series2=West:8,13`. Use equal numbers of points in
+every series. The numbered keys run from `series1` through `series20`.
 
 The default chart is a column chart. You can also choose `bar`, `line`,
 `area`, `pie`, `doughnut`, `scatter`, `bubble`, `radar`, `stock` or
