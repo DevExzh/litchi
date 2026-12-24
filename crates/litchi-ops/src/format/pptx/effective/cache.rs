@@ -11,7 +11,7 @@ use litchi_opc::{
     constants::{content_type as ct, relationship_type as rt},
 };
 use litchi_pptx::{
-    opened::{TextStyle, TextStyles},
+    opened::{TableTextStyles, TextStyle, TextStyles},
     presentation,
     shape::owned,
 };
@@ -53,6 +53,8 @@ struct Parts {
     defaults: Option<TextStyles>,
     slides: Vec<Option<(Links, Option<Map>)>>,
     local: Option<Local>,
+    table: Option<Table>,
+    catalog: Option<Arc<TableTextStyles>>,
     overrides: Vec<(PackURI, Option<Arc<Override>>)>,
     layouts: Vec<Parent>,
     masters: Vec<Parent>,
@@ -196,7 +198,82 @@ fn parent(
     (style, next)
 }
 
+pub(super) struct Table {
+    key: (u32, Position),
+    pub size: (usize, usize),
+    pub properties: litchi_pptx::table::Properties,
+    pub styles: Option<Arc<TableTextStyles>>,
+}
+
+impl Pptx {
+    fn table_styles(&self) -> TableTextStyles {
+        let rels = match &self.0.owner {
+            PptxOwner::Source(p) => p
+                .source_backed_package()
+                .main_document_part()
+                .ok()
+                .map(|p| p.rels()),
+            PptxOwner::Eager(p) => p
+                .opc()
+                .ok()
+                .and_then(|opc| opc.main_document_part().ok())
+                .map(|p| p.rels()),
+        };
+        let mut styles = TableTextStyles::default();
+        if let Some(uri) = rels.and_then(|r| target(r, rt::TABLE_STYLES)) {
+            self.read_style_part(&uri, ct::PML_TABLE_STYLES, &mut |xml, _| {
+                styles = TableTextStyles::read(xml).unwrap_or_default();
+            });
+        }
+        styles
+    }
+}
+
 impl Parts {
+    fn select_table(&mut self, file: &Pptx, tree: &TreeItem, slide: u32) {
+        let key = (slide, tree.handle.position());
+        if self.table.as_ref().is_some_and(|t| t.key == key) {
+            return;
+        }
+        let mut info = Table {
+            key,
+            size: (0, 0),
+            properties: Default::default(),
+            styles: None,
+        };
+        if let Ok(table) = tree.handle.table()
+            && let Ok(props) = table.properties()
+            && let Ok(rows) = table.rows()
+        {
+            info.properties = props.unwrap_or_default();
+            info.size = (rows.len(), rows.first().map_or(0, |row| row.cell_count()));
+            if info.properties.style_id.is_some() {
+                info.styles = Some(
+                    self.catalog
+                        .get_or_insert_with(|| Arc::new(file.table_styles()))
+                        .clone(),
+                );
+            } else if table
+                .xml()
+                .is_ok_and(|xml| memchr::memmem::find(xml, b"tableStyle").is_some())
+            {
+                info.styles = Some(Arc::new(
+                    tree.handle
+                        .view()
+                        .self_contained_xml()
+                        .ok()
+                        .and_then(|xml| TableTextStyles::read(&xml).ok())
+                        .unwrap_or_default(),
+                ));
+            }
+        } else {
+            // The style might supply character properties, even when its
+            // region switches or table dimensions could not be read.
+            info.styles = Some(Arc::default());
+        }
+        self.table = Some(info);
+    }
+
     fn theme_override(&mut self, file: &Pptx, uri: &PackURI) -> Option<Arc<Override>> {
         if let Some((_, theme)) = self.overrides.iter().find(|e| &e.0 == uri) {
             return theme.clone();
@@ -239,6 +316,7 @@ pub(super) struct Context<'a> {
     pub fonts: Option<&'a FontSet>,
     pub palette: Option<&'a Palette>,
     pub local: &'a TextStyle,
+    pub table: Option<&'a Table>,
 }
 
 pub(super) fn with_styles(
@@ -263,7 +341,7 @@ pub(super) fn with_styles(
     // Runs of one shape share its list style. Retain only the most recent
     // body so a selector never pins all the slide scenes or text runs.
     let key = (slide, tree.handle.position(), cell);
-    if !parts.local.as_ref().is_some_and(|l| l.key == key) {
+    if parts.local.as_ref().is_none_or(|l| l.key != key) {
         let local = match cell {
             Some((row, col)) => tree
                 .handle
@@ -283,6 +361,9 @@ pub(super) fn with_styles(
             key,
             style: local.local,
         });
+    }
+    if cell.is_some() {
+        parts.select_table(file, tree, slide);
     }
     let position = slide as usize;
     if parts.slides.len() <= position {
@@ -358,5 +439,6 @@ pub(super) fn with_styles(
         fonts,
         palette,
         local: &local.style,
+        table: parts.table.as_ref(),
     })
 }

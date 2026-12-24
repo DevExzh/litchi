@@ -129,6 +129,21 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
             for para in layer.paragraphs(level) {
                 layers.push((path, Some(para), para.default_run.as_deref()));
             }
+            if path == "/tc/txBody/lstStyle"
+                && let Some((row, col)) = cell
+                && let Some(table) = cx.table
+                && let Some(styles) = &table.styles
+            {
+                if let Some(regions) =
+                    styles.cell(&table.properties, (row as usize, col as usize), table.size)
+                {
+                    for (name, run) in regions {
+                        layers.push((name, None, Some(run)));
+                    }
+                } else {
+                    layers.push(("", None, None));
+                }
+            }
             if let Some(r) = layer.reference.as_deref() {
                 let from = match path {
                     "/slideLayout/placeholder" => "/slideLayout/placeholder/style/fontRef",
@@ -139,10 +154,14 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
             }
         }
         let mut size = None;
-        for i in 0..COUNT {
+        'properties: for i in 0..COUNT {
             let mut source = "/theme";
             let mut rendered = None;
             for &(path, para, character) in &layers {
+                // A missing table style can override these character values only.
+                if path.is_empty() && matches!(i,0..=3|5..=7) {
+                    continue 'properties;
+                }
                 if i == COLOR
                     && let Some(run) = character
                 {
@@ -195,7 +214,11 @@ pub(super) fn read(node: &Node<'_>, props: &Props<'_>) -> Values {
             };
             if rendered.is_some() && direct.and_then(|key| props.get(key)) != rendered {
                 values[i] = rendered;
-                values[COUNT + i] = Some(Value::Token(source));
+                values[COUNT + i] = Some(if source.starts_with('/') {
+                    Value::Token(source)
+                } else {
+                    Value::Text(Cow::Owned(format!("/tableStyle/{source}")))
+                });
             }
         }
     });

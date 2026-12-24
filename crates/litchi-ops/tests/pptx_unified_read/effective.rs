@@ -425,6 +425,7 @@ fn mixed_shape_values_are_visible_and_placeholder_filters_agree_with_get() {
         for query in [
             "placeholder[phIndex=1]",
             "placeholder[phIndex]",
+            "placeholder[phIndex=1][inheritedFrom=layout]",
             "placeholder[inheritedFrom=layout]",
         ] {
             let paths = super::query_paths(&file, query);
@@ -507,5 +508,165 @@ fn transforms_apply_to_resolved_colour_or_hide_the_key() {
             "{change_xml}"
         );
         assert!(property(&node, "effective.font").is_none());
+    }
+}
+
+#[test]
+fn text_in_a_table_follows_its_active_regions() {
+    const TABLE: &str = "/ppt/tableStyles.xml";
+    let original = fixture("microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    let cell = |row, col| format!("/slide[3]/table[1]/tr[{row}]/tc[{col}]/paragraph[1]/run[1]");
+    for file in files(original.clone()) {
+        expect(
+            &file,
+            &cell(1, 1),
+            &[
+                ("effective.color", "#FFFFFF"),
+                ("effective.bold", "true"),
+                ("effective.color.src", "/tableStyle/firstRow"),
+            ],
+        );
+        expect(
+            &file,
+            &cell(2, 2),
+            &[
+                ("effective.color", "#000000"),
+                ("effective.color.src", "/tableStyle/wholeTbl"),
+            ],
+        );
+    }
+    let id = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}";
+    let b = change(
+        &original,
+        "/ppt/slides/slide3.xml",
+        r#"firstRow="1" bandRow="1""#,
+        r#"firstRow="1" lastRow="1" firstCol="1" lastCol="1" bandRow="1""#,
+    );
+    let b = change(
+        &b,
+        TABLE,
+        "<a:wholeTbl>",
+        r#"<a:band1H><a:tcTxStyle b="off"><a:srgbClr val="123456"/></a:tcTxStyle></a:band1H><a:band2H><a:tcTxStyle i="on"><a:srgbClr val="ABCDEF"/></a:tcTxStyle></a:band2H><a:wholeTbl>"#,
+    );
+    let file = litchi_ops::open_bytes(b).unwrap();
+    for (r, c, region) in [
+        (2, 1, "firstCol"),
+        (2, 3, "lastCol"),
+        (4, 2, "lastRow"),
+        (2, 2, "band1H"),
+        (3, 2, "band2H"),
+    ] {
+        expect(
+            &file,
+            &cell(r, c),
+            &[("effective.color.src", &format!("/tableStyle/{region}"))],
+        );
+    }
+    expect(&file, &cell(2, 2), &[("effective.bold", "false")]);
+    expect(&file, &cell(3, 2), &[("effective.italic", "true")]);
+
+    let unknown = change(
+        &original,
+        "/ppt/slides/slide3.xml",
+        id,
+        "{12345678-1111-2222-3333-444444444444}",
+    );
+    let file = litchi_ops::open_bytes(unknown).unwrap();
+    let n = file.get(cell(1, 1).as_str()).unwrap();
+    for key in [
+        "effective.color",
+        "effective.font",
+        "effective.bold",
+        "effective.color.src",
+    ] {
+        assert!(property(&n, key).is_none(), "{key}");
+    }
+    assert!(property(&n, "effective.size").is_some());
+}
+
+#[test]
+fn slide_and_layout_theme_overrides_are_composed_by_scheme() {
+    use std::io::{Cursor, Write};
+    let mut bytes = fixture("ooxml/pptx/shapes.pptx");
+    let relation = r#"<Relationship Id="rIdOverride" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/themeOverride" Target="../theme/override"#;
+    for (i, rels) in [
+        "ppt/slideLayouts/_rels/slideLayout7.xml.rels",
+        "ppt/slides/_rels/slide1.xml.rels",
+    ]
+    .iter()
+    .enumerate()
+    {
+        bytes = change(
+            &bytes,
+            rels,
+            "</Relationships>",
+            &format!(r#"{relation}{i}.xml"/></Relationships>"#),
+        );
+        bytes = change(
+            &bytes,
+            "[Content_Types].xml",
+            "</Types>",
+            &format!(
+                r#"<Override PartName="/ppt/theme/override{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.themeOverride+xml"/></Types>"#
+            ),
+        );
+    }
+    let mut input = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..input.len() {
+        out.raw_copy_file(input.by_index(i).unwrap()).unwrap();
+    }
+    let base = std::io::read_to_string(input.by_name("ppt/theme/theme1.xml").unwrap()).unwrap();
+    let section = |tag: &str| {
+        let start = base.find(&format!("<a:{tag} ")).unwrap();
+        let close = format!("</a:{tag}>");
+        &base[start..base.find(&close).unwrap() + close.len()]
+    };
+    let colors = section("clrScheme").replace("000000", "AA00AA");
+    let fonts = section("fontScheme").replace("Calibri", "Fixture");
+    for (i, body) in [fonts, colors].iter().enumerate() {
+        out.start_file(
+            format!("ppt/theme/override{i}.xml"),
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        write!(out,r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{body}</a:themeOverride>"#).unwrap();
+    }
+    for file in files(out.finish().unwrap().into_inner()) {
+        expect(
+            &file,
+            "/slide[1]/shape[1]",
+            &[
+                ("effective.font", "Fixture"),
+                ("effective.color", "#AA00AA"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn unresolved_table_styles_do_not_mask_the_cells_own_defaults() {
+    let bytes = change(
+        &fixture("ooxml/pptx/shapes.pptx"),
+        SLIDE,
+        "<a:tableStyleId>",
+        "<a:tableStyleId>missing",
+    );
+    let bytes = change(
+        &bytes,
+        SLIDE,
+        "<a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" dirty=\"0\" smtClean=\"0\"/><a:t>Column1",
+        r#"<a:lstStyle><a:defPPr><a:defRPr b="1"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:defRPr></a:defPPr></a:lstStyle><a:p><a:r><a:rPr lang="en-US"/><a:t>Column1"#,
+    );
+    for file in files(bytes) {
+        expect(
+            &file,
+            "/slide[1]/table[1]/tr[1]/tc[1]/paragraph[1]/run[1]",
+            &[
+                ("effective.color", "#112233"),
+                ("effective.color.src", "/tc/txBody/lstStyle"),
+                ("effective.bold", "true"),
+            ],
+        );
     }
 }

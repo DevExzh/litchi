@@ -1,5 +1,8 @@
 //! Inherited DrawingML paragraph and character properties.
 
+mod table;
+pub use table::TableTextStyles;
+
 use super::{Node, children, element_attribute, element_scope, guard, root};
 use crate::authoring::placeholder_family;
 use crate::presentation_properties::metadata::color_map::Map;
