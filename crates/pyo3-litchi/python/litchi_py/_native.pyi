@@ -978,6 +978,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Animation],
+        props: Optional[_v.AnimationProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Audio],
         props: Optional[_v.AudioProps] = None,
         *,
@@ -2097,6 +2108,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.AbstractNum],
         props: Optional[_v.AbstractNumProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Animation],
+        props: Optional[_v.AnimationProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,

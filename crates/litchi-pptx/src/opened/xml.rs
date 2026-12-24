@@ -1565,7 +1565,7 @@ pub(super) fn empty_run(
 
 /// `xml` with `replaced` (inside `owner`) replaced by `replacement`, and the
 /// owner's new range.
-fn splice(
+pub(super) fn splice(
     xml: &[u8],
     owner: &Range<usize>,
     replaced: Range<usize>,
@@ -2607,8 +2607,12 @@ pub(super) fn remove_selected(
         max_output_bytes,
         reference.map(|bytes| (bytes, shape_limits)),
     )?;
-    validate_shape_removal_dependencies(&candidate, removed_identities)?;
-
+    let candidate = super::transaction::animation::remove_targets(
+        xml,
+        candidate,
+        removed_identities,
+        max_output_bytes,
+    )?;
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
     if published.is_rewritten()
         || published.len().checked_add(removed_identities.len()) != Some(original.len())

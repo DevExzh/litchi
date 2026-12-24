@@ -754,7 +754,9 @@ impl<'f> Nav<'f> {
                 super::elements::animation_items(nav.file, s.position, None)?,
                 select,
             )),
-            (Item::Tree(t), Kind::Animation) if matches!(t.kind, Kind::Shape | Kind::Chart) => {
+            (Item::Tree(t), Kind::Animation)
+                if matches!(t.kind, Kind::Shape | Kind::Chart | Kind::Picture) =>
+            {
                 let Some(slide) = t.container.slide() else {
                     return Ok(Lookup::NotApplicable);
                 };
