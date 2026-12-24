@@ -267,9 +267,13 @@ src/table/appearance/wire.rs raw
 src/table/cells/control.rs raw
 src/table/cells/currency_format.rs raw
 src/table/cells/date_time_format.rs raw
-src/table/cells/dependency.rs lazy buffa_numbers_table_cell_dependency_generated
+src/table/cells/dependency.rs raw
+src/table/cells/dependency/coordinates.rs lazy buffa_numbers_table_cell_dependency_generated
+src/table/cells/dependency/engine.rs lazy buffa_numbers_table_cell_dependency_generated
 src/table/cells/dependency/inbound.rs raw
+src/table/cells/dependency/records.rs lazy buffa_numbers_table_cell_dependency_generated
 src/table/cells/dependency/removal.rs raw
+src/table/cells/dependency/tests.rs test
 src/table/cells/duration_format.rs raw
 src/table/cells/fraction_format.rs raw
 src/table/cells/mod.rs structural
