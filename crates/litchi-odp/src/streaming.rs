@@ -23,6 +23,7 @@
 //! The source may be polled once beyond `max_slides` to distinguish exact
 //! exhaustion from excess input; no further items are requested after refusal.
 
+use litchi_core::xml::is_xml_char;
 use std::{
     error::Error as StdError,
     fmt,
@@ -1354,20 +1355,13 @@ fn validate_plain_text(
         if let Err(error) = context.check() {
             return Err(PlainTextFailure::Execution(error));
         }
-        if !is_xml10_character(character) {
+        if !is_xml_char(character) {
             return Err(PlainTextFailure::Invalid(Error::InvalidFormat(
                 "ODP plain slide contains an XML 1.0-incompatible character".to_string(),
             )));
         }
     }
     Ok(())
-}
-
-const fn is_xml10_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 enum PlainTextFailure {
