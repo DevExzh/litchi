@@ -1,6 +1,22 @@
 use super::prelude::*;
 
 impl Document {
+    /// Read a layout operand even if an unrelated field or a producer
+    /// extension prevents strict validation of the complete DOP.
+    #[must_use]
+    pub fn layout_value(&self, field: crate::section::LayoutField) -> Option<u16> {
+        self.0.layout.get(field)
+    }
+
+    /// Whether note numbering and footnote placement apply to the whole
+    /// document, as in Word 97 and Word 2000.
+    #[must_use]
+    pub fn document_wide_notes(&self) -> bool {
+        self.fib()
+            .table_pointer_count()
+            .is_some_and(crate::section::dop::document_notes)
+    }
+
     /// Versioned document and compatibility settings (`Dop`, MS-DOC 2.7.1).
     ///
     /// The base record is validated when this accessor is used. Call
@@ -265,6 +281,16 @@ impl Document {
     #[must_use]
     pub fn sections(&self) -> &[crate::section::Section] {
         self.0.sections.sections()
+    }
+
+    /// Top, left, bottom and right page border lines of a zero-based section,
+    /// including full RGB colours. Art borders remain on the section model.
+    pub fn page_border_lines(
+        &self,
+        index: usize,
+    ) -> Option<&[Option<crate::parts::pap::Border>; 4]> {
+        let lines = &self.0.sections.lines;
+        Some(&lines[lines.binary_search_by_key(&index, |x| x.0).ok()?].1)
     }
 
     /// Find the section containing `cp` using half-open section ranges.

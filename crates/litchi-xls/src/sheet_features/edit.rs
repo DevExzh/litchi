@@ -440,6 +440,33 @@ impl Edit {
     ) -> Result<()> {
         self.ensure_ready()?;
         let replacement = crate::chart::replacement(&self.stream, location, property)?;
+        self.apply_chart_change(location, replacement)
+    }
+
+    /// Change one zero-based series in an existing embedded chart or chart sheet.
+    /// Returns whether any records changed.
+    ///
+    /// # Errors
+    /// Refuses ambiguous targets, unsupported links and conflicting extended formats.
+    pub fn set_chart_series(
+        &mut self,
+        location: &crate::chart::Location,
+        index: usize,
+        change: crate::chart::SeriesChange<'_>,
+    ) -> Result<bool> {
+        self.ensure_ready()?;
+        let patch =
+            crate::chart::series_replacement(&self.base, &self.stream, location, index, change)?;
+        let changed = patch.is_some();
+        self.apply_chart_change(location, patch)?;
+        Ok(changed)
+    }
+
+    fn apply_chart_change(
+        &mut self,
+        location: &crate::chart::Location,
+        replacement: Option<(std::ops::Range<usize>, Vec<u8>)>,
+    ) -> Result<()> {
         let operations = self.next_operation()?;
         if let Some((range, bytes)) = replacement {
             if let crate::chart::Location::Embedded {

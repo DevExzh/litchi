@@ -113,6 +113,7 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) annotation_bookmarks_source: DeferredResult<Option<Vec<u8>>>,
     /// Deferred strict annotation-bookmark (`SttbfAtnBkmk`) metadata parse.
     pub(in crate::document) annotation_bookmarks: OnceLock<DeferredResult<Option<Tags>>>,
+    pub(in crate::document) layout: crate::section::dop::Layout,
     /// Deferred strict parsing of the versioned document-property record.
     pub(in crate::document) document_properties: Result<Option<DocumentProperties>>,
     /// Standard bookmark tables

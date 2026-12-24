@@ -154,6 +154,23 @@ impl Palette {
         &self.colors
     }
 
+    /// The nearest palette entry by squared RGB distance, preferring the
+    /// first occurrence of any repeated color.
+    pub(crate) fn nearest(&self, c: Color) -> (u8, Color) {
+        let distance = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
+        let (i, nearest) = self
+            .colors
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, p)| {
+                distance(c.red(), p.red())
+                    + distance(c.green(), p.green())
+                    + distance(c.blue(), p.blue())
+            })
+            .expect("the BIFF8 palette contains 56 entries");
+        (FIRST_PALETTE_INDEX as u8 + i as u8, *nearest)
+    }
+
     /// Whether the workbook contained a custom `Palette` record.
     #[must_use]
     pub fn is_custom(&self) -> bool {

@@ -363,10 +363,31 @@ fn projection(bytes: &[u8]) -> String {
                     node.view()
                         .format()
                         .map(|format| {
-                            format
+                            let mut values = format
                                 .filter(|p| fields.contains(&p.key()))
                                 .map(|p| (p.key().to_owned(), p.to_string()))
-                                .collect::<BTreeMap<_, _>>()
+                                .collect::<BTreeMap<_, _>>();
+                            // The frozen reader reported only root stacking
+                            // positions. Check the new group-local positions
+                            // directly against the parent's document order.
+                            if fields.contains(&"zorder")
+                                && let Some((parent, _)) = path.rsplit_once('/')
+                                && parent.contains("/group[")
+                            {
+                                let group = file.get(parent).expect("readable parent group");
+                                let index = group
+                                    .children()
+                                    .position(|child| {
+                                        child.unwrap().positional_path().to_string() == path
+                                    })
+                                    .expect("group contains the queried drawing");
+                                assert_eq!(
+                                    values.remove("zorder"),
+                                    Some((index + 1).to_string()),
+                                    "{path}"
+                                );
+                            }
+                            values
                         })
                         .map_err(|e| e.code())
                 };
