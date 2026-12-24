@@ -3438,8 +3438,10 @@ impl Element {
         let structural = structural
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "chart" | "run" | "cell")
-                    || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "chart" | "run" | "cell" | "row" | "col"
+                ) || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "pptx")]
         let add = structural

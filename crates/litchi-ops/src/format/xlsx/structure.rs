@@ -4,6 +4,8 @@ use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
 
+pub(super) mod grid;
+
 use super::node::Node;
 use super::spec::Kind;
 use super::write::{Commit, edit_with_snapshot_limit};
@@ -66,6 +68,11 @@ impl Xlsx {
         if crate::format::chart::series_kind(node.kind_name()) {
             let selected = resolve_path(self, &parent)?;
             return self.add_series(&selected, node, limits);
+        }
+        if let Some(kind @ ("row" | "col")) =
+            crate::path::vocabulary::WORKBOOK.canonical(node.kind_name())
+        {
+            return self.add_line(source, &parent, &node, kind == "row", limits);
         }
         let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
@@ -194,9 +201,12 @@ impl Xlsx {
             return Ok(commit);
         }
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        if let Some(commit) = self.remove_lines(&source, &target, limits)? {
+            return Ok(commit);
+        }
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         if let Some(positions) = super::sheet_write::resolve_sheet_targets(self, &target, limits)? {
-            check_removal_limits(positions.len(), limits)?;
+            check_grid_limits(positions.len(), limits)?;
             self.check_source()?;
             for position in positions {
                 edit.remove(position)
@@ -582,7 +592,7 @@ fn native_error(error: xlsx::Error) -> Error {
 
 const REMOVE_ENTRY_OVERHEAD: usize = 64;
 
-fn check_removal_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
+fn check_grid_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
     if count > limits.max_expanded_targets() {
         return Err(Error::from(TransactionError::Limit {
             kind: LimitKind::ExpandedTargets,

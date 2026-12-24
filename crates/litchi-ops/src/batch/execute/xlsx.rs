@@ -126,6 +126,7 @@ impl<'a, 'i> Input<'a, 'i> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Run {
     Rows,
+    Insert,
     Drawing,
     Cell,
 }
@@ -169,6 +170,9 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
         }
         (sheet, name)
     };
+    if add && name.eq_ignore_ascii_case("row") {
+        return Some((Run::Insert, sheet));
+    }
     if matches!(verb, Verb::Set | Verb::Remove | Verb::Add)
         && !sheet.strip_prefix('/')?.contains('/')
         && xlsx::batch_drawing_keys(name, add, item.props.as_ref())
@@ -188,6 +192,7 @@ fn apply(
 ) -> Result<()> {
     let stage: xlsx::BatchStage = match run {
         Run::Rows => xlsx::row_batch,
+        Run::Insert => xlsx::insert_batch,
         Run::Drawing => xlsx::drawing_batch,
         Run::Cell => unreachable!("cells only join row runs"),
     };

@@ -34,7 +34,22 @@ static AUTOFIT: Entry<()> = Entry {
 
 pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
     let p = crate::format::workbook::dimensions::COLUMN_CAPABILITY_PROPS;
-    [p[0], p[1], p[2], p[3], p[4], p[5], AUTOFIT.readable()]
+    let mut width = p[0];
+    let mut hidden = p[1];
+    let mut name = super::spec::write_only("name", ValueType::Text);
+    width.access.add = true;
+    hidden.access.add = true;
+    name.access.add = true;
+    [
+        width,
+        hidden,
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        AUTOFIT.readable(),
+        name,
+    ]
 };
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;

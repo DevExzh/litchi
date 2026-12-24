@@ -72,6 +72,11 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             if !args.props.is_empty() {
                 item.props = Some(props(&args.props)?);
             }
+            if let Some(direction) = &args.shift {
+                item.props
+                    .get_or_insert_with(Props::new)
+                    .push(litchi_ops::Key::wire("shift"), direction.as_str());
+            }
             write(
                 &args.file,
                 item,

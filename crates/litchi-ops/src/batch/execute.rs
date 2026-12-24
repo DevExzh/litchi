@@ -537,7 +537,11 @@ impl File {
                             Err(error) => return Err(error.with_item(index)),
                         }
                     },
-                    Verb::Remove if coalesce => {
+                    Verb::Remove
+                        if coalesce
+                            && (item.props.is_none()
+                                || self.format() != Some(FileFormat::Xlsx)) =>
+                    {
                         let path = match remove_fields(&item) {
                             Ok(path) => path,
                             Err(error) => {
@@ -799,6 +803,35 @@ fn dispatch(
     verb: Verb,
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
+    #[cfg(feature = "xlsx")]
+    if verb == Verb::Remove
+        && format == Some(FileFormat::Xlsx)
+        && let Some(props) = &item.props
+    {
+        item.validate()?;
+        fields(item, &["path", "props"])?;
+        let path = PathArg::parse(required(item.path.as_deref(), "remove requires path")?)?;
+        let [(key, value)] = props.as_slice() else {
+            return Err(invalid(
+                "XLSX cell removal accepts only one shift direction",
+            ));
+        };
+        if !key.as_str().eq_ignore_ascii_case("shift") {
+            return Err(
+                invalid("XLSX cell removal accepts only shift").with_property_wire(key.as_str())
+            );
+        }
+        let up = match value.as_text() {
+            Some(v) if v.eq_ignore_ascii_case("up") => true,
+            Some(v) if v.eq_ignore_ascii_case("left") => false,
+            _ => {
+                return Err(Error::new(Code::InvalidValue, "shift must be left or up")
+                    .with_property_wire(key.as_str()));
+            },
+        };
+        edit.shift_cells(path, up)?;
+        return Ok(None);
+    }
     let op = admit(verb, item, format)?;
     edit.apply(op)
 }
