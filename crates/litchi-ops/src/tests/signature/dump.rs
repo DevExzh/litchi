@@ -1,0 +1,23 @@
+//! A signed file dumps as the file it wraps.
+
+use super::{read, signed_opc};
+use crate::File;
+
+#[test]
+fn a_signed_docx_dump_reports_the_pictures_it_skips() {
+    let plain =
+        read("Open-XML-SDK/test/DocumentFormat.OpenXml.Tests.Assets/assets/TestFiles/svg.docx");
+    let signed = crate::open_bytes(signed_opc(&plain)).unwrap();
+    assert!(matches!(signed, File::Signed(_)));
+    let messages = |file: &File| {
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .map(|w| w.message().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let expected = messages(&crate::open_bytes(plain).unwrap());
+    assert!(expected.iter().any(|m| m.contains("skipped pictures")));
+    assert_eq!(messages(&signed), expected);
+}

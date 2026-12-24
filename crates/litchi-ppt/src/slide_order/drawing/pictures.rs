@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use litchi_odraw::image::{self, builder::BlipBuilder};
 
-use super::{Error, PackageError, Refusal, Result, Target, Transaction, invalid, wire};
+use super::{
+    DrawingChange, Error, PackageError, Refusal, Result, Target, Transaction, invalid, wire,
+};
 use crate::slide_order::{
     blank::{find_nested, replace_nested},
     build_picture_fbse, picture_stream, read_payload_u32,
@@ -27,51 +29,36 @@ fn missing() -> Error {
 // Count live simple fBid properties. Some producers set cRef to one even
 // when several frames share the same picture. Superseded slides from
 // incremental saves must not keep a slot alive.
-fn references(reader: &Presentation, slots: usize) -> Result<Vec<u32>> {
-    let mut counts = vec![0u32; slots + 1];
-    let mut stack = Vec::new();
-    for (_, &offset) in reader.inner.persist_mapping.iter() {
-        let page = reader
-            .document_stream()
-            .get(offset as usize..)
-            .ok_or_else(missing)?;
-        if matches!(
-            RecordType::from(wire::record_type(page)?),
-            RecordType::Slide
-                | RecordType::Notes
-                | RecordType::MainMaster
-                | RecordType::Handout
-                | RecordType::Document
-        ) {
-            for child in wire::children(page)? {
-                let child = child?;
-                if matches!(
-                    RecordType::from(wire::record_type(child)?),
-                    RecordType::PPDrawingGroup | RecordType::PPDrawing
-                ) {
-                    stack.push(child);
-                }
-            }
-        }
-    }
-    while let Some(parent) = stack.pop() {
-        for child in wire::children(parent)? {
-            let child = child?;
-            if matches!(wire::record_type(child)?, 0xf00b | 0xf121 | 0xf122) {
-                let n = usize::from(wire::record_instance(child)?);
-                for field in child[8..].get(..6 * n).ok_or_else(missing)?.chunks_exact(6) {
-                    if field[1] & 0xc0 == 0x40
-                        && let Some(count) = counts.get_mut(read_payload_u32(field, 2)? as usize)
-                    {
-                        *count = count.checked_add(1).ok_or_else(missing)?;
+impl Presentation {
+    pub(crate) fn picture_references(&self, slots: usize) -> Result<Vec<u32>> {
+        let mut counts = vec![0u32; slots + 1];
+        for (_, &offset) in self.inner.persist_mapping.iter() {
+            let page = self
+                .document_stream()
+                .get(offset as usize..)
+                .ok_or_else(missing)?;
+            if matches!(
+                RecordType::from(wire::record_type(page)?),
+                RecordType::Slide
+                    | RecordType::Notes
+                    | RecordType::MainMaster
+                    | RecordType::Handout
+                    | RecordType::Document
+            ) {
+                for child in wire::children(page)? {
+                    let child = child?;
+                    if matches!(
+                        RecordType::from(wire::record_type(child)?),
+                        RecordType::PPDrawingGroup | RecordType::PPDrawing
+                    ) {
+                        image::count_references(wire::payload(child)?, &mut counts)
+                            .map_err(PackageError::from)?;
                     }
                 }
-            } else if wire::record_version(child)? == 15 && wire::record_type(child)? != 0xf001 {
-                stack.push(child);
             }
         }
+        Ok(counts)
     }
-    Ok(counts)
 }
 
 fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result<()> {
@@ -118,6 +105,42 @@ fn retarget(shape: &[u8], previous: u32, next: u32, out: &mut Vec<u8>) -> Result
     Ok(())
 }
 
+fn stored_images<'a>(
+    blocks: &[image::Block<'a>],
+    delay: image::Delay<'a>,
+    fills: bool,
+) -> HashMap<&'a [u8], usize> {
+    // Inactive slots can still own a delayed BLIP retained for undo.
+    // Match the actual bytes too, since a producer can repeat a UID.
+    let mut stored = HashMap::new();
+    for (i, block) in blocks.iter().enumerate() {
+        let image::Block::Entry(entry) = block else {
+            continue;
+        };
+        // Picture-frame source replacement supports delayed slots only.
+        let data = if fills
+            && entry.record().len() > 36
+            && let Ok(image::Storage::Embedded(blip)) = entry.storage()
+        {
+            blip.data()
+        } else if entry.size() != 0
+            && let Some(offset) = entry.delay_offset()
+            && let Ok(image::Block::Blip(blip)) = delay.at(offset)
+            && entry.size() as usize == blip.record().len() as usize + 8
+            && entry.win() == blip.kind()
+            && blip
+                .uids()
+                .is_some_and(|ids| ids.effective() == entry.uid())
+        {
+            blip.data()
+        } else {
+            continue;
+        };
+        stored.insert(data, i + 1);
+    }
+    stored
+}
+
 fn append_bitmap(
     pictures: &mut Vec<u8>,
     slots: usize,
@@ -154,7 +177,7 @@ impl Transaction {
         let mut entries: Vec<_> = wire::children(store)?
             .map(|r| r.map(<[u8]>::to_vec))
             .collect::<crate::package::Result<_>>()?;
-        let mut counts = references(&reader, entries.len())?;
+        let mut counts = reader.picture_references(entries.len())?;
         let original = picture_stream(&self.working)?;
         if original.is_empty() {
             return Err(missing());
@@ -162,23 +185,7 @@ impl Transaction {
         let delay = image::Delay::new(&original, Default::default());
         let context = image::Context::new().with_delay(delay);
         let mut pictures = original.clone();
-        // Inactive slots can still own a delayed BLIP retained for undo.
-        // Match the actual bytes too, since a producer can repeat a UID.
-        let mut stored = HashMap::new();
-        for (i, block) in blocks.iter().enumerate() {
-            if let image::Block::Entry(entry) = block
-                && entry.size() != 0
-                && let Some(offset) = entry.delay_offset()
-                && let Ok(image::Block::Blip(blip)) = delay.at(offset)
-                && entry.size() as usize == blip.record().len() as usize + 8
-                && entry.win() == blip.kind()
-                && blip
-                    .uids()
-                    .is_some_and(|ids| ids.effective() == entry.uid())
-            {
-                stored.insert(blip.data(), i + 1);
-            }
-        }
+        let mut stored = stored_images(&blocks, delay, false);
         let mut changed = Vec::new();
         let mut pages = vec![Vec::new(); self.working.document.slides().len()];
         let positions: HashMap<_, _> = self
@@ -270,7 +277,7 @@ impl Transaction {
                     let child = if let Some(name) = name {
                         renamed = super::rewrite(
                             child,
-                            &[super::DrawingChange::Name(name.to_owned())],
+                            &[DrawingChange::Name(name.to_owned())],
                             limits,
                             &Default::default(),
                             false,
@@ -313,6 +320,194 @@ impl Transaction {
         }
         self.publish_pages(changed)?;
         self.live_document_changed |= document_changed;
+        Ok(())
+    }
+}
+
+// The only store reference a fill replacement can release is fBid|fillBlip.
+// Avoid copying the live document when the slide has no such descriptor.
+pub(super) fn has_store_fill(reader: &Presentation, persist: u32) -> bool {
+    reader
+        .record_bytes_in_snapshot(persist)
+        .is_ok_and(has_reference)
+}
+
+fn has_reference(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|pair| pair == [0x86, 0x41])
+}
+
+// Update only changed slots, counting references from live persist owners.
+pub(super) fn release_slots(
+    reader: &Presentation,
+    document: Option<&[u8]>,
+    before: &[u8],
+    after: &[u8],
+) -> Result<Option<Vec<u8>>> {
+    let Some(document) = document else {
+        return Ok(None);
+    };
+    let Some(store) = find_nested(document, STORE)? else {
+        return Ok(None);
+    };
+    let slots = image::Store::parse(store, Default::default()).map_err(PackageError::from)?;
+    let slots = usize::from(slots.len());
+    let count = |page| {
+        let mut counts = vec![0; slots + 1];
+        let drawing = find_nested(page, &[RecordType::PPDrawing as u16])?.ok_or_else(missing)?;
+        image::count_references(wire::payload(drawing)?, &mut counts)
+            .map_err(PackageError::from)?;
+        Ok::<_, Error>(counts)
+    };
+    let old = count(before)?;
+    let new = count(after)?;
+    if old == new {
+        return Ok(None);
+    }
+    let live = reader.picture_references(slots)?;
+    let mut entries = Vec::with_capacity(store.len());
+    for (id, entry) in (1..).zip(wire::children(store)?) {
+        let mut entry = entry?;
+        let mut header;
+        if old[id] != new[id] {
+            if wire::record_type(entry)? != 0xf007 {
+                return Err(missing());
+            }
+            let refs = live[id]
+                .checked_sub(old[id])
+                .and_then(|n| n.checked_add(new[id]))
+                .ok_or_else(missing)?;
+            let (fixed, rest) = entry.split_first_chunk::<44>().ok_or_else(missing)?;
+            // [MS-ODRAW] 2.2.32: an empty FBSE cannot contain a BLIP.
+            // The optional name precedes the embedded data.
+            if refs == 0 && rest.len() > usize::from(fixed[41]) {
+                header = [0; 44];
+                header[..8].copy_from_slice(&[2, 0, 7, 0xf0, 36, 0, 0, 0]);
+                entry = &[];
+            } else {
+                header = *fixed;
+                header[32..36].copy_from_slice(&refs.to_le_bytes());
+                entry = rest;
+            }
+            entries.extend_from_slice(&header);
+        }
+        entries.extend_from_slice(entry);
+    }
+    let result = replace_nested(document, STORE, &entries)?;
+    Ok(Some(result))
+}
+
+/// One slot per edit and the store additions for the entire slide.
+/// OfficeArt fillBlip_complex can be ignored by PowerPoint.
+#[derive(Default)]
+pub(super) struct FillStore {
+    existing: u32,
+    slots: Vec<u32>,
+    entries: Vec<Vec<u8>>,
+    stream: Option<Rewrite>,
+}
+
+impl FillStore {
+    pub(super) fn register(reader: &Presentation, changes: &[&DrawingChange]) -> Result<Self> {
+        let original = reader.pictures_bytes()?;
+        let source = original.unwrap_or_default();
+        let blocks = reader
+            .image_store()?
+            .map(|store| store.iter().collect::<std::result::Result<Vec<_>, _>>())
+            .transpose()
+            .map_err(PackageError::from)?
+            .unwrap_or_default();
+        let payloads = changes
+            .iter()
+            .map(|c| c.bitmap_payload())
+            .collect::<Vec<_>>();
+        let mut stored =
+            stored_images(&blocks, image::Delay::new(source, Default::default()), true);
+        let mut result = Self {
+            existing: blocks.len() as u32,
+            ..Self::default()
+        };
+        let mut pictures = Vec::new();
+        for item in &payloads {
+            let Some((kind, payload)) = item else {
+                result.slots.push(0);
+                continue;
+            };
+            let id = if let Some(&id) = stored.get(payload.as_ref()) {
+                id
+            } else {
+                if result.entries.is_empty() {
+                    pictures.extend_from_slice(source);
+                }
+                let n = blocks.len() + result.entries.len();
+                result
+                    .entries
+                    .push(append_bitmap(&mut pictures, n, *kind, payload)?);
+                stored.insert(payload.as_ref(), n + 1);
+                n + 1
+            };
+            result.slots.push(id as u32);
+        }
+        if !result.entries.is_empty() {
+            result.stream = Some(Rewrite {
+                owner: if original.is_some() {
+                    Owner::Pictures
+                } else {
+                    Owner::NewPictures
+                },
+                before: source.into(),
+                after: pictures.into(),
+            });
+        }
+        Ok(result)
+    }
+
+    /// The one-based slot and whether this edit will append it.
+    pub(super) fn slot(&self, index: usize) -> (u32, bool) {
+        let id = self.slots.get(index).copied().unwrap_or_default();
+        (id, id > self.existing)
+    }
+
+    pub(super) fn publish(
+        self,
+        tx: &mut Transaction,
+        reader: &Presentation,
+        update: Rewrite,
+    ) -> Result<()> {
+        let document = tx.working.document.bytes();
+        let expanded;
+        let after = if self.entries.is_empty() {
+            document
+        } else {
+            let group = find_nested(document, &STORE[..1])?.ok_or_else(missing)?;
+            let bytes =
+                crate::slide_order::append_officeart_bstore(wire::payload(group)?, &self.entries)?;
+            expanded = replace_nested(document, &STORE[..1], &bytes)?;
+            expanded.as_slice()
+        };
+        let mut edits = Vec::with_capacity(3);
+        if (!self.slots.is_empty() || has_reference(&update.before))
+            && let Some(after) = release_slots(reader, Some(after), &update.before, &update.after)?
+            && after != document
+        {
+            edits.push(Rewrite {
+                owner: Owner::Document,
+                before: document.into(),
+                after: after.into(),
+            });
+        }
+        let changed = !edits.is_empty();
+        if !changed && !self.entries.is_empty() {
+            return Err(PackageError::Corrupted(
+                "new PPT pictures have no corresponding picture store update".into(),
+            )
+            .into());
+        }
+        edits.push(update);
+        if changed {
+            edits.extend(self.stream);
+        }
+        tx.publish_pages(edits)?;
+        tx.live_document_changed |= changed;
         Ok(())
     }
 }

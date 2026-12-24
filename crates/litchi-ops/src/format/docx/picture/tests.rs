@@ -65,3 +65,18 @@ fn picture_alignment_rejects_same_axis_offsets_in_either_order() {
         assert_eq!(result["hAlign"], "center");
     }
 }
+
+#[test]
+fn dump_warns_once_about_body_pictures_without_loading_media() {
+    let count = |body: &str| {
+        open(body, false)
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("pictures"))
+            .count()
+    };
+    assert_eq!(count(&format!("<w:p>{PICTURE}{PICTURE}</w:p>")), 1);
+    assert_eq!(count("<w:p><w:r><w:t>blip imagedata</w:t></w:r></w:p>"), 0);
+}

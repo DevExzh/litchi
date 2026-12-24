@@ -1,6 +1,10 @@
 //! Source-preserving picture edits. Only the selected anchor's direct picture
 //! owns these properties. Other anchors can share its click relationship.
 
+mod effects;
+pub(super) mod source;
+pub use effects::{Effects, Gradient};
+
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -16,6 +20,8 @@ use quick_xml::{
 
 use super::{ElementKind, Error, Limits, Result, invalid, object_kind};
 
+const XDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+const STRICT_XDR: &str = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
 const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const STRICT_DML: &str = "http://purl.oclc.org/ooxml/drawingml/main";
 const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
@@ -32,6 +38,8 @@ pub struct PictureFormat {
     pub opacity: Option<i32>,
     /// Whether assistive technology should skip the picture.
     pub decorative: Option<bool>,
+    /// Individual entries of the direct effect list.
+    pub effects: Option<Box<Effects>>,
     /// External click target, or `Some(None)` to remove the link.
     pub hyperlink: Option<Option<String>>,
 }
@@ -61,11 +69,12 @@ pub(super) fn click_id(tag: &BytesStart<'_>) -> Option<String> {
 type Edits = Vec<(Range<usize>, String)>;
 
 fn ambiguous() -> Error {
-    invalid("ambiguous picture markup or click relationship")
+    invalid("ambiguous drawing markup or click relationship")
 }
 
 struct Tag<'a> {
     tag: BytesStart<'a>,
+    foreign: bool,
     start: usize,
     open: usize,
     close: usize,
@@ -123,18 +132,86 @@ pub fn format_picture(
     change: &PictureFormat,
     limits: &Limits,
 ) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
+    if change
+        .effects
+        .as_ref()
+        .is_some_and(|fx| fx.gradient.is_some())
+    {
+        return Err(invalid("a gradient fill requires a shape"));
+    }
+    format_object(xml, rels, ElementKind::Picture, index, change, limits)
+}
+
+/// Set the direct fill, effects or external click target on one top-level shape.
+///
+/// # Errors
+/// Refuses ambiguous markup, picture-only assignments or a drawing over its limits.
+pub fn format_shape(
+    xml: &[u8],
+    rels: &Relationships,
+    index: usize,
+    change: &PictureFormat,
+    limits: &Limits,
+) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
+    if change.crop.iter().any(Option::is_some)
+        || change.opacity.is_some()
+        || change.decorative.is_some()
+    {
+        return Err(ambiguous());
+    }
+    format_object(xml, rels, ElementKind::Shape, index, change, limits)
+}
+
+fn format_object(
+    xml: &[u8],
+    rels: &Relationships,
+    kind: ElementKind,
+    index: usize,
+    change: &PictureFormat,
+    limits: &Limits,
+) -> Result<Option<(Vec<u8>, Option<Relationships>)>> {
     let limits = limits.validate()?;
     limits.drawing_bytes(xml.len())?;
     let Picture {
         slots,
+        current,
         shared,
         dml,
         rel,
         link_type,
-    } = locate(xml, index, change.hyperlink.as_ref().map(|_| rels), limits)?;
-    let get = |slot: usize| slots[slot].as_ref().ok_or_else(ambiguous);
+    } = locate(
+        xml,
+        kind,
+        index,
+        change.hyperlink.as_ref().map(|_| rels),
+        change.effects.as_deref(),
+        limits,
+    )
+    .map_err(|e| match e {
+        Error::Invalid(_) if change.effects.is_some() || change.hyperlink.is_some() => {
+            Error::ProtectedPaint(
+                "effects",
+                "the selected drawing has ambiguous or alternate markup",
+            )
+        },
+        _ => e,
+    })?;
+    let get = |slot: usize| {
+        slots[slot].as_ref().ok_or_else(|| {
+            if change.effects.is_some() || change.hyperlink.is_some() {
+                Error::ProtectedPaint(
+                    "effects",
+                    "the selected drawing lacks an identity or image reference",
+                )
+            } else {
+                ambiguous()
+            }
+        })
+    };
 
-    let blip = get(BLIP)?;
+    if kind == ElementKind::Picture {
+        get(BLIP)?;
+    }
     let identity = get(IDENTITY)?;
     let mut edits = Vec::new();
     let percent = |v: i32| {
@@ -145,6 +222,7 @@ pub fn format_picture(
         }
     };
     if change.crop.iter().any(Option::is_some) {
+        let blip = get(BLIP)?;
         let current = match slots[CROP]
             .as_ref()
             .map(|rect| read_crop(&rect.tag))
@@ -194,12 +272,23 @@ pub fn format_picture(
         if let Some(tag) = &slots[ALPHA] {
             tag.set(&mut edits, "amt", percent(v))?;
         } else {
+            let blip = get(BLIP)?;
             blip.insert(
                 &mut edits,
                 blip.open,
                 format!("<a:alphaModFix xmlns:a=\"{dml}\" amt=\"{}\"/>", percent(v)),
             )?;
         }
+    }
+    if let Some(fx) = &change.effects {
+        fx.edit(xml, &current, &slots, dml, &mut edits)
+            .map_err(|e| match e {
+                Error::Invalid(_) => Error::ProtectedPaint(
+                    "effects",
+                    "the selected drawing has ambiguous paint markup",
+                ),
+                _ => e,
+            })?;
     }
     let mut relationships = None;
     let mut click = String::new();
@@ -211,7 +300,8 @@ pub fn format_picture(
         {
             if current.is_some_and(|r| !matches!(r.reltype(), rt::HYPERLINK | rt::STRICT_HYPERLINK))
             {
-                return Err(invalid(
+                return Err(Error::ProtectedPaint(
+                    "hyperlink",
                     "the click ID refers to a non-hyperlink relationship",
                 ));
             }
@@ -219,19 +309,22 @@ pub fn format_picture(
                 if lexical::attribute(&tag.tag, b"action", tag.tag.decoder())?
                     .is_some_and(|v| !v.is_empty())
                 {
-                    return Err(invalid(
-                        "the picture has a click action that cannot be replaced or removed",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "the drawing has a click action that cannot be replaced or removed",
                     ));
                 }
                 if target.is_none() && !xml[tag.open..tag.close].iter().all(u8::is_ascii_whitespace)
                 {
-                    return Err(invalid(
-                        "clearing the picture link would discard its child content",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "clearing the drawing link would discard its child content",
                     ));
                 }
                 if target.is_some() && old.is_none() {
-                    return Err(invalid(
-                        "the picture link has no relationship ID, clear it before replacing it",
+                    return Err(Error::ProtectedPaint(
+                        "hyperlink",
+                        "the drawing link has no relationship ID, clear it before replacing it",
                     ));
                 }
             }
@@ -243,7 +336,7 @@ pub fn format_picture(
                         .chars()
                         .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
                 {
-                    return Err(invalid("a picture hyperlink needs an external target"));
+                    return Err(invalid("a drawing hyperlink needs an external target"));
                 }
                 let id = updated.get_or_add_ext_rel(link_type, url);
                 if let Some(tag) = &slots[CLICK] {
@@ -329,10 +422,18 @@ const CLICK: usize = 7;
 const LIST: usize = 8;
 const FLAG: usize = 9;
 const EXTENSION: usize = 10;
-const OTHER: usize = 11;
+const PROPS: usize = 11;
+const PAINT: usize = 12;
+const LINE: usize = 13;
+const LIST_FX: usize = 14;
+const DAG: usize = 15;
+const SCENE: usize = 16;
+const FIRST_EFFECT: usize = 19;
+const OTHER: usize = FIRST_EFFECT + 8;
 
 struct Picture<'a> {
     slots: [Option<Tag<'a>>; OTHER],
+    current: Effects,
     shared: bool,
     dml: &'static str,
     rel: &'static str,
@@ -343,15 +444,19 @@ struct Picture<'a> {
 // the part, including extensions and objects that have no public projection.
 fn locate<'a>(
     xml: &'a [u8],
+    target: ElementKind,
     index: usize,
     links: Option<&Relationships>,
+    effects: Option<&Effects>,
     limits: Limits,
 ) -> Result<Picture<'a>> {
     // Borrow IDs from the relationship table, keeping at most one per
     // hyperlink even when an extension repeats a reference many times.
     let mut other_links = HashSet::new();
     let mut anchors = 0;
-    let mut pictures = 0;
+    let mut matched = 0;
+    let mut current = Effects::default();
+    let inspect = effects.is_some();
     let mut valid_anchor = false;
     let mut seen_object = false;
     let mut selected = false;
@@ -361,12 +466,12 @@ fn locate<'a>(
     let origin = ReaderOrigin::of(xml);
     let mut stack: Vec<usize> = Vec::new();
     let mut dml = DML;
-    let mut xdr = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    let mut xdr = XDR;
     let mut rel = super::RELATIONSHIP_NS;
     let mut link_type = rt::HYPERLINK;
     loop {
         let pos = reader.buffer_position();
-        let (ns, event) = reader.read_resolved_event().map_err(|_| ambiguous())?;
+        let event = reader.read_event().map_err(|_| ambiguous())?;
         let start = origin.offset(pos).ok_or_else(ambiguous)?;
         let empty = matches!(event, Event::Empty(_));
         let tag = match event {
@@ -384,12 +489,15 @@ fn locate<'a>(
             Event::Eof => break,
             _ => continue,
         };
-        let uri = match ns {
+        if inspect && stack.len() < 4 && tag.attributes_raw().contains(&b'&') {
+            source::resolve_paint_bindings(reader.resolver_mut(), &tag).map_err(|_| ambiguous())?;
+        }
+        let uri = match reader.resolver().resolve_element(tag.name()).0 {
             ResolveResult::Bound(ns) => ns.into_inner(),
             _ => b"".as_slice(),
         };
-        if stack.is_empty() && uri == b"http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing" {
-            xdr = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
+        if stack.is_empty() && uri == STRICT_XDR.as_bytes() {
+            xdr = STRICT_XDR;
             dml = STRICT_DML;
             rel = STRICT_REL;
             link_type = rt::STRICT_HYPERLINK;
@@ -411,12 +519,14 @@ fn locate<'a>(
         } else if stack.len() == 2
             && let Some(kind) = object_kind(tag.local_name().as_ref())
         {
-            if !seen_object && kind == ElementKind::Picture {
-                selected = pictures == index;
-                pictures += 1;
+            if !seen_object && kind == target {
+                selected = matched == index;
+                matched += 1;
                 if selected && (!valid_anchor || uri != xdr.as_bytes()) {
                     return Err(ambiguous());
                 }
+            } else if selected && (inspect || target == ElementKind::Shape) {
+                return Err(ambiguous());
             }
             seen_object = true;
         }
@@ -424,8 +534,10 @@ fn locate<'a>(
             let parent = stack.last().copied().unwrap_or(OTHER);
             let local = tag.local_name();
             slot = match (parent, local.as_ref()) {
-                (_, b"pic") if stack.len() == 2 && uri == xdr.as_bytes() => PIC,
-                (PIC, b"nvPicPr") if uri == xdr.as_bytes() => NV,
+                (_, b"pic" | b"sp") if stack.len() == 2 && uri == xdr.as_bytes() => PIC,
+                (PIC, b"nvPicPr" | b"nvSpPr") if uri == xdr.as_bytes() => NV,
+                (PIC, b"spPr") if inspect && uri == xdr.as_bytes() => PROPS,
+                (PROPS | LIST_FX, name) if uri == dml.as_bytes() => effects::slot(parent, name),
                 (NV, b"cNvPr") if uri == xdr.as_bytes() => IDENTITY,
                 (PIC, b"blipFill") if uri == xdr.as_bytes() => FILL,
                 (FILL, b"blip") if uri == dml.as_bytes() => BLIP,
@@ -447,8 +559,10 @@ fn locate<'a>(
                 _ => OTHER,
             };
         }
+        let mut foreign = uri != dml.as_bytes();
         for attr in tag.checked_attributes() {
             let attr = attr.map_err(|_| ambiguous())?;
+            foreign |= attr.key.prefix().is_some() && attr.key.as_namespace_binding().is_none();
             if slot != CLICK && (links.is_none() || attr.key.prefix().is_none()) {
                 continue;
             }
@@ -478,13 +592,36 @@ fn locate<'a>(
                 other_links.insert(link.r_id());
             }
         }
+        // Replacing one paint must not discard extension markup nested
+        // inside it. Unrelated effects are still editable.
+        if inspect && selected && foreign {
+            for &owner in stack.iter().skip(4).take(2) {
+                if (owner == PAINT || (FIRST_EFFECT..OTHER).contains(&owner))
+                    && let Some(tag) = &mut slots[owner]
+                {
+                    tag.foreign = true;
+                }
+            }
+        }
+        if slot == PAINT || (FIRST_EFFECT..OTHER).contains(&slot) {
+            current.read(
+                &tag,
+                &reader,
+                empty,
+                effects.map_or(effects::color, Effects::projector),
+            );
+        }
         if let Some(entry) = slots.get_mut(slot) {
             let open = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(ambiguous)?;
+            if slot == LIST_FX && entry.is_some() {
+                return Err(Error::UnsupportedEffect);
+            }
             if entry
                 .replace(Tag {
                     tag,
+                    foreign,
                     start,
                     open,
                     close: open,
@@ -512,6 +649,7 @@ fn locate<'a>(
         .is_some_and(|id| other_links.contains(id.as_str()));
     Ok(Picture {
         slots,
+        current,
         shared,
         dml,
         rel,

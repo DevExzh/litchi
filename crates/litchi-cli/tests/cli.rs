@@ -2334,6 +2334,9 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
     }
 }
 
+#[path = "cli/xlsx_effects.rs"]
+mod xlsx_effects;
+
 #[test]
 fn unsupported_warn_applies_the_rest_and_exits_partial() {
     let dir = tempfile::tempdir().expect("tempdir");
