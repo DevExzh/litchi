@@ -76,7 +76,7 @@ pub(crate) type BatchStage = fn(
     &mut usize,
 ) -> Option<BatchWrite>;
 pub(crate) type BatchWrite = (write::Commit, Outcomes, Vec<usize>);
-mod effects;
+use crate::format::workbook::drawing::effects;
 mod feature_write;
 pub(crate) use feature_write::{batch_drawing_keys, data_bars, drawing_batch};
 mod features;
@@ -102,7 +102,7 @@ pub(crate) mod write;
 
 pub(crate) use chart::{AXIS_CAPABILITY_PROPS, CHART_CAPABILITY_PROPS, SERIES_CAPABILITY_PROPS};
 pub(crate) use children::Children;
-pub(crate) use features::{FEATURE_ELEMENTS, PICTURE_TABLE};
+pub(crate) use features::FEATURE_ELEMENTS;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;

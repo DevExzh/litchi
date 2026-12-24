@@ -7,41 +7,11 @@ use super::{
     margin, measure, parse_color, part_edit_options, picture, read_source, xlsx,
 };
 
-// The registry uses canonical names. Warning-mode retries and diagnostics
-// must identify the actual assignment, including the caller's capitalization.
-pub(super) fn spelled(error: crate::Error, props: &Props<'_>) -> crate::Error {
-    if let Some(name) = error.property_wire()
-        && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
-    {
-        return error.with_property_wire(key.as_str());
-    }
-    error
-}
+pub(super) use crate::format::workbook::drawing::effects::spelled;
 
 pub(super) fn format_error(err: xlsx::Error, format: &PictureFormat) -> crate::Error {
     if let xlsx::Error::Refused(refusal) = &err {
-        let key =
-            match refusal.operation() {
-                key @ ("shadow" | "softEdge" | "glow" | "reflection" | "gradientFill"
-                | "hyperlink") => Some(key),
-                "effects" | "edit_drawing" => format
-                    .effects
-                    .as_ref()
-                    .and_then(|fx| {
-                        [
-                            (fx.shadow.is_some(), "shadow"),
-                            (fx.glow.is_some(), "glow"),
-                            (fx.reflection.is_some(), "reflection"),
-                            (fx.soft_edge.is_some(), "softEdge"),
-                            (fx.gradient.is_some(), "gradientFill"),
-                        ]
-                        .into_iter()
-                        .find(|(set, _)| *set)
-                        .map(|(_, key)| key)
-                    })
-                    .or_else(|| format.hyperlink.is_some().then_some("hyperlink")),
-                _ => None,
-            };
+        let key = super::super::effects::refusal_key(refusal.operation(), format);
         if let Some(key) = key {
             return error(Code::UnsupportedProperty, refusal.reason()).with_property_wire(key);
         }

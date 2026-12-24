@@ -398,7 +398,7 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
-## XLSX shape and picture effects
+## XLSX and XLSB shape and picture effects
 
 Use these properties when adding or editing a shape or picture, for example
 at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
@@ -440,7 +440,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLS and XLSX pictures
+## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -458,18 +458,18 @@ accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
 Reads return numeric crop percentages. Setting `crop=0` removes the crop
 in XLS unless the picture needs to override a workbook default. A picture
-without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
-after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+without a crop returns no crop properties in XLS. XLSX and XLSB report `0,0,0,0`
+after clearing. Both support `opacity` (a fraction from 0 to 1 or a
 percentage such as `75%`) and `decorative` (whether assistive technology
-should skip the image). XLSX reads return opacity as a fraction.
+should skip the image). Both report opacity as a fraction.
 
 An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
 If several pictures share an image, the first add embeds it. Later adds use a
 `cid:` reference to that image in the workbook. Keep those adds in order.
 The add command uses whole cells for position and size. The dump warns once
 per sheet when it omits pictures, offsets within cells, unsupported links or
-other formatting. An XLSX dump skips pictures and warns once per sheet whose
-drawing references images, including fills and fallbacks.
+other formatting. XLSX and XLSB dumps skip pictures and warn once per sheet
+whose drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 
