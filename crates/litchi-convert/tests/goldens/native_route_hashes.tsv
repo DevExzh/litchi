@@ -61,7 +61,7 @@ xls	xlsb	excel-date1904-breaks	6352	ea2c58cb432c0a64
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
 xls	xlsb	excel-form-controls	5785	66a8bb0f0cc7a2da
 xls	xlsb	excel-formula-owners	7844	82ecb76053db7687
-xls	xlsb	excel-interaction-print	7988	06e249f132f7ab6b
+xls	xlsb	excel-interaction-print	7999	9d58a44506fc496d
 xls	xlsb	excel-legacy-sheets	6333	260690d8ec28157e
 xls	xlsb	excel-links-objects	40813	22487a35ea8078da
 xls	xlsb	excel-metadata	10747	13d583a95bc21912
@@ -140,7 +140,7 @@ xlsx	xlsb	excel-date1904-breaks	6352	5020bf217572f8c3
 xlsx	xlsb	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsx	xlsb	excel-form-controls	5784	b8c95d56d98db178
 xlsx	xlsb	excel-formula-owners	7830	2c5a4b5bca2aa979
-xlsx	xlsb	excel-interaction-print	7195	e10a0061f1abc033
+xlsx	xlsb	excel-interaction-print	7206	f502e9cba0d81663
 xlsx	xlsb	excel-links-objects	6092	241105b1c562c444
 xlsx	xlsb	excel-metadata	10007	8ecf6e139a9011cc
 xlsx	xlsb	excel-pivot-controls	8965	a8a85e900103b04d
