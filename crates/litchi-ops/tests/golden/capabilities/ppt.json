@@ -969,6 +969,12 @@
           "set": true,
           "type": "bool"
         },
+        "image": {
+          "add": true,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
         "indent": {
           "add": false,
           "get": true,
@@ -1117,6 +1123,12 @@
           "get": true,
           "set": true,
           "type": "length"
+        },
+        "pattern": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "rotation": {
           "add": true,

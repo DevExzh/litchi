@@ -167,6 +167,20 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
+    /// Combine a preceding document edit with this metadata edit into
+    /// one exact-source patch, sharing the two outer snapshots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::PatchConflict`] if the snapshots do not meet.
+    pub fn after_document_edit(mut self, previous: &super::Patch) -> Result<Self> {
+        if self.before_bytes() != previous.after_bytes() {
+            return Err(Error::PatchConflict);
+        }
+        self.before = previous.inner.before().bytes_shared();
+        Ok(self)
+    }
+
     /// Whether applying the patch changes nothing.
     #[must_use]
     pub fn is_noop(&self) -> bool {
@@ -269,6 +283,21 @@ impl Edit {
                 "metadata properties were not initialized".into(),
             ))
         })
+    }
+
+    /// Check that the source allows changed metadata. Use before combining
+    /// independent assignments whose changes could cancel before commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns a source error or a protection refusal. Exact no-ops can
+    /// still be committed individually under the normal policy.
+    pub fn check_change_access(&mut self) -> Result<()> {
+        self.ensure_loaded()?;
+        if let Some(transaction) = &self.transaction {
+            transaction.check_change_access()?;
+        }
+        Ok(())
     }
 
     /// Mutable access to the staged properties: set or remove one property
