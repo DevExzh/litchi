@@ -30,6 +30,7 @@ pub mod chart;
 pub mod drawable;
 mod fill;
 pub mod keynote;
+pub mod numbers;
 pub mod pages;
 pub mod table;
 pub mod text;

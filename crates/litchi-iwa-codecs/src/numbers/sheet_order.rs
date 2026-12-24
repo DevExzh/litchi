@@ -9,7 +9,7 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_sheet_order_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as projection;
 
 const DOCUMENT_SHEETS_FIELD: u32 = 1;
 const DOCUMENT_SIDEBAR_ORDER_FIELD: u32 = 5;

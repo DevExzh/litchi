@@ -4,7 +4,7 @@ use std::{fmt, str};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_numbers_names_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_numbers_names_generated::LitchiIwaProjection as projection;
 
 const SHEET_NAME_FIELD: u32 = 1;
 const FORM_SHEET_SUPER_FIELD: u32 = 1;

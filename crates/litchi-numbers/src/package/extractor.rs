@@ -4273,20 +4273,19 @@ fn build_formula_reference_maps(
             7,
             budget.maximum_work,
         )?)?;
-        let options = litchi_iwa_protos::numbers_sheet_order_codec::DecodeOptions::new(
+        let options = litchi_iwa_codecs::numbers::sheet_order::DecodeOptions::new(
             root.data.len().max(1),
             root.data.len().saturating_mul(2).max(1),
             budget.maximum_work.max(1),
             2,
             budget.maximum_retained_entries.saturating_add(1).max(1),
         );
-        let sheet_order =
-            litchi_iwa_protos::numbers_sheet_order_codec::decode_document_sheet_order(
-                &root.data, options,
-            )
-            .map_err(|_error| Error::MalformedPayload {
-                path: SemanticPath::Document,
-            })?;
+        let sheet_order = litchi_iwa_codecs::numbers::sheet_order::decode_document_sheet_order(
+            &root.data, options,
+        )
+        .map_err(|_error| Error::MalformedPayload {
+            path: SemanticPath::Document,
+        })?;
         for sheet_reference in sheet_order.sheet_references() {
             budget.charge_work(1)?;
             let Some(sheet_object) =

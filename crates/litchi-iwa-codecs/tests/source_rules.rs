@@ -13,6 +13,8 @@ mod hidden_state;
 mod keynote;
 #[path = "../../litchi-iwa-protos/build/lexed_source.rs"]
 mod lexed_source;
+#[path = "source_rules/numbers.rs"]
+mod numbers;
 #[path = "source_rules/pages.rs"]
 mod pages;
 #[path = "source_rules/projections.rs"]

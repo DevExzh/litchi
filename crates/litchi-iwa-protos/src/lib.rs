@@ -709,8 +709,9 @@ pub mod buffa_keynote_soundtrack_settings_generated {
     ));
 }
 
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_sheet_order_generated {
+pub mod buffa_numbers_sheet_order_generated {
     #![allow(
         unreachable_pub,
         non_snake_case,
@@ -1238,14 +1239,14 @@ pub mod buffa_pages_footnote_marker_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for Numbers sheet, form, and table names.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_numbers_names_generated {
+pub mod buffa_numbers_names_generated {
     #![allow(
         elided_lifetimes_in_paths,
         unreachable_pub,
         non_snake_case,
-        reason = "Buffa generated projection is private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     include!(concat!(
         env!("OUT_DIR"),
@@ -1348,11 +1349,6 @@ pub mod group_node_category_codec;
 #[doc(hidden)]
 pub mod table_info_codec;
 
-/// Internal strict Numbers names projection. Generated types remain private
-/// and all decoded names borrow caller-owned source bytes.
-#[doc(hidden)]
-pub mod numbers_names_codec;
-
 /// Format-neutral strict borrowed table-model discovery projection.
 ///
 /// The snapshot contains only required identity/name/dimension facts; the
@@ -1360,9 +1356,6 @@ pub mod numbers_names_codec;
 /// this boundary.
 #[doc(hidden)]
 pub mod table_model_discovery_codec;
-
-#[doc(hidden)]
-pub mod numbers_sheet_order_codec;
 
 /// Internal strict Numbers table-header settings projection. Generated types
 /// remain private and scalar facts borrow only caller-owned source bytes.

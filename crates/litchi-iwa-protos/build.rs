@@ -39,9 +39,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
     println!("cargo:rerun-if-changed=src/archive_codec.rs");
     println!("cargo:rerun-if-changed=src/group_node_category_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_names_codec.rs");
     println!("cargo:rerun-if-changed=src/table_model_discovery_codec.rs");
-    println!("cargo:rerun-if-changed=src/numbers_sheet_order_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_header_settings_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_title_codec.rs");
     println!("cargo:rerun-if-changed=src/numbers_table_sort_order_codec.rs");
@@ -2323,24 +2321,14 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "mod buffa_group_node_category_generated {",
         ),
         (
-            "src/numbers_names_codec.rs",
-            "crate::buffa_numbers_names_generated::",
-            "mod buffa_numbers_names_generated {",
-        ),
-        (
             "src/table_model_discovery_codec.rs",
             "crate::buffa_numbers_names_generated::",
-            "mod buffa_numbers_names_generated {",
+            "pub mod buffa_numbers_names_generated {",
         ),
         (
             "src/table_model_discovery_codec.rs",
             "crate::buffa_numbers_table_header_settings_generated::",
             "mod buffa_numbers_table_header_settings_generated {",
-        ),
-        (
-            "src/numbers_sheet_order_codec.rs",
-            "crate::buffa_numbers_sheet_order_generated::",
-            "mod buffa_numbers_sheet_order_generated {",
         ),
         (
             "src/numbers_table_header_settings_codec.rs",
@@ -2532,6 +2520,10 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
 /// A plain substring search is insufficient here: `pub mod foo {` contains
 /// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
 fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
+    if let Some(module) = declaration.strip_prefix("pub ") {
+        return source.matches(module).count() == 1
+            && source.contains(&format!("#[doc(hidden)]\n{declaration}"));
+    }
     let private_count = source
         .lines()
         .filter(|line| line.trim() == declaration)
@@ -3955,15 +3947,8 @@ message NumbersTableModelArchive {\n\
 required string table_id = 1;\n\
 required string table_name = 8;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 5] = [
-        "const SHEET_NAME_FIELD: u32 = 1;",
-        "const FORM_SHEET_SUPER_FIELD: u32 = 1;",
-        "const TABLE_MODEL_ID_FIELD: u32 = 1;",
-        "const TABLE_MODEL_NAME_FIELD: u32 = 8;",
-        "const MAX_RECURSION: u32 = 64;",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_numbers_names_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_names_generated {",
         "\"/buffa-numbers-names/iwa_numbers_names_buffa_protos.rs\"",
     ];
     // `table_model_discovery_codec` deliberately reuses the existing
@@ -3999,8 +3984,6 @@ required string table_name = 8;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_names_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let discovery_codec = fs::read_to_string("src/table_model_discovery_codec.rs")?;
     let discovery_production = production_codec_source(&discovery_codec);
     let lib = fs::read_to_string("src/lib.rs")?;
@@ -4012,10 +3995,7 @@ required string table_name = 8;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.len() > 1024
         || projection.contains("repeated ")
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
         || !TABLE_MODEL_DISCOVERY_DECLARATIONS
@@ -4030,10 +4010,6 @@ required string table_name = 8;\n\
         || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
             .iter()
             .any(|marker| discovery_production.contains(marker))
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err(
             "derived Numbers names/table-model discovery projection or codec drifted from TN sheet/form or TST table-model fields, exposed an eager/generated owner, exceeded its 1 KiB source budget, introduced generated repeated storage, or added production encoding"
@@ -4055,22 +4031,8 @@ required uint64 identifier = 1;\n\
 optional int32 deprecated_type = 2;\n\
 optional bool deprecated_is_external = 3;\n\
 }";
-    const ROUTER_DECLARATIONS: [&str; 12] = [
-        "const DOCUMENT_SHEETS_FIELD: u32 = 1;",
-        "const DOCUMENT_SIDEBAR_ORDER_FIELD: u32 = 5;",
-        "const TREE_NODE_CHILDREN_FIELD: u32 = 2;",
-        "const TREE_NODE_OBJECT_FIELD: u32 = 3;",
-        "const REFERENCE_IDENTIFIER_FIELD: u32 = 1;",
-        "const REFERENCE_DEPRECATED_TYPE_FIELD: u32 = 2;",
-        "const REFERENCE_DEPRECATED_EXTERNAL_FIELD: u32 = 3;",
-        "const MAX_RECURSION: u32 = 64;",
-        "pub fn decode_document_sheet_order(",
-        "pub fn decode_document_sheet_order_with_report(",
-        "pub fn decode_tree_node(",
-        "pub fn decode_tree_node_with_report(",
-    ];
-    const PRIVATE_MODULE_DECLARATIONS: [&str; 2] = [
-        "#[doc(hidden)]\nmod buffa_numbers_sheet_order_generated {",
+    const SHARED_MODULE_DECLARATIONS: [&str; 2] = [
+        "#[doc(hidden)]\npub mod buffa_numbers_sheet_order_generated {",
         "\"/buffa-numbers-sheet-order/iwa_numbers_sheet_order_buffa_protos.rs\"",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
@@ -4084,8 +4046,6 @@ optional bool deprecated_is_external = 3;\n\
         .filter(|line| !line.is_empty() && !line.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let codec = fs::read_to_string("src/numbers_sheet_order_codec.rs")?;
-    let production_codec = production_codec_source(&codec);
     let lib = fs::read_to_string("src/lib.rs")?;
     if tsp.matches(REFERENCE).count() != 1
         || tn.matches("repeated .TSP.Reference sheets = 1;").count() != 1
@@ -4098,17 +4058,9 @@ optional bool deprecated_is_external = 3;\n\
         || projection_schema != PROJECTION_SCHEMA
         || projection.contains("repeated ")
         || projection.len() > 1024
-        || !ROUTER_DECLARATIONS
-            .iter()
-            .all(|declaration| codec.matches(declaration).count() == 1)
-        || !PRIVATE_MODULE_DECLARATIONS
+        || !SHARED_MODULE_DECLARATIONS
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
-        || production_codec.contains("prost")
-        || production_codec.contains("to_owned_message")
-        || production_codec.contains("encode_to_vec")
-        || production_codec.contains("try_encode")
-        || production_codec.contains(".encode(")
     {
         return Err("Numbers sheet-order projection/codec drifted from the exact TN/TSK/TSP reference routes, exposed generated code, introduced repeated storage, or added Prost/production encoding".into());
     }
@@ -4302,7 +4254,7 @@ optional bool table_name_border_enabled = 37;\n\
         "#[doc(hidden)]\nmod buffa_numbers_table_title_generated {",
         "\"/buffa-numbers-table-title/iwa_numbers_table_title_buffa_protos.rs\"",
         "pub mod numbers_table_title_codec;",
-        "mod buffa_numbers_sheet_order_generated {",
+        "pub mod buffa_numbers_sheet_order_generated {",
     ];
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let canonical = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;

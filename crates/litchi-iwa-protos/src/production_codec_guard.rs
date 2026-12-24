@@ -13,11 +13,6 @@ mod tests {
             "group_node_category",
             include_str!("group_node_category_codec.rs"),
         ),
-        ("numbers_names", include_str!("numbers_names_codec.rs")),
-        (
-            "numbers_sheet_order",
-            include_str!("numbers_sheet_order_codec.rs"),
-        ),
         (
             "numbers_table_header_settings",
             include_str!("numbers_table_header_settings_codec.rs"),

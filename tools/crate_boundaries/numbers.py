@@ -18823,9 +18823,9 @@ NUMBERS_TABLE_MERGE_READER_USE_STATEMENT = re.compile(
     r"(?ms)^[ \t]*(?:pub(?:[ \t]*\([^()\r\n]*\))?[ \t]+)?"
     r"use\b.*?;"
 )
-NUMBERS_TABLE_MERGE_READER_ALLOWED_PROTO_IMPORT = re.compile(
-    r"(?m)^[ \t]*use[ \t]+litchi_iwa_protos[ \t]*::[ \t]*"
-    r"numbers_names_codec[ \t]*;"
+NUMBERS_TABLE_MERGE_READER_ALLOWED_CODEC_IMPORT = re.compile(
+    r"(?m)^[ \t]*use[ \t]+litchi_iwa_codecs[ \t]*::[ \t]*"
+    r"numbers[ \t]*::[ \t]*names[ \t]+as[ \t]+numbers_names_codec[ \t]*;"
 )
 IWA_NUMBERS_WIRE_TABLE_MERGE_WRITER_MODULE = re.compile(
     r"(?m)^[ \t]*mod[ \t]+(?:r#)?writer[ \t]*;"
@@ -19213,7 +19213,7 @@ def audit_numbers_table_merge_reader_source_topology(
     for statement in NUMBERS_TABLE_MERGE_READER_USE_STATEMENT.finditer(code):
         if not WIRE_CRATE.search(statement.group(0)):
             continue
-        if NUMBERS_TABLE_MERGE_READER_ALLOWED_PROTO_IMPORT.fullmatch(
+        if NUMBERS_TABLE_MERGE_READER_ALLOWED_CODEC_IMPORT.fullmatch(
             statement.group(0).strip()
         ) is None:
             line_number = code.count("\n", 0, statement.start()) + 1
