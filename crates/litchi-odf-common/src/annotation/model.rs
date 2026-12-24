@@ -1,6 +1,7 @@
 //! Semantic `ODF` annotation values and contextual rich-content operations.
 
-use super::package::MAX_ANNOTATION_BODY_ELEMENTS;
+use super::package::{MAX_ANNOTATION_BODY_ELEMENTS, MAX_ANNOTATION_TEXT_BYTES};
+use crate::text::{self, Piece};
 use litchi_core::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -107,30 +108,38 @@ impl Element {
     /// Extract the rendered plain text represented by this element.
     #[must_use]
     pub fn plain_text(&self) -> String {
-        let local_name = local_name(&self.name);
-        if local_name == "s" {
-            let count = self
-                .attribute("text:c")
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(1)
-                .min(1_000_000);
-            return " ".repeat(count);
-        }
-        if local_name == "tab" {
-            return "\t".to_string();
-        }
-        if local_name == "line-break" {
-            return "\n".to_string();
-        }
+        let mut out = String::new();
+        let mut remaining = MAX_ANNOTATION_TEXT_BYTES;
+        self.render(&mut out, &mut remaining);
+        out
+    }
 
-        let mut text = String::new();
+    fn render(&self, out: &mut String, remaining: &mut usize) {
+        let local = local_name(&self.name);
+        let control = match local {
+            "s" => Some((' ', self.space_count())),
+            "tab" => Some(('\t', 1)),
+            "line-break" => Some(('\n', 1)),
+            _ => None,
+        };
+        if let Some((c, n)) = control {
+            // Parsed controls have already been checked by the builder.
+            let _ = text::push_control(out, c, n.min(*remaining), remaining);
+        }
         for child in &self.children {
             match child {
-                Node::Text(value) => text.push_str(value),
-                Node::Element(element) => text.push_str(&element.plain_text()),
+                Node::Text(value) => out.push_str(value),
+                Node::Element(element) => element.render(out, remaining),
             }
         }
-        text
+    }
+
+    /// The count of a `text:s`; a damaged one stands for a single space.
+    pub(super) fn space_count(&self) -> usize {
+        self.attributes
+            .iter()
+            .find(|(name, _)| local_name(name) == "c")
+            .map_or(1, |(_, v)| text::parse_count(v).unwrap_or(1))
     }
 
     pub(crate) fn collect_prefixes(&self, prefixes: &mut BTreeSet<String>) {
@@ -170,8 +179,7 @@ pub struct Annotation {
 impl Annotation {
     /// Create a plain-text annotation containing one `text:p` element.
     pub fn new(text: impl Into<String>) -> Self {
-        let mut paragraph = built_in_element("text:p");
-        paragraph.push_text(text);
+        let paragraph = plain_paragraph(&text.into());
         Self {
             attributes: BTreeMap::new(),
             children: vec![paragraph],
@@ -427,8 +435,7 @@ impl Annotation {
 
     /// Append a plain-text paragraph.
     pub fn push_paragraph(&mut self, text: impl Into<String>) -> &mut Self {
-        let mut paragraph = built_in_element("text:p");
-        paragraph.push_text(text);
+        let paragraph = plain_paragraph(&text.into());
         self.children.push(paragraph);
         self
     }
@@ -536,6 +543,25 @@ impl Default for Annotation {
     fn default() -> Self {
         Self::new("")
     }
+}
+
+fn plain_paragraph(value: &str) -> Element {
+    let mut p = built_in_element("text:p");
+    for piece in text::pieces(value) {
+        match piece {
+            Piece::Text(plain) => p.push_text(plain),
+            Piece::Space(n) => {
+                let mut space = built_in_element("text:s");
+                if n > 1 {
+                    space.attributes.insert("text:c".into(), n.to_string());
+                }
+                p.push_element(space)
+            },
+            Piece::Tab => p.push_element(built_in_element("text:tab")),
+            Piece::Break | Piece::Return => p.push_element(built_in_element("text:line-break")),
+        };
+    }
+    p
 }
 
 fn built_in_element(name: &'static str) -> Element {
