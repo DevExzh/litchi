@@ -366,6 +366,34 @@ fn check_repeats(file: &litchi_ops::File, path: &str, key: &str, a: &str, b: &st
 }
 
 #[test]
+fn section_ranges_and_typed_repeats() {
+    let doc = create(FileFormat::Doc).unwrap();
+    for (key, bad, good) in [
+        ("columns", "45", "44"),
+        ("marginTop", "22in", "1583.25pt"),
+        ("marginBottom", "-1583.3pt", "-1583.25pt"),
+    ] {
+        let err = doc.set(FIRST, Props::from_wire([(key, bad)])).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::InvalidValue, Some(key))
+        );
+        doc.set(FIRST, Props::from_wire([(key, good)])).unwrap();
+    }
+    for (path, key, a, b) in [
+        (FIRST, "paperSrc.first", "04", "4"),
+        (FIRST, "formProt", "true", "1"),
+        ("/", "mirrorMargins", "1", "true"),
+    ] {
+        let once = doc.set(path, Props::from_wire([(key, a)])).unwrap();
+        for pair in [[(key, a), (key, b)], [(key, b), (key, a)]] {
+            let twice = doc.set(path, Props::from_wire(pair)).unwrap();
+            assert!(twice.to_bytes().unwrap() == once.to_bytes().unwrap());
+        }
+    }
+}
+
+#[test]
 fn new_section_and_document_keys_accept_only_equal_repeats() {
     let doc = create(FileFormat::Doc).unwrap();
     let section = [

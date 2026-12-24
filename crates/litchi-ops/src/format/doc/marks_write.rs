@@ -92,7 +92,7 @@ fn twips(value: &PropValue<'_>, spec: LengthSpec, key: &str) -> Result<i64> {
                 let emu = length.emu();
                 emu.checked_add(emu.signum() * 317)
                     .map(|rounded| rounded / 635)
-                    .ok_or_else(|| invalid("the DOC length is outside ±22 inches", key))
+                    .ok_or_else(|| invalid("the DOC vertical margin is outside ±31665 twips", key))
             },
             _ => Err(invalid("the DOC property requires a length", key)),
         })
@@ -124,7 +124,7 @@ fn page_dimension(value: &PropValue<'_>, key: &str) -> Result<u16> {
 fn signed_twips(value: &PropValue<'_>, key: &str) -> Result<i16> {
     i16::try_from(twips(value, super::spec::SIGNED_POINTS, key)?)
         .ok()
-        .filter(|twips| (-31_680..=31_680).contains(twips))
+        .filter(|twips| (-31_665..=31_665).contains(twips))
         .ok_or_else(|| invalid("the DOC length is outside ±22 inches", key))
 }
 
