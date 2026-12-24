@@ -213,13 +213,6 @@ impl CellAssignments {
                             }
                         },
                         CellSetter::Value => {
-                            if out.value.is_some() {
-                                return Err(refusal(
-                                    Code::InvalidArgument,
-                                    "specify the cell value only once",
-                                )
-                                .with_property_wire(name.to_owned()));
-                            }
                             out.value = Some(scalar.map(cell_value).transpose()?);
                         },
                         CellSetter::Clear => {
