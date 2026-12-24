@@ -1,9 +1,9 @@
 //! Workbook series vocabulary, following the XLSX series units.
 use super::feature_write::{native, parse_area};
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
 use crate::value::{
-    Scalar,
+    Color, ColorContext, Scalar,
     ValueType::{self, Bool, Int, Number, Text},
 };
 use crate::{Code, Error, Props, Result};
@@ -23,7 +23,7 @@ const fn read(name: &'static str, ty: ValueType) -> Entry<()> {
     Entry::read(PropSpec::new(name, ty))
 }
 
-static TABLE: Table<(), 21, 0> = Table::new(
+pub(crate) static TABLE: Table<(), 21, 2> = Table::new(
     [
         settable("name", Text),
         settable("values", Text),
@@ -47,7 +47,16 @@ static TABLE: Table<(), 21, 0> = Table::new(
         read("trendline.dispEq", Bool),
         read("trendline.dispRSqr", Bool),
     ],
-    [],
+    [
+        Alias {
+            name: "title",
+            entry: 0,
+        },
+        Alias {
+            name: "marker.color",
+            entry: 8,
+        },
+    ],
 );
 pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
 
@@ -61,11 +70,53 @@ fn rgb(bytes: &[u8]) -> String {
     format!("{:02X}{:02X}{:02X}", bytes[0], bytes[1], bytes[2])
 }
 
-pub(super) fn values(
-    entry: &chart::Entry,
-    index: usize,
-    d: &SeriesDetails,
-) -> Vec<Option<Value<'static>>> {
+/// All series children of a chart share this lazy projection. Chart and
+/// axis queries stop at the inventory, without reading any linked cells.
+pub(crate) struct Rows {
+    source: chart::SeriesSource,
+    pub(super) parent: u32,
+    rows: std::sync::OnceLock<Vec<Row>>,
+}
+
+struct Row {
+    values: Vec<Option<Value<'static>>>,
+    // A matching XML value still needs its classic BIFF counterpart checked.
+    verify: u32,
+}
+
+impl Rows {
+    pub(super) fn new(source: chart::SeriesSource, parent: u32) -> Self {
+        Self {
+            source,
+            parent,
+            rows: Default::default(),
+        }
+    }
+    pub(super) fn entry(&self) -> &chart::Entry {
+        self.source.entry()
+    }
+    fn row(&self, index: u32) -> Option<&Row> {
+        self.rows
+            .get_or_init(|| {
+                self.source
+                    .series()
+                    .unwrap_or_default()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, d)| values(self.entry(), i, d))
+                    .collect()
+            })
+            .get(index as usize)
+    }
+    pub(super) fn value(&self, index: u32, key: usize) -> Option<&Value<'static>> {
+        self.row(index)?.values.get(key)?.as_ref()
+    }
+    pub(super) fn name(&self, index: u32) -> Option<&str> {
+        self.value(index, 0)?.as_str()
+    }
+}
+
+fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
     let c = &entry.chart;
     let s = &c.series[index];
     let data = |kind: CacheKind| {
@@ -105,6 +156,9 @@ pub(super) fn values(
         _ => None,
     });
     let shape = |i: usize, path: &str, attr: &[u8]| {
+        if i == 0 && d.stale_line {
+            return None;
+        }
         crate::format::chart_attr::get(d.shapes[i].as_ref()?.stream(), path, attr)
     };
     let color = |i, path| {
@@ -112,19 +166,50 @@ pub(super) fn values(
             .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(|v| v.to_ascii_uppercase())
     };
-    let outline = stroke.map(|l| color(0, "ln solidFill srgbClr").unwrap_or_else(|| rgb(&l.color)));
+    // XLSX exposes scheme names only for outlines. An indexed fallback
+    // in the classic records is not an explicit RGB override.
+    let scheme = shape(0, "ln solidFill schemeClr", b"val");
+    let mut verify = if d.stale_line && line && stroke.is_some() {
+        1 << 3
+    } else {
+        0
+    };
+    let outline = stroke.and_then(|l| {
+        if let Some(v) = color(0, "ln solidFill srgbClr") {
+            if line {
+                verify |= 1 << 3;
+            }
+            Some(v)
+        } else if scheme.is_none() {
+            Some(rgb(&l.color))
+        } else {
+            None
+        }
+    });
     let fill = if line {
         outline.clone()
+    } else if let Some(v) = color(0, "solidFill srgbClr") {
+        verify |= 1 << 3;
+        Some(v)
+    } else if shape(0, "solidFill schemeClr", b"val").is_some() {
+        None
     } else {
-        color(0, "solidFill srgbClr")
-            .or_else(|| d.fill.map(|v| rgb(&v)))
-            .or_else(|| {
-                d.area
-                    .as_ref()
-                    .filter(|a| a.pattern != 0)
-                    .map(|a| rgb(&a.foreground))
-            })
+        d.fill.map(|v| rgb(&v)).or_else(|| {
+            d.area
+                .as_ref()
+                .filter(|a| a.pattern != 0)
+                .map(|a| rgb(&a.foreground))
+        })
     };
+    let interior = marker.filter(|_| !d.marker_hidden).and_then(|m| {
+        if shape(1, "solidFill schemeClr", b"val").is_some() {
+            return None;
+        }
+        let v = color(1, "solidFill srgbClr")
+            .or_else(|| d.fill.map(|v| rgb(&v)))
+            .unwrap_or_else(|| rgb(&m.2));
+        Some(Value::from(format!("#{v}")))
+    });
     let width = shape(0, "ln", b"w")
         .and_then(|s| s.parse::<u32>().ok())
         .map(|n| f64::from(n) / 12700.)
@@ -136,7 +221,7 @@ pub(super) fn values(
     let dash = shape(0, "ln prstDash", b"val")
         .or_else(|| Some(DASHES.get(stroke?.pattern as usize)?.to_string()));
     let points = marker.is_some_and(|m| m.0 != 0);
-    let style = match (stroke.is_some(), points, d.smooth) {
+    let style = match (stroke.is_some(), points, d.smooth.unwrap_or(false)) {
         (false, true, _) => "marker",
         (false, false, _) => "none",
         (true, true, true) => "smoothMarker",
@@ -145,7 +230,7 @@ pub(super) fn values(
         _ => "line",
     };
     let reference = |k: usize| d.references[k].clone().map(Value::from);
-    vec![
+    let values = vec![
         name.map(Value::from),
         data(CacheKind::Values),
         data(CacheKind::Categories),
@@ -156,15 +241,8 @@ pub(super) fn values(
             .and_then(|m| MARKERS.get(m.0 as usize).copied())
             .map(Value::from),
         marker.map(|m| Value::from(m.1 / 20)),
-        marker.map(|m| {
-            Value::from(format!(
-                "#{}",
-                color(1, "solidFill srgbClr")
-                    .or_else(|| d.fill.map(|v| rgb(&v)))
-                    .unwrap_or_else(|| rgb(&m.2))
-            ))
-        }),
-        line.then_some(Value::Bool(d.smooth)),
+        interior,
+        d.smooth.filter(|_| line).map(Value::Bool),
         matches!(group, Some(GroupKind::Bar { .. })).then_some(Value::Bool(
             d.area.as_ref().is_some_and(|a| a.flags & 2 != 0),
         )),
@@ -173,12 +251,15 @@ pub(super) fn values(
         reference(2),
         data(CacheKind::Bubbles),
         reference(3),
-        outline.map(|v| Value::from(format!("#{v}"))),
+        scheme
+            .map(Value::from)
+            .or_else(|| outline.map(|v| Value::from(format!("#{v}")))),
         Some(Value::Bool(d.secondary)),
-        scatter.then_some(Value::from(style)),
+        (scatter && (points || d.line.is_some())).then_some(Value::from(style)),
         d.trend.map(|v| Value::Bool(v.0)),
         d.trend.map(|v| Value::Bool(v.1)),
-    ]
+    ];
+    Row { values, verify }
 }
 
 fn unsupported() -> Error {
@@ -187,6 +268,13 @@ fn unsupported() -> Error {
         "this series needs a compatible BIFF chart, worksheet range or palette entry",
     )
 }
+fn name_length() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "an XLS series name needs 1 to 255 UTF-16 code units",
+    )
+}
+
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid chart series property value")
 }
@@ -204,6 +292,9 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
     };
     Ok(match (i, v) {
         (0..=2, _) => {
+            if i == 0 && text.is_empty() {
+                return Err(name_length());
+            }
             if text.is_empty() || text.chars().any(char::is_control) {
                 return Err(invalid());
             }
@@ -218,33 +309,21 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
                 },
                 None => (None, raw),
             };
-            if i == 0 && !text.starts_with('=') && tab.is_none() {
+            let area = parse_area(cells);
+            if i == 0 && !text.starts_with('=') && (tab.is_none() || area.is_none()) {
                 if text.encode_utf16().count() > 255 {
-                    return Err(invalid());
+                    return Err(name_length());
                 }
                 return Ok(Change::Name(text));
             }
-            let area = parse_area(cells).ok_or_else(unsupported)?;
+            let area = area.ok_or_else(unsupported)?;
             if area.first_row != area.last_row && area.first_column != area.last_column {
                 return Err(invalid());
             }
             Change::Range(Role::ALL[i], tab, area)
         },
         (3 | 8, _) => {
-            let raw = text.trim().strip_prefix('#').unwrap_or(text.trim());
-            if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(invalid());
-            }
-            if raw.len() == 8 {
-                return Err(unsupported());
-            }
-            if raw.len() != 6 {
-                return Err(invalid());
-            }
-            let [_, r, g, b] = u32::from_str_radix(raw, 16)
-                .map_err(|_| invalid())?
-                .to_be_bytes();
-            let c = litchi_xls::Color::new(r, g, b);
+            let c = super::style::rgb(Some(v)).ok_or_else(unsupported)?;
             if i == 3 {
                 Change::Color(c)
             } else {
@@ -263,7 +342,6 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
                 "sysDot",
                 "sysDash",
                 "sysDashDot",
-                "dashDotDot",
             ])
             .is_some()
             {
@@ -286,58 +364,76 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
     })
 }
 
-pub(super) fn set(
-    edit: &mut Edit,
-    location: &chart::Location,
-    index: usize,
-    props: &Props<'_>,
-    current: &[Option<Value<'static>>],
-) -> Result<()> {
-    let mut seen = 0u32;
+fn normalize(i: usize, v: Scalar<'_>) -> Result<Value<'static>> {
+    if let Scalar::Text(text) = v {
+        match i {
+            3 | 8 => {
+                if ["auto", "none"]
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(text.trim()))
+                {
+                    return Err(unsupported());
+                }
+                let c = Color::parse(text, ColorContext::Spreadsheet).map_err(|_| invalid())?;
+                return Ok(Value::Color(c));
+            },
+            5 if text.trim().eq_ignore_ascii_case("dashDotDot") => {
+                return Ok(Value::from("sysdashdotdot"));
+            },
+            5 | 6 => return Ok(Value::from(text.trim().to_ascii_lowercase())),
+            _ => (),
+        }
+    }
+    Ok(Value::from(v).into_owned())
+}
+
+pub(super) fn set(edit: &mut Edit, rows: &Rows, index: u32, props: &Props<'_>) -> Result<()> {
+    let mut seen = [const { None }; 11];
     for (key, value) in props.iter() {
         let name = key.as_str();
         let (i, entry) = TABLE
             .resolve(name)
             .map_err(|e| e.with_property_wire(name))?;
-        if seen & (1 << i) != 0 {
-            return Err(
-                Error::new(Code::InvalidArgument, "duplicate series property")
-                    .with_property_wire(name),
-            );
-        }
-        seen |= 1 << i;
-        entry
-            .prepare(Operation::Set, value, |(), scalar| {
-                let v = scalar.ok_or_else(invalid)?;
-                // A printed list is a readback of a cache. Only a new range
-                // requests a new link. The comparison uses the pre-edit node.
-                let original = current[i].as_ref();
-                let equal = match (original, &v) {
-                    (Some(Value::Number(a)), Scalar::Number(b)) => a == b,
-                    (Some(Value::Bool(a)), Scalar::Bool(b)) => a == b,
-                    (Some(Value::Int(a)), Scalar::Int(b)) => a == b,
-                    (Some(old), Scalar::Text(s)) => old.as_str().is_some_and(|a| match i {
-                        3 | 8 => a
-                            .trim_start_matches('#')
-                            .eq_ignore_ascii_case(s.trim_start_matches('#')),
-                        5 | 6 => a.eq_ignore_ascii_case(s),
-                        _ => a == *s,
-                    }),
-                    _ => false,
-                };
-                if equal {
-                    return Ok(());
-                }
-                let mut sheet = String::new();
-                let change = change(i, v, &mut sheet)?;
-                match edit.set_chart_series(location, index, change) {
-                    Ok(false) if i >= 3 => Err(unsupported()),
-                    Ok(_) => Ok(()),
-                    Err(Leaf::Refused(_)) => Err(unsupported()),
-                    Err(other) => Err(native(other)),
-                }
+        let value = entry
+            .prepare(Operation::Set, value, |(), v| {
+                normalize(i, v.ok_or_else(invalid)?)
             })
             .map_err(|e| e.with_property_wire(name))?;
+        if let Some((_, old)) = &seen[i] {
+            if *old != value {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "conflicting values for the same series property",
+                )
+                .with_property_wire(name));
+            }
+        } else {
+            seen[i] = Some((name, value));
+        }
+    }
+    let original = rows.row(index).ok_or_else(unsupported)?;
+    for (i, slot) in seen.into_iter().enumerate() {
+        let Some((name, value)) = slot else { continue };
+        // Compare with the same pre-edit row for every assignment.
+        let equal = original.values[i]
+            .as_ref()
+            .is_some_and(|old| normalize(i, old.as_scalar()).is_ok_and(|v| v == value));
+        if equal && original.verify & (1 << i) == 0 {
+            continue;
+        }
+        let mut sheet = String::new();
+        let change =
+            change(i, value.as_scalar(), &mut sheet).map_err(|e| e.with_property_wire(name))?;
+        match edit.set_chart_series(&rows.entry().location, index as usize, change) {
+            Ok(false) if i >= 3 && !equal => return Err(unsupported().with_property_wire(name)),
+            Ok(_) => (),
+            Err(Leaf::Refused(e)) => {
+                return Err(
+                    Error::new(Code::UnsupportedProperty, e.reason()).with_property_wire(name)
+                );
+            },
+            Err(other) => return Err(native(other).with_property_wire(name)),
+        }
     }
     Ok(())
 }

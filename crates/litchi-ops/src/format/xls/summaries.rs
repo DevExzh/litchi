@@ -18,7 +18,7 @@ pub(in super::super) const PIVOT: &[PropSpec] = props!("name"=>Text, "ref"=>Text
 pub(crate) struct Summary {
     pub(in super::super) chart_location: Option<(chart::Location, Option<AxisKind>)>,
     pub(super) text: Option<String>,
-    pub(in super::super) values: Vec<Option<Value<'static>>>,
+    pub(super) values: Vec<Option<Value<'static>>>,
     pub(super) parent: Option<u32>,
     pub(super) children: Vec<Feature>,
 }
@@ -54,7 +54,7 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     if kind == Kind::Chart {
         return Ok(file
             .owner()
-            .sheet_charts_with_details(handle.position())?
+            .sheet_chart_sources(handle.position())?
             .into_iter()
             .enumerate()
             .map(|(i, (entry, details))| chart(i, entry, details))
@@ -211,15 +211,9 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     ]
 }
 
-fn chart(index: usize, mut entry: chart::Entry, mut details: chart::ChartDetails) -> Feature {
-    // SIIndex cells are interleaved by row. Distribute them once, keeping
-    // the worksheet fallback only for columns with no cache.
-    entry.chart.cached_values.sort_by_key(|cell| cell.point);
-    for cell in entry.chart.cached_values.drain(..) {
-        if let Some(d) = details.series.get_mut(cell.series as usize) {
-            d.linked[cell.kind as usize].push(cell.value);
-        }
-    }
+fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails) -> Feature {
+    let rows = std::sync::Arc::new(super::super::series::Rows::new(source, index as u32));
+    let entry = rows.entry();
     let c = &entry.chart;
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
@@ -243,17 +237,12 @@ fn chart(index: usize, mut entry: chart::Entry, mut details: chart::ChartDetails
     };
     let mut children = Vec::new();
     let parent = Some(index as u32);
-    for (i, series) in details.series.iter().enumerate() {
-        let values = super::super::series::values(&entry, i, series);
-        let name = values[0]
-            .as_ref()
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        let mut child = feature(Kind::Series, i, name, values, parent, vec![]);
-        if let Data::Summary(summary) = &mut child.data {
-            summary.chart_location = Some((entry.location.clone(), None));
-        }
-        children.push(child);
+    for i in 0..c.series.len() {
+        children.push(Feature {
+            kind: Kind::Series,
+            index: i as u32,
+            data: Data::Series(rows.clone()),
+        });
     }
     use chart::AxisLineKind::{MajorGridlines, MinorGridlines};
     let mut counts = [0usize; 3];
@@ -370,7 +359,7 @@ fn chart(index: usize, mut entry: chart::Entry, mut details: chart::ChartDetails
         children,
     );
     if let Data::Summary(summary) = &mut result.data {
-        summary.chart_location = Some((entry.location, None));
+        summary.chart_location = Some((entry.location.clone(), None));
     }
     result
 }

@@ -542,26 +542,20 @@ impl Xls {
             return super::runs::set(self, sheet, run, feature.index as usize, props, limits)
                 .map(Some);
         }
+        if let Data::Series(rows) = &feature.data {
+            let (commit, ()) = publish!(self, limits, |edit| {
+                super::series::set(&mut edit, rows, feature.index, props)?;
+            });
+            return Ok(Some(commit));
+        }
         Ok(Some(match feature.kind {
-            Kind::Axis | Kind::Chart | Kind::Series => {
+            Kind::Axis | Kind::Chart => {
                 let Data::Summary(summary) = &feature.data else {
                     return Err(error(Code::InternalError, "the chart has no summary"));
                 };
                 let (location, axis) = summary.chart_location.as_ref().ok_or_else(|| {
                     error(Code::InternalError, "the chart has no workbook location")
                 })?;
-                if feature.kind == Kind::Series {
-                    let (commit, ()) = publish!(self, limits, |edit| {
-                        super::series::set(
-                            &mut edit,
-                            location,
-                            feature.index as usize,
-                            props,
-                            &summary.values,
-                        )?;
-                    });
-                    return Ok(Some(commit));
-                }
                 let admitted = if axis.is_some() {
                     admit(&features::AXIS_TABLE, Operation::Set, props)?
                 } else {
@@ -608,7 +602,7 @@ impl Xls {
                 edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
                     .map_err(native)?;
             }),
-            Data::Detected(_) | Data::Summary(_) => {
+            Data::Detected(_) | Data::Summary(_) | Data::Series(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "this XLS worksheet feature is read-only",
