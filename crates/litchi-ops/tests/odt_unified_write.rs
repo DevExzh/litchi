@@ -3,6 +3,8 @@
 
 #![cfg(feature = "odt")]
 
+#[path = "odt_unified_write/character_assignments.rs"]
+mod character_assignments;
 #[path = "odt_unified_write/layout_warnings.rs"]
 mod layout_warnings;
 #[path = "odt_unified_write/list_groups.rs"]
@@ -17,6 +19,8 @@ mod paragraph;
 mod regressions;
 #[path = "odt_unified_write/replay.rs"]
 mod replay;
+#[path = "odt_unified_write/run.rs"]
+mod run;
 #[path = "odt_unified_write/styles.rs"]
 mod styles;
 

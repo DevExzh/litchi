@@ -596,11 +596,20 @@ impl Out {
                     &props,
                     &mut dropped,
                     &mut self.xlsb_styles.omitted_default_lock,
+                    &mut self.xlsb_styles.omitted_number_format,
                 )?
             {
                 continue;
             }
             if exclude.contains(&key) {
+                continue;
+            }
+            if self.format == FileFormat::Odt
+                && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+                && (matches!(key, "font.latin" | "vertAlign")
+                    || element == ElementKind::Run && matches!(key, "fill" | "shading"))
+            {
+                // Font, baseline flags and highlight already carry these values.
                 continue;
             }
             // Emit just one spelling for each DOCX run or style property.
@@ -844,8 +853,12 @@ impl Out {
     ) -> Result<(Props<'static>, Props<'static>)> {
         let before = self.warnings.len();
         let add = self.props(node, element, Command::Add, exclude)?;
-        // Every writable RTF paragraph property is accepted on add.
-        if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
+        // These elements accept all writable properties on add.
+        if matches!(
+            (self.format, element),
+            (FileFormat::Rtf, ElementKind::Paragraph)
+                | (FileFormat::Odt, ElementKind::Run | ElementKind::Paragraph)
+        ) {
             return Ok((add, Props::new()));
         }
         let middle = self.warnings.len();
@@ -2136,10 +2149,17 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
     #[cfg(feature = "xlsb")]
-    let (xlsb_sparklines, xlsb_layout) = match sheet {
+    let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,
-        _ => (false, false),
+        _ => (false, false, false),
     };
+    #[cfg(feature = "xlsb")]
+    if xlsb_rules {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB conditional formatting on /sheet[{index}]"),
+        ));
+    }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
     if match sheet {
         #[cfg(feature = "xlsx")]
