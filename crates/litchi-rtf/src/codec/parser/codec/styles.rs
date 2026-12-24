@@ -2680,6 +2680,7 @@ impl<'a> Parser<'a> {
         style.formatting = state.formatting;
         if resolved_type == super::super::super::stylesheet::StyleType::Paragraph {
             Self::validate_drop_cap_state(&state, "paragraph style")?;
+            declared.complete = declarations::complete(declared.mask, &state);
             style.paragraph = Some(state.paragraph);
         }
         style.hidden = hidden;

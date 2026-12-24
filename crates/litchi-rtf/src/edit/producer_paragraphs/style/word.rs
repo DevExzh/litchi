@@ -57,27 +57,28 @@ pub(super) fn apply(
             let Some(style) = source.styles().get(index.get()) else {
                 break;
             };
-            if let Some(declared) = source.model().style_declarations.get(index.get()) {
-                flags.scripts.grid = flags.scripts.grid.or(style.formatting.character_grid);
-                flags.scripts.inherit(
-                    edit::scripts::Scripts::capture(&style.formatting),
-                    declared.mask,
-                );
-                if declared.mask & crate::style::Property::NoProof.bit() != 0 {
-                    flags.no_proof.get_or_insert(style.formatting.no_proof);
+            let Some(declared) = source.model().style_declarations.get(index.get()) else {
+                break;
+            };
+            flags.scripts.grid = flags.scripts.grid.or(style.formatting.character_grid);
+            flags.scripts.inherit(
+                edit::scripts::Scripts::capture(&style.formatting),
+                declared.mask,
+            );
+            if declared.mask & crate::style::Property::NoProof.bit() != 0 {
+                flags.no_proof.get_or_insert(style.formatting.no_proof);
+            }
+            if validate {
+                if let Some(reason) = declared.unsupported {
+                    return Err(unsupported(reason));
                 }
-                if validate {
-                    if let Some(reason) = declared.unsupported {
-                        return Err(unsupported(reason));
-                    }
-                    if declared.check_runs {
-                        if let Some(text) = existing.filter(|t| !t.is_empty()) {
-                            for run in text.runs() {
-                                check(&style.formatting, run.format().raw())?;
-                            }
-                        } else {
-                            check(&style.formatting, &Formatting::default())?;
+                if declared.check_runs {
+                    if let Some(text) = existing.filter(|t| !t.is_empty()) {
+                        for run in text.runs() {
+                            check(&style.formatting, run.format().raw())?;
                         }
+                    } else {
+                        check(&style.formatting, &Formatting::default())?;
                     }
                 }
             }
@@ -90,6 +91,9 @@ pub(super) fn apply(
                 flags.numbers |= para.line_breaking.auto_space_numbers;
                 flags.adjust |= para.line_breaking.adjust_right_indent;
                 flags.contextual |= para.spacing_policy.contextual_spacing;
+            }
+            if declared.complete {
+                break;
             }
             ancestor = style.based_on.and_then(|id| position(source, id));
         }

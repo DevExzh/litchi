@@ -119,6 +119,18 @@ pub(super) fn style_declaration(
     }
 }
 
+// Word writes paragraph properties followed by the complete run format,
+// including logical indents and the character grid even on Normal. Other
+// producers can write sparse deltas. A generator name is optional in RTF.
+pub(super) fn complete(mask: u64, state: &super::State) -> bool {
+    use crate::style::Property as P;
+    const BASE: u64 = P::Alignment.bit() | P::WidowControl.bit() | P::Size.bit();
+    mask & BASE == BASE
+        && state.paragraph.logical_indentation.start.is_some()
+        && state.paragraph.logical_indentation.end.is_some()
+        && state.formatting.character_grid.is_some()
+}
+
 // Formatting which cannot be written as direct controls alongside the style.
 pub(super) fn unsupported(
     control: &ControlWord<'_>,
