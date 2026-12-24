@@ -157,9 +157,14 @@ fn split_failure(
     failure: Option<ProducerFailure>,
 ) -> (Option<(&'static str, usize, usize)>, Option<ExecutionError>) {
     match failure {
-        Some(ProducerFailure::Limit(limit)) => {
-            (Some((limit.resource, limit.observed, limit.limit)), None)
-        },
+        Some(ProducerFailure::Limit(limit)) => (
+            Some((
+                limit.resource,
+                usize::try_from(limit.observed).unwrap(),
+                usize::try_from(limit.limit).unwrap(),
+            )),
+            None,
+        ),
         Some(ProducerFailure::Execution(error)) => (None, Some(error)),
         Some(
             ProducerFailure::Source(_)
