@@ -105,6 +105,7 @@ pub use source_backed::{
 #[cfg(feature = "performance-diagnostics")]
 pub use source_backed::{CacheState, DiagnosticSnapshot, FlightState, Operation};
 pub use validation::{validate_parts, validate_read_at};
+pub use xml_minifier::xml_reference::{ReferenceError, decode_xml_reference};
 pub use xml_splice::{
     AuthoredXmlFragment, OwnedAttributeUpdate, OwnedChildElement, OwnedElementEdit,
     OwnedElementUpdate, OwnedXmlPart, SourceXmlPart, XmlSourceRange, XmlSplicePublication,

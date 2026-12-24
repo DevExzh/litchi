@@ -57,21 +57,9 @@ impl IntegrationXml {
     }
 
     fn escape(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.append(b"&amp;")?,
-                '<' => self.append(b"&lt;")?,
-                '"' => self.append(b"&quot;")?,
-                '\t' => self.append(b"&#x9;")?,
-                '\n' => self.append(b"&#xA;")?,
-                '\r' => self.append(b"&#xD;")?,
-                _ => {
-                    let mut bytes = [0; 4];
-                    self.append(character.encode_utf8(&mut bytes).as_bytes())?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::MINIMAL
+            .pieces(value)
+            .try_for_each(|piece| self.append(piece.as_bytes()))
     }
 
     fn finish(self) -> Vec<u8> {

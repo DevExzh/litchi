@@ -1434,17 +1434,9 @@ fn bool_attr(x: &mut XmlSink, n: &str, v: Option<bool>) {
     }
 }
 fn esc(x: &mut XmlSink, v: &str) {
-    for c in v.chars() {
-        match c {
-            '&' => x.push_str("&amp;"),
-            '<' => x.push_str("&lt;"),
-            '"' => x.push_str("&quot;"),
-            '\r' => x.push_str("&#xD;"),
-            '\n' => x.push_str("&#xA;"),
-            '\t' => x.push_str("&#x9;"),
-            _ => x.push(c),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(v)
+        .for_each(|piece| x.push_str(piece));
 }
 fn text(x: &mut XmlSink, v: &str) {
     for c in v.chars() {
