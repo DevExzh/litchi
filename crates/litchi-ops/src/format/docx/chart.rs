@@ -552,19 +552,13 @@ impl Docx {
         let mut alt = None;
         let mut size = (None, None);
         let mut assigned = shared::Assigned::default();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            if !assigned.insert(index) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a chart property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
                         props.variant =
@@ -602,7 +596,8 @@ impl Docx {
                     )?,
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         for value in [&name, &alt].into_iter().flatten() {
             if value.contains('\0') {
@@ -610,7 +605,9 @@ impl Docx {
             }
         }
         props.resolve_theme(|| self.chart_has_theme())?;
-        let (spec, axes, formatting) = props.into_chart()?;
+        let (spec, axes, formatting) = props
+            .into_chart()
+            .map_err(|e| CHART_WRITE_TABLE.named(e, node.props()))?;
         // OfficeCLI names an unnamed chart after its title.
         let name = name.or_else(|| spec.title().map(str::to_owned));
         let mut chart = NewChart::new(spec)
@@ -703,13 +700,15 @@ impl Docx {
         };
         let mut edit = ChartEdit::default();
         let mut size = (None, None);
-        for (key, value) in props.iter() {
+        let last = CHART_WRITE_TABLE.last_values(props);
+        let props = last.as_ref().unwrap_or(props);
+        for (key, value) in shared::defaults::type_first(props) {
             let (_, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
             let name = entry.spec.name;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Set, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                 match setter {
                     ChartSetter::Title => edit.title = Some(text(scalar)),
                     ChartSetter::Legend => {
@@ -730,7 +729,7 @@ impl Docx {
                         };
                         let summary = summary()?;
                         let axis = summary.axis(role).ok_or_else(|| {
-                            error(Code::UnsupportedCapability, "the chart has no such axis")
+                            error(Code::UnsupportedProperty, "the chart has no such axis")
                                 .with_property_wire(name)
                         })?;
                         edit.axis_titles.push((axis.id, text(scalar)));
@@ -758,9 +757,12 @@ impl Docx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
-        self.commit_chart_edit(editor, chart, edit, size).map(Ok)
+        self.commit_chart_edit(editor, chart, edit, size)
+            .map_err(|e| CHART_WRITE_TABLE.named(e, props))
+            .map(Ok)
     }
 
     /// The edit of a `set` on a chart's series or axis.
@@ -827,6 +829,7 @@ impl Docx {
             .map_err(Error::from)?
             .ok_or_else(|| error(Code::CorruptFile, "the chart names no chart part"))?;
         edit.resolve_theme(|| self.chart_has_theme())?;
+        let categories = edit.categories.is_some();
         if let Some(edited) = edit.apply(xml, true)? {
             let workbook = match workbook {
                 Some(_) if edited.data_changed || edited.names_changed => {
@@ -843,6 +846,7 @@ impl Docx {
                         Some(spec) => Some(
                             litchi_docx::document::chart_workbook(&spec).map_err(Error::from)?,
                         ),
+                        None if categories => return Err(shared::unsupported_categories()),
                         None if edited.data_changed => {
                             return Err(error(
                                 Code::UnsupportedCapability,

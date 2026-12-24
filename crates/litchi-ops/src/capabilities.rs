@@ -3600,6 +3600,7 @@ impl Element {
                         | "permEnd"
                         | "ptab"
                         | "formfield"
+                        | "field"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);
