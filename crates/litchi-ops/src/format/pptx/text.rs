@@ -17,7 +17,7 @@ use litchi_drawingml::text::body::{
 };
 use litchi_drawingml::text::{Alignment, Strike, Underline};
 use litchi_pptx::shape::owned::Handle as ShapeHandle;
-use litchi_pptx::table::{Properties as TableProperties, Table};
+use litchi_pptx::table::shape::TableIndex;
 
 use super::node::TableItem;
 use super::spec::{Kind, ParagraphKey, RunKey, ShapeKey};
@@ -80,57 +80,28 @@ impl super::node::Node<'_> {
     }
 }
 
-/// The table a graphic frame holds.
-fn table(handle: &ShapeHandle) -> Result<Table<'_>> {
-    Ok(handle.table()?)
-}
-
 /// A table's row count and its first row's cell count.
 pub(crate) fn table_shape(handle: &ShapeHandle) -> Result<(usize, usize)> {
-    let table = table(handle)?;
-    let rows = table.rows()?;
-    let cols = rows.first().map_or(0, |row| row.cell_count());
-    Ok((rows.len(), cols))
-}
-
-/// A table's `a:tblPr` switches and style.
-pub(crate) fn table_properties(handle: &ShapeHandle) -> Result<Option<TableProperties>> {
-    Ok(table(handle)?.properties()?)
-}
-
-/// The number of cells in row `row` (zero-based) of a table.
-pub(crate) fn row_cells(handle: &ShapeHandle, row: u32) -> Result<usize> {
-    Ok(table(handle)?
-        .rows()?
-        .get(row as usize)
-        .map_or(0, |row| row.cell_count()))
+    let table = TableIndex::read(handle)?;
+    Ok((table.row_count()?, table.cell_count(0)?))
 }
 
 /// The text of a table cell, paragraphs separated by line feeds.
 pub(crate) fn cell_text(item: &TableItem) -> Result<String> {
-    let table = table(&item.table.handle)?;
-    let Some(row) = table.rows()?.get(item.row as usize).copied() else {
-        return Ok(String::new());
-    };
-    match row.cells()?.get(item.column as usize) {
+    match item
+        .table
+        .table_index()?
+        .cell(item.row as usize, item.column as usize)?
+    {
         Some(cell) => Ok(cell.text()?),
         None => Ok(String::new()),
-    }
-}
-
-/// A table row's height (`a:tr@h`).
-pub(crate) fn row_height(item: &TableItem) -> Result<Option<i64>> {
-    let table = table(&item.table.handle)?;
-    match table.rows()?.get(item.row as usize) {
-        Some(row) => Ok(row.height()?),
-        None => Ok(None),
     }
 }
 
 /// A table cell's text body with its local properties;
 /// `None` for a missing cell or a cell without a body.
 pub(crate) fn cell_body(item: &TableItem) -> Result<Option<Body>> {
-    let table = table(&item.table.handle)?;
+    let table = item.table.table_index()?;
     match table.cell(item.row as usize, item.column as usize)? {
         Some(cell) => Ok(cell.text_body()?),
         None => Ok(None),
@@ -220,11 +191,13 @@ pub(crate) fn cell_value(
 
 /// The text of every cell of a table, row by row.
 pub(crate) fn table_cells(handle: &ShapeHandle) -> Result<Vec<String>> {
-    let table = table(handle)?;
+    let table = TableIndex::read(handle)?;
     let mut cells = Vec::new();
-    for row in table.rows()? {
-        for cell in row.cells()? {
-            cells.push(cell.text()?);
+    for row in 0..table.row_count()? {
+        for column in 0..table.cell_count(row)? {
+            if let Some(cell) = table.cell(row, column)? {
+                cells.push(cell.text()?);
+            }
         }
     }
     Ok(cells)
