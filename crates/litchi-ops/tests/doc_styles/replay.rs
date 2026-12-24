@@ -35,6 +35,40 @@ fn alias_is_an_additional_name() {
 }
 
 #[test]
+fn the_id_of_a_built_in_style_survives_replay() {
+    let doc = blank()
+        .batch(
+            &[
+                add(&[("name", "heading 1"), ("id", "Heading1"), ("bold", "true")]),
+                add(&[("name", "Text body"), ("id", "TextBody")]),
+                set("/body/p[1]", &[("style", "Heading1"), ("text", "Label")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    check(&doc, "/styles/Heading1", "id", "Heading1");
+    check(&doc, "/styles/TextBody", "id", "TextBody");
+    let dump = doc.dump().unwrap();
+    let back = blank()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    check(&back, "/styles/Heading1", "name", "heading 1");
+    check(&back, "/body/p[1]", "style", "Heading1");
+    assert_eq!(back.dump().unwrap().items(), dump.items());
+}
+
+#[test]
+fn an_alias_in_capitals_does_not_become_the_id() {
+    // Word stored the alias `STRONG` with the style `Strong`.
+    let bytes = include_bytes!("../../../../test-data/govdocs1/doc/532241.doc");
+    let doc = open_bytes(bytes.to_vec()).unwrap();
+    check(&doc, "/styles/Strong", "id", "Strong");
+    check(&doc, "/styles/STRONG", "id", "Strong");
+}
+
+#[test]
 fn word_relative_toggle_is_resolved_before_comparing() {
     let base = fixture();
     let bold = set(NORMAL, &[("bold", "true")]);

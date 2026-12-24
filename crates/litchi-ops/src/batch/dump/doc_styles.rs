@@ -125,6 +125,9 @@ pub(super) fn emit(
         } else {
             out.add("/styles", ElementKind::Style, props);
         }
+        skipped |= s.aliases.iter().any(|alias| *alias != id)
+            || s.revision.is_some()
+            || s.invariant_id != 0xffe && default.is_none();
         if let (Some((original, _)), true) = (default, duplicate) {
             // The slot keeps the name of the template.
             known.push(original.to_owned());
@@ -133,9 +136,6 @@ pub(super) fn emit(
             known.push(id.clone());
             references.push((s, id));
         }
-        skipped |= !s.aliases.is_empty()
-            || s.revision.is_some()
-            || s.invariant_id != 0xffe && default.is_none();
     }
     for (s, id) in references {
         let mut props = Props::new();

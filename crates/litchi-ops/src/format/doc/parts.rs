@@ -69,12 +69,25 @@ pub(super) fn style_ids(sheet: Option<&StyleSheet>) -> Box<[Box<str>]> {
 }
 
 pub(super) fn base_id(style: &StyleDefinition) -> String {
-    let builtin = style.invariant_id != USER_STYLE;
-    let mut id = String::with_capacity(style.name.len());
-    for word in style.name.split_whitespace() {
+    let user = style.invariant_id == USER_STYLE;
+    // DOC has no field for an id. A copy of a built-in style is a user style
+    // that keeps the built-in id as an alias.
+    if !user || !style.aliases.is_empty() {
+        let id = derived_id(&style.name, true);
+        if !user || style.aliases.contains(&id) {
+            return id;
+        }
+    }
+    derived_id(&style.name, false)
+}
+
+// The words of a name joined, each with a capital in a built-in style.
+fn derived_id(name: &str, capitals: bool) -> String {
+    let mut id = String::with_capacity(name.len());
+    for word in name.split_whitespace() {
         let mut characters = word.chars().filter(|character| character.is_alphanumeric());
         if let Some(first) = characters.next() {
-            if builtin {
+            if capitals {
                 id.extend(first.to_uppercase());
             } else {
                 id.push(first);
