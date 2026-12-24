@@ -257,7 +257,7 @@ impl Playback {
     }
 
     #[inline(never)]
-    pub(crate) fn write(&self, out: &mut String, id: &mut u32, dur: u32) -> Result<()> {
+    fn write(&self, out: &mut String, id: &mut u32, dur: u32) -> Result<()> {
         let e = &self.timing;
         let class = e.effect.preset_class();
         let preset = e.effect.preset_id();
@@ -289,6 +289,25 @@ impl Playback {
             }
         }
         write!(out,r#" nodeType="{trigger}"><p:stCondLst><p:cond delay="{}"/></p:stCondLst><p:childTnLst>"#,e.delay).unwrap();
+        self.behaviors(out, id, dur, subtype)?;
+        out.push_str(END);
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(crate) fn behaviors(
+        &self,
+        out: &mut String,
+        id: &mut u32,
+        dur: u32,
+        subtype: u32,
+    ) -> Result<()> {
+        if *id > u32::MAX - 3 {
+            return Err(unsupported());
+        }
+        let e = &self.timing;
+        let class = e.effect.preset_class();
+        let preset = e.effect.preset_id();
         let sp = e.shape_id;
         let target = match self.paragraph {
             Some(n) => format!(
@@ -298,10 +317,7 @@ impl Playback {
         };
         let exit = class == "exit";
         if class == "entr" {
-            *id += 1;
-            let visible = "visible";
-            let ms = 1;
-            write!(out,r#"<p:set><p:cBhvr><p:cTn id="{id}" dur="{ms}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{visible}"/></p:to></p:set>"#).unwrap();
+            visibility(out, id, &target, "visible", 0);
         }
         match (class, preset) {
             ("entr" | "exit", 1) => {},
@@ -408,12 +424,16 @@ impl Playback {
             },
         }
         if exit {
-            *id += 1;
-            write!(out,r#"<p:set><p:cBhvr><p:cTn id="{id}" dur="1" fill="hold"><p:stCondLst><p:cond delay="{}"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="hidden"/></p:to></p:set>"#,dur.saturating_sub(1)).unwrap();
+            visibility(out, id, &target, "hidden", dur.saturating_sub(1));
         }
-        out.push_str(END);
         Ok(())
     }
+}
+
+#[inline(never)]
+fn visibility(out: &mut String, id: &mut u32, target: &str, value: &str, delay: u32) {
+    *id += 1;
+    write!(out,r#"<p:set><p:cBhvr><p:cTn id="{id}" dur="1" fill="hold"><p:stCondLst><p:cond delay="{delay}"/></p:stCondLst></p:cTn>{target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="{value}"/></p:to></p:set>"#).unwrap();
 }
 
 fn axis(

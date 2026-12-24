@@ -105,7 +105,15 @@ impl Pptx {
                 && let Some(props) = props
                 && let Some((k, _)) = props
                     .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(refusal.operation()))
+                    .find(|(k, _)| {
+                        let op = refusal.operation();
+                        k.eq_ignore_ascii_case(op)
+                            || (op == "duration" && k.eq_ignore_ascii_case("dur"))
+                            || (op == "effect"
+                                && ["class", "presetId", "direction", "path", "motionPath", "d"]
+                                    .iter()
+                                    .any(|v| k.eq_ignore_ascii_case(v)))
+                    })
                     .or_else(|| props.iter().next())
             {
                 return error(Code::UnsupportedProperty, refusal.reason())

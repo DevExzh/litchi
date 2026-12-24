@@ -1,8 +1,9 @@
 //! Sparse timing edits do not need to interpret the target's preset.
-use super::index::{Edits, Index};
-use super::{Playback, Result, unsupported};
+use super::Playback;
+use super::index::{Edits, Index, Issue, Plan};
 
 impl Index<'_> {
+    #[inline(never)]
     pub(super) fn change(
         &self,
         edits: &mut Edits,
@@ -10,17 +11,22 @@ impl Index<'_> {
         old: &Playback,
         new: &Playback,
         id: &mut u32,
-    ) -> Result<()> {
+    ) -> Plan<()> {
         let (a, b) = (&old.timing, &new.timing);
         if a.shape_id != b.shape_id
             || a.group_id != b.group_id
             || old.paragraph != new.paragraph
             || old.chart_build != new.chart_build
         {
-            return Err(unsupported());
+            return Err(Issue::Structure);
         }
         if a.delay != b.delay {
-            self.set(edits, self.condition(i)?, "delay", b.delay.to_string());
+            self.set(
+                edits,
+                self.condition(i).map_err(|_| Issue::Delay)?,
+                "delay",
+                b.delay.to_string(),
+            );
         }
         if a.auto_reverse != b.auto_reverse {
             self.set(edits, i, "autoRev", u8::from(b.auto_reverse).to_string());
@@ -35,7 +41,7 @@ impl Index<'_> {
                     i,
                     name,
                     after
-                        .ok_or_else(unsupported)?
+                        .ok_or(Issue::Structure)?
                         .thousandths_percent()
                         .to_string(),
                 );
@@ -46,7 +52,7 @@ impl Index<'_> {
                 edits,
                 i,
                 "restart",
-                b.restart.ok_or_else(unsupported)?.as_str().to_string(),
+                b.restart.ok_or(Issue::Structure)?.as_str().to_string(),
             );
         }
         if a.repeat != b.repeat {
@@ -54,7 +60,7 @@ impl Index<'_> {
                 edits,
                 i,
                 "repeatCount",
-                b.repeat.ok_or_else(unsupported)?.write_value(),
+                b.repeat.ok_or(Issue::Structure)?.write_value(),
             );
         }
         if a.trigger != b.trigger {
@@ -67,34 +73,25 @@ impl Index<'_> {
             return Ok(());
         }
         let list = self.child(i, b"p:childTnLst")?;
-        let dur = b.duration.as_milliseconds().ok_or_else(unsupported)?;
+        let dur = b.duration.as_milliseconds().ok_or(Issue::Structure)?;
         if self.attr(i, b"dur").is_some() || b.effect.preset_id() == 1 {
             self.set(edits, i, "dur", dur.to_string());
         }
         if preset {
-            self.check_behaviors(list).map_err(|_| {
-                crate::Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "effect",
-                    "the source behavior has properties the replacement preset cannot preserve",
-                )
-            })?;
+            self.check_behaviors(list).map_err(|_| Issue::Effect)?;
             let mut buf = String::new();
-            new.write(&mut buf, id, dur)?;
+            let subtype = new.subtype()?;
+            new.behaviors(&mut buf, id, dur, subtype)?;
             self.set(edits, i, "presetID", b.effect.preset_id().to_string());
             self.set(edits, i, "presetClass", b.effect.preset_class().into());
-            self.set(edits, i, "presetSubtype", new.subtype()?.to_string());
-            let (_, tail) = buf.split_once("<p:childTnLst>").ok_or_else(unsupported)?;
-            let (body, _) = tail
-                .rsplit_once("</p:childTnLst>")
-                .ok_or_else(unsupported)?;
-            edits.push((self.tags[list].body(), body.as_bytes().to_vec()));
+            self.set(edits, i, "presetSubtype", subtype.to_string());
+            edits.push((self.tag(list).body(), buf.into_bytes()));
         } else {
             let mut changed = false;
             for j in self.children(list) {
                 let behavior = self.child(j, b"p:cBhvr")?;
                 let ctn = self.child(behavior, b"p:cTn")?;
-                if self.tags[j].name == b"p:set" {
+                if self.tag(j).name == b"p:set" {
                     if b.effect.preset_class() == "exit" {
                         self.set(
                             edits,
@@ -109,7 +106,7 @@ impl Index<'_> {
                     self.set(edits, ctn, "dur", "1".into());
                 } else {
                     if !matches!(
-                        self.tags[j].name,
+                        self.tag(j).name,
                         b"p:anim"
                             | b"p:animScale"
                             | b"p:animRot"
@@ -120,14 +117,14 @@ impl Index<'_> {
                         .and_then(|n| super::index::number(n).ok())
                         != a.duration.as_milliseconds()
                     {
-                        return Err(unsupported());
+                        return Err(Issue::Duration);
                     }
                     self.set(edits, ctn, "dur", dur.to_string());
                 }
                 changed = true;
             }
             if !changed {
-                return Err(unsupported());
+                return Err(Issue::Duration);
             }
         }
         Ok(())

@@ -1,11 +1,54 @@
 //! Ranges in the physical timing fragment, in document order. The semantic
 //! reader provides values. A range never owns or reserializes its contents.
 use super::super::picture::unqualified_attribute;
-use super::{Result, unsupported};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use std::collections::HashSet;
 use std::ops::Range;
+
+// Only materialize the public error at the transaction boundary. Most
+// queries below return just a node index or a structural refusal.
+pub(super) type Plan<T> = Result<T, Issue>;
+pub(super) enum Issue {
+    Structure,
+    Trigger,
+    Native(Box<crate::Error>),
+    Effect,
+    Duration,
+    Delay,
+}
+
+impl Issue {
+    #[cold]
+    pub(super) fn error(self) -> crate::Error {
+        let (key, reason) = match self {
+            Self::Structure => return super::unsupported(),
+            Self::Trigger => (
+                "trigger",
+                "the trigger cannot replace custom timing groups or conditions",
+            ),
+            Self::Native(error) => return *error,
+            Self::Effect => (
+                "effect",
+                "the replacement preset cannot preserve this behavior",
+            ),
+            Self::Duration => ("duration", "the effect uses independent behavior durations"),
+            Self::Delay => ("delay", "the effect uses a custom start condition"),
+        };
+        crate::Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            key,
+            reason,
+        )
+    }
+}
+
+impl From<crate::Error> for Issue {
+    #[cold]
+    fn from(e: crate::Error) -> Self {
+        Self::Native(Box::new(e))
+    }
+}
 
 pub(super) type Edits = Vec<(Range<usize>, Vec<u8>)>;
 
@@ -38,7 +81,12 @@ pub(super) struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
-    pub(super) fn read(xml: &'a [u8]) -> Result<Self> {
+    #[inline(never)]
+    pub(super) fn tag(&self, i: usize) -> &Tag<'a> {
+        &self.tags[i]
+    }
+
+    pub(super) fn read(xml: &'a [u8]) -> Plan<Self> {
         let mut reader = quick_xml::Reader::from_reader(xml);
         let mut ix = Self {
             xml,
@@ -50,9 +98,10 @@ impl<'a> Index<'a> {
         };
         let mut parent = 0;
         let mut ids = HashSet::new();
+        let mut references = Vec::new();
         loop {
             let lo = reader.buffer_position() as usize;
-            let event = reader.read_event().map_err(|_| unsupported())?;
+            let event = reader.read_event().map_err(|_| Issue::Structure)?;
             let head = reader.buffer_position() as usize;
             match event {
                 Event::Start(ref tag) | Event::Empty(ref tag) => {
@@ -67,18 +116,20 @@ impl<'a> Index<'a> {
                         parent,
                         next: i + 1,
                     });
-                    if name == b"p:cTn" {
+                    if name == b"p:tn" {
+                        references.push(number(ix.attr(i, b"val").ok_or(Issue::Structure)?)?);
+                    } else if name == b"p:cTn" {
                         if let Some(id) = ix.attr(i, b"id") {
                             let id = number(id)?;
                             if !ids.insert(id) {
-                                return Err(unsupported());
+                                return Err(Issue::Structure);
                             }
                             ix.max_id = ix.max_id.max(id);
                         }
                         match ix.attr(i, b"nodeType") {
                             Some(b"mainSeq") if ix.main == 0 => ix.main = i,
                             Some(b"tmRoot") if ix.root == 0 => ix.root = i,
-                            Some(b"tmRoot" | b"mainSeq") => return Err(unsupported()),
+                            Some(b"tmRoot" | b"mainSeq") => return Err(Issue::Structure),
                             _ => {},
                         }
                         if ix.attr(i, b"presetID").is_some() {
@@ -101,25 +152,28 @@ impl<'a> Index<'a> {
                 _ => {},
             }
         }
-        if ix.tags.get(1).is_none_or(|t| t.name != b"p:timing") || parent != 0 {
-            return Err(unsupported());
+        if references.iter().any(|k| !ids.contains(k))
+            || ix.tags.get(1).is_none_or(|t| t.name != b"p:timing")
+            || parent != 0
+        {
+            return Err(Issue::Structure);
         }
         Ok(ix)
     }
 
     // Trigger edits replace only the two levels of parallel groups.
     // Do not discard extensions, media, custom conditions or attributes.
-    pub(super) fn check_wrappers(&self, range: Range<usize>) -> Result<()> {
+    pub(super) fn check_wrappers(&self, range: Range<usize>) -> Plan<()> {
         for i in range {
-            let t = self.tags[i];
-            let keys: &[&[u8]] = match t.name {
-                b"p:par" | b"p:childTnLst" | b"p:stCondLst" => &[],
-                b"p:cTn" => &[b"id", b"fill"],
+            let t = self.tag(i);
+            let keys: &[u8] = match t.name {
+                b"p:par" | b"p:childTnLst" | b"p:stCondLst" => b"",
+                b"p:cTn" => b"id fill",
                 b"p:cond" if matches!(self.attr(i, b"evt"), None | Some(b"onBegin")) => {
-                    &[b"delay", b"evt"]
+                    b"delay evt"
                 },
-                b"p:tn" => &[b"val"],
-                _ => return Err(unsupported()),
+                b"p:tn" => b"val",
+                _ => return Err(Issue::Structure),
             };
             self.check_attributes(t, keys)?;
         }
@@ -128,89 +182,43 @@ impl<'a> Index<'a> {
 
     // A new preset replaces its old playback primitives. An extension in a
     // primitive cannot be moved to the new behavior without its semantics.
-    pub(super) fn check_behaviors(&self, list: usize) -> Result<()> {
-        static TAGS: &[&[u8]] = &[
-            b"p:set",
-            b"p:anim",
-            b"p:animScale",
-            b"p:animRot",
-            b"p:animEffect",
-            b"p:animMotion",
-            b"p:cBhvr",
-            b"p:cTn",
-            b"p:stCondLst",
-            b"p:cond",
-            b"p:tgtEl",
-            b"p:spTgt",
-            b"p:txEl",
-            b"p:pRg",
-            b"p:attrNameLst",
-            b"p:attrName",
-            b"p:to",
-            b"p:by",
-            b"p:from",
-            b"p:tavLst",
-            b"p:tav",
-            b"p:val",
-            b"p:strVal",
-            b"p:fltVal",
-        ];
-        static KEYS: &[&[u8]] = &[
-            b"id",
-            b"dur",
-            b"fill",
-            b"delay",
-            b"val",
-            b"tm",
-            b"x",
-            b"y",
-            b"by",
-            b"additive",
-            b"calcmode",
-            b"valueType",
-            b"transition",
-            b"filter",
-            b"origin",
-            b"path",
-            b"pathEditMode",
-            b"spid",
-            b"st",
-            b"end",
-        ];
-        for &t in &self.tags[list + 1..self.tags[list].next] {
-            if !TAGS.contains(&t.name) {
-                return Err(unsupported());
+    pub(super) fn check_behaviors(&self, list: usize) -> Plan<()> {
+        static TAGS: &[u8] = b"p:set p:anim p:animScale p:animRot p:animEffect p:animMotion p:cBhvr p:cTn p:stCondLst p:cond p:tgtEl p:spTgt p:txEl p:pRg p:attrNameLst p:attrName p:to p:by p:from p:tavLst p:tav p:val p:strVal p:fltVal";
+        static KEYS: &[u8] = b"id dur fill delay val tm x y by additive calcmode valueType transition filter origin path pathEditMode spid st end";
+        for t in &self.tags[list + 1..self.tags[list].next] {
+            if !has(TAGS, t.name) {
+                return Err(Issue::Structure);
             }
             self.check_attributes(t, KEYS)?;
         }
         Ok(())
     }
 
-    fn check_attributes(&self, t: Tag<'_>, keys: &[&[u8]]) -> Result<()> {
+    fn check_attributes(&self, t: &Tag<'_>, keys: &[u8]) -> Plan<()> {
         let mut reader = quick_xml::Reader::from_reader(&self.xml[t.lo..t.head]);
         let (Event::Start(tag) | Event::Empty(tag)) =
-            reader.read_event().map_err(|_| unsupported())?
+            reader.read_event().map_err(|_| Issue::Structure)?
         else {
-            return Err(unsupported());
+            return Err(Issue::Structure);
         };
         if tag
             .checked_attributes()
-            .any(|a| !a.is_ok_and(|a| keys.contains(&a.key.as_ref())))
+            .any(|a| !a.is_ok_and(|a| has(keys, a.key.as_ref())))
         {
-            return Err(unsupported());
+            return Err(Issue::Structure);
         }
         Ok(())
     }
 
     pub(super) fn attr(&self, i: usize, key: &[u8]) -> Option<&'a [u8]> {
-        let t = self.tags[i];
+        let t = self.tag(i);
         let tag = &self.xml[t.lo..t.head];
         let (r, _, _) = unqualified_attribute(tag, key)?;
         Some(&tag[r])
     }
 
     pub(super) fn set(&self, edits: &mut Edits, i: usize, key: &str, value: String) {
-        let t = self.tags[i];
+        let t = self.tag(i);
         let tag = &self.xml[t.lo..t.head];
         if let Some((r, _, _)) = unqualified_attribute(tag, key.as_bytes()) {
             if tag[r.clone()] != *value.as_bytes() {
@@ -234,11 +242,11 @@ impl<'a> Index<'a> {
         })
     }
 
-    pub(super) fn child(&self, i: usize, name: &[u8]) -> Result<usize> {
+    pub(super) fn child(&self, i: usize, name: &[u8]) -> Plan<usize> {
         let mut found = self.children(i).filter(|&n| self.tags[n].name == name);
-        let first = found.next().ok_or_else(unsupported)?;
+        let first = found.next().ok_or(Issue::Structure)?;
         if found.next().is_some() {
-            return Err(unsupported());
+            return Err(Issue::Structure);
         }
         Ok(first)
     }
@@ -254,19 +262,19 @@ impl<'a> Index<'a> {
         self.main != 0 && i > self.main && i < self.tags[self.main].next
     }
 
-    pub(super) fn condition(&self, ctn: usize) -> Result<usize> {
+    pub(super) fn condition(&self, ctn: usize) -> Plan<usize> {
         let list = self.child(ctn, b"p:stCondLst")?;
         let cond = self.child(list, b"p:cond")?;
         if self.attr(cond, b"evt").is_some() {
-            return Err(unsupported());
+            return Err(Issue::Structure);
         }
         Ok(cond)
     }
 
-    pub(super) fn append(&self, edits: &mut Edits, i: usize, mut value: String) -> Result<()> {
-        let tag = self.tags[i];
+    pub(super) fn append(&self, edits: &mut Edits, i: usize, mut value: String) -> Plan<()> {
+        let tag = self.tag(i);
         if self.xml[tag.lo..tag.head].ends_with(b"/>") {
-            let name = std::str::from_utf8(tag.name).map_err(|_| unsupported())?;
+            let name = std::str::from_utf8(tag.name).map_err(|_| Issue::Structure)?;
             value = format!(">{value}</{name}>");
             edits.push((tag.head - 2..tag.head, value.into_bytes()));
         } else {
@@ -276,9 +284,14 @@ impl<'a> Index<'a> {
     }
 }
 
-pub(super) fn number(s: &[u8]) -> Result<u32> {
+#[inline(never)]
+fn has(names: &[u8], name: &[u8]) -> bool {
+    names.split(|b| *b == b' ').any(|s| s == name)
+}
+
+pub(super) fn number(s: &[u8]) -> Plan<u32> {
     std::str::from_utf8(s)
         .ok()
         .and_then(|s| s.parse().ok())
-        .ok_or_else(unsupported)
+        .ok_or(Issue::Structure)
 }

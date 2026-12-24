@@ -67,7 +67,9 @@ fn replace(
     let replacement = if raw.is_empty() || matches!(raw, "<p:timing/>" | "<p:timing></p:timing>") {
         animations::render(&added, limits.max_output_bytes)?.into_bytes()
     } else {
-        index::Index::read(raw.as_bytes())?.splice(old, kept, &added, limits.max_output_bytes)?
+        index::Index::read(raw.as_bytes())
+            .and_then(|ix| ix.splice(old, kept, &added, limits.max_output_bytes))
+            .map_err(index::Issue::error)?
     };
     if xml.len() - raw.len() + replacement.len() > limits.max_output_bytes {
         return Err(unsupported());
