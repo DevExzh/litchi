@@ -3,6 +3,7 @@ use super::{
     Fragment, Object, ObjectKind, Planner, Result, Scene, StartTag, Story, invalid, unsupported,
 };
 use crate::scene::parts::{property_value, reserved_ids};
+use crate::scene::styles::push_property as attribute;
 use litchi_odf_common::value::parse_length;
 
 const AXES: [&str; 4] = ["x1", "y1", "x2", "y2"];
@@ -78,17 +79,6 @@ impl Scene {
     }
 }
 
-// Share one qualified-attribute encoder for both endpoints and their route.
-#[inline(never)]
-fn attribute(
-    attrs: &mut Vec<(String, Option<String>)>,
-    prefix: &str,
-    local: &str,
-    value: Option<String>,
-) {
-    attrs.push((format!("{prefix}:{local}"), value));
-}
-
 impl Planner<'_> {
     // Decoding the actual endpoint also covers single quotes and numeric
     // character references that a literal search for an ID cannot see.
@@ -154,10 +144,10 @@ impl Planner<'_> {
             && matches!(edit.route, None | Some("line"));
         let mut attrs = Vec::with_capacity(14);
         if let Some(name) = &edit.name {
-            attribute(&mut attrs, draw, "name", Some(name.clone()));
+            attribute(&mut attrs, draw, "name", Some(name));
         }
         if let Some(name) = style {
-            attribute(&mut attrs, draw, "style-name", Some(name.to_owned()));
+            attribute(&mut attrs, draw, "style-name", Some(name));
         }
         let mut route = edit.route;
         if !is_line {
@@ -168,7 +158,7 @@ impl Planner<'_> {
                 if !matches!(kind, "line" | "standard" | "lines" | "curve") {
                     return Err(invalid("invalid connector type"));
                 }
-                attribute(&mut attrs, draw, "type", Some(kind.to_owned()));
+                attribute(&mut attrs, draw, "type", Some(kind));
             }
             for (i, target) in edit.ends.iter().enumerate() {
                 let (id, site) = if let Some((index, site)) = *target {
@@ -181,12 +171,17 @@ impl Planner<'_> {
                 } else {
                     continue;
                 };
-                attribute(&mut attrs, draw, ["start-shape", "end-shape"][i], id);
+                attribute(
+                    &mut attrs,
+                    draw,
+                    ["start-shape", "end-shape"][i],
+                    id.as_deref(),
+                );
                 attribute(
                     &mut attrs,
                     draw,
                     ["start-glue-point", "end-glue-point"][i],
-                    site,
+                    site.as_deref(),
                 );
             }
         }
@@ -198,7 +193,7 @@ impl Planner<'_> {
                     parse_length(value).map_err(|_| invalid("invalid connector coordinate"))?;
                 // Impress records paths in hundredths of a millimetre.
                 coords[i] = length.to_pixels(2540)?.value().round() as i64;
-                attribute(&mut attrs, svg, AXES[i], Some(value.clone()));
+                attribute(&mut attrs, svg, AXES[i], Some(value));
             }
             if !is_line {
                 let old = object.and_then(|o| self.scene.connector_attribute(self.xml, o, "type"));
@@ -213,13 +208,13 @@ impl Planner<'_> {
                     ),
                     _ => format!("M{x} {y}H{mid}V{v}H{u}"),
                 };
-                attribute(&mut attrs, svg, "d", Some(path));
+                attribute(&mut attrs, svg, "d", Some(&path));
                 let view = format!(
                     "0 0 {} {}",
                     x.abs_diff(u).saturating_add(1),
                     y.abs_diff(v).saturating_add(1)
                 );
-                attribute(&mut attrs, svg, "viewBox", Some(view));
+                attribute(&mut attrs, svg, "viewBox", Some(&view));
                 attribute(&mut attrs, draw, "line-skew", None);
             }
         }
@@ -276,14 +271,7 @@ impl Planner<'_> {
         if let Some(o) = object {
             self.push(o.range.clone(), Fragment::Markup(markup));
         } else {
-            let page = self.page(page)?;
-            if page.empty {
-                return self.expand(page.range.clone(), &markup);
-            }
-            let at = page
-                .insertion
-                .ok_or_else(|| unsupported("this ODP page has no insertion point"))?;
-            self.push(at..at, Fragment::Markup(markup));
+            return self.append_frame(page, markup);
         }
         Ok(())
     }

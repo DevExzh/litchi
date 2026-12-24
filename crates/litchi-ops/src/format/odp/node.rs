@@ -857,7 +857,7 @@ impl<'a> Props<'a> {
                 if index < super::spec::GROUP_PROPS.len() {
                     object_value(object, key)
                 } else {
-                    props.get(file, object, key)
+                    props.get(file, object, index - super::spec::GROUP_PROPS.len())
                 }
             },
             PropValues::Object(object, _, file, _)

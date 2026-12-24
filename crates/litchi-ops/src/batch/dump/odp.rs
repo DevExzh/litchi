@@ -74,7 +74,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let line = is_connector(object);
             let points = if line {
                 if !lost[0] || !lost[1] {
-                    let [dash, markers] = decorations.get(file, xml, object);
+                    let [dash, markers] = decorations.get(file, scene, xml, object);
                     lost[0] |= dash;
                     lost[1] |= markers;
                 }
@@ -129,8 +129,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                 continue;
             }
             let cache = connector::Properties::default();
-            for key in ["shape", "color", "lineWidth"] {
-                let Some(value) = cache.get(file, object, key) else {
+            for (index, key) in [
+                (connector::SHAPE, "shape"),
+                (connector::COLOR, "color"),
+                (connector::WIDTH, "lineWidth"),
+            ] {
+                let Some(value) = cache.get(file, object, index) else {
                     continue;
                 };
                 match value {
@@ -169,27 +173,29 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             out.add(&path, ElementKind::Connector, props);
         }
         for (skip, what) in lost.into_iter().zip([
-            "dash patterns",
-            "arrowheads",
-            "draw:type=lines routing",
-            "draw:line-skew",
-            "free line direction",
+            "connector dash patterns",
+            "connector arrowheads",
+            "connector draw:type=lines routing",
+            "connector draw:line-skew",
+            "connector free line direction",
         ]) {
             if skip {
-                out.warnings.push(Error::new(
-                    Code::UnsupportedProperty,
-                    format!("ODP dump omitted connector {what} on {path}"),
-                ));
+                warn(out, what, &path);
             }
         }
         if omitted {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("ODP dump omitted unsupported content or formatting on {path}"),
-            ));
+            warn(out, "unsupported content or formatting", &path);
         }
     }
     file.check_source()
+}
+
+#[inline(never)]
+fn warn(out: &mut Out, what: &str, path: &str) {
+    out.warnings.push(Error::new(
+        Code::UnsupportedProperty,
+        format!("ODP dump omitted {what} on {path}"),
+    ));
 }
 
 // Replay retains a before and after package at each splice. Charge the blank

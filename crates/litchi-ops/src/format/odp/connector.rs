@@ -2,7 +2,9 @@
 use super::Odp;
 use crate::{node::Value, value::Length};
 use litchi_odf_common::drawing::GraphicAttribute;
-use litchi_odp::scene::{Object, ObjectKind, Scene, parts::GraphicProperties};
+use litchi_odp::scene::{
+    AutomaticStyles, CommonStyles, Object, ObjectKind, Scene, parts::GraphicProperties,
+};
 use std::{borrow::Cow, cell::OnceCell};
 
 pub(super) static PRESETS: crate::value::Tokens = crate::value::Tokens::new(
@@ -76,6 +78,11 @@ pub(crate) fn bounds([x, y, u, v]: [i64; 4]) -> Option<[i64; 4]> {
     ])
 }
 
+// Indices after the common drawing properties in registry::CONNECTOR.
+pub(crate) const SHAPE: usize = 4;
+pub(crate) const COLOR: usize = 13;
+pub(crate) const WIDTH: usize = 14;
+
 #[derive(Default)]
 pub(crate) struct Properties<'a> {
     xml: OnceCell<Option<&'a str>>,
@@ -83,21 +90,24 @@ pub(crate) struct Properties<'a> {
     bounds: OnceCell<Option<[i64; 4]>>,
 }
 impl<'a> Properties<'a> {
+    // Offsets in the connector registry after the common drawing keys.
+    // The original ID and site keys share the same wire values as their aliases.
+    #[inline(never)]
     pub(crate) fn get(
         &self,
         file: &'a Odp,
         object: &'a Object,
-        key: &str,
+        index: usize,
     ) -> Option<Value<'static>> {
         let scene = file.scene().ok()?;
         let xml = (*self.xml.get_or_init(|| file.content_xml().ok()))?;
         let get = |name| scene.connector_attribute(xml, object, name);
-        let end = usize::from(matches!(key, "to" | "toIdx" | "endShape" | "endIdx"));
-        match key {
-            "from" | "to" | "startShape" | "endShape" => {
-                Some(Value::Text(Cow::Owned(get(IDS[end])?)))
-            },
-            "fromIdx" | "toIdx" | "startIdx" | "endIdx" => {
+        match index {
+            0 | 1 | 5 | 6 => Some(Value::Text(Cow::Owned(get(
+                IDS[usize::from(matches!(index, 1 | 6))]
+            )?))),
+            2 | 3 | 7 | 8 => {
+                let end = usize::from(matches!(index, 3 | 8));
                 let site = match get(SITES[end]) {
                     Some(n) => n.parse().ok()?,
                     None => {
@@ -107,37 +117,33 @@ impl<'a> Properties<'a> {
                 };
                 Some(Value::Int(i64::from(reverse(site))))
             },
-            "shape" => Some(Value::Text(Cow::Borrowed(
+            SHAPE => Some(Value::Text(Cow::Borrowed(
                 match route(scene, xml, object)? {
                     "line" => "straight",
                     "curve" => "curve",
                     _ => "elbow",
                 },
             ))),
-            "color" | "lineWidth" => {
+            COLOR | WIDTH => {
                 let style = self.graphic.get_or_init(|| {
                     object.style_name()?;
                     scene.graphic_properties(xml, file.automatic_styles().ok()?, object)
                 });
                 super::graphic::read(
                     style.as_ref()?,
-                    if key == "color" {
+                    if index == COLOR {
                         GraphicAttribute::Stroke
                     } else {
                         GraphicAttribute::StrokeWidth
                     },
                 )
             },
-            _ => {
-                let i = ["x", "y", "width", "height"]
-                    .iter()
-                    .position(|k| *k == key)?;
-                Some(Value::Length(Length::from_emu(
-                    self.bounds
-                        .get_or_init(|| bounds(points(scene, xml, object)?))
-                        .as_ref()?[i],
-                )))
-            },
+            9..=12 => Some(Value::Length(Length::from_emu(
+                self.bounds
+                    .get_or_init(|| bounds(points(scene, xml, object)?))
+                    .as_ref()?[index - 9],
+            ))),
+            _ => None,
         }
     }
 }
@@ -147,23 +153,32 @@ impl<'a> Properties<'a> {
 // already supplies the direct stroke color and width.
 #[derive(Default)]
 pub(crate) struct Decorations<'a> {
-    common: OnceCell<Option<&'a litchi_odp::scene::CommonStyles>>,
+    styles: OnceCell<Option<(&'a AutomaticStyles, Option<&'a CommonStyles>)>>,
+    empty: CommonStyles,
 }
 
 impl<'a> Decorations<'a> {
-    pub(crate) fn get(&self, file: &'a Odp, xml: &str, object: &Object) -> [bool; 2] {
-        let common = self.common.get_or_init(|| {
-            let raw = file.styles_xml().ok()??;
-            (raw.contains(":marker-") || raw.contains("dash"))
-                .then(|| file.common_styles().ok())
+    pub(crate) fn get(
+        &self,
+        file: &'a Odp,
+        scene: &Scene,
+        xml: &str,
+        object: &Object,
+    ) -> [bool; 2] {
+        let styles = self.styles.get_or_init(|| {
+            let common = file
+                .styles_xml()
+                .ok()
                 .flatten()
+                .filter(|raw| raw.contains(":marker-") || raw.contains("dash"))
+                .and_then(|_| file.common_styles().ok());
+            Some((file.automatic_styles().ok()?, common))
         });
-        let Ok(styles) = file.automatic_styles() else {
-            return [false; 2];
-        };
-        let Ok(scene) = file.scene() else {
-            return [false; 2];
-        };
-        scene.connector_decorations(xml, object, styles, common.unwrap_or(&Default::default()))
+        match *styles {
+            Some((automatic, common)) => {
+                scene.connector_decorations(xml, object, automatic, common.unwrap_or(&self.empty))
+            },
+            None => [false; 2],
+        }
     }
 }

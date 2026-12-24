@@ -689,6 +689,7 @@ impl super::Scene {
     /// ODF 1.3 Part 3 §§19.144, 19.215, 19.217 use XML IDs for shapes
     /// and integer glue point identifiers.
     #[must_use]
+    #[inline(never)]
     pub fn connector_attribute(&self, xml: &str, object: &Object, local: &str) -> Option<String> {
         if object.kind() != super::ObjectKind::Connector {
             return None;
