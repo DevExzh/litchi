@@ -69,10 +69,7 @@
       "supported": true
     },
     "dump": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "follow-up: dump plans for the remaining formats",
-      "reason": "this format's write verbs cannot yet rebuild its node tree on a created document"
+      "supported": true
     },
     "raw": {
       "supported": true

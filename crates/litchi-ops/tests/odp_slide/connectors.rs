@@ -165,3 +165,62 @@ fn reversed_lines_keep_direction_and_shared_style() {
         }
     }
 }
+
+#[test]
+fn dump_remaps_targets_and_replays_attachments_in_order() {
+    let input = FLAT.replace("<p:notes>", &format!("{SHAPES}<p:notes>"));
+    for file in presentations(&input) {
+        let mut batch = Vec::new();
+        for shape in ["curve", "straight", "elbow"] {
+            let mut item = BatchItem::new("add");
+            item.kind = Some("connector".into());
+            item.parent = Some(FIRST.into());
+            let mut props = Props::from_wire([
+                ("from", "3"),
+                ("to", "4"),
+                ("shape", shape),
+                ("text", shape),
+            ]);
+            if shape != "straight" {
+                props.push(litchi_ops::Key::wire("color"), "#334455");
+            }
+            item.props = Some(props);
+            batch.push(item);
+        }
+        batch.push(set("text", "curve"));
+        let written = file.batch(batch, BatchMode::Atomic).unwrap();
+        assert_eq!(
+            written
+                .patch()
+                .inverse()
+                .apply(written.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let dump = written.file().dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        for (i, kind) in ["curve", "straight", "elbow"].iter().enumerate() {
+            let path = format!("{FIRST}/connector[{}]", i + 1);
+            check(replay.file(), &path, "shape", kind);
+            check(replay.file(), &path, "fromIdx", "3");
+            check(replay.file(), &path, "toIdx", "1");
+            assert_eq!(
+                replay
+                    .file()
+                    .get(&path)
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some(*kind)
+            );
+        }
+        assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    }
+}

@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -135,7 +137,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -161,7 +163,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -209,7 +211,11 @@ impl File {
             },
             (Plan::Document, _) => document(&mut out, &root, format)?,
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
-            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
+            (Plan::Presentation, _) => match &root {
+                #[cfg(feature = "odp")]
+                Node::Odp(slides) => odp::presentation(&mut out, slides)?,
+                _ => presentation(&mut out, &root, format)?,
+            },
         }
         #[cfg(feature = "doc")]
         if let File::Doc(doc) = match self {
@@ -324,7 +330,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,

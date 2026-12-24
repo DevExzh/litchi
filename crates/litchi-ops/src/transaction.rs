@@ -1422,6 +1422,23 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "odp")]
+        if let File::Odp(handle) = &self.current {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            let path = if let RunState::Odp(run) = &mut self.pending {
+                run.append(&parent, &node, &self.limits, _item)
+            } else {
+                let mut run = crate::format::odp::write::coalesce::Run::new(handle);
+                let path = run.append(&parent, &node, &self.limits, _item);
+                if path.is_some() {
+                    self.begin(RunState::Odp(run));
+                }
+                path
+            };
+            self.operations += usize::from(path.is_some());
+            return Ok(path);
+        }
         #[cfg(feature = "xlsx")]
         if let File::Xlsx(handle) = &self.current {
             let parent = parent.into_path()?;
@@ -1557,6 +1574,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "odp")]
+        if matches!(self.current, File::Odp(_)) && self.limits == SemanticLimits::default() {
+            return true;
+        }
         #[cfg(feature = "xlsx")]
         if matches!(self.current, File::Xlsx(_)) {
             return true;
