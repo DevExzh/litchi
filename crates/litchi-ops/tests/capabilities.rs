@@ -372,11 +372,7 @@ fn ordinary_reports_hide_native_selection_fields() {
                     !matches!(name, "text" | "fitText"),
                     "{name}"
                 );
-                assert_eq!(
-                    property.set(),
-                    !matches!(name, "width" | "vmerge" | "hmerge"),
-                    "{name}"
-                );
+                assert!(property.set(), "{name}");
                 assert_eq!(
                     property.add(),
                     matches!(
@@ -616,9 +612,19 @@ fn ordinary_reports_hide_native_selection_fields() {
                         | "padding.bottom"
                         | "padding.left"
                         | "padding.right"
+                        | "direction"
+                        | "tblLook"
+                        | "firstRow"
+                        | "lastRow"
+                        | "firstCol"
+                        | "lastCol"
+                        | "bandedRows"
+                        | "bandedCols"
                 )
             {
-                assert!(property.get() && property.set() && !property.add());
+                assert!(property.get() && property.set() && property.add());
+            } else if element.name() == "table" && property.name() == "padding" {
+                assert!(!property.get() && property.set() && property.add());
             } else if element.name() == "table"
                 && (property.name().starts_with("border.") || property.name() == "style")
             {
@@ -641,6 +647,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                         | "hidden"
                         | "height.exact"
                         | "height.atLeast"
+                        | "gridBefore"
+                        | "gridAfter"
+                        | "wBefore"
+                        | "wAfter"
+                        | "cellSpacing"
+                        | "cnfStyle"
                 )
             {
                 // The row height and flags are set; the height
@@ -652,7 +664,12 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
                 assert!(property.set(), "row {}", property.name());
-                assert!(!property.add(), "row {}", property.name());
+                assert_eq!(
+                    property.add(),
+                    !matches!(property.name(), "hidden" | "cellSpacing" | "cnfStyle"),
+                    "row {}",
+                    property.name()
+                );
             } else {
                 assert!(property.get());
                 assert!(!property.set());
@@ -1162,6 +1179,12 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
 #[cfg(feature = "pptx")]
 /// Rich text setters, and the shape fill, geometry and slide transition.
 fn pptx_text_format_set(element: &str, property: &str) -> bool {
+    if property == "zorder" {
+        return matches!(
+            element,
+            "shape" | "picture" | "table" | "connector" | "group" | "chart"
+        );
+    }
     let paragraph = matches!(
         property,
         "direction"
@@ -1239,14 +1262,14 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             true
         },
         "ole" if frame => true,
-        "group" if frame || transform => true,
+        "group" if frame || transform || property == "keepAspect" => true,
         "connector"
             if frame
                 || transform
                 || outline
                 || matches!(
                     property,
-                    "color" | "shape" | "from" | "to" | "fromIdx" | "toIdx"
+                    "color" | "shape" | "from" | "to" | "fromIdx" | "toIdx" | "fromSide" | "toSide"
                 ) =>
         {
             true
@@ -1400,6 +1423,9 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
 /// What a new paragraph or run takes on `add`: its text and
 /// formatting, but not a run's click action.
 fn pptx_text_add(element: &str, property: &str) -> bool {
+    if element == "table" && property == "zorder" {
+        return true;
+    }
     (matches!(element, "paragraph" | "run")
         && pptx_text_format_set(element, property)
         && !matches!(property, "link" | "tooltip"))
@@ -1490,7 +1516,11 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
         "table" => matches!(property, "data" | "headerFill" | "bodyFill"),
-        "connector" => matches!(property, "from" | "to" | "fromIdx" | "toIdx"),
+        "group" => property == "keepAspect",
+        "connector" => matches!(
+            property,
+            "from" | "to" | "fromIdx" | "toIdx" | "fromSide" | "toSide"
+        ),
         // A comment's reading direction, on add.
         "comment" => property == "direction",
         _ => false,

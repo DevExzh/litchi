@@ -15,6 +15,8 @@ use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "doc")]
+mod doc;
 mod import;
 mod limits;
 mod merge;

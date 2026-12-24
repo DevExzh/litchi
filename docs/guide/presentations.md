@@ -95,6 +95,44 @@ These versions support read-only navigation.
 
 LibreOffice Impress does not display ODP cell diagonals (`border.tl2br` and `border.tr2bl`) and removes them when saving.
 
+## Drawing order and connections in PPTX
+
+Use `zorder=1` or `back` to put a drawing behind its siblings. Use `front`
+to bring it above them, or `forward` and `backward` to move one position.
+The count includes shapes, text boxes, pictures, connectors, tables, charts
+and groups. The named extremes also pass ink, which has no numbered
+position. Group members move within their own group. Set `keepAspect=true`
+with a group's width or height to scale the other dimension proportionally.
+Supplying both dimensions sets the exact size. Child font sizes stay the
+same, so text can wrap when the group shrinks.
+
+Paths follow document order. Moving `/slide[1]/shape[2]` to the back makes
+it `/slide[1]/shape[1]`. Each batch item uses the order left by the previous
+item. The drawing's read-only `id` stays the same. A dump emits the shapes
+it can recreate in drawing order.
+
+On a connector, set `from` and `to` to drawing paths on the same slide.
+Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or
+`center`. For a specific zero-based connection site, use `fromIdx` or
+`toIdx` in place of that side. Use `none` to detach an end. Read the
+connections through `startShape`, `startIdx`, `endShape` and `endIdx`.
+
+Changing one end leaves the other end in place, even on a rotated line
+or when the other end is free. Without a new index or side, retargeting
+keeps the site index if the new drawing has that site. Otherwise it uses
+the site facing the other end, or index 0 if the drawing's sites are
+unknown. Tables, charts and rectangular pictures use sites 0 to 3 for
+top, left, bottom and right. Presets can differ, also for a picture
+cropped to a shape. For example, an ellipse uses 0, 2, 4 and 6. The `center` option places the drawn end
+at the centre and stores index 0, so an editor can reroute it on a drag.
+
+Litchi resolves sites on common presets and on custom shapes with a
+connection list and supported coordinate guides. An unavailable side
+returns `unsupported_property`. An unresolved numeric site still updates
+the connection but leaves that end of an existing line in place.
+On creation, an unresolved numeric site uses a facing edge for missing
+bounds. Explicit frame dimensions and flips take precedence.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
@@ -199,7 +237,7 @@ back to the primary scale.
 ## Page sizes and shapes in binary PowerPoint files
 
 Before sharing an edited PPT, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 For PowerPoint 97–2003 files, set `slideSize` on `/` to `standard`, `widescreen`,
 `16:10`, `letter`, `a4`, `35mm`, `overhead`, `banner` or `custom`. A resize
@@ -230,6 +268,48 @@ Set an offset shadow on a shape, line or picture with
 5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
 to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
 name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+
+### Shape fills in PPT
+
+Set one fill at a time on a shape such as `/slide[1]/shape[3]`.
+
+- `pattern=diagBrick:FF0000:FFFFFF` uses a preset with opaque foreground
+  and background colors. The defaults are black and white. For a custom
+  8 by 8 tile, use `pattern=mask=8040201008040201:FF0000:FFFFFF`. The first
+  byte is the top row. Its high bit selects the foreground at the left edge.
+- `image=photo.png` stretches a picture to the shape. Use `image=tile:photo.png`
+  to repeat it. PNG, JPEG, BMP and TIFF sources can be local paths or base64
+  data URIs. Reading a picture or texture fill returns `fill=image`. Reapplying
+  that value keeps the current picture. Supply `image` to change the source.
+- `gradient=FF0000@0,00FF00@25,0000FF@100,angle=45deg` sets a linear
+  gradient. Positions must increase from 0 to 100 percent. For even spacing,
+  use `gradient=linear;FF0000;00FF00;0000FF;45`. Some applications show
+  only the endpoint colors of a binary PowerPoint gradient.
+
+Use `pattern=none`, `image=none` or `gradient=none` to clear that kind of fill.
+Earlier image data can remain recoverable after replacement or removal.
+
+## Backgrounds and text in binary PowerPoint files
+
+Set `background` on `/slide[1]` or `/slideMaster[1]` to an RGB color,
+`FF0000-0000FF-45`, `pattern:diagCross:336699:FFEECC`, or
+`image:photo.png`. An eight-digit color is `RRGGBBAA`, as in PPTX, so
+`FF000080` is red at 50 percent opacity. For the other fills and for
+six-digit colors, use `background.alpha` with an opacity from 0 to 100.
+Set `background.mode` to `stretch` or `tile`. Reading a picture returns
+`image`. A slide following its master reports only the local solid
+color or `none`, when present. Picture placement and opacity edits use
+the visible fill. New tiles use a top-left origin, and changing only the
+opacity keeps the origin of the current tiles. LibreOffice may
+center tiles when opening a PPT file. Use `none` to follow the master
+again on a slide or disable the fill on a master. The page needs a
+background rectangle.
+Earlier content remains recoverable in the incremental save.
+
+Use `name` to rename main or title masters. Without an embedded theme,
+`/theme` reports the heading and body fonts shared by the main masters.
+For a paragraph alone in its text box, set `tabs=720:center,1in:right`.
+Bare numbers are twips. Tab stops share one ruler across the text box.
 
 ## Photo albums in binary PowerPoint files
 

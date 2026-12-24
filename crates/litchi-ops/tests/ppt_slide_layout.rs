@@ -228,8 +228,8 @@ fn a_local_solid_background_preserves_other_master_inheritance() {
         assert_eq!(updated.text().unwrap(), file.text().unwrap());
         assert!(file.to_bytes().unwrap() == MASTERS);
         for set in [
-            "background=none",
-            "background=#FFFFFF00",
+            "background=garbage",
+            "background.alpha=-1",
             "background=#XYZ123",
         ] {
             assert!(
@@ -245,7 +245,7 @@ fn a_local_solid_background_preserves_other_master_inheritance() {
         file.set(SLIDE, wire_entries(&["background=#123456"][..]))
             .unwrap_err()
             .code(),
-        Code::UnsupportedCapability
+        Code::UnsupportedProperty
     );
     assert!(file.to_bytes().unwrap() == sample);
 }

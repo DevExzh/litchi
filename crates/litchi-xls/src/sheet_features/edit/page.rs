@@ -230,21 +230,10 @@ fn tab_color(
     };
     if let Some(c) = color {
         // Keep the closest legacy palette entry alongside the exact RGB.
-        let distance = |a: u8, b: u8| u32::from(a.abs_diff(b)).pow(2);
         let palette = read::palette(bytes, g);
-        let (i, nearest) = palette
-            .palette_colors()
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, p)| {
-                distance(c.red(), p.red())
-                    + distance(c.green(), p.green())
-                    + distance(c.blue(), p.blue())
-            })
-            .ok_or_else(|| unsupported("missing palette"))?;
-        let index = 8 + i as u8;
+        let (index, nearest) = palette.nearest(c);
         payload[16] = (payload[16] & 0x80) | index;
-        if *nearest != c || payload.len() == 40 {
+        if nearest != c || payload.len() == 40 {
             // Preserve the calculation and publishing flags in SheetExtOptional.
             if payload.len() == 20 {
                 payload[12] = 40;

@@ -113,7 +113,7 @@ pub(crate) fn tree_kind(handle: &Handle) -> Option<Kind> {
 }
 
 /// The direct siblings of `handle`, in source order.
-fn siblings(handle: &Handle) -> litchi_pptx::shape::owned::Handles {
+pub(super) fn siblings(handle: &Handle) -> litchi_pptx::shape::owned::Handles {
     match handle.parent() {
         Some(group) => group.children(),
         None => handle.scene().roots(),
