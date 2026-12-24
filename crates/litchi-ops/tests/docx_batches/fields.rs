@@ -245,3 +245,204 @@ fn unsupported_field_operands_leave_the_cache_edit_in_warning_mode() {
         }
     }
 }
+
+fn page_with(code: &str) -> super::File {
+    litchi_ops::open_bytes(super::bytes())
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("field")
+                .prop(Key::wire("instruction"), code)
+                .prop(Key::wire("text"), "cached"),
+        )
+        .unwrap()
+        .file
+}
+
+#[test]
+fn optional_if_results_and_attached_switches_keep_their_positions() {
+    for (before, key, value, expected) in [
+        (r#"IF 1 = 1 "a""#, "trueText", "T", r#"IF 1 = 1 "T""#),
+        (r#"IF 1 = 1 "a""#, "falseText", "F", r#"IF 1 = 1 "a" "F""#),
+        ("IF 1 = 1", "falseText", "F", r#"IF 1 = 1 "" "F""#),
+        ("IF 1 = 1", "expression", "2=2", "IF 2=2"),
+        (
+            r#"IF "a b"="c d" "yes""#,
+            "expression",
+            "1=2",
+            r#"IF 1=2 "yes""#,
+        ),
+        (
+            r#"IF { MERGEFIELD name } = "c d" "yes""#,
+            "trueText",
+            "Y",
+            r#"IF { MERGEFIELD name } = "c d" "Y""#,
+        ),
+        (
+            r#"DATE \@"dd MMM yyyy" \* MERGEFORMAT"#,
+            "format",
+            "HH:mm",
+            r#"DATE \@"HH:mm" \* MERGEFORMAT"#,
+        ),
+        (
+            r#"DATE \@ “dd MMM”"#,
+            "format",
+            "HH:mm",
+            r#"DATE \@ "HH:mm""#,
+        ),
+        (r"=1+2 \#0.00", "format", "0.0", r#"=1+2 \#"0.0""#),
+        (r#"DATE \@"yyyy""#, "format", "", "DATE"),
+        (r"REF bk\h", "hyperlink", "false", "REF bk"),
+        (
+            r#"HYPERLINK "a" \l "target""#,
+            "name",
+            r"C:\dir\",
+            r#"HYPERLINK "C:\\dir\\" \l "target""#,
+        ),
+        (
+            r"PAGE \* MERGEFORMAT",
+            "fieldType",
+            "numpages",
+            r"NUMPAGES \* MERGEFORMAT",
+        ),
+    ] {
+        let file = page_with(before);
+        let set = || props! {Key::wire(key)=>value};
+        let changed = file.set("/field[1]", set()).unwrap();
+        assert_eq!(
+            layout_value(&changed, "/field[1]", "instruction").as_deref(),
+            Some(expected),
+            "{before}"
+        );
+        let same = changed.set("/field[1]", set()).unwrap();
+        assert_eq!(
+            same.to_bytes().unwrap(),
+            changed.to_bytes().unwrap(),
+            "{expected}"
+        );
+    }
+}
+
+#[test]
+fn inserting_a_cache_into_a_shared_run_keeps_the_separator_inside_the_field() {
+    for split in ["", "</w:r><w:r>"] {
+        let xml=XML.replace("<w:sectPr/>",&format!(r#"<w:p><w:r><w:t>L</w:t><w:fldChar w:fldCharType="begin"/>{split}<w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="end"/><w:t>R</w:t></w:r></w:p>"#));
+        let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+        let set = file
+            .set("/field[1]", props! {Key::wire("text")=>"9"})
+            .unwrap();
+        assert_eq!(
+            set.get("/field[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("9")
+        );
+        let xml = main_document_xml(&set);
+        assert!(
+            xml.contains(r#"</w:instrText><w:fldChar w:fldCharType="separate"/>"#),
+            "{xml}"
+        );
+    }
+}
+
+#[test]
+fn removing_results_keeps_range_anchors_and_drops_non_text_items() {
+    let head = r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#;
+    for (begin, end) in [
+        (head, r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#),
+        (r#"<w:fldSimple w:instr="PAGE">"#, "</w:fldSimple>"),
+    ] {
+        let marks = r#"<w:bookmarkStart w:id="1" w:name="keep"/><w:commentRangeEnd w:id="2"/><w:r><w:commentReference w:id="2"/></w:r>"#;
+        let result = r#"<w:r><w:pict/><w:footnoteReference w:id="2"/></w:r><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+        let xml=XML.replace("<w:sectPr/>",&format!(r#"<w:p><w:commentRangeStart w:id="2"/>{begin}{marks}{result}{end}<w:bookmarkEnd w:id="1"/></w:p>"#));
+        let bytes = bytes_with_xml(&xml);
+        let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        let cmds = items(r#"[{"command":"remove","path":"/field[1]"}]"#);
+        let batch = file.batch(&cmds, BatchMode::Atomic).unwrap();
+        let after = main_document_xml(batch.file());
+        assert!(after.contains(marks));
+        for part in ["oMath", "fldChar", "fldSimple", "pict", "footnoteReference"] {
+            assert!(!after.contains(part), "{after}");
+        }
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(batch.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}
+
+fn resource_field(shared: bool, other_note: bool) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    let r = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let rels = "http://schemas.openxmlformats.org/package/2006/relationships";
+    let payload = r#"<w:r><w:pict><v:shape><v:imagedata r:id="img"/></v:shape></w:pict><w:footnoteReference w:id="4"/></w:r>"#;
+    let retained = if shared { payload } else { "" };
+    let second = if other_note {
+        r#"<w:footnote w:id="5"><w:p><w:r><w:t>kept</w:t></w:r></w:p></w:footnote>"#
+    } else {
+        ""
+    };
+    for (path,part) in [
+        ("[Content_Types].xml",r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#.to_owned()),
+        ("_rels/.rels",format!(r#"<Relationships xmlns="{rels}"><Relationship Id="doc" Type="{r}/officeDocument" Target="word/document.xml"/></Relationships>"#)),
+        ("word/_rels/document.xml.rels",format!(r#"<Relationships xmlns="{rels}"><Relationship Id="img" Type="{r}/image" Target="media/pic.png"/><Relationship Id="notes" Type="{r}/footnotes" Target="footnotes.xml"/></Relationships>"#)),
+        ("word/footnotes.xml",format!(r#"<w:footnotes xmlns:w="{ns}"><w:footnote w:id="4"><w:p><w:r><w:t>target</w:t></w:r></w:p></w:footnote>{second}</w:footnotes>"#)),
+        ("word/document.xml",format!(r#"<w:document xmlns:w="{ns}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="{r}"><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> INCLUDEPICTURE "x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{payload}<w:r><w:fldChar w:fldCharType="end"/></w:r>{retained}</w:p><w:sectPr/></w:body></w:document>"#)),
+        ("word/media/pic.png","picture".to_owned()),
+    ] {
+        zip.start_file(path,opts).unwrap();
+        zip.write_all(part.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn removing_a_field_releases_only_its_unshared_resources() {
+    use std::io::{Cursor, Read as _};
+    for (shared, other) in [(false, false), (true, false), (false, true)] {
+        let original = resource_field(shared, other);
+        let file = litchi_ops::open_bytes(original.clone()).unwrap();
+        let batch = file
+            .batch(
+                &items(r#"[{"command":"remove","path":"/field[1]"}]"#),
+                BatchMode::Atomic,
+            )
+            .unwrap();
+        let bytes = batch.file().to_bytes().unwrap();
+        let mut zip = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        assert_eq!(zip.by_name("word/media/pic.png").is_ok(), shared);
+        assert_eq!(zip.by_name("word/footnotes.xml").is_ok(), shared || other);
+        if other {
+            let mut notes = String::new();
+            zip.by_name("word/footnotes.xml")
+                .unwrap()
+                .read_to_string(&mut notes)
+                .unwrap();
+            assert!(notes.contains("kept") && !notes.contains("target"));
+        }
+        let saved = litchi_ops::open_bytes(bytes).unwrap();
+        assert_eq!(
+            batch
+                .patch()
+                .inverse()
+                .apply(&saved)
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            original
+        );
+    }
+}

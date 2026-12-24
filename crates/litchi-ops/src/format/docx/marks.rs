@@ -921,7 +921,7 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
         MarkValue::FormField(form) => write::forms::value(form, index),
         MarkValue::Field(field) => match FIELD_PROPS.get(index)?.name {
             "fieldType" => Some(NodeValue::Text(Cow::Owned(
-                field.field_type().to_ascii_lowercase(),
+                write::field::keyword(field.instruction()).to_ascii_lowercase(),
             ))),
             "instruction" => Some(text_value(field.instruction().trim())),
             key @ ("name" | "id" | "format") => write::field::operand(field.instruction(), key)

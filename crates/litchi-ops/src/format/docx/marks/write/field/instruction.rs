@@ -1,6 +1,6 @@
-//! Rewrite only the addressed operands and switches. Word's SEQ numbering
-//! switches, for instance, must survive renaming the sequence.
+//! Edit field operands without resetting unrelated switches or cached results.
 
+use super::tokens::{Token, decoded, named, quoted, words};
 use super::{
     Code, Error, MarkValues, Props, Result, canonical, error, field_word, spaced, typed_field,
 };
@@ -16,77 +16,33 @@ static NAMED: &[&str] = &[
     "HYPERLINK",
 ];
 
-/// Byte offsets and quoted or bare operands, keeping whitespace between them.
-fn words(code: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut rest = code;
-    std::iter::from_fn(move || {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            return None;
-        }
-        let at = code.len() - rest.len();
-        let n = if let Some(body) = rest.strip_prefix('"') {
-            let mut chars = body.char_indices();
-            loop {
-                match chars.next() {
-                    Some((i, '"')) => break i + 2,
-                    Some((_, '\\')) if chars.as_str().starts_with('"') => {
-                        chars.next();
-                    },
-                    None => break rest.len(),
-                    _ => {},
-                }
-            }
-        } else {
-            rest.find(char::is_whitespace).unwrap_or(rest.len())
-        };
-        let (token, tail) = rest.split_at(n);
-        rest = tail;
-        Some((at, token))
-    })
-}
-
-fn decoded(word: &str) -> String {
-    word.strip_prefix('"')
-        .and_then(|s| s.strip_suffix('"'))
-        .unwrap_or(word)
-        .replace("\\\"", "\"")
+pub(in crate::format::docx) fn keyword(code: &str) -> &str {
+    code.trim_start()
+        .split([' ', '\t', '\n', '\r', '\\', '"', '“'])
+        .next()
+        .unwrap_or_default()
 }
 
 pub(in crate::format::docx) fn operand(code: &str, key: &str) -> Option<String> {
-    let mut tokens = words(code);
-    let kind = tokens.next()?.1;
     if key == "format" {
+        if !code.contains('\\') {
+            return None;
+        }
+        let mut tokens = words(code);
         tokens.find(|(_, token)| matches!(*token, "\\@" | "\\#"))?;
-    } else if (key == "id") != kind.eq_ignore_ascii_case("SEQ")
+        return value(tokens.next()?.1);
+    }
+    let kind = keyword(code);
+    if (key == "id") != kind.eq_ignore_ascii_case("SEQ")
         || !NAMED.iter().any(|k| k.eq_ignore_ascii_case(kind))
     {
         return None;
     }
-    let (_, value) = tokens.next()?;
-    (!value.starts_with('\\')).then(|| decoded(value))
+    value(words(code).nth(1)?.1)
 }
 
-pub(super) fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\\\""))
-}
-
-pub(super) fn named(name: &str, quote: bool) -> String {
-    if quote || name.contains(['"', '\\']) || name.contains(char::is_whitespace) {
-        quoted(name)
-    } else {
-        name.to_owned()
-    }
-}
-
-fn check(code: &str, key: &str) -> Result<()> {
-    if code.trim().is_empty() {
-        return Err(
-            error(Code::InvalidValue, "a field instruction cannot be blank")
-                .with_property_wire(key),
-        );
-    }
-    Ok(())
+fn value(token: &str) -> Option<String> {
+    (!token.starts_with('\\')).then(|| decoded(token).into_owned())
 }
 
 pub(in crate::format::docx) fn unsupported(props: &Props<'_>, name: &str) -> Error {
@@ -111,6 +67,17 @@ pub(super) fn instruction_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
     })
 }
 
+fn date(word: &str) -> bool {
+    matches!(
+        word,
+        "DATE" | "TIME" | "CREATEDATE" | "PRINTDATE" | "SAVEDATE"
+    )
+}
+
+fn reference(word: &str) -> bool {
+    matches!(word, "REF" | "PAGEREF" | "NOTEREF")
+}
+
 impl MarkValues {
     pub(super) fn code(
         &self,
@@ -119,67 +86,103 @@ impl MarkValues {
         shortcut: Option<&str>,
     ) -> Result<(String, Option<String>)> {
         let kind = self.field_type.as_deref().or(shortcut);
-        let key = instruction_key(props).unwrap_or("fieldType");
-        let bad =
-            || error(Code::InvalidValue, "conflicting field properties").with_property_wire(key);
         let existing = old.unwrap_or_default().trim();
-        let prior = existing.split_whitespace().next().unwrap_or_default();
+        let prior = keyword(existing);
+        let target = kind.unwrap_or(prior).trim();
+        let word = field_word(target).unwrap_or(target);
         if let Some(code) = &self.instruction {
-            if kind.is_some()
-                || self.field_name.is_some()
-                || self.id.is_some()
-                || self.expression.is_some()
-                || self.true_text.is_some()
-                || self.false_text.is_some()
-                || self.hyperlink.is_some()
-                || self.format.is_some()
-            {
-                return Err(bad());
+            if code.trim().is_empty() {
+                return Err(
+                    error(Code::InvalidValue, "a field instruction cannot be blank")
+                        .with_property_wire(instruction_key(props).unwrap_or("instruction")),
+                );
             }
-            check(code, key)?;
+            // On add the raw code takes precedence over the shortcut and
+            // all typed arguments. On set reject competing assignments.
+            if old.is_some() {
+                for (key, _) in props.iter() {
+                    match canonical(key.as_str()) {
+                        "instruction" | "text" => {},
+                        "fieldType" if word.eq_ignore_ascii_case(keyword(code)) => {},
+                        _ => return Err(unsupported(props, key.as_str())),
+                    }
+                }
+            }
             return Ok((spaced(code), None));
         }
-        if shortcut.is_some() && self.field_type.is_some()
-            || self.id.is_some() && self.field_name.is_some()
-        {
-            return Err(bad());
+        if self.id.is_some() && self.field_name.is_some() {
+            return Err(unsupported(
+                props,
+                if word == "SEQ" { "name" } else { "id" },
+            ));
         }
-        let target = kind.unwrap_or(prior).trim();
-        check(target, key)?;
-        let word = field_word(target).unwrap_or(target);
-        for (property, unsupported_here) in [
-            ("id", self.id.is_some() && word != "SEQ"),
-            ("name", self.field_name.is_some() && !NAMED.contains(&word)),
-            (
-                "hyperlink",
-                self.hyperlink.is_some() && !matches!(word, "REF" | "PAGEREF" | "NOTEREF"),
-            ),
-            ("expression", self.expression.is_some() && word != "IF"),
-            ("trueText", self.true_text.is_some() && word != "IF"),
-            ("falseText", self.false_text.is_some() && word != "IF"),
-        ] {
-            if unsupported_here {
-                return Err(unsupported(props, property));
+        if old.is_some() {
+            for (property, invalid) in [
+                ("id", self.id.is_some() && word != "SEQ"),
+                ("name", self.field_name.is_some() && !NAMED.contains(&word)),
+                ("hyperlink", self.hyperlink.is_some() && !reference(word)),
+                ("expression", self.expression.is_some() && word != "IF"),
+                ("trueText", self.true_text.is_some() && word != "IF"),
+                ("falseText", self.false_text.is_some() && word != "IF"),
+            ] {
+                if invalid {
+                    return Err(unsupported(props, property));
+                }
             }
         }
-        if self
-            .expression
-            .as_ref()
-            .is_some_and(|v| v.trim().is_empty())
+        if word == "IF"
+            && self
+                .expression
+                .as_ref()
+                .is_some_and(|v| v.trim().is_empty())
         {
             return Err(
                 error(Code::InvalidValue, "empty IF expression").with_property_wire("expression")
             );
         }
-        if old.is_some() && word.eq_ignore_ascii_case(prior) {
+        let previous = field_word(prior).unwrap_or(prior);
+        if old.is_some()
+            && (word.eq_ignore_ascii_case(prior)
+                || date(previous) && date(word)
+                || reference(previous) && reference(word))
+        {
             return Ok((self.patch(props, existing, word)?, None));
         }
-        let (mut code, cached) = typed_field(self, target)?;
+        let (mut code, cached) = typed_field(self, target).map_err(|err| {
+            if old.is_some()
+                && (err.code() == Code::MissingProperty
+                    || ["QUOTE", "ASK", "TOC", "SYMBOL"]
+                        .iter()
+                        .any(|s| s.eq_ignore_ascii_case(word)))
+            {
+                unsupported(props, "fieldType")
+            } else if err.property_wire() == Some("fieldType") {
+                err.with_property_wire(
+                    props
+                        .iter()
+                        .map(|(k, _)| k.as_str())
+                        .find(|k| canonical(k) == "fieldType")
+                        .unwrap_or("fieldType"),
+                )
+            } else {
+                err
+            }
+        })?;
         if let Some(format) = &self.format
             && !format.is_empty()
             && !date(word)
         {
             code.push_str(&format!("\\# {} ", quoted(format)));
+        }
+        // General formatting switches apply across field types.
+        let mut tokens = words(existing);
+        while let Some((_, t)) = tokens.next() {
+            if t == "\\*"
+                && let Some((_, arg)) = tokens.next()
+                && !arg.starts_with('\\')
+            {
+                code.push_str(&format!("\\* {arg} "));
+            }
         }
         Ok((code, cached))
     }
@@ -190,47 +193,29 @@ impl MarkValues {
             .iter()
             .position(|(_, t)| t.starts_with('\\'))
             .unwrap_or(tokens.len());
-        let mut changes = Vec::new();
-        let mut suffix = String::new();
-        let mut replace = |(start, token): (usize, &str), new: String| {
-            changes.push((start..start + token.len(), new));
-        };
+        let mut edits = Edits::default();
+        if !word.eq_ignore_ascii_case(keyword(existing))
+            && let Some(&head) = tokens.first()
+        {
+            edits.replace(head, word.to_owned());
+        }
         if let Some(name) = self.id.as_ref().or(self.field_name.as_ref()) {
             let label = if self.id.is_some() { "id" } else { "name" };
-            if switch != 2 {
-                return Err(unsupported(props, label));
-            }
-            if decoded(tokens[1].1) != *name {
-                replace(tokens[1], named(name, tokens[1].1.starts_with('"')));
+            let raw = tokens
+                .get(1)
+                .filter(|_| switch >= 2)
+                .ok_or_else(|| unsupported(props, label))?;
+            if decoded(raw.1) != name.as_str() {
+                if switch != 2 && !(word == "SEQ" && switch == 3) || raw.1.starts_with('{') {
+                    return Err(unsupported(props, label));
+                }
+                edits.replace(*raw, named(&decoded(name), raw.1.starts_with(['"', '“'])));
             }
         }
         if word == "IF"
             && (self.expression.is_some() || self.true_text.is_some() || self.false_text.is_some())
         {
-            if switch < 4 {
-                return Err(unsupported(
-                    props,
-                    if self.expression.is_some() {
-                        "expression"
-                    } else if self.true_text.is_some() {
-                        "trueText"
-                    } else {
-                        "falseText"
-                    },
-                ));
-            }
-            if let Some(expr) = &self.expression {
-                let start = tokens[1].0;
-                replace(
-                    (start, existing[start..tokens[switch - 2].0].trim_end()),
-                    expr.clone(),
-                );
-            }
-            for (i, text) in [(2, &self.true_text), (1, &self.false_text)] {
-                if let Some(text) = text {
-                    replace(tokens[switch - i], quoted(text));
-                }
-            }
+            self.patch_if(props, existing, &tokens[..switch], &mut edits)?;
         }
         if let Some(enabled) = self.hyperlink {
             let mut found = false;
@@ -238,17 +223,15 @@ impl MarkValues {
                 if token.1.eq_ignore_ascii_case("\\h") {
                     found = true;
                     if !enabled {
-                        replace(token, String::new());
+                        edits.replace(token, String::new());
                     }
                 }
             }
             if !found && enabled {
-                suffix.push_str(" \\h");
+                edits.suffix.push_str(" \\h");
             }
         }
-        if let Some(format) = &self.format
-            && operand(existing, "format").as_deref().unwrap_or("") != format
-        {
+        if let Some(format) = &self.format {
             let mut found = false;
             for (i, &token) in tokens.iter().enumerate() {
                 if matches!(token.1, "\\@" | "\\#") {
@@ -256,43 +239,101 @@ impl MarkValues {
                         .get(i + 1)
                         .filter(|arg| !arg.1.starts_with('\\'))
                         .ok_or_else(|| unsupported(props, "format"))?;
-                    if found {
+                    if found || arg.1.starts_with('{') {
                         return Err(unsupported(props, "format"));
                     }
                     found = true;
                     if format.is_empty() {
-                        replace(token, String::new());
-                        replace(*arg, String::new());
-                    } else {
-                        replace(*arg, quoted(format));
+                        edits.replace(token, String::new());
+                        edits.replace(*arg, String::new());
+                    } else if decoded(arg.1) != format.as_str() {
+                        edits.replace(*arg, quoted(format));
                     }
                 }
             }
-            if !found {
-                suffix.push_str(&format!(
+            if !found && !format.is_empty() {
+                edits.suffix.push_str(&format!(
                     " \\{} {}",
                     if date(word) { '@' } else { '#' },
                     quoted(format)
                 ));
             }
         }
-        changes.sort_unstable_by_key(|(r, _)| r.start);
+        edits.apply(existing)
+    }
+
+    fn patch_if(
+        &self,
+        props: &Props<'_>,
+        code: &str,
+        args: &[Token<'_>],
+        edits: &mut Edits,
+    ) -> Result<()> {
+        // IF has three comparison tokens and up to two optional texts.
+        // Count from the front so omitting the false text cannot move the comparison.
+        if !(4..=6).contains(&args.len())
+            || !matches!(args[2].1, "=" | "<>" | "<" | ">" | "<=" | ">=")
+        {
+            return Err(unsupported(
+                props,
+                if self.expression.is_some() {
+                    "expression"
+                } else if self.true_text.is_some() {
+                    "trueText"
+                } else {
+                    "falseText"
+                },
+            ));
+        }
+        let end = args[3].0 + args[3].1.len();
+        if let Some(expr) = &self.expression {
+            let start = args[1].0;
+            edits.replace((start, &code[start..end]), expr.clone());
+        }
+        let mut extra = String::new();
+        for (i, text) in [(4, &self.true_text), (5, &self.false_text)] {
+            if let Some(text) = text {
+                if let Some(&token) = args.get(i) {
+                    if decoded(token.1) != text.as_str() {
+                        edits.replace(token, quoted(text));
+                    }
+                } else {
+                    extra.push(' ');
+                    extra.push_str(&quoted(text));
+                }
+            } else if i == 4 && args.len() == 4 {
+                extra.push_str(" \"\"");
+            }
+        }
+        if !extra.is_empty() && (self.true_text.is_some() || self.false_text.is_some()) {
+            let at = args.last().map_or(end, |(at, raw)| at + raw.len());
+            edits.replace((at, ""), extra);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Edits {
+    changes: Vec<(std::ops::Range<usize>, String)>,
+    suffix: String,
+}
+impl Edits {
+    fn replace(&mut self, (start, token): Token<'_>, new: String) {
+        self.changes.push((start..start + token.len(), new));
+    }
+
+    fn apply(mut self, existing: &str) -> Result<String> {
+        self.changes.sort_unstable_by_key(|(r, _)| r.start);
         let mut code = String::with_capacity(existing.len());
         let mut from = 0;
-        for (range, text) in changes {
+        for (range, text) in self.changes {
             code.push_str(&existing[from..range.start]);
             code.push_str(&text);
             from = range.end;
         }
         code.push_str(&existing[from..]);
-        code.push_str(&suffix);
+        code.push_str(&self.suffix);
         Ok(spaced(code.trim()))
     }
-}
-
-fn date(word: &str) -> bool {
-    matches!(
-        word,
-        "DATE" | "TIME" | "CREATEDATE" | "PRINTDATE" | "SAVEDATE"
-    )
 }

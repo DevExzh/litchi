@@ -71,8 +71,20 @@ fn canonical(key: &str) -> &str {
 }
 
 mod instruction;
-pub(in crate::format::docx) use instruction::operand;
+mod tokens;
 pub(super) use instruction::unsupported;
+pub(in crate::format::docx) use instruction::{keyword, operand};
+
+pub(super) fn picture(format: String) -> String {
+    let text = format.trim();
+    match text
+        .strip_prefix("\\@")
+        .or_else(|| text.strip_prefix("\\#"))
+    {
+        Some(arg) => tokens::decoded(arg.trim()).into_owned(),
+        None => format,
+    }
+}
 
 /// OfficeCLI's field types and the instruction word each writes.
 pub(super) static FIELD_TYPES: &[(&str, &str)] = &[
@@ -123,7 +135,9 @@ fn field_word(kind: &str) -> Option<&'static str> {
 /// a field of the date family gets no result (Litchi never reads the
 /// clock), which `refresh` computes.
 fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String>)> {
-    let name = values.id.as_deref().or(values.field_name.as_deref());
+    let input = values.id.as_deref().or(values.field_name.as_deref());
+    let plain = input.map(tokens::decoded);
+    let name = plain.as_deref();
     let format = values.format.as_deref();
     let word = field_word(kind).ok_or_else(|| {
         error(Code::InvalidValue, "unknown field type")
@@ -134,12 +148,13 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
         let name = name.filter(|name| !name.trim().is_empty()).ok_or_else(|| {
             error(Code::MissingProperty, "this field type needs a name").with_property_wire("name")
         })?;
-        Ok(instruction::named(name, quoted))
+        Ok(tokens::named(name, quoted || input != Some(name)))
     };
+    let shown = || format!("«{}»", name.unwrap_or_default());
     Ok(match word {
         "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TIME" => (
             match format.filter(|format| !format.is_empty()) {
-                Some(format) => format!(" {word} \\@ {} ", instruction::quoted(format)),
+                Some(format) => format!(" {word} \\@ {} ", tokens::quoted(format)),
                 None => format!(" {word} "),
             },
             None,
@@ -149,7 +164,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
         },
         "MERGEFIELD" => {
             let name = named(false)?;
-            let shown = format!("\u{ab}{}\u{bb}", name.trim_matches('"'));
+            let shown = shown();
             (format!(" {word} {name} "), Some(shown))
         },
         "REF" | "NOTEREF" | "PAGEREF" => {
@@ -157,7 +172,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
             let shown = if word == "PAGEREF" {
                 "1".to_owned()
             } else {
-                format!("\u{ab}{}\u{bb}", name.trim_matches('"'))
+                shown()
             };
             let switch = if values.hyperlink == Some(true) {
                 " \\h"
@@ -175,7 +190,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
                     error(Code::MissingProperty, "an IF field needs its expression")
                         .with_property_wire("expression")
                 })?;
-            let quote = |text: Option<&str>| instruction::quoted(text.unwrap_or_default());
+            let quote = |text: Option<&str>| tokens::quoted(text.unwrap_or_default());
             (
                 format!(
                     " IF {expression} {} {} ",
@@ -192,7 +207,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
         "SEQ" => (format!(" {word} {} ", named(false)?), None),
         "STYLEREF" | "DOCPROPERTY" => {
             let name = named(true)?;
-            let shown = format!("\u{ab}{}\u{bb}", name.trim_matches('"'));
+            let shown = shown();
             (format!(" {word} {name} "), Some(shown))
         },
         _ => (format!(" {word} "), None),

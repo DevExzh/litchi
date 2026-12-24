@@ -238,11 +238,24 @@ fn admit_mark<const N: usize, const A: usize>(
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
+        let adding = matches!(operation, Operation::Add);
+        let mut entry = *entry;
+        if adding
+            && matches!(
+                entry.access,
+                crate::registry::Access::SetAndAdd(MarkSetter::FieldName)
+            )
+        {
+            // Main accepts an empty unused name on add. A typed field
+            // that needs the operand checks it when building its code.
+            entry.constraint = crate::registry::Constraint::None;
+        }
         entry
             .prepare(operation, value, |setter, value| {
-                if seen & (1 << setter as u32) != 0 {
+                if seen & (1 << setter as u32) != 0 && !(adding && setter == MarkSetter::FieldName)
+                {
                     return Err(error(
-                        Code::InvalidValue,
+                        Code::UnsupportedProperty,
                         "a property was supplied more than once",
                     ));
                 }
@@ -274,7 +287,7 @@ fn admit_mark<const N: usize, const A: usize>(
                     MarkSetter::FieldType => values.field_type = text_of(value),
                     MarkSetter::FieldInstruction => values.instruction = text_of(value),
                     MarkSetter::FieldName => values.field_name = text_of(value),
-                    MarkSetter::FieldFormat => values.format = text_of(value),
+                    MarkSetter::FieldFormat => values.format = text_of(value).map(field::picture),
                     MarkSetter::TocLevels => values.levels = text_of(value),
                     MarkSetter::TocHyperlinks => values.hyperlinks = bool_of(value),
                     MarkSetter::TocPageNumbers => values.page_numbers = bool_of(value),
@@ -1105,7 +1118,8 @@ impl Docx {
                         });
                     }
                     if let Some(text) = &values.text
-                        && field.result().unwrap_or_default() != text
+                        && (field.result().unwrap_or_default() != text
+                            || (text.is_empty() && !index.accepts_text(position)))
                     {
                         if !index.accepts_text(position) {
                             return Err(field::unsupported(props, "text"));
@@ -1156,7 +1170,7 @@ impl Docx {
                         field_index(document, &index, Self::field_position(node, document).ok()?)
                     })
                     .ok_or_else(|| error(Code::PathNotFound, "the field is gone"))?;
-                eager.refresh_fields(&index, &[Update::RemoveField { field: position }])?;
+                eager.remove_field(&index, position)?;
             },
             MarkValue::Toc(_) => {
                 let wanted = Self::field_position(node, document)?;
