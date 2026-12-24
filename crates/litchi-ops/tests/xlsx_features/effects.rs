@@ -332,10 +332,18 @@ fn drawing_offsets_and_effect_bindings_follow_the_source_xml() {
         .unwrap()
         .file;
     let edited = drawing(&file, |s| format!("\u{feff}{s}"));
-    let named = edited
-        .set(SHAPE, props! {Key::wire("name")=>"Named"})
+    let text = edited
+        .set(SHAPE, props! {Key::wire("text")=>"Named"})
         .unwrap();
-    assert_eq!(prop(&named, SHAPE, "name").as_deref(), Some("Named"));
+    assert_eq!(
+        text.get(SHAPE).unwrap().view().text().unwrap().as_deref(),
+        Some("Named")
+    );
+    let added = text.add("/Sheet1", NewNode::wire("shape")).unwrap().file;
+    drawing(&added, |s| {
+        assert!(s.starts_with('\u{feff}'));
+        s.to_owned()
+    });
     let local = drawing(&file, |s| {
         s.replace("</xdr:spPr>", r#"<d:effectLst xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/mai&#110;"><d:softEdge rad="12700"/></d:effectLst></xdr:spPr>"#)
     });
