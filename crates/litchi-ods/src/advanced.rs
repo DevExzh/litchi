@@ -719,7 +719,8 @@ pub(crate) fn edit_logical_rows(
     let table = select_sheet(&xml, &spans, sheet)?;
     // The ordinary shift audit covers every table in the spreadsheet.
     let wrapped = spans.iter().any(|s| {
-        is_element(s, CALCEXT, "conditional-formats")
+        is_element(s, STYLE, "map")
+            || is_element(s, CALCEXT, "conditional-formats")
             || is_element(s, TABLE, "table")
                 && xml[s.start..s.tag_end].contains("table:print-ranges")
             || is_element(s, TABLE, "table-cell")
@@ -729,6 +730,7 @@ pub(crate) fn edit_logical_rows(
                     s.local.as_str(),
                     "database-ranges"
                         | "named-range"
+                        | "named-expression"
                         | "content-validation"
                         | "table-row-group"
                         | "table-header-rows"
@@ -1890,10 +1892,9 @@ pub(crate) fn copy_sheet(
     }
 
     let mut edits = Vec::new();
-    let name_range = if spans
-        .iter()
-        .any(|s| is_element(s, TABLE, "database-ranges"))
-    {
+    let name_range = if spans.iter().any(|s| {
+        is_element(s, TABLE, "database-ranges") || copy_at.is_none() && is_element(s, STYLE, "map")
+    }) {
         audit_logical_row_package(&package, true)?;
         edits = Grid {
             xml: &xml,

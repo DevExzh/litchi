@@ -12,7 +12,9 @@ use crate::worksheet::codec::write_rows_bounded;
 
 mod columns;
 mod database;
+mod insert;
 mod references;
+use references::Origin;
 
 use super::compact;
 use crate::advanced::sheet_features::{self as sf, MAX_COLUMNS, MAX_ROWS, Splice};
@@ -21,10 +23,36 @@ use crate::document::ColumnEdit as Action;
 #[derive(Clone, Copy)]
 pub(in crate::advanced) enum Change<'a> {
     Line { rows: bool, action: Action },
+    InsertRows(&'a [u32]),
     Rename(&'a str),
     Reorder,
     Drop,
     Copy(&'a str),
+}
+
+impl Change<'_> {
+    fn rows(self) -> Option<bool> {
+        match self {
+            Self::Line { rows, .. } => Some(rows),
+            Self::InsertRows(_) => Some(true),
+            _ => None,
+        }
+    }
+
+    fn range(self, lo: u32, hi: u32) -> Option<(u32, u32)> {
+        match self {
+            Self::InsertRows(at) => {
+                let offset = |n| {
+                    u32::try_from(at.partition_point(|&row| row <= n))
+                        .ok()
+                        .and_then(|count| n.checked_add(count))
+                };
+                Some((offset(lo)?, offset(hi)?))
+            },
+            Self::Line { action, .. } => action.range(lo, hi),
+            _ => Some((lo, hi)),
+        }
+    }
 }
 
 impl Action {
@@ -79,9 +107,19 @@ impl Grid<'_> {
             .parent
             .ok_or_else(|| super::invalid_error("missing spreadsheet"))?;
         let mut database_end = 0;
-        for s in &spans[parent + 1..] {
+        let mut row = 0u32;
+        let mut column = 0u32;
+        let mut deleted_row = false;
+        for s in spans {
             if s.start >= spans[parent].end {
                 break;
+            }
+            let map = sf::is_element(s, sf::STYLE, "map")
+                && s.parent
+                    .and_then(|p| spans[p].parent)
+                    .is_some_and(|p| sf::is_element(&spans[p], OFFICE, "automatic-styles"));
+            if s.start <= spans[parent].start && !map {
+                continue;
             }
             if s.start < database_end {
                 continue;
@@ -112,16 +150,64 @@ impl Grid<'_> {
                     b"conditional-formats conditional-format condition",
                     s.local.as_bytes(),
                 );
-            if !sheet_copy_element_supported(s)
-                && !sf::is_element(s, TABLE, "named-range")
-                && !validation
-                && !conditional
-            {
+            let named = sf::is_element(s, TABLE, "named-range")
+                || sf::is_element(s, TABLE, "named-expression");
+            if !sheet_copy_element_supported(s) && !named && !map && !validation && !conditional {
                 return invalid(format!("ODS structural edit cannot update '{}'", s.local));
             }
             let mut tag = None;
             let original = &xml[s.start..s.tag_end];
-            for (key, value) in tag_parts(original)?.1 {
+            let attrs = tag_parts(original)?.1;
+            let attr = |name: &str| {
+                attrs
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            let mut deleted = false;
+            if selected
+                && let Change::Line {
+                    rows,
+                    action: Action::Remove(at),
+                } = change
+            {
+                let advance = |n: &mut u32, key: &str| {
+                    let count = attr(key).and_then(|v| v.parse().ok()).unwrap_or(1);
+                    let gone = *n == at && count == 1;
+                    *n = n.saturating_add(count);
+                    gone
+                };
+                if s.local == "table-row" {
+                    deleted_row = rows && advance(&mut row, "table:number-rows-repeated");
+                    column = 0;
+                } else if matches!(s.local.as_str(), "table-cell" | "covered-table-cell") {
+                    deleted = deleted_row
+                        || !rows && advance(&mut column, "table:number-columns-repeated");
+                }
+            }
+            let mut origin = Origin {
+                local: selected,
+                fixed_offsets: named,
+            };
+            if map || validation || conditional || named {
+                let base = attrs
+                    .iter()
+                    .find(|(k, _)| k.ends_with(":base-cell-address"))
+                    .and_then(|(_, v)| sf::address_cell(v));
+                if let Some((owner, (r, c))) = base {
+                    if let Some(name) = owner {
+                        origin.local = name.eq_ignore_ascii_case(self.sheet);
+                    }
+                    if let Change::Line { rows, action } = change {
+                        let at = if rows { r } else { c };
+                        // A rule anchored at a deleted or moved line still applies
+                        // to the survivors, with the same relative offsets.
+                        origin.fixed_offsets |= matches!(action, Action::Move { .. })
+                            || origin.local && action == Action::Remove(at);
+                    }
+                }
+            }
+            for (key, value) in attrs {
                 if !(key == "table:name" && s.start == spans[table].start) && movable(&key, s) {
                     continue;
                 }
@@ -130,24 +216,27 @@ impl Grid<'_> {
                         Change::Rename(name) => name.to_owned(),
                         _ => continue,
                     },
-                    "table:name" if s.local == "named-range" || validation => continue,
+                    "table:name" if named || validation => continue,
+                    "style:apply-style-name" if map=>continue,
+                    "table:formula" if deleted=>continue,
                     "table:content-validation-name" => continue,
                     _ if validation && includes_name(b"table:allow-empty-cell table:display-list table:title table:message-type table:display",key.as_bytes())=>continue,
                     "calcext:apply-style-name" if conditional => continue,
-                    _ if includes_name(b"calcext:target-range-address calcext:base-cell-address table:print-ranges table:cell-range-address table:base-cell-address",key.as_bytes())=>{
+                    "calcext:base-cell-address" | "table:base-cell-address" | "style:base-cell-address" => {
+                        if origin.fixed_offsets && change.rows().is_some(){continue;}
+                        self.addresses(&value, change, origin, true)?
+                    },
+                    "calcext:target-range-address" | "table:print-ranges" | "table:cell-range-address" => {
                         if selected && matches!(change, Change::Copy(_)) {
-                            return invalid("ODS sheet copy cannot retarget print ranges");
+                            return invalid(format!("ODS sheet copy cannot retarget '{key}'"));
                         }
-                        self.addresses(&value, change, selected, key.ends_with(":base-cell-address"))?
+                        self.addresses(&value, change, origin, false)?
                     },
-                    "table:condition" if value.contains("[.") => {
-                        return invalid("ODS relative validation formula requires its base cell");
-                    },
-                    "table:formula" | "table:condition" | "calcext:value" => {
-                        self.formula(&value, change, selected)?
+                    "table:formula" | "table:condition" | "calcext:value" | "style:condition" | "table:expression" => {
+                        self.formula(&value, change, origin)?
                     },
                     _ if key.ends_with("-spanned")
-                        && (!selected || !matches!(change, Change::Line { .. })) =>
+                        && (!selected || change.rows().is_none()) =>
                     {
                         continue;
                     },
@@ -165,6 +254,7 @@ impl Grid<'_> {
                 edits.push((s.start..s.tag_end, tag.into_bytes()));
             }
         }
+        sf::sort_edits(&mut edits);
         Ok(edits)
     }
 }
@@ -208,6 +298,9 @@ pub(in crate::advanced) fn shift(
         table,
         sheet: name,
     };
+    if operations.len() > 1 {
+        return insert::batch(source, &grid, operations, max);
+    }
     let (index, insert) = match operations {
         [LogicalRowOperation::Move { at, count: 1, to }] => {
             let action = Action::Move {
@@ -220,8 +313,10 @@ pub(in crate::advanced) fn shift(
                 action,
                 columns::Runs::Rows,
                 after_rows(spans, table),
+                edits.len(),
                 &mut edits,
             )?;
+            edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
             return splice_sheet(source, edits, max);
         },
         [LogicalRowOperation::Insert { at, rows }] => {

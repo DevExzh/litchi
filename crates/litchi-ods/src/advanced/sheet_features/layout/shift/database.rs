@@ -1,7 +1,7 @@
 //! Database addresses are absolute in the grid. Conditions, sort keys and
 //! subtotals use zero-based offsets from the first field of the range.
 
-use super::{Action, Change, Grid};
+use super::{Action, Change, Grid, Origin};
 use crate::advanced::sheet_features::{
     Splice, address, attribute, invalid, invalid_error, is_element, parse_address, set_attr,
 };
@@ -45,6 +45,9 @@ impl Grid<'_> {
                 return invalid("unsupported ODS database-range address");
             };
             if owner != self.sheet {
+                if !matches!(change, Change::Copy(_)) {
+                    self.side_ranges(i, change, false, edits)?;
+                }
                 continue;
             }
             let tag = &xml[s.start..s.tag_end];
@@ -63,13 +66,26 @@ impl Grid<'_> {
                             }
                             out = replace(&out, "table:name", &new)?;
                         }
-                        out.push_str(&xml[s.tag_end..s.end]);
+                        let mut nested = Vec::new();
+                        self.side_ranges(i, Change::Rename(name), true, &mut nested)?;
+                        let mut cursor = s.tag_end;
+                        for (range, tag) in nested {
+                            out.push_str(&xml[cursor..range.start]);
+                            out.push_str(
+                                std::str::from_utf8(&tag)
+                                    .map_err(|_| invalid_error("invalid filter XML"))?,
+                            );
+                            cursor = range.end;
+                        }
+                        out.push_str(&xml[cursor..s.end]);
                         edits.push((s.end..s.end, super::compact(out)?));
                     } else {
+                        self.side_ranges(i, change, true, edits)?;
                         edits.push((s.start..s.tag_end, out.into_bytes()));
                     }
                 },
-                Change::Line { rows, action } => {
+                Change::Line { .. } | Change::InsertRows(_) => {
+                    let rows = change.rows() == Some(true);
                     let fields = rows
                         == (attribute(xml, s, b"table:orientation")?.as_deref() == Some("column"));
                     let (lo, hi) = if rows {
@@ -77,19 +93,26 @@ impl Grid<'_> {
                     } else {
                         (rect.1, rect.3)
                     };
-                    let header = !fields
-                        && action == Action::Remove(lo)
-                        && !matches!(
-                            attribute(xml, s, b"table:contains-header")?.as_deref(),
-                            Some("false" | "0")
-                        );
-                    // End the filter but keep a named database as a formula target.
-                    let named = header
-                        && attribute(xml, s, b"table:name")?
-                            .is_some_and(|n| !n.starts_with("__Anonymous_"));
-                    if let Some((first, last)) = action.range(lo, hi).filter(|_| !header || named) {
-                        if fields && self.fields(i, action, lo, first, last, edits)? {
+                    if let Some((first, last)) = change.range(lo, hi) {
+                        let start = edits.len();
+                        if fields && self.fields(i, change, lo, first, last, edits)? {
                             clear.push((rect.0, rect.2));
+                        }
+                        let before = edits.len();
+                        self.side_ranges(i, change, true, edits)?;
+                        // A removed sort or filter owns its destination attributes.
+                        if edits[start..before].iter().any(|(_, s)| s.is_empty()) {
+                            let mut at = before;
+                            while at < edits.len() {
+                                if edits[start..before]
+                                    .iter()
+                                    .any(|(r, s)| s.is_empty() && r.contains(&edits[at].0.start))
+                                {
+                                    edits.swap_remove(at);
+                                } else {
+                                    at += 1;
+                                }
+                            }
                         }
                         if (first, last) != (lo, hi) {
                             if rows {
@@ -100,17 +123,7 @@ impl Grid<'_> {
                             if rect.2 >= super::MAX_ROWS || rect.3 >= super::MAX_COLUMNS {
                                 return invalid("ODS database-range would exceed the grid");
                             }
-                            let mut out = replace(tag, target, &address(&owner, rect))?;
-                            if header {
-                                clear.push((rect.0, hi));
-                                out = set_attr(&out, "table:display-filter-buttons", None)?;
-                                for child in spans[i + 1..].iter().take_while(|c| c.start < s.end) {
-                                    if child.parent == Some(i) && is_element(child, TABLE, "filter")
-                                    {
-                                        edits.push((child.start..child.end, Vec::new()));
-                                    }
-                                }
-                            }
+                            let out = replace(tag, target, &address(&owner, rect))?;
                             edits.push((s.start..s.tag_end, out.into_bytes()));
                         }
                     } else {
@@ -137,11 +150,61 @@ impl Grid<'_> {
         Ok(())
     }
 
+    // The criteria and result ranges may point to a different worksheet
+    // from the database itself. A copy retargets only the copied fragment.
+    fn side_ranges(
+        &self,
+        root: usize,
+        change: Change<'_>,
+        local: bool,
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        let Self { spans, xml, .. } = *self;
+        for s in spans[root + 1..]
+            .iter()
+            .take_while(|s| s.start < spans[root].end)
+        {
+            if s.parent != Some(root)
+                || !(is_element(s, TABLE, "filter") || is_element(s, TABLE, "sort"))
+            {
+                continue;
+            }
+            let mut tag = None;
+            for key in [
+                "table:target-range-address",
+                "table:condition-source-range-address",
+            ] {
+                if let Some(old) = attribute(xml, s, key.as_bytes())? {
+                    let new = self.addresses(
+                        &old,
+                        change,
+                        Origin {
+                            local,
+                            fixed_offsets: false,
+                        },
+                        false,
+                    )?;
+                    if new != old {
+                        tag = Some(replace(
+                            tag.as_deref().unwrap_or(&xml[s.start..s.tag_end]),
+                            key,
+                            &new,
+                        )?);
+                    }
+                }
+            }
+            if let Some(tag) = tag {
+                edits.push((s.start..s.tag_end, tag.into_bytes()));
+            }
+        }
+        Ok(())
+    }
+
     // Return whether the last active filter condition disappeared.
     fn fields(
         &self,
         root: usize,
-        action: Action,
+        change: Change<'_>,
         old: u32,
         first: u32,
         last: u32,
@@ -166,7 +229,10 @@ impl Grid<'_> {
                 .and_then(|v| v.parse::<u32>().ok())
                 .and_then(|v| old.checked_add(v))
                 .ok_or_else(|| invalid_error("invalid ODS database field number"))?;
-            if let Some(new) = action.point(n).filter(|n| (first..=last).contains(n)) {
+            if let Some((new, _)) = change
+                .range(n, n)
+                .filter(|(n, _)| (first..=last).contains(n))
+            {
                 if new - first != n - old {
                     let tag = replace(&xml[s.start..s.tag_end], key, &(new - first).to_string())?;
                     edits.push((s.start..s.tag_end, tag.into_bytes()));

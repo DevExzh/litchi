@@ -954,3 +954,6 @@ mod outline;
 
 #[path = "ods_features/group_edits.rs"]
 mod group_edits;
+
+#[path = "ods_features/structure.rs"]
+mod structure;

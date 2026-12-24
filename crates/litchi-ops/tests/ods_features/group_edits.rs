@@ -577,9 +577,9 @@ fn named_database_and_relative_fields_follow_logical_columns() {
     assert!(
         removed.contains(r#"table:name="Database" table:target-range-address="Data.B2:Data.E5""#)
     );
-    assert!(!removed.contains("display-filter-buttons"));
-    assert!(!removed.contains("filter-condition"));
-    assert!(!removed.contains(r#"visibility="filter""#));
+    assert!(removed.contains("display-filter-buttons"));
+    assert!(removed.contains("filter-condition"));
+    assert!(removed.contains(r#"visibility="filter""#));
     assert!(removed.contains(r#"visibility="collapse""#));
 }
 

@@ -69,15 +69,7 @@ fn structural_changes_keep_the_filter_with_its_cells() {
         let shifted = file.add("/S", insert("row")).must().file;
         assert_eq!(range(&shifted), "B3:D6");
         assert_eq!(range(&shifted.remove("/S/row[4]").must()), "B3:D5");
-        assert_eq!(
-            shifted
-                .remove("/S/row[3]")
-                .must()
-                .query("autofilter")
-                .must()
-                .count(),
-            0
-        );
+        assert_eq!(range(&shifted.remove("/S/row[3]").must()), "B3:D5");
         let shifted = file.add("/S", insert("col")).must().file;
         assert_eq!(range(&shifted), "C2:E5");
         assert_eq!(json(&shifted, "/S/E1")["format"]["value"], "X");

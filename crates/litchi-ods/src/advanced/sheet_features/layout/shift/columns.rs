@@ -30,6 +30,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
         rows: false,
         action,
     })?;
+    let refs = edits.len();
     let cols = sf::column_runs(xml, &spans, table)?;
     let before = spans
         .iter()
@@ -42,7 +43,7 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
                 )
         })
         .map_or(spans[table].close_start, |s| s.start);
-    grid.lines(&cols, action, Runs::Columns, before, &mut edits)?;
+    grid.lines(&cols, action, Runs::Columns, before, refs, &mut edits)?;
     for row in sf::row_runs(xml, &spans, table)? {
         let cells = sf::cell_runs(xml, &spans, row.span)?;
         grid.lines(
@@ -50,9 +51,11 @@ pub(crate) fn column(source: &[u8], sheet: &str, action: Action, max: usize) -> 
             action,
             Runs::Cells,
             spans[row.span].close_start,
+            refs,
             &mut edits,
         )?;
     }
+    edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     if edits.is_empty() {
         return invalid("ODS column edit has no stored target");
     }
@@ -72,6 +75,7 @@ impl Grid<'_> {
         action: Action,
         kind: Runs,
         end: usize,
+        refs: usize,
         edits: &mut Vec<Splice>,
     ) -> Result<()> {
         let Self { xml, spans, .. } = *self;
@@ -101,17 +105,32 @@ impl Grid<'_> {
             return invalid("ODS line edit exceeds the grid");
         }
         let find = |i: u32| runs.iter().find(|r| i < r.first.saturating_add(r.repeat));
-        let fragment = |run: &RowRun, n: u32| -> Result<String> {
+        let fragment = |run: &RowRun, n: u32, refs: &[Splice]| -> Result<String> {
             let s = &spans[run.span];
+            let mut out = String::new();
+            let mut cursor = s.start;
+            let mut tag_end = s.tag_end - s.start;
+            for (range, bytes) in refs {
+                out.push_str(&xml[cursor..range.start]);
+                if range.start == s.start {
+                    tag_end = bytes.len();
+                }
+                out.push_str(
+                    std::str::from_utf8(bytes)
+                        .map_err(|_| sf::invalid_error("invalid formula XML"))?,
+                );
+                cursor = range.end;
+            }
+            out.push_str(&xml[cursor..s.end]);
             if n == run.repeat {
-                return Ok(xml[s.start..s.end].to_owned());
+                return Ok(out);
             }
             let tag = set_attr(
-                &xml[s.start..s.tag_end],
+                &out[..tag_end],
                 repeat,
                 (n > 1).then(|| n.to_string()).as_deref(),
             )?;
-            Ok(tag + &xml[s.tag_end..s.end])
+            Ok(tag + &out[tag_end..])
         };
         let mut data = blank.to_owned();
         if let Some(r) = cut.and_then(find) {
@@ -119,17 +138,19 @@ impl Grid<'_> {
             if put.is_some_and(|i| i >= r.first && i <= r.first.saturating_add(r.repeat)) {
                 return Ok(());
             }
+            let inner = nested(s, &mut edits[..refs]);
             if put.is_some() {
-                data = fragment(r, 1)?;
+                data = fragment(r, 1, inner)?;
             }
             let replacement = if r.repeat > 1 {
-                compact(fragment(r, r.repeat - 1)?)?
+                compact(fragment(r, r.repeat - 1, inner)?)?
             } else {
                 if (rows || columns) && s.parent != Some(self.table) && put.is_some() {
                     return invalid("ODS move or removal would cross a line group");
                 }
                 Vec::new()
             };
+            consume(inner);
             let range = if columns && r.repeat == 1 && put.is_none() && s.parent != Some(self.table)
             {
                 sf::physical_line(
@@ -155,7 +176,9 @@ impl Grid<'_> {
                 edits.push((s.start..s.start, compact(data)?));
             } else {
                 let n = at - r.first;
-                let text = fragment(r, n)? + &data + &fragment(r, r.repeat - n)?;
+                let inner = nested(s, &mut edits[..refs]);
+                let text = fragment(r, n, inner)? + &data + &fragment(r, r.repeat - n, inner)?;
+                consume(inner);
                 edits.push((s.start..s.end, compact(text)?));
             }
         } else {
@@ -166,5 +189,20 @@ impl Grid<'_> {
             edits.push((end..end, compact(data)?));
         }
         Ok(())
+    }
+}
+
+// Fold the changed formula tags into the line that carries them. The
+// reference prefix stays sorted even while new line edits are appended.
+fn nested<'a>(s: &sf::Span, refs: &'a mut [Splice]) -> &'a mut [Splice] {
+    let start = refs.partition_point(|(r, _)| r.start < s.start);
+    let end = refs.partition_point(|(r, _)| r.start < s.end);
+    &mut refs[start..end]
+}
+
+fn consume(inner: &mut [Splice]) {
+    for (r, bytes) in inner {
+        r.end = r.start;
+        bytes.clear();
     }
 }

@@ -3,12 +3,20 @@
 use super::{Change, Grid, MAX_COLUMNS, MAX_ROWS, Result, invalid, sf};
 use crate::advanced::invalid_error;
 
+/// A relative component of a named reference or a translated rule describes
+/// a distance from its origin, not an absolute position in the sheet.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Origin {
+    pub local: bool,
+    pub fixed_offsets: bool,
+}
+
 impl Grid<'_> {
     pub(super) fn addresses(
         &self,
         value: &str,
         change: Change<'_>,
-        local: bool,
+        origin: Origin,
         base: bool,
     ) -> Result<String> {
         let mut out = String::new();
@@ -33,26 +41,47 @@ impl Grid<'_> {
             }
             if !owner
                 .as_deref()
-                .map_or(local, |n| n.eq_ignore_ascii_case(self.sheet))
+                .map_or(origin.local, |n| n.eq_ignore_ascii_case(self.sheet))
             {
                 out.push_str(&addr);
                 continue;
             }
-            if let Change::Line { rows, action } = change {
+            if matches!(change, Change::Drop) {
+                return invalid("an ODS filter or sort range still references the removed sheet");
+            }
+            if let Some(rows) = change.rows() {
                 let (x, y) = if rows {
                     (&mut a.0, &mut b.0)
                 } else {
                     (&mut a.1, &mut b.1)
                 };
+                let relative = |part: &str| {
+                    let cell = part.rsplit('.').next().unwrap_or_default();
+                    origin.fixed_offsets
+                        && if rows {
+                            !cell.trim_start_matches('$').contains('$')
+                        } else {
+                            !cell.starts_with('$')
+                        }
+                };
+                let keep_a = relative(&parts[0]);
+                let keep_b = relative(parts.last().unwrap_or(&parts[0]));
+                if keep_a && keep_b {
+                    out.push_str(&addr);
+                    continue;
+                }
+                let original = (*x, *y);
                 let (lo, hi) = if x <= y { (x, y) } else { (y, x) };
-                let Some(pair) = action.range(*lo, *hi) else {
+                let Some(pair) = change.range(*lo, *hi) else {
                     // A base cell is an origin for relative addresses. On deletion
                     // the next line occupies its coordinate.
                     if base {
                         out.push_str(&addr);
                         continue;
                     }
-                    return invalid("ODS edit would delete a referenced range");
+                    return invalid(format!(
+                        "ODS edit would delete the referenced range '{addr}'"
+                    ));
                 };
                 if pair.1 >= if rows { MAX_ROWS } else { MAX_COLUMNS } {
                     return invalid("ODS range would exceed the grid");
@@ -62,6 +91,20 @@ impl Grid<'_> {
                     continue;
                 }
                 (*lo, *hi) = pair;
+                if keep_a {
+                    if rows {
+                        a.0 = original.0;
+                    } else {
+                        a.1 = original.0;
+                    }
+                }
+                if keep_b {
+                    if rows {
+                        b.0 = original.1;
+                    } else {
+                        b.1 = original.1;
+                    }
+                }
             }
             for (i, part) in parts.iter().enumerate() {
                 if i != 0 {
@@ -83,7 +126,7 @@ impl Grid<'_> {
                 } else {
                     part
                 };
-                if !matches!(change, Change::Line { .. }) {
+                if change.rows().is_none() {
                     out.push_str(cell);
                     continue;
                 }
@@ -101,8 +144,13 @@ impl Grid<'_> {
         Ok(out)
     }
 
-    pub(super) fn formula(&self, value: &str, change: Change<'_>, local: bool) -> Result<String> {
-        if !matches!(change, Change::Line { .. } | Change::Rename(_)) {
+    pub(super) fn formula(
+        &self,
+        value: &str,
+        change: Change<'_>,
+        origin: Origin,
+    ) -> Result<String> {
+        if change.rows().is_none() && !matches!(change, Change::Rename(_)) {
             return Ok(value.to_owned());
         }
         let mut out = String::new();
@@ -122,9 +170,10 @@ impl Grid<'_> {
                             || !(chars[i - 1].is_alphanumeric()
                                 || matches!(chars[i - 1], '.' | '_' | '$')))
                         && let Some((len, token)) = sf::reference_at(&chars[i..])
+                        && chars[i + len..].iter().find(|c| !c.is_whitespace()) != Some(&'(')
                     {
                         let old = &token[1..token.len() - 1];
-                        let new = self.addresses(old, change, local, false)?;
+                        let new = self.addresses(old, change, origin, false)?;
                         if new == old {
                             out.extend(&chars[i..i + len]);
                         } else {
@@ -152,7 +201,7 @@ impl Grid<'_> {
             if quoted {
                 out.push_str(text);
             } else {
-                out.push_str(&self.addresses(text, change, local, false)?);
+                out.push_str(&self.addresses(text, change, origin, false)?);
             }
             out.push(end);
             rest = tail;
