@@ -1228,9 +1228,7 @@ impl Package {
     /// Returns an error when the source changed or the main part's
     /// relationships cannot be read.
     pub fn story_parts(&self) -> Result<Vec<crate::document::substitute::StoryPart>> {
-        let package = self.source_backed_package()?;
-        let main = package.main_document_part()?;
-        crate::document::story_parts_of(main.rels())
+        self.with_main_relationships(crate::document::story_parts_of)
     }
 
     /// The chart part (a `c:chartSpace` or `cx:chartSpace`) the main

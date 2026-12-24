@@ -19,7 +19,11 @@ pub(super) fn add_text_props<'a>(
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     // A SmartArt's `text` is an outline: its line breaks separate nodes.
-    if kind.eq_ignore_ascii_case("smartart") {
+    // A content control writes its own breaks.
+    if ["smartart", "sdt", "contentcontrol"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
+    {
         return Ok(std::borrow::Cow::Borrowed(props));
     }
     if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {

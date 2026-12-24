@@ -1265,7 +1265,11 @@ fn write_text(output: &mut RowWriter<'_>, value: &str) -> litchi_core::Result<()
             return Err(Error::Other(error.to_string()));
         }
         let character_end = offset + character.len_utf8();
-        if is_plain_text_character(character) {
+        let space = character == ' '
+            && (!litchi_odf_common::text::literal_space(value, offset)
+                || value.as_bytes().get(offset + 1) == Some(&b' ')
+                || (offset > 0 && value.as_bytes()[offset - 1] == b' '));
+        if is_plain_text_character(character) && !space {
             let span_len = offset - span_start;
             if span_len != 0 && span_len + character.len_utf8() > MAX_PLAIN_TEXT_SPAN_BYTES {
                 write_plain_span_or_scalars(output, &value[span_start..offset])?;
@@ -1287,8 +1291,9 @@ fn write_text(output: &mut RowWriter<'_>, value: &str) -> litchi_core::Result<()
             '"' => output.write_ascii("&quot;")?,
             '\'' => output.write_ascii("&apos;")?,
             '\r' => output.write_ascii("&#13;")?,
-            '\n' => output.write_ascii("&#10;")?,
-            '\t' => output.write_ascii("&#9;")?,
+            ' ' => output.write_ascii("<text:s/>")?,
+            '\n' => output.write_ascii("<text:line-break/>")?,
+            '\t' => output.write_ascii("<text:tab/>")?,
             character => {
                 let mut encoded = [0u8; 4];
                 let encoded = character.encode_utf8(&mut encoded);

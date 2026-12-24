@@ -1,4 +1,4 @@
-use litchi_iwa_protos::table_info_codec;
+use litchi_iwa_codecs::table::info as table_info_codec;
 
 use super::super::{
     FORM_BASED_SHEET_MESSAGE_TYPE, Package, SHEET_MESSAGE_TYPE, table_info_decode_options,
