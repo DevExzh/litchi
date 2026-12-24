@@ -428,7 +428,7 @@ fn length(raw: Option<&str>) -> Option<Value<'static>> {
 }
 
 /// An ODF length in integer twips (the DOCX level and tab-stop unit).
-fn twips(raw: &str) -> Option<i64> {
+pub(super) fn twips(raw: &str) -> Option<i64> {
     let emu = Length::parse(raw).ok()?.emu();
     Some((emu + emu.signum() * 317) / 635)
 }
@@ -720,25 +720,29 @@ fn field_value<'a>(field: &TextField<'a>, index: usize) -> Option<Value<'a>> {
 fn tab_value(stop: &TabStop<'_>, index: usize) -> Option<Value<'static>> {
     match index {
         0 => twips(stop.position()).map(Value::Int),
-        1 => Some(Value::Token(match stop.kind() {
-            "center" => "center",
-            "right" => "right",
-            "char" => "decimal",
-            _ => "left",
-        })),
-        2 => Some(Value::Token(
-            match (stop.leader_text(), stop.leader_style()) {
-                (Some("."), _) => "dot",
-                (Some("-"), _) => "hyphen",
-                (Some("_"), _) => "underscore",
-                (Some("·"), _) => "middleDot",
-                (_, Some("dotted")) => "dot",
-                (_, Some("dash" | "long-dash" | "dot-dash" | "dot-dot-dash")) => "hyphen",
-                (_, Some("solid" | "wave")) => "underscore",
-                _ => "none",
-            },
-        )),
+        1 => Some(Value::Token(tab_kind(stop))),
+        2 => Some(Value::Token(tab_leader(stop))),
         _ => None,
+    }
+}
+pub(super) fn tab_kind(stop: &TabStop<'_>) -> &'static str {
+    match stop.kind() {
+        "center" => "center",
+        "right" => "right",
+        "char" => "decimal",
+        _ => "left",
+    }
+}
+pub(super) fn tab_leader(stop: &TabStop<'_>) -> &'static str {
+    match (stop.leader_text(), stop.leader_style()) {
+        (Some("."), _) => "dot",
+        (Some("-"), _) => "hyphen",
+        (Some("_"), _) => "underscore",
+        (Some("·"), _) => "middleDot",
+        (_, Some("dotted")) => "dot",
+        (_, Some("dash" | "long-dash" | "dot-dash" | "dot-dot-dash")) => "hyphen",
+        (_, Some("solid" | "wave")) => "underscore",
+        _ => "none",
     }
 }
 
