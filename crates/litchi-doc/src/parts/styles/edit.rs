@@ -13,6 +13,11 @@ fn set_link(style: &mut StyleDefinition, target: Option<u16>) {
 }
 
 impl StyleSheet {
+    #[inline(never)]
+    fn can_extend(&self) -> bool {
+        (self.styles.iter().flatten()).all(|s| s.raw_std.len() <= 32759)
+    }
+
     // All Stdf prefixes within a sheet have the same length. A first
     // link in a Word 97 sheet extends each occupied slot exactly once.
     fn extend_prefixes(&mut self) {
@@ -43,12 +48,7 @@ impl StyleSheet {
         if len > 32767
             || (linked.is_some_and(|i| i != 0)
                 && self.header.stdf_size == 10
-                && (len > 32759
-                    || self
-                        .styles
-                        .iter()
-                        .flatten()
-                        .any(|s| s.raw_std.len() > 32759)))
+                && (len > 32759 || !self.can_extend()))
         {
             return Err(codec::corrupted("style exceeds the signed LPStd length"));
         }
@@ -93,7 +93,7 @@ impl StyleSheet {
     /// A sheet too large for the newer prefixes goes without the record.
     pub(crate) fn mark_identified(&mut self, index: u16) {
         if self.header.stdf_size == 10 {
-            if (self.styles.iter().flatten()).any(|s| s.raw_std.len() > 32759) {
+            if !self.can_extend() {
                 return;
             }
             self.extend_prefixes();

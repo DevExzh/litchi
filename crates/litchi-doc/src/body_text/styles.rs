@@ -96,11 +96,10 @@ impl StyleUpdate<'_> {
             }
             parent = base.base_style;
         }
+        // The stored length covers the name and its aliases.
         let mut units = existing.map_or(0, |s| {
-            s.aliases
-                .iter()
-                .map(|a| a.encode_utf16().count() + 1)
-                .sum::<usize>()
+            let base = usize::from(sheet.header().stdf_size);
+            usize::from(word(&s.raw_std, base)).saturating_sub(s.name.encode_utf16().count())
         });
         for (key, name) in [("name", self.name), ("id", self.alias)] {
             let Some(name) = name else { continue };
@@ -216,12 +215,12 @@ impl Edit {
         for s in sheet.styles().iter().flatten() {
             record_names(&mut names, s);
         }
-        let fonts = match self.editor.table_slice(FIB_INDEX).map_err(Error::Invalid)? {
-            Some(bytes) => (FontTable::parse(bytes).map_err(Error::Invalid)?.iter())
-                .map(|font| font.name().to_owned())
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut fonts = Vec::new();
+        if let Some(bytes) = self.editor.table_slice(FIB_INDEX).map_err(Error::Invalid)? {
+            for font in FontTable::parse(bytes).map_err(Error::Invalid)?.iter() {
+                fonts.push(font.name().to_owned());
+            }
+        }
         Ok(StyleEdits {
             edit: self,
             sheet,
@@ -384,13 +383,8 @@ impl StyleEdits<'_> {
                 self.property = Some(prop.wire_name());
                 if let CharacterValue::Effect(effect, true) = v {
                     use CharacterEffect as E;
-                    let other = match effect {
-                        E::Strike => Some(E::DoubleStrike),
-                        E::DoubleStrike => Some(E::Strike),
-                        E::Caps => Some(E::SmallCaps),
-                        E::SmallCaps => Some(E::Caps),
-                        _ => None,
-                    };
+                    let pairs = [E::Strike, E::DoubleStrike, E::Caps, E::SmallCaps];
+                    let other = (pairs.iter().position(|e| *e == effect)).map(|at| pairs[at ^ 1]);
                     if let Some(other) = other {
                         if sheet.toggle(&chp, parent, other.opcodes()[0]) {
                             return Err(INVALID);

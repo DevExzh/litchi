@@ -78,7 +78,9 @@ impl StyleSheet {
             .ok_or_else(|| super::codec::corrupted("missing character group"))?;
         let mut bytes = std::borrow::Cow::Borrowed(source);
         let (mut underline, mut color) = (false, false);
-        for s in Grpprl::parse(source)?.iter() {
+        let group = modifiers(source)
+            .ok_or_else(|| super::codec::corrupted("malformed character group"))?;
+        for s in group {
             underline |= s.opcode == op::SPRM_C_KUL;
             color |= s.opcode == op::SPRM_C_ICO;
             // One-byte operands of the toggle class only.
@@ -132,14 +134,13 @@ impl StyleDefinition {
     #[must_use]
     pub fn pagination_settings(&self) -> [bool; 3] {
         let mut flags = [false; 3];
-        if let Some(Ok(group)) = self.paragraph_sprms().map(Grpprl::parse) {
-            for s in group.iter() {
-                match s.opcode {
-                    op::SPRM_P_F_KEEP_FOLLOW => flags[0] = true,
-                    op::SPRM_P_F_KEEP => flags[1] = true,
-                    op::SPRM_P_F_PAGE_BREAK_BEFORE => flags[2] = true,
-                    _ => {},
-                }
+        let group = self.paragraph_sprms().and_then(modifiers);
+        for s in group.unwrap_or_default() {
+            match s.opcode {
+                op::SPRM_P_F_KEEP_FOLLOW => flags[0] = true,
+                op::SPRM_P_F_KEEP => flags[1] = true,
+                op::SPRM_P_F_PAGE_BREAK_BEFORE => flags[2] = true,
+                _ => {},
             }
         }
         flags

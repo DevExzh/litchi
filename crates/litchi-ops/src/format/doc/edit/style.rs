@@ -69,10 +69,7 @@ impl Doc {
             .style_id(index)
             .ok_or_else(|| unsupported(node.props(), "id"))?
             .to_owned();
-        Ok((
-            commit,
-            Path::from_steps([Step::new("styles"), Step::new(id)]),
-        ))
+        Ok((commit, style_path(id)))
     }
 
     pub(super) fn write_style(
@@ -281,6 +278,11 @@ fn assign(
     })
 }
 
+#[inline(never)]
+fn style_path(id: String) -> Path<'static> {
+    Path::from_steps([Step::new("styles"), Step::new(id)])
+}
+
 // Current ids by slot. An id wins over a display name or alias.
 struct Names(Vec<Box<str>>);
 
@@ -308,7 +310,7 @@ impl Names {
                 && self.0.iter().enumerate().any(|(i, other)| {
                     i != index
                         && other.strip_prefix(id).is_some_and(|rest| {
-                            rest.is_empty() || rest.trim_end_matches('_') == i.to_string()
+                            rest.is_empty() || rest.trim_end_matches('_').parse() == Ok(i)
                         })
                 })
         };
@@ -407,7 +409,7 @@ impl Doc {
             }
             let path = adding.then(|| {
                 let id = names.0[usize::from(index)].to_string();
-                Path::from_steps([Step::new("styles"), Step::new(id)])
+                style_path(id)
             });
             done.push((changed, path, warnings));
         }
