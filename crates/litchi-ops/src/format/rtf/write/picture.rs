@@ -184,8 +184,23 @@ pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit
         .with_property_wire("src")
         .with_format(FileFormat::Rtf)
     })?;
+    let others: [(&[u8], _); 7] = [
+        (b"GIF8", "GIF"),
+        (b"BM", "BMP"),
+        (b"\x01\0\0\0", "EMF"),
+        (b"\xd7\xcd\xc6\x9a", "WMF"),
+        (b"II*\0", "TIFF"),
+        (b"MM\0*", "TIFF"),
+        (b"<", "SVG"),
+    ];
+    if let Some((_, name)) = others.iter().find(|(start, _)| data.starts_with(start)) {
+        let message = format!("a new RTF picture is PNG or JPEG; convert this {name} image first");
+        return Err(Error::new(Code::UnsupportedProperty, message)
+            .with_property_wire(key(9).to_owned())
+            .with_format(FileFormat::Rtf));
+    }
     let pixels = litchi_imgconv::frame::dimensions(data)
-        .filter(|_| !data.starts_with(b"GIF") && litchi_imgconv::frame::complete(data))
+        .filter(|_| litchi_imgconv::frame::complete(data))
         .ok_or_else(|| invalid().with_property_wire(key(9)))?;
     if patch
         .alt
