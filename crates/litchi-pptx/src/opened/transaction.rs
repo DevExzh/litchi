@@ -23,6 +23,7 @@ mod text;
 mod theme;
 
 pub use background::BackgroundEdit;
+use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
@@ -4024,7 +4025,7 @@ fn validate_shape_text(text: &str, limits: super::Limits, label: &str) -> Result
             maximum: limits.max_text_bytes(),
         });
     }
-    if !text.chars().all(is_xml_char) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid(format!(
             "opened-presentation {label} contains an invalid XML character"
         )));
@@ -4298,10 +4299,6 @@ fn table_fragment(
     }
     xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     Ok(xml)
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 fn plan_transfer(
