@@ -209,7 +209,19 @@ src/keynote/theme/rewrite.rs raw
 src/keynote/theme/tests.rs test
 src/keynote/theme/wire.rs raw
 src/lib.rs structural
-src/numbers/custom_format.rs lazy buffa_numbers_table_cell_custom_format_generated
+src/numbers/custom_format.rs wire
+src/numbers/custom_format/budget.rs wire
+src/numbers/custom_format/emit.rs raw
+src/numbers/custom_format/formats.rs raw
+src/numbers/custom_format/limits.rs raw
+src/numbers/custom_format/measure.rs raw
+src/numbers/custom_format/parity.rs lazy buffa_numbers_table_cell_custom_format_generated
+src/numbers/custom_format/read.rs raw
+src/numbers/custom_format/registry.rs raw
+src/numbers/custom_format/rewrite.rs raw
+src/numbers/custom_format/tests.rs test
+src/numbers/custom_format/validation.rs raw
+src/numbers/custom_format/wire.rs raw
 src/numbers/mod.rs structural
 src/numbers/names.rs lazy buffa_numbers_names_generated
 src/numbers/sheet_order.rs lazy buffa_numbers_sheet_order_generated
