@@ -215,7 +215,7 @@ fn latex_writes_word_omml() {
     }
 }
 
-#[cfg(not(feature = "equation"))]
+#[cfg(not(feature = "markdown-equations"))]
 #[test]
 fn latex_needs_the_equation_feature() {
     let error = fixture(true)
@@ -598,4 +598,47 @@ fn latex_that_does_not_convert_is_an_invalid_value() {
             .expect_err("unconvertible LaTeX");
         assert_eq!(error.code(), Code::InvalidValue, "{latex:.20}: {error}");
     }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn formula_is_an_equation_input_alias_only() {
+    use litchi_ops::{Key, Props};
+    let file = fixture(false)
+        .add(
+            "/body",
+            NewNode::wire("equation").prop(Key::wire("Formula"), "x"),
+        )
+        .unwrap()
+        .into_file();
+    let path = "/body/oMathPara[2]";
+    assert_eq!(property(&file, path, "latex").as_deref(), Some("x"));
+    assert!(property(&file, path, "formula").is_none());
+    for (a, b) in [("latex", "formula"), ("formula", "latex")] {
+        let set = file
+            .set(path, Props::from_wire([(a, "y"), (b, "y")]))
+            .unwrap();
+        assert_eq!(property(&set, path, "latex").as_deref(), Some("y"));
+        assert_eq!(
+            file.set(path, Props::from_wire([(a, "y"), (b, "z")]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidArgument
+        );
+        assert_eq!(
+            file.add(
+                "/body",
+                NewNode::wire("equation")
+                    .prop(Key::wire(a), "y")
+                    .prop(Key::wire(b), "z")
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidArgument
+        );
+    }
+    assert!(
+        file.set(path, Props::from_wire([("formula", "y"), ("FORMULA", "y")]))
+            .is_err()
+    );
 }

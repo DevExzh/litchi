@@ -800,7 +800,18 @@ fn dispatch(
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
     let op = admit(verb, item, format)?;
-    edit.apply(op)
+    edit.apply(op).map_err(|error| {
+        if error.property_wire() == Some("latex")
+            && let Some(props) = &item.props
+            && props.get(crate::Key::wire("latex")).is_none()
+            && let Some((key, _)) = props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("formula"))
+        {
+            return error.with_property_wire(key.as_str());
+        }
+        error
+    })
 }
 
 /// Check the envelope of `item` against its verb, in wire-compatible order:
