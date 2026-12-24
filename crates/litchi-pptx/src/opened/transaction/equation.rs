@@ -378,11 +378,10 @@ impl Edit {
 
     /// The conformance-specific DrawingML namespace of a slide.
     fn drawing_namespace(&self, xml: &[u8]) -> Result<crate::media_parts::Conformance> {
-        crate::media_parts::document_conformance_with_limits(
+        crate::media_parts::edit_conformance(
             xml,
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )
     }
 

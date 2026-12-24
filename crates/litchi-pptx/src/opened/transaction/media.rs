@@ -69,13 +69,18 @@ impl Edit {
         let mut candidate = self.working.clone();
         crate::package::signature::refuse_signed_change(&candidate)?;
         let slide_part = candidate.get_part(&selected.part_name)?;
-        let media_limits = self
-            .semantic_limits()
-            .media_parts()
-            .constrained_by_source(candidate.read_limits());
+        let source_limits = candidate.read_limits();
+        if name.len() > source_limits.max_xml_attribute_bytes() {
+            return Err(invalid("the media name exceeds the attribute limit"));
+        }
+        // The source bounds one attribute; the codec budgets all strings of
+        // the slide together.
+        let policy = self.semantic_limits().media_parts();
+        let mut media_limits = policy.constrained_by_source(source_limits);
+        media_limits.max_string_bytes = policy.max_string_bytes;
         let shape_limits = self.semantic_limits().shape();
         let conformance =
-            crate::media_parts::document_conformance_with_limits(slide_part.blob(), media_limits)?;
+            crate::media_parts::edit_conformance(slide_part.blob(), policy, source_limits)?;
         let scene = crate::shape::Scene::read(slide_part.blob(), shape_limits)?;
         let shape_id = next_shape_id(&scene, "media picture")?;
         drop(scene);

@@ -35,6 +35,7 @@ impl Pptx {
         let mut hidden = None;
         // The layout retargets the slide's layout relationship.
         let mut layout = None;
+        let mut layout_key = "layout";
         // `Some(None)` removes the slide's direct transition.
         let mut transition: Option<Option<litchi_pptx::transition::Transition>> = None;
         let mut properties = [false; super::super::spec::SLIDE_WRITE_COUNT];
@@ -57,7 +58,7 @@ impl Pptx {
                 advance.assign(SlideProperty::AdvanceTime, None);
                 continue;
             }
-            entry.prepare(Operation::Set, value, |setter, value| {
+            let prepared = entry.prepare(Operation::Set, value, |setter, value| {
                 match setter {
                     SlideProperty::Name => {
                         let value = match value {
@@ -92,11 +93,7 @@ impl Pptx {
                         advance.assign(setter, value)
                     },
                     SlideProperty::Transition => {
-                        transition = Some(match value {
-                            Some(Scalar::Text(value)) => super::transition::parse(value)?,
-                            None => None,
-                            _ => unreachable!("slide transition coercion"),
-                        });
+                        transition = Some(super::transition::assignment(value)?);
                     },
                     SlideProperty::Layout => {
                         let Some(Scalar::Text(value)) = value else {
@@ -111,6 +108,7 @@ impl Pptx {
                         owned.try_reserve_exact(value.len()).map_err(allocation)?;
                         owned.push_str(value);
                         layout = Some(owned);
+                        layout_key = key.as_str();
                     },
                     SlideProperty::Notes => {
                         return Err(error(
@@ -124,7 +122,8 @@ impl Pptx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         if advance.assigned() && matches!(transition, Some(None)) {
             return Err(error(
@@ -247,7 +246,8 @@ impl Pptx {
                             .map_err(transition_error)?;
                     }
                     if let Some(layout) = &layout {
-                        edit.set_slide_layout(*position, layout)?;
+                        edit.set_slide_layout(*position, layout)
+                            .map_err(|e| self.layout_error(e, layout_key))?;
                     }
                 }
                 if let Some(bg) = &background {
