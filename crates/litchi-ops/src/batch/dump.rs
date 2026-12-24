@@ -213,13 +213,7 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 if let Some(body) = docx.cached_body() {
-                    docx::Tables::finish(&mut out, body)?;
-                }
-                if docx.cached_body().is_some_and(docx::skipped_pictures) {
-                    out.warnings.push(Error::new(
-                        Code::UnsupportedElement,
-                        "dump skipped pictures in the DOCX body",
-                    ));
+                    docx::finish(&mut out, body)?;
                 }
             },
             (Plan::Document, _) => {
@@ -229,7 +223,7 @@ impl File {
                     && let File::Docx(docx) = signed.file()
                     && let Some(body) = docx.cached_body()
                 {
-                    docx::Tables::finish(&mut out, body)?;
+                    docx::finish(&mut out, body)?;
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,

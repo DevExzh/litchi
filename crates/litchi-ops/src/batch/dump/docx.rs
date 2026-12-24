@@ -1,5 +1,5 @@
 //! Replay direct Word table formatting after each row has its final cell count.
-use super::{Code, Error, Node, Out, Props, Result};
+use super::{Code, Error, Node, Out, Result};
 use crate::Key;
 use crate::format::docx::Node as WordNode;
 use std::fmt::Write as _;
@@ -70,6 +70,18 @@ fn warn(out: &mut Out, message: String) {
         .push(Error::new(Code::UnsupportedProperty, message));
 }
 
+/// Complete a dump whose content is known: table formatting and pictures.
+pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+    Tables::finish(out, body)?;
+    if skipped_pictures(body) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "dump skipped pictures in the DOCX body",
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(super) struct Tables {
     cells: usize,
@@ -77,7 +89,7 @@ pub(super) struct Tables {
 }
 
 impl Tables {
-    pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+    fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
         let tables = std::mem::take(&mut out.docx_tables);
         if tables.entries.is_empty() {
             return Ok(());
@@ -93,9 +105,10 @@ impl Tables {
             .filter_map(|(_, v)| v.as_text())
             .map(str::len)
             .sum();
+        let mut moved = 0;
         for mut entry in tables.entries {
             let pending = entry.cell_edits + entry.row_edits;
-            let count = out.items.len().saturating_add(pending - entry.shared);
+            let count = (out.items.len() - moved).saturating_add(pending - entry.shared);
             // Reserve column widths and bounded row and cell scalars before
             // formatting them. Each edit can keep two full XML snapshots.
             let projected = text
@@ -117,21 +130,32 @@ impl Tables {
                 entry.budget = pending + usize::from(props.len() != before || entry.changes_grid);
             } else if pending != 0 || entry.grid {
                 text = projected;
-                // A cell which already has a layout command needs no extra
-                // operation. Both walks visit those cells in document order.
+                let start = out.items.len();
                 let mut shared = Vec::with_capacity(entry.shared);
                 entry.emit(out, body, &mut shared)?;
-                let mut existing = out.items[entry.add..].iter_mut();
-                for (path, mut props) in shared {
-                    if let Some(item) = existing.find(|i| i.path.as_deref() == Some(&path)) {
-                        if let Some(base) = item.props.take() {
-                            props.extend(base);
-                        }
-                        item.props = Some(props);
+                // One command sets the layout and the extra properties of a
+                // cell. It takes the later place: a merge can only continue
+                // after the commands of the cells before it. Both walks visit
+                // the cells in document order.
+                let (before, extras) = out.items.split_at_mut(start);
+                let mut layouts = before[entry.add..].iter_mut();
+                for index in shared {
+                    let item = &mut extras[index - start];
+                    if let Some(layout) = layouts
+                        .find(|i| i.path == item.path)
+                        .and_then(|i| i.props.take())
+                        && let Some(props) = &mut item.props
+                    {
+                        props.extend(layout);
+                        moved += 1;
                     }
                 }
             }
             entry.report(out);
+        }
+        if moved != 0 {
+            out.items
+                .retain(|i| i.command != "set" || i.props.is_some());
         }
         Ok(())
     }
@@ -244,7 +268,7 @@ impl Table {
         &mut self,
         out: &mut Out,
         body: &litchi_docx::Blocks,
-        shared: &mut Vec<(String, Props<'static>)>,
+        shared: &mut Vec<usize>,
     ) -> Result<()> {
         let Some(block) = body.get(litchi_core::Position::new(self.block)) else {
             return Ok(());
@@ -275,7 +299,7 @@ impl Table {
                 .unwrap_or_else(|| (9360 / self.columns).max(1) as u32)
         };
         let emit_cell = |out: &mut Out,
-                         shared: &mut Vec<(String, Props<'static>)>,
+                         shared: &mut Vec<usize>,
                          r: usize,
                          c: usize,
                          p: &litchi_docx::properties::Cell,
@@ -284,10 +308,9 @@ impl Table {
             if !props.is_empty() {
                 let path = format!("/body/tbl[{}]/tr[{}]/tc[{}]", self.index, r + 1, c + 1);
                 if self.shared != 0 && WordNode::has_dumped_layout(p) {
-                    shared.push((path, props));
-                } else {
-                    out.set(&path, props);
+                    shared.push(out.items.len());
                 }
+                out.set(&path, props);
             }
         };
         let emit_row = |out: &mut Out,
@@ -351,7 +374,7 @@ impl Table {
 
 // The ordinary paragraph view lists runs, not pictures. Inspect only the
 // cached visible blocks, without resolving image relationships or media.
-pub(super) fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
+fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
