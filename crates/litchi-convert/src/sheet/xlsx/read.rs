@@ -26,18 +26,23 @@ use crate::sheet::model::{
 #[derive(Default)]
 struct RuleSources {
     to_xlsb: bool,
+    sheet_pivots: bool,
     #[cfg(feature = "ods")]
     to_ods: bool,
     validations: bool,
     formats: bool,
     filters: bool,
-    dxfs: Vec<crate::sheet::model::Dxf>,
+    dxfs: Vec<(crate::sheet::model::Dxf, bool)>,
 }
 
 // Only worksheet members already read for their grids can own these
 // features. Resolve the workbook's sheet relationships before opening them.
 // Thread payloads are unnecessary to report a lost conversation.
-fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<RuleSources> {
+fn audit_extensions(
+    package: &Package,
+    to_xlsb: bool,
+    recorder: &mut Recorder<'_>,
+) -> Result<RuleSources> {
     let mut rules = RuleSources::default();
     use litchi_opc::constants::relationship_type as rt;
     let opc = package.clone().into_plain_opc();
@@ -51,6 +56,18 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<Ru
     // Findings, including the first loss in strict mode, follow a stable order.
     sheets.sort_unstable_by(|a, b| a.r_id().cmp(b.r_id()));
     // Use the admitted catalog to exclude unlisted worksheet relationships.
+    let catalog = || {
+        let parsed = litchi_xlsx::raw::parse_catalog(main.blob(), &package.source_limits())
+            .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
+        Ok::<_, Error>(
+            parsed
+                .sheets
+                .into_iter()
+                .enumerate()
+                .map(|(sheet, s)| (s.relationship_id, Location::Sheet { sheet }))
+                .collect::<HashMap<_, _>>(),
+        )
+    };
     let linked = if sheets.len()
         > package
             .workbook_ref()
@@ -58,33 +75,45 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<Ru
             .filter(|s| s.kind() == litchi_xlsx::WorksheetKind::Worksheet)
             .count()
     {
-        Some(
-            litchi_xlsx::raw::parse_catalog(main.blob(), &package.source_limits())
-                .map_err(|e| Error::read(FileFormat::Xlsx, e))?
-                .sheets
-                .into_iter()
-                .map(|s| s.relationship_id)
-                .collect::<std::collections::HashSet<_>>(),
-        )
+        Some(catalog()?)
     } else {
         None
     };
+    let positions = std::cell::OnceCell::new();
     for rel in sheets {
-        if linked.as_ref().is_some_and(|ids| !ids.contains(rel.r_id())) {
+        if linked
+            .as_ref()
+            .is_some_and(|ids| !ids.contains_key(rel.r_id()))
+        {
             continue;
         }
         let uri = rel.target_partname().map_err(read)?;
         let part = opc.get_part(&uri).map_err(read)?;
+        // Relationship order need not match tab order. Resolve tab ordinals
+        // only on the first sheet that actually has something to report.
+        let location = || {
+            if !to_xlsb {
+                return Location::Document;
+            }
+            linked
+                .as_ref()
+                .or_else(|| positions.get_or_init(|| catalog().ok()).as_ref())
+                .and_then(|tabs| tabs.get(rel.r_id()))
+                .copied()
+                .unwrap_or(Location::Document)
+        };
         if part
             .rels()
             .iter()
             .any(|r| !r.is_external() && r.reltype() == rt::THREADED_COMMENTS)
         {
-            recorder.dropped(
-                Category::Comments,
-                Location::Document,
-                Reason::ThreadedConversation,
-            )?;
+            recorder.dropped(Category::Comments, location(), Reason::ThreadedConversation)?;
+        }
+        if to_xlsb {
+            for category in super::objects::omitted(&opc, part.rels()) {
+                rules.sheet_pivots |= category == Category::Pivots;
+                recorder.dropped(category, location(), Reason::NotYetSupported)?;
+            }
         }
         let bytes = part.blob();
         let Ok(xml) = std::str::from_utf8(bytes) else {
@@ -98,31 +127,23 @@ fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<Ru
         rules.filters |= xml.contains("autoFilter");
         if xml.contains("sparklineGroups") {
             match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
-                Ok(groups) if !groups.is_empty() => recorder.dropped(
-                    Category::Sparklines,
-                    Location::Document,
-                    Reason::NotYetSupported,
-                )?,
-                Err(_) => recorder.degraded(
-                    Category::Sparklines,
-                    Location::Document,
-                    Reason::UnreadableSource,
-                )?,
+                Ok(groups) if !groups.is_empty() => {
+                    recorder.dropped(Category::Sparklines, location(), Reason::NotYetSupported)?
+                },
+                Err(_) => {
+                    recorder.degraded(Category::Sparklines, location(), Reason::UnreadableSource)?
+                },
                 _ => {},
             }
         }
         if xml.contains("scenarios") {
             match litchi_xlsx::scenarios::parse_worksheet_scenarios(bytes) {
-                Ok(Some(s)) if !s.scenarios().is_empty() => recorder.dropped(
-                    Category::Scenarios,
-                    Location::Document,
-                    Reason::NotYetSupported,
-                )?,
-                Err(_) => recorder.degraded(
-                    Category::Scenarios,
-                    Location::Document,
-                    Reason::UnreadableSource,
-                )?,
+                Ok(Some(s)) if !s.scenarios().is_empty() => {
+                    recorder.dropped(Category::Scenarios, location(), Reason::NotYetSupported)?
+                },
+                Err(_) => {
+                    recorder.degraded(Category::Scenarios, location(), Reason::UnreadableSource)?
+                },
                 _ => {},
             }
         }
@@ -203,7 +224,7 @@ fn read_workbook(
         workbook.protection.structure = protection.structure_locked();
         workbook.protection.windows = protection.windows_locked();
     }
-    let mut rules = audit_extensions(package, recorder)?;
+    let mut rules = audit_extensions(package, target == FileFormat::Xlsb, recorder)?;
     rules.to_xlsb = target == FileFormat::Xlsb;
     #[cfg(feature = "ods")]
     {
@@ -299,11 +320,18 @@ fn read_workbook(
                 )?;
             }
         }
-        if !package
-            .drawing_elements(index)
-            .unwrap_or_default()
-            .is_empty()
-        {
+        let elements = package.drawing_elements(index).unwrap_or_default();
+        if target == FileFormat::Xlsb {
+            use litchi_xlsx::drawing::edit::ElementKind;
+            if charts == 0 && workbook.sheets[index].kind == SheetKind::Chart {
+                recorder.dropped(Category::Charts, location, Reason::NotYetSupported)?;
+            }
+            if elements.iter().any(|e| {
+                e.kind != ElementKind::Picture && !(e.kind == ElementKind::Frame && charts > 0)
+            }) {
+                recorder.dropped(Category::Shapes, location, Reason::NotYetSupported)?;
+            }
+        } else if !elements.is_empty() {
             recorder.dropped(Category::Shapes, location, Reason::NotYetSupported)?;
         }
     }
@@ -317,7 +345,7 @@ fn read_workbook(
             Reason::NotYetSupported,
         )?;
     }
-    if !source.pivot_caches().is_empty() {
+    if !rules.sheet_pivots && !source.pivot_caches().is_empty() {
         recorder.dropped(
             Category::Pivots,
             Location::Document,
@@ -1144,7 +1172,15 @@ fn read_sheet(
     {
         sheet.view = read_view(entry.view());
     }
-    for link in worksheet.hyperlinks().unwrap_or_default() {
+    let links = worksheet.hyperlinks();
+    if rules.to_xlsb && links.is_err() {
+        recorder.dropped(
+            Category::Hyperlinks,
+            Location::Sheet { sheet: index },
+            Reason::UnreadableSource,
+        )?;
+    }
+    for link in links.unwrap_or_default() {
         let range = link.reference().range();
         let start = range.start();
         let (last_row, last_column) = range.end();
@@ -1176,10 +1212,15 @@ fn read_sheet(
     }
     let location = Location::Sheet { sheet: index };
 
-    if !worksheet.tables().unwrap_or_default().is_empty() {
+    let tables = if rules.to_xlsb {
+        worksheet.has_tables().unwrap_or(false)
+    } else {
+        !worksheet.tables().unwrap_or_default().is_empty()
+    };
+    if tables {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
-    read_features(worksheet, index, sheet, objects, rules, recorder)?;
+    read_features(worksheet, index, sheet, objects, rules, data, recorder)?;
     let protection = worksheet.protection()?;
     if let Some(protection) = protection.sheet_protection() {
         sheet.protection.protected = protection.sheet_locked();
@@ -1391,7 +1432,7 @@ fn xml_color(xml: &str) -> Option<Color> {
 /// format sets.
 fn differential(
     source: &litchi_xlsx::conditional_formatting::Differential,
-) -> crate::sheet::model::Dxf {
+) -> (crate::sheet::model::Dxf, bool) {
     let mut dxf = crate::sheet::model::Dxf::default();
     if let Some(font) = &source.font {
         let xml = String::from_utf8_lossy(font.raw_xml()).into_owned();
@@ -1426,7 +1467,14 @@ fn differential(
     if let Some(format) = &source.number_format {
         dxf.number_format = Some((u16::try_from(format.id).unwrap_or(0), format.code.clone()));
     }
-    dxf
+    // An empty dxf is a legitimate no-op. A border-only style,
+    // for example, also projects to an empty Dxf but does lose formatting.
+    let omitted = source.border.is_some()
+        || source.alignment.is_some()
+        || source.protection.is_some()
+        || !source.extensions.is_empty()
+        || (source.font.is_some() && dxf == crate::sheet::model::Dxf::default());
+    (dxf, omitted)
 }
 
 fn ranges_of<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Range> {
@@ -1441,6 +1489,7 @@ fn read_features(
     sheet: &mut Sheet,
     objects: &mut litchi_xlsx::authoring::ObjectParts,
     rules: &RuleSources,
+    data: &mut crate::sheet::model::SheetStorage,
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Validation};
@@ -1544,6 +1593,10 @@ fn read_features(
     } else {
         Vec::new()
     };
+    enum Projected {
+        Classic(ConditionalFormat),
+        Icons(litchi_xlsb::conditional_formatting::Formatting),
+    }
     let mut cf_index = 0;
     let mut projected = Vec::new();
     for formatting in formattings {
@@ -1558,6 +1611,19 @@ fn read_features(
                 rule.rule_type,
                 Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)
             ) {
+                if rules.to_xlsb
+                    && let Some(litchi_xlsx::conditional_formatting::Payload::IconSet(set)) =
+                        &rule.payload
+                    && let Some(group) =
+                        crate::sheet::xlsb::rules::icons(set, &ranges, rule.stop_if_true)
+                {
+                    projected.push((
+                        rule.priority.unwrap_or(i32::MAX),
+                        cf_index - 1,
+                        Projected::Icons(group),
+                    ));
+                    continue;
+                }
                 // x14 may supply additional properties of the same lost core rule.
                 if !matches!(
                     rule.extension_association,
@@ -1612,37 +1678,70 @@ fn read_features(
                     continue;
                 },
             };
-            let style = match &rule.differential_format {
+            let (style, omitted) = match &rule.differential_format {
                 Some(DifferentialRef::StylesIndex(position)) => rules
                     .dxfs
                     .get(*position as usize)
                     .cloned()
                     .unwrap_or_default(),
-                Some(DifferentialRef::Inline(inline)) => differential(inline),
-                None => crate::sheet::model::Dxf::default(),
+                Some(DifferentialRef::Inline(inline)) => {
+                    let (style, omitted) = differential(inline);
+                    // Keep the test even when an inline theme or number format
+                    // cannot be represented by the XLSB differential writer.
+                    if rules.to_xlsb && crate::sheet::xls::binary_styles::style(&style).is_none() {
+                        (Default::default(), true)
+                    } else {
+                        (style, omitted)
+                    }
+                },
+                None => Default::default(),
             };
+            if rules.to_xlsb && omitted && style == crate::sheet::model::Dxf::default() {
+                recorder.degraded(
+                    Category::ConditionalFormatting,
+                    location,
+                    Reason::NotRepresentable,
+                )?;
+            }
             projected.push((
                 rule.priority.unwrap_or(i32::MAX),
                 cf_index - 1,
-                ConditionalFormat {
+                Projected::Classic(ConditionalFormat {
                     ranges: ranges.clone(),
                     rule: model,
                     style,
                     stop_if_true: rule.stop_if_true,
-                },
+                }),
             ));
         }
     }
     // Priorities are worksheet-wide, even for rules stored in separate
     // range groups. Preserve document order only to break ties.
     projected.sort_by_key(|(priority, ..)| *priority);
+    let mut retained = Vec::with_capacity(projected.len());
+    if rules.to_xlsb {
+        // Keep the source ordinal so filtering an unresolved formula
+        // cannot move another rule across an icon set.
+        data.priorities.resize(cf_index, 0);
+    }
+    for (position, (_, ordinal, rule)) in projected.into_iter().enumerate() {
+        let priority = (position + 1) as u32;
+        if rules.to_xlsb {
+            data.priorities[ordinal] = priority;
+        }
+        match rule {
+            Projected::Classic(test) => {
+                retained.push(ordinal);
+                sheet.conditional_formats.push(test);
+            },
+            Projected::Icons(mut group) => {
+                group.rules[0].priority = priority;
+                data.icons.push(group);
+            },
+        }
+    }
     recorder.project_rules(index, Category::DataValidation, validations);
-    recorder.project_rules(
-        index,
-        Category::ConditionalFormatting,
-        projected.iter().map(|(_, i, _)| *i).collect(),
-    );
-    sheet.conditional_formats = projected.into_iter().map(|(_, _, rule)| rule).collect();
+    recorder.project_rules(index, Category::ConditionalFormatting, retained);
     if rules.filters
         && let Some(filter) = worksheet.auto_filter()?
     {
