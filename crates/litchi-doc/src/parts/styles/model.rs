@@ -131,7 +131,18 @@ pub struct StyleDefinition {
     pub outer_padding: Option<u8>,
 }
 
+/// The save session (`rsid`) of styles created with an identifier, which
+/// DOC has no field for and which is kept as an alias. Any later change by
+/// Word replaces the number.
+pub(crate) const IDENTIFIED: u32 = 0x4c49_5443;
+
 impl StyleDefinition {
+    /// Whether the first alias is an identifier the style was created with.
+    #[must_use]
+    pub fn alias_is_identifier(&self) -> bool {
+        (self.post_2000.as_ref()).is_some_and(|post| post.revision_id == IDENTIFIED)
+    }
+
     /// The table-property UPX for a table style.
     #[must_use]
     pub fn table_properties(&self) -> Option<&[u8]> {

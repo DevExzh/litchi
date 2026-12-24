@@ -2,6 +2,7 @@
 //! Keep absent properties absent in the direct style view.
 
 use super::{StyleDefinition, StyleSheet};
+use crate::body_text::CharacterEffect;
 use crate::parts::chp::CharacterProperties;
 use crate::sprm::Grpprl;
 use crate::sprm_operations as op;
@@ -26,6 +27,31 @@ impl StyleSheet {
             };
             parent = style.base_style;
             group = style.character_properties();
+        }
+    }
+
+    /// Which of two exclusive effects, both on, is stored last: in `group`,
+    /// else in `style` or its bases. LibreOffice shows that one.
+    #[must_use]
+    pub fn last_effect<'a>(
+        &'a self,
+        mut group: Option<&'a [u8]>,
+        mut style: Option<u16>,
+        pair: [CharacterEffect; 2],
+    ) -> Option<CharacterEffect> {
+        loop {
+            if let Some(Ok(group)) = group.map(Grpprl::parse) {
+                let last = (group.iter())
+                    .filter(|s| matches!(s.operand_byte(), Some(1 | 0x81)))
+                    .filter_map(|s| pair.into_iter().find(|e| e.opcodes()[0] == s.opcode))
+                    .last();
+                if last.is_some() {
+                    return last;
+                }
+            }
+            let definition = self.get(style?)?;
+            style = definition.base_style;
+            group = definition.character_properties();
         }
     }
 
@@ -57,6 +83,30 @@ impl StyleSheet {
             }
         }
         Ok((CharacterProperties::from_sprm(&bytes)?, underline, color))
+    }
+}
+
+impl crate::Document {
+    /// As [`StyleSheet::last_effect`], for a run in a paragraph of `style`
+    /// and for the styles of that run alone.
+    #[must_use]
+    pub fn last_run_effect(
+        &self,
+        run: &crate::Run,
+        style: Option<u16>,
+        pair: [CharacterEffect; 2],
+    ) -> [Option<CharacterEffect>; 2] {
+        let Some(sheet) = self.stylesheet() else {
+            return [None; 2];
+        };
+        let inherited = sheet
+            .last_effect(None, run.properties().style_index, pair)
+            .or_else(|| sheet.last_effect(None, style, pair));
+        let direct = self.character_groups(run).map(|(_, group)| group).next();
+        [
+            sheet.last_effect(direct, None, pair).or(inherited),
+            inherited,
+        ]
     }
 }
 

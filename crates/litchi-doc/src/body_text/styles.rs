@@ -2,9 +2,11 @@
 //! unknown modifiers, original revision sets and unused style slots.
 
 use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
+use crate::parts::fonts::{FIB_INDEX, FontTable, MAX_FONTS};
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
 use crate::sprm::Grpprl;
 use crate::tracked_revision::StyleUsers;
+use crate::writer::font_table::FontDefinition;
 use crate::writer::stylesheet;
 
 const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
@@ -200,6 +202,11 @@ pub struct StyleEdits<'a> {
     // Names and aliases without case, by slot: Word files can hold
     // several styles of one name.
     names: Vec<(u16, String)>,
+    // The names of the font table, then those of new fonts. Only fonts
+    // that a staged style needs are published.
+    fonts: Vec<String>,
+    stored_fonts: usize,
+    needed_fonts: usize,
     changes: usize,
     property: Option<&'static str>,
     users: Option<StyleUsers>,
@@ -212,10 +219,19 @@ impl Edit {
         for s in sheet.styles().iter().flatten() {
             record_names(&mut names, s);
         }
+        let fonts = match self.editor.table_slice(FIB_INDEX).map_err(Error::Invalid)? {
+            Some(bytes) => (FontTable::parse(bytes).map_err(Error::Invalid)?.iter())
+                .map(|font| font.name().to_owned())
+                .collect(),
+            None => Vec::new(),
+        };
         Ok(StyleEdits {
             edit: self,
             sheet,
             names,
+            stored_fonts: fonts.len(),
+            needed_fonts: fonts.len(),
+            fonts,
             changes: 0,
             property: None,
             users: None,
@@ -249,9 +265,19 @@ impl StyleEdits<'_> {
     /// Register a font for use by a later formatting operand.
     ///
     /// # Errors
-    /// Returns the underlying font table or registration limit error.
+    /// Refuses a name a font table cannot hold and a full or missing table.
     pub fn register_font(&mut self, name: &str) -> Result<bool> {
-        self.edit.register_fonts(&[name], &mut 0)
+        if self.fonts.iter().any(|font| font == name) {
+            return Ok(false);
+        }
+        if self.stored_fonts == 0 {
+            return Err(Error::Refused(Refusal::FontNotFound));
+        }
+        if self.fonts.len() >= MAX_FONTS || FontDefinition::plain(name).encode().is_none() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        self.fonts.push(name.to_owned());
+        Ok(true)
     }
 
     /// Stage a change and report whether the definition changed.
@@ -374,30 +400,28 @@ impl StyleEdits<'_> {
                         }
                     }
                 }
-                let mut fragment = self.edit.character_value_fragment(v)?;
-                if let CharacterValue::Font(name)
+                let mut fragment = if let CharacterValue::Font(name)
                 | CharacterValue::ScriptFont(_, name)
                 | CharacterValue::HighAnsiFont(name) = v
-                    && let Some(bytes) = self
-                        .edit
-                        .editor
-                        .table_slice(crate::parts::fonts::FIB_INDEX)
-                        .map_err(Error::Invalid)?
                 {
-                    let fonts =
-                        crate::parts::fonts::FontTable::parse(bytes).map_err(Error::Invalid)?;
-                    for slot in fragment.chunks_exact_mut(4) {
-                        if let Some(ftc) = Grpprl::parse(&chp)
-                            .map_err(|_error| INVALID)?
-                            .iter()
-                            .find(|s| s.opcode == word(slot, 0))
+                    let first = (self.fonts.iter().position(|font| font == name))
+                        .and_then(|index| u16::try_from(index).ok())
+                        .ok_or(Error::Refused(Refusal::FontNotFound))?;
+                    let current = Grpprl::parse(&chp).map_err(|_error| INVALID)?;
+                    let mut fragment = Vec::new();
+                    for op in prop.opcodes() {
+                        // Several entries can have the same name.
+                        let ftc = (current.iter().find(|s| s.opcode == *op))
                             .and_then(|s| s.operand_word())
-                            && fonts.name(ftc) == Some(name)
-                        {
-                            put(slot, 2, ftc);
-                        }
+                            .filter(|&i| self.fonts.get(usize::from(i)).is_some_and(|f| f == name))
+                            .unwrap_or(first);
+                        fragment.extend_from_slice(&op.to_le_bytes());
+                        fragment.extend_from_slice(&ftc.to_le_bytes());
                     }
-                }
+                    fragment
+                } else {
+                    self.edit.character_value_fragment(v)?
+                };
                 if matches!(v, CharacterValue::Color(_)) {
                     let [lo, hi] = crate::sprm_operations::SPRM_C_ICO.to_le_bytes();
                     if !fragment.starts_with(&[lo, hi]) {
@@ -440,6 +464,14 @@ impl StyleEdits<'_> {
         self.sheet
             .stage_record(index, record, change.linked)
             .map_err(Error::Invalid)?;
+        if let (Some(name), Some(alias)) = (change.name, change.alias) {
+            // The id of a built-in style differs from the id of a user style
+            // of that name only in case.
+            let lower = |s: &str| s.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+            if lower(name) == lower(alias) {
+                self.sheet.mark_identified(index);
+            }
+        }
         if change.name.is_some()
             && let Some(style) = self.sheet.get(index)
         {
@@ -447,6 +479,7 @@ impl StyleEdits<'_> {
             record_names(&mut self.names, style);
         }
         self.changes += 1;
+        self.needed_fonts = self.fonts.len();
         Ok(true)
     }
 
@@ -486,7 +519,9 @@ impl StyleEdits<'_> {
     }
 
     fn admit(&self) -> Result<()> {
-        let observed = self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + 1;
+        let fonts = usize::from(self.fonts.len() > self.stored_fonts);
+        let observed =
+            self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + fonts + 1;
         let limit = self.edit.source.transaction_limits.operations;
         if observed > limit {
             return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
@@ -500,6 +535,10 @@ impl StyleEdits<'_> {
     /// Refuses a malformed or protected document.
     pub fn finish(self) -> Result<()> {
         if self.changes != 0 {
+            let fonts = (self.fonts[self.stored_fonts..self.needed_fonts].iter())
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            self.edit.register_fonts(&fonts, &mut 0)?;
             let source = self
                 .edit
                 .editor

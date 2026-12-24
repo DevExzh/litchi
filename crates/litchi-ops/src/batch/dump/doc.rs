@@ -1,7 +1,8 @@
 //! Settings that can be restored to the one section on a blank DOC.
-use super::{Code, Error, FileFormat, Out, Props};
+use super::{Code, Error, FileFormat, Node, Out, PropValue, Props};
 use crate::format::doc;
 use crate::transaction::SemanticLimits;
+use litchi_doc::body_text::CharacterEffect;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);
@@ -47,7 +48,7 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
         65536usize.saturating_add(out.items[0].doc_fonts.as_deref().map_or(0, str::len));
     for (_, v) in document.iter() {
         let bytes = match v {
-            crate::PropValue::List(strings) => strings.iter().map(String::len).sum(),
+            PropValue::List(strings) => strings.iter().map(String::len).sum(),
             _ => v.as_text().map_or(0, str::len),
         };
         image = image.saturating_add(bytes.saturating_mul(2));
@@ -107,6 +108,58 @@ fn estimated_history(out: &Out, document: &Props<'_>, limits: &SemanticLimits) -
 
 #[cold]
 #[inline(never)]
+/// A style or run can store both effects of an exclusive pair, but no
+/// assignment sets both. Keep the one that is shown. The other is switched
+/// off where `last` finds it as the one that the styles of a run show.
+pub(super) fn one_effect(
+    out: &mut Out,
+    node: &Node<'_>,
+    props: &mut Props<'static>,
+    last: &dyn Fn([CharacterEffect; 2]) -> [Option<CharacterEffect>; 2],
+) {
+    use CharacterEffect as E;
+    // Word stores the second of each pair after the first.
+    for (pair, keys) in [
+        ([E::Strike, E::DoubleStrike], ["strike", "dstrike"]),
+        ([E::SmallCaps, E::Caps], ["smallCaps", "caps"]),
+    ] {
+        let on = |name: &str| {
+            (props.iter()).position(|(key, value)| {
+                key.as_str().eq_ignore_ascii_case(name) && *value == PropValue::Bool(true)
+            })
+        };
+        let (Some(first), Some(second)) = (on(keys[0]), on(keys[1])) else {
+            continue;
+        };
+        let [shown, inherited] = last(pair);
+        let (at, kept, hidden) = if shown == Some(pair[0]) {
+            (second, keys[0], pair[1])
+        } else {
+            (first, keys[1], pair[0])
+        };
+        *props = (std::mem::take(props).into_iter().enumerate())
+            .filter_map(|(i, (key, value))| {
+                if i != at {
+                    return Some((key, value));
+                }
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        format!(
+                            "dump skipped `{key}` of the {} at {}, which excludes `{kept}`",
+                            node.kind(),
+                            node.positional_path()
+                        ),
+                    )
+                    .with_property_wire(key.as_str())
+                    .with_format(FileFormat::Doc),
+                );
+                (inherited == Some(hidden)).then_some((key, PropValue::Bool(false)))
+            })
+            .collect();
+    }
+}
+
 pub(super) fn warn(out: &mut Out, message: &'static str) {
     out.warnings
         .push(Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Doc));

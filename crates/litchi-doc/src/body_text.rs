@@ -2670,7 +2670,7 @@ impl Edit {
     }
 
     pub(crate) fn register_fonts(&mut self, names: &[&str], current: &mut usize) -> Result<bool> {
-        use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
+        use crate::parts::fonts::{FIB_INDEX, FontTable, MAX_FONTS};
         use crate::writer::font_table::FontDefinition;
 
         if names.is_empty() {
@@ -2696,16 +2696,9 @@ impl Edit {
             if count >= MAX_FONTS {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            let record = FontDefinition {
-                name,
-                alternate: None,
-                family: FontFamily::Roman,
-                pitch: FontPitch::Variable,
-                charset: 0,
-                panose: [0; 10],
-            }
-            .encode()
-            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
+            let record = FontDefinition::plain(name)
+                .encode()
+                .ok_or(Error::Refused(Refusal::InvalidProperty))?;
             if table.is_empty() {
                 self.ensure_operation_capacity()?;
                 table.extend_from_slice(original);

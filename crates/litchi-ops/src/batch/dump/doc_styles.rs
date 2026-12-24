@@ -1,9 +1,12 @@
 //! Rebuild style definitions before any body assignments. A second pass
 //! resolves forward references and pairs linked styles only once.
 
-use super::{Command, ElementKind, Node, Out, Props, Result, children, doc, style_id};
+use super::{
+    Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result, children, doc,
+    style_id,
+};
 use crate::Key;
-use litchi_doc::StyleKind;
+use litchi_doc::{StyleDefinition, StyleKind};
 
 // The two styles of a new document, by name.
 const TEMPLATE: [&str; 2] = ["Normal", "Default Paragraph Font"];
@@ -17,7 +20,11 @@ pub(super) fn emit(
         return Ok(());
     };
     let mut references = Vec::new();
-    let mut skipped = false;
+    // The first style and key that the replay will not have.
+    let mut skipped: Option<(String, &'static str)> = None;
+    let mut skip = |style: &str, key| {
+        skipped.get_or_insert_with(|| (style.to_owned(), key));
+    };
     // Names and ids the replay has taken, without regard to case. A new
     // style keeps its id as an alternate name, so both must stay unique.
     let mut names = std::collections::HashSet::from(
@@ -39,7 +46,7 @@ pub(super) fn emit(
             continue;
         };
         if !matches!(s.kind, StyleKind::Paragraph | StyleKind::Character) {
-            skipped = true;
+            skip(&s.name, "type");
             continue;
         }
         let default = match index {
@@ -64,7 +71,7 @@ pub(super) fn emit(
             || s.name.trim().is_empty()
             || s.name.encode_utf16().count() > 253
         {
-            skipped = true;
+            skip(&s.name, "name");
             continue;
         }
         if let Some((original, name)) = default {
@@ -76,7 +83,7 @@ pub(super) fn emit(
         let duplicate = names.contains(&name);
         let lower = id.to_lowercase();
         if (duplicate || lower != name) && names.contains(&lower) && default.is_none() {
-            skipped = true;
+            skip(&s.name, "id");
             continue;
         }
         if !duplicate {
@@ -101,14 +108,16 @@ pub(super) fn emit(
                 || s.name.encode_utf16().count() + 1 + id.encode_utf16().count() > 253,
                 |(_, name)| s.name == name,
             );
-        skipped |= unnamed && default.is_none_or(|(_, name)| s.name != name);
+        if unnamed && default.is_none_or(|(_, name)| s.name != name) {
+            skip(&s.name, "name");
+        }
         props = props
             .into_iter()
             .filter(|(key, value)| {
                 if key.as_str().starts_with("font")
                     && value.as_text().is_some_and(|v| v.trim().is_empty())
                 {
-                    skipped = true;
+                    skip(&s.name, "font");
                     return false;
                 }
                 match key.as_str() {
@@ -120,14 +129,26 @@ pub(super) fn emit(
                 }
             })
             .collect();
+        doc::one_effect(out, &node, &mut props, &|pair| {
+            [sheet.last_effect(None, Some(s.index), pair), None]
+        });
         if let Some((original, _)) = default {
             out.set(&format!("/styles/{original}"), props);
         } else {
             out.add("/styles", ElementKind::Style, props);
         }
-        skipped |= s.aliases.iter().any(|alias| *alias != id)
-            || s.revision.is_some()
-            || s.invariant_id != 0xffe && default.is_none();
+        for (lost, key) in [
+            (s.invariant_id != 0xffe && default.is_none(), "customStyle"),
+            (s.aliases.iter().any(|alias| *alias != id), "aliases"),
+            (s.revision.is_some(), "revision"),
+        ]
+        .into_iter()
+        .chain(flags(s).filter(|_| default.is_none()))
+        {
+            if lost {
+                skip(&s.name, key);
+            }
+        }
         if let (Some((original, _)), true) = (default, duplicate) {
             // The slot keeps the name of the template.
             known.push(original.to_owned());
@@ -156,17 +177,39 @@ pub(super) fn emit(
                 {
                     props.push(Key::wire(key), name.to_owned());
                 } else {
-                    skipped = true;
+                    skip(&s.name, key);
                 }
             }
         }
         out.set(&format!("/styles/{id}"), props);
     }
-    if skipped {
-        doc::warn(
-            out,
-            "dump skipped DOC style records or attributes without a writable equivalent",
+    if let Some((style, key)) = skipped {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!("dump skipped parts of DOC styles, the first `{key}` of `{style}`"),
+            )
+            .with_property_wire(key)
+            .with_format(FileFormat::Doc),
         );
     }
     Ok(())
+}
+
+// The settings of the style list in Word, which no assignment writes.
+fn flags(s: &StyleDefinition) -> impl Iterator<Item = (bool, &'static str)> {
+    let f = &s.flags;
+    [
+        (
+            s.post_2000.as_ref().is_some_and(|p| p.priority != 0),
+            "uiPriority",
+        ),
+        (f.quick_format, "qFormat"),
+        (f.semi_hidden, "semiHidden"),
+        (f.unhide_when_used, "unhideWhenUsed"),
+        (f.locked, "locked"),
+        (f.hidden, "hidden"),
+        (f.auto_redefine, "autoRedefine"),
+    ]
+    .into_iter()
 }

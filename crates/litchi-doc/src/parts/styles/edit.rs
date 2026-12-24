@@ -1,6 +1,6 @@
 //! Stage current STD records without rewriting the surrounding STSH.
 
-use super::{StyleDefinition, StylePost2000, StyleSheet, codec};
+use super::{IDENTIFIED, StyleDefinition, StylePost2000, StyleSheet, codec};
 use crate::package::Result;
 
 fn set_link(style: &mut StyleDefinition, target: Option<u16>) {
@@ -87,6 +87,23 @@ impl StyleSheet {
             }
         }
         Ok(())
+    }
+
+    /// Record that the alias of a new style is the id it was created with.
+    /// A sheet too large for the newer prefixes goes without the record.
+    pub(crate) fn mark_identified(&mut self, index: u16) {
+        if self.header.stdf_size == 10 {
+            if (self.styles.iter().flatten()).any(|s| s.raw_std.len() > 32759) {
+                return;
+            }
+            self.extend_prefixes();
+        }
+        if let Some(style) = self.styles[usize::from(index)].as_mut()
+            && let Some(post) = style.post_2000.as_mut()
+        {
+            post.revision_id = IDENTIFIED;
+            style.raw_std[12..16].copy_from_slice(&IDENTIFIED.to_le_bytes());
+        }
     }
 
     pub(crate) fn clear_slot(&mut self, index: u16) {

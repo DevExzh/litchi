@@ -1754,6 +1754,9 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {
             let mut props = props;
+            doc::one_effect(out, &child, &mut props, &|pair| {
+                node.last_effect(paragraph.as_doc(), pair)
+            });
             let (slots, loss) = node.dump_run_fonts(&mut props)?;
             if loss {
                 out.warnings.push(

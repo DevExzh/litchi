@@ -358,5 +358,7 @@ fn duplicate_display_names_replay_by_id() {
     );
 }
 
+#[path = "doc_styles/dump.rs"]
+mod dump;
 #[path = "doc_styles/replay.rs"]
 mod replay;

@@ -70,9 +70,10 @@ pub(super) fn style_ids(sheet: Option<&StyleSheet>) -> Box<[Box<str>]> {
 
 pub(super) fn base_id(style: &StyleDefinition) -> String {
     let user = style.invariant_id == USER_STYLE;
-    // DOC has no field for an id. A copy of a built-in style is a user style
+    // DOC has no field for an id. A replayed built-in style is a user style
     // that keeps the built-in id as an alias.
-    if !user || !style.aliases.is_empty() {
+    let identified = style.alias_is_identifier();
+    if !user || identified {
         let id = derived_id(&style.name, true);
         if !user || style.aliases.contains(&id) {
             return id;

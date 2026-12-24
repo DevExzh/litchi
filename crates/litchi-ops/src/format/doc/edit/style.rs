@@ -362,80 +362,65 @@ impl Doc {
         report: &mut Report<'_>,
     ) -> Option<(Option<WriteCommit>, usize)> {
         self.check_source_for_write().ok()?;
-        let mut items = items;
-        loop {
-            let mut edit = self.native_edit(limits).ok()?;
-            let mut group = edit.styles().ok()?;
-            let mut names = Names::new(group.sheet());
-            let mut done = Vec::new();
-            let mut again = false;
-            for item in items {
-                let Some(change) = item.doc_style_change() else {
-                    break;
-                };
-                let (index, props) = match change {
-                    StyleChange::Add(props) => (group.sheet().header().style_count, props),
-                    StyleChange::Set(id, props) => {
-                        let Some(index) = names.lookup(group.sheet(), id) else {
-                            break;
-                        };
-                        (index, props)
-                    },
-                    StyleChange::Remove(id) => {
-                        let Some(index) = names.lookup(group.sheet(), id) else {
-                            break;
-                        };
-                        let before = group.sheet().get(index).map(parts::base_id)?;
-                        if group.remove(index).is_err() {
-                            break;
-                        }
-                        names.update(group.sheet(), usize::from(index), &before);
-                        done.push((true, None, Vec::new()));
-                        continue;
-                    },
-                };
-                let adding = matches!(change, StyleChange::Add(_));
-                let before = (props.get(Key::wire("name")))
-                    .and_then(|_| group.sheet().get(index).map(parts::base_id));
-                let Ok((changed, warnings)) =
-                    assign_skipping(&mut group, &names, index, props, limits, skip)
-                else {
-                    // A font is registered before its style is staged. Repeat
-                    // the items before the refused one without that font.
-                    again = props.iter().any(|(k, _)| {
-                        k.as_str()
-                            .get(..4)
-                            .is_some_and(|s| s.eq_ignore_ascii_case("font"))
-                    });
-                    break;
-                };
-                // A rename can change ids disambiguated by slot.
-                if adding || changed && before.is_some() {
-                    let before = before.unwrap_or_default();
+        let mut edit = self.native_edit(limits).ok()?;
+        let mut group = edit.styles().ok()?;
+        let mut names = Names::new(group.sheet());
+        let mut done = Vec::new();
+        for item in items {
+            let Some(change) = item.doc_style_change() else {
+                break;
+            };
+            let (index, props) = match change {
+                StyleChange::Add(props) => (group.sheet().header().style_count, props),
+                StyleChange::Set(id, props) => {
+                    let Some(index) = names.lookup(group.sheet(), id) else {
+                        break;
+                    };
+                    (index, props)
+                },
+                StyleChange::Remove(id) => {
+                    let Some(index) = names.lookup(group.sheet(), id) else {
+                        break;
+                    };
+                    let before = group.sheet().get(index).map(parts::base_id)?;
+                    if group.remove(index).is_err() {
+                        break;
+                    }
                     names.update(group.sheet(), usize::from(index), &before);
-                }
-                let path = adding.then(|| {
-                    let id = names.0[usize::from(index)].to_string();
-                    Path::from_steps([Step::new("styles"), Step::new(id)])
-                });
-                done.push((changed, path, warnings));
+                    done.push((true, None, Vec::new()));
+                    continue;
+                },
+            };
+            let adding = matches!(change, StyleChange::Add(_));
+            let before = (props.get(Key::wire("name")))
+                .and_then(|_| group.sheet().get(index).map(parts::base_id));
+            let Ok((changed, warnings)) =
+                assign_skipping(&mut group, &names, index, props, limits, skip)
+            else {
+                break;
+            };
+            // A rename can change ids disambiguated by slot.
+            if adding || changed && before.is_some() {
+                let before = before.unwrap_or_default();
+                names.update(group.sheet(), usize::from(index), &before);
             }
-            let count = done.len();
-            if count == 0 {
-                return Some((None, 0));
-            }
-            if again {
-                items = &items[..count];
-                continue;
-            }
-            group.finish().ok()?;
-            let commit = self.publish(edit, count, limits).ok()?;
-            self.check_source_for_write().ok()?;
-            for (changed, path, warnings) in done {
-                report(changed, path, warnings);
-            }
-            return Some((Some(commit), count));
+            let path = adding.then(|| {
+                let id = names.0[usize::from(index)].to_string();
+                Path::from_steps([Step::new("styles"), Step::new(id)])
+            });
+            done.push((changed, path, warnings));
         }
+        let count = done.len();
+        if count == 0 {
+            return Some((None, 0));
+        }
+        group.finish().ok()?;
+        let commit = self.publish(edit, count, limits).ok()?;
+        self.check_source_for_write().ok()?;
+        for (changed, path, warnings) in done {
+            report(changed, path, warnings);
+        }
+        Some((Some(commit), count))
     }
 }
 
