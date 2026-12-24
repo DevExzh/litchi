@@ -530,7 +530,7 @@ pub(super) fn presentation_child_rank(local: &str) -> Option<usize> {
 
 pub(super) fn validate_typeface(value: &str) -> Result<()> {
     bounded_string(value)?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(
@@ -843,13 +843,6 @@ pub(super) fn be_u32(value: &[u8], offset: usize) -> Result<u32> {
     ))
 }
 
-pub(super) fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || ('\u{20}'..='\u{D7FF}').contains(&value)
-        || ('\u{E000}'..='\u{FFFD}').contains(&value)
-        || ('\u{10000}'..='\u{10FFFF}').contains(&value)
-}
-
 pub(super) fn validate_value(value: &RawFonts, require_resources: bool) -> Result<()> {
     if value.fonts.len() > MAX_FONTS {
         return Err(limit(
@@ -1013,20 +1006,7 @@ pub(super) fn attribute(output: &mut Vec<u8>, name: &str, value: &str) {
     output.push(b'\"');
 }
 pub(super) fn escape(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(output, value);
 }
 pub(super) fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::Xml(error.to_string())

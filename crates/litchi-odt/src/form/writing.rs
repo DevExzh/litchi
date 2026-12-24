@@ -664,7 +664,9 @@ fn validate_string(label: &str, value: &str) -> Result<()> {
     if value.len() > MAX_PROPERTY_BYTES {
         return invalid(format!("{label} exceeds 64 KiB"));
     }
-    if value.chars().any(|c| !matches!(c, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')) { return invalid(format!("{label} contains a forbidden XML character")); }
+    if !litchi_core::xml::is_xml_text(value) {
+        return invalid(format!("{label} contains a forbidden XML character"));
+    }
     Ok(())
 }
 fn escape(value: &str) -> String {

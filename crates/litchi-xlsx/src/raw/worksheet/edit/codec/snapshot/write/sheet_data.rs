@@ -1114,12 +1114,7 @@ fn write_text_element(output: &mut Vec<u8>, cell_name: &str, local: &str, value:
 }
 
 fn require_xml_text(value: &str) -> Result<()> {
-    if value.chars().all(|character| {
-        matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-            || ('\u{20}'..='\u{D7FF}').contains(&character)
-            || ('\u{E000}'..='\u{FFFD}').contains(&character)
-            || ('\u{10000}'..='\u{10FFFF}').contains(&character)
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(

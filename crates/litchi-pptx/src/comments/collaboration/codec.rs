@@ -1,6 +1,7 @@
 //! Namespace-aware parsing and source splicing for the 2012 comment
 //! collaboration extensions.
 
+use litchi_core::xml::is_xml_char;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -2066,21 +2067,13 @@ fn validate_string_with_limit(value: &str, label: &str, max_string_bytes: usize)
             max_string_bytes,
         ));
     }
-    if let Some(character) = value.chars().find(|&character| !is_xml_10_char(character)) {
+    if let Some(character) = value.chars().find(|&character| !is_xml_char(character)) {
         return Err(invalid(format!(
             "{label} contains XML 1.0-forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(
-            u32::from(character),
-            0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-        )
 }
 
 fn replace_required_attribute(
@@ -2773,21 +2766,7 @@ fn escaped(value: &str, max_output_bytes: usize) -> Result<Vec<u8>> {
         "legacy comment collaboration escaped XML",
         max_output_bytes,
     )?;
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(&mut output, value);
     Ok(output)
 }
 
@@ -2812,21 +2791,7 @@ fn escaped_len(value: &str) -> Result<usize> {
 }
 
 fn append_escaped(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(output, value);
 }
 
 fn checked_sum(parts: &[usize]) -> Result<usize> {

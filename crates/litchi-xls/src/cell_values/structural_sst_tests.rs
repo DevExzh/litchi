@@ -708,3 +708,36 @@ fn semantic_undo_selects_the_original_rich_entry_among_equal_texts() {
         );
     }
 }
+
+#[test]
+fn formatting_a_phonetic_string_keeps_the_raw_extension() {
+    use crate::sheet_features::edit::{FontChange, RunEdit};
+    let (bytes, extension) = custom_rich_source();
+    let book = crate::Package::from_bytes(&bytes).unwrap();
+    let mut edit = book.edit_sheet_features().unwrap();
+    let font = FontChange {
+        strike: Some(true),
+        ..FontChange::default()
+    };
+    edit.edit_text_run(
+        0,
+        Reference::new(0, 0).unwrap(),
+        RunEdit::Set {
+            index: 0,
+            text: None,
+            font: &font,
+        },
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let result = Snapshot::from_bytes(bytes, litchi_ole_common::object::Limits::default()).unwrap();
+    assert_eq!(source_sst_extensions(&result).unwrap()[0], Some(extension));
+    assert_ne!(
+        sst_table(&result).properties[0]
+            .as_ref()
+            .unwrap()
+            .formatting_runs[0]
+            .font_index,
+        1
+    );
+}

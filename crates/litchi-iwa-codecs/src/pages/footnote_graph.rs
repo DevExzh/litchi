@@ -43,7 +43,7 @@ pub use rewrite::{
 };
 
 mod wire;
-use wire::{Budget, RawField, canonical_varint_len, parse_field, reserve_output, validate_input};
+use wire::{Budget, RawField, parse_field, reserve_output, validate_input};
 
 mod iter;
 use iter::{parse_entry_unmetered, parse_field_unmetered};

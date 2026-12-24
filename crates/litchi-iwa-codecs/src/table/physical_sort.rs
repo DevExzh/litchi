@@ -15,12 +15,7 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../scalar.rs"]
-mod scalar;
-use scalar::{canonical_bool, encoded_varint_len};
-#[path = "strict_input.rs"]
-mod input;
-use input::{take, take_varint};
+use crate::scalar::encoded_varint_len;
 
 mod rows;
 use rows::BucketSnapshot;
@@ -46,6 +41,10 @@ use wire::{
     nested_varint_rewrite_sizes, next_field, replace_size_parts, rewrite_work_upper_bound,
     set_once, try_reserve_exact, validate_requirements,
 };
+
+fn canonical_bool(value: u64) -> Result<bool, DecodeError> {
+    crate::scalar::canonical_bool(value).ok_or_else(DecodeError::invalid)
+}
 
 const MAX_RECURSION: u32 = 64;
 const MAX_FIELD_NUMBER: u32 = 0x1fff_ffff;
