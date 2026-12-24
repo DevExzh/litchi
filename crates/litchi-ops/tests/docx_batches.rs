@@ -9,6 +9,8 @@ use std::io::{Cursor, Write as _};
 
 #[path = "docx_batches/cell_format.rs"]
 mod cell_format;
+#[path = "docx_batches/fields.rs"]
+mod fields;
 
 const XML: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>FIRST_PRIVATE</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p><!--between--><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#;
 

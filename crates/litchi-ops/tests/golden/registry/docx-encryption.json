@@ -9298,7 +9298,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -9308,12 +9308,22 @@
       "properties": {
         "fieldType": {
           "type": "string",
+          "aliases": [
+            "type"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "instruction": {
           "type": "string",
+          "aliases": [
+            "instr",
+            "code"
+          ],
           "constraint": {
             "notEmpty": true
           },
@@ -9323,7 +9333,7 @@
         },
         "fldLock": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -9341,6 +9351,87 @@
         },
         "name": {
           "type": "string",
+          "aliases": [
+            "fieldName",
+            "bookmark",
+            "styleName",
+            "propertyName"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "aliases": [
+            "identifier"
+          ],
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hyperlink": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "expression": {
+          "type": "string",
+          "aliases": [
+            "condition"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trueText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "falseText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
           "add": true,
           "set": false,
           "get": false
@@ -9348,37 +9439,7 @@
         "bookmarkName": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
-        },
-        "format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "hyperlink": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "expression": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "trueText": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "falseText": {
-          "type": "string",
-          "add": true,
-          "set": false,
+          "set": true,
           "get": false
         }
       },

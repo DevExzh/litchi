@@ -124,6 +124,8 @@ mod main_part;
 mod marks;
 pub(crate) static PARAGRAPH_ALIASES: &[crate::registry::PropAlias] =
     &spec::PARAGRAPH_REGISTRY.prop_aliases();
+pub(crate) static FIELD_ALIASES: &[crate::registry::PropAlias] =
+    &marks::write::field::FIELD_REGISTRY.prop_aliases();
 pub(crate) const FORM_ALIASES: &[crate::registry::PropAlias] =
     &marks::write::forms::TABLE.prop_aliases();
 pub(crate) mod merge;

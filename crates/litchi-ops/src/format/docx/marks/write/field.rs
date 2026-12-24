@@ -1,13 +1,81 @@
 //! OfficeCLI field types, instructions and cached results.
 
 use super::{
-    Code, Commit, Docx, DocxEditor, ElementPath, ElementStep, Error, FIELD_REGISTRY, Kind,
-    MarkValues, NewNode, Node, Operation, Path, PathStep, Position, Predicate, Result, WorkEdit,
-    admit_mark, element_path, error, path_with, refusal,
+    Code, Commit, Docx, DocxEditor, ElementPath, ElementStep, Error, Kind, MarkValues, NewNode,
+    Node, Operation, Path, PathStep, Position, Predicate, Props, Result, WorkEdit, admit_mark,
+    element_path, error, path_with, refusal,
 };
 
+use crate::format::docx::marks::{
+    MarkSetter as S, PropSpec, add_only, read, read_add, rsa, write_only,
+};
+use crate::format::docx::setters::character::ALIGN;
+use crate::registry::{Alias, Constraint, Table};
+use crate::value::ValueType;
+use litchi_docx::document::fields::Fields;
+
+const fn alias(name: &'static str, entry: usize) -> Alias {
+    Alias { name, entry }
+}
+
+pub(in crate::format::docx) static FIELD_REGISTRY: Table<S, 16, 9> = Table::new(
+    [
+        rsa(
+            "fieldType",
+            ValueType::Text,
+            S::FieldType,
+            Constraint::NotEmpty,
+        ),
+        rsa(
+            "instruction",
+            ValueType::Text,
+            S::FieldInstruction,
+            Constraint::NotEmpty,
+        ),
+        read_add("fldLock", ValueType::Bool, S::FieldLock),
+        read("evaluated", ValueType::Bool),
+        write_only("text", ValueType::Text, S::FieldText),
+        rsa("name", ValueType::Text, S::FieldName, Constraint::NotEmpty),
+        rsa("id", ValueType::Text, S::FieldId, Constraint::NotEmpty),
+        rsa("format", ValueType::Text, S::FieldFormat, Constraint::None),
+        write_only("hyperlink", ValueType::Bool, S::FieldHyperlink),
+        write_only("expression", ValueType::Text, S::FieldExpression),
+        write_only("trueText", ValueType::Text, S::FieldTrueText),
+        write_only("falseText", ValueType::Text, S::FieldFalseText),
+        add_only("vertAlign", ValueType::Token(&ALIGN), S::FieldAlign),
+        add_only("superscript", ValueType::Bool, S::FieldAlign),
+        add_only("subscript", ValueType::Bool, S::FieldAlign),
+        write_only("bookmarkName", ValueType::Text, S::FieldName),
+    ],
+    [
+        alias("type", 0),
+        alias("instr", 1),
+        alias("code", 1),
+        alias("fieldName", 5),
+        alias("bookmark", 5),
+        alias("styleName", 5),
+        alias("propertyName", 5),
+        alias("identifier", 6),
+        alias("condition", 9),
+    ],
+);
+pub(in crate::format::docx) const FIELD_PROPS: &[PropSpec] = &FIELD_REGISTRY.readable();
+
+fn canonical(key: &str) -> &str {
+    if key.eq_ignore_ascii_case("bookmarkName") {
+        return "name";
+    }
+    FIELD_REGISTRY
+        .lookup(key)
+        .map_or(key, |(_, entry)| entry.spec.name)
+}
+
+mod instruction;
+pub(in crate::format::docx) use instruction::operand;
+pub(super) use instruction::unsupported;
+
 /// OfficeCLI's field types and the instruction word each writes.
-pub(super) const FIELD_TYPES: &[(&str, &str)] = &[
+pub(super) static FIELD_TYPES: &[(&str, &str)] = &[
     ("page", "PAGE"),
     ("pagenum", "PAGE"),
     ("pagenumber", "PAGE"),
@@ -33,6 +101,7 @@ pub(super) const FIELD_TYPES: &[(&str, &str)] = &[
     ("comments", "COMMENTS"),
     ("doccomments", "COMMENTS"),
     ("mergefield", "MERGEFIELD"),
+    ("hyperlink", "HYPERLINK"),
     ("ref", "REF"),
     ("pageref", "PAGEREF"),
     ("noteref", "NOTEREF"),
@@ -54,7 +123,7 @@ fn field_word(kind: &str) -> Option<&'static str> {
 /// a field of the date family gets no result (Litchi never reads the
 /// clock), which `refresh` computes.
 fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String>)> {
-    let name = values.field_name.as_deref();
+    let name = values.id.as_deref().or(values.field_name.as_deref());
     let format = values.format.as_deref();
     let word = field_word(kind).ok_or_else(|| {
         error(Code::InvalidValue, "unknown field type")
@@ -65,16 +134,12 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
         let name = name.filter(|name| !name.trim().is_empty()).ok_or_else(|| {
             error(Code::MissingProperty, "this field type needs a name").with_property_wire("name")
         })?;
-        Ok(if quoted || name.contains(char::is_whitespace) {
-            format!("\"{name}\"")
-        } else {
-            name.to_owned()
-        })
+        Ok(instruction::named(name, quoted))
     };
     Ok(match word {
         "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TIME" => (
             match format.filter(|format| !format.is_empty()) {
-                Some(format) => format!(" {word} \\@ \"{format}\" "),
+                Some(format) => format!(" {word} \\@ {} ", instruction::quoted(format)),
                 None => format!(" {word} "),
             },
             None,
@@ -110,8 +175,7 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
                     error(Code::MissingProperty, "an IF field needs its expression")
                         .with_property_wire("expression")
                 })?;
-            let quote =
-                |text: Option<&str>| format!("\"{}\"", text.unwrap_or("").replace('"', "'"));
+            let quote = |text: Option<&str>| instruction::quoted(text.unwrap_or_default());
             (
                 format!(
                     " IF {expression} {} {} ",
@@ -121,6 +185,10 @@ fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String
                 None,
             )
         },
+        "HYPERLINK" => (
+            format!(" HYPERLINK {} ", named(true)?),
+            name.map(str::to_owned),
+        ),
         "SEQ" => (format!(" {word} {} ", named(false)?), None),
         "STYLEREF" | "DOCPROPERTY" => {
             let name = named(true)?;
@@ -145,6 +213,32 @@ pub(super) fn spaced(instruction: &str) -> String {
     out
 }
 
+impl MarkValues {
+    pub(super) fn changed_code(
+        &self,
+        props: &Props<'_>,
+        old: &str,
+        index: &Fields,
+        position: usize,
+    ) -> Result<Option<String>> {
+        let Some(key) = instruction::instruction_key(props) else {
+            return Ok(None);
+        };
+        let (new, _) = self.code(props, Some(old), None)?;
+        if new.trim() == old.trim() {
+            return Ok(None);
+        }
+        if !index.accepts_instruction(position) {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "the field instruction contains a nested field or incomplete markers",
+            )
+            .with_property_wire(key));
+        }
+        Ok(Some(new))
+    }
+}
+
 impl Docx {
     /// `add` of a field: under a paragraph (of the body, a header, a footer
     /// or a note) before a run, or under the body in a new paragraph. The
@@ -157,19 +251,14 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         let values = admit_mark(&FIELD_REGISTRY, node.props(), Operation::Add)?;
-        let kind = values.field_type.as_deref().or(shortcut);
-        let (instruction, result) = match (&values.instruction, kind) {
-            // A raw instruction overrides the typed one (OfficeCLI).
-            (Some(instruction), _) => (spaced(instruction), None),
-            (None, Some(kind)) => typed_field(&values, kind)?,
-            (None, None) => {
-                return Err(error(
-                    Code::MissingProperty,
-                    "a field needs its fieldType or instruction",
-                )
-                .with_property_wire("fieldType"));
-            },
-        };
+        if values.field_type.is_none() && shortcut.is_none() && values.instruction.is_none() {
+            return Err(error(
+                Code::MissingProperty,
+                "a field needs its fieldType or instruction",
+            )
+            .with_property_wire("fieldType"));
+        }
+        let (instruction, result) = values.code(node.props(), None, shortcut)?;
         let result = values.text.clone().or(result);
         // The result run follows the begin, instruction and separate runs;
         // without a result, the separate run is the last before the end.
@@ -196,18 +285,25 @@ impl Docx {
                         eager.edit_story(
                             super::super::super::story::target(key),
                             |story| -> Result<Position> {
-                                Ok(story.insert_field_at(
+                                Ok(story.insert_formatted_field_at(
                                     &path,
                                     at,
                                     &instruction,
                                     result.as_deref(),
+                                    values.options,
                                 )?)
                             },
                         )?;
                     },
                     None => {
                         eager
-                            .insert_field_at(&path, at, &instruction, result.as_deref())
+                            .insert_formatted_field_at(
+                                &path,
+                                at,
+                                &instruction,
+                                result.as_deref(),
+                                values.options,
+                            )
                             .map_err(Error::from)?;
                     },
                 }
@@ -227,11 +323,12 @@ impl Docx {
                     return Err(refusal("fields need the owning package editor"));
                 };
                 eager
-                    .insert_field_at(
+                    .insert_formatted_field_at(
                         &ElementPath::new([ElementStep::Paragraph(position)]),
                         None,
                         &instruction,
                         result.as_deref(),
+                        values.options,
                     )
                     .map_err(Error::from)?;
                 let commit = edit.commit(self)?;

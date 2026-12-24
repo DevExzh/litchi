@@ -15,7 +15,7 @@
 //!
 //! Both owners take these edits: they change only the main document.
 
-mod field;
+pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
 use field::{FIELD_TYPES, spaced};
 
@@ -209,6 +209,8 @@ struct MarkValues {
     name: Option<String>,
     text: Option<String>,
     field_type: Option<String>,
+    options: litchi_docx::document::fields::FieldOptions,
+    id: Option<String>,
     instruction: Option<String>,
     field_name: Option<String>,
     format: Option<String>,
@@ -229,6 +231,7 @@ fn admit_mark<const N: usize, const A: usize>(
     operation: Operation,
 ) -> Result<MarkValues> {
     let mut values = MarkValues::default();
+    let mut seen = 0_u32;
     for (key, value) in props.iter() {
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
@@ -237,7 +240,33 @@ fn admit_mark<const N: usize, const A: usize>(
         })?;
         entry
             .prepare(operation, value, |setter, value| {
+                if seen & (1 << setter as u32) != 0 {
+                    return Err(error(
+                        Code::InvalidValue,
+                        "a property was supplied more than once",
+                    ));
+                }
+                seen |= 1 << setter as u32;
                 match setter {
+                    MarkSetter::FieldId => values.id = text_of(value),
+                    MarkSetter::FieldLock => values.options.locked = bool_of(value) == Some(true),
+                    MarkSetter::FieldAlign => {
+                        let token = match bool_of(value) {
+                            Some(false) => "baseline",
+                            Some(true) => entry.spec.name,
+                            None => match value {
+                                Some(Scalar::Token(t)) => t,
+                                _ => {
+                                    return Err(error(
+                                        Code::InvalidValue,
+                                        "invalid field alignment",
+                                    ));
+                                },
+                            },
+                        };
+                        values.options.vertical_align =
+                            litchi_docx::properties::VerticalAlign::from_xml(token);
+                    },
                     MarkSetter::BookmarkName => values.name = text_of(value),
                     MarkSetter::BookmarkText | MarkSetter::FieldText => {
                         values.text = text_of(value)
@@ -312,7 +341,7 @@ impl NewMark {
             // `section` adds a section break (OfficeCLI), not a field.
             FIELD_TYPES
                 .iter()
-                .filter(|(known, _)| *known != "section")
+                .filter(|(known, _)| !matches!(*known, "section" | "hyperlink"))
                 .find(|(known, _)| name.eq_ignore_ascii_case(known))
                 .map(|(known, _)| Self::Field(Some(*known)))
         }
@@ -642,13 +671,15 @@ impl Docx {
                     }
                     removals.push(Removal::Run(path));
                 },
-                MarkValue::Bookmark(_) | MarkValue::Toc(_) if nodes.len() == 1 => {
+                MarkValue::Bookmark(_) | MarkValue::Toc(_) | MarkValue::Field(_)
+                    if nodes.len() == 1 =>
+                {
                     return self.remove_field_mark(editor, node);
                 },
                 _ => {
                     return Err(error(
                         Code::UnsupportedCapability,
-                        "tab stops, breaks, bookmarks and tables of contents are removed (one bookmark or table of contents a call); fields, watermarks and text boxes are not",
+                        "remove one bookmark, field or table of contents at a time, or select tab stops or breaks",
                     ));
                 },
             }
@@ -1057,7 +1088,7 @@ impl Docx {
                                 values.page_numbers,
                             )
                         }),
-                        _ => values.instruction.as_deref().map(spaced),
+                        _ => values.changed_code(props, field.instruction(), &index, position)?,
                     };
                     if let Some(levels) = &values.levels
                         && !levels
@@ -1073,13 +1104,11 @@ impl Docx {
                             instruction,
                         });
                     }
-                    if let Some(text) = &values.text {
+                    if let Some(text) = &values.text
+                        && field.result().unwrap_or_default() != text
+                    {
                         if !index.accepts_text(position) {
-                            return Err(error(
-                                Code::UnsupportedCapability,
-                                "this field's result spans paragraphs or holds more than plain runs",
-                            )
-                            .with_property_wire("text"));
+                            return Err(field::unsupported(props, "text"));
                         }
                         updates.push(Update::Text {
                             field: position,
@@ -1120,6 +1149,14 @@ impl Docx {
                 eager
                     .refresh_fields(&index, &[Update::RemoveBookmark { bookmark: position }])
                     .map_err(Error::from)?;
+            },
+            MarkValue::Field(field) => {
+                let position = Self::direct_field_index(node, field, &index)
+                    .or_else(|| {
+                        field_index(document, &index, Self::field_position(node, document).ok()?)
+                    })
+                    .ok_or_else(|| error(Code::PathNotFound, "the field is gone"))?;
+                eager.refresh_fields(&index, &[Update::RemoveField { field: position }])?;
             },
             MarkValue::Toc(_) => {
                 let wanted = Self::field_position(node, document)?;
