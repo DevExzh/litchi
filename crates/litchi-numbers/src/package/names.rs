@@ -9,6 +9,7 @@ use litchi_iwa_archive::{
     package::{Entry, EntryEdit, SharedBytes},
 };
 use litchi_iwa_codecs::numbers::names as numbers_names_codec;
+use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
@@ -19,12 +20,9 @@ use litchi_iwa_common::{
     },
 };
 use litchi_iwa_core::{Archive, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    numbers_table_cell_dependency_codec as dependency_codec,
-    package_metadata_codec::{
-        RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
-        rewrite_package_metadata_save_tokens,
-    },
+use litchi_iwa_protos::package_metadata_codec::{
+    RewriteOptions, SaveTokenBatch, inspect_package_metadata_with_visitor,
+    rewrite_package_metadata_save_tokens,
 };
 use thiserror::Error as ThisError;
 

@@ -12,7 +12,7 @@ use super::super::transaction::GraphChange;
 use super::super::{BlockReadback, Error, Refusal, Result};
 use super::Edit;
 use crate::Package;
-use crate::document::{TransferPart, TransferRelationship};
+use crate::document::TransferRelationship;
 use crate::header_footer::catalog::Entry;
 use crate::header_footer::{Kind, Role};
 use crate::part_scan::{self, Child, Tree, escape, qualified, splice_error};
@@ -229,7 +229,7 @@ impl Edit<Package> {
         self.inner_ref(|inner| {
             for (change, forward) in inner.staged_graph_changes() {
                 if !forward {
-                    removed.extend(change.parts.iter().map(|part| part.name.clone()));
+                    removed.extend(change.relationships.iter().map(|rel| rel.id.clone()));
                     continue;
                 }
                 for (relationship, part) in change.relationships.iter().zip(change.parts.iter()) {
@@ -243,7 +243,7 @@ impl Edit<Package> {
                     entries.push(Entry::new(role, relationship.id.clone(), part.name.clone()));
                 }
             }
-            entries.retain(|entry| !removed.iter().any(|name| name == entry.name()));
+            entries.retain(|entry| !removed.iter().any(|id| id == entry.relationship_id()));
             entries
         })
     }
@@ -423,35 +423,8 @@ impl Edit<Package> {
             external: false,
         };
         let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
-        let part = self
-            .package
-            .opc_package()
-            .get_part(&uri)
-            .map_err(crate::Error::from)?;
-        let part_relationships: Vec<TransferRelationship> = part
-            .rels()
-            .iter()
-            .map(|relationship| TransferRelationship {
-                id: relationship.r_id().to_owned(),
-                relationship_type: relationship.reltype().to_owned(),
-                target: relationship.target_ref().to_owned(),
-                external: relationship.is_external(),
-            })
-            .collect();
-        let transfer_part = TransferPart {
-            name: name.to_owned(),
-            content_type: part.content_type().to_owned(),
-            blob: part.blob_arc(),
-            relationships: part_relationships.into(),
-        };
-        // The parts only the story reaches (its images) leave with it.
         let dropped = std::collections::BTreeSet::from([relationship_id.clone()]);
-        let mut parts = vec![transfer_part];
-        parts.extend(
-            self.unreachable_parts(std::slice::from_ref(&uri), &dropped, true)?
-                .into_iter()
-                .filter(|part| part.name != name),
-        );
+        let parts = self.unreachable_parts(std::slice::from_ref(&uri), &dropped)?;
         let total = count_references(self.inner_mut()?.main_xml(), &relationship_id)?;
         let section = self.inner_mut()?.body_section()?;
         let in_section = match &section {

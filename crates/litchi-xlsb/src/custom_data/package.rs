@@ -3316,31 +3316,10 @@ fn remove_entry(package: &mut OpcPackage, entry: &Storage, limits: Limits) -> Re
 }
 
 fn inbound_count(package: &OpcPackage, target: &PackURI) -> usize {
-    let package_count = package
-        .rels()
-        .iter()
-        .filter(|relationship| {
-            relationship
-                .target_partname()
-                .ok()
-                .is_some_and(|candidate| candidate.is_equivalent_to(target))
-        })
-        .count();
-    package_count
-        + package
-            .iter_parts()
-            .map(|part| {
-                part.rels()
-                    .iter()
-                    .filter(|relationship| {
-                        relationship
-                            .target_partname()
-                            .ok()
-                            .is_some_and(|candidate| candidate.is_equivalent_to(target))
-                    })
-                    .count()
-            })
-            .sum::<usize>()
+    package
+        .inbound(target)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .count()
 }
 
 fn apply_connection_edits(

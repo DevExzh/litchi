@@ -348,3 +348,147 @@ fn targets_and_formats_are_checked() {
         Code::UnsupportedCapability
     );
 }
+
+#[test]
+fn chains_of_nested_calls_are_calculated_up_to_the_cell_limit() {
+    // Each row reads the next one, so no order of the rows shortens the chain.
+    let chain = |formula: &str, cells: u32| {
+        litchi_ops::create(FileFormat::Xlsx)
+            .expect("create")
+            .edit(|edit| {
+                edit.set("/Sheet1/B1", props! { litchi_ops::Key::wire("value") => 4 })?;
+                for row in 1..=cells {
+                    let next = if row == cells {
+                        "B1".to_owned()
+                    } else {
+                        format!("A{}", row + 1)
+                    };
+                    edit.set(
+                        format!("/Sheet1/A{row}").as_str(),
+                        props! { litchi_ops::Key::wire("formula") => formula.replace('#', &next) },
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("chain")
+            .into_file()
+    };
+    let nested = |levels| format!("{}#{}", "ROUND(".repeat(levels), ",2)".repeat(levels));
+    for (formula, cells) in [
+        ("IFERROR(ROUND(#*1,2),0)".to_owned(), 60),
+        ("IF(TRUE,MAX(0,ROUND(ABS(MIN(#,9)),2)),0)".to_owned(), 60),
+        (nested(20), 16),
+        (nested(64), 2),
+    ] {
+        let file = chain(&formula, cells);
+        let options = Options::new().recalculate(true);
+        assert_eq!(
+            file.evaluate("/Sheet1/A1", &options)
+                .expect("chain")
+                .value(),
+            &Value::Number(4.0),
+            "{formula}"
+        );
+        assert_eq!(
+            file.recalculate(&options).expect("report").formulas().len(),
+            cells as usize
+        );
+    }
+
+    // The limit that stops a longer chain is the one the error names.
+    let file = chain("IFERROR(ROUND(#*1,2),0)", 100);
+    let error = file
+        .evaluate("/Sheet1/A1", &Options::new())
+        .expect_err("a hundred cells");
+    assert_eq!(error.code(), Code::LimitExceeded);
+    assert!(
+        error.to_string().contains("calc::Options::max_depth"),
+        "{error}"
+    );
+    let raised = Options::new().max_depth(101);
+    assert_eq!(
+        file.evaluate("/Sheet1/A1", &raised)
+            .expect("raised")
+            .value(),
+        &Value::Number(4.0)
+    );
+}
+
+#[test]
+fn deep_chains_over_two_sheets_give_one_report_on_any_stack() {
+    const CHAINS: usize = 12;
+    const ROWS: u32 = 30;
+    // Each cell reads the next row, and each chain of the first sheet goes on
+    // in the second one, which follows it in the report.
+    let formula = |next: &str| format!("IF(TRUE,MAX(0,ROUND(ABS(MIN({next}+1,99)),2)),0)");
+    let file = litchi_ops::create(FileFormat::Xlsx)
+        .expect("create")
+        .edit(|edit| {
+            edit.add(
+                "/",
+                litchi_ops::NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Next"),
+            )?;
+            for chain in 0..CHAINS {
+                let column = char::from(b'A' + chain as u8);
+                for row in 1..=ROWS {
+                    let next = if row == ROWS {
+                        format!("Next!{column}1")
+                    } else {
+                        format!("{column}{}", row + 1)
+                    };
+                    let below = format!("{column}{}", row + 1);
+                    for (sheet, next) in [("Sheet1", next), ("Next", below)] {
+                        edit.set(
+                            format!("/{sheet}/{column}{row}").as_str(),
+                            props! { litchi_ops::Key::wire("formula") => formula(&next) },
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .expect("chains")
+        .into_file();
+    let report = |stack: usize| {
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(stack)
+                .spawn_scoped(scope, || {
+                    let report = file.recalculate(&Options::new()).expect("report");
+                    report
+                        .formulas()
+                        .iter()
+                        .map(|formula| {
+                            let at = (formula.sheet(), formula.row(), formula.column());
+                            (at, formula.computed().cloned(), formula.status())
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .expect("thread")
+                .join()
+                .expect("recalculation")
+        })
+    };
+    let small = report(1 << 20);
+    assert_eq!(small, report(64 << 20));
+    let mut expected = Vec::new();
+    for sheet in 0..2 {
+        for row in 0..ROWS {
+            for column in 0..CHAINS as u32 {
+                let left = ROWS - row + if sheet == 0 { ROWS } else { 0 };
+                expected.push((
+                    (sheet, row, column),
+                    Some(Value::Number(f64::from(left))),
+                    Status::Uncached,
+                ));
+            }
+        }
+    }
+    assert_eq!(small, expected);
+
+    // A chain past the limit is still an error of the chain limit itself.
+    let error = file
+        .recalculate(&Options::new().max_depth(40))
+        .expect_err("sixty cells");
+    assert_eq!(error.code(), Code::LimitExceeded);
+}

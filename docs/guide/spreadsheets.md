@@ -83,7 +83,32 @@ For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
 the subgroup from 4 through 6. Each list replaces the groups on that axis.
 Use `none` to clear a group list or a print title range.
 
-## XLSX table names
+## XLSX tables
+
+Add a `table` under a worksheet. Give `ref` (also accepted as `range`) the
+rectangle of the header row and at least one data row. `autoExpand=true`
+extends the rectangle through consecutive populated rows.
+
+`totalRow=true` adds a totals row below that rectangle. For example, use
+`ref=A1:B5`, `columns=Item,Price`, `totalRow=true` and
+`totalsRowFunction=none,sum` to total the prices in B2 through B5 in B6.
+The row below must be empty, or already hold the totals that
+`totalsRowFunction` lists. In the second case its cells stay as they are, and
+columns with `none` can hold anything.
+
+Without `columns`, the first row supplies the headings. Litchi converts
+the headings to text, fills blanks and numbers duplicates. Set
+`headerRow=false` to keep the first row as data. The default style is
+`TableStyleMedium2` with banded rows. Use `style=none` to omit the style
+name. Set `showRowStripes`, `showColumnStripes`, `showFirstColumn` and
+`showLastColumn` to choose which parts of the style apply.
+
+A value set in a heading cell of a table also renames its column. Headings
+are text, must differ from each other and cannot be cleared. A heading
+that a formula uses cannot be changed before that formula.
+
+Remove a table such as `/Sheet1/table[1]` to turn it back into ordinary
+cells. References to the table in formulas prevent its removal.
 
 Set `name` or `displayName` on an existing table such as `/Sheet1/table[1]`
 to rename it. If you supply both, use the same name. Litchi checks formulas

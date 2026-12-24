@@ -14,6 +14,7 @@ use std::mem::size_of;
 use std::num::NonZeroU64;
 
 use litchi_core::Position;
+use litchi_iwa_codecs::table::cells::storage;
 use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_iwa_common::table::coordinate::At;
 use litchi_iwa_common::table::model::Dimensions;
@@ -21,7 +22,6 @@ use litchi_iwa_common::table::read::{
     CellComment, Comment, CommentAuthor, CommentReply, TableRead,
 };
 use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 use litchi_numbers_wire::formula_names;
 use litchi_numbers_wire::formula_render::{
     FormulaCategoryId, FormulaEventRenderBudget, FormulaTablePrefix, ReferenceResolver,
@@ -588,7 +588,7 @@ impl SidecarReadBudget for PagesCellReadBudget {
     fn formula_options(
         &mut self,
         source: &[u8],
-    ) -> Result<litchi_iwa_protos::numbers_formula_codec::DecodeOptions, Self::Error> {
+    ) -> Result<litchi_iwa_codecs::table::formula::DecodeOptions, Self::Error> {
         let limits = self.wire.wire_limits();
         let input = source.len().max(1);
         if input > limits.max_input_bytes() {
@@ -614,24 +614,22 @@ impl SidecarReadBudget for PagesCellReadBudget {
                 maximum: 0,
             });
         }
-        Ok(
-            litchi_iwa_protos::numbers_formula_codec::DecodeOptions::new(
-                input,
-                fields,
-                work,
-                u32::try_from(limits.max_nesting()).unwrap_or(u32::MAX),
-                fields,
-                work.min(limits.max_input_bytes()),
-            )
-            .with_opaque_unknown_fields(true)
-            .with_unknown_functions(true)
-            .with_render_recursion_limit(u32::try_from(limits.max_nesting()).unwrap_or(u32::MAX)),
+        Ok(litchi_iwa_codecs::table::formula::DecodeOptions::new(
+            input,
+            fields,
+            work,
+            u32::try_from(limits.max_nesting()).unwrap_or(u32::MAX),
+            fields,
+            work.min(limits.max_input_bytes()),
         )
+        .with_opaque_unknown_fields(true)
+        .with_unknown_functions(true)
+        .with_render_recursion_limit(u32::try_from(limits.max_nesting()).unwrap_or(u32::MAX)))
     }
 
     fn charge_formula_report(
         &mut self,
-        report: litchi_iwa_protos::numbers_formula_codec::DecodeReport,
+        report: litchi_iwa_codecs::table::formula::DecodeReport,
     ) -> Result<(), Self::Error> {
         self.wire
             .charge_payload_work(report.bytes())
@@ -814,7 +812,7 @@ impl FormulaNameResolver<'_> {
 impl ReferenceResolver for FormulaNameResolver<'_> {
     fn table_prefix(
         &self,
-        _id: &litchi_iwa_protos::numbers_formula_codec::FormulaRenderCfuuid,
+        _id: &litchi_iwa_codecs::table::formula::FormulaRenderCfuuid,
     ) -> Option<FormulaTablePrefix<'_>> {
         self.unresolved_table.set(true);
         None
@@ -822,7 +820,7 @@ impl ReferenceResolver for FormulaNameResolver<'_> {
 
     fn table_only_name(
         &self,
-        id: &litchi_iwa_protos::numbers_formula_codec::FormulaRenderCfuuid,
+        id: &litchi_iwa_codecs::table::formula::FormulaRenderCfuuid,
     ) -> Option<&str> {
         let key = match (id.word0, id.word1, id.word2, id.word3) {
             (Some(word0), Some(word1), Some(word2), Some(word3)) => [word0, word1, word2, word3],
@@ -1874,8 +1872,8 @@ fn map_comment_decode_error(error: litchi_iwa_codecs::text::comment_storage::Dec
     }
 }
 
-fn map_formula_decode_error(error: litchi_iwa_protos::numbers_formula_codec::DecodeError) -> Error {
-    use litchi_iwa_protos::numbers_formula_codec::DecodeLimit;
+fn map_formula_decode_error(error: litchi_iwa_codecs::table::formula::DecodeError) -> Error {
+    use litchi_iwa_codecs::table::formula::DecodeLimit;
     match error.resource_limit() {
         Some(DecodeLimit::Bytes { observed, maximum }) => Error::Limit {
             kind: LimitKind::WireBytes,
@@ -2707,7 +2705,7 @@ mod tests {
             unresolved_table: StateCell::new(false),
             unresolved_category: StateCell::new(false),
         };
-        let known = litchi_iwa_protos::numbers_formula_codec::FormulaRenderCfuuid {
+        let known = litchi_iwa_codecs::table::formula::FormulaRenderCfuuid {
             has_uuid_bytes: true,
             word0: Some(1),
             word1: Some(2),
@@ -2720,7 +2718,7 @@ mod tests {
             Some("Grand Total")
         );
 
-        let unknown = litchi_iwa_protos::numbers_formula_codec::FormulaRenderCfuuid {
+        let unknown = litchi_iwa_codecs::table::formula::FormulaRenderCfuuid {
             has_uuid_bytes: true,
             word0: Some(4),
             word1: Some(3),
