@@ -100,9 +100,7 @@ check excel/cell-formatting.sh:66 '"preview": "Fills"' get "$FILE" "/sheet[2]" -
 # --- examples/ppt/presentation.sh ----------------------------------------
 PPTX="$DIR/presentation.pptx"
 step 0 ppt/presentation.sh:9 create "$PPTX"
-# Delta: OfficeCLI picks a layout for a bare slide; Litchi requires an exact
-# layout name (missing_property, exit 4).
-step 4 ppt/presentation.sh:18 add "$PPTX" / --type slide
+step 0 ppt/presentation.sh:18 add "$PPTX" / --type slide
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures replayed lines diverged" >&2

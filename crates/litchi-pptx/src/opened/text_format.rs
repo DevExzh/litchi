@@ -184,6 +184,10 @@ pub struct Rgb(pub [u8; 3]);
 pub enum CellFill {
     /// A solid RGB colour (`a:solidFill/a:srgbClr`).
     Rgb(Rgb),
+    /// A solid RGB colour with an opacity byte.
+    Rgba(Rgb, u8),
+    /// A two-stop scaled linear gradient with a clockwise angle in degrees.
+    Linear([litchi_drawingml::chart::edit::formatting::Color; 2], u16),
     /// A solid theme colour (`a:solidFill/a:schemeClr`).
     Scheme(litchi_drawingml::color::Scheme),
     /// No fill (`a:noFill`).
@@ -223,6 +227,8 @@ impl CellMargin {
 pub enum ShapeFill {
     /// A solid colour (`a:solidFill/a:srgbClr`).
     Solid(Rgb),
+    /// RGB colour and opacity byte.
+    Rgba(Rgb, u8),
     /// No fill (`a:noFill`).
     None,
 }
@@ -1301,7 +1307,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
                 "a table cell border was assigned twice",
             ));
         }
-        if matches!(border, Some(CellBorder::Stroke { width, .. }) if width > 20_116_800) {
+        if border.is_some_and(CellBorder::too_wide) {
             return Err(invalid_property_value(
                 "the cell border width exceeds the DrawingML range",
             ));
@@ -1790,10 +1796,10 @@ fn qualified(prefix: &[u8], local: &str) -> Vec<u8> {
 }
 
 fn srgb_fill(prefix: &[u8], color: Rgb) -> Vec<u8> {
-    rgb_element(prefix, "solidFill", color)
+    rgb_element(prefix, "solidFill", color, None)
 }
 
-fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
+fn rgb_element(prefix: &[u8], name: &str, color: Rgb, alpha: Option<u8>) -> Vec<u8> {
     let fill = qualified(prefix, name);
     let clr = qualified(prefix, "srgbClr");
     let mut output = Vec::with_capacity(64);
@@ -1801,13 +1807,18 @@ fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
     output.extend_from_slice(&fill);
     output.extend_from_slice(b"><");
     output.extend_from_slice(&clr);
-    output.extend_from_slice(
-        format!(
-            " val=\"{:02X}{:02X}{:02X}\"/></",
-            color.0[0], color.0[1], color.0[2]
-        )
-        .as_bytes(),
-    );
+    let [r, g, b] = color.0;
+    output.extend_from_slice(format!(r#" val="{r:02X}{g:02X}{b:02X}""#).as_bytes());
+    if let Some(alpha) = alpha {
+        let alpha = u32::from(alpha) * 100_000 / 255;
+        output.extend_from_slice(b"><");
+        output.extend_from_slice(&qualified(prefix, "alpha"));
+        output.extend_from_slice(format!(" val=\"{alpha}\"/></").as_bytes());
+        output.extend_from_slice(&clr);
+        output.extend_from_slice(b"></");
+    } else {
+        output.extend_from_slice(b"/></");
+    }
     output.extend_from_slice(&fill);
     output.push(b'>');
     output
@@ -1862,22 +1873,41 @@ fn same_cell_fill(
     let [color] = colors.as_slice() else {
         return Ok(false);
     };
-    // An assignment of the reported base color is an identity even
-    // if the source also specifies transparency or color transforms.
+    // Compare the reported alpha byte, preserving the producer's precision
+    // and any additional color transforms on an unchanged fill.
     let value = element_attribute(&xml[color.span.clone()], b"val")?;
     let Some(value) = value else { return Ok(false) };
     Ok(match (color.local(xml), requested) {
-        (b"srgbClr", Some(CellFill::Rgb(rgb))) => {
-            crate::table::shape::parse_rgb(value.as_bytes()).ok() == Some(rgb.0)
+        (b"srgbClr", Some(fill @ (CellFill::Rgb(_) | CellFill::Rgba(_, _)))) => {
+            let (rgb, alpha) = match fill {
+                CellFill::Rgb(rgb) => (rgb, 255),
+                CellFill::Rgba(rgb, alpha) => (rgb, alpha),
+                _ => unreachable!(),
+            };
+            let mut current = 255;
+            for transform in children(xml, color)? {
+                if transform.local(xml) == b"alpha"
+                    && let Some(raw) = element_attribute(&xml[transform.span], b"val")?
+                    && let Some(a) = crate::table::shape::opacity_byte(raw.as_bytes())
+                {
+                    current = a;
+                }
+            }
+            current == alpha && crate::table::shape::parse_rgb(value.as_bytes()).ok() == Some(rgb.0)
         },
         (b"schemeClr", Some(CellFill::Scheme(scheme))) => value.trim() == scheme.token(),
         _ => false,
     })
 }
 
-fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
-    match fill {
+fn cell_fill(prefix: &[u8], fill: CellFill, strict: bool) -> Result<Vec<u8>> {
+    Ok(match fill {
+        CellFill::Linear(colors, angle) => {
+            litchi_drawingml::fill::linear_xml(prefix, &colors, &[], angle, strict, false)?
+                .into_bytes()
+        },
         CellFill::Rgb(color) => srgb_fill(prefix, color),
+        CellFill::Rgba(color, alpha) => rgb_element(prefix, "solidFill", color, Some(alpha)),
         CellFill::Scheme(scheme) => {
             let fill = qualified(prefix, "solidFill");
             let mut output = b"<".to_vec();
@@ -1897,7 +1927,7 @@ fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
             output.extend_from_slice(b"/>");
             output
         },
-    }
+    })
 }
 
 fn typeface(prefix: &[u8], local: &str, face: &str) -> Vec<u8> {
@@ -2157,7 +2187,9 @@ fn rewrite_scoped_rpr(
     if let Some(color) = properties.color {
         changes.push(ChildChange {
             rank: 1,
-            bytes: color.map(|color| srgb_fill(prefix, color)),
+            bytes: color.map(|color| {
+                rgb_element(prefix, "solidFill", color, properties.character.color_alpha)
+            }),
         });
     }
     let extra = &properties.character;
@@ -2189,7 +2221,7 @@ fn rewrite_scoped_rpr(
     if let Some(value) = extra.highlight {
         changes.push(ChildChange {
             rank: 3,
-            bytes: value.map(|v| rgb_element(prefix, "highlight", v)),
+            bytes: value.map(|v| rgb_element(prefix, "highlight", v, extra.highlight_alpha)),
         });
     }
     if properties.font.is_some()
@@ -3353,6 +3385,9 @@ fn rewrite_sppr(
                 .map(|fill| {
                     sibling.bind(match fill {
                         ShapeFill::Solid(color) => srgb_fill(prefix, color),
+                        ShapeFill::Rgba(color, alpha) => {
+                            rgb_element(prefix, "solidFill", color, Some(alpha))
+                        },
                         ShapeFill::None => {
                             let mut bytes = b"<".to_vec();
                             bytes.extend_from_slice(&qualified(prefix, "noFill"));
@@ -3891,6 +3926,16 @@ fn rewrite_scoped_cell(
                             line.line_fill = Some(ShapeFill::Solid(color));
                             line.dash = Some(dash);
                         },
+                        CellBorder::Translucent {
+                            width,
+                            dash,
+                            color,
+                            alpha,
+                        } => {
+                            line.line_width = Some(width);
+                            line.line_fill = Some(ShapeFill::Rgba(color, alpha));
+                            line.dash = Some(dash);
+                        },
                     }
                     Some(drawing_format::rewrite_line(
                         current,
@@ -3912,7 +3957,9 @@ fn rewrite_scoped_cell(
         {
             changes.push(ChildChange {
                 rank: 7,
-                bytes: fill.map(|fill| cell_fill(prefix, fill)),
+                bytes: fill
+                    .map(|fill| cell_fill(prefix, fill, properties.strict))
+                    .transpose()?,
             });
         }
         let margins: Vec<Option<String>> = properties

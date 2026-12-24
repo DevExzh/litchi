@@ -4,7 +4,7 @@ mod find;
 pub(crate) mod merge;
 mod notes;
 pub(super) use notes::notes_error;
-mod paint;
+pub(super) mod paint;
 mod reapply;
 pub(super) mod request;
 use request::{Owner, Request};
@@ -242,7 +242,7 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
             .with_property_wire(entry.spec.name));
         }
         seen_properties |= bit;
-        entry.prepare(Operation::Set, value, |setter, value| {
+        let prepared = entry.prepare(Operation::Set, value, |setter, value| {
             match setter {
                 ShapeSetter::X | ShapeSetter::Y | ShapeSetter::Width | ShapeSetter::Height => {
                     let Some(Scalar::Length(value)) = value else {
@@ -283,7 +283,8 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
                 ShapeSetter::Click(_) => values.click = true,
             }
             Ok(())
-        })?;
+        });
+        prepared.map_err(|e| property_error(e, key.as_str()))?;
     }
     Ok(values)
 }
@@ -968,6 +969,15 @@ pub(super) fn shape_error(source: litchi_pptx::Error) -> Error {
         err.with_property_wire(k)
     } else {
         err
+    }
+}
+
+/// Warning retries must remove the key as spelled by the caller.
+pub(super) fn property_error(error: Error, key: &str) -> Error {
+    if error.code() == Code::UnsupportedProperty {
+        error.with_property_wire(key)
+    } else {
+        error
     }
 }
 
