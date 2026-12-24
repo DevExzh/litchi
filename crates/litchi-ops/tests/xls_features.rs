@@ -544,6 +544,30 @@ fn conditional_formats_of_every_kind() {
 }
 
 #[test]
+fn moving_a_validation_keeps_both_formula_targets() {
+    use litchi_ops::Key;
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("validation")
+                .prop(Key::wire("type"), "whole")
+                .prop(Key::wire("ref"), "D5:D10")
+                .prop(Key::wire("operator"), "between")
+                .prop(Key::wire("formula1"), "A$1")
+                .prop(Key::wire("formula2"), "SUM($B2:C3)"),
+        )
+        .unwrap()
+        .file;
+    let path = "/Sheet1/validation[1]";
+    for range in ["A1", "IV65536"] {
+        let moved = file.set(path, props! {Key::wire("range")=>range}).unwrap();
+        for key in ["formula1", "formula2"] {
+            assert_eq!(prop(&moved, path, key), prop(&file, path, key));
+        }
+    }
+}
+
+#[test]
 fn validations_autofilter_and_breaks() {
     let file = workbook()
         .add(

@@ -94,9 +94,53 @@ impl Formula {
         &self.tokens
     }
 
+    /// Keep the referenced cells fixed when a validation's first range moves.
+    /// Both origins are zero-based (row, column). Returns `None` if the
+    /// formula contains tokens whose reference fields cannot be located.
+    #[must_use]
+    pub fn tokens_at(&self, from: (u16, u8), to: (u16, u8)) -> Option<Vec<u8>> {
+        use crate::formula::{FormulaReferenceSpan as Span, shared_formula_reference_spans};
+        let mut tokens = self.tokens.clone();
+        if from != to {
+            let (plain, relative, external) = shared_formula_reference_spans(&tokens)?;
+            // BIFF8 displacements wrap in the 65536 by 256 grid. Preserve
+            // the token classes, absolute axes and unrelated operand bytes.
+            let mut adjust = |row: usize, column: usize| {
+                let flags = tokens[column + 1];
+                if flags & 0x80 != 0 {
+                    let n = u16::from_le_bytes([tokens[row], tokens[row + 1]]);
+                    tokens[row..row + 2]
+                        .copy_from_slice(&n.wrapping_add(from.0).wrapping_sub(to.0).to_le_bytes());
+                }
+                if flags & 0x40 != 0 {
+                    tokens[column] = tokens[column].wrapping_add(from.1).wrapping_sub(to.1);
+                }
+            };
+            for span in plain
+                .into_iter()
+                .chain(relative)
+                .chain(external.into_iter().filter_map(|s| s.reference))
+            {
+                match span {
+                    Span::Cell { row, column } => adjust(row, column),
+                    Span::Area {
+                        first_row,
+                        first_column,
+                        last_row,
+                        last_column,
+                    } => {
+                        adjust(first_row, first_column);
+                        adjust(last_row, last_column);
+                    },
+                }
+            }
+        }
+        Some(tokens)
+    }
+
     /// Best-effort inert rendering at the top-left cell of the rule's first
-    /// stored range. Offset-bearing references are relative to that cell;
-    /// ordinary reference coordinates remain literal. This does not evaluate
+    /// stored range. Relative axes are offsets from that cell, including
+    /// those in ordinary reference tokens. This does not evaluate
     /// the formula or validate any cell value.
     #[must_use]
     pub fn rendered(&self) -> Option<&str> {
