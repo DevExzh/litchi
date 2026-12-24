@@ -579,7 +579,7 @@ impl Edit<Package> {
         let mut parts = if relationships.is_empty() {
             Vec::new()
         } else {
-            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, false)?
+            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, true)?
         };
         // A relationship this edit added and no longer needs goes with the
         // part it added, so nothing it staged survives.
