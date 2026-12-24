@@ -5,9 +5,13 @@ use super::{
 };
 use crate::leniency::ToleranceReport;
 
+type BehaviorTarget = ((Option<u32>, Option<u32>), Option<String>, Option<u32>);
+
 /// `EffectInstance` sequence for a slide.
 #[derive(Debug, Clone, Default)]
 pub struct Sequence {
+    // Source behavior details aligned with animations, including after orphan repair.
+    pub(in crate::animations) targets: Vec<BehaviorTarget>,
     /// List of animations in order
     pub animations: Vec<EffectInstance>,
     /// Typed paragraph entries from the slide build list.

@@ -308,7 +308,7 @@ impl Pptx {
         } else {
             self.check_source()?;
         }
-        let result = (|| self.set_inner(target, Props::from_props(props)?, limits))()
+        let result = (|| self.set_any(target, Props::from_props(props)?, limits))()
             .map_err(|error| error.with_format(FileFormat::Pptx));
         result.and_then(|commit| {
             // Every native proof retains source/target endpoints, including
@@ -357,7 +357,7 @@ impl Pptx {
             }
         })
     }
-    fn set_inner(
+    pub(super) fn set_inner(
         &self,
         target: TargetArg<'_>,
         props: Props<'_>,
