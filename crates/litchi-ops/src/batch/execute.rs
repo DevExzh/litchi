@@ -845,7 +845,7 @@ fn admit<'a>(
             if item.from.is_some() && item.kind.is_some() {
                 return Err(invalid("add accepts either type or from"));
             }
-            if item.from.is_some() {
+            if item.from.is_some() && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)) {
                 return Err(pending("add-from copying is not integrated"));
             }
             let parent = aliases(
@@ -854,7 +854,11 @@ fn admit<'a>(
                 "add accepts either parent or path",
             )?;
             let parent = required(parent, "add requires parent or path")?;
-            let kind = required(item.kind.as_deref(), "add requires type")?;
+            let kind = if item.from.is_some() {
+                "sheet"
+            } else {
+                required(item.kind.as_deref(), "add requires type")?
+            };
             let props = match item.props.as_ref() {
                 Some(props) => Some(text::add_text_props(format, kind, props)?),
                 None => None,
@@ -866,6 +870,8 @@ fn admit<'a>(
                 Some(std::borrow::Cow::Owned(props)) => node.with_props(props.clone())?,
                 None => node,
             };
+            #[cfg(feature = "ods")]
+            let node = node.with_copy_source(item.from.as_deref());
             Ok(BatchOp::Add {
                 parent: PathArg::parse(parent)?,
                 node: node.at(at),

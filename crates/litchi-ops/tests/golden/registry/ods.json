@@ -1345,11 +1345,11 @@
         "col"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -3402,7 +3402,7 @@
       "context": "producer-table-markup",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "a rename copies the table fragment under its new name and drops the original; the leaf refuses sheets with formulas, ranges, drawings, forms, protection or other dependency owners, and the writer refuses names a formula or named range still uses"
+      "reason": "renames refuse references from formulas or named ranges, drawings, forms and protection"
     },
     {
       "subject": "operation",
@@ -3411,7 +3411,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "the leaf moves only dependency-free worksheets: formulas, named/database/validation/print ranges, settings, scripts and tracked changes are refused; an added sheet placed before the end is moved the same way"
+      "reason": "sheet moves refuse scripts, tracked changes, drawings and unsupported settings or range owners"
     },
     {
       "subject": "operation",
@@ -3420,16 +3420,16 @@
       "context": "logical-row-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "rows are inserted, removed, moved and swapped through the leaf's logical row editor, which refuses formulas, merges, ranges, validations, drawings, annotations and other coordinate owners on the worksheet"
+      "reason": "row shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
     },
     {
       "subject": "operation",
       "verb": "add",
       "element": "col",
-      "context": "native-editor",
+      "context": "logical-column-shift",
       "code": "unsupported_capability",
       "followUp": "ODS adapter follow-up",
-      "reason": "inserting or removing a column that shifts cells needs a logical column editor the leaf does not have"
+      "reason": "column shifts refuse dependent formulas, merges, drawings, annotations and unsupported range owners"
     },
     {
       "subject": "operation",

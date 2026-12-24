@@ -38,6 +38,8 @@ use crate::vocab::ElementKind;
 pub struct NewNode<'a> {
     kind: Cow<'a, str>,
     props: Props<'a>,
+    #[cfg(feature = "ods")]
+    pub(crate) copy_source: Option<&'a str>,
     placement: Option<Placement<'a>>,
 }
 
@@ -54,12 +56,20 @@ impl fmt::Debug for NewNode<'_> {
 }
 
 impl<'a> NewNode<'a> {
+    #[cfg(feature = "ods")]
+    pub(crate) fn with_copy_source(mut self, source: Option<&'a str>) -> Self {
+        self.copy_source = source;
+        self
+    }
+
     /// An element of kind `kind`, with no assignments and end placement.
     #[must_use]
     pub fn new(kind: ElementKind) -> Self {
         Self {
             kind: Cow::Borrowed(kind.as_str()),
             props: Props::new(),
+            #[cfg(feature = "ods")]
+            copy_source: None,
             placement: None,
         }
     }
@@ -72,6 +82,8 @@ impl<'a> NewNode<'a> {
         Self {
             kind: kind.into(),
             props: Props::new(),
+            #[cfg(feature = "ods")]
+            copy_source: None,
             placement: None,
         }
     }

@@ -52,3 +52,37 @@ fn reversed_filter_endpoints_are_invalid() {
         "A1:B5"
     );
 }
+
+#[test]
+fn structural_changes_keep_the_filter_with_its_cells() {
+    use litchi_ops::Placement;
+    for input in styled_inputs(
+        "",
+        r#"<table:table-column table:number-columns-repeated="4"/><table:table-row table:number-rows-repeated="5"><table:table-cell table:number-columns-repeated="3"/><table:table-cell office:value-type="string"><text:p>X</text:p></table:table-cell></table:table-row>"#,
+    ) {
+        let file = open_bytes(input)
+            .must()
+            .set("/S", props! {Key::wire("autoFilter")=>"B2:D5"})
+            .must();
+        let range = |f: &litchi_ops::File| json(f, "/S/autofilter")["format"]["range"].clone();
+        let insert = |kind| NewNode::wire(kind).at(Placement::Start);
+        let shifted = file.add("/S", insert("row")).must().file;
+        assert_eq!(range(&shifted), "B3:D6");
+        assert_eq!(range(&shifted.remove("/S/row[4]").must()), "B3:D5");
+        assert_eq!(
+            shifted
+                .remove("/S/row[3]")
+                .must()
+                .query("autofilter")
+                .must()
+                .count(),
+            0
+        );
+        let shifted = file.add("/S", insert("col")).must().file;
+        assert_eq!(range(&shifted), "C2:E5");
+        assert_eq!(json(&shifted, "/S/E1")["format"]["value"], "X");
+        let shrunk = shifted.remove("/S/col[D]").must();
+        assert_eq!(range(&shrunk), "C2:D5");
+        assert_eq!(json(&shrunk, "/S/D5")["format"]["value"], "X");
+    }
+}
