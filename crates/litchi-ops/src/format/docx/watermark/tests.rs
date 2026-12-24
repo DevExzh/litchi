@@ -80,7 +80,7 @@ fn picture_watermark_replays_once_and_releases_the_media() {
     let list = |f: &File| {
         let zip = zip::ZipArchive::new(std::io::Cursor::new(f.to_bytes().unwrap())).unwrap();
         zip.file_names()
-            .filter(|s| s.starts_with("word/media/"))
+            .filter(|s| s.as_ref().is_ok_and(|n| n.starts_with("word/media/")))
             .count()
     };
     assert_eq!(list(&file), 1);
