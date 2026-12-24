@@ -465,12 +465,18 @@ impl Docx {
                 }
             }
             owner.set_shape(id, &adjusted).map_err(|error| {
-                if let litchi_docx::document::Error::Refused { position, reason } = error {
-                    let path = if node.kind == Kind::TextBox {
-                        super::structure::paragraph_path(Position::new(position))
-                    } else {
-                        path_with(node, None)
-                    };
+                if let litchi_docx::document::Error::Refused { reason, .. } = error {
+                    if node.kind == Kind::TextBox
+                        && adjusted.text.is_some()
+                        && reason == litchi_docx::document::Refusal::ComplexContent
+                    {
+                        return super::write::text_box::box_error(
+                            self,
+                            node.address.steps()[1].ordinal,
+                            error,
+                        );
+                    }
+                    let path = path_with(node, None);
                     Error::new(
                         crate::error::refusal_code(reason.kind()),
                         format!("{path} {reason}"),

@@ -539,3 +539,30 @@ fn edits_beside_an_equation_change_the_named_paragraph() {
     assert!(!xml.contains(">Old<"));
     assert_eq!(xml.matches("<m:t>q<").count(), 2);
 }
+
+#[test]
+fn unsupported_box_children_are_named_on_text_edits() {
+    for (tag, reason) in [
+        ("<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>", "table"),
+        (
+            "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>",
+            "content control",
+        ),
+    ] {
+        let body = alternate_box().replace("<w:txbxContent>", &format!("<w:txbxContent>{tag}"));
+        let file = open(&body, false);
+        for error in [
+            file.add(BOX_PATH, crate::NewNode::wire("paragraph"))
+                .unwrap_err(),
+            file.set(BOX_PATH, props! {Key::wire("text")=>"new"})
+                .unwrap_err(),
+            file.set("/body/textbox[1]/p[1]", props! {Key::wire("bold")=>true})
+                .unwrap_err(),
+        ] {
+            assert!(
+                error.message().contains(BOX_PATH) && error.message().contains(reason),
+                "{error}"
+            );
+        }
+    }
+}
