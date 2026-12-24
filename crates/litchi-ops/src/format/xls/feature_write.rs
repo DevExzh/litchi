@@ -517,7 +517,7 @@ impl Xls {
         else {
             return Ok(None);
         };
-        if !features::is_feature(kind) && !matches!(kind, Kind::Axis | Kind::Run) {
+        if !features::is_feature(kind) && !matches!(kind, Kind::Axis | Kind::Series | Kind::Run) {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
@@ -541,6 +541,12 @@ impl Xls {
         if let Data::Run(run) = &feature.data {
             return super::runs::set(self, sheet, run, feature.index as usize, props, limits)
                 .map(Some);
+        }
+        if let Data::Series(rows) = &feature.data {
+            let (commit, ()) = publish!(self, limits, |edit| {
+                super::series::set(&mut edit, rows, feature.index, props)?;
+            });
+            return Ok(Some(commit));
         }
         Ok(Some(match feature.kind {
             Kind::Axis | Kind::Chart => {
@@ -596,7 +602,7 @@ impl Xls {
                 edit.edit_text_run(sheet, run.reference()?, sf::edit::RunEdit::Remove(index))
                     .map_err(native)?;
             }),
-            Data::Detected(_) | Data::Summary(_) => {
+            Data::Detected(_) | Data::Summary(_) | Data::Series(_) => {
                 return Err(error(
                     Code::UnsupportedCapability,
                     "this XLS worksheet feature is read-only",

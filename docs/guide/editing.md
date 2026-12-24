@@ -149,6 +149,19 @@ on the chart, or `title` on the selected axis. Use `title=none` on the axis
 to remove a plain title. On the chart, `title`, `catTitle` and `axisTitle`
 store `none` as literal text.
 
+On an existing two-dimensional XLS chart, select a series with a path such
+as `/sheet[1]/chart[1]/series[1]`. Set `name` to a caption or a single
+cell reference. For `values` and `categories`, use a single row or column
+with the same number of points as the old range, such as `Sheet1!C2:C5`.
+Use `nameRef`, `valuesRef` and `categoriesRef` to read the worksheet links.
+
+Where the series has its own editable formatting, use `color`, `lineWidth`
+in points, `lineDash`, `marker`, `markerSize` in points, `markerColor` and
+`smooth`. On bars and columns, `invertIfNeg` swaps the fill colors of
+negative points. Classic colors must exist in the workbook palette.
+For a simple extended solid fill or line, XLS stores the exact RGB color
+and uses the closest palette entry in the classic records.
+
 ## Find and replace
 
 Use `file.replace("/", "draft", "final")` for a literal replacement.
