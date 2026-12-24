@@ -4,6 +4,14 @@ use super::{
     REFERENCE_IDENTIFIER_FIELD,
 };
 
+use crate::input::{take_exact, take_varint_consuming as take_varint};
+
+impl From<buffa::DecodeError> for DecodeErrorKind {
+    fn from(error: buffa::DecodeError) -> Self {
+        Self::Wire(error)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Budget {
     pub(super) options: DecodeOptions,
@@ -200,8 +208,7 @@ fn parse_field<'source>(
         return Ok(None);
     }
     budget.observe_depth(depth)?;
-    let (encoded_tag, canonical) =
-        crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+    let (encoded_tag, canonical) = take_varint(source)?;
     if !canonical {
         return Err(DecodeErrorKind::NonCanonical("protobuf field key"));
     }
@@ -218,28 +225,24 @@ fn parse_field<'source>(
     let wire_type = buffa::encoding::WireType::from_u32(raw_wire).map_err(DecodeErrorKind::Wire)?;
     let value = match wire_type {
         buffa::encoding::WireType::Varint => {
-            let (value, canonical) =
-                crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+            let (value, canonical) = take_varint(source)?;
             if !canonical {
                 return Err(DecodeErrorKind::NonCanonical("protobuf varint value"));
             }
             WireValue::Varint(value)
         },
         buffa::encoding::WireType::Fixed64 => {
-            crate::input::take_exact(source, 8).map_err(DecodeErrorKind::Wire)?;
+            take_exact(source, 8)?;
             WireValue::Fixed64
         },
         buffa::encoding::WireType::LengthDelimited => {
-            let (length, canonical) =
-                crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+            let (length, canonical) = take_varint(source)?;
             if !canonical {
                 return Err(DecodeErrorKind::NonCanonical("length-delimited size"));
             }
             let length = usize::try_from(length)
                 .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::MessageTooLarge))?;
-            WireValue::LengthDelimited(
-                crate::input::take_exact(source, length).map_err(DecodeErrorKind::Wire)?,
-            )
+            WireValue::LengthDelimited(take_exact(source, length)?)
         },
         buffa::encoding::WireType::StartGroup => {
             let child_depth = depth.saturating_add(1);
@@ -249,7 +252,7 @@ fn parse_field<'source>(
         },
         buffa::encoding::WireType::EndGroup => return Ok(Some(ParseItem::EndGroup(field_number))),
         buffa::encoding::WireType::Fixed32 => {
-            crate::input::take_exact(source, 4).map_err(DecodeErrorKind::Wire)?;
+            take_exact(source, 4)?;
             WireValue::Fixed32
         },
         _ => {
@@ -362,8 +365,7 @@ pub(super) fn parse_unchecked_field<'source>(
     if source.is_empty() {
         return Ok(None);
     }
-    let (encoded_tag, canonical) =
-        crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+    let (encoded_tag, canonical) = take_varint(source)?;
     if !canonical {
         return Err(DecodeErrorKind::NonCanonical("protobuf field key"));
     }
@@ -378,25 +380,15 @@ pub(super) fn parse_unchecked_field<'source>(
     let wire_type =
         buffa::encoding::WireType::from_u32(raw_tag & 7).map_err(DecodeErrorKind::Wire)?;
     let value = match wire_type {
-        buffa::encoding::WireType::Varint => WireValue::Varint(
-            crate::input::take_varint_consuming(source)
-                .map_err(DecodeErrorKind::Wire)?
-                .0,
-        ),
+        buffa::encoding::WireType::Varint => WireValue::Varint(take_varint(source)?.0),
         buffa::encoding::WireType::Fixed64 => {
-            crate::input::take_exact(source, 8).map_err(DecodeErrorKind::Wire)?;
+            take_exact(source, 8)?;
             WireValue::Fixed64
         },
         buffa::encoding::WireType::LengthDelimited => {
-            let length = usize::try_from(
-                crate::input::take_varint_consuming(source)
-                    .map_err(DecodeErrorKind::Wire)?
-                    .0,
-            )
-            .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::MessageTooLarge))?;
-            WireValue::LengthDelimited(
-                crate::input::take_exact(source, length).map_err(DecodeErrorKind::Wire)?,
-            )
+            let length = usize::try_from(take_varint(source)?.0)
+                .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::MessageTooLarge))?;
+            WireValue::LengthDelimited(take_exact(source, length)?)
         },
         buffa::encoding::WireType::StartGroup => {
             skip_unchecked_group(source, number)?;
@@ -404,7 +396,7 @@ pub(super) fn parse_unchecked_field<'source>(
         },
         buffa::encoding::WireType::EndGroup => return Ok(None),
         buffa::encoding::WireType::Fixed32 => {
-            crate::input::take_exact(source, 4).map_err(DecodeErrorKind::Wire)?;
+            take_exact(source, 4)?;
             WireValue::Fixed32
         },
         _ => {
@@ -422,8 +414,7 @@ pub(super) fn parse_unchecked_field<'source>(
 
 fn skip_unchecked_group(source: &mut &[u8], expected: u32) -> Result<(), DecodeErrorKind> {
     while !source.is_empty() {
-        let (tag, _) =
-            crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+        let (tag, _) = take_varint(source)?;
         let number = u32::try_from(tag >> 3)
             .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::InvalidFieldNumber))?;
         let wire =
@@ -438,23 +429,19 @@ fn skip_unchecked_group(source: &mut &[u8], expected: u32) -> Result<(), DecodeE
         }
         match wire {
             buffa::encoding::WireType::Varint => {
-                crate::input::take_varint_consuming(source).map_err(DecodeErrorKind::Wire)?;
+                take_varint(source)?;
             },
             buffa::encoding::WireType::Fixed64 => {
-                crate::input::take_exact(source, 8).map_err(DecodeErrorKind::Wire)?;
+                take_exact(source, 8)?;
             },
             buffa::encoding::WireType::LengthDelimited => {
-                let length = usize::try_from(
-                    crate::input::take_varint_consuming(source)
-                        .map_err(DecodeErrorKind::Wire)?
-                        .0,
-                )
-                .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::MessageTooLarge))?;
-                crate::input::take_exact(source, length).map_err(DecodeErrorKind::Wire)?;
+                let length = usize::try_from(take_varint(source)?.0)
+                    .map_err(|_error| DecodeErrorKind::Wire(buffa::DecodeError::MessageTooLarge))?;
+                take_exact(source, length)?;
             },
             buffa::encoding::WireType::StartGroup => skip_unchecked_group(source, number)?,
             buffa::encoding::WireType::Fixed32 => {
-                crate::input::take_exact(source, 4).map_err(DecodeErrorKind::Wire)?;
+                take_exact(source, 4)?;
             },
             buffa::encoding::WireType::EndGroup => unreachable!(),
             _ => {

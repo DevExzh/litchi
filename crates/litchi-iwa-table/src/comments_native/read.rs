@@ -378,6 +378,23 @@ mod tests {
     }
 
     #[test]
+    fn nested_input_limit_counts_wire_bytes() {
+        let limit = |kind| NativeFault::Limit {
+            kind,
+            observed: 9,
+            maximum: 8,
+        };
+        assert_eq!(
+            wire_fault(limit(LimitKind::InputBytes)),
+            Fault::Native(limit(LimitKind::WireBytes))
+        );
+        assert_eq!(
+            wire_fault(limit(LimitKind::PayloadBytes)),
+            Fault::Native(limit(LimitKind::PayloadBytes))
+        );
+    }
+
+    #[test]
     fn duplicate_varints_are_invalid() {
         let view = parse(&[8, 1, 8, 1]).unwrap();
         assert_eq!(

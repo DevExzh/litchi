@@ -703,7 +703,8 @@ fn skip_group(
 fn read_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
     crate::input::take_varint(source).map_err(|error| match error {
         buffa::DecodeError::UnexpectedEof => DecodeError::invalid("truncated varint"),
-        _ => DecodeError::invalid("varint overflow"),
+        buffa::DecodeError::VarintTooLong => DecodeError::invalid("varint overflow"),
+        _ => DecodeError::invalid("varint too long"),
     })
 }
 

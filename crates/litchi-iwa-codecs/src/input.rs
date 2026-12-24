@@ -166,6 +166,18 @@ mod tests {
     }
 
     #[test]
+    fn tenth_group_distinguishes_maximum_from_padding() {
+        let mut encoded = [0xff; 10];
+        encoded[9] = 1;
+        assert_eq!(take_varint(&mut &encoded[..]).unwrap(), (u64::MAX, true));
+        encoded[9] = 0;
+        assert_eq!(
+            take_varint(&mut &encoded[..]).unwrap(),
+            (u64::MAX >> 1, false)
+        );
+    }
+
+    #[test]
     fn consuming_reader_stops_after_tenth_byte() {
         let mut source = &[0xff; 11][..];
         assert!(take_varint_consuming(&mut source).is_err());
