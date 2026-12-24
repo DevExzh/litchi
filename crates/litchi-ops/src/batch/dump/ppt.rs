@@ -5,7 +5,7 @@ mod losses;
 mod placeholder;
 
 use super::{Code, ElementKind, File, FileFormat, Out, Props, Result};
-use crate::format::ppt::write::elements::replayed_link;
+use crate::format::ppt::{styles, write::elements::replayed_link};
 use crate::transaction::SemanticLimits;
 use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
@@ -79,7 +79,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         out.add("/", ElementKind::Slide, props);
         replayed += 1;
         if native.is_some_and(|l| !l.master_background) {
-            match background(source, index + 1)? {
+            match background(reader, &page) {
                 Some(value) => commands.push((
                     replayed,
                     format!("/slide[{replayed}]"),
@@ -285,25 +285,17 @@ fn bodies(
 
 /// A slide's own background, when `set` can write the value that `get`
 /// reports.
-fn background(source: &File, number: usize) -> Result<Option<Props<'static>>> {
-    let node = source.get(&*format!("/slide[{number}]"))?;
+fn background(reader: &Presentation, page: &Slide<'_>) -> Option<Props<'static>> {
+    let fill = reader.local_background(page.persist_id())?;
     let mut props = Props::new();
-    let mut found = false;
-    for prop in node.view().format()? {
-        let alpha = prop.key() == "background.alpha";
-        if !alpha && prop.key() != "background" {
-            continue;
-        }
-        let value = prop.to_string();
-        if !alpha {
-            if value == "image" {
-                return Ok(None);
-            }
-            push(&mut props, "background", value.into());
-            found = true;
-        } else if value != "100" {
-            push(&mut props, "background.alpha", value.into());
+    for key in ["background", "background.alpha"] {
+        let value = styles::background::value(&fill, key).map(|value| value.to_string());
+        match value.as_deref() {
+            None if key == "background" => return None,
+            Some("image") => return None,
+            None | Some("100") => {},
+            Some(value) => push(&mut props, key, value.to_owned().into()),
         }
     }
-    Ok(found.then_some(props))
+    Some(props)
 }

@@ -114,16 +114,15 @@ impl Losses {
                 RecordType::SSSlideInfoAtom => self.add(Loss::Timing),
                 RecordType::HeadersFooters => self.add(Loss::Footers),
                 RecordType::ProgTags => {
-                    // Comment10Container and ExtTimeNodeContainer.
-                    let has = |header: [u8; 4]| {
-                        contains(&record.data, header)
-                            || record.children.iter().any(|c| contains(&c.data, header))
-                    };
-                    if has([0x0f, 0, 0xe0, 0x2e]) {
-                        self.add(Loss::Comments);
-                    }
-                    if has([0x1f, 0, 0x44, 0xf1]) {
-                        self.add(Loss::Timing);
+                    for part in record.children.iter().chain([record]) {
+                        // Comment10Container.
+                        if contains(&part.data, [0x0f, 0, 0xe0, 0x2e]) {
+                            self.add(Loss::Comments);
+                        }
+                        // ExtTimeNodeContainer.
+                        if contains(&part.data, [0x1f, 0, 0x44, 0xf1]) {
+                            self.add(Loss::Timing);
+                        }
                     }
                 },
                 _ => {},
