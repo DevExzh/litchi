@@ -132,6 +132,7 @@ fn parse_data(
     }
 
     let mut sections = Vec::with_capacity(section_count);
+    let mut lines = Vec::new();
     let mut revisions = Vec::new();
     for index in 0..section_count {
         let record_offset = sed_offset
@@ -180,13 +181,31 @@ fn parse_data(
                 ));
             }
 
+            let mut edges = [None; 4];
             for sprm in &sprms {
+                use crate::parts::pap::ParagraphProperties as Pap;
+                // [MS-DOC] 2.6.4. A later Brc supersedes the palette Brc80.
+                match sprm.opcode {
+                    0x702b..=0x702e => {
+                        edges[usize::from(sprm.opcode - 0x702b)] =
+                            Pap::parse_border80(&sprm.as_borrowed()).ok().flatten()
+                    },
+                    0xd234..=0xd237 => {
+                        if let Ok(line) = Pap::parse_current_border(&sprm.as_borrowed()) {
+                            edges[usize::from(sprm.opcode - 0xd234)] = line;
+                        }
+                    },
+                    _ => {},
+                }
                 if sprm.opcode == 0xD243 {
                     revision =
                         parse_revision(sprm, cps[index], cps[index + 1], authors, tolerance)?;
                 } else {
                     properties.apply(sprm, tolerance)?;
                 }
+            }
+            if edges.iter().any(Option::is_some) {
+                lines.push((index, edges));
             }
         }
 
@@ -197,6 +216,7 @@ fn parse_data(
     }
     Ok(SectionsTable {
         sections,
+        lines,
         revisions,
     })
 }

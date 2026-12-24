@@ -6,7 +6,7 @@
       "element": "document",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": false,
         "remove": false
@@ -74,7 +74,164 @@
           "pathSegment": "revision"
         }
       ],
-      "properties": {}
+      "properties": {
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subject": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "keywords": {
+          "type": "list",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "description": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lastModifiedBy": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "category": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "revisionNumber": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "created": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "modified": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.application": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.manager": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.company": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.template": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "extended.pages": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.words": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.characters": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "extended.totalTime": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "mirrorMargins": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoHyphenation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "evenAndOddHeaders": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "defaultTabStop": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docGrid.type": {
+          "type": "enum",
+          "values": [
+            "default",
+            "lines",
+            "linesAndChars",
+            "snapToChars"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docGrid.linePitch": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docGrid.charSpace": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        }
+      }
     },
     {
       "format": "doc",
@@ -269,14 +426,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": true,
           "set": true,
@@ -672,13 +837,13 @@
             "lightGray"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "strike": {
           "type": "bool",
           "add": true,
-          "set": false,
+          "set": true,
           "get": false
         },
         "caps": {
@@ -724,6 +889,104 @@
           "get": false
         },
         "imprint": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "font.hint": {
+          "type": "enum",
+          "values": [
+            "default",
+            "eastAsia",
+            "cs"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "position": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "noproof": {
           "type": "bool",
           "add": true,
           "set": false,
@@ -801,14 +1064,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": true,
           "set": true,
@@ -883,8 +1154,8 @@
         },
         "hidden": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dstrike": {
@@ -1019,11 +1290,109 @@
           "get": true
         },
         "shading": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ascii": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsi": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hint": {
+          "type": "enum",
+          "values": [
+            "default",
+            "eastAsia",
+            "cs"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
           "type": "color",
           "colorContext": "word",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
+        },
+        "scale": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lang.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "em": {
+          "type": "enum",
+          "values": [
+            "none",
+            "dot",
+            "comma",
+            "circle",
+            "underDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "snapToGrid": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bdr": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -1412,6 +1781,95 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "highlight": {
+          "type": "enum",
+          "values": [
+            "none",
+            "black",
+            "blue",
+            "cyan",
+            "green",
+            "magenta",
+            "red",
+            "yellow",
+            "white",
+            "darkBlue",
+            "darkCyan",
+            "darkGreen",
+            "darkMagenta",
+            "darkRed",
+            "darkYellow",
+            "darkGray",
+            "lightGray"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -1526,7 +1984,7 @@
       "parent": "document",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1554,6 +2012,101 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1570,7 +2123,7 @@
       "parent": "document",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1598,6 +2151,101 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.ea": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font.cs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1924,14 +2572,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": false,
           "set": false,
@@ -2569,14 +3225,22 @@
           "values": [
             "none",
             "single",
-            "double",
-            "dotted",
-            "dash",
-            "wave",
-            "thick",
             "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
             "dotDash",
-            "dotDotDash"
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
           ],
           "add": false,
           "set": false,
@@ -2894,20 +3558,24 @@
             "restartSection",
             "continuous"
           ],
+          "valueAliases": {
+            "page": "restartPage",
+            "section": "restartSection"
+          },
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineNumberCountBy": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lineNumberDistance": {
           "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "direction": {
@@ -2936,6 +3604,309 @@
           ],
           "add": false,
           "set": true,
+          "get": true
+        },
+        "pgBorders": {
+          "type": "enum",
+          "values": [
+            "box",
+            "none"
+          ],
+          "valueAliases": {
+            "all": "box"
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pgBorders.top": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.left": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.bottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.right": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.offsetFrom": {
+          "type": "enum",
+          "values": [
+            "page",
+            "text"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.zOrder": {
+          "type": "enum",
+          "values": [
+            "front",
+            "back"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pgBorders.display": {
+          "type": "enum",
+          "values": [
+            "allPages",
+            "firstPage",
+            "notFirstPage"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.first": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "paperSrc.other": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textDirection": {
+          "type": "enum",
+          "values": [
+            "lrTb",
+            "tbRl",
+            "btLr"
+          ],
+          "valueAliases": {
+            "lr": "btLr",
+            "rl": "tbRl",
+            "tb": "lrTb"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "formProt": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numRestart": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "eachSect",
+            "eachPage"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.pos": {
+          "type": "enum",
+          "values": [
+            "pageBottom",
+            "beneath"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numFmt": {
+          "type": "enum",
+          "values": [
+            "decimal",
+            "upperRoman",
+            "lowerRoman",
+            "upperLetter",
+            "lowerLetter",
+            "ordinal",
+            "cardinalText",
+            "ordinalText",
+            "hex",
+            "chicago",
+            "ideographDigital",
+            "japaneseCounting",
+            "aiueo",
+            "iroha",
+            "decimalFullWidth",
+            "decimalHalfWidth",
+            "japaneseLegal",
+            "japaneseDigitalTenThousand",
+            "decimalEnclosedCircle",
+            "decimalFullWidth2",
+            "aiueoFullWidth",
+            "irohaFullWidth",
+            "decimalZero",
+            "bullet",
+            "ganada",
+            "chosung",
+            "decimalEnclosedFullstop",
+            "decimalEnclosedParen",
+            "decimalEnclosedCircleChinese",
+            "ideographEnclosedCircle",
+            "ideographTraditional",
+            "ideographZodiac",
+            "ideographZodiacTraditional",
+            "taiwaneseCounting",
+            "ideographLegalTraditional",
+            "taiwaneseCountingThousand",
+            "taiwaneseDigital",
+            "chineseCounting",
+            "chineseLegalSimplified",
+            "chineseCountingThousand",
+            "koreanDigital",
+            "koreanCounting",
+            "koreanLegal",
+            "koreanDigital2",
+            "vietnameseCounting",
+            "russianLower",
+            "russianUpper",
+            "none",
+            "numberInDash",
+            "hebrew1",
+            "hebrew2",
+            "arabicAlpha",
+            "arabicAbjad",
+            "hindiVowels",
+            "hindiConsonants",
+            "hindiNumbers",
+            "hindiCounting",
+            "thaiLetters",
+            "thaiNumbers",
+            "thaiCounting"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numRestart": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "eachSect"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "footnotePr.numStart": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.numStart": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "endnotePr.pos": {
+          "type": "enum",
+          "values": [
+            "sectEnd",
+            "docEnd"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns.equalWidth": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "colSpaces": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         }
       },

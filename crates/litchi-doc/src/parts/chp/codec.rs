@@ -118,14 +118,15 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        Self::decode_chpx(grpprl, tolerance).map(|(properties, _)| properties)
+        Self::decode_chpx(grpprl, tolerance).map(|(properties, _, _)| properties)
     }
 
     /// Whether a direct character-style selection needs the surrounding stylesheet.
     pub(crate) fn decode_chpx(
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
-    ) -> Result<(Self, bool)> {
+    ) -> Result<(Self, bool, super::RunModifiers)> {
+        let mut modifiers = super::RunModifiers::default();
         let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
@@ -133,11 +134,11 @@ impl CharacterProperties {
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
                 selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
-                Self::apply_sprm(&mut chp, &sprm, tolerance)?;
+                Self::apply_sprm(&mut chp, &sprm, tolerance, &mut modifiers)?;
             }
         }
 
-        Ok((chp, selects_style))
+        Ok((chp, selects_style, modifiers))
     }
 
     /// Apply a single SPRM operation to character properties.
@@ -154,6 +155,7 @@ impl CharacterProperties {
         chp: &mut CharacterProperties,
         sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
+        modifiers: &mut super::RunModifiers,
     ) -> Result<()> {
         // Extract operation code (bits 0-8 of opcode)
         let operation = get_sprm_operation(sprm.opcode);
@@ -318,12 +320,11 @@ impl CharacterProperties {
                 // Reset to plain - preserve fSpec
                 let preserve_spec = chp.is_spec;
                 *chp = Self::default();
+                *modifiers = Default::default();
                 chp.is_spec = preserve_spec;
             },
-            // Operation 0x34: sprmCKcd - Keyboard code
-            0x34 => {
-                // Keyboard code - not commonly used
-            },
+            // sprmCKcd ([MS-DOC] 2.6.1)
+            0x34 => modifiers.emphasis = sprm.operand_byte().filter(|&v| v <= 4),
             // Operation 0x35: sprmCFBold - Bold
             0x35 => {
                 if let Some(val) = sprm.operand_byte() {
@@ -381,21 +382,12 @@ impl CharacterProperties {
             // Operation 0x3E: sprmCKul - Underline style
             0x3E => {
                 if let Some(val) = sprm.operand_byte() {
-                    chp.underline = match val {
-                        0 => UnderlineStyle::None,
-                        1 => UnderlineStyle::Single,
-                        2 => UnderlineStyle::WordsOnly,
-                        3 => UnderlineStyle::Double,
-                        4 => UnderlineStyle::Dotted,
-                        5 => UnderlineStyle::Thick, // Hidden - POI maps to Thick
-                        6 => UnderlineStyle::Dashed,
-                        7 => UnderlineStyle::DashDot,
+                    modifiers.underline_specified = true;
+                    chp.underline = UnderlineStyle::from_wire(val).unwrap_or(match val {
+                        5 => UnderlineStyle::Thick,
                         8 => UnderlineStyle::DashDotDot,
-                        9 => UnderlineStyle::Wavy,
-                        10 => UnderlineStyle::Thick,
-                        11 => UnderlineStyle::Thick, // DottedHeavy - map to Thick
                         _ => UnderlineStyle::Single,
-                    };
+                    });
                 }
             },
             // Operation 0x3F: sprmCSizePos - Size and position (complex)
@@ -701,7 +693,15 @@ impl CharacterProperties {
                 chp.deletion_revision_id =
                     Self::revision_reason(sprm, "sprmCIdslRMarkDel", tolerance)?;
             },
-            0x5B | 0x68..=0x6C => {
+            0x68 => {
+                if let Some(value) = sprm.operand_byte() {
+                    modifiers.snap_to_grid = Some(Self::get_toggle_value(
+                        value,
+                        modifiers.snap_to_grid.or(Some(true)),
+                    ));
+                }
+            },
+            0x5B | 0x69..=0x6C => {
                 // Retained for future structured border/revision metadata.
             },
             // Default: Unknown or unsupported SPRM

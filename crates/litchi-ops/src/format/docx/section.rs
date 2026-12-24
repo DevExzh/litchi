@@ -65,74 +65,10 @@ static START: Tokens = Tokens::new(
     ],
 );
 
-// ECMA-376 Part 1 §17.18.59. The last spelling is the OfficeCLI
-// page-only alias for japaneseDigitalTenThousand.
-static NUMBER_FORMATS: &[&str] = &[
-    "decimal",
-    "upperRoman",
-    "lowerRoman",
-    "upperLetter",
-    "lowerLetter",
-    "ordinal",
-    "cardinalText",
-    "ordinalText",
-    "hex",
-    "chicago",
-    "ideographDigital",
-    "japaneseCounting",
-    "aiueo",
-    "iroha",
-    "decimalFullWidth",
-    "decimalHalfWidth",
-    "japaneseLegal",
-    "japaneseDigitalTenThousand",
-    "decimalEnclosedCircle",
-    "decimalFullWidth2",
-    "aiueoFullWidth",
-    "irohaFullWidth",
-    "decimalZero",
-    "bullet",
-    "ganada",
-    "chosung",
-    "decimalEnclosedFullstop",
-    "decimalEnclosedParen",
-    "decimalEnclosedCircleChinese",
-    "ideographEnclosedCircle",
-    "ideographTraditional",
-    "ideographZodiac",
-    "ideographZodiacTraditional",
-    "taiwaneseCounting",
-    "ideographLegalTraditional",
-    "taiwaneseCountingThousand",
-    "taiwaneseDigital",
-    "chineseCounting",
-    "chineseLegalSimplified",
-    "chineseCountingThousand",
-    "koreanDigital",
-    "koreanCounting",
-    "koreanLegal",
-    "koreanDigital2",
-    "vietnameseCounting",
-    "russianLower",
-    "russianUpper",
-    "none",
-    "numberInDash",
-    "hebrew1",
-    "hebrew2",
-    "arabicAlpha",
-    "arabicAbjad",
-    "hindiVowels",
-    "hindiConsonants",
-    "hindiNumbers",
-    "hindiCounting",
-    "thaiLetters",
-    "thaiNumbers",
-    "thaiCounting",
-    "bahtText",
-    "dollarText",
-    "custom",
-    "japaneseDigitalTen",
-];
+use super::super::word::{
+    BORDER_DISPLAY, BORDER_OFFSET, BORDER_ORDER, BORDERS, END_POSITION, NOTE_RESTART,
+    NUMBER_FORMATS,
+};
 static PAGE_FORMAT: Tokens = Tokens::new("page format", NUMBER_FORMATS, &[]);
 static NOTE_FORMAT: Tokens = Tokens::new(
     "note format",
@@ -143,14 +79,6 @@ static LINE_RESTART: Tokens = Tokens::new(
     "line restart",
     &["continuous", "restartPage", "restartSection"],
     &[("page", 1), ("section", 2)],
-);
-static BORDERS: Tokens = Tokens::new("borders", &["box", "none"], &[]);
-static BORDER_OFFSET: Tokens = Tokens::new("border offset", &["page", "text"], &[]);
-static BORDER_ORDER: Tokens = Tokens::new("border order", &["front", "back"], &[]);
-static BORDER_DISPLAY: Tokens = Tokens::new(
-    "border display",
-    &["allPages", "firstPage", "notFirstPage"],
-    &[],
 );
 static VERTICAL_ALIGNMENT: Tokens = Tokens::new(
     "vertical alignment",
@@ -172,16 +100,9 @@ static TEXT_DIRECTION: Tokens = Tokens::new(
 // ST_TextDirection in Strict documents uses the line progression names
 // (ECMA-376 Part 1 §17.18.93, [MS-OI29500] §2.1.558).
 static STRICT_DIRECTION: &[&str] = &["tb", "rl", "lr", "tbV", "rlV", "lrV"];
-static NOTE_RESTART: Tokens =
-    Tokens::new("note restart", &["continuous", "eachSect", "eachPage"], &[]);
 static FOOT_POSITION: Tokens =
     Tokens::new("foot position", &["pageBottom", "beneath", "sectEnd"], &[]);
-static END_POSITION: Tokens = Tokens::new("end position", &["sectEnd", "docEnd"], &[]);
-static GRID: Tokens = Tokens::new(
-    "grid",
-    &["default", "lines", "linesAndChars", "snapToChars"],
-    &[],
-);
+use super::super::word::GRID;
 static CHAPTER: Tokens = Tokens::new(
     "chapter",
     &["hyphen", "period", "colon", "emDash", "enDash"],

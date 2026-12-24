@@ -160,7 +160,7 @@ fn shape_kinds_have_independent_ordinals_and_keep_z_order() {
         );
 
         // `zorder` is the position in the containing shape tree, while the
-        // path ordinal is per kind. The nested group has no root z-order.
+        // path ordinal is per kind. A nested drawing is ordered within its group.
         for (position, node) in direct.iter().enumerate() {
             assert_eq!(
                 property(node, "zorder"),
@@ -172,7 +172,7 @@ fn shape_kinds_have_independent_ordinals_and_keep_z_order() {
         let nested = file
             .get("/slide[1]/group[1]/group[1]/shape[1]")
             .expect("nested shape");
-        assert_eq!(property(&nested, "zorder"), None);
+        assert_eq!(property(&nested, "zorder"), Some("1".into()));
 
         assert_eq!(
             text(&file.get("/slide[1]/shape[1]").expect("title")),
@@ -273,10 +273,10 @@ fn names_are_semantic_but_native_ids_require_the_raw_escape() {
             .expect("ordinary shape properties")
             .map(|property| property.key())
             .collect();
-        assert!(!keys.contains(&"id"));
+        assert!(keys.contains(&"id"));
         assert!(!keys.contains(&"native_id"));
         let json = view_json(&first, 0);
-        assert!(!json.contains("\"id\""), "native identity leaked: {json}");
+        assert!(json.contains("\"id\""), "missing drawing ID: {json}");
 
         // Query predicates keep semantic names ordinary and can intentionally
         // return every matching node; ambiguity is a path-resolution rule.

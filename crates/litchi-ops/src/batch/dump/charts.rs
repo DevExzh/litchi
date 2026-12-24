@@ -1,4 +1,4 @@
-//! Warnings for omitted workbook charts and XLSX pictures.
+//! Warnings for omitted workbook charts and XLSX worksheet drawings.
 use super::{Code, Error, Node, Out};
 
 /// XLSX image links suffice for a warning even when a drawing is damaged.
@@ -14,6 +14,12 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
                 out.warnings.push(Error::new(
                     Code::UnsupportedElement,
                     format!("dump skipped pictures on /sheet[{index}]"),
+                ));
+            }
+            if links.present && !links.images && !links.charts {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped the drawing on /sheet[{index}]"),
                 ));
             }
             if !links.charts {

@@ -13,11 +13,7 @@ pub(crate) static ALIGN: Tokens = Tokens::new(
     &["baseline", "superscript", "subscript"],
     &[("sub", 2), ("super", 1)],
 );
-pub(crate) static EMPHASIS: Tokens = Tokens::new(
-    "emphasis",
-    &["none", "dot", "comma", "circle", "underDot"],
-    &[],
-);
+pub(crate) use crate::format::word::EMPHASIS;
 /// The largest kerning threshold in half-points: [MS-DOC] sprmCHpsKern
 /// takes no more, so a larger one cannot be saved as DOC.
 pub(crate) const MAX_KERN: i64 = 3276;

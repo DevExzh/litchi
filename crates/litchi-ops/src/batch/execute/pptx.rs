@@ -5,9 +5,15 @@ use litchi_core::FileFormat;
 pub(super) fn candidate(item: &BatchItem<'_>, verb: Verb) -> bool {
     Verb::of(item) == verb
         && match verb {
-            Verb::Add => item.kind.as_deref().is_some_and(|k| {
-                k.eq_ignore_ascii_case("shape") || k.eq_ignore_ascii_case("textbox")
-            }),
+            Verb::Add => {
+                item.kind.as_deref().is_some_and(|k| {
+                    k.eq_ignore_ascii_case("shape") || k.eq_ignore_ascii_case("textbox")
+                }) && !item.props.as_ref().is_some_and(|props| {
+                    props
+                        .iter()
+                        .any(|(k, _)| crate::format::pptx::stacking::key(k.as_str()))
+                })
+            },
             Verb::Remove => item.path.is_some(),
             _ => false,
         }

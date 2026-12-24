@@ -484,7 +484,7 @@ pub struct TableConditionalFormatting {
 }
 
 /// Legacy Word table-cell shading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct CellShading {
     /// Pattern foreground color, or automatic when absent
     pub foreground_color: Option<(u8, u8, u8)>,
@@ -495,7 +495,7 @@ pub struct CellShading {
 }
 
 /// Shading patterns representable by the two-byte DOC `Shd80` structure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum ShadingPattern {
     #[default]

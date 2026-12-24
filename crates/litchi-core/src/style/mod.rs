@@ -3,6 +3,7 @@
 //! This module provides unified style types used across different Office formats.
 
 // Submodule declarations
+pub mod border;
 pub mod color;
 pub mod len;
 pub mod text;
