@@ -204,15 +204,19 @@ impl Xlsx {
         if let Some(commit) = self.remove_lines(&source, &target, limits)? {
             return Ok(commit);
         }
-        let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        if let Some(positions) = super::sheet_write::resolve_sheet_targets(self, &target, limits)? {
+        let budget = limits.max_snapshot_bytes();
+        let native = if let Some(positions) =
+            super::sheet_write::resolve_sheet_targets(self, &target, limits)?
+        {
             check_grid_limits(positions.len(), limits)?;
             self.check_source()?;
+            let mut edit = edit_with_snapshot_limit(&source, budget)?;
             for position in positions {
                 edit.remove(position)
                     .map_err(native_error)?
                     .ok_or_else(|| not_found("the XLSX sheet was not available for removal"))?;
             }
+            edit.commit().map_err(native_error)?
         } else {
             let cells = super::write::admit_targets(
                 self,
@@ -221,19 +225,11 @@ impl Xlsx {
                 limits,
                 Some(&source),
             )?;
-            for group in cells.chunk_by(|a, b| a.sheet == b.sheet) {
-                let mut sheet = edit
-                    .sheet(group[0].sheet)
-                    .map_err(native_error)?
-                    .ok_or_else(|| not_found("the XLSX worksheet was not available"))?;
-                for cell in group {
-                    sheet
-                        .remove(cell.address)
-                        .map_err(super::write::native_error)?;
-                }
-            }
-        }
-        let native = edit.commit().map_err(native_error)?;
+            source.remove_cells(
+                cells.iter().map(|c| (c.sheet, c.address)),
+                xlsx::EditOptions::default().with_max_retained_bytes(budget),
+            )?
+        };
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 
