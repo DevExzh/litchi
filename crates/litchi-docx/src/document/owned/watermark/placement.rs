@@ -184,23 +184,6 @@ impl Mark<'_> {
         let mut shapes = tree.elements.iter().filter(|e| e.is(b"shape"));
         let shared = shapes.any(|e| e.start != shape.start && shape_type(e) == kind);
         let mut cuts = Vec::new();
-        // The paragraph of a gallery that is all a header holds keeps its
-        // properties: take the content control off first, then the shape.
-        if let Some(gallery) = self.gallery
-            && shape.attribute(b"id").is_some_and(shape::named)
-            && tree.children(0).eq([gallery])
-            && let Some(content) = tree.child(gallery, b"sdtContent")
-            && let Some(inner) = tree.child(content, b"p")
-            && tree.children(content).eq([inner])
-            && [gallery, content]
-                .iter()
-                .all(|&i| tree.elements[i].declarations.is_empty())
-        {
-            let (outer, inner) = (&tree.elements[gallery], &tree.elements[inner]);
-            cuts.push((outer.start, inner.start, Vec::new()));
-            cuts.push((inner.end, outer.end, Vec::new()));
-            return shape::apply(xml, cuts);
-        }
         while let Some(parent) = tree.elements[at].parent {
             if self.gallery == Some(at) {
                 break;
@@ -231,7 +214,7 @@ impl Mark<'_> {
                     cuts.push((e.start, e.end, Vec::new()));
                 } else if !(outer.is(b"r") && e.is(b"rPr")
                     || outer.is(b"p") && e.is(b"pPr")
-                    || outer.is(b"sdt") && e.is(b"sdtPr"))
+                    || outer.is(b"sdt") && (e.is(b"sdtPr") || e.is(b"sdtEndPr")))
                 {
                     only = false;
                 }
@@ -244,7 +227,69 @@ impl Mark<'_> {
         let removed = &tree.elements[at];
         // The shape type may lie inside the run that goes.
         cuts.retain(|cut| cut.1 <= removed.start || removed.end <= cut.0);
-        cuts.push((removed.start, removed.end, Vec::new()));
+        cuts.push((removed.start, removed.end, self.kept_paragraph(xml, at)));
         shape::apply(xml, cuts)
     }
+
+    /// What stays in place of element `at`, which a content control for
+    /// watermarks is or holds: its paragraph without the shape, when the
+    /// table cell, header or text box around it would not end with one.
+    #[inline(never)]
+    fn kept_paragraph(&self, xml: &[u8], at: usize) -> Vec<u8> {
+        let tree = self.tree;
+        let content = tree.child(at, b"sdtContent");
+        let paragraph = match content {
+            Some(content) => tree.child(content, b"p"),
+            None => Some(at).filter(|&at| tree.elements[at].is(b"p")),
+        };
+        let (Some(_), Some(paragraph), Some(parent)) =
+            (self.gallery, paragraph, tree.elements[at].parent)
+        else {
+            return Vec::new();
+        };
+        if ends_with_paragraph(tree, parent, at) {
+            return Vec::new();
+        }
+        if content.is_some()
+            && [Some(at), content]
+                .into_iter()
+                .flatten()
+                .any(|i| !tree.elements[i].declarations.is_empty())
+        {
+            // The paragraph may use a prefix that goes with the control.
+            let name = qualified(&tree.elements[parent].prefix, "p");
+            return format!("<{name}/>").into_bytes();
+        }
+        let element = &tree.elements[paragraph];
+        let mut kept = xml[element.start..element.tag_end].to_vec();
+        if let Some(properties) = tree.child(paragraph, b"pPr") {
+            let properties = &tree.elements[properties];
+            kept.extend_from_slice(&xml[properties.start..properties.end]);
+        }
+        kept.extend_from_slice(&xml[element.close..element.end]);
+        kept
+    }
+}
+
+/// Whether the last block in `parent`, apart from `without`, is or ends with a
+/// paragraph.
+fn ends_with_paragraph(tree: &Tree, parent: usize, without: usize) -> bool {
+    let block = |&i: &usize| {
+        i != without
+            && matches!(
+                tree.elements[i].local.as_ref(),
+                b"p" | b"tbl" | b"sdt" | b"sdtContent" | b"customXml" | b"altChunk"
+            )
+    };
+    let mut at = parent;
+    while let Some(last) = tree.children(at).filter(block).last() {
+        if tree.elements[last].is(b"p") {
+            return true;
+        }
+        if tree.elements[last].is(b"tbl") {
+            return false;
+        }
+        at = last;
+    }
+    false
 }

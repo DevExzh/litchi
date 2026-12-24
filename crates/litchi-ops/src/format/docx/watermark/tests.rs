@@ -347,6 +347,18 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
     let style = r#"<w:pPr><w:pStyle w:val="Header"/></w:pPr>"#;
     let block = gallery(&format!("<w:p>{style}{run}</w:p>"));
     let inline = format!("<w:p>{style}{}</w:p>", gallery(run));
+    let ended = block.replace("</w:sdtPr>", "</w:sdtPr><w:sdtEndPr/>");
+    let declared = block.replace("<w:sdt>", r#"<w:sdt xmlns:x="urn:x">"#);
+    let other = "<w:sdt><w:sdtContent><w:p/></w:sdtContent></w:sdt>";
+    let cell = |content: &str| {
+        format!("<w:tbl><w:tr><w:tc><w:tcPr/>{content}</w:tc></w:tr></w:tbl><w:p/>")
+    };
+    let table = "<w:tbl><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>";
+    let text_box = |content: &str| {
+        format!(
+            "<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"
+        )
+    };
     for (inner, left) in [
         (block.repeat(2), format!("<w:p>{style}</w:p>")),
         (block.clone(), format!("<w:p>{style}</w:p>")),
@@ -356,10 +368,70 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
             format!("<w:p>{style}</w:p><w:p/>"),
         ),
         (format!("{block}<w:p/>"), "<w:p/>".to_owned()),
+        // What would not end with a paragraph keeps the one of the control:
+        // a header, a table cell, a text box and another content control.
+        (
+            format!("{table}{block}"),
+            format!("{table}<w:p>{style}</w:p>"),
+        ),
+        (cell(&block), cell(&format!("<w:p>{style}</w:p>"))),
+        (
+            cell(&format!("{table}{block}")),
+            cell(&format!("{table}<w:p>{style}</w:p>")),
+        ),
+        (cell(&format!("<w:p/>{block}")), cell("<w:p/>")),
+        (cell(&format!("{block}{other}")), cell(other)),
+        (
+            cell(&format!(
+                "<w:sdt><w:sdtContent>{block}</w:sdtContent></w:sdt>"
+            )),
+            cell(&format!(
+                "<w:sdt><w:sdtContent><w:p>{style}</w:p></w:sdtContent></w:sdt>"
+            )),
+        ),
+        (text_box(&block), text_box(&format!("<w:p>{style}</w:p>"))),
+        (cell(&ended), cell(&format!("<w:p>{style}</w:p>"))),
+        (cell(&declared), cell("<w:p/>")),
+        (
+            cell(&gallery(&format!("<w:p>{style}{run}</w:p>{table}"))),
+            cell(&gallery(&format!("<w:p>{style}</w:p>{table}"))),
+        ),
     ] {
         let xml = header_xml(&marked_header(&inner).remove(PATH).unwrap());
         let content = xml.split_once('>').unwrap().1;
         assert_eq!(content, format!("{left}</w:hdr>"));
+    }
+}
+
+#[test]
+fn a_replaced_watermark_leaves_no_empty_cell() {
+    let file = marked_header(
+        r##"<w:tbl><w:tr><w:tc><w:tcPr/><w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p></w:sdtContent></w:sdt></w:tc></w:tr></w:tbl><w:p/>"##,
+    );
+    let added = file
+        .add(
+            "/body",
+            NewNode::wire("watermark").prop(Key::wire("text"), "NEW"),
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(values(&added, PATH)["text"], "NEW");
+    assert!(header_xml(&added.remove(PATH).unwrap()).contains("<w:tcPr/><w:p>"));
+}
+
+#[test]
+fn a_dump_names_a_watermark_color_it_leaves_out() {
+    for (fill, warnings) in [("silver", 0), ("infoBackground", 1)] {
+        let file = marked_header(&format!(
+            r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1" fillcolor="{fill}"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p>"#
+        ));
+        let dump = file.dump().unwrap();
+        let about = dump
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("color of the DOCX watermark"));
+        assert_eq!(about.count(), warnings);
+        assert_eq!(values(&replay(&file), PATH)["color"], "#C0C0C0");
     }
 }
 

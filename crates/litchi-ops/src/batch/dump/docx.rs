@@ -82,6 +82,16 @@ pub(super) fn finish(
         Ok(Some(props))
             if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
         {
+            // Every text watermark has a colour; it is absent when the stored
+            // name is not one litchi knows.
+            let has = |key: &'static str| props.get(Key::wire(key)).is_some();
+            if has("text") && !has("color") {
+                warn(
+                    out,
+                    "dump skipped the color of the DOCX watermark, which litchi does not know"
+                        .to_owned(),
+                );
+            }
             out.add("/body", crate::ElementKind::Watermark, props);
         },
         _ => warn(

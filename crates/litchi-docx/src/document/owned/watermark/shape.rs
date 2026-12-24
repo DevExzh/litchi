@@ -113,7 +113,7 @@ pub(super) fn relation<'a>(tree: &'a Tree, i: usize, suffix: &[u8]) -> Option<(&
     Some((std::str::from_utf8(key).ok()?, value))
 }
 
-pub(super) fn named(id: &str) -> bool {
+fn named(id: &str) -> bool {
     [TEXT, PICTURE].iter().any(|s| {
         id.get(..s.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(s))
