@@ -110,7 +110,11 @@ supports.
 On RTF paragraphs, `style` selects an existing style by name or number.
 Heading, Title and Subtitle styles can supply separate fonts for each
 script, kerning and references to existing list numbering. Direct run
-formatting takes precedence. Styles that need an undefined list override,
+formatting takes precedence. In a complete Word paragraph style, missing
+spacing and kerning use the RTF defaults. Sparse styles can inherit them
+from a parent. An outline level of 9 means body text.
+
+Styles that need an undefined list override,
 a character border, patterned character shading, underline color or
 character scaling cannot be applied. Document protection and paragraph
 boundaries inside a continuing group can also prevent the change.
@@ -123,10 +127,13 @@ and `font.hAnsi` separately. Use `font.ea` for East Asian text and
 `font.cs`, `size.cs`, `bold.cs` and `italic.cs` for complex scripts.
 `kern` is the threshold in half-points. The `lang.latin`, `lang.ea` and
 `lang.cs` properties take a Windows language tag such as `ja-JP` or a
-decimal language identifier. Style edits use fonts already in the file.
+decimal language identifier. With proofing disabled, language reads retain
+the language Word saved for when proofing resumes. Style edits use fonts
+already in the file.
 The `font.asciiTheme`, `font.hAnsiTheme`, `font.eaTheme` and `font.csTheme`
 properties select existing theme fonts, for example `majorEastAsia`.
-A dump uses the concrete font names because the new file has its own
+Reapplying a role preserves the font’s character set. A new selection uses
+the role’s base font. A dump uses concrete names because the new file has its own
 font table. Near the RTF event limit, a dump keeps the primary font and
 warns when it omits script settings to allow replay.
 
