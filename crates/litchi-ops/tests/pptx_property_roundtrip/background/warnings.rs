@@ -37,6 +37,11 @@ fn background_warnings_preserve_other_edits_on_all_owners() {
         for path in [PATH, "/slidelayout[1]", "/slidemaster[1]"] {
             for (key, input) in [
                 ("background", "radial:FF0000-0000FF"),
+                ("background", "Radial:FF0000-0000FF"),
+                ("background", "GRADIENT:RADIAL:FF0000-0000FF"),
+                ("background", "noFill"),
+                ("background", "image"),
+                ("background", "phClr"),
                 ("background", "path:FF0000-0000FF"),
                 ("background", "accent1+lumMod50"),
                 ("background", "accent1+lumMod50-FF0000-45"),
