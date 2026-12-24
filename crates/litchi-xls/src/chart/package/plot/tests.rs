@@ -139,6 +139,40 @@ fn excel_legend_coordinates_flags_checksum_and_overlay() {
 }
 
 #[test]
+fn unused_legend_bytes_neither_change_the_checksum_nor_get_lost() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let ranges = sample.ranges();
+    let i = ranges.iter().position(|r| r.kind == LEGEND).unwrap();
+    let (legend, pos) = (ranges[i].body_start, ranges[i + 2].body_start);
+    // The extended layout owns the side; this byte and the upper half of
+    // each Pos coordinate have no meaning.
+    sample.stream[legend + 16] = 0x4b;
+    for (at, bytes) in [(6, [0x4b, 0xa3]), (14, [0xf9, 0x14]), (18, [0x5d, 1])] {
+        sample.stream[pos + at..pos + at + 2].copy_from_slice(&bytes);
+    }
+    // Excel sign-extends a negative offset. Correct the checksum for y1 = -6.
+    sample.stream[pos + 8..pos + 12].copy_from_slice(&[0xfa, 255, 255, 255]);
+    let layout = ranges[i..].iter().find(|r| r.kind == 0x89d).unwrap();
+    let checksum = layout.body_start + 12;
+    sample.stream[checksum..checksum + 4].copy_from_slice(&[0xce, 0xfd, 255, 255]);
+    let before = sample.stream.clone();
+    sample.set(PlotChange::Legend(0));
+    assert!(before == sample.stream);
+
+    let mut expected = sample.records();
+    expected[i].1 = vec![
+        184, 11, 0, 0, 213, 2, 0, 0, 246, 9, 0, 0, 81, 2, 0, 0, 3, 1, 31, 0,
+    ];
+    expected[i + 2].1 = vec![
+        5, 0, 2, 0, 184, 11, 0x4b, 0xa3, 213, 2, 0, 0, 0, 0, 0xf9, 0x14, 0, 0, 0x5d, 1,
+    ];
+    let layout = expected[i..].iter_mut().find(|v| v.0 == 0x89d).unwrap();
+    layout.1[12..18].copy_from_slice(&[147, 9, 0, 0, 6, 0]);
+    sample.set(PlotChange::Legend(3));
+    assert_records(&sample, &expected);
+}
+
+#[test]
 fn excel_classic_and_extended_frame_bytes() {
     let mut classic = Sample::open("ole/xls/SimpleChart.xls", 1);
     let mut expected = classic.records();

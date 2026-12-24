@@ -1,7 +1,7 @@
 //! Classic Excel placement and the layout and overlay used by newer readers.
 use super::{ChartDetails, Patch, PlotChange, Range, Result, refusal, unique};
 use crate::chart::model::Chart;
-use crate::chart::wire::{BEGIN, END, LEGEND, u32_at};
+use crate::chart::wire::{BEGIN, END, LEGEND, i16_at, i32_at, u32_at};
 
 const POS: u16 = 0x104f;
 const LAYOUT: u16 = 0x089d;
@@ -22,6 +22,15 @@ pub(in crate::chart) fn overlay(data: &[u8]) -> Option<bool> {
 
 fn unsupported() -> crate::Error {
     refusal("the existing legend needs one editable position and automatic layout")
+}
+
+// Every coordinate of Pos is a signed 16-bit field followed by two unused
+// bytes. Excel usually sign-extends into them. Preserve anything else there.
+fn put(pos: &mut [u8], at: usize, value: i32) -> Result<()> {
+    let extended = i32_at(pos, at)? == i32::from(i16_at(pos, at)?);
+    let len = if extended { 4 } else { 2 };
+    pos[at..at + len].copy_from_slice(&value.to_le_bytes()[..len]);
+    Ok(())
 }
 
 pub(super) fn patch(
@@ -45,7 +54,9 @@ pub(super) fn patch(
         .as_ref()
         .ok_or_else(|| refusal("the chart has no legend to edit"))?;
     let side = details.legend_position(legend);
-    if change == PlotChange::Legend(side) && (legend.position == 7 || legend.position == side) {
+    // The byte of the classic record is unused beside an extended layout,
+    // but a different side there would still move the legend in LibreOffice.
+    if change == PlotChange::Legend(side) && (legend.position > 4 || legend.position == side) {
         return Ok((0..0, Vec::new()));
     }
     let r = unique(records, LEGEND)?;
@@ -93,7 +104,9 @@ pub(super) fn patch(
     let mut bytes = input[start..end].to_vec();
     // The two automatic coordinate flags change together and cancel in
     // SimpleCheckSum. The attached frame and its size remain untouched.
-    if (bytes[18] & 12 != 0 && bytes[18] & 12 != 12) || !matches!(legend.position, 0..=4 | 7) {
+    if (bytes[18] & 12 != 0 && bytes[18] & 12 != 12)
+        || (layout.is_none() && !matches!(legend.position, 0..=4 | 7))
+    {
         return Err(unsupported());
     }
     bytes[16] = side;
@@ -108,7 +121,8 @@ pub(super) fn patch(
     let (mut w, mut h) = (legend.width.clamp(0, 4000), legend.height.clamp(0, 4000));
     if transpose || bytes[at + 2] == 2 {
         bytes[at + 2] = 2;
-        bytes[at + 12..at + 20].fill(0);
+        put(&mut bytes[at..], 12, 0)?;
+        put(&mut bytes[at..], 16, 0)?;
         if vertical {
             (w, h) = (1000, w.max(h));
         } else {
@@ -125,10 +139,12 @@ pub(super) fn patch(
         0 => 4000 - h,
         _ => (4000 - h) / 2,
     };
-    let delta = u32_at(&bytes, at + 4)? ^ u32_at(&bytes, at + 8)? ^ x as u32 ^ y as u32;
+    let old = i32::from(i16_at(&bytes, at + 4)? ^ i16_at(&bytes, at + 8)?);
+    let delta = (old ^ x ^ y) as u32;
     bytes[..4].copy_from_slice(&x.to_le_bytes());
     bytes[4..8].copy_from_slice(&y.to_le_bytes());
-    bytes.copy_within(..8, at + 4);
+    put(&mut bytes[at..], 4, x)?;
+    put(&mut bytes[at..], 8, y)?;
     if let Some(l) = layout {
         let at = l.body_start - start;
         if details.legend_layout.is_none()
