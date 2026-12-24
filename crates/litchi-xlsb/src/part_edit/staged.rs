@@ -1,8 +1,7 @@
 //! Staging with the source workbook projection and publication policy.
 
 use super::{
-    Arc, BTreeSet, BlobPart, Error, OpcPackage, PackURI, Package, PartPatch, Result, Workbook,
-    invalid,
+    Arc, BlobPart, Error, OpcPackage, PackURI, Package, PartPatch, Result, Workbook, invalid,
 };
 use litchi_opc::Part;
 
@@ -25,11 +24,7 @@ pub(crate) enum Publication {
 #[derive(Debug, Clone)]
 pub(crate) struct Staged {
     source: Package,
-    staged: Option<OpcPackage>,
-    touched: BTreeSet<String>,
-    /// Whether a whole-graph operation ran, so the commit compares every
-    /// part instead of the touched ones.
-    all: bool,
+    staged: litchi_opc::patch::Staged,
     publication: Publication,
 }
 
@@ -38,9 +33,7 @@ impl Staged {
     pub(crate) fn of_package(package: &Package) -> Result<Self> {
         Ok(Self {
             source: package.clone(),
-            staged: None,
-            touched: BTreeSet::new(),
-            all: false,
+            staged: Default::default(),
             publication: Publication::Reparse,
         })
     }
@@ -65,35 +58,20 @@ impl Staged {
 
     /// The staged OPC graph.
     pub(crate) fn opc(&self) -> &OpcPackage {
-        self.staged
-            .as_ref()
-            .unwrap_or_else(|| self.source.opc_package())
-    }
-
-    fn detach(&mut self) -> &mut OpcPackage {
-        let source = &self.source;
-        self.staged
-            .get_or_insert_with(|| source.opc_package().clone())
+        self.staged.opc(self.source.opc_package())
     }
 
     /// The staged OPC graph for a change: refuses a signed package first.
     /// The caller records every part it changes with [`Self::touch`].
     pub(crate) fn opc_mut(&mut self) -> Result<&mut OpcPackage> {
-        crate::signature_policy::ensure_unsigned(self.opc())?;
-        Ok(self.detach())
+        self.staged.opc_mut(
+            self.source.opc_package(),
+            crate::signature_policy::ensure_unsigned,
+        )
     }
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
-        // Record the physical member name for patch replay, even when a
-        // relationship uses different case or the member was just removed.
-        let stored = self
-            .opc()
-            .part_metadata(name)
-            .or_else(|| self.source.opc_package().part_metadata(name))
-            .map_or(name, |part| part.partname())
-            .as_str()
-            .to_owned();
-        self.touched.insert(stored);
+        self.staged.touch(self.source.opc_package(), name);
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy
@@ -104,18 +82,13 @@ impl Staged {
         &mut self,
         operation: impl FnOnce(&mut OpcPackage) -> Result<T>,
     ) -> Result<T> {
-        let mut candidate = self.opc().clone();
-        let value = operation(&mut candidate)?;
-        self.staged = Some(candidate);
-        self.all = true;
-        Ok(value)
+        self.staged
+            .update(self.source.opc_package(), None, operation)
     }
 
     /// Discard every staged change.
     pub(crate) fn reset(&mut self) {
-        self.staged = None;
-        self.touched.clear();
-        self.all = false;
+        self.staged = Default::default();
     }
 
     pub(crate) fn worksheet(&self, sheet: usize) -> Result<PackURI> {
@@ -193,19 +166,19 @@ impl Staged {
         self,
         max_snapshot_bytes: Option<usize>,
     ) -> Result<(Package, PartPatch)> {
-        let Some(staged) = self.staged else {
+        let Some((staged, names)) = self.staged.finish() else {
             return Ok((self.source, PartPatch::default()));
         };
         let staged = Arc::new(staged);
-        let patch = if self.all {
-            PartPatch::capture_all(self.source.opc_shared(), &staged, max_snapshot_bytes)?
-        } else {
+        let patch = if let Some(names) = names {
             PartPatch::capture(
                 self.source.opc_shared(),
                 &staged,
-                &self.touched,
+                &names,
                 max_snapshot_bytes,
             )?
+        } else {
+            PartPatch::capture_all(self.source.opc_shared(), &staged, max_snapshot_bytes)?
         };
         if patch.is_noop() {
             return Ok((self.source, patch));

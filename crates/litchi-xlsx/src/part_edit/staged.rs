@@ -1,6 +1,6 @@
 //! Staged workbook operations and retained endpoint admission.
 
-use super::{BTreeSet, Error, OpcPackage, PackURI, Package, PartPatch, Result, invalid};
+use super::{Error, OpcPackage, PackURI, Package, PartPatch, Result, invalid};
 use crate::workbook::EditOptions;
 
 /// A staged part-level edit of one [`Package`].
@@ -11,12 +11,8 @@ use crate::workbook::EditOptions;
 pub(crate) struct Staged {
     operation: &'static str,
     source: Package,
-    staged: Option<OpcPackage>,
-    touched: BTreeSet<String>,
+    staged: litchi_opc::patch::Staged,
     max_retained_bytes: Option<usize>,
-    /// Whether a whole-graph operation ran, so the commit compares every
-    /// part instead of the touched ones.
-    all: bool,
 }
 
 impl Staged {
@@ -35,41 +31,25 @@ impl Staged {
         Ok(Self {
             operation,
             source: package.clone(),
-            staged: None,
-            touched: BTreeSet::new(),
+            staged: Default::default(),
             max_retained_bytes: options.max_retained_bytes_value(),
-            all: false,
         })
     }
 
     /// The staged OPC graph.
     pub(crate) fn opc(&self) -> &OpcPackage {
-        self.staged.as_ref().unwrap_or_else(|| self.source.opc())
-    }
-
-    fn detach(&mut self) -> &mut OpcPackage {
-        let source = &self.source;
-        self.staged.get_or_insert_with(|| source.opc().clone())
+        self.staged.opc(self.source.opc())
     }
 
     /// The staged OPC graph for a change: refuses a signed package first.
     /// The caller records every part it changes with [`Self::touch`].
     pub(crate) fn opc_mut(&mut self) -> Result<&mut OpcPackage> {
-        crate::signature_policy::ensure_unsigned(self.opc())?;
-        Ok(self.detach())
+        self.staged
+            .opc_mut(self.source.opc(), crate::signature_policy::ensure_unsigned)
     }
 
     pub(crate) fn touch(&mut self, name: &PackURI) {
-        // Record the physical member name for patch replay, even when a
-        // relationship uses different case or the member was just removed.
-        let stored = self
-            .opc()
-            .part_metadata(name)
-            .or_else(|| self.source.opc().part_metadata(name))
-            .map_or(name, |part| part.partname())
-            .as_str()
-            .to_owned();
-        self.touched.insert(stored);
+        self.staged.touch(self.source.opc(), name);
     }
 
     /// Run one whole-graph operation on a copy of the staged graph; the copy
@@ -80,11 +60,7 @@ impl Staged {
         &mut self,
         operation: impl FnOnce(&mut OpcPackage) -> Result<T>,
     ) -> Result<T> {
-        let mut candidate = self.opc().clone();
-        let value = operation(&mut candidate)?;
-        self.staged = Some(candidate);
-        self.all = true;
-        Ok(value)
+        self.staged.update(self.source.opc(), None, operation)
     }
 
     /// Run one operation that changes at most the part `name` on a copy of
@@ -95,24 +71,18 @@ impl Staged {
         name: &PackURI,
         operation: impl FnOnce(&mut OpcPackage) -> Result<T>,
     ) -> Result<T> {
-        let mut candidate = self.opc().clone();
-        let value = operation(&mut candidate)?;
-        self.staged = Some(candidate);
-        self.touch(name);
-        Ok(value)
+        self.staged.update(self.source.opc(), Some(name), operation)
     }
 
     /// Whether no change detached the staged graph yet.
     #[cfg(test)]
     pub(crate) const fn staged_is_shared(&self) -> bool {
-        self.staged.is_none()
+        self.staged.is_shared()
     }
 
     /// Discard every staged change.
     pub(crate) fn reset(&mut self) {
-        self.staged = None;
-        self.touched.clear();
-        self.all = false;
+        self.staged = Default::default();
     }
 
     /// The part name of the worksheet at catalog position `sheet`; refuses a
@@ -171,15 +141,17 @@ impl Staged {
     /// staging returns the source package. A changed staging of a signed
     /// package is refused with [`Error::Signed`].
     pub(crate) fn commit(self) -> Result<(Package, PartPatch)> {
-        let Some(staged) = self.staged else {
+        let Some((staged, names)) = self.staged.finish() else {
             return Ok((self.source, PartPatch::default()));
         };
         let source = self.source;
+        let all = names.is_none();
+        let touched = names.unwrap_or_default();
         let mut endpoint_charge = None;
         let mut estimated_names = None;
         let target = if let Some(maximum) = self.max_retained_bytes {
             let estimate =
-                PartPatch::estimate_retained_bytes(source.opc(), &staged, &self.touched, self.all)?;
+                PartPatch::estimate_retained_bytes(source.opc(), &staged, &touched, all)?;
             // Build the exact target owner once, before patch capture, so the
             // admission charge covers the real source and target endpoints
             // rather than assuming the edit preserves package size. A zero
@@ -205,7 +177,7 @@ impl Staged {
                 }));
             }
             endpoint_charge = Some((source_bytes, target_bytes));
-            if self.all {
+            if all {
                 estimated_names = Some(estimate.changed_names);
             }
             Some(target)
@@ -214,10 +186,10 @@ impl Staged {
         };
         let patch = if let Some(names) = estimated_names {
             PartPatch::capture(source.opc(), &staged, &names)?
-        } else if self.all {
+        } else if all {
             PartPatch::capture_all(source.opc(), &staged)?
         } else {
-            PartPatch::capture(source.opc(), &staged, &self.touched)?
+            PartPatch::capture(source.opc(), &staged, &touched)?
         };
         if patch.is_noop() {
             return Ok((source, patch));

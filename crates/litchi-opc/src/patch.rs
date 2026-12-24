@@ -4,7 +4,9 @@
 //! before publishing a candidate graph.
 
 mod graph;
+mod staged;
 pub use graph::GraphPatch;
+pub use staged::Staged;
 
 /// Failure when replaying a change against a package.
 #[derive(Debug, thiserror::Error)]
