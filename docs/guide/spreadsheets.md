@@ -9,7 +9,7 @@ writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
 Before sharing an edited XLS workbook, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 ## Cells and sheets by path
 
@@ -337,6 +337,27 @@ reference can vary in letter case when the change works in both directions
 one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
+
+## XLSX shape and picture effects
+
+Use these properties when adding or editing a shape or picture, for example
+at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
+Set an effect to `none`, `false` or null to clear it.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `glow` | `accent1-8-75` | Theme or RGB color, radius in points and opacity in percent |
+| `shadow` | `000000-4-45-3-40` | Outer shadow color, blur in points, angle in degrees, distance in points and opacity in percent |
+| `reflection` | `half` | `tight`, `half` or `full` |
+| `softEdge` | `2pt` | Radius in points |
+
+For `glow` and `shadow`, a color alone uses the default dimensions. Use
+`true` for the default color as well. Shapes also accept a linear
+`gradientFill` such as `FF0000-0000FF:45` or
+`FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
+`gradientFill` in a command. Each replaces the other. Set `hyperlink` on
+a shape to an external target. Use `none` or null to clear the link or
+gradient. A dump omits worksheet drawings.
 
 ## XLSX data bars
 

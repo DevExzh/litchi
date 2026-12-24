@@ -3,6 +3,7 @@
 use super::{
     RevisionEditor, SPRM_C_PIC_LOCATION, corrupted, fib_pair, main_drawing, picture_pib, slice,
 };
+use crate::body_text::DrawingDependency;
 use crate::package::Result;
 use litchi_odraw::image::{Blip, Block, Entry, Id, Storage};
 use litchi_odraw::{Record, RecordKind};
@@ -141,6 +142,24 @@ fn replace_block(
 /// ([MS-DOC] 2.9.90): `LINK` and `EMBED`.
 const OBJECT_FIELD_TYPES: [u8; 2] = [0x38, 0x3A];
 
+// DggInfo contains the drawing group followed by story-labelled drawings.
+// An FBSE claiming one reference can serve both the body and a header.
+fn exclusive_picture(mut drawing: &[u8], pib: Id) -> bool {
+    let index = usize::from(pib.get());
+    let mut counts = vec![0; index + 1];
+    while !drawing.is_empty() {
+        let Ok((_, len)) = Record::parse(drawing, 0, Default::default()) else {
+            return false;
+        };
+        if litchi_odraw::image::count_references(&drawing[..len], &mut counts).is_err() {
+            return false;
+        }
+        // main_drawing already validated each following story label.
+        drawing = drawing.get(len + 1..).unwrap_or_default();
+    }
+    counts[index] == 1
+}
+
 impl RevisionEditor {
     /// Whether the main-story picture character at `cp` is the cached preview
     /// of an embedded or linked object: its run is marked as an object, or it
@@ -182,33 +201,34 @@ impl RevisionEditor {
         cp: u32,
         shape: Option<u32>,
         data: &[u8],
-    ) -> Result<Option<bool>> {
+    ) -> Result<std::result::Result<bool, DrawingDependency>> {
+        let unsupported = DrawingDependency::UnsupportedPictureGraph;
         let end = cp
             .checked_add(1)
             .ok_or_else(|| corrupted("picture CP overflows"))?;
         if end > self.main_ccp {
-            return Ok(None);
+            return Ok(Err(unsupported));
         }
         let marker = self.decode_text_range(cp, end)?;
         if self.is_object_preview(cp)? {
-            return Ok(None);
+            return Ok(Err(unsupported));
         }
         let mut candidate = self.clone();
         if let Some(id) = shape {
             if marker != "\x08" {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let (offset, len) = fib_pair(&self.word, 40)?;
             let anchors =
                 crate::parts::spa::parse_plcf_spa(slice(&self.table, offset, len, "PlcfSpaMom")?)?;
             if !anchors.iter().any(|a| a.cp == cp && a.spa.shape_id == id) {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let (offset, len) = fib_pair(&self.word, crate::shape::FIB_INDEX_DGG_INFO)?;
             let drawing = slice(&self.table, offset, len, "DggInfo")?;
             let main = main_drawing(drawing)?;
             let Some(selected) = main.shapes.iter().find(|s| s.id() == id) else {
-                return Ok(None);
+                return Ok(Err(unsupported));
             };
             let pib = Id::new(picture_pib(selected)?).map_err(|e| corrupted(e.to_string()))?;
             let (group, _) = Record::parse(drawing, 0, Default::default())
@@ -217,10 +237,10 @@ impl RevisionEditor {
                 litchi_odraw::image::store(&drawing[..group.data().len() + 8], Default::default())
                     .map_err(|e| corrupted(e.to_string()))?
             else {
-                return Ok(None);
+                return Ok(Err(unsupported));
             };
             let Some(block) = store.get(pib).map_err(|e| corrupted(e.to_string()))? else {
-                return Ok(None);
+                return Ok(Err(unsupported));
             };
             let changed = replace_block(
                 block,
@@ -232,19 +252,22 @@ impl RevisionEditor {
                 true,
             )?;
             if changed != Some(true) {
-                return Ok(changed);
+                return Ok(changed.ok_or(unsupported));
+            }
+            if !exclusive_picture(drawing, pib) {
+                return Ok(Err(DrawingDependency::PictureGraphCollision));
             }
         } else {
             if marker != "\x01" {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let offset = self.picture_location_at_cp(cp)? as usize;
             let stream = self.data();
             let Some(fields) = crate::image::PictureFields::try_parse(stream, offset) else {
-                return Ok(None);
+                return Ok(Err(unsupported));
             };
             if !matches!(fields.mm, 0x64 | 0x66) {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let size =
                 usize::try_from(fields.lcb).map_err(|_| corrupted("negative PICF length"))?;
@@ -264,12 +287,12 @@ impl RevisionEditor {
             let (sp, consumed) = Record::parse(block, pos, Default::default())
                 .map_err(|e| corrupted(e.to_string()))?;
             if sp.kind() != RecordKind::SpContainer {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let (record, used) = Record::parse(block, pos + consumed, Default::default())
                 .map_err(|e| corrupted(e.to_string()))?;
             if pos + consumed + used != block.len() {
-                return Ok(None);
+                return Ok(Err(unsupported));
             }
             let picture = if record.raw_kind() == 0xf007 {
                 Block::Entry(
@@ -293,7 +316,7 @@ impl RevisionEditor {
                 false,
             )?;
             if changed != Some(true) {
-                return Ok(changed);
+                return Ok(changed.ok_or(unsupported));
             }
             let pos = u32::try_from(candidate.data().len())
                 .map_err(|_| corrupted("picture Data offset exceeds u32"))?;
@@ -305,6 +328,6 @@ impl RevisionEditor {
         candidate.patch_sizes()?;
         candidate.commit()?;
         *self = candidate;
-        Ok(Some(true))
+        Ok(Ok(true))
     }
 }

@@ -4,6 +4,7 @@ mod action_extras;
 pub(super) mod animation;
 mod background;
 mod comments;
+mod drawing_order;
 #[cfg(feature = "equation")]
 mod equation;
 mod links;
@@ -76,16 +77,22 @@ pub struct Edit {
     /// Slide payloads this transaction read back as a complete scene when it
     /// staged them, by part name.
     ///
-    /// A record is a `Weak`, so it pins no payload, and it vouches only for
+    /// A record holds a `Weak`, so it pins no payload, and it vouches only for
     /// the exact allocation it names: a payload replaced or mutated in place
     /// since then no longer matches (`Arc::make_mut` on a sole owner
     /// disassociates weak references). Commit consults it to avoid reading
     /// the same bytes as a scene a second time; a miss is the ordinary read.
-    scene_read: HashMap<PackURI, Weak<Vec<u8>>>,
+    scene_read: HashMap<PackURI, SceneRead>,
     /// The published snapshot and generic patch of a staged slide plan that
     /// was this edit's first change. Commit publishes them directly while the
     /// staged graph is still exactly the plan's candidate.
     planned: Option<(Snapshot, Patch)>,
+}
+
+#[derive(Clone)]
+struct SceneRead {
+    payload: Weak<Vec<u8>>,
+    preserve_xml: bool,
 }
 
 /// The edit-only state retained by [`Package::edit`](crate::Package::edit)
@@ -333,8 +340,13 @@ impl Edit {
         {
             return;
         }
-        self.scene_read
-            .insert(part_name.clone(), Arc::downgrade(&payload));
+        self.scene_read.insert(
+            part_name.clone(),
+            SceneRead {
+                payload: Arc::downgrade(&payload),
+                preserve_xml: false,
+            },
+        );
     }
 
     /// Immutable source root for this transaction.
@@ -1378,6 +1390,22 @@ impl Edit {
         shape: litchi_core::Position,
         sites: [Option<(u32, u32)>; 2],
     ) -> Result<bool> {
+        self.edit_connector_connections(slide, shape, sites.map(|site| site.map(Some)))
+    }
+
+    /// Update each connector end independently. An omitted change preserves
+    /// that end, `Some(None)` detaches it, and a pair supplies the target ID
+    /// and the zero-based connection site.
+    ///
+    /// # Errors
+    /// Returns an error for an ambiguous or missing target, a self-connection,
+    /// or a connector without editable nonvisual properties.
+    pub fn edit_connector_connections(
+        &mut self,
+        slide: usize,
+        shape: litchi_core::Position,
+        sites: [Option<Option<(u32, u32)>>; 2],
+    ) -> Result<bool> {
         let selected = self.resolve_slide(slide.into())?;
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
@@ -1386,7 +1414,7 @@ impl Edit {
         if scene.is_rewritten() || !matches!(target, crate::shape::Shape::Connector(_)) {
             return Err(invalid("expected an editable connector"));
         }
-        for &(id, _) in sites.iter().flatten() {
+        for &(id, _) in sites.iter().flatten().flatten() {
             if target.id() == Some(id) || scene.iter().filter(|s| s.id() == Some(id)).count() != 1 {
                 return Err(invalid(
                     "a connection must identify one other drawing on the slide",
@@ -3314,7 +3342,7 @@ fn compact_changed_slides(
     working: &mut OpcPackage,
     source: &OpcPackage,
     slides: &[Slide],
-    scene_read: &HashMap<PackURI, Weak<Vec<u8>>>,
+    scene_read: &HashMap<PackURI, SceneRead>,
 ) -> Result<()> {
     compact_changed_slides_with_limits(
         working,
@@ -3329,7 +3357,7 @@ fn compact_changed_slides_with_limits(
     working: &mut OpcPackage,
     source: &OpcPackage,
     slides: &[Slide],
-    scene_read: &HashMap<PackURI, Weak<Vec<u8>>>,
+    scene_read: &HashMap<PackURI, SceneRead>,
     shape_limits: crate::shape::Limits,
 ) -> Result<()> {
     for slide in slides {
@@ -3346,15 +3374,21 @@ fn compact_changed_slides_with_limits(
         // A payload the transaction already read back as a complete scene
         // cannot fail that read now, so it is read again only if compaction
         // changes a byte and the two scenes must be compared.
-        let staged_scene_read = scene_read
-            .get(&slide.part_name)
-            .and_then(Weak::upgrade)
-            .is_some_and(|read| std::ptr::eq(read.as_slice(), after_blob));
-        let expected = if staged_scene_read {
+        let staged_scene_read = scene_read.get(&slide.part_name).filter(|read| {
+            read.payload
+                .upgrade()
+                .is_some_and(|value| std::ptr::eq(value.as_slice(), after_blob))
+        });
+        let expected = if let Some(read) = staged_scene_read {
             debug_assert!(
                 shape_semantics_with_limits(after.blob(), shape_limits).is_ok(),
                 "a staged slide recorded as read back fails the scene read"
             );
+            // A move only permutes source spans. Compaction would also
+            // rewrite whitespace in unrelated or unselected markup.
+            if read.preserve_xml {
+                continue;
+            }
             None
         } else {
             Some(compaction_scene_with_limits(after.blob(), shape_limits)?)
@@ -4833,7 +4867,13 @@ mod compaction_tests {
         // A record naming the source allocation, not the staged one.
         let stale = blob(snapshot.package.as_ref(), edited);
         let mut records = std::collections::HashMap::new();
-        records.insert(edited.part_name.clone(), Arc::downgrade(&stale));
+        records.insert(
+            edited.part_name.clone(),
+            super::SceneRead {
+                payload: Arc::downgrade(&stale),
+                preserve_xml: false,
+            },
+        );
         take_scene_reads();
         compact_changed_slides(
             &mut working,

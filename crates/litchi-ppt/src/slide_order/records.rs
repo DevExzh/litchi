@@ -24,6 +24,8 @@ pub(crate) enum Owner {
     Document,
     /// The root Pictures stream containing delayed OfficeArt BLIPs.
     Pictures,
+    /// A first BLIP creates this stream. Its inverse restores absence.
+    NewPictures,
     /// The slide at this position of the artifact's own slide list.
     Slide(Position),
     /// The persisted record with this persist identifier, such as a master.
@@ -92,7 +94,9 @@ impl Replacement {
 
 fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
     match owner {
-        Owner::Pictures => Err(super::invalid_durable_patch("Pictures is a stream")),
+        Owner::Pictures | Owner::NewPictures => {
+            Err(super::invalid_durable_patch("Pictures is a stream"))
+        },
         Owner::Document => Ok(snapshot.document_persist_id),
         Owner::Slide(position) => snapshot
             .document
@@ -107,7 +111,7 @@ fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
 /// The current exact bytes of one owner in `snapshot`.
 pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>> {
     match owner {
-        Owner::Pictures => super::picture_stream(snapshot),
+        Owner::Pictures | Owner::NewPictures => super::picture_stream(snapshot),
         Owner::Document => Ok(snapshot.document.bytes().to_vec()),
         Owner::Slide(_) => persisted_record(snapshot, owner_persist_id(snapshot, owner)?),
         Owner::Persist(persist_id) => persisted_object_record(snapshot, persist_id),
@@ -204,16 +208,25 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     )?;
     let mut related = None;
     for rewrite in rewrites {
-        if rewrite.owner == Owner::Pictures {
-            if related.is_some() || editor.presentation_stream("Pictures") != Some(&*rewrite.before)
-            {
+        if matches!(rewrite.owner, Owner::Pictures | Owner::NewPictures) {
+            let added = rewrite.owner == Owner::NewPictures;
+            let expected = if added && rewrite.before.is_empty() {
+                None
+            } else {
+                Some(rewrite.before.as_ref())
+            };
+            if related.is_some() || editor.presentation_stream("Pictures") != expected {
                 return Err(PackageError::Corrupted(
                     "PPT picture stream changed before publication".into(),
                 )
                 .into());
             }
             let path = editor.presentation_stream_path("Pictures");
-            editor.replace_presentation_stream("Pictures", rewrite.after.to_vec())?;
+            if added && rewrite.after.is_empty() {
+                editor.undo_pictures_stream();
+            } else {
+                editor.replace_presentation_stream("Pictures", rewrite.after.to_vec())?;
+            }
             related = Some((path, Cow::Borrowed(rewrite.after.as_ref())));
             continue;
         }
@@ -243,13 +256,19 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         related = Some((path, Cow::Owned(updated)));
     }
     let bytes = editor.finish()?;
-    crate::font::validate_streams(
-        snapshot.bytes(),
-        &bytes,
-        related
-            .as_ref()
-            .map(|(path, bytes)| (path.as_slice(), bytes.as_ref())),
-    )?;
+    if rewrites.iter().any(|r| r.owner == Owner::NewPictures) {
+        // A first picture adds the Pictures stream. Its contents are
+        // independently checked against the staged rewrite below.
+        super::validate_unrelated_picture_publication(snapshot.bytes(), &bytes)?;
+    } else {
+        crate::font::validate_streams(
+            snapshot.bytes(),
+            &bytes,
+            related
+                .as_ref()
+                .map(|(path, bytes)| (path.as_slice(), bytes.as_ref())),
+        )?;
+    }
     let published = Snapshot::from_bytes_with_options(bytes, snapshot.open_options())?;
     if published.document.slides() != snapshot.document.slides()
         && !same_outline_content(snapshot, &published)
@@ -298,6 +317,7 @@ pub(crate) fn durable_operation(
 fn owner_label(owner: Owner) -> String {
     match owner {
         Owner::Pictures => "pictures".to_owned(),
+        Owner::NewPictures => "new-pictures".to_owned(),
         Owner::Document => "document".to_owned(),
         Owner::Slide(position) => format!("slide:{}", position.get()),
         Owner::Persist(persist_id) => format!("persist:{persist_id}"),
@@ -305,6 +325,9 @@ fn owner_label(owner: Owner) -> String {
 }
 
 fn parse_owner(label: &str) -> Result<Owner> {
+    if label == "new-pictures" {
+        return Ok(Owner::NewPictures);
+    }
     if label == "pictures" {
         return Ok(Owner::Pictures);
     }
