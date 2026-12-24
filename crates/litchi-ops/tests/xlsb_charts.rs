@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use litchi_core::FileFormat;
 use litchi_ops::{Code, File, Key, NewNode, Props, create, open_bytes, props};
 
+#[path = "xlsb_charts/dump.rs"]
+mod dump;
 #[path = "xlsb_charts/package.rs"]
 mod package;
 

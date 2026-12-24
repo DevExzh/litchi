@@ -4,6 +4,7 @@
 //! module resolves the paths, reads the cells and publishes one worksheet
 //! drawing transaction.
 
+mod dump;
 pub(crate) mod run;
 
 use super::super::XlsbEditor;
@@ -25,6 +26,8 @@ struct Book<'a> {
     /// Whether the workbook has a theme and how many charts the sheet has,
     /// when a transaction that holds more than the file knows them.
     staged: Option<(bool, usize)>,
+    /// Whether a chart took the cached result of a formula.
+    read_formula: std::cell::Cell<bool>,
 }
 
 impl<'a> Book<'a> {
@@ -34,6 +37,7 @@ impl<'a> Book<'a> {
             sheet,
             editor: OnceLock::new(),
             staged: None,
+            read_formula: std::cell::Cell::new(false),
         }
     }
 
@@ -67,7 +71,11 @@ impl Host for Book<'_> {
             return Ok(None);
         };
         let grid = Grid::from_handle(&handle)?;
-        Ok(Some(Box::new(SheetCells { handle, grid })))
+        Ok(Some(Box::new(SheetCells {
+            handle,
+            grid,
+            read_formula: &self.read_formula,
+        })))
     }
 
     fn has_theme(&self) -> Result<bool> {
@@ -88,12 +96,13 @@ impl Host for Book<'_> {
     }
 }
 
-struct SheetCells {
+struct SheetCells<'a> {
     handle: SheetHandle,
     grid: Grid,
+    read_formula: &'a std::cell::Cell<bool>,
 }
 
-impl SheetCells {
+impl SheetCells<'_> {
     fn cell(&self, row: u32, column: u32) -> Result<Option<&xlsb::Cell>> {
         self.grid.record((row, column))
     }
@@ -114,15 +123,19 @@ fn stored(value: &litchi_core::sheet::CellValue) -> Stored {
     }
 }
 
-impl Cells for SheetCells {
+impl Cells for SheetCells<'_> {
     fn name(&self) -> &str {
         self.handle.name()
     }
 
     fn stored(&self, row: u32, column: u32) -> Result<Stored> {
-        Ok(self
-            .cell(row, column)?
-            .map_or(Stored::Empty, |cell| stored(cell.value())))
+        let Some(cell) = self.cell(row, column)? else {
+            return Ok(Stored::Empty);
+        };
+        if matches!(cell.value(), litchi_core::sheet::CellValue::Formula { .. }) {
+            self.read_formula.set(true);
+        }
+        Ok(stored(cell.value()))
     }
 
     fn format_code(&self, row: u32, column: u32) -> Result<String> {

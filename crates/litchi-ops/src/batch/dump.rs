@@ -384,6 +384,8 @@ struct Out {
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
+    #[cfg(feature = "xlsb")]
+    xlsb_charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
@@ -446,6 +448,8 @@ impl Out {
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
+            #[cfg(feature = "xlsb")]
+            xlsb_charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
@@ -2077,6 +2081,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
+        std::mem::take(&mut out.xlsb_charts).emit(out);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {

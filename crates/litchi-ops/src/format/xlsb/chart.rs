@@ -52,7 +52,7 @@ impl ChartItem {
         self.part.get()
     }
 
-    fn with_child(&self, child: usize) -> Self {
+    pub(super) fn with_child(&self, child: usize) -> Self {
         Self {
             chart: self.chart,
             part: Arc::clone(&self.part),
@@ -175,15 +175,20 @@ pub(super) fn list(sheet: &Sheet) -> Result<Vec<ChartItem>> {
         .charts()?
         .into_iter()
         .enumerate()
-        .map(|(index, part)| ChartItem {
-            chart: u32::try_from(index).unwrap_or(u32::MAX),
-            cells: cells(part.placement),
-            part: Arc::new(plot::Part::new(part.xml, |xml| {
-                xlsb::drawing::edit::plot_properties(xml).ok()
-            })),
-            child: 0,
-        })
+        .map(|(index, part)| item(index, part.placement, part.xml))
         .collect())
+}
+
+/// The chart at `index` of its worksheet.
+pub(super) fn item(index: usize, placement: Option<Placement>, xml: Vec<u8>) -> ChartItem {
+    ChartItem {
+        chart: u32::try_from(index).unwrap_or(u32::MAX),
+        cells: cells(placement),
+        part: Arc::new(plot::Part::new(xml, |xml| {
+            xlsb::drawing::edit::plot_properties(xml).ok()
+        })),
+        child: 0,
+    }
 }
 
 /// Resolve a chart step under a worksheet.
