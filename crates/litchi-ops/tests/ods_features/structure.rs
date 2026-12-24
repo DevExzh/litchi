@@ -40,6 +40,8 @@ fn functions_and_relative_names_keep_their_meaning() {
     assert!(moved.contains("$S.B4:.$D$5"));
     let renamed = xml(&f.set("/S", props! {Key::wire("name")=>"New"}).must());
     assert!(renamed.contains("$New.$D$2"));
+    let plain = input("", "", &rows, "", names);
+    assert!(xml(&plain.set("/S", props! {Key::wire("name")=>"New"}).must()).contains("$New.$D$2"));
 }
 
 #[test]

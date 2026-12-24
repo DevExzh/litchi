@@ -202,8 +202,9 @@ impl Grid<'_> {
                         let at = if rows { r } else { c };
                         // A rule anchored at a deleted or moved line still applies
                         // to the survivors, with the same relative offsets.
-                        origin.fixed_offsets |= matches!(action, Action::Move { .. })
-                            || origin.local && action == Action::Remove(at);
+                        origin.fixed_offsets |= origin.local
+                            && (matches!(action, Action::Move { .. })
+                                || action == Action::Remove(at));
                     }
                 }
             }
@@ -217,13 +218,16 @@ impl Grid<'_> {
                         _ => continue,
                     },
                     "table:name" if named || validation => continue,
-                    "style:apply-style-name" if map=>continue,
-                    "table:formula" if deleted=>continue,
+                    "style:apply-style-name" if map => continue,
+                    "table:formula" if deleted => continue,
                     "table:content-validation-name" => continue,
-                    _ if validation && includes_name(b"table:allow-empty-cell table:display-list table:title table:message-type table:display",key.as_bytes())=>continue,
+                    _ if validation && includes_name(
+                        b"table:allow-empty-cell table:display-list table:title table:message-type table:display",
+                        key.as_bytes(),
+                    ) => continue,
                     "calcext:apply-style-name" if conditional => continue,
                     "calcext:base-cell-address" | "table:base-cell-address" | "style:base-cell-address" => {
-                        if origin.fixed_offsets && change.rows().is_some(){continue;}
+                        if origin.fixed_offsets && change.rows().is_some(){ continue; }
                         self.addresses(&value, change, origin, true)?
                     },
                     "calcext:target-range-address" | "table:print-ranges" | "table:cell-range-address" => {

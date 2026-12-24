@@ -69,7 +69,10 @@ pub(super) fn batch(
         )?);
         rest = &rest[n..];
     }
-    if !rest.is_empty() {
+    if let Some(&first) = rest.first() {
+        if first != total {
+            return invalid("ODS bulk insertion splits a repeated row");
+        }
         let pos = after_rows(spans, table);
         edits.push(blank(pos, rest.len(), false)?);
     }

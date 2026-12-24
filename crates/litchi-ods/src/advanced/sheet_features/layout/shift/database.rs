@@ -45,7 +45,7 @@ impl Grid<'_> {
                 return invalid("unsupported ODS database-range address");
             };
             if owner != self.sheet {
-                if !matches!(change, Change::Copy(_)) {
+                if !matches!(change, Change::Copy(_) | Change::Reorder) {
                     self.side_ranges(i, change, false, edits)?;
                 }
                 continue;
@@ -94,26 +94,10 @@ impl Grid<'_> {
                         (rect.1, rect.3)
                     };
                     if let Some((first, last)) = change.range(lo, hi) {
-                        let start = edits.len();
                         if fields && self.fields(i, change, lo, first, last, edits)? {
                             clear.push((rect.0, rect.2));
                         }
-                        let before = edits.len();
                         self.side_ranges(i, change, true, edits)?;
-                        // A removed sort or filter owns its destination attributes.
-                        if edits[start..before].iter().any(|(_, s)| s.is_empty()) {
-                            let mut at = before;
-                            while at < edits.len() {
-                                if edits[start..before]
-                                    .iter()
-                                    .any(|(r, s)| s.is_empty() && r.contains(&edits[at].0.start))
-                                {
-                                    edits.swap_remove(at);
-                                } else {
-                                    at += 1;
-                                }
-                            }
-                        }
                         if (first, last) != (lo, hi) {
                             if rows {
                                 (rect.0, rect.2) = (first, last);
@@ -166,6 +150,16 @@ impl Grid<'_> {
         {
             if s.parent != Some(root)
                 || !(is_element(s, TABLE, "filter") || is_element(s, TABLE, "sort"))
+            {
+                continue;
+            }
+            // Do not update a destination on a filter or sort just removed
+            // along with its last field.
+            if edits
+                .iter()
+                .rev()
+                .take_while(|(r, _)| r.start > spans[root].start)
+                .any(|(r, b)| b.is_empty() && r.contains(&s.start))
             {
                 continue;
             }

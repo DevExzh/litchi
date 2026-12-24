@@ -1893,7 +1893,11 @@ pub(crate) fn copy_sheet(
 
     let mut edits = Vec::new();
     let name_range = if spans.iter().any(|s| {
-        is_element(s, TABLE, "database-ranges") || copy_at.is_none() && is_element(s, STYLE, "map")
+        is_element(s, TABLE, "database-ranges")
+            || copy_at.is_none()
+                && (is_element(s, STYLE, "map")
+                    || is_element(s, TABLE, "named-range")
+                    || is_element(s, TABLE, "named-expression"))
     }) {
         audit_logical_row_package(&package, true)?;
         edits = Grid {

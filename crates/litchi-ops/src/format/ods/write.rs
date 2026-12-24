@@ -638,9 +638,6 @@ fn set_sheet(
     if current != name {
         validate_sheet_name(file, Some(position as usize), name)
             .map_err(|e| e.with_property_wire(changes.name_key().unwrap_or("name")))?;
-        if !file.layout_index().is_some_and(|idx| idx.has_auto_filter()) {
-            refuse_sheet_dependencies(file, current)?;
-        }
         edit.rename_sheet(current, name)
             .map_err(|error| file.structural_error(error, changes.name_key()))?;
     }
@@ -678,8 +675,7 @@ fn validate_sheet_name(file: &Ods, except: Option<usize>, name: &str) -> Result<
     Ok(())
 }
 
-/// Refuse renaming or removing a sheet that a formula, a named range or
-/// expression still names: the leaf rewrites no reference.
+/// A removed sheet must not leave a dangling formula or definition.
 fn refuse_sheet_dependencies(file: &Ods, name: &str) -> Result<()> {
     let named = |text: &str| text.contains(name);
     let in_formula = file.worksheets()?.iter().any(|sheet| {

@@ -174,7 +174,13 @@ impl Ods {
         let error = write::odf_leaf(error, Code::UnsupportedCapability);
         if let Some(key) = key
             && error.code() == Code::UnsupportedCapability
-            && self.layout_index().is_some_and(|i| i.has_auto_filter())
+            && (self.layout_index().is_some_and(|i| i.has_auto_filter())
+                || self.format_xml().is_ok_and(|xml| {
+                    xml.contains(":database-ranges")
+                        || xml.contains("<style:map")
+                        || xml.contains(":named-expression ")
+                        || xml.contains(":named-range ")
+                }))
         {
             return unsupported(key, error.message());
         }
