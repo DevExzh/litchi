@@ -1145,6 +1145,7 @@ PropertyKey: TypeAlias = Literal[
     "markRPr.strike",
     "markRPr.underline",
     "marker",
+    "marker.color",
     "markerColor",
     "markerSize",
     "markers",
@@ -2380,8 +2381,10 @@ ColbreakProps = TypedDict(
 ColumnProps = TypedDict(
     "ColumnProps",
     {
+        "hidden": bool,
+        "name": str,
         "text": str,
-        "width": str,
+        "width": Union[int, float, str],
     },
     total=False,
 )
