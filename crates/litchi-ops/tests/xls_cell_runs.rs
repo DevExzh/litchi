@@ -225,3 +225,22 @@ fn unavailable_run_properties_name_the_supplied_key() {
         }
     }
 }
+
+#[test]
+fn excel_implicit_prefix_round_trips_as_the_same_cell() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-metadata.xls"
+    ))
+    .unwrap();
+    let cell = "/sheet[1]/A2";
+    let runs = value(&file, cell, "runs");
+    let array: serde_json::Value = serde_json::from_str(&runs).unwrap();
+    assert_eq!(array[0]["text"], "RICH_TEXT_015 ");
+    assert_eq!(array[1]["bold"], true);
+    assert_eq!(array[3]["italic"], true);
+    let same = file
+        .set(cell, props! { Key::wire("runs") => runs })
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}

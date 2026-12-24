@@ -715,8 +715,10 @@ fn formatting_a_phonetic_string_keeps_the_raw_extension() {
     let (bytes, extension) = custom_rich_source();
     let book = crate::Package::from_bytes(&bytes).unwrap();
     let mut edit = book.edit_sheet_features().unwrap();
-    let mut font = FontChange::default();
-    font.strike = Some(true);
+    let font = FontChange {
+        strike: Some(true),
+        ..FontChange::default()
+    };
     edit.edit_text_run(
         0,
         Reference::new(0, 0).unwrap(),
