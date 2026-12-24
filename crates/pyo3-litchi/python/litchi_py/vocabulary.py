@@ -1377,6 +1377,7 @@ PropertyKey: TypeAlias = Literal[
     "range",
     "rank",
     "readingorder",
+    "reapply",
     "recalcFields",
     "recordKind",
     "ref",
@@ -2030,6 +2031,7 @@ AutofilterProps = TypedDict(
     {
         "criteria0": str,
         "range": str,
+        "reapply": bool,
     },
     total=False,
 )
