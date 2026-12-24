@@ -6,9 +6,9 @@ use super::{Error, LimitKind};
     reason = "this mapper is passed directly to Result::map_err"
 )]
 pub(super) fn map_sheet_order_codec_error(
-    error: litchi_iwa_protos::numbers_sheet_order_codec::DecodeError,
+    error: litchi_iwa_codecs::numbers::sheet_order::DecodeError,
 ) -> Error {
-    use litchi_iwa_protos::numbers_sheet_order_codec::DecodeLimit;
+    use litchi_iwa_codecs::numbers::sheet_order::DecodeLimit;
 
     if let Some(amount) = error.allocation_amount() {
         return Error::Allocation { amount };
