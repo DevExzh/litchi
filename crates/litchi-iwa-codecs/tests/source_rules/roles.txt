@@ -14,6 +14,7 @@ fuzz/fuzz_targets/keynote_table_physical_sort_codec.rs fuzz
 fuzz/fuzz_targets/keynote_table_physical_sort_codec/fixtures.rs fuzz
 fuzz/fuzz_targets/movie_playback_codec.rs fuzz
 fuzz/fuzz_targets/numbers_formula_archive.rs fuzz
+fuzz/fuzz_targets/numbers_formula_archive/render.rs fuzz
 fuzz/fuzz_targets/numbers_table_cell_control_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_cell_currency_format_codec.rs fuzz
 fuzz/fuzz_targets/numbers_table_cell_custom_format_codec.rs fuzz
