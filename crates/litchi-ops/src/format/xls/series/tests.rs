@@ -321,3 +321,60 @@ fn a_shape_stream_with_a_stale_checksum_yields_to_the_classic_line() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 }
+
+#[test]
+fn printed_line_formats_repair_a_differing_classic_record() {
+    let mut bytes = open(FAMILIES).to_bytes().unwrap();
+    let native = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let (chart, _) = native.sheet_chart_sources(0).unwrap().next().unwrap();
+    let series = chart.series().unwrap();
+    let shape = series[0].shapes[0].as_ref().unwrap();
+    let line = series[0].line.as_ref().unwrap();
+    // Widen the classic line and give the stream the checksum of that line.
+    let mut classic = line.color.to_vec();
+    classic.extend(line.pattern.to_le_bytes());
+    classic.extend(line.weight.to_le_bytes());
+    classic.extend(line.flags.to_le_bytes());
+    classic.extend(line.color_index.to_le_bytes());
+    let checksum = |line: &[u8]| {
+        litchi_core::mso_crc32::compute(&[
+            line[10],
+            line[4],
+            line[6].wrapping_add(1),
+            line[8] & 1,
+            line[0],
+            line[1],
+            line[2],
+            line[3],
+        ])
+    };
+    assert_eq!(checksum(&classic), shape.checksum());
+    let crc_at = bytes
+        .windows(4)
+        .position(|w| w == shape.checksum().to_le_bytes())
+        .unwrap();
+    let line_at = bytes[..crc_at]
+        .windows(12)
+        .rposition(|w| w == classic)
+        .unwrap();
+    assert_ne!(classic[6], 2);
+    classic[6] = 2;
+    bytes[line_at..line_at + 12].copy_from_slice(&classic);
+    bytes[crc_at..crc_at + 4].copy_from_slice(&checksum(&classic).to_le_bytes());
+    let file = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(property(&file, FIRST, "lineWidth").as_deref(), Some("2.25"));
+    let width = props! {Key::wire("lineWidth") => 2.25};
+    let written = file.set(FIRST, width.clone()).unwrap().to_bytes().unwrap();
+    assert_eq!(written, open(FAMILIES).to_bytes().unwrap());
+    let again = open_bytes(written.clone()).unwrap().set(FIRST, width);
+    assert_eq!(again.unwrap().to_bytes().unwrap(), written);
+}
+
+#[test]
+fn a_reversed_range_names_the_expected_corners() {
+    let error = open(SALES)
+        .set(FIRST, props! {Key::wire("values") => "Sheet1!B5:B2"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.to_string().contains("top-left"), "{error}");
+}

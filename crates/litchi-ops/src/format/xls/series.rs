@@ -217,16 +217,20 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
             .unwrap_or_else(|| rgb(&m.2));
         Some(Value::from(format!("#{v}")))
     });
-    let width = shape(0, "ln", b"w")
-        .and_then(|s| s.parse::<u32>().ok())
-        .map(|n| f64::from(n) / 12700.)
-        .or_else(|| {
-            WIDTHS
-                .get(usize::try_from(i32::from(drawn?.weight) + 1).ok()?)
-                .copied()
-        });
-    let dash = shape(0, "ln prstDash", b"val")
-        .or_else(|| Some(DASHES.get(drawn?.pattern as usize)?.to_string()));
+    let extended = shape(0, "ln", b"w").and_then(|s| s.parse::<u32>().ok());
+    if extended.is_some() {
+        verify |= 1 << 4;
+    }
+    let width = extended.map(|n| f64::from(n) / 12700.).or_else(|| {
+        WIDTHS
+            .get(usize::try_from(i32::from(drawn?.weight) + 1).ok()?)
+            .copied()
+    });
+    let extended = shape(0, "ln prstDash", b"val");
+    if extended.is_some() {
+        verify |= 1 << 5;
+    }
+    let dash = extended.or_else(|| Some(DASHES.get(drawn?.pattern as usize)?.to_string()));
     let points = marker.is_some_and(|m| m.0 != 0);
     let style = match (stroke.is_some(), points, d.smooth.unwrap_or(false)) {
         (false, true, _) => "marker",
@@ -324,7 +328,12 @@ fn change<'a>(i: usize, v: Scalar<'a>, sheet: &'a mut String) -> Result<Change<'
                 return Ok(Change::Name(text));
             }
             let area = area.ok_or_else(|| {
-                refused("use one worksheet range, such as Sheet1!A2:A5, for this series property")
+                refused(match cells.split_once(':') {
+                    Some((a, b)) if parse_area(a).is_some() && parse_area(b).is_some() => {
+                        "write the range from its top-left to its bottom-right cell, such as A2:A5"
+                    },
+                    _ => "use one worksheet range, such as Sheet1!A2:A5, for this series property",
+                })
             })?;
             if area.first_row != area.last_row && area.first_column != area.last_column {
                 return Err(invalid());
@@ -439,8 +448,12 @@ pub(super) fn set(edit: &mut Edit, rows: &Rows, index: u32, props: &Props<'_>) -
             continue;
         }
         let mut sheet = String::new();
-        let change =
-            change(i, value.as_scalar(), &mut sheet).map_err(|e| e.with_property_wire(name))?;
+        let change = match change(i, value.as_scalar(), &mut sheet) {
+            Ok(change) => change,
+            // The shape stream can hold dashes without a classic pattern.
+            Err(_) if equal => continue,
+            Err(e) => return Err(e.with_property_wire(name)),
+        };
         match edit.set_chart_series(&rows.entry().location, index as usize, change) {
             Ok(false) if i >= 3 && !equal => return Err(unsupported().with_property_wire(name)),
             Ok(_) => (),
