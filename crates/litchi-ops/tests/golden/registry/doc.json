@@ -3105,6 +3105,9 @@
             "box",
             "none"
           ],
+          "valueAliases": {
+            "all": "box"
+          },
           "add": false,
           "set": true,
           "get": false
