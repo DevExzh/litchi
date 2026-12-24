@@ -108,7 +108,14 @@ fn text_number_blank_and_ranking_filters() {
     let base = sample();
     for (op, value, rows) in [
         ("0.equals", "Red", vec![3, 4, 5]),
-        ("0.notEquals", "Red", vec![2, 4]),
+        ("0.notEquals", "Red", vec![2]),
+        ("0.doesNotContain", "ed", vec![2, 5]),
+        ("1.notEquals", "8", vec![2, 5]),
+        (
+            "0",
+            r#"["and","notEquals=Red","nonBlanks=true"]"#,
+            vec![2, 4],
+        ),
         ("0.contains", "ed", vec![3, 4]),
         ("0.endsWith", "UE", vec![2, 4, 5]),
         ("0.blanks", "true", vec![2, 3, 5]),
