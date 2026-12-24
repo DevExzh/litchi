@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- PPT users can add slides with a layout, title and body text, then dump and replay slide names, layouts and plain outline text.
+- PPT users can add slides with a layout, title and body text, then dump and replay the slide size, slide names, layouts, backgrounds, and titles and bodies with their positions and text formatting.
 - PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
 - ODP and FODP users can add, edit and remove lines and connectors, attach endpoints to shapes, and replay slides, text boxes and connectors from a dump.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.

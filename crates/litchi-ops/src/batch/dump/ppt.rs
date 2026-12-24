@@ -1,10 +1,18 @@
-//! Restore PPT slide layouts and their first title and body on insertion.
-//! A separate set for each shape would duplicate the retained deck history.
+//! Restore PPT slides with their layouts, titles and first bodies. What a
+//! replay places or formats differently follows in later commands.
+mod history;
+mod losses;
+mod placeholder;
+
 use super::{Code, ElementKind, Error, File, FileFormat, Out, Props, Result};
-use crate::format::ppt::write::add_slide::{GROUP, GROUP_TEXT};
 use crate::{Key, transaction::SemanticLimits};
+use history::History;
+use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
+use litchi_ppt::{Presentation, Slide, text_edit::TextRuns};
+use losses::{Loss, Losses};
+use std::sync::Arc;
 
 pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     if let Some(error) = crate::format::ppt::powerpoint95_refusal(source, "dumping") {
@@ -17,14 +25,23 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         return Err(super::refused(source));
     };
     let reader = file.reader()?;
-    let limits = SemanticLimits::default();
     let mut history = History::default();
-    let mut omitted = false;
+    let mut losses = Losses::default();
+    let first = out.items.len();
+    if let Some(size) = file.replay_size()? {
+        history.revision(0, true);
+        out.set("/", size);
+    }
+    let sized = out.items.get(first).cloned();
+    let mut replayed = 0;
+    let mut placed = Vec::new();
+    let mut backgrounds = Vec::new();
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
         };
-        let layout = page.layout().map_or(Layout::Blank, |l| l.geometry);
+        let native = page.layout();
+        let layout = native.map_or(Layout::Blank, |l| l.geometry);
         let mut props = Props::new().with(
             Key::wire("layout"),
             crate::format::ppt::layout::names(layout).0,
@@ -33,46 +50,24 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             if name.encode_utf16().count() <= 8192 && !name.contains('\0') {
                 props.push(Key::wire("name"), name);
             } else {
-                omitted = true;
+                losses.add(Loss::Name);
             }
         }
-        // Do not load speaker notes to report an omission.
-        omitted |= page.timing().is_some()
-            || page
-                .record()
-                .find_child(litchi_ppt::RecordType::SlideAtom)
-                .and_then(|atom| atom.data.get(16..20))
-                .is_some_and(|id| id != [0; 4]);
-        let mut fields = [None, None];
-        for shape in page.shapes()? {
-            let ShapeEnum::Placeholder(p) = shape else {
-                omitted = true;
-                continue;
-            };
-            let slot = match p.placeholder_type() {
-                Kind::Title | Kind::CenterTitle | Kind::VerticalTextTitle => 0,
-                Kind::Body | Kind::SubTitle | Kind::VerticalTextBody => 1,
-                _ => {
-                    omitted = true;
-                    continue;
-                },
-            };
-            let text = shape.paragraph_text().unwrap_or_default();
-            if text.is_empty() {
-                continue;
-            }
-            if fields[slot].is_some() || layout == Layout::BigObject || !fits(text) {
-                omitted = true;
-            } else {
-                fields[slot] = Some(text);
-            }
-        }
-        for (key, value) in ["title", "text"].into_iter().zip(fields) {
-            if let Some(text) = value {
+        losses.slide(&page);
+        let bodies = bodies(&reader, &page, index, layout, &mut losses)?;
+        for (key, body) in ["title", "text"].into_iter().zip(&bodies) {
+            if let Some(text) = body.as_ref().and_then(|body| body.text.as_deref()) {
                 props.push(Key::wire(key), text.replace('\r', "\n"));
             }
         }
-        if !history.admits(&props) || out.items.len() >= limits.max_operations() {
+        let [has_title, has_body] =
+            [0, 1].map(|slot: usize| bodies[slot].as_ref().is_some_and(|b| b.text.is_some()));
+        let added = [
+            layout != Layout::Blank || has_title || has_body,
+            has_body || placeholder::has_body(layout),
+        ];
+        if !history.admits(&props) || out.items.len() >= SemanticLimits::default().max_operations()
+        {
             out.warnings.push(Error::new(
                 Code::LimitExceeded,
                 "PPT dump stopped before exceeding replay history or batch limits",
@@ -80,71 +75,160 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             break;
         }
         out.add("/", ElementKind::Slide, props);
+        replayed += 1;
+        if native.is_some_and(|l| !l.master_background) {
+            match background(source, index + 1)? {
+                Some(value) => backgrounds.push((format!("/slide[{replayed}]"), value)),
+                None => losses.add(Loss::Background),
+            }
+        }
+        let shapes = page.officeart_drawing().ok().flatten();
+        for (slot, body) in bodies.into_iter().enumerate() {
+            let Some(body) = body else {
+                continue;
+            };
+            if let Some(shape) = shapes
+                .iter()
+                .flat_map(|drawing| drawing.shapes())
+                .find(|shape| shape.id() == body.id)
+                && placeholder::decorated(shape)
+            {
+                losses.add(Loss::Appearance);
+            }
+            if !added[slot] {
+                continue;
+            }
+            let format = match body.runs.filter(|_| body.text.is_some()) {
+                Some(runs) => {
+                    if !runs.links().is_empty() {
+                        losses.add(Loss::Links);
+                    }
+                    placeholder::format(&reader, &page, &runs)?
+                },
+                None => None,
+            };
+            placed.push(placeholder::Placed {
+                slide: replayed,
+                slot,
+                layout,
+                bounds: body.bounds,
+                format,
+            });
+        }
     }
-    if omitted {
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedElement,
-                "PPT dump preserves only slide layouts, names and the first replayable title and body",
-            )
-            .with_format(FileFormat::Ppt),
-        );
+    let probe = placeholder::Probe::new(sized, &placed)?;
+    if !probe.same_design(&reader)? {
+        losses.add(Loss::Design);
     }
+    // Consecutive placements share one revision. Each background and text
+    // format takes one of its own.
+    let room = SemanticLimits::default().max_operations();
+    let moved = probe.moved(&placed);
+    if !moved.is_empty() {
+        if out.items.len() + moved.len() <= room && history.revision(moved.len(), false) {
+            for (path, props) in moved {
+                out.set(&path, props);
+            }
+        } else {
+            losses.add(Loss::Placement);
+        }
+    }
+    let (formats, complete) = probe.formatted(&placed)?;
+    if !complete {
+        losses.add(Loss::Formatting);
+    }
+    for (commands, loss, text) in [
+        (backgrounds, Loss::Background, false),
+        (formats, Loss::Formatting, true),
+    ] {
+        for (path, props) in commands {
+            if out.items.len() < room && history.revision(1, text) {
+                out.set(&path, props);
+            } else {
+                losses.add(loss);
+            }
+        }
+    }
+    losses.warn(out);
     file.check_source()
 }
 
-// TextBytesAtom stores Latin-1. TextCharsAtom stores UTF-16.
-fn stored(text: &str) -> usize {
-    let units = text.encode_utf16().count();
-    if text.chars().all(|c| c <= '\u{ff}') {
-        units
-    } else {
-        2 * units
+/// The first title or body placeholder of a slide.
+struct Body {
+    id: u32,
+    bounds: placeholder::Bounds,
+    /// The text, unless it is empty or does not fit in a text atom.
+    text: Option<String>,
+    runs: Option<Arc<TextRuns>>,
+}
+
+fn bodies(
+    reader: &Presentation,
+    page: &Slide<'_>,
+    index: usize,
+    layout: Layout,
+    losses: &mut Losses,
+) -> Result<[Option<Body>; 2]> {
+    let mut bodies = [None, None];
+    for shape in page.shapes()? {
+        let ShapeEnum::Placeholder(p) = shape else {
+            losses.add(Loss::Shapes);
+            continue;
+        };
+        let slot = match p.placeholder_type() {
+            Kind::Title | Kind::CenterTitle | Kind::VerticalTextTitle => 0,
+            Kind::Body | Kind::SubTitle | Kind::VerticalTextBody => 1,
+            _ => {
+                losses.add(Loss::Shapes);
+                continue;
+            },
+        };
+        // The shape reader trims outer white space, the text body does not.
+        let runs = reader
+            .shared_shape_text_runs(index, shape.id())
+            .ok()
+            .flatten();
+        let text = match &runs {
+            Some(runs) => runs.text(),
+            None => shape.paragraph_text().unwrap_or_default(),
+        };
+        if bodies[slot].is_some() || layout == Layout::BigObject {
+            if !text.is_empty() {
+                losses.add(Loss::Text);
+            }
+            continue;
+        }
+        let fits = history::fits(text);
+        if !fits {
+            losses.add(Loss::Text);
+        }
+        bodies[slot] = Some(Body {
+            id: shape.id(),
+            bounds: p.bounds(),
+            text: (fits && !text.is_empty()).then(|| text.to_owned()),
+            runs,
+        });
     }
+    Ok(bodies)
 }
 
-fn fits(text: &str) -> bool {
-    !text.contains('\0') && stored(text) <= 65_534
-}
-
-/// The size of the file and of its history while a replay adds the slides.
-/// Each group of slides is one revision, which repeats the slide list with
-/// all outline text. The history keeps the file before and after it.
-struct History {
-    file: usize,
-    list: usize,
-    past: usize,
-    slides: usize,
-    text: usize,
-}
-
-impl Default for History {
-    fn default() -> Self {
-        Self {
-            file: 8192,
-            list: 0,
-            past: 0,
-            slides: 0,
-            text: 0,
+/// A slide's own background, when `set` can write the value that `get`
+/// reports.
+fn background(source: &File, number: usize) -> Result<Option<Props<'static>>> {
+    let node = source.get(&*format!("/slide[{number}]"))?;
+    let mut props = Props::new();
+    let mut found = false;
+    for prop in node.view().format()? {
+        if prop.key() == "background" {
+            let value = prop.value().to_string();
+            if value == "image" {
+                return Ok(None);
+            }
+            props.push(Key::wire("background"), value);
+            found = true;
+        } else if prop.key() == "background.alpha" && prop.to_string() != "100" {
+            props.push(Key::wire("background.alpha"), prop.to_string());
         }
     }
-}
-
-impl History {
-    fn admits(&mut self, props: &Props<'_>) -> bool {
-        let texts = || props.iter().filter_map(|(_, value)| value.as_text());
-        let text = texts().map(str::len).sum::<usize>();
-        if self.slides == GROUP || self.text + text > GROUP_TEXT {
-            self.past += 2 * (self.file + self.list);
-            self.file += self.list;
-            self.slides = 0;
-            self.text = 0;
-        }
-        self.slides += 1;
-        self.text += text;
-        // The slide with its drawing, rounded to sectors.
-        self.file += 4096;
-        self.list += 128 + texts().map(stored).sum::<usize>();
-        self.past + 2 * (self.file + self.list) <= SemanticLimits::default().max_snapshot_bytes()
-    }
+    Ok(found.then_some(props))
 }

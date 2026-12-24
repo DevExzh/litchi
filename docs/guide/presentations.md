@@ -96,7 +96,9 @@ the default is Blank. The `layout` property accepts
 a name, type or binary layout number. For example, `Title Slide`,
 `titleSlide` and `0` select a centered title and subtitle. Set `title`
 separately on an existing slide with an editable outline title. PPT dumps
-restore slide names, layouts and the first title and body as plain text.
+restore the slide size, slide names, layouts and backgrounds, and the first
+title and body with their positions and uniform text formatting. The dump's
+warnings name the kinds of content that a replay leaves out.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`

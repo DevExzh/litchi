@@ -64,6 +64,7 @@ impl Slide {
                                             Code::UnsupportedProperty,
                                             "no matching binary slide layout",
                                         )
+                                        .with_suggestion(super::super::layout::suggestion())
                                     }
                                 })?);
                         },
@@ -96,7 +97,7 @@ impl Slide {
                 } else {
                     Layout::Blank
                 }),
-            name: self.name.as_deref(),
+            name: self.name.as_deref().filter(|name| !name.is_empty()),
             title: self.title.as_deref(),
             body: self.body.as_deref(),
         }

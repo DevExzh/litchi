@@ -22,6 +22,31 @@ pub(crate) const fn names(layout: Layout) -> (&'static str, &'static str) {
     }
 }
 
+/// The layouts that a slide can take.
+const ALL: [Layout; 13] = [
+    Layout::TitleSlide,
+    Layout::TitleBody,
+    Layout::TitleOnly,
+    Layout::TwoColumns,
+    Layout::TwoRows,
+    Layout::ColumnTwoRows,
+    Layout::TwoRowsColumn,
+    Layout::TwoColumnsRow,
+    Layout::FourObjects,
+    Layout::BigObject,
+    Layout::Blank,
+    Layout::VerticalTitleBody,
+    Layout::VerticalTwoRows,
+];
+
+/// What to use instead of an unknown layout name.
+pub(super) fn suggestion() -> String {
+    format!(
+        "available layouts are {}",
+        ALL.map(|l| names(l).0).join(", ")
+    )
+}
+
 pub(super) fn parse(value: &str) -> Option<Layout> {
     if value.eq_ignore_ascii_case("title") {
         return Some(Layout::TitleSlide);
@@ -33,23 +58,7 @@ pub(super) fn parse(value: &str) -> Option<Layout> {
         return Some(Layout::TwoColumns);
     }
     let number = value.parse::<u32>().ok();
-    [
-        Layout::TitleSlide,
-        Layout::TitleBody,
-        Layout::TitleOnly,
-        Layout::TwoColumns,
-        Layout::TwoRows,
-        Layout::ColumnTwoRows,
-        Layout::TwoRowsColumn,
-        Layout::TwoColumnsRow,
-        Layout::FourObjects,
-        Layout::BigObject,
-        Layout::Blank,
-        Layout::VerticalTitleBody,
-        Layout::VerticalTwoRows,
-    ]
-    .into_iter()
-    .find(|&layout| {
+    ALL.into_iter().find(|&layout| {
         let (name, kind) = names(layout);
         number == Some(layout as u32)
             || value.eq_ignore_ascii_case(name)

@@ -9,6 +9,8 @@ use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placeme
 
 #[path = "ppt_slide_add/bulk.rs"]
 mod bulk;
+#[path = "ppt_slide_add/dump.rs"]
+mod dump;
 #[path = "ppt_slide_add/placement.rs"]
 mod placement;
 
@@ -542,4 +544,24 @@ fn two_content_uses_separate_half_body_slots_after_the_title() {
     );
     assert_eq!(bodies[1].text().unwrap(), "Left");
     assert!(bodies[2].text().unwrap().is_empty());
+}
+
+#[test]
+fn an_unknown_layout_lists_the_names_and_an_empty_slide_name_is_no_name() {
+    let source = eager(&fixture(SAMPLE));
+    let add = |key: &str, value: &str| {
+        source.add(
+            "/",
+            NewNode::wire("slide").prop(litchi_ops::Key::wire(key), value),
+        )
+    };
+    let error = add("layout", "nope").expect_err("unknown layout");
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    let suggestion = error.suggestion().expect("suggestion");
+    assert!(
+        suggestion.contains("Title Slide, Title and Content"),
+        "{suggestion}"
+    );
+    let commit = add("name", "").expect("empty name");
+    assert_eq!(previews(&commit.file).len(), previews(&source).len() + 1);
 }

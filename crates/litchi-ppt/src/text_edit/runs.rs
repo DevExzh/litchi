@@ -274,6 +274,16 @@ impl TextRuns {
             .map(|(_, level, pf)| (*level, pf))
     }
 
+    /// Whether a paragraph has an indent level, a format or a ruler of its own.
+    #[must_use]
+    pub fn has_paragraph_styles(&self) -> bool {
+        self.ruler.is_some()
+            || self
+                .paragraphs
+                .iter()
+                .any(|(_, level, format)| *level != 0 || format.masks() != 0)
+    }
+
     /// The text hyperlinks, in record order.
     #[must_use]
     pub fn links(&self) -> &[TextLink] {

@@ -41,7 +41,7 @@ pub(crate) mod layout;
 mod legacy;
 mod metadata;
 mod nav;
-mod node;
+pub(crate) mod node;
 mod spec;
 mod styles;
 mod views;

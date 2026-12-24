@@ -258,10 +258,11 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-`File::dump` writes a batch for DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB,
-ODT and ODS. Replaying it on `litchi::create(format)` rebuilds the body,
-sheets or slides. Check the dump's warnings for content the write verbs
-cannot rebuild.
+`File::dump` (DOC, DOCX, PPT, PPTX, RTF, XLS, XLSX, XLSB, ODT and ODS) writes
+a document out as such a batch: replaying it onto
+`litchi::create(format)` rebuilds the body, sheets or slides. Content the
+write verbs cannot rebuild is listed in the dump's warnings, never dropped
+silently.
 
 Atomic DOCX batches and `File::edit` check affected headers and footers
 when the group finishes. A later command can correct an earlier value
