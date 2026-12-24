@@ -1,4 +1,4 @@
-//! Replay worksheet filters after the pictures, but before protection.
+//! Replay worksheet filters after the rows and pictures, but before protection.
 
 use super::super::{ElementKind, Out, Props, replay_cost};
 use crate::format::xls::Xls;
@@ -13,8 +13,15 @@ pub(in crate::batch::dump) fn emit(
     if filters.is_empty() {
         return;
     }
-    let reader = book.owner().sheet_feature_reader().ok();
     let start = out.items.len();
+    // No filter fits a full dump. Say so without reading or costing it.
+    if start >= crate::transaction::SemanticLimits::default().max_operations() {
+        for (sheet, _) in filters {
+            out.skip_sheet_format(sheet, "XLS filter beyond replay limits");
+        }
+        return;
+    }
+    let reader = book.owner().sheet_feature_reader().ok();
     let mut pictures = vec![0; filters.last().map_or(0, |f| f.0) + 1];
     let mut before = start;
     let mut metadata = 0;
@@ -54,9 +61,6 @@ pub(in crate::batch::dump) fn emit(
         let width = usize::from(area.last_column.saturating_sub(area.first_column)) + 1;
         let mut props = Props::new().with(Key::wire("range"), value);
         let mut growth = 1024 + width * 256;
-        if !columns.is_empty() {
-            growth += usize::from(area.last_row.saturating_sub(area.first_row)) * 32;
-        }
         let mut skipped = false;
         let mut seen = [false; 256];
         for column in columns {
@@ -86,6 +90,11 @@ pub(in crate::batch::dump) fn emit(
         }
         if skipped {
             out.skip_sheet_format(sheet, "unsupported XLS filter criteria");
+        }
+        if props.len() > 1 {
+            // The rows already have the state of the source, which can
+            // differ from what the criteria select.
+            props.push(Key::wire("reapply"), false);
         }
         out.add(&format!("/sheet[{sheet}]"), ElementKind::AutoFilter, props);
         slots -= 1;
