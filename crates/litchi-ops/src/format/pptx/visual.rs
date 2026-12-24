@@ -499,10 +499,7 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     ])
 }
 
-use litchi_drawingml::{
-    chart::edit::formatting::{Color, Fill},
-    color as drawing, fill, lexical,
-};
+use litchi_drawingml::{color as drawing, fill, lexical};
 
 fn alpha(c: &drawing::Value) -> Option<u32> {
     c.as_transformed()?
@@ -514,39 +511,7 @@ fn alpha(c: &drawing::Value) -> Option<u32> {
         })
 }
 
-// The compound paint keys can carry only one shared alpha. Never flatten
-// other transforms into an unmodified theme slot or RGB color.
-fn paint(c: &drawing::Value) -> Option<(Color, Option<u32>)> {
-    use drawing::{Base, Value as C};
-    let a = alpha(c);
-    if let Some(t) = c.as_transformed()
-        && t.transforms().len() != usize::from(a.is_some())
-    {
-        return None;
-    }
-    let system = match c {
-        C::System(s) => Some(s),
-        C::Transformed(t) => match t.base() {
-            Base::System(s) => Some(s),
-            _ => None,
-        },
-        _ => None,
-    };
-    let base = if let Some(s) = system {
-        Color::Rgb(s.last_rgb()?)
-    } else {
-        match super::super::text::drawing_color(c)?.base() {
-            crate::value::Base::Rgb(rgb) => {
-                Color::Rgb(drawing::Rgb::new(rgb.red(), rgb.green(), rgb.blue()))
-            },
-            crate::value::Base::Scheme(v) => {
-                Color::Scheme(drawing::Scheme::from_token(v.drawing_token())?)
-            },
-            _ => return None,
-        }
-    };
-    Some((base, a))
-}
+use crate::format::paint::project as paint;
 
 fn read_style(
     style: &mut litchi_pptx::opened::ShapeStyle,
@@ -562,33 +527,11 @@ fn read_style(
     let num = |k: &[u8]| get(k).as_deref().unwrap_or("0").parse::<u32>().ok();
     match tag.local_name().as_ref() {
         b"gradFill" if open => {
-            fill::only_attributes(tag, &[b"rotWithShape"])?;
-            if let Some(rotation) = get(b"rotWithShape") {
-                lexical::boolean(&rotation)?;
-            }
-            let mut stops = Vec::new();
-            let (Fill::Linear(colors, angle), scaled) =
-                Fill::read_linear_with_scale(&mut r, Some((&mut stops, paint)))?
-            else {
-                return None;
-            };
+            let (gradient, a, scaled) = fill::direct::gradient(tag, &mut r, paint)?;
             if let Some(flag) = scaling {
                 *flag = scaled;
             }
-            let a = stops.first()?.1;
-            if stops.iter().any(|(_, n)| *n != a) {
-                return None;
-            }
-            let uniform = stops
-                .iter()
-                .enumerate()
-                .all(|(i, (p, _))| *p as usize == i * 100_000 / (stops.len() - 1));
-            let positions = if uniform {
-                Vec::new()
-            } else {
-                stops.into_iter().map(|(n, _)| n).collect()
-            };
-            let gradient = Some(Some((colors, positions, angle)));
+            let gradient = Some(Some(gradient));
             if line {
                 style.line_gradient = gradient;
                 style.line_opacity = a.map(Some);
@@ -652,67 +595,28 @@ fn read_style(
             }
             style.reflection = Some(Some(end as u32));
         },
-        kind @ (b"glow" | b"innerShdw" | b"outerShdw") if open => {
+        b"outerShdw" if open => {
+            style.shadow = Some(Some(fill::direct::outer_shadow(tag, &mut r, paint)?));
+        },
+        b"glow" if open => {
+            fill::only_attributes(tag, &[b"rad"])?;
             let (c, a) = paint(&fill::read_color(&mut r)?)?;
-            let a = a.unwrap_or(100_000);
-            if kind == b"glow" {
-                fill::only_attributes(tag, &[b"rad"])?;
-                style.glow = Some(Some((c, num(b"rad")?, a)));
-            } else {
-                if kind == b"outerShdw" {
-                    fill::only_attributes(
-                        tag,
-                        &[
-                            b"blurRad",
-                            b"dist",
-                            b"dir",
-                            b"rotWithShape",
-                            b"algn",
-                            b"sx",
-                            b"sy",
-                            b"kx",
-                            b"ky",
-                        ],
-                    )?;
-                    if let Some(a) = get(b"algn")
-                        && !matches!(
-                            a.as_str(),
-                            "tl" | "t" | "tr" | "l" | "ctr" | "r" | "bl" | "b" | "br"
-                        )
-                    {
-                        return None;
-                    }
-                    for key in [b"sx", b"sy"] {
-                        if let Some(value) = get(key)
-                            && lexical::percentage(&value).ok()? != 100_000
-                        {
-                            return None;
-                        }
-                    }
-                    for key in [b"kx", b"ky"] {
-                        if let Some(value) = get(key)
-                            && value.parse::<i32>().ok()? != 0
-                        {
-                            return None;
-                        }
-                    }
-                } else {
-                    fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
-                }
-                let angle = num(b"dir")?;
-                if angle >= 21_600_000 {
-                    return None;
-                }
-                let v = Some(Some((c, num(b"blurRad")?, num(b"dist")?, angle, a)));
-                if kind == b"innerShdw" {
-                    style.inner_shadow = v;
-                } else {
-                    if lexical::boolean(&get(b"rotWithShape")?)? {
-                        return None;
-                    }
-                    style.shadow = v;
-                }
+            style.glow = Some(Some((c, num(b"rad")?, a.unwrap_or(100_000))));
+        },
+        b"innerShdw" if open => {
+            fill::only_attributes(tag, &[b"blurRad", b"dist", b"dir", b"rotWithShape"])?;
+            let angle = num(b"dir")?;
+            if angle >= 21_600_000 {
+                return None;
             }
+            let (c, a) = paint(&fill::read_color(&mut r)?)?;
+            style.inner_shadow = Some(Some((
+                c,
+                num(b"blurRad")?,
+                num(b"dist")?,
+                angle,
+                a.unwrap_or(100_000),
+            )));
         },
         _ => return None,
     }

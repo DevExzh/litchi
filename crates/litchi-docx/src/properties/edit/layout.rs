@@ -1,7 +1,7 @@
-//! Insert or update selected scalar layout properties. There are no clear,
-//! replace-content or whole-container plans on this path.
+//! Splice selected scalar layout properties while retaining the surrounding XML.
 
 mod guard;
+mod look;
 
 use super::{
     Change, Children, Kind, Plan, Refusal, SpliceError, TABLE_ORDER, leaf, single_value, splice,
@@ -10,8 +10,8 @@ use super::{
 use crate::document::{ElementPath, ElementStep, Error, Snapshot};
 use crate::namespace::STRICT_WORDPROCESSINGML_NAMESPACE;
 use crate::properties::{
-    Margins, Merge, TableJustification, TableLayout, TextDirection, Twips, VerticalJc, Width,
-    parse_cell, parse_table,
+    Margins, Merge, TableJustification, TableLayout, TableLook, TextDirection, Twips, VerticalJc,
+    Width, parse_cell, parse_table,
 };
 
 pub(super) const CELL_ORDER: &[&str] = &[
@@ -64,7 +64,7 @@ pub struct TableLayoutUpdate {
 
 /// Direct table or cell properties applied together in one edit.
 ///
-/// Unspecified values remain unchanged. Only `text_direction` and the
+/// Unspecified values remain unchanged. Only `text_direction`, `cell_width` and the
 /// cell fields of `layout` apply to cells. All other fields apply to tables.
 #[derive(Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -75,6 +75,9 @@ pub struct TablePropertyUpdate {
     pub width: Option<Width>,
     /// Indent from the leading margin, in twips.
     pub indent: Option<Twips>,
+    /// Preserve a matching percentage indent from the reader. Word ignores
+    /// percentage indents, so edits cannot introduce a new one.
+    pub preserve_indent_percent: Option<i64>,
     /// Space between cells, in twips.
     pub cell_spacing: Option<Twips>,
     /// Rows per band of a banded style.
@@ -85,6 +88,16 @@ pub struct TablePropertyUpdate {
     pub caption: Option<String>,
     /// Nonempty accessible table description.
     pub description: Option<String>,
+    /// Preferred width of one cell, independent of the table grid.
+    pub cell_width: Option<Width>,
+    /// Remove the preferred cell width.
+    pub clear_cell_width: bool,
+    /// Remove the direct table look.
+    pub clear_look: bool,
+    /// Set right-to-left visual order or clear it for left-to-right.
+    pub bidi_visual: Option<bool>,
+    /// Conditional formatting. Supply a complete mask or individual flags.
+    pub look: TableLook,
     /// Direction of text flow in a cell.
     pub text_direction: Option<TextDirection>,
 }
@@ -214,13 +227,13 @@ impl TableLayoutUpdate {
     }
 }
 
-fn width_plan(width: Width, strict: bool) -> Plan {
+pub(super) fn width_plan(width: Width, strict: bool) -> Plan {
     let (kind, raw) = match width {
         Width::Auto => ("auto", Twips(0).table_width_value(strict)),
         Width::Twips(twips) => ("dxa", twips.table_width_value(strict)),
         Width::Percent(n) if strict => ("pct", format!("{}.{:02}%", n / 50, (n % 50) * 2)),
         Width::Percent(n) => ("pct", n.to_string()),
-        Width::Nil => unreachable!("nil is not an assignable table width"),
+        Width::Nil => ("nil", Twips(0).table_width_value(strict)),
     };
     leaf([
         value("w", Kind::Exact, raw),
@@ -240,11 +253,15 @@ impl TablePropertyUpdate {
     fn has_table_properties(&self) -> bool {
         self.width.is_some()
             || self.indent.is_some()
+            || self.preserve_indent_percent.is_some()
             || self.cell_spacing.is_some()
             || self.row_band_size.is_some()
             || self.column_band_size.is_some()
             || self.caption.is_some()
             || self.description.is_some()
+            || self.bidi_visual.is_some()
+            || self.clear_look
+            || self.look != TableLook::default()
     }
 
     pub(crate) fn rewrite(
@@ -280,6 +297,14 @@ impl TablePropertyUpdate {
                 "Strict margins cannot use the Transitional left and right elements",
             )
         };
+        if self.clear_cell_width && self.cell_width.is_some()
+            || self.clear_look && self.look != TableLook::default()
+        {
+            return Err(refused(
+                Refusal::InvalidPropertyValue,
+                "cannot clear and set the same property",
+            ));
+        }
         let mut changes = Vec::new();
         let output = if target.cell {
             if self.has_table_properties()
@@ -296,13 +321,26 @@ impl TablePropertyUpdate {
             if expected.invalid_properties().next().is_some() {
                 return Err(unsupported("a direct cell property is invalid"));
             }
-            if expected.vertical_merge == Some(Merge::Continue)
-                || expected.horizontal_merge == Some(Merge::Continue)
-            {
-                return Err(unsupported(
-                    "the cell continues a horizontal or vertical merge",
-                ));
+            if matches!(
+                self.cell_width,
+                Some(Width::Twips(Twips(..0)) | Width::Percent(..0))
+            ) {
+                return Err(unsupported("cell width cannot be negative"));
             }
+            if self.clear_cell_width && expected.width.take().is_some() {
+                changes.push(Change {
+                    local: "tcW",
+                    plan: None,
+                    holds: Some(&[]),
+                });
+            }
+            target.assign(
+                &mut changes,
+                "tcW",
+                &mut expected.width,
+                self.cell_width,
+                |w| width_plan(w, strict),
+            );
             layout
                 .padding(
                     &target,
@@ -334,6 +372,13 @@ impl TablePropertyUpdate {
             if changes.is_empty() {
                 return Ok(None);
             }
+            if expected.vertical_merge == Some(Merge::Continue)
+                || expected.horizontal_merge == Some(Merge::Continue)
+            {
+                return Err(unsupported(
+                    "the cell continues a horizontal or vertical merge",
+                ));
+            }
             let bytes = splice(
                 xml,
                 b"tc",
@@ -352,7 +397,11 @@ impl TablePropertyUpdate {
             }
             bytes
         } else {
-            if layout.vertical_align.is_some() || self.text_direction.is_some() {
+            if layout.vertical_align.is_some()
+                || self.text_direction.is_some()
+                || self.cell_width.is_some()
+                || self.clear_cell_width
+            {
                 return Err(refused(
                     Refusal::UnmodelledProperty,
                     "vertical alignment and text direction apply only to cells",
@@ -382,6 +431,23 @@ impl TablePropertyUpdate {
                 return Err(unsupported(
                     "table width and cell spacing must be nonnegative or automatic",
                 ));
+            }
+            if let Some(n) = self.preserve_indent_percent
+                && (self.indent.is_some() || expected.indent != Some(Width::Percent(n)))
+            {
+                return Err(refused(
+                    Refusal::InvalidPropertyValue,
+                    "a new table indent requires twips",
+                ));
+            }
+            if let Some(bidi) = self.bidi_visual {
+                super::toggle(
+                    &mut changes,
+                    "bidiVisual",
+                    expected.bidi_visual,
+                    bidi.then_some(true),
+                );
+                expected.bidi_visual = bidi.then_some(true);
             }
             for (local, slot, requested) in [
                 (
@@ -441,6 +507,15 @@ impl TablePropertyUpdate {
                     strict,
                 )
                 .map_err(invalid_margins)?;
+            if self.clear_look && expected.look.take().is_some() {
+                changes.push(Change {
+                    local: "tblLook",
+                    plan: None,
+                    holds: Some(&[]),
+                });
+            }
+            look::apply(self.look, &mut expected.look, &mut changes, strict)
+                .map_err(|reason| refused(reason, "invalid table look for this document"))?;
             for (local, slot, requested) in [
                 ("tblCaption", &mut expected.caption, &self.caption),
                 (

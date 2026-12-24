@@ -17,9 +17,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
 - RTF users can resize, crop and replace inline pictures, edit their alt text, and set page and line numbering, text direction and paper trays for each section. Cropping keeps the drawn size. If that size is unknown, supply the width and height with the crop. Word compatibility pairs now count as one inline picture, so saved `picture[N]` paths may shift.
 - ODS and FODS users can read, add, and format cell text runs, remove rich-text cells, and edit sheet autofilters. With `--unsupported warn`, run edits skip unsupported properties and apply the rest. XLSX to ODS conversion keeps run fonts and sizes in mixed-script text and phrases containing spaces. Dumps warn when they omit run formatting.
+- DOCX users can set table padding, direction and style flags, format rows, and edit cell widths and merge markers. Dumps warn about omitted pictures.
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
+- PPTX users can read drawing IDs, reorder drawings within slides and groups, attach or detach connector ends, and resize groups proportionally.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSX users can rename unreferenced tables, fit columns to formatted values and set the validation dropdown flag. XLSX dumps warn about omitted tables, column layout and print titles. XLSX and XLSB column edits keep column ranges ordered and disjoint.
@@ -41,6 +43,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can edit whole-cell hyperlinks, tooltips and display text, merge ranges by cell address, and unmerge them from their anchor cells. Dumps omit links and merges with one warning per sheet.
 - ODS and FODS users can set cell borders, alignment, text decoration, locking and common number formats. Dumps warn once per sheet when they omit these properties.
 - DOCX users can format cell text, fills, borders and diagonals, control wrapping and fitting, and span unused trailing columns. Cell reads now show explicitly disabled `nowrap`, `tcFitText` and `hideMark` flags as `false`.
+- PPT users can set solid, gradient, pattern and picture backgrounds on slides and masters, rename masters, read legacy heading and body fonts, and set tab stops on single-paragraph text boxes. PPT slide backgrounds now read eight-digit colors as `RRGGBBAA`, as PPTX does. Earlier versions took a leading or trailing `FF` as opaque, so `FFFF0000` was red and is now transparent yellow.
 - PPT shapes support two-color patterns, stretched or tiled pictures and multi-stop linear gradients, including in files saved by LibreOffice. PPT and XLS keep shared pictures when a frame is removed. DOC refuses to overwrite a picture used by another shape.
 - Replace embedded PPT pictures without changing other frames that share the image, and read or set two-color linear gradients on PPT shapes. Old pictures and text can remain recoverable in edited PPT and XLS files.
 - PPT users can read Microsoft Graph series and edit existing chart titles, axes, gridlines and bar spacing. The CLI warns when the slide preview needs refreshing. When slides share a chart object, each of them now lists it, so later charts on such a slide move up by one in `chart[N]`.
@@ -59,6 +62,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi markdown` exports a file or ZIP with deduplicated images, preserves Word picture frames, converts legacy images, skips empty links, and supports dollar or LaTeX math.
 - DOCX users can crop inline and floating pictures, add floating pictures, and change their position, text wrapping and placement behind text.
 - XLSX users can crop worksheet pictures, adjust opacity, mark pictures as decorative, and add, change or remove external links. Dumps warn once per sheet about skipped pictures.
+- XLSX users can add, edit and clear glow, outer shadows, reflections and soft edges on shapes and pictures. Shapes also support linear gradients and external hyperlinks.
 - RTF users can add formatted paragraphs, edit superscript, subscript and character spacing, and read style formatting inherited from parent styles.
 - XLSX users can edit workbook privacy, date compatibility, object visibility and lock flags, and inspect calculation, page setup, page breaks and sheet protection details.
 - XLSX and XLSB users can add and remove sparklines, change individual ranges and destinations, and format whole sparkline groups.
