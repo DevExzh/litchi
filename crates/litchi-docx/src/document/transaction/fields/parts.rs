@@ -258,6 +258,7 @@ impl Fields {
         // A simple field contributes its two tags separately. Range
         // boundaries and comment references in its result survive unwrapped.
         // A drawing can itself enclose runs, so consume only outermost items.
+        let first = splices.len();
         let mut cursor = span.start;
         for part in self.parts(span.clone()) {
             if part.range.start >= cursor {
@@ -267,6 +268,62 @@ impl Fields {
         }
         if cursor < span.end {
             return Err(Refusal::FieldInterior);
+        }
+        let last = splices.len();
+        for candidate in &self.fields[index..] {
+            let Markup::Simple(simple) = &candidate.markup else {
+                if candidate.extent().is_none_or(|r| r.start >= span.end) {
+                    break;
+                }
+                continue;
+            };
+            if simple.element.start >= span.end {
+                break;
+            }
+            if simple.close_start.is_some()
+                && self.xml[simple.element.start..simple.start_tag_end]
+                    .windows(5)
+                    .any(|s| s == b"xmlns")
+            {
+                self.keep_bindings(simple, first..last, splices)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Unwrapping a simple field also removes any namespace declarations
+    // it owns. Keep those bindings on surviving range anchors and runs.
+    fn keep_bindings(
+        &self,
+        simple: &super::Simple,
+        removed: Range<usize>,
+        splices: &mut Splices,
+    ) -> Result<(), Refusal> {
+        use litchi_ooxml_common::mce::{InScopeNamespaces, Limits};
+        let base = simple.element.start;
+        let xml = &self.xml[simple.element.clone()];
+        let limits = Limits::default();
+        let scope = InScopeNamespaces::at_offset(xml, simple.start_tag_end - base, &limits)
+            .map_err(|_| Refusal::FieldInterior)?;
+        let tree = crate::part_scan::scan(xml, 1).map_err(|_| Refusal::FieldInterior)?;
+        let mut bytes = 0;
+        for child in tree.children(0) {
+            let item = &tree.elements[child];
+            let start = base + item.start;
+            let end = base + item.tag_end;
+            let cuts = &splices[removed.clone()];
+            let at = cuts.partition_point(|(_, b, _)| *b <= start);
+            if cuts.get(at).is_some_and(|(a, _, _)| *a <= start) {
+                continue;
+            }
+            let tag = scope
+                .make_self_contained(&self.xml[start..end], &limits)
+                .map_err(|_| Refusal::FieldInterior)?;
+            bytes += tag.len();
+            if bytes > super::MAX_REPLACEMENT_TEXT_BYTES {
+                return Err(Refusal::FieldInterior);
+            }
+            splices.push((start, end, tag.into_owned()));
         }
         Ok(())
     }

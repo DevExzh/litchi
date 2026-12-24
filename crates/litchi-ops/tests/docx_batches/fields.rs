@@ -531,3 +531,14 @@ fn changing_an_if_result_keeps_the_nested_comparison_operand() {
         );
     }
 }
+
+#[test]
+fn anchors_keep_the_prefix_declared_on_a_removed_field() {
+    let xml=XML.replace("<w:sectPr/>",r#"<w:p><w:fldSimple w:instr="PAGE" xmlns:q="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><q:bookmarkStart q:id="1" q:name="B"/><w:r><w:t>2</w:t></w:r></w:fldSimple><w:bookmarkEnd w:id="1"/></w:p>"#);
+    let file = litchi_ops::open_bytes(bytes_with_xml(&xml)).unwrap();
+    let after = file.remove("/field[1]").unwrap();
+    assert_eq!(
+        layout_value(&after, "/bookmark[1]", "name").as_deref(),
+        Some("B")
+    );
+}
