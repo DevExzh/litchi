@@ -237,7 +237,23 @@ pub(super) fn admit(
                             target,
                             key,
                             value.expect("graphic properties cannot be cleared"),
-                        )?;
+                        )
+                        .map_err(|error| {
+                            if kind == Kind::Connector
+                                && let Some(Scalar::Text(color)) = value
+                                && crate::value::Color::parse(
+                                    color,
+                                    crate::value::ColorContext::Drawing,
+                                )
+                                .is_ok()
+                            {
+                                return Error::new(
+                                    Code::UnsupportedProperty,
+                                    "ODP connector strokes require opaque RGB",
+                                );
+                            }
+                            error
+                        })?;
                         if let Some(node) = target
                             && let Some(object) = node.object()
                         {

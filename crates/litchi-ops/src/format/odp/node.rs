@@ -574,6 +574,7 @@ enum PropValues<'a> {
         &'a Odp,
         std::cell::OnceCell<Option<litchi_odp::scene::parts::GraphicProperties<'a>>>,
     ),
+    Connector(&'a Object, &'a Odp, Box<super::connector::Properties<'a>>),
     Picture(&'a Object, &'a Odp, super::picture::Properties<'a>),
     /// A paragraph or run with the character properties its style chain
     /// resolves to.
@@ -639,6 +640,9 @@ impl<'a> Props<'a> {
                     kind: *kind,
                     file: node.file,
                 }),
+            Item::Object(_, Kind::Connector) => node.object().map_or(PropValues::None, |object| {
+                PropValues::Connector(object, node.file, Default::default())
+            }),
             Item::Object(_, Kind::Picture) => node.object().map_or(PropValues::None, |object| {
                 PropValues::Picture(object, node.file, Default::default())
             }),
@@ -846,10 +850,12 @@ impl<'a> Props<'a> {
                 });
                 super::graphic::read(style.as_ref()?, attr)
             },
-            PropValues::Object(object, _, file, graphic)
-                if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>
-            {
-                super::connector::read(file, object, graphic, key)
+            PropValues::Connector(object, file, props) => {
+                if index < super::spec::GROUP_PROPS.len() {
+                    object_value(object, key)
+                } else {
+                    props.get(file, object, key)
+                }
             },
             PropValues::Object(object, _, file, _)
                 if self.kind == Kind::Table && index >= super::spec::TABLE_BASE.len() =>

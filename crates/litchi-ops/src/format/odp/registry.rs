@@ -264,6 +264,13 @@ pub(super) fn property_entry(
         _ => (&SHAPE.specs, &SHAPE.setters),
     };
     let name = |i: usize| specs[i].name;
+    let key = if kind == Kind::Connector && key.eq_ignore_ascii_case("startIdx") {
+        "fromIdx"
+    } else if kind == Kind::Connector && key.eq_ignore_ascii_case("endIdx") {
+        "toIdx"
+    } else {
+        key
+    };
     let index = match kind {
         Kind::Picture => PICTURE.index.resolve(key, &name),
         Kind::Connector => CONNECTOR.index.resolve(key, &name),

@@ -535,6 +535,7 @@ struct Planner<'a> {
     /// Attribute changes per start tag: range, self-closing, changes.
     tags: BTreeMap<usize, (Range<usize>, Vec<(String, Option<String>)>)>,
     style_tags: litchi_odf_common::drawing::style::StyleTags,
+    connector_ids: Option<std::collections::HashSet<String>>,
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
@@ -554,6 +555,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         edits: Vec::new(),
         tags: BTreeMap::new(),
         style_tags: Default::default(),
+        connector_ids: None,
         names: Vec::new(),
         formats: Formats::default(),
         drawings: Vec::new(),
@@ -594,6 +596,10 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
                     || matches!(fragment, Fragment::Relocated(_))
                 {
                     return Err(invalid("two ODP scene changes insert at the same position"));
+                }
+                if let Fragment::Markup(markup) = last_fragment {
+                    markup.push_str(fragment.bytes(xml));
+                    continue;
                 }
                 let joined = format!("{}{}", last_fragment.bytes(xml), fragment.bytes(xml));
                 *last_fragment = Fragment::Markup(joined);
@@ -655,7 +661,9 @@ impl<'a> Planner<'a> {
                 page,
                 connector,
                 properties,
-            } if properties.is_empty() => self.connector(*page, None, connector, None),
+            } if properties.is_empty() && self.drawings.is_empty() => {
+                self.connector(*page, None, connector, None)
+            },
             Change::SetTableProperties { .. } => {
                 self.tables.push(change);
                 Ok(())

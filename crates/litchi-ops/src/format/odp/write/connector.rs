@@ -45,10 +45,15 @@ const END: [&str; 2] = ["from", "to"];
 const SITE: [&str; 2] = ["fromIdx", "toIdx"];
 const AXIS: [&str; 4] = ["x", "y", "width", "height"];
 
+#[inline(never)]
 fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Error {
     let wire = props
         .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case(key))
+        .find(|(k, _)| {
+            k.eq_ignore_ascii_case(key)
+                || key == SITE[0] && k.eq_ignore_ascii_case("startIdx")
+                || key == SITE[1] && k.eq_ignore_ascii_case("endIdx")
+        })
         .map_or(key, |(k, _)| k.as_str());
     Error::new(code, reason)
         .with_format(FileFormat::Odp)
@@ -65,15 +70,16 @@ fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<u
         return (at.page == page && at.path.len() == 1 && at.scope == Scope::Page)
             .then(|| at.path[0]);
     }
+    // A legal XML ID cannot start with a decimal digit.
+    if let Ok(number) = value.parse::<usize>() {
+        return number.checked_sub(1).filter(|n| *n < objects.len());
+    }
     let mut hits = objects
         .iter()
         .enumerate()
         .filter(|(_, o)| o.id() == Some(value));
-    if let Some((n, _)) = hits.next() {
-        return hits.next().is_none().then_some(n);
-    }
-    let n = value.parse::<usize>().ok()?.checked_sub(1)?;
-    (n < objects.len()).then_some(n)
+    let (n, _) = hits.next()?;
+    hits.next().is_none().then_some(n)
 }
 
 fn rectangle(object: &Object) -> Option<[i64; 4]> {
@@ -105,53 +111,40 @@ fn facing(a: [i64; 2], b: [i64; 2]) -> u32 {
     }
 }
 
-fn prepare(
+type Ends = [Option<(usize, u32)>; 2];
+
+fn attachments(
     file: &Odp,
     page: usize,
     object: Option<&Object>,
-    values: &mut Values,
+    request: &Request,
     props: &Props<'_>,
-) -> Result<Connector> {
+    explicit: bool,
+    coords: &mut [i64; 4],
+) -> Result<(Ends, &'static str)> {
+    let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
+    let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
+    let mut ends = [None; 2];
+    if request.targets == [None, None] && request.sites == [None, None] {
+        return Ok((ends, "shape"));
+    }
     let scene = file.scene()?;
     let objects = scene.pages()[page].objects();
     let xml = file.content_xml()?;
-    let request = values.connector.take().unwrap_or_default();
-    let mut edit = Connector::default();
-    if let Some(label) = values.text.take()
-        && object.is_none_or(|o| o.text() != label)
-    {
-        if object.is_some_and(|o| !scene.can_label_connector(o)) {
-            return Err(error(
-                props,
-                "text",
-                Code::UnsupportedProperty,
-                "cannot replace a mixed connector label",
-            ));
-        }
-        edit.text = Some(label);
-    }
-    edit.route = request
-        .route
-        .filter(|r| object.and_then(|o| route(file, o)) != Some(*r));
     let mut positions = [None; 2];
     let mut changed = [false; 2];
     let sites = request.sites;
-    let mut rectangles = [None; 2];
+
     let mut key = "shape";
     let attr = |name| object.and_then(|o| scene.connector_attribute(xml, o, name));
     for i in 0..2 {
-        if request.targets == [None, None] && sites == [None, None] {
-            break;
-        }
         let old = attr(IDS[i]);
         let site = attr(SITES[i]).and_then(|v| v.parse().ok()).unwrap_or(0);
         let target = request.targets[i].as_deref();
         let Some(value) = target.or(old.as_deref()) else {
             if sites[i].is_some() {
-                return Err(error(
-                    props,
+                return Err(refuse(
                     SITE[i],
-                    Code::UnsupportedProperty,
                     "attach this end before choosing a glue point",
                 ));
             }
@@ -167,61 +160,35 @@ fn prepare(
         }
         key = if existing { SITE[i] } else { END[i] };
         let Some(n) = pos else {
-            return Err(error(
-                props,
-                key,
-                Code::InvalidValue,
-                "expected a drawing on the connector's slide",
-            ));
+            return Err(invalid(key, "expected a drawing on the connector's slide"));
         };
         let shape = &objects[n];
         if object.is_some_and(|o| std::ptr::eq(o, shape)) {
-            return Err(error(
-                props,
-                key,
-                Code::InvalidValue,
-                "a connector cannot attach to itself",
-            ));
+            return Err(invalid(key, "a connector cannot attach to itself"));
         }
         if sites[i].is_some_and(|n| n > 3) {
-            return Err(error(
-                props,
+            return Err(refuse(
                 SITE[i],
-                Code::UnsupportedProperty,
                 "only rectangular glue points can be assigned",
             ));
         }
-        rectangles[i] = rectangle(shape);
+
         changed[i] = true;
     }
     if changed.contains(&true) && positions[0] == positions[1] {
-        return Err(error(
-            props,
-            key,
-            Code::InvalidValue,
-            "a connector requires distinct targets",
-        ));
+        return Err(invalid(key, "a connector requires distinct targets"));
     }
-    let axes = std::mem::take(&mut values.geometry);
-    if object.is_some()
-        && axes.iter().all(Option::is_none)
-        && !changed.contains(&true)
-        && edit.route.is_none()
-    {
-        return Ok(edit);
+    if object.is_none() && !explicit && positions.iter().flatten().count() == 1 {
+        return Err(invalid(key, "a single attachment needs all four bounds"));
     }
-    let old = object.and_then(|o| points(file, o));
-    let mut coords = old.unwrap_or([0, 0, 914400, 0]);
-    let explicit = axes.iter().all(Option::is_some);
     for i in 0..2 {
-        if !changed[i] {
+        let Some(n) = positions[i].filter(|_| changed[i]) else {
             continue;
-        }
-        let n = positions[i].expect("resolved target");
+        };
         let other = positions[1 - i]
             .and_then(|p| rectangle(&objects[p]))
             .map(center);
-        let site = match rectangles[i] {
+        let site = match rectangle(&objects[n]) {
             Some(rect @ [x, y, u, v]) => {
                 let c = center(rect);
                 let site = sites[i].unwrap_or_else(|| other.map_or(0, |b| facing(c, b)));
@@ -243,46 +210,89 @@ fn prepare(
                 ));
             },
         };
-        edit.ends[i] = Some((n, site));
+        ends[i] = Some((n, site));
     }
-    let mut box_ = bounds(coords).ok_or_else(|| {
-        error(
-            props,
+    Ok((ends, key))
+}
+
+fn prepare(
+    file: &Odp,
+    page: usize,
+    object: Option<&Object>,
+    values: &mut Values,
+    props: &Props<'_>,
+) -> Result<Connector> {
+    let scene = file.scene()?;
+    let xml = file.content_xml()?;
+    let invalid = |key, msg| error(props, key, Code::InvalidValue, msg);
+    let refuse = |key, msg| error(props, key, Code::UnsupportedProperty, msg);
+    let empty = Request::default();
+    let request = values.connector.as_deref().unwrap_or(&empty);
+    let mut edit = Connector::default();
+    if let Some(label) = values.text.take()
+        && object.is_none_or(|o| o.text() != label)
+    {
+        if !scene.can_label_connector(object) {
+            return Err(refuse("text", "cannot replace a mixed connector label"));
+        }
+        edit.text = Some(label);
+    }
+    edit.route = request
+        .route
+        .filter(|r| object.and_then(|o| route(scene, xml, o)) != Some(*r));
+    let axes = std::mem::take(&mut values.geometry);
+    let explicit = axes.iter().all(Option::is_some);
+    if object.is_some()
+        && axes.iter().all(Option::is_none)
+        && request.targets == [None, None]
+        && request.sites == [None, None]
+        && edit.route.is_none()
+    {
+        return Ok(edit);
+    }
+    let old = object.and_then(|o| points(scene, xml, o));
+    // A free line starts one inch wide, as in the PPTX adapter.
+    let mut coords = old.unwrap_or([0, 0, 914_400, 0]);
+    let (ends, mut key) = attachments(file, page, object, request, props, explicit, &mut coords)?;
+    edit.ends = ends;
+    let reroute = ends != [None, None] || edit.route.is_some();
+    if object.is_some() && old.is_none() && !explicit && ends.contains(&None) {
+        if !reroute && axes.iter().all(Option::is_none) {
+            return Ok(edit);
+        }
+        let key = axes
+            .iter()
+            .position(Option::is_some)
+            .map_or(key, |i| AXIS[i]);
+        return Err(refuse(
             key,
-            Code::InvalidValue,
-            "connector extent is too large",
-        )
-    })?;
+            "supply all four bounds for a connector without coordinates",
+        ));
+    }
+    let mut rect = bounds(coords).ok_or_else(|| invalid(key, "connector extent is too large"))?;
     for (i, value) in axes.into_iter().enumerate() {
         if let Some(v) = value {
             key = AXIS[i];
-            box_[i] = Length::parse(&v)
-                .map_err(|_| error(props, key, Code::InvalidValue, "invalid coordinate"))?
+            rect[i] = Length::parse(&v)
+                .map_err(|_| invalid(key, "invalid coordinate"))?
                 .emu();
         }
     }
     for i in 0..2 {
         let reverse = coords[i] > coords[i + 2];
-        coords[i] = box_[i];
-        coords[i + 2] = box_[i].checked_add(box_[i + 2]).ok_or_else(|| {
-            error(
-                props,
-                key,
-                Code::InvalidValue,
-                "connector coordinate overflow",
-            )
-        })?;
+        coords[i] = rect[i];
+        coords[i + 2] = rect[i]
+            .checked_add(rect[i + 2])
+            .ok_or_else(|| invalid(key, "connector coordinate overflow"))?;
         if reverse {
             coords.swap(i, i + 2)
         }
     }
-    if Some(coords) != old || changed.contains(&true) || edit.route.is_some() {
-        if object.is_some_and(|o| o.transform().is_some()) {
-            return Err(error(
-                props,
+    if Some(coords) != old || reroute {
+        if !scene.can_route_connector() || object.is_some_and(|o| o.transform().is_some()) {
+            return Err(refuse(
                 key,
-                Code::UnsupportedProperty,
-                "cannot reroute a transformed connector",
+                "routing requires SVG coordinates without a transform",
             ));
         }
         edit.points = Some(coords.map(|v| odf_length(Length::from_emu(v))));
@@ -323,28 +333,34 @@ pub(super) fn add(
             "connectors require end placement",
         ));
     }
-    let mut values = admit(None, Kind::Connector, node.props(), limits)?;
-    let mut connector = prepare(file, page, None, &mut values, node.props())?;
-    connector.route.get_or_insert("line");
-    connector.name = values.name;
+    let change = insertion(file, page, node, limits)?;
     let ordinal = file.scene()?.pages()[page]
         .objects()
         .iter()
         .filter(|o| object_kind(o) == Kind::Connector)
         .count();
-    let commit = commit_changes(
-        file,
-        &[Change::InsertConnector {
-            page,
-            connector: Box::new(connector),
-            properties: values.graphic,
-        }],
-        limits,
-    )?;
+    let commit = commit_changes(file, &[change], limits)?;
     let mut steps = parent.steps().to_vec();
     steps.push(crate::node::PathStep::at(
         "connector",
         Position::new(ordinal),
     ));
     Ok((commit, owned_path(&steps)))
+}
+
+pub(super) fn insertion(
+    file: &Odp,
+    page: usize,
+    node: &crate::NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<Change> {
+    let mut values = admit(None, Kind::Connector, node.props(), limits)?;
+    let mut connector = prepare(file, page, None, &mut values, node.props())?;
+    connector.route.get_or_insert("line");
+    connector.name = values.name;
+    Ok(Change::InsertConnector {
+        page,
+        connector: Box::new(connector),
+        properties: values.graphic,
+    })
 }

@@ -2,7 +2,7 @@
 use super::{
     Fragment, Object, ObjectKind, Planner, Result, Scene, StartTag, Story, invalid, unsupported,
 };
-use crate::scene::parts::property_value;
+use crate::scene::parts::{property_value, raw_attributes, unescape};
 use litchi_odf_common::value::parse_length;
 
 const AXES: [&str; 4] = ["x1", "y1", "x2", "y2"];
@@ -36,14 +36,42 @@ impl Scene {
         Some([a?, b?, c?, d?])
     }
 
+    /// Whether the root declares the namespaces needed to place a connector.
+    #[must_use]
+    pub fn can_route_connector(&self) -> bool {
+        self.prefixes.draw.is_some() && self.prefixes.svg.is_some()
+    }
+
     /// Whether a plain label can replace the connector's paragraph content.
     #[must_use]
-    pub fn can_label_connector(&self, object: &Object) -> bool {
+    pub fn can_label_connector(&self, object: Option<&Object>) -> bool {
         self.prefixes.text.is_some()
             && object
-                .story()
+                .and_then(Object::story)
                 .is_none_or(|s| s.replaceable && s.paragraphs.iter().all(|p| p.objects.is_empty()))
     }
+}
+
+// A shape, paragraph or animation can already own the proposed XML ID.
+// Only an edit that attaches an unnamed target needs this document-wide scan.
+fn reserved_ids(xml: &str) -> std::collections::HashSet<String> {
+    use quick_xml::{Reader, events::Event};
+    let mut ids = std::collections::HashSet::new();
+    let mut reader = Reader::from_str(xml);
+    while let Ok(event) = reader.read_event() {
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                for (key, value) in raw_attributes(tag.as_ref()) {
+                    if key.ends_with(b":id") {
+                        ids.insert(unescape(value));
+                    }
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    ids
 }
 
 impl Planner<'_> {
@@ -61,11 +89,17 @@ impl Planner<'_> {
                 }
                 return Ok(id.to_owned());
             }
+            crate::model::media::validate_ncname(id, "connector target")?;
             id.to_owned()
         } else {
+            let ids = self
+                .connector_ids
+                .get_or_insert_with(|| reserved_ids(self.xml));
             let mut id = format!("lc{page}_{index}");
-            while self.xml.contains(&id) {
-                id.push('_');
+            let mut suffix = 0;
+            while ids.contains(&id) {
+                suffix += 1;
+                id = format!("lc{page}_{index}_{suffix}");
             }
             self.tag(&target.start_tag, format!("{draw}:id"), Some(id.clone()));
             id
@@ -82,15 +116,18 @@ impl Planner<'_> {
         style: Option<&str>,
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+        if object.is_none() && edit.points.is_none() {
+            return Err(invalid("a new connector requires both endpoints"));
+        }
         let is_line = object.is_none_or(|o| o.kind() == ObjectKind::Line)
             && edit.ends == [None; 2]
             && matches!(edit.route, None | Some("line"));
         let mut attrs = Vec::new();
         if let Some(name) = &edit.name {
-            attrs.push((format!("{draw}:name"), Some(name.clone())))
+            attrs.push((format!("{draw}:name"), Some(name.clone())));
         }
         if let Some(name) = style {
-            attrs.push((format!("{draw}:style-name"), Some(name.to_owned())))
+            attrs.push((format!("{draw}:style-name"), Some(name.to_owned())));
         }
         let mut route = edit.route;
         if !is_line {
@@ -171,14 +208,19 @@ impl Planner<'_> {
             let (before, story, after) = if let Some(o) = object
                 && let Some(story) = o.story()
             {
-                if !self.scene.can_label_connector(o) {
+                if !self.scene.can_label_connector(Some(o)) {
                     return Err(unsupported("cannot replace mixed connector text"));
                 }
                 let start = o.start_tag.end;
+                let range = story.range();
+                let end = start + inner.len();
+                if range.start < start || range.end > end {
+                    return Err(unsupported("the label extends beyond the connector"));
+                }
                 (
-                    &inner[..story.range.start - start],
+                    &self.xml[start..range.start],
                     story,
-                    &inner[story.range.end - start..],
+                    &self.xml[range.end..end],
                 )
             } else {
                 (inner, &blank, "")
@@ -187,7 +229,7 @@ impl Planner<'_> {
             markup.push_str(&self.story_markup(story, text, None)?);
             markup.push_str(after);
         } else {
-            markup.push_str(inner)
+            markup.push_str(inner);
         }
         markup.push_str(&format!("</{name}>"));
         if let Some(o) = object {
