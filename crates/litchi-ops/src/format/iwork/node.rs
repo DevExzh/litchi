@@ -245,10 +245,28 @@ impl<'f> Project<'f> for Node<'f> {
 
     fn format(&self) -> Result<Format<'_>> {
         let item = self.item();
-        Ok(Format::new(
-            item.props(),
-            Source::Tree(self.chart_values(item)?),
-        ))
+        // A chart with mixed label sizes has no single font.size. Keep
+        // its other properties in a full view. An explicit font.size query
+        // still gets the focused reader's error.
+        let values = match self.chart_values(item) {
+            Ok(values) => values,
+            Err(error) => match error.leaf() {
+                #[cfg(feature = "keynote")]
+                crate::error::Source::Iwork(super::LeafError::KeynoteChartFont(
+                    litchi_keynote::chart::font::size::Error::InvalidSource,
+                )) => item.values(),
+                #[cfg(feature = "pages")]
+                crate::error::Source::Iwork(super::LeafError::PagesChartFont(
+                    litchi_pages::chart::font::Error::InvalidSource,
+                )) => item.values(),
+                #[cfg(feature = "numbers")]
+                crate::error::Source::Iwork(super::LeafError::NumbersChartFont(
+                    litchi_numbers::sheet::chart::font::Error::InvalidSource,
+                )) => item.values(),
+                _ => return Err(error),
+            },
+        };
+        Ok(Format::new(item.props(), Source::Tree(values)))
     }
 
     fn children(&self, _: &ViewOptions) -> ViewChildren<'_, 'f> {

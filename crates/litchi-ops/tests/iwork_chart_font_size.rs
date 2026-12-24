@@ -264,13 +264,8 @@ mod pages {
         ));
 
         let file = open_bytes(bytes).expect("Pages unified source");
-        let error = file
-            .get(PATH)
-            .expect("Pages chart path")
-            .view()
-            .format()
-            .expect_err("unified chart projection must retain the typed refusal");
-        assert_eq!(error.code(), litchi_ops::Code::InvalidInput);
+        let properties = format_values(&file, PATH);
+        assert!(!properties.iter().any(|(k, _)| k == "font.size"));
     }
 
     #[test]
@@ -565,6 +560,9 @@ mod keynote {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../test-data/iwork/keynote/chart-data-native.key"),
         );
+        let values = format_values(&refused, PATH);
+        assert!(values.iter().any(|(key, _)| key == "zorder"));
+        assert!(!values.iter().any(|(key, _)| key == "font.size"));
         let frame_only = refused
             .query("chart[zorder>=0]")
             .expect("frame-only query")
