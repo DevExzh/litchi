@@ -20,6 +20,11 @@ fn refused(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedProperty, "table_heading", reason)
 }
 
+#[cold]
+fn formula() -> Error {
+    refused("a table heading is text and cannot hold a formula")
+}
+
 /// The visible heading row of one table.
 #[derive(Debug, Clone)]
 struct Heading {
@@ -34,10 +39,33 @@ struct Heading {
 
 /// The tables with a visible heading row on one worksheet.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Headings(Vec<Heading>);
+pub(super) struct Headings {
+    position: usize,
+    tables: Vec<Heading>,
+}
 
 impl Headings {
-    pub(super) fn load(base: &Workbook, position: usize) -> Self {
+    /// The headings of a worksheet, read when they are first needed.
+    pub(super) fn of<'a>(
+        known: &'a mut Vec<Self>,
+        base: &Workbook,
+        position: usize,
+    ) -> &'a mut Self {
+        let i = known
+            .iter()
+            .position(|h| h.position == position)
+            .unwrap_or_else(|| {
+                known.push(Self {
+                    position,
+                    tables: Self::load(base, position),
+                });
+                known.len() - 1
+            });
+        &mut known[i]
+    }
+
+    #[inline(never)]
+    fn load(base: &Workbook, position: usize) -> Vec<Heading> {
         let package = &base.inner.package;
         let mut found = Vec::new();
         let uris = base
@@ -64,7 +92,7 @@ impl Headings {
                 });
             }
         }
-        Self(found)
+        found
     }
 
     /// Check one heading before it is staged, given the headings that this
@@ -76,7 +104,7 @@ impl Headings {
         at: Address,
         content: Option<&Content>,
     ) -> Result<bool> {
-        for heading in &mut self.0 {
+        for heading in &mut self.tables {
             if let Some(i) = heading.column(at) {
                 let before = std::mem::replace(&mut heading.names[i], caption(content)?);
                 if let Err(error) = heading.validate(base) {
@@ -144,17 +172,18 @@ impl Heading {
                         continue;
                     }
                     let end = reader.buffer_position() as usize;
-                    for a in e.checked_attributes() {
-                        let a = a.map_err(malformed)?;
-                        if a.key.as_ref() == b"name" {
-                            // The value borrows the source part.
-                            let start = a.value.as_ptr() as usize - xml.as_ptr() as usize;
-                            debug_assert!(start < end);
-                            output.extend_from_slice(&xml[copied..start]);
-                            let name = encoded(&self.names[i]);
-                            output.extend_from_slice(quick_xml::escape::escape(&name).as_bytes());
-                            copied = start + a.value.len();
-                        }
+                    let name = e
+                        .unchecked_attributes()
+                        .flatten()
+                        .find(|a| a.key.as_ref() == b"name");
+                    if let Some(old) = name {
+                        // The value borrows the source part.
+                        let start = old.value.as_ptr() as usize - xml.as_ptr() as usize;
+                        debug_assert!(start < end);
+                        output.extend_from_slice(&xml[copied..start]);
+                        let name = encoded(&self.names[i]);
+                        output.extend_from_slice(quick_xml::escape::escape(&name).as_bytes());
+                        copied = start + old.value.len();
                     }
                 },
                 Event::Eof => break,
@@ -184,7 +213,7 @@ fn caption(content: Option<&Content>) -> Result<String> {
             Value::Bool(false) => "FALSE",
         },
         Some(Content::Formula(_)) => {
-            return Err(refused("a table heading is text and cannot hold a formula"));
+            return Err(formula());
         },
         None => "",
     };
@@ -201,10 +230,31 @@ fn checked(text: &str) -> Result<String> {
     Ok(text.to_owned())
 }
 
+/// The heading that a staged change writes, or `None` when it keeps the
+/// content. Other values than text are replaced by their text.
+#[inline(never)]
+fn staged(action: &mut Action) -> Result<Option<String>> {
+    let Action::Update { payload, .. } = action else {
+        return caption(None).map(Some);
+    };
+    let name = match payload {
+        None | Some(Payload::Cache(_)) => return Ok(None),
+        Some(Payload::SharedString { text, .. }) => return checked(text.as_str()).map(Some),
+        Some(Payload::Rich(text)) => return checked(&text.text()).map(Some),
+        Some(Payload::Set(content)) => caption(Some(content))?,
+        Some(Payload::SharedFormula { .. }) => return Err(formula()),
+        Some(_) => caption(None)?,
+    };
+    if !matches!(payload, Some(Payload::Set(Content::Value(Value::Text(_))))) {
+        *payload = Some(Payload::Set(Content::Value(Value::text(name.as_str()))));
+    }
+    Ok(Some(name))
+}
+
 /// Store changed heading cells as text and rename their table columns.
 pub(super) fn lower(
     base: &Workbook,
-    checked_headings: &mut BTreeMap<usize, Headings>,
+    known: &mut Vec<Headings>,
     sheets: &mut BTreeMap<usize, SheetActions>,
     parts: &mut Vec<PartChange>,
 ) -> Result<()> {
@@ -212,50 +262,16 @@ pub(super) fn lower(
         if actions.cells.is_empty() {
             continue;
         }
-        let headings = checked_headings
-            .remove(position)
-            .unwrap_or_else(|| Headings::load(base, *position));
-        for mut heading in headings.0 {
+        for heading in &mut Headings::of(known, base, *position).tables {
             heading.names.clone_from(&heading.source);
             let end = Address::at(
                 heading.start.row().get(),
                 heading.start.column().get() + heading.names.len() as u32 - 1,
             )?;
             for (at, action) in actions.cells.range_mut(heading.start..=end) {
-                let name = match action {
-                    Action::Remove => caption(None)?,
-                    Action::Update { payload: None, .. }
-                    | Action::Update {
-                        payload: Some(Payload::Cache(_)),
-                        ..
-                    } => continue,
-                    Action::Update {
-                        payload: Some(payload),
-                        ..
-                    } => {
-                        let name = match &*payload {
-                            Payload::Set(content) => caption(Some(content))?,
-                            Payload::SharedString { text, .. } => checked(text.as_str())?,
-                            Payload::Rich(text) => checked(&text.text())?,
-                            Payload::SharedFormula { .. } => {
-                                return Err(refused(
-                                    "a table heading is text and cannot hold a formula",
-                                ));
-                            },
-                            _ => caption(None)?,
-                        };
-                        if !matches!(
-                            payload,
-                            Payload::SharedString { .. }
-                                | Payload::Rich(_)
-                                | Payload::Set(Content::Value(Value::Text(_)))
-                        ) {
-                            *payload = Payload::Set(Content::Value(Value::text(name.as_str())));
-                        }
-                        name
-                    },
-                };
-                if let Some(i) = heading.column(*at) {
+                if let Some(i) = heading.column(*at)
+                    && let Some(name) = staged(action)?
+                {
                     heading.names[i] = name;
                 }
             }
@@ -265,7 +281,7 @@ pub(super) fn lower(
                 parts.push(PartChange {
                     after: Arc::new(heading.rewrite(&before)?),
                     before,
-                    uri: heading.uri,
+                    uri: heading.uri.clone(),
                     before_source: None,
                     after_source: None,
                 });

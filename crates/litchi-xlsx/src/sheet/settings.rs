@@ -11,6 +11,7 @@ pub(crate) mod print;
 mod table_name;
 mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
+pub use tables::NewTable;
 
 family!("worksheet settings");
 
@@ -257,15 +258,7 @@ impl Edit {
                 "the table range does not fit its columns, header and totals",
             ));
         }
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let start = loop {
-            let pos = reader.buffer_position() as usize;
-            match reader.read_event().map_err(malformed)? {
-                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
-                Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
-                _ => return Err(invalid("missing table root")),
-            }
-        };
+        let start = table_root(xml)?.0;
         let mut changes = Vec::new();
         if range != before_range {
             self.check_table_area(sheet, &uri, Some(before_range), range)?;
@@ -290,19 +283,10 @@ impl Edit {
             body = splice(&body, filter.whole, &updated);
         } else if headers == 1 && before.header_row_count == Some(0) {
             // Hiding the header row removed the filter buttons with it.
-            let root = quick_xml::Reader::from_reader(&*body)
-                .read_event()
-                .map_err(malformed)?;
-            let Event::Start(root) = root else {
-                return Err(invalid("missing table root"));
-            };
-            let prefix = root.name().prefix().map_or_else(String::new, |p| {
-                format!("{}:", String::from_utf8_lossy(p.as_ref()))
-            });
+            let (_, at, prefix) = table_root(&body)?;
             let end = range.end();
             let area = Rect::new(range.start(), end.0 - totals, end.1)?.a1();
             let filter = format!(r#"<{prefix}autoFilter ref="{area}"/>"#);
-            let at = root.len() + 2;
             body = splice(&body, at..at, filter.as_bytes());
         }
         let output = splice(xml, start..xml.len(), &body);
@@ -319,15 +303,7 @@ impl Edit {
     ) -> Result<bool> {
         let uri = self.table_uri(sheet, table)?;
         let xml = self.staged.blob(&uri)?;
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let start = loop {
-            let pos = reader.buffer_position() as usize;
-            match reader.read_event().map_err(malformed)? {
-                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
-                Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::Text(_) => {},
-                _ => return Err(invalid("missing table root")),
-            }
-        };
+        let start = table_root(xml)?.0;
         let body = &xml[start..];
         let flags = [
             ("name", style.name.clone()),
@@ -441,6 +417,24 @@ fn splice(bytes: &[u8], span: Range<usize>, replacement: &[u8]) -> Vec<u8> {
 }
 
 // Rewrite only an opening tag. Each untouched attribute retains its escaped value.
+/// Where the root tag of a table part starts and ends, and its prefix.
+#[inline(never)]
+fn table_root(xml: &[u8]) -> Result<(usize, usize, String)> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().map_err(malformed)? {
+            Event::Start(e) if e.local_name().as_ref() == b"table" => {
+                let name = String::from_utf8_lossy(e.name().into_inner()).into_owned();
+                let prefix = name.strip_suffix("table").unwrap_or_default().to_owned();
+                return Ok((start, reader.buffer_position() as usize, prefix));
+            },
+            Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
+            _ => return Err(invalid("missing table root")),
+        }
+    }
+}
+
 pub(crate) fn attrs(xml: &[u8], changes: &[(&str, Option<String>)]) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let event = reader.read_event().map_err(malformed)?;

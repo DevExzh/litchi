@@ -15,7 +15,6 @@ pub use codec::parse_table_xml;
 pub use model::{
     Table, TableColumn, TableFormula, TableStyleInfo, TableType, TotalsRowFunction, validate_table,
 };
-pub(crate) use package::write_in;
 pub use package::{serialize_table, write_table_xml};
 
 const MAX_XML_BYTES: usize = 32 * 1024 * 1024;

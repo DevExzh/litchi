@@ -376,7 +376,7 @@ pub struct Edit {
     #[allow(dead_code, reason = "the facade consumes the native capture budget")]
     capture_budget: Option<CaptureBudget>,
     /// Table headings that [`Self::check_table_heading`] projected.
-    headings: BTreeMap<usize, table_heading::Headings>,
+    headings: Vec<table_heading::Headings>,
 }
 
 #[derive(Debug, Clone)]
@@ -1383,7 +1383,7 @@ impl Edit {
             svg_staged_payload_bytes: 0,
             svg_base_part_bytes: None,
             capture_budget,
-            headings: BTreeMap::new(),
+            headings: Vec::new(),
         })
     }
 
@@ -1397,15 +1397,14 @@ impl Edit {
     /// Refuses a heading that is empty, too long, a formula, equal to
     /// another heading of the table, or renamed while a formula uses it.
     #[doc(hidden)]
+    #[inline(never)]
     pub fn check_table_heading(
         &mut self,
         position: usize,
         address: Address,
         content: Option<&Content>,
     ) -> Result<bool> {
-        self.headings
-            .entry(position)
-            .or_insert_with(|| table_heading::Headings::load(&self.base, position))
+        table_heading::Headings::of(&mut self.headings, &self.base, position)
             .check(&self.base, address, content)
     }
 

@@ -6,48 +6,52 @@ use super::{
 use crate::part_edit::{exclusively_owned, remove_unreferenced};
 use crate::sheet::key;
 use crate::workbook::worksheet::related_names;
-use crate::{Address, EditOptions, Error, Formula, Package, Table, TotalsRowFunction as Function};
+use crate::{
+    Address, EditOptions, Error, Formula, Package, Table, TableStyleInfo,
+    TotalsRowFunction as Function,
+};
 use litchi_core::edit::RefusalKind;
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::BlobPart;
 use litchi_opc::constants::{content_type::SML_TABLE, relationship_type as rt};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+
+/// A table to create over existing worksheet cells.
+#[derive(Debug, Clone)]
+pub struct NewTable {
+    /// The table name, or an empty string for the next free `TableN`.
+    pub name: String,
+    /// The whole range, including any heading and totals rows.
+    pub range: Rect,
+    /// Whether the first row holds the headings.
+    pub header: bool,
+    /// Whether the last row holds the totals.
+    pub total: bool,
+    /// The headings and total functions in column order. Blank and repeated
+    /// headings are completed as Excel completes them.
+    pub columns: Vec<(String, Option<Function>)>,
+    /// The style name and its options.
+    pub style: TableStyleInfo,
+}
 
 #[cold]
-fn identity(package: &Package, table: &mut Table) -> Result<()> {
-    let mut used = HashSet::new();
-    for n in package.workbook_ref().defined_names() {
-        used.insert(key(&n.name));
-    }
-    let mut highest = 0;
-    let package = package.opc();
-    for part in package
-        .iter_parts()
-        .filter(|p| p.content_type() == SML_TABLE)
-    {
-        let other = crate::parse_table_xml(package.get_part(part.partname())?.blob())?
-            .ok_or_else(|| invalid("missing table"))?;
-        highest = highest.max(other.id);
-        used.insert(key(&other.name));
-        used.insert(key(&other.display_name));
-    }
-    table.id = highest
+fn identity(package: &Package, table: &mut NewTable) -> Result<u32> {
+    let (used, highest) = super::table_name::taken_names(package.opc(), None)?;
+    let id = highest
         .checked_add(1)
         .ok_or_else(|| invalid("table ID overflow"))?;
     if table.name.is_empty() {
-        table.name = (table.id..=u32::MAX)
+        table.name = (id..=u32::MAX)
             .map(|n| format!("Table{n}"))
             .find(|n| !used.contains(&key(n)))
             .ok_or_else(|| invalid("no free table name"))?;
-    } else if !table.valid_name() || used.contains(&key(&table.name)) {
+    } else if !super::table_name::valid(&table.name) || used.contains(&key(&table.name)) {
         return Err(Error::refused(
             RefusalKind::UnsupportedProperty,
             "table_name",
             "use a unique Excel table name that is not a cell reference or defined name",
         ));
     }
-    table.display_name.clone_from(&table.name);
-    Ok(())
+    Ok(id)
 }
 
 #[cold]
@@ -115,33 +119,107 @@ impl Table {
     }
 }
 
+/// Complete blank and repeated headings without taking a later heading's text.
 #[cold]
-fn complete_columns(table: &mut Table) -> Result<()> {
-    // A completed heading must not take the text of a later one.
-    let mut taken: HashSet<_> = table.columns.iter().map(|c| key(&c.name)).collect();
-    let mut first = HashSet::new();
-    let mut next = HashMap::new();
-    for (i, column) in table.columns.iter_mut().enumerate() {
-        column.id = i as u32 + 1;
-        let blank = column.name.is_empty();
-        if blank || !first.insert(key(&column.name)) {
-            let base = if blank { "Column" } else { &column.name };
-            let suffix = next
-                .entry(key(base))
-                .or_insert(if blank { column.id } else { 2 });
-            column.name = loop {
-                let candidate = format!("{base}{suffix}");
-                *suffix += 1;
-                if taken.insert(key(&candidate)) {
-                    break candidate;
+fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
+    // The next suffix of a heading, or zero before its first column.
+    let mut suffixes: HashMap<String, usize> = HashMap::new();
+    for (name, _) in &*columns {
+        suffixes.insert(key(name).into(), 0);
+    }
+    for (i, (name, _)) in columns.iter_mut().enumerate() {
+        let folded = String::from(key(name));
+        let blank = name.is_empty();
+        let next = suffixes.get(&folded).copied().unwrap_or(0);
+        if next == 0 && !blank {
+            suffixes.insert(folded, 2);
+        } else {
+            let base = if blank { "Column" } else { name.as_str() };
+            let mut suffix = if next == 0 { i + 1 } else { next };
+            let (text, new) = loop {
+                let text = format!("{base}{suffix}");
+                suffix += 1;
+                let new = String::from(key(&text));
+                if !suffixes.contains_key(&new) {
+                    break (text, new);
                 }
             };
+            suffixes.insert(new, 2);
+            suffixes.insert(folded, suffix);
+            *name = text;
         }
-        if column.name.encode_utf16().count() > 255 {
+        if name.encode_utf16().count() > 255 {
             return Err(invalid("use table headings of at most 255 characters"));
         }
     }
     Ok(())
+}
+
+/// The XML of a new table part.
+#[cold]
+fn markup(table: &NewTable, id: u32, strict: bool, totals: &[Option<String>]) -> Result<Vec<u8>> {
+    use quick_xml::escape::escape;
+    use std::fmt::Write as _;
+    let namespace = if strict {
+        "http://purl.oclc.org/ooxml/spreadsheetml/main"
+    } else {
+        "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    };
+    let name = escape(&table.name);
+    let mut xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><table xmlns="{namespace}" id="{id}" name="{name}" displayName="{name}" ref="{}""#,
+        table.range.a1()
+    );
+    if !table.header {
+        xml += r#" headerRowCount="0""#;
+    }
+    xml += if table.total {
+        r#" totalsRowCount="1">"#
+    } else {
+        r#" totalsRowShown="0">"#
+    };
+    if table.header {
+        let (end, right) = table.range.end();
+        let filter = Rect::new(table.range.start(), end - u32::from(table.total), right)?.a1();
+        write!(xml, r#"<autoFilter ref="{filter}"/>"#).map_err(malformed)?;
+    }
+    write!(xml, r#"<tableColumns count="{}">"#, table.columns.len()).map_err(malformed)?;
+    for (i, (name, function)) in table.columns.iter().enumerate() {
+        let name = crate::workbook::edit::encoded_heading(name);
+        write!(
+            xml,
+            r#"<tableColumn id="{}" name="{}""#,
+            i + 1,
+            escape(&name)
+        )
+        .map_err(malformed)?;
+        if let Some(function) = function {
+            write!(xml, r#" totalsRowFunction="{}""#, function.as_str()).map_err(malformed)?;
+        }
+        if let Some(Some(formula)) = totals.get(i) {
+            write!(xml, "><totalsRowFormula>{}", escape(formula)).map_err(malformed)?;
+            xml += "</totalsRowFormula></tableColumn>";
+        } else {
+            xml += "/>";
+        }
+    }
+    xml += "</tableColumns><tableStyleInfo";
+    if let Some(style) = &table.style.name {
+        write!(xml, r#" name="{}""#, escape(style)).map_err(malformed)?;
+    }
+    for (option, value) in [
+        ("showFirstColumn", table.style.show_first_column),
+        ("showLastColumn", table.style.show_last_column),
+        ("showRowStripes", table.style.show_row_stripes),
+        ("showColumnStripes", table.style.show_column_stripes),
+    ] {
+        if let Some(value) = value {
+            write!(xml, r#" {option}="{}""#, u8::from(value)).map_err(malformed)?;
+        }
+    }
+    xml += "/></table>";
+    crate::parse_table_xml(xml.as_bytes())?.ok_or_else(|| invalid("invalid new table"))?;
+    Ok(xml.into_bytes())
 }
 
 fn editable(xml: &[u8]) -> Result<()> {
@@ -168,42 +246,74 @@ impl Package {
     pub fn create_table(
         &self,
         sheet: usize,
-        mut table: Table,
+        mut table: NewTable,
         options: EditOptions,
     ) -> Result<(usize, Commit)> {
         let mut edit = self.edit_worksheet_settings(options)?;
-        let area = table.range()?;
+        let area = table.range;
         let uri = edit.staged.worksheet(sheet)?;
         editable(edit.staged.blob(&uri)?)?;
         let target = edit.staged.free_name("/xl/tables/table", ".xml")?;
         edit.check_table_area(sheet, &target, None, area)?;
-        identity(self, &mut table)?;
-        let header = table.header_row_count.unwrap_or(1);
-        let total = table.totals_row_count.unwrap_or(0);
-        if header > 1 || total > 1 || area.rows() < header + total || area.rows() <= total {
+        let id = identity(self, &mut table)?;
+        let header = u32::from(table.header);
+        let total = u32::from(table.total);
+        if area.rows() < header + total || area.rows() <= total {
             return Err(invalid("the range must fit the header and totals rows"));
         }
-        let (end, right) = area.end();
+        if table.columns.len() != area.columns() as usize {
+            return Err(invalid("table width does not match its columns"));
+        }
+        let end = area.end().0;
         let first = area.start().row().get();
         let left = area.start().column().get();
-        table.auto_filter_range = if header == 1 {
-            Some(Rect::new(area.start(), end - total, right)?.a1())
-        } else {
-            None
-        };
-        if let Some(style) = &mut table.style_info
-            && let Some(name) = &style.name
-        {
-            style.name = table_style(&edit, name)?;
+        if let Some(name) = &table.style.name {
+            table.style.name = table_style(&edit, name)?;
         }
-        complete_columns(&mut table)?;
+        complete_columns(&mut table.columns)?;
         let grid = self
             .workbook_ref()
             .sheet(sheet)?
             .ok_or_else(|| invalid("missing sheet"))?;
-        for (i, column) in table.columns.iter_mut().enumerate() {
-            if column.totals_row_function == Some(Function::Custom) {
-                let at = Address::at(end - 1, left + i as u32)?;
+        let mut totals = Vec::new();
+        let mut cells = self.edit_with_options(options)?;
+        let mut ws = cells
+            .sheet(sheet)?
+            .ok_or_else(|| invalid("missing table worksheet"))?;
+        for (i, (name, function)) in table.columns.iter().enumerate() {
+            let col = left + i as u32;
+            if table.header {
+                let at = Address::at(first, col)?;
+                match grid.cell(at)?.stored() {
+                    // Rich text that already matches keeps its runs.
+                    Some(crate::Cell::Value(crate::Value::Text(text))) if text.as_str() == name => {
+                    },
+                    Some(crate::Cell::Formula(formula)) if formula.cached().is_none() => {
+                        return Err(Error::Unsupported {
+                            feature: "a table heading with a formula that has no stored result",
+                        });
+                    },
+                    _ => {
+                        ws.set(at, name.as_str())?;
+                    },
+                }
+            }
+            let code = match function {
+                Some(function) if table.total => match function {
+                    Function::Average => 101,
+                    Function::CountNums => 102,
+                    Function::Count => 103,
+                    Function::Max => 104,
+                    Function::Min => 105,
+                    Function::StdDev => 107,
+                    Function::Sum => 109,
+                    Function::Var => 110,
+                    Function::Custom => 0,
+                },
+                _ => continue,
+            };
+            let at = Address::at(end - 1, col)?;
+            if code == 0 {
                 let Some(crate::Cell::Formula(formula)) = grid.cell(at)?.stored() else {
                     return Err(Error::refused(
                         RefusalKind::UnsupportedProperty,
@@ -211,86 +321,24 @@ impl Package {
                         "a custom total needs a formula in its totals cell",
                     ));
                 };
-                column.totals_row_formula = Some(crate::TableFormula {
-                    text: formula.text().into(),
-                    array: None,
-                });
-            }
-        }
-        if table.sort_state.is_some() {
-            return Err(invalid("a new worksheet table must be unsorted"));
-        }
-
-        if table.columns.len() != area.columns() as usize {
-            return Err(invalid("table width does not match its columns"));
-        }
-        let mut cells = self.edit_with_options(options)?;
-        let mut headings = Vec::new();
-        {
-            let mut ws = cells
-                .sheet(sheet)?
-                .ok_or_else(|| invalid("missing table worksheet"))?;
-            for (i, column) in table.columns.iter().enumerate() {
-                let col = left + i as u32;
-                if header == 1 {
-                    let at = Address::at(first, col)?;
-                    match grid.cell(at)?.stored() {
-                        // Rich text that already matches keeps its runs.
-                        Some(crate::Cell::Value(crate::Value::Text(text)))
-                            if text.as_str() == column.name =>
-                        {
-                            continue;
-                        },
-                        Some(crate::Cell::Formula(formula)) if formula.cached().is_none() => {
-                            return Err(Error::Unsupported {
-                                feature: "a table heading with a formula that has no stored result",
-                            });
-                        },
-                        _ => {},
-                    }
-                    if ws.set_coalesced(at, crate::Content::from(column.name.as_str()))?
-                        && column.name.trim() == column.name
-                    {
-                        headings.push(at.a1());
-                    }
-                }
-                if total == 1
-                    && let Some(function) = column.totals_row_function
-                {
-                    let code = match function {
-                        Function::Average => 101,
-                        Function::CountNums => 102,
-                        Function::Count => 103,
-                        Function::Max => 104,
-                        Function::Min => 105,
-                        Function::StdDev => 107,
-                        Function::Sum => 109,
-                        Function::Var => 110,
-                        Function::Custom => continue,
-                    };
-                    let range = Rect::at(first + header, col, end - 1, col + 1)?;
-                    ws.set_coalesced(
-                        Address::at(end - 1, col)?,
-                        crate::Content::Formula(Formula::new(format!(
-                            "SUBTOTAL({code},{})",
-                            range.a1()
-                        ))?),
-                    )?;
-                }
+                totals.resize(i, None);
+                totals.push(Some(formula.text().to_owned()));
+            } else {
+                let range = Rect::at(first + header, col, end - 1, col + 1)?;
+                let formula = format!("SUBTOTAL({code},{})", range.a1());
+                ws.set(at, crate::Content::Formula(Formula::new(formula)?))?;
             }
         }
         let cells = cells.commit()?.into_package();
         let layout = WorksheetLayout::for_settings(cells.opc().get_part(&uri)?.blob())?;
-        for column in &mut table.columns {
-            column.name = crate::workbook::edit::encoded_heading(&column.name);
-        }
-        let data = crate::table::write_in(&table, layout.strict, None)?;
-        let index = edit.staged.update(|opc| {
+        let data = markup(&table, id, layout.strict, &totals)?;
+        let mut index = 0;
+        edit.staged.update_all(&mut |opc| {
             *opc = cells.opc().clone();
             opc.add_part(Box::new(BlobPart::new(
                 target.clone(),
                 SML_TABLE.to_owned(),
-                data,
+                data.clone(),
             )));
             let part = opc.get_part_mut(&uri)?;
             let id = part.relate_to(
@@ -302,14 +350,13 @@ impl Package {
                 },
             );
             let names = related_names(part.rels(), &[rt::TABLE, rt::STRICT_TABLE])?;
-            let index = names
+            index = names
                 .iter()
                 .position(|n| n == &target)
                 .ok_or_else(|| invalid("missing table relationship"))?;
-            let mut output = table_parts(part.blob(), &layout, &id, names.len())?;
-            plain_headings(&mut output, &layout, &headings)?;
+            let output = table_parts(part.blob(), &layout, &id, names.len())?;
             part.set_blob(output);
-            Ok(index)
+            Ok(())
         })?;
         Ok((index, edit.commit()?))
     }
@@ -351,10 +398,11 @@ impl Edit {
             .ok_or_else(|| invalid("missing table relationship"))?
             .r_id()
             .to_owned();
-        let after = without_table_part(xml, &id)?;
-        self.staged.update(|opc| {
+        let count = related_names(rels, &[rt::TABLE, rt::STRICT_TABLE])?.len() - 1;
+        let after = without_table_part(xml, &id, count)?;
+        self.staged.update_all(&mut |opc| {
             let part = opc.get_part_mut(&uri)?;
-            part.set_blob(after);
+            part.set_blob(after.clone());
             part.rels_mut().remove(&id);
             remove_unreferenced(opc, &target);
             Ok(())
@@ -362,45 +410,30 @@ impl Edit {
     }
 }
 
+/// Drop the reference with the relationship `id` from the `count` others.
 #[cold]
-fn without_table_part(xml: &[u8], id: &str) -> Result<Vec<u8>> {
-    let layout = WorksheetLayout::for_settings(xml)?;
+fn without_table_part(xml: &[u8], id: &str, count: usize) -> Result<Vec<u8>> {
     let missing = || invalid("missing worksheet table reference");
-    let span = &layout.child("tableParts").ok_or_else(missing)?.span;
-    let body = &xml[span.clone()];
-    let mut reader = quick_xml::Reader::from_reader(body);
-    let mut found = None;
-    let mut count = 0u32;
-    loop {
-        let start = reader.buffer_position() as usize;
-        let event = reader.read_event().map_err(malformed)?;
-        let open = matches!(event, Event::Start(_));
-        match event {
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"tablePart" => {
-                count += 1;
-                let selected = e.unchecked_attributes().flatten().any(|a| {
-                    a.key.local_name().as_ref() == b"id" && a.value.as_ref() == id.as_bytes()
-                });
-                if open {
-                    reader.read_to_end(e.name()).map_err(malformed)?;
-                }
-                if selected {
-                    found = Some(start..reader.buffer_position() as usize);
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
+    let layout = WorksheetLayout::for_settings(xml)?;
+    let span = layout.child("tableParts").ok_or_else(missing)?.span.clone();
+    if count == 0 {
+        return Ok(splice(xml, span, &[]));
     }
-    let part = found.ok_or_else(missing)?;
-    if count == 1 {
-        return Ok(splice(xml, span.clone(), &[]));
+    let body = &xml[span.clone()];
+    let close = |at: usize| memchr::memchr(b'>', &body[at..]).map(|i| at + i + 1);
+    let at = memchr::memmem::find(body, format!("\"{id}\"").as_bytes())
+        .or_else(|| memchr::memmem::find(body, format!("'{id}'").as_bytes()))
+        .ok_or_else(missing)?;
+    let start = memchr::memrchr(b'<', &body[..at]).ok_or_else(missing)?;
+    let mut end = close(at).ok_or_else(missing)?;
+    if body[end - 2] != b'/' {
+        end = close(end).ok_or_else(missing)?;
     }
     let body = attrs(
-        &splice(body, part, &[]),
-        &[("count", Some((count - 1).to_string()))],
+        &splice(body, start..end, &[]),
+        &[("count", Some(count.to_string()))],
     )?;
-    Ok(splice(xml, span.clone(), &body))
+    Ok(splice(xml, span, &body))
 }
 
 #[cold]
@@ -430,55 +463,4 @@ fn table_parts(xml: &[u8], layout: &WorksheetLayout, id: &str, count: usize) -> 
     };
     let edited = attrs(&edited, &[("count", Some(count.to_string()))])?;
     Ok(splice(xml, child.span.clone(), &edited))
-}
-
-// The general cell writer preserves whitespace on every inline string.
-// CT_Rst.t is simple content in both schemas. Omit the redundant attribute
-// only on the fresh plain headings that have no boundary whitespace.
-#[cold]
-fn plain_headings(
-    xml: &mut Vec<u8>,
-    layout: &WorksheetLayout,
-    mut headings: &[String],
-) -> Result<()> {
-    const SPACE: &[u8] = br#" xml:space="preserve""#;
-    if headings.is_empty() {
-        return Ok(());
-    }
-    let span = layout
-        .child("sheetData")
-        .ok_or_else(|| invalid("missing sheetData"))?
-        .span
-        .clone();
-    let mut reader = quick_xml::Reader::from_reader(&xml[span.clone()]);
-    let mut remove = Vec::new();
-    let mut selected = false;
-    while let Some(at) = headings.first() {
-        match reader.read_event().map_err(malformed)? {
-            Event::Start(e) if e.local_name().as_ref() == b"c" => {
-                let address = litchi_ooxml_common::xml::unqualified_attribute_value(
-                    &e,
-                    b"r",
-                    reader.decoder(),
-                )?;
-                selected = address.as_ref() == Some(at);
-            },
-            Event::Start(e) if selected && e.local_name().as_ref() == b"t" => {
-                if e.as_ref().ends_with(SPACE) {
-                    remove.push(span.start + reader.buffer_position() as usize - 1 - SPACE.len());
-                }
-                selected = false;
-                headings = &headings[1..];
-            },
-            Event::End(e) if e.local_name().as_ref() == b"c" => selected = false,
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    for (i, &at) in remove.iter().enumerate() {
-        let end = remove.get(i + 1).copied().unwrap_or(xml.len());
-        xml.copy_within(at + SPACE.len()..end, at - i * SPACE.len());
-    }
-    xml.truncate(xml.len() - remove.len() * SPACE.len());
-    Ok(())
 }

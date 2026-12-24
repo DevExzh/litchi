@@ -3454,6 +3454,7 @@ pub(crate) mod coalesce {
                     .map_or(true, |heading| heading && self.structured)
         }
 
+        #[inline(never)]
         fn check_heading(&mut self, plan: &Plan) -> xlsx::Result<bool> {
             let content = match &plan.operation {
                 CellOperation::Set(content) => Some(content),

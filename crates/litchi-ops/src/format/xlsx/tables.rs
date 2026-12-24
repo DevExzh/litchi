@@ -152,16 +152,18 @@ impl Xlsx {
             && a != b
         {
             return Err(unsupported(
-                keys[1].unwrap_or("displayName"),
+                keys[1].unwrap_or(PROPS[1].name),
                 "displayName must agree with name",
             ));
         }
+        // The key that supplies a property, for the errors.
+        let key = |i: usize| keys[i].unwrap_or(PROPS[i].name);
         let name = text[0].or(text[1]);
-        let name_key = keys[0].or(keys[1]).unwrap_or("name");
+        let name_key = keys[1].filter(|_| keys[0].is_none()).unwrap_or(key(0));
         if name == Some("") {
             return Err(invalid(name_key, "expected a nonempty table name"));
         }
-        let range_key = keys[2].unwrap_or("ref");
+        let range_key = key(2);
         let mut area = text[2]
             .and_then(|s| Rect::from_a1(&s.replace('$', "")).ok())
             .ok_or_else(|| invalid(range_key, "supply a rectangular table range"))?;
@@ -186,18 +188,21 @@ impl Xlsx {
             area = Rect::new(area.start(), end, right)
                 .map_err(|_| invalid(range_key, "invalid table range"))?;
         }
-        let mut table = xlsx::Table::new(1, name.unwrap_or(""), area.a1());
-        table.header_row_count = (!flags[8]).then_some(0);
-        table.totals_row_count = flags[9].then_some(1);
-        table.totals_row_shown = (!flags[9]).then_some(false);
-        table.style_info = Some(xlsx::TableStyleInfo {
-            name: Some(text[3].unwrap_or("TableStyleMedium2").to_owned()),
-            show_row_stripes: Some(flags[4]),
-            show_column_stripes: Some(flags[5]),
-            show_first_column: Some(flags[6]),
-            show_last_column: Some(flags[7]),
-        });
-        let func_key = keys[12].unwrap_or("totalsRowFunction");
+        let mut table = xlsx::sheet::settings::NewTable {
+            name: name.unwrap_or("").to_owned(),
+            range: area,
+            header: flags[8],
+            total: flags[9],
+            columns: Vec::new(),
+            style: xlsx::TableStyleInfo {
+                name: Some(text[3].unwrap_or("TableStyleMedium2").to_owned()),
+                show_row_stripes: Some(flags[4]),
+                show_column_stripes: Some(flags[5]),
+                show_first_column: Some(flags[6]),
+                show_last_column: Some(flags[7]),
+            },
+        };
+        let func_key = key(12);
         if !flags[9] && text[12].is_some() {
             return Err(unsupported(
                 func_key,
@@ -222,21 +227,17 @@ impl Xlsx {
                 },
                 None => String::new(),
             };
-            let mut column = xlsx::TableColumn::new(i + 1, title);
-            if let Some(f) = next_field(&mut functions).map(str::trim)
-                && f != "none"
-            {
-                let function = xlsx::TotalsRowFunction::parse(f)
-                    .ok_or_else(|| invalid(func_key, "unknown table totals function"))?;
-                column.totals_row_function = Some(function);
-            }
-            table.columns.push(column);
+            let function = match next_field(&mut functions).map(str::trim) {
+                Some(f) if f != "none" => Some(
+                    xlsx::TotalsRowFunction::parse(f)
+                        .ok_or_else(|| invalid(func_key, "unknown table totals function"))?,
+                ),
+                _ => None,
+            };
+            table.columns.push((title, function));
         }
         if headings.is_some() {
-            return Err(invalid(
-                keys[10].unwrap_or("columns"),
-                "too many headings for the table width",
-            ));
+            return Err(invalid(key(10), "too many headings for the table width"));
         }
         if functions.is_some() {
             return Err(invalid(func_key, "too many functions for the table width"));
@@ -245,35 +246,34 @@ impl Xlsx {
         let max = limits.max_snapshot_bytes();
         let (index, edit) = base
             .create_table(sheet, table, part_edit_options(&base, max))
-            .map_err(|e| match &e {
-                xlsx::Error::Refused(r) if r.operation() == "table_total" => {
-                    unsupported(func_key, r.reason())
-                },
-                xlsx::Error::Refused(r) if r.operation() == "table_style" => {
-                    let key = keys[3].unwrap_or("style");
-                    if r.kind() == litchi_core::edit::RefusalKind::InvalidValue {
-                        invalid(key, "unknown table style")
-                    } else {
-                        unsupported(key, r.reason())
-                    }
-                },
-                xlsx::Error::Refused(r) if r.operation() == "table_name" => {
-                    unsupported(name_key, r.reason())
-                },
-                xlsx::Error::Unsupported { .. }
-                | xlsx::Error::Refused(_)
-                | xlsx::Error::EditBlocked { .. } => {
-                    let key = if area != original {
-                        keys[11].unwrap_or(range_key)
-                    } else {
-                        range_key
-                    };
-                    unsupported(key, &e.to_string())
-                },
-                xlsx::Error::Invalid(message) => {
-                    Error::new(Code::InvalidValue, message.clone()).with_property_wire(range_key)
-                },
-                _ => Error::from(e),
+            .map_err(|e| {
+                let (key, invalid) = match &e {
+                    xlsx::Error::Refused(r) => (
+                        match r.operation() {
+                            "table_total" => func_key,
+                            "table_style" => key(3),
+                            "table_name" => name_key,
+                            _ => range_key,
+                        },
+                        r.kind() == litchi_core::edit::RefusalKind::InvalidValue,
+                    ),
+                    xlsx::Error::Unsupported { .. } | xlsx::Error::EditBlocked { .. } => (
+                        keys[11].filter(|_| area != original).unwrap_or(range_key),
+                        false,
+                    ),
+                    xlsx::Error::Invalid(_) => (range_key, true),
+                    _ => return Error::from(e),
+                };
+                let code = if invalid {
+                    Code::InvalidValue
+                } else {
+                    Code::UnsupportedProperty
+                };
+                let text = match &e {
+                    xlsx::Error::Refused(r) => r.reason().to_owned(),
+                    e => e.to_string(),
+                };
+                Error::new(code, text).with_property_wire(key)
             })?;
         let charge = edit.patch().retained_bytes();
         let commit = self.publish_with_limit(base, edit.into_package(), true, charge, max)?;

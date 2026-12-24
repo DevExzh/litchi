@@ -981,6 +981,15 @@ impl Staged {
         Ok(value)
     }
 
+    /// [`Self::update`] for the operations that share one compiled copy.
+    #[cold]
+    pub(crate) fn update_all(
+        &mut self,
+        operation: &mut dyn FnMut(&mut OpcPackage) -> Result<()>,
+    ) -> Result<()> {
+        self.update(operation)
+    }
+
     /// Run one operation that changes at most the part `name` on a copy of
     /// the staged graph; the copy replaces the staged graph only when the
     /// operation succeeds. The commit compares only the touched parts.
