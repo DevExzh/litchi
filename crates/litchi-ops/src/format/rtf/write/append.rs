@@ -19,6 +19,7 @@ pub(crate) struct Appends {
     ordinal: usize,
     bytes: usize,
     rows: Option<(usize, Vec<usize>)>,
+    plain: Option<String>,
 }
 
 fn row(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
@@ -39,6 +40,22 @@ fn row(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
         return None;
     }
     Some(table.index()?.get())
+}
+
+fn plain<'a>(parent: &PathArg<'_>, node: &'a NewNode<'_>) -> Option<&'a str> {
+    if parent.raw
+        || !parent.is_absolute()
+        || !matches!(parent.path().steps(), [s] if coalesce::body_step(s))
+        || !matches!(node.kind_name(), "paragraph" | "p")
+        || !matches!(node.placement(), None | Some(super::Placement::End))
+        || node.props().len() != 1
+    {
+        return None;
+    }
+    node.props()
+        .get(Key::wire("text"))?
+        .as_text()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
 }
 
 fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
@@ -64,8 +81,15 @@ impl Appends {
         replay: bool,
     ) -> Result<Option<Self>> {
         let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
+        // On a newly created document, plain paragraphs joined with a
+        // newline have the same wire form as successive end insertions.
+        let text = plain(parent, node).is_some()
+            && base.0.package.is_empty()
+            && base.validation_report().counts().source_bytes() < 256
+            && base.same_content(&Rtf::create(&crate::CreateOptions::default())?)?;
         // Only dumps specify every run independently of preceding formatting.
-        if rows.is_none()
+        if !text
+            && rows.is_none()
             && (!replay || !paragraph(parent, node) || base.0.package.paragraph_count() != 0)
         {
             return Ok(None);
@@ -80,6 +104,7 @@ impl Appends {
             runs: Vec::new(),
             ordinal: 0,
             bytes: 0,
+            plain: text.then(String::new),
             rows: rows.map(|t| (t, Vec::new())),
         }))
     }
@@ -90,7 +115,18 @@ impl Appends {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
-        let path = if let Some((t, counts)) = &mut self.rows {
+        let path = if let Some(body) = &mut self.plain {
+            let Some(text) = plain(parent, node) else {
+                return Ok(None);
+            };
+            if !body.is_empty() {
+                body.push('\n');
+            }
+            body.push_str(text);
+            self.bytes = body.len();
+            self.ordinal += 1;
+            super::paragraph_path(self.ordinal - 1)
+        } else if let Some((t, counts)) = &mut self.rows {
             if row(parent, node) != Some(*t) {
                 return Ok(None);
             }
@@ -156,6 +192,13 @@ impl Appends {
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
         let options = super::destination::native_options(limits)?;
+        if let Some(body) = self.plain {
+            let mut edit = self.base.0.package.edit_with_options(options);
+            edit.replace_body_text(body)?;
+            let mut commit = super::publish_format(&self.base, edit.commit()?, limits)?;
+            commit.operations = self.ordinal;
+            return Ok((self.base, commit));
+        }
         if let Some((t, counts)) = self.rows {
             let package = &self.base.0.package;
             let change =

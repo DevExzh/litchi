@@ -203,3 +203,50 @@ fn dump_replays_cell_data_even_when_text_contains_separators() {
     assert!(raw.contains(r"\clbrdrr\brdrdb\brdrw20\brdrcf1"));
     assert!(raw.contains(r"\cellx4320"));
 }
+
+#[test]
+fn plain_paragraph_batches_end_before_the_table() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/body".into());
+    item.kind = Some("paragraph".into());
+    let mut items = Vec::new();
+    let mut single = blank.clone();
+    for text in ["A", "before 🐢", r"{\}"] {
+        item.props = Some(Props::new().with(Key::wire("text"), text));
+        items.push(item.clone());
+        single = single
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(Key::wire("text"), text),
+            )
+            .unwrap()
+            .file;
+    }
+    assert_eq!(
+        blank
+            .batch(items.clone(), BatchMode::Atomic)
+            .unwrap()
+            .file()
+            .to_bytes()
+            .unwrap(),
+        single.to_bytes().unwrap()
+    );
+    items.resize(2000, item.clone());
+    item.kind = Some("table".into());
+    item.props = Some(Props::new().with(Key::wire("data"), "one,two"));
+    items.push(item);
+    let result = blank.batch(items, BatchMode::Atomic).unwrap();
+    assert_eq!(result.file().query("p").unwrap().count(), 2000);
+    assert_eq!(cells(result.file()), ["one", "two"]);
+    assert_eq!(
+        result
+            .patch()
+            .inverse()
+            .apply(result.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}
