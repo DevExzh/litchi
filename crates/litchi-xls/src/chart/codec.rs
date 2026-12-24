@@ -677,9 +677,6 @@ pub(super) fn parse_formats(
     }
     chart.validate(limits)?;
     if let Some(d) = details {
-        if !graph {
-            d.series = super::package::series::project(input, &records);
-        }
         d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
     }
     Ok(chart)

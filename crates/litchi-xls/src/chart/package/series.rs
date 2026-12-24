@@ -2,7 +2,7 @@
 //! the group default must never become the formatting of an entire series.
 
 mod extended;
-pub(super) mod links;
+mod links;
 mod style;
 
 use super::{Limits, Location, Range, ranges_with, selected_chart};
@@ -26,7 +26,7 @@ const GEL_FRAME: u16 = 0x1066;
 pub struct SeriesDetails {
     /// Worksheet formulas indexed by the BIFF data-link role.
     pub references: [Option<String>; 4],
-    /// Worksheet data for links without a chart cache, indexed by role.
+    /// Cached or linked values, indexed by role.
     pub linked: [Vec<crate::chart::Value>; 4],
     /// Line or outline of the whole series.
     pub line: Option<LineFormat>,
@@ -36,22 +36,92 @@ pub struct SeriesDetails {
     pub fill: Option<[u8; 3]>,
     /// Marker code, size in twips and fill RGB.
     pub marker: Option<(u16, u32, [u8; 3])>,
-    /// Smooth the line between points.
-    pub smooth: bool,
+    /// Whether the marker interior is suppressed.
+    pub marker_hidden: bool,
+    /// Smoothing, when a series or group format is available.
+    pub smooth: Option<bool>,
     /// The series belongs to the secondary axis group.
     pub secondary: bool,
     /// Equation and R-squared display flags of the first attached trendline.
     pub trend: Option<(bool, bool)>,
     /// Extended series and marker formatting, respectively.
     pub shapes: [Option<ShapePropsStream>; 2],
+    /// A line-only shape stream whose checksum disagrees with LineFormat.
+    pub stale_line: bool,
     records: std::ops::Range<usize>,
     format: std::ops::Range<usize>,
     group: Option<u16>,
 }
 
-pub(in crate::chart) fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
+/// A chart and its series records, without materializing the linked worksheets.
+pub struct SeriesSource {
+    package: Package,
+    entry: super::Entry,
+    range: std::ops::Range<usize>,
+}
+
+impl Package {
+    /// Read chart summaries and retain the source of each chart's series.
+    ///
+    /// # Errors
+    /// Returns the same errors as [Self::sheet_charts_with_details].
+    pub fn sheet_chart_sources(
+        &self,
+        sheet: usize,
+    ) -> crate::package::Result<impl Iterator<Item = (SeriesSource, crate::chart::ChartDetails)> + '_>
+    {
+        Ok(self.read_sheet_charts(sheet, true)?.into_iter().map(|c| {
+            (
+                SeriesSource {
+                    package: self.clone(),
+                    entry: c.entry,
+                    range: c.start..c.end,
+                },
+                c.details,
+            )
+        }))
+    }
+}
+
+impl SeriesSource {
+    /// The parsed chart and its host.
+    #[must_use]
+    pub fn entry(&self) -> &super::Entry {
+        &self.entry
+    }
+
+    /// Resolve the series properties, preferring the chart cache to worksheet data.
+    ///
+    /// # Errors
+    /// Returns an error if the package source changed or cannot be read.
+    pub fn series(&self) -> crate::package::Result<Vec<SeriesDetails>> {
+        let stream = self.package.workbook_stream()?;
+        let input = &stream[self.range.clone()];
+        let limits = Limits::default();
+        let records = ranges_with(input, limits.max_records_per_chart)
+            .map_err(crate::package::Error::Reader)?;
+        let mut details = project(input, &records);
+        let chart = &self.entry.chart;
+        if let Ok(reader) = self.package.reader_ref() {
+            links::resolve(reader, chart, &mut details);
+        }
+        // SIIndex cells are interleaved by row.
+        let mut cells = chart.cached_values.iter().collect::<Vec<_>>();
+        cells.sort_by_key(|v| v.point);
+        for cell in cells {
+            if let Some(d) = details.get_mut(cell.series as usize) {
+                d.linked[cell.kind as usize].push(cell.value.clone());
+            }
+        }
+        Ok(details)
+    }
+}
+
+fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
     let mut out: Vec<SeriesDetails> = Vec::new();
     let mut secondary = [false; 10];
+    let mut defaults = [None; 10];
+    let mut group = None;
     let mut parent = false;
     let mut depth = 0;
     let mut level = None;
@@ -60,6 +130,7 @@ pub(in crate::chart) fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDe
         match r.kind {
             AXIS_PARENT => parent = data[0] == 1,
             CHART_FORMAT => {
+                group = Some((depth + 1, data[18] as usize));
                 if let Some(slot) = secondary.get_mut(data[18] as usize) {
                     *slot = parent;
                 }
@@ -79,7 +150,18 @@ pub(in crate::chart) fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDe
                     }
                     level = None;
                 }
+                if group.is_some_and(|(level, _)| level == depth) {
+                    group = None;
+                }
                 depth -= 1;
+            },
+            DATA_FORMAT if data.starts_with(&[0, 0, 0, 0, 0xfd, 0xff]) => {
+                if let Some((at, id)) = group
+                    && depth == at
+                    && let Some(slot) = defaults.get_mut(id)
+                {
+                    *slot = format_range(records, i);
+                }
             },
             _ if level != Some(depth) => (),
             SERIES_PARENT => {
@@ -103,17 +185,31 @@ pub(in crate::chart) fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDe
                     && u16_at(data, 2).ok().map(usize::from) == out.len().checked_sub(1) =>
             {
                 if let Some(d) = out.last_mut()
-                    && records.get(i + 1).is_some_and(|r| r.kind == BEGIN)
-                    && let Some(n) = records[i + 2..].iter().position(|r| r.kind == END)
+                    && let Some((start, end)) = format_range(records, i)
                 {
-                    d.format = i + 2..i + 2 + n;
-                    d.read_format(input, &records[d.format.clone()]);
+                    d.format = start..end;
                 }
             },
             _ => (),
         }
     }
     for d in &mut out {
+        // Excel emits an SS containing only Chart3DBarShape when the
+        // group's format applies. Never use group offsets for an edit.
+        let own = &records[d.format.clone()];
+        if !own
+            .iter()
+            .any(|r| matches!(r.kind, LINE_FORMAT | MARKER_FORMAT | AREA_FORMAT))
+            && let Some((start, end)) = d
+                .group
+                .and_then(|id| defaults.get(usize::from(id)).copied().flatten())
+        {
+            d.read_format(input, &records[start..end]);
+        }
+        d.read_format(input, own);
+        if d.line.is_some() || d.marker.is_some() {
+            d.smooth.get_or_insert(false);
+        }
         d.secondary = d
             .group
             .and_then(|id| secondary.get(usize::from(id)))
@@ -123,22 +219,36 @@ pub(in crate::chart) fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDe
     out
 }
 
+fn format_range(records: &[Range], index: usize) -> Option<(usize, usize)> {
+    if records.get(index + 1)?.kind != BEGIN {
+        return None;
+    }
+    let start = index + 2;
+    let end = records[start..].iter().position(|r| r.kind == END)?;
+    Some((start, start + end))
+}
+
 impl SeriesDetails {
     fn read_format(&mut self, input: &[u8], records: &[Range]) {
+        let mut line = None;
         for f in records {
             let v = &input[f.body_start..f.end];
             match f.kind {
                 GEL_FRAME => self.fill = gel_fill(v),
-                LINE_FORMAT => self.line = parse_line_format(v).ok(),
+                LINE_FORMAT => {
+                    self.line = parse_line_format(v).ok();
+                    line = Some(v);
+                },
                 AREA_FORMAT => self.area = parse_area_format(v).ok(),
                 MARKER_FORMAT if v.len() == 20 => {
+                    self.marker_hidden = v[10] & 0x10 != 0;
                     self.marker = Some((
                         u16::from_le_bytes([v[8], v[9]]),
                         u32::from_le_bytes([v[16], v[17], v[18], v[19]]),
                         [v[4], v[5], v[6]],
                     ));
                 },
-                SERIES_FORMAT => self.smooth = v[0] & 1 != 0,
+                SERIES_FORMAT => self.smooth = Some(v[0] & 1 != 0),
                 SHAPE_PROPS_STREAM_RECORD_TYPE => {
                     if let Ok(s) = ShapePropsStream::parse(v)
                         && let Some(slot) = self.shapes.get_mut(usize::from(s.object_context()))
@@ -148,6 +258,14 @@ impl SeriesDetails {
                 },
                 _ => (),
             }
+        }
+        // Excel ignores stale XML. For an automatic interior with no
+        // GelFrame, only LineFormat participates in the stream checksum.
+        if let (Some(line), Some(shape)) = (line, &self.shapes[0])
+            && self.area.as_ref().is_some_and(|a| a.flags & 1 != 0)
+            && !records.iter().any(|r| r.kind == GEL_FRAME)
+        {
+            self.stale_line = extended::checksum(line) != shape.checksum();
         }
     }
 }
@@ -170,7 +288,7 @@ pub enum SeriesChange<'a> {
     MarkerSize(u16),
     /// Marker fill from the workbook palette.
     MarkerColor(Color),
-    /// Series line or fill from the workbook palette.
+    /// Exact series line or fill color, with a palette fallback for extended styles.
     Color(Color),
     /// Line width in English Metric Units (12,700 per point).
     LineWidth(u32),
@@ -178,12 +296,12 @@ pub enum SeriesChange<'a> {
     Dash(u16),
 }
 
+fn refusal(reason: &'static str) -> Error {
+    Error::refused(RefusalKind::UnsupportedTarget, "set chart series", reason)
+}
+
 fn unsupported() -> Error {
-    Error::refused(
-        RefusalKind::UnsupportedTarget,
-        "set chart series",
-        "the series, source range or formatting cannot be changed losslessly",
-    )
+    refusal("the chart does not have an editable record for this series property")
 }
 
 type Patch = (std::ops::Range<usize>, Vec<u8>);
@@ -198,7 +316,10 @@ pub(crate) fn series_replacement(
     let limits = Limits::default();
     let stored = selected_chart(stream, location, limits)?;
     let chart = &stored.entry.chart;
-    let d = stored.details.series.get(index).ok_or_else(unsupported)?;
+    let input = &stream[stored.start..stored.end];
+    let records = ranges_with(input, limits.max_records_per_chart)?;
+    let projected = project(input, &records);
+    let d = projected.get(index).ok_or_else(unsupported)?;
     if d.records.is_empty() {
         return Err(unsupported());
     }
@@ -207,8 +328,6 @@ pub(crate) fn series_replacement(
         .iter()
         .find(|g| Some(g.order) == d.group)
         .ok_or_else(unsupported)?;
-    let input = &stream[stored.start..stored.end];
-    let records = ranges_with(input, limits.max_records_per_chart)?;
     let reader = package.reader_ref().map_err(|_| unsupported())?;
     let (range, bytes) = match change {
         SeriesChange::Name(_) | SeriesChange::Range(..) => {

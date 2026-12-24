@@ -19,10 +19,10 @@ pub(super) fn patch(
     let line = matches!(
         group,
         GroupKind::Line { .. } | GroupKind::Radar { filled: false, .. }
-    ) || matches!(group,GroupKind::Scatter{flags,..} if flags&1==0);
+    ) || matches!(group, GroupKind::Scatter { flags, .. } if flags & 1 == 0);
     let kind = match change {
         Smooth(on) if line => {
-            if on == d.smooth {
+            if Some(on) == d.smooth {
                 return Ok((0..0, Vec::new()));
             }
             if !records.iter().any(|r| r.kind == SERIES_FORMAT) {
@@ -74,15 +74,22 @@ pub(super) fn patch(
                 MARKER_FORMAT => (4, 10, 14),
                 _ => (0, 8, 10),
             };
-            let color = [c.red(), c.green(), c.blue()];
-            if original[rgb..rgb + 3] != color || palette.color(u16_at(original, index)?) != Some(c)
+            let (id, fallback) = palette.nearest(c);
+            if fallback != c && (kind == MARKER_FORMAT || d.shapes[0].is_none()) {
+                return Err(super::refusal(
+                    "choose a workbook palette color for a series without an editable RGB shape stream",
+                ));
+            }
+            let color = [fallback.red(), fallback.green(), fallback.blue()];
+            if original[rgb..rgb + 3] != color
+                || palette.color(u16_at(original, index)?) != Some(fallback)
             {
-                let id = (8..64)
-                    .find(|i| palette.color(*i) == Some(c))
-                    .ok_or_else(unsupported)?;
                 v[rgb..rgb + 3].copy_from_slice(&color);
-                v[index..index + 2].copy_from_slice(&id.to_le_bytes());
+                v[index..index + 2].copy_from_slice(&u16::from(id).to_le_bytes());
                 v[flags] &= !1;
+            }
+            if kind == MARKER_FORMAT {
+                v[10] &= !0x10;
             }
         },
         _ => return Err(unsupported()),
@@ -100,9 +107,6 @@ pub(super) fn patch(
     }
     if kind == MARKER_FORMAT && v != original {
         v[10] &= !1;
-        if matches!(change, MarkerColor(_)) {
-            v[10] &= !0x10;
-        }
     }
     if kind == AREA_FORMAT && original[8..10] != [1, 0] {
         return Err(unsupported());

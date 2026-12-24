@@ -58,12 +58,8 @@ fn cells(reader: &Reader, r: &CellRef, budget: &mut usize) -> Option<Vec<Value>>
     Some(out)
 }
 
-pub(in crate::chart::package) fn resolve(
-    reader: &Reader,
-    chart: &Chart,
-    details: &mut [SeriesDetails],
-    budget: &mut usize,
-) {
+pub(super) fn resolve(reader: &Reader, chart: &Chart, details: &mut [SeriesDetails]) {
+    let mut budget = Limits::default().max_cached_values;
     let mut cached = [[false; 4]; 256];
     for c in &chart.cached_values {
         cached[c.series as usize][c.kind as usize] = true;
@@ -82,9 +78,8 @@ pub(in crate::chart::package) fn resolve(
                 Some(reader.cf_formula_context()),
             )
             .map(|s| s.trim_start_matches('=').to_owned());
-            if !cached[index][k]
-                && !(k == 0 && s.name.is_some())
-                && let Some(values) = cells(reader, r, budget)
+            if !(cached[index][k] || k == 0 && s.name.is_some())
+                && let Some(values) = cells(reader, r, &mut budget)
             {
                 d.linked[k] = values;
             }
@@ -174,9 +169,16 @@ pub(super) fn patch(
                 Role::Categories => series.category_count,
                 _ => 1,
             };
-            values = cells(reader, &r, &mut usize::from(count))
-                .filter(|v| v.len() == usize::from(count))
-                .ok_or_else(unsupported)?;
+            if usize::from(area.last_row - area.first_row)
+                + usize::from(area.last_column - area.first_column)
+                + 1
+                != usize::from(count)
+            {
+                return Err(super::refusal(
+                    "use a worksheet range with the same number of points as the existing series",
+                ));
+            }
+            values = cells(reader, &r, &mut usize::from(count)).ok_or_else(unsupported)?;
             let formula = if count == 1 {
                 Formula::cell(r)?
             } else {
@@ -196,7 +198,11 @@ pub(super) fn patch(
                     .iter()
                     .any(|v| !matches!(v, Value::Blank) && matches!(v, Value::Text(_)) != text)
                 {
-                    return Err(unsupported());
+                    return Err(super::refusal(if text {
+                        "use a range of text labels for these categories"
+                    } else {
+                        "use a numeric range without text for these chart values"
+                    }));
                 }
                 None
             }

@@ -6,7 +6,7 @@ use crate::chart::wire::{record, u16_at};
 use crate::chart_property_stream::SHAPE_PROPS_STREAM_RECORD_TYPE;
 use litchi_core::mso_crc32;
 
-fn checksum(line: &[u8]) -> u32 {
+pub(super) fn checksum(line: &[u8]) -> u32 {
     // [MS-XLS] LinePropertiesForShapePropsStreamChecksum
     mso_crc32::compute(&[
         line[10],
@@ -146,13 +146,17 @@ pub(super) fn patch(
             return Err(unsupported());
         }
         let at = gel.body_start - target.body_start + 16;
-        bytes[at..at + 3].copy_from_slice(&data[..3]);
+        let SeriesChange::Color(c) = change else {
+            return Err(unsupported());
+        };
+        let exact = [c.red(), c.green(), c.blue()];
+        bytes[at..at + 3].copy_from_slice(&exact);
         // In [MS-XLS] FillStylePropertiesForShapePropsStreamChecksum
         // exactly 40 fixed (identifier,value) pairs follow fillColor.
         // CRC is linear, so update only the three changed RGB bytes.
         let mut delta = [0u8; 324];
         for i in 0..3 {
-            delta[i] = v[16 + i] ^ data[i];
+            delta[i] = v[16 + i] ^ exact[i];
         }
         shape.checksum() ^ mso_crc32::compute(&delta)
     };
