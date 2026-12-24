@@ -1,6 +1,6 @@
 //! OfficeCLI's singleton watermark, backed by one VML shape per header part.
 use super::{
-    Docx, DocxEditor, parts, picture,
+    Docx, DocxEditor, DocxOwner, parts, picture,
     write::{Commit, WorkEdit},
 };
 use crate::node::{Value, spec::PropSpec};
@@ -119,6 +119,17 @@ fn unsupported() -> Error {
 
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid watermark property value")
+}
+
+/// The key of `props`, as typed, that sets `property`; the first key for "".
+fn named<'a>(props: &'a Props<'_>, property: &str) -> Option<&'a str> {
+    let mut keys = props.iter().map(|(key, _)| key.as_str());
+    keys.find(|key| {
+        property.is_empty()
+            || TABLE
+                .lookup(key)
+                .is_some_and(|(_, entry)| entry.spec.name == property)
+    })
 }
 
 fn prepare(
@@ -261,9 +272,7 @@ impl Docx {
                 WatermarkEdit::Set(&prepared.0, prepared.1.as_ref())
             },
             (Some(props), None) => {
-                let picture = props
-                    .iter()
-                    .any(|(k, _)| TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 8));
+                let picture = named(props, "image").is_some();
                 prepared = prepare(props, Operation::Add, picture)?;
                 WatermarkEdit::Add(&prepared.0, prepared.1.as_ref())
             },
@@ -277,16 +286,9 @@ impl Docx {
         };
         if let Err(error) = eager.edit_watermark(operation, resolve_color) {
             if let litchi_docx::document::Error::Watermark(property) = error
-                && let Some((key, _)) = props.and_then(|p| {
-                    p.iter().find(|(key, _)| {
-                        property.is_empty()
-                            || TABLE
-                                .lookup(key.as_str())
-                                .is_some_and(|(i, _)| PROPS[i].name == property)
-                    })
-                })
+                && let Some(key) = props.and_then(|props| named(props, property))
             {
-                return Err(unsupported().with_property_wire(key.as_str()));
+                return Err(unsupported().with_property_wire(key));
             }
             return Err(error.into());
         }
@@ -304,7 +306,12 @@ impl Docx {
             }
         }
         if let Some(id) = &mark.image_id {
-            let bytes = self.owner().related_payload(Some(part), id)?;
+            // Every dump has the owning package by now.
+            let package = match self.owner() {
+                DocxOwner::Eager(package) => package.clone(),
+                DocxOwner::Source(package) => self.promoted(package)?,
+            };
+            let bytes = package.related_part_payload(Some(part), id)?;
             let bytes = bytes.ok_or_else(unsupported)?;
             use base64::Engine as _;
             if bytes.len() > 1024 * 1024 {

@@ -4,7 +4,7 @@ use super::shape::{self, Mark, PICTURE, TEXT, VML, namespace};
 use super::{WatermarkShape, stories};
 use crate::ImageWatermark;
 use crate::document::Result;
-use crate::part_scan::{self, escape, qualified};
+use crate::part_scan::{self, Element, Tree, escape, qualified};
 use crate::writer::watermark::shape_types;
 use std::collections::BTreeSet;
 
@@ -17,7 +17,7 @@ pub(super) fn empty_header(strict: bool) -> String {
 #[inline(never)]
 pub(super) fn insert(
     xml: &[u8],
-    number: u32,
+    number: usize,
     strict: bool,
     p: &WatermarkShape,
     picture: Option<(&ImageWatermark, &str)>,
@@ -56,11 +56,7 @@ pub(super) fn insert(
             315.,
         )
     };
-    let definition = if tree.elements.iter().enumerate().any(|(i, e)| {
-        e.is(b"shapetype")
-            && e.attribute(b"id") == Some(kind)
-            && namespace(tree, i, &e.prefix) == Some(VML.as_bytes())
-    }) {
+    let definition = if (0..tree.elements.len()).any(|i| defines(tree, i, kind)) {
         ""
     } else {
         definition
@@ -129,14 +125,23 @@ pub(super) fn insert(
     Ok(part_scan::splice(xml, start, end, text.as_bytes()))
 }
 
+/// The elements of a header part.
+pub(super) fn header(xml: &[u8]) -> Result<Tree> {
+    let tree = shape::scan(xml)?;
+    if !tree.root()?.is(b"hdr") {
+        return Err(shape::invalid());
+    }
+    Ok(tree)
+}
+
 /// The header without its watermarks. A header that would be left without
 /// content gets an empty paragraph, except one litchi added for the watermark.
 /// Their picture relationships go to `pictures`.
 #[inline(never)]
-pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u8>> {
+pub(super) fn strip(xml: &[u8], strict: bool, pictures: &mut BTreeSet<String>) -> Result<Vec<u8>> {
     let mut out = xml.to_vec();
     loop {
-        let tree = shape::scan(&out)?;
+        let tree = header(&out)?;
         if let Some(mark) = shape::find(&tree).next() {
             mark.pictures(pictures);
             out = mark.remove(&out);
@@ -145,9 +150,7 @@ pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u
         let root = tree.root()?;
         if out.len() < xml.len()
             && tree.children(0).next().is_none()
-            && ![false, true]
-                .iter()
-                .any(|&strict| out == empty_header(strict).as_bytes())
+            && out != empty_header(strict).as_bytes()
         {
             let paragraph = format!("<{}/>", qualified(&root.prefix, "p"));
             out = part_scan::splice(&out, root.close, root.close, paragraph.as_bytes());
@@ -156,45 +159,50 @@ pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u
     }
 }
 
+/// The identifier of the shape type a shape names.
+#[inline(never)]
+fn shape_type(shape: &Element) -> Option<&str> {
+    Some(shape.attribute(b"type")?.trim_start_matches('#'))
+}
+
+/// Whether element `i` defines the VML shape type `kind`.
+#[inline(never)]
+fn defines(tree: &Tree, i: usize, kind: &str) -> bool {
+    let e = &tree.elements[i];
+    e.is(b"shapetype")
+        && e.attribute(b"id") == Some(kind)
+        && namespace(tree, i, &e.prefix) == Some(VML.as_bytes())
+}
+
 impl Mark<'_> {
     #[inline(never)]
     fn remove(&self, xml: &[u8]) -> Vec<u8> {
         let tree = self.tree;
         let shape = &tree.elements[self.index];
         let mut at = self.alternate.unwrap_or(self.index);
-        let kind = shape.attribute(b"type").map(|s| s.trim_start_matches('#'));
-        let shared = tree.elements.iter().enumerate().any(|(i, e)| {
-            i != self.index
-                && e.is(b"shape")
-                && e.attribute(b"type").map(|s| s.trim_start_matches('#')) == kind
-        });
-        // The paragraph of a gallery that is all a header holds keeps its
-        // properties: only the content control around it goes.
-        let kept = self
-            .gallery
-            .filter(|&g| tree.children(0).eq([g]))
-            .and_then(|g| {
-                let content = tree.child(g, b"sdtContent")?;
-                let paragraph = tree.children(content).next()?;
-                let plain = [g, content]
-                    .iter()
-                    .all(|&i| tree.elements[i].declarations.is_empty());
-                (plain
-                    && tree.elements[paragraph].is(b"p")
-                    && tree.children(content).eq([paragraph]))
-                .then_some((g, paragraph))
-            });
+        let kind = shape_type(shape);
+        let mut shapes = tree.elements.iter().filter(|e| e.is(b"shape"));
+        let shared = shapes.any(|e| e.start != shape.start && shape_type(e) == kind);
         let mut cuts = Vec::new();
+        // The paragraph of a gallery that is all a header holds keeps its
+        // properties: take the content control off first, then the shape.
+        if let Some(gallery) = self.gallery
+            && shape.attribute(b"id").is_some_and(shape::named)
+            && tree.children(0).eq([gallery])
+            && let Some(content) = tree.child(gallery, b"sdtContent")
+            && let Some(inner) = tree.child(content, b"p")
+            && tree.children(content).eq([inner])
+            && [gallery, content]
+                .iter()
+                .all(|&i| tree.elements[i].declarations.is_empty())
+        {
+            let (outer, inner) = (&tree.elements[gallery], &tree.elements[inner]);
+            cuts.push((outer.start, inner.start, Vec::new()));
+            cuts.push((inner.end, outer.end, Vec::new()));
+            return shape::apply(xml, cuts);
+        }
         while let Some(parent) = tree.elements[at].parent {
             if self.gallery == Some(at) {
-                break;
-            }
-            if let Some((gallery, paragraph)) = kept
-                && paragraph == parent
-            {
-                let (outer, inner) = (&tree.elements[gallery], &tree.elements[paragraph]);
-                cuts.push((outer.start, inner.start, Vec::new()));
-                cuts.push((inner.end, outer.end, Vec::new()));
                 break;
             }
             let outer = &tree.elements[parent];
@@ -218,10 +226,7 @@ impl Mark<'_> {
                 let e = &tree.elements[sibling];
                 if outer.is(b"pict")
                     && !shared
-                    && kind.is_some()
-                    && e.is(b"shapetype")
-                    && e.attribute(b"id") == kind
-                    && namespace(tree, sibling, &e.prefix) == Some(VML.as_bytes())
+                    && kind.is_some_and(|kind| defines(tree, sibling, kind))
                 {
                     cuts.push((e.start, e.end, Vec::new()));
                 } else if !(outer.is(b"r") && e.is(b"rPr")

@@ -35,32 +35,18 @@ impl Edit<Package> {
     pub(super) fn add_watermark_headers(&mut self, strict: bool) -> Result<()> {
         let inventory = self.section_inventory()?;
         let first = inventory.sections().first().ok_or_else(invalid)?;
-        let w = stories::word_namespace(strict);
-        let r = stories::relationships_namespace(strict);
         let mut refs = String::new();
         for kind in [Kind::Primary, Kind::FirstPage, Kind::EvenPage] {
-            if first.headers().iter().any(|found| found.kind == kind) {
-                continue;
+            if !first.headers().iter().any(|found| found.kind == kind) {
+                self.add_watermark_header(kind, strict, &mut refs)?;
             }
-            let (_, id) = self.stage_related_part(
-                &format!("{r}/header"),
-                ("", "header", ".xml"),
-                false,
-                litchi_opc::constants::content_type::WML_HEADER,
-                placement::empty_header(strict).into_bytes(),
-            )?;
-            write!(
-                refs,
-                r#"<w:headerReference xmlns:w="{w}" xmlns:r="{r}" w:type="{}" r:id="{id}"/>"#,
-                kind.to_xml()
-            )
-            .map_err(|_| invalid())?;
         }
         if refs.is_empty() {
             return Ok(());
         }
         if first.ownership() == Ownership::Implicit {
-            let section = Arc::new(implicit_section(w).into_bytes());
+            let word = stories::word_namespace(strict);
+            let section = Arc::new(implicit_section(word).into_bytes());
             self.inner_mut()?.append_body_section(&section)?;
         }
         self.rewrite_section(&|_| true, &|section| {
@@ -71,6 +57,26 @@ impl Edit<Package> {
             )
         })?;
         Ok(())
+    }
+
+    /// Stage an empty header and add its reference to `refs`.
+    #[inline(never)]
+    fn add_watermark_header(&mut self, kind: Kind, strict: bool, refs: &mut String) -> Result<()> {
+        let w = stories::word_namespace(strict);
+        let r = stories::relationships_namespace(strict);
+        let (_, id) = self.stage_related_part(
+            &format!("{r}/header"),
+            ("", "header", ".xml"),
+            false,
+            litchi_opc::constants::content_type::WML_HEADER,
+            placement::empty_header(strict).into_bytes(),
+        )?;
+        write!(
+            refs,
+            r#"<w:headerReference xmlns:w="{w}" xmlns:r="{r}" w:type="{}" r:id="{id}"/>"#,
+            kind.to_xml()
+        )
+        .map_err(|_| invalid())
     }
 
     /// Remove every reference to the headers `ids`, then the headers.

@@ -65,54 +65,58 @@ impl Edit<Package> {
         {
             let name = entry.name();
             let xml = self.part_payload(name)?.ok_or_else(invalid)?;
-            let tree = shape::scan(&xml)?;
-            if !tree.root()?.is(b"hdr") {
-                return Err(invalid());
-            }
-            let marked = shape::find(&tree).next().is_some();
-            if !adding && !marked {
-                continue;
-            }
-            seen = true;
-            let owner = self.owner(Some(StoryTarget::Part(name)))?;
-            let mut pictures = BTreeSet::new();
-            let after = if let WatermarkEdit::Set(p, _) = operation {
-                let mut marks = shape::find(&tree);
-                let (Some(mark), None) = (marks.next(), marks.next()) else {
-                    return Err(Error::Watermark(""));
-                };
-                mark.accepts(p, image.is_some())?;
-                mark.pictures(&mut pictures);
-                let id = match image {
-                    Some(picture) if !self.shows(&owner, &pictures, picture)? => {
-                        Some(self.watermark_image(&owner, name, picture, &mut shared)?)
-                    },
-                    _ => None,
-                };
-                mark.rewrite(&xml, p, id.as_deref(), resolve)?
-            } else {
-                let bare = placement::strip(&xml, &mut pictures)?;
-                if let Some(p) = change {
-                    let number = u32::try_from(index + 1).map_err(|_| invalid())?;
-                    let id = match image {
-                        Some(picture) => {
-                            Some(self.watermark_image(&owner, name, picture, &mut shared)?)
-                        },
-                        None => None,
-                    };
-                    placement::insert(&bare, number, strict, p, image.zip(id.as_deref()))?
-                } else if bare == placement::empty_header(strict).as_bytes()
-                    && self
-                        .owner_relationships(&owner)?
-                        .iter()
-                        .all(|r| pictures.contains(&r.0))
-                {
-                    dropped.insert(entry.relationship_id().to_owned());
-                    continue;
-                } else {
-                    bare
-                }
+            let owner = Owner::Story {
+                target: StoryTarget::Part(name),
+                part: name.to_owned(),
             };
+            let mut pictures = BTreeSet::new();
+            let setting = matches!(operation, WatermarkEdit::Set(..));
+            let tree;
+            let (bare, mark) = if setting {
+                tree = placement::header(&xml)?;
+                let mut marks = shape::find(&tree);
+                let Some(mark) = marks.next() else {
+                    continue;
+                };
+                if marks.next().is_some() {
+                    return Err(Error::Watermark(""));
+                }
+                mark.pictures(&mut pictures);
+                (Vec::new(), Some(mark))
+            } else {
+                let bare = placement::strip(&xml, strict, &mut pictures)?;
+                if !adding && bare == *xml {
+                    continue;
+                }
+                (bare, None)
+            };
+            if let (Some(mark), Some(p)) = (&mark, change) {
+                mark.accepts(p, image.is_some())?;
+            }
+            let related = self.owner_relationships(&owner)?;
+            let id = match image {
+                Some(image) if !setting || !self.shows(&related, &pictures, image)? => {
+                    Some(self.watermark_image(&owner, name, image, &mut shared)?)
+                },
+                _ => None,
+            };
+            let after = if let Some(p) = change {
+                match &mark {
+                    Some(mark) => mark.rewrite(&xml, p, id.as_deref(), resolve)?,
+                    None => {
+                        placement::insert(&bare, index + 1, strict, p, image.zip(id.as_deref()))?
+                    },
+                }
+            } else if bare == placement::empty_header(strict).as_bytes()
+                && related.iter().all(|r| pictures.contains(&r.0))
+            {
+                seen = true;
+                dropped.insert(entry.relationship_id().to_owned());
+                continue;
+            } else {
+                bare
+            };
+            seen = true;
             if after == *xml {
                 continue;
             }
@@ -133,22 +137,21 @@ impl Edit<Package> {
     /// Whether every picture relationship in `ids` leads to `image`.
     fn shows(
         &self,
-        owner: &Owner<'_>,
+        related: &[(String, String, Option<String>)],
         ids: &BTreeSet<String>,
         image: &ImageWatermark,
     ) -> Result<bool> {
-        for id in ids {
-            let same = match self.owner_target(owner, id)? {
-                Some(target) => self
-                    .part_payload(&target)?
-                    .is_some_and(|stored| stored.as_slice() == image.data()),
-                None => false,
-            };
-            if !same {
-                return Ok(false);
+        let mut same = 0;
+        for (id, _, target) in related {
+            if ids.contains(id)
+                && let Some(target) = target
+                && let Some(stored) = self.part_payload(target)?
+                && stored.as_slice() == image.data()
+            {
+                same += 1;
             }
         }
-        Ok(true)
+        Ok(same == ids.len())
     }
 
     fn watermark_image(

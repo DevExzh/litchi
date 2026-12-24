@@ -113,7 +113,7 @@ pub(super) fn relation<'a>(tree: &'a Tree, i: usize, suffix: &[u8]) -> Option<(&
     Some((std::str::from_utf8(key).ok()?, value))
 }
 
-fn named(id: &str) -> bool {
+pub(super) fn named(id: &str) -> bool {
     [TEXT, PICTURE].iter().any(|s| {
         id.get(..s.len())
             .is_some_and(|prefix| prefix.eq_ignore_ascii_case(s))
@@ -185,19 +185,16 @@ pub(super) fn find(tree: &Tree) -> std::vec::IntoIter<Mark<'_>> {
                     .find(|&j| tree.elements[j].is(local) && vml(j))
             };
             let fill = child(b"fill").map(|j| &tree.elements[j]);
+            let turn = style(shape, "rotation").unwrap_or("0");
+            let (turn, unit) = match turn.strip_suffix("fd") {
+                Some(turn) => (turn, 65536.),
+                None => (turn, 1.),
+            };
+            let turn = turn.parse::<f64>().ok().filter(|n| n.is_finite());
             let mut values = WatermarkShape {
                 width: style(shape, "width").map(str::to_owned),
                 height: style(shape, "height").map(str::to_owned),
-                rotation: Some(
-                    style(shape, "rotation")
-                        .and_then(|s| match s.strip_suffix("fd") {
-                            Some(n) => Some(n.parse::<f64>().ok()? / 65536.),
-                            None => s.parse::<f64>().ok(),
-                        })
-                        .filter(|n| n.is_finite())
-                        .unwrap_or_default()
-                        .rem_euclid(360.),
-                ),
+                rotation: Some((turn.unwrap_or_default() / unit).rem_euclid(360.)),
                 ..Default::default()
             };
             let (child, attr) = if let Some(j) = child(b"textpath") {
@@ -264,6 +261,13 @@ fn set_style(style: &mut String, key: &str, value: &str) {
     style.push_str(key);
     style.push(':');
     style.push_str(value);
+}
+
+/// Whether two attribute values are the same number, or both absent.
+#[inline(never)]
+pub(super) fn same_number(a: &Option<String>, b: &Option<String>) -> bool {
+    let [a, b] = [a, b].map(|n| n.as_deref().and_then(|n| n.parse::<f64>().ok()));
+    a == b
 }
 
 pub(super) type Edits = Vec<(usize, usize, Vec<u8>)>;
@@ -396,9 +400,10 @@ impl Mark<'_> {
             None => ("string", p.text.as_deref()),
         };
         tag(xml, &mut edits, self.child, [("style", Some(&path)), data])?;
-        let opacity = p.opacity.as_deref().filter(|v| {
-            old.opacity.as_deref().and_then(|n| n.parse::<f64>().ok()) != v.parse::<f64>().ok()
-        });
+        let opacity = p
+            .opacity
+            .as_deref()
+            .filter(|_| !same_number(&p.opacity, &old.opacity));
         if let Some(fill) = self.fill {
             tag(
                 xml,

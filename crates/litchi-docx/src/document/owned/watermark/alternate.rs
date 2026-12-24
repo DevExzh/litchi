@@ -1,11 +1,12 @@
 //! The visible DrawingML copy paired with a VML fallback.
 use super::WatermarkShape;
-use super::shape::{Edits, Mark, invalid, relation, tag};
+use super::shape::{Edits, Mark, invalid, relation, same_number, tag};
 use crate::document::{Error, Result};
 use crate::part_scan::{Element, Tree, escape};
 
 pub(super) const MC: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 
+#[inline(never)]
 fn extent(value: &str) -> Result<f64> {
     let (n, scale) = if let Some(n) = value.strip_suffix("cm") {
         (n, 360_000.0)
@@ -19,6 +20,7 @@ fn extent(value: &str) -> Result<f64> {
 
 /// The attribute text for `value`. The two copies round differently, so an
 /// attribute within `tolerance` of a value that stays the same is kept.
+#[inline(never)]
 fn number(stored: Option<&str>, value: f64, same: bool, tolerance: f64) -> Option<String> {
     let near = stored
         .unwrap_or("0")
@@ -46,14 +48,13 @@ impl<'a> Mark<'a> {
             return Ok(());
         };
         let (tree, old) = (self.tree, &self.values);
-        let opacity = |v: &Option<String>| v.as_deref().and_then(|v| v.parse::<f64>().ok());
         let color = old.color.as_deref().and_then(resolve);
         for (key, differs) in [
             ("font", p.font.is_some() && p.font != old.font),
             ("size", p.size.is_some() && p.size != old.size),
             (
                 "opacity",
-                p.opacity.is_some() && opacity(&p.opacity) != opacity(&old.opacity),
+                p.opacity.is_some() && !same_number(&p.opacity, &old.opacity),
             ),
             ("color", p.color.is_some() && p.color != color),
         ] {
@@ -96,8 +97,7 @@ impl<'a> Mark<'a> {
         let turn = p.rotation.map(|angle| angle * 60_000.);
         let turn = [("rot", turn, p.rotation == old.rotation), ("", None, true)];
         let (mut extents, mut transforms) = (0, 0);
-        let mut pictures = Vec::new();
-        let mut texts = Vec::new();
+        let (mut pictures, mut texts) = ((0, None), (0, None));
         for (i, e) in descendants(tree, choice) {
             let under = |local: &[u8]| e.parent.is_some_and(|j| tree.elements[j].is(local));
             let (values, tolerance) = if (e.is(b"extent") && (under(b"anchor") || under(b"inline")))
@@ -109,11 +109,11 @@ impl<'a> Mark<'a> {
                 transforms += 1;
                 (&turn, 1000.)
             } else if e.is(b"blip") {
-                pictures.push(i);
+                pictures = (pictures.0 + 1, Some(i));
                 continue;
             } else {
                 if e.is(b"t") && under(b"r") {
-                    texts.push(e);
+                    texts = (texts.0 + 1, Some(e));
                 }
                 continue;
             };
@@ -137,7 +137,7 @@ impl<'a> Mark<'a> {
             return Err(Error::Watermark("rotation"));
         }
         if let Some(id) = id {
-            let &[i] = pictures.as_slice() else {
+            let (1, Some(i)) = pictures else {
                 return Err(Error::Watermark("image"));
             };
             // A linked file or a vector original would still show the old picture.
@@ -152,12 +152,9 @@ impl<'a> Mark<'a> {
         if let Some(text) = &p.text {
             let outer = &tree.elements[choice];
             if crate::part_scan::run_text(&xml[outer.start..outer.end], &[])? != *text {
-                let [e] = texts.as_slice() else {
+                let (1, Some(e @ Element { empty: false, .. })) = texts else {
                     return Err(Error::Watermark("text"));
                 };
-                if e.empty {
-                    return Err(Error::Watermark("text"));
-                }
                 edits.push((e.tag_end, e.close, escape(text).into_bytes()));
             }
         }

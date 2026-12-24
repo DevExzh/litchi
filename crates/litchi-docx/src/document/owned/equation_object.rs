@@ -307,7 +307,7 @@ const MAX_STYLE_DEPTH: usize = 32;
 
 impl Edit<Package> {
     /// The owner of `story`'s objects.
-    pub(super) fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
+    fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
         Ok(match story {
             None => Owner::Main,
             Some(target @ StoryTarget::Part(name)) => {
@@ -418,7 +418,7 @@ impl Edit<Package> {
     }
 
     /// The internal part the owner relates through `id`.
-    pub(super) fn owner_target(&self, owner: &Owner<'_>, id: &str) -> Result<Option<String>> {
+    fn owner_target(&self, owner: &Owner<'_>, id: &str) -> Result<Option<String>> {
         Ok(self
             .owner_relationships(owner)?
             .into_iter()
@@ -428,7 +428,7 @@ impl Edit<Package> {
 
     /// Stage a new part related from the owner part and return its
     /// relationship identifier.
-    pub(super) fn add_owner_part(
+    fn add_owner_part(
         &mut self,
         owner: &Owner<'_>,
         (relationship_type, directory, stem, extension): (&str, &str, &str, &str),
