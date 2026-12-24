@@ -142,7 +142,7 @@ impl<'a> CatalogChange<'a> {
             // The requested spelling has already been validated. A rule the
             // dependency scan cannot interpret prevents only the rename.
             crate::Error::Invalid(_) => crate::Error::Unsupported {
-                feature: "renaming a table with unreadable formula dependencies",
+                feature: "changing a table with unreadable formula dependencies",
             },
             err => err,
         })
