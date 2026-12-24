@@ -93,3 +93,79 @@ fn refuses_conflicts_by_the_requested_key_and_preserves_other_tables() {
         }
     }
 }
+
+#[test]
+fn dump_replays_table_after_its_cells_and_preserves_undo() {
+    use crate::BatchMode;
+    use litchi_core::FileFormat;
+    let source = crate::create(FileFormat::Xlsx)
+        .unwrap()
+        .set("/Sheet1", props! {Key::wire("name")=>"Data"})
+        .unwrap()
+        .set("/Data/B2", props! {Key::wire("value")=>5})
+        .unwrap();
+    let book = source
+        .apply(add(props! {
+            Key::wire("name")=>"Results",Key::wire("range")=>"A1:B3",
+            Key::wire("columns")=>"Name,Qty",Key::wire("tableStyle")=>"light3",
+            Key::wire("totalsRow")=>true,Key::wire("totalsRowFunction")=>"none,sum"
+        }))
+        .unwrap()
+        .into_file();
+    let dump = book.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let item = dump.items().last().unwrap();
+    assert_eq!(item.kind.as_deref(), Some("table"));
+    let blank = crate::create(FileFormat::Xlsx).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+    assert_eq!(
+        replay
+            .patch()
+            .inverse()
+            .apply(replay.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        blank.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn warnings_name_the_caller_key_in_either_order() {
+    use crate::{BatchMode, ItemResult};
+    let file = crate::open_bytes(kitchen()).unwrap();
+    for (k, v) in [
+        ("DiSplayName", "Conflict"),
+        ("totalsRowFUNCTION", "sum"),
+        ("unknownKey", "1"),
+    ] {
+        for reverse in [false, true] {
+            let mut pairs = [(Key::wire("name"), "Orders"), (Key::wire(k), v)];
+            if reverse {
+                pairs.reverse();
+            }
+            let mut props = Props::new().with(Key::wire("range"), "G1:G4");
+            for (key, value) in pairs {
+                props.push(key, value);
+            }
+            let item = add(props);
+            assert_eq!(file.apply(&item).unwrap_err().property_wire(), Some(k));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let opt = Options::new().unsupported(Unsupported::Warn).mode(mode);
+                let single = file.apply_with(&item, &opt).unwrap();
+                let batch = file.batch_with(std::slice::from_ref(&item), &opt).unwrap();
+                let ItemResult::Applied(result) = &batch.value()[0] else {
+                    panic!("table creation failed")
+                };
+                assert_eq!(result.warnings[0].property_wire(), Some(k));
+                assert_eq!(single.value().warnings[0].property_wire(), Some(k));
+                assert_eq!(
+                    single.file().to_bytes().unwrap(),
+                    batch.file().to_bytes().unwrap()
+                );
+                assert!(batch.file().get("/table[@name=Orders]").is_ok());
+            }
+        }
+    }
+}

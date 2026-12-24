@@ -23,6 +23,15 @@ impl super::Node<'_> {
         (tables.unwrap_or(false), columns)
     }
 
+    pub(crate) fn dump_table_parts(
+        &self,
+    ) -> crate::Result<Vec<litchi_xlsx::workbook::worksheet::TablePart>> {
+        match self.item() {
+            super::Item::Sheet(sheet) => sheet.handle.tables(),
+            _ => Ok(Vec::new()),
+        }
+    }
+
     pub(crate) fn dump_omits_print_titles(&self) -> bool {
         super::defined_names(self.file())
             .iter()
