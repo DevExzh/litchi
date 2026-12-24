@@ -10,9 +10,9 @@ mod deletions;
 mod markup;
 mod references;
 mod rules;
-mod xml;
 #[cfg(test)]
 mod tests;
+mod xml;
 
 /// A new blank row, including optional explicit blank cell records.
 #[derive(Clone, Copy, Debug, Default)]

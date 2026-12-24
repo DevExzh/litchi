@@ -134,7 +134,7 @@ fn scan(
                             rule.formulas.push(from..start);
                         }
                     } else {
-                        edits.formula(xml, from..start, shift, sheet, local, (0, 0))?;
+                        edits.formula(xml, from..start, &[(shift, (0, 0))], sheet, local)?;
                     }
                     continue;
                 }
@@ -144,7 +144,7 @@ fn scan(
                         if rule
                             .take()
                             .ok_or(INVALID)?
-                            .finish(xml, end, shift, sheet, &mut edits)?
+                            .finish(xml, end, shift, sheet, change, &mut edits)?
                         {
                             kept += 1;
                         }
@@ -229,8 +229,17 @@ fn scan(
             return Err("cannot shift R1C1 formulas");
         }
         if name == b"extLst" {
+            if extended {
+                return Err("nested extension list");
+            }
             extended = !empty;
+        } else if extended && !foreign && name != b"ext" && rule.is_none() {
+            return Err("unsupported extension child");
         }
+        if selected && name == b"sqref" && rule.is_none() && band.is_none() {
+            return Err("unowned extension range");
+        }
+
         if name == b"ext" && extended {
             markup::uri(value(b"uri")?, workbook)?;
         }
@@ -287,7 +296,7 @@ fn scan(
                 formulas: Vec::new(),
             };
             if empty {
-                if current.finish(xml, end, shift, sheet, &mut edits)? {
+                if current.finish(xml, end, shift, sheet, change, &mut edits)? {
                     kept += 1;
                 }
             } else {
@@ -302,7 +311,7 @@ fn scan(
                 if let Some(rule) = &mut rule {
                     rule.formulas.push(val);
                 } else {
-                    edits.formula(xml, val, shift, sheet, Some(selected), (0, 0))?;
+                    edits.formula(xml, val, &[(shift, (0, 0))], sheet, Some(selected))?;
                 }
             }
         }
@@ -345,7 +354,7 @@ fn scan(
             if !remove {
                 let loc = attr(b"location")?;
                 if !loc.is_empty() {
-                    edits.formula(xml, loc, shift, sheet, Some(selected), (0, 0))?;
+                    edits.formula(xml, loc, &[(shift, (0, 0))], sheet, Some(selected))?;
                 }
             }
         }

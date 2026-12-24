@@ -19,17 +19,16 @@ impl Edits {
         &mut self,
         xml: &str,
         range: Range<usize>,
-        shift: Shift<'_>,
+        steps: &[super::references::Step<'_>],
         sheet: &str,
         local: Option<bool>,
-        delta: (i32, i32),
     ) -> GridResult<()> {
         let raw = xml.get(range.clone()).ok_or(INVALID)?;
         if raw.contains('<') {
             return Err("formula contains nested XML markup");
         }
         let input = quick_xml::escape::unescape(raw).map_err(|_| INVALID)?;
-        if let Some(out) = shift.formula(&input, sheet, local, delta)? {
+        if let Some(out) = Shift::formula(&input, sheet, local, steps)? {
             self.push((range, litchi_core::xml::escape_xml(&out)));
         }
         Ok(())

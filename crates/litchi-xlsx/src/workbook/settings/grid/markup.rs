@@ -18,56 +18,28 @@ pub(super) fn extension(
         ResolveResult::Bound(Namespace(uri)) => uri,
         _ => return Err("unbound extension namespace"),
     };
-    if workbook && matches!((uri,name),
-        (b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision",b"revisionPtr") |
-        (b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main"|X14,b"workbookPr") |
-        (b"http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures",b"calcFeatures"|b"feature") |
-        (b"http://schemas.microsoft.com/office/spreadsheetml/2024/workbookCompatibilityVersion",b"version") |
-        (b"http://schemas.libreoffice.org/",b"extCalcPr")
-    ){return Ok(());}
-    if !workbook
-        && matches!(
-            (uri, name),
-            (
-                X14,
-                b"conditionalFormattings"
-                    | b"conditionalFormatting"
-                    | b"cfRule"
-                    | b"cfvo"
-                    | b"dataBar"
-                    | b"iconSet"
-                    | b"colorScale"
-                    | b"color"
-                    | b"fillColor"
-                    | b"borderColor"
-                    | b"negativeFillColor"
-                    | b"negativeBorderColor"
-                    | b"axisColor"
-                    | b"cfIcon"
-                    | b"dataValidations"
-                    | b"dataValidation"
-                    | b"formula1"
-                    | b"formula2"
-                    | b"id"
-                    | b"dxf"
-                    | b"ignoredErrors"
-                    | b"ignoredError"
-            ) | (XM, b"f" | b"sqref")
-        )
-    {
-        return Ok(());
-    }
-    if !workbook
-        && empty
-        && matches!(
-            (uri, name),
-            (X14, b"sheetPr" | b"sheetView" | b"worksheetPr")
-                | (
-                    b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main",
-                    b"sheetPr"
-                )
-        )
-    {
+    const MAC: &[u8] = b"http://schemas.microsoft.com/office/mac/excel/2008/main";
+    const X15: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2010/11/main";
+    const REVISION: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
+    const CALC: &[u8] = b"http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures";
+    const COMPAT: &[u8] =
+        b"http://schemas.microsoft.com/office/spreadsheetml/2024/workbookCompatibilityVersion";
+    const RULES: &[u8] = b"conditionalFormattings conditionalFormatting cfRule cfvo dataBar \
+        iconSet colorScale color fillColor borderColor negativeFillColor negativeBorderColor \
+        axisColor cfIcon dataValidations dataValidation formula1 formula2 id dxf";
+    let names: &[u8] = match (workbook, uri) {
+        (true, REVISION) if empty => b"revisionPtr",
+        (true, X15 | X14) if empty => b"workbookPr",
+        (true, CALC) => b"calcFeatures feature",
+        (true, COMPAT) => b"version",
+        (true, b"http://schemas.libreoffice.org/") => b"extCalcPr",
+        (true, MAC) if empty => b"ArchID",
+        (false, MAC) if empty => b"PLV",
+        (false, XM) => b"f sqref",
+        (false, X14) => RULES,
+        _ => b"",
+    };
+    if names.split(|&b| b == b' ').any(|token| token == name) {
         return Ok(());
     }
     Err("unsupported extension or alternate markup")
@@ -83,7 +55,7 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
             ("queryTable", "query table"),
             ("revision", "revision history"),
             ("volatileDependencies", "volatile cell"),
-            ("ctrlProp", "control property"),
+            ("controlproperties", "control property"),
         ];
         for (kind, reason) in &BLOCKED {
             if ty.contains(kind) {
@@ -94,8 +66,8 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
         // control can refer to cells on any worksheet.
         if ty.contains("drawing")
             || ty.contains("vmlDrawing")
-            || ty.contains("controlproperties")
             || part.partname().as_str().ends_with(".vml")
+            || part.partname().as_str().contains("/drawings/")
         {
             let xml = std::str::from_utf8(opc.get_part(part.partname())?.blob())
                 .map_err(|_| super::invalid())?;
@@ -105,7 +77,7 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
                 "fmla",
                 "linkedCell",
                 "listFillRange",
-                "macro=",
+                "macro",
             ]
             .iter()
             .any(|s| xml.contains(s))
@@ -118,8 +90,13 @@ pub(super) fn check_parts(opc: &litchi_opc::OpcPackage) -> crate::Result<()> {
 }
 
 pub(super) fn uri(value: &str, book: bool) -> GridResult<()> {
+    if value == "http://schemas.microsoft.com/office/mac/excel/2008/main" {
+        return Ok(());
+    }
     let known: &[&str] = if book {
         &[
+            "{7523E5D3-25F3-A5E0-1632-64F254C22452}",
+            "{79F54976-1DA5-4618-B147-4CDE4B953A38}",
             "{140A7094-0E35-4892-8432-C4D2E57EDEB5}",
             "{B58B0392-4F1F-4190-BB64-5DF3571DCE5F}",
             "{7626C862-2A13-11E5-B345-FEFF819CDC9F}",
@@ -127,6 +104,7 @@ pub(super) fn uri(value: &str, book: bool) -> GridResult<()> {
         ]
     } else {
         &[
+            "{64002731-A6B0-56B0-2670-7721B7C09600}",
             "{78C0D931-6437-407d-A8EE-F0AAD7539E65}",
             "{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}",
             "{B025F937-C7B1-47D3-B67F-A62EFF666E3E}",

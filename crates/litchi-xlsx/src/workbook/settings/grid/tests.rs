@@ -140,3 +140,94 @@ fn insertion_below_a_frozen_header_keeps_the_new_row_in_view() {
     );
     assert!(after.contains(r#"ySplit="1" topLeftCell="A2""#), "{after}");
 }
+
+#[test]
+fn earlier_deletions_can_destroy_a_relative_operand_before_its_anchor_moves() {
+    let cuts = [2, 1];
+    let live = super::deletions::plan(&cuts, litchi_sheet::ROWS).unwrap();
+    let shift = Shift {
+        rows: true,
+        at: 1,
+        count: 2,
+        insert: false,
+        live: &live,
+    };
+    let xml=br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><conditionalFormatting sqref="A2:A10"><cfRule><formula>A3</formula></cfRule></conditionalFormatting></worksheet>"#;
+    let after = xml::rewrite(
+        xml,
+        shift,
+        Some(Change::DeleteLines {
+            rows: true,
+            positions: &cuts,
+        }),
+        "Sheet1",
+        0,
+        false,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(
+        std::str::from_utf8(&after)
+            .unwrap()
+            .contains("<formula>#REF!</formula>")
+    );
+}
+
+#[test]
+fn formula_dependencies_outside_the_selected_sheet_are_checked() {
+    use litchi_opc::{BlobPart, OpcPackage, PackURI, constants::content_type as ct};
+    for (ty, xml) in [
+        (ct::OFC_DRAWING, r#"<sp textlink="Sheet1!A1"/>"#),
+        (ct::OFC_VML_DRAWING, "<FmlaLink>Sheet1!A1</FmlaLink>"),
+        (ct::OFC_VML_DRAWING, "<FmlaRange>Sheet1!A1:A8</FmlaRange>"),
+        (ct::OFC_VML_DRAWING, "<FmlaMacro>Sheet1!M</FmlaMacro>"),
+        (
+            crate::form_control::CONTROL_PROPERTIES_CONTENT_TYPE,
+            r#"<formControlPr fmlaLink="Sheet1!A1"/>"#,
+        ),
+        (
+            ct::SML_PIVOT_CACHE_DEFINITION,
+            r#"<worksheetSource sheet="Sheet1" ref="A1"/>"#,
+        ),
+        (ct::DML_CHART, "<f>Sheet1!A1</f>"),
+        (crate::QUERY_TABLE_CONTENT_TYPE, "<queryTable/>"),
+    ] {
+        let mut pkg = OpcPackage::new();
+        pkg.add_part(Box::new(BlobPart::new(
+            PackURI::new("/xl/other.xml").unwrap(),
+            ty.to_owned(),
+            xml.as_bytes().to_vec(),
+        )));
+        assert!(super::markup::check_parts(&pkg).is_err(), "{xml}");
+    }
+}
+
+#[test]
+fn unmodeled_worksheet_references_and_extensions_block_edits() {
+    for snippet in [
+        r#"<cellWatches><cellWatch r="A5"/></cellWatches>"#,
+        r#"<smartTags><cellSmartTags r="A5"/></smartTags>"#,
+        r#"<webPublishItems><webPublishItem sourceRef="B2:B5"/></webPublishItems>"#,
+        r#"<extLst><ext uri="urn:future"><x:thing xmlns:x="urn:future"/></ext></extLst>"#,
+        r#"<scenarios><scenario><inputCells r="A1"/></scenario></scenarios>"#,
+        r#"<controls><control/></controls>"#,
+        r#"<oleObjects><oleObject link="Sheet1!A1"/></oleObjects>"#,
+        r#"<dataConsolidate><dataRefs><dataRef sheet="Sheet1" ref="A1"/></dataRefs></dataConsolidate>"#,
+        r#"<customSheetViews><customSheetView topLeftCell="C2"/></customSheetViews>"#,
+    ] {
+        let xml = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/>{snippet}</worksheet>"#
+        );
+        let shift = Shift {
+            rows: true,
+            at: 0,
+            count: 1,
+            insert: true,
+            live: &[],
+        };
+        assert!(
+            xml::rewrite(xml.as_bytes(), shift, None, "Sheet1", 0, false).is_err(),
+            "{snippet}"
+        );
+    }
+}

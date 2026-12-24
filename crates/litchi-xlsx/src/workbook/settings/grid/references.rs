@@ -4,6 +4,8 @@
 use super::{GridResult, Shift};
 use litchi_sheet::formula::{CellRef, ErrorValue, Expr, SheetScope, Target, text};
 
+pub(super) type Step<'a> = (Shift<'a>, (i32, i32));
+
 impl Shift<'_> {
     #[inline(never)]
     pub(super) fn interval(self, a: u32, b: u32) -> Option<(u32, u32)> {
@@ -80,11 +82,10 @@ impl Shift<'_> {
     }
 
     pub(super) fn formula(
-        self,
         input: &str,
         sheet: &str,
         local: Option<bool>,
-        delta: (i32, i32),
+        steps: &[Step<'_>],
     ) -> GridResult<Option<String>> {
         let invalid = "cannot shift this formula or defined name safely";
         // Bound the expression tree, including flat binary chains.
@@ -117,14 +118,16 @@ impl Shift<'_> {
                 _ => false,
             };
             let old = reference.target;
-            if !translate(&mut reference.target, delta)
-                || (applies && !self.adjust(&mut reference.target))
-            {
-                *expr = Expr::Error(ErrorValue::Ref);
-                changed = true;
-            } else {
-                changed |= reference.target != old;
+            for &(shift, delta) in steps {
+                if !translate(&mut reference.target, delta)
+                    || (applies && !shift.adjust(&mut reference.target))
+                {
+                    *expr = Expr::Error(ErrorValue::Ref);
+                    changed = true;
+                    return;
+                }
             }
+            changed |= reference.target != old;
         });
         if blocked {
             return Err(invalid);
