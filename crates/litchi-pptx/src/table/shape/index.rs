@@ -6,7 +6,7 @@ use std::sync::Arc;
 use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
 
-use super::{Cell, MAX_ROWS, NamespaceContext, Namespaced, Row, Span, invalid, limit, scan};
+use super::{Cell, MAX_ROWS, NamespaceContext, Namespaced, Row, Span, Table, invalid, limit, scan};
 use crate::shape::owned::{Handle, raw};
 use crate::table::GridNode;
 use crate::{Error, Result};
@@ -16,9 +16,14 @@ use crate::{Error, Result};
 #[derive(Debug)]
 pub struct TableIndex {
     frame: Handle,
+    grid: Arc<Vec<u32>>,
+    spans: Spans,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Spans {
     rows: Vec<(Range<u32>, Range<u32>)>,
     cells: Vec<(Range<u32>, u32)>,
-    grid: Arc<Vec<u32>>,
     scope: NamespaceResolver,
     // Each link holds the offset of a declaring start tag below the table
     // and the link to its nearest declaring ancestor. Zero selects the table scope.
@@ -34,25 +39,11 @@ impl TableIndex {
         let scene = frame.scene();
         let owner = raw::xml(&scene);
         let offset = frame.view().span()?.start() as usize;
-        let scope = NamespaceContext { owner, offset }.resolver()?;
-        let mut builder = Builder::default();
-        let spans = scan::scan_with_scope(
-            frame.view().xml()?,
-            b"tbl",
-            Some(scope),
-            false,
-            Some(&mut builder),
-        )?;
-        if spans.is_empty() {
-            return Err(Error::PartNotFound("DrawingML table not found".into()));
-        }
+        let builder = Builder::read(frame.view().xml()?, NamespaceContext { owner, offset })?;
         Ok(Self {
             frame: frame.clone(),
-            rows: builder.rows,
-            cells: builder.cells,
             grid: Arc::new(builder.grid),
-            scope: builder.scope,
-            declarations: builder.declarations,
+            spans: builder.spans,
         })
     }
 
@@ -76,14 +67,7 @@ impl TableIndex {
     /// # Errors
     /// Reports a row limit if the table contains too many rows.
     pub fn row_count(&self) -> Result<usize> {
-        if self.rows.len() > MAX_ROWS {
-            return Err(limit(
-                crate::CodecLimitKind::TableRows,
-                self.rows.len(),
-                MAX_ROWS,
-            ));
-        }
-        Ok(self.rows.len())
+        self.spans.row_count()
     }
 
     /// Number of descendant cells in a zero-based row, or zero for an absent row.
@@ -92,7 +76,7 @@ impl TableIndex {
     /// Returns the errors of [`Self::row_count`].
     pub fn cell_count(&self, row: usize) -> Result<usize> {
         self.row_count()?;
-        Ok(self.rows.get(row).map_or(0, |(_, cells)| cells.len()))
+        Ok(self.spans.rows.get(row).map_or(0, |(_, cells)| cells.len()))
     }
 
     /// Height of a zero-based row in EMUs.
@@ -101,7 +85,7 @@ impl TableIndex {
     /// Reports excessive rows or a malformed row height.
     pub fn row_height(&self, row: usize) -> Result<Option<i64>> {
         self.row_count()?;
-        let Some((span, _)) = self.rows.get(row) else {
+        let Some((span, _)) = self.spans.rows.get(row) else {
             return Ok(None);
         };
         Row {
@@ -118,28 +102,44 @@ impl TableIndex {
     /// Returns the errors of [`Self::row_count`].
     pub fn cell(&self, row: usize, column: usize) -> Result<Option<Cell<'_>>> {
         self.row_count()?;
-        let Some((_, cells)) = self.rows.get(row) else {
+        let Some((_, cells)) = self.spans.rows.get(row) else {
             return Ok(None);
         };
         // The frame node limit also bounds the number of cells in any row.
         let Some(i) = cells.clone().nth(column) else {
             return Ok(None);
         };
+        Ok(Some(self.spans.cell(self.frame.view().xml()?, i)))
+    }
+}
+
+impl Spans {
+    fn row_count(&self) -> Result<usize> {
+        if self.rows.len() > MAX_ROWS {
+            return Err(limit(
+                crate::CodecLimitKind::TableRows,
+                self.rows.len(),
+                MAX_ROWS,
+            ));
+        }
+        Ok(self.rows.len())
+    }
+
+    fn cell<'a>(&'a self, xml: &'a [u8], i: u32) -> Cell<'a> {
         let (span, scope) = &self.cells[i as usize];
-        Ok(Some(Cell {
-            xml: self.frame.view().xml()?,
+        Cell {
+            xml,
             span: span.into(),
             context: Some(CellScope::Indexed(self, *scope)),
-        }))
+        }
     }
 
     // Each parent link consumes a level of the validated XML depth budget.
-    fn inherit(&self, link: u32, scope: &mut NamespaceResolver) -> Result<()> {
+    fn inherit(&self, xml: &[u8], link: u32, scope: &mut NamespaceResolver) -> Result<()> {
         if link != 0 {
             let (start, parent) = self.declarations[link as usize - 1];
-            self.inherit(parent, scope)?;
-            let mut reader =
-                quick_xml::Reader::from_reader(&self.frame.view().xml()?[start as usize..]);
+            self.inherit(xml, parent, scope)?;
+            let mut reader = quick_xml::Reader::from_reader(&xml[start as usize..]);
             if let Event::Start(tag) = reader.read_event()? {
                 scope
                     .push(&tag)
@@ -162,16 +162,16 @@ impl From<&Range<u32>> for Span {
 #[derive(Debug, Clone, Copy)]
 pub(super) enum CellScope<'a> {
     Owner(NamespaceContext<'a>),
-    Indexed(&'a TableIndex, u32),
+    Indexed(&'a Spans, u32),
 }
 
 impl CellScope<'_> {
-    pub(super) fn resolver(self) -> Result<NamespaceResolver> {
+    pub(super) fn resolver(self, xml: &[u8]) -> Result<NamespaceResolver> {
         match self {
             Self::Owner(context) => context.resolver(),
             Self::Indexed(index, link) => {
                 let mut scope = index.scope.clone();
-                index.inherit(link, &mut scope)?;
+                index.inherit(xml, link, &mut scope)?;
                 Ok(scope)
             },
         }
@@ -188,16 +188,51 @@ struct Open {
 #[derive(Default)]
 pub(super) struct Builder {
     stack: Vec<Open>,
-    rows: Vec<(Range<u32>, Range<u32>)>,
-    cells: Vec<(Range<u32>, u32)>,
+    spans: Spans,
     grid: Vec<u32>,
-    scope: NamespaceResolver,
-    declarations: Vec<(u32, u32)>,
     link: u32,
     done: bool,
 }
 
+impl Table<'_> {
+    // Batch address planning and signed text capture need the descendant
+    // projection even when declarations vary from row to row.
+    pub(super) fn visit_rows(
+        self,
+        visit: &mut dyn FnMut(&mut dyn Iterator<Item = Cell<'_>>) -> Result<()>,
+    ) -> Result<()> {
+        let Some(context) = self.context else {
+            for row in self.rows()? {
+                visit(&mut row.cells()?.into_iter())?;
+            }
+            return Ok(());
+        };
+        let xml = self.xml()?;
+        let spans = Builder::read(xml, context)?.spans;
+        spans.row_count()?;
+        for (_, cells) in &spans.rows {
+            visit(&mut cells.clone().map(|i| spans.cell(xml, i)))?;
+        }
+        Ok(())
+    }
+}
+
 impl Builder {
+    fn read(xml: &[u8], context: NamespaceContext<'_>) -> Result<Self> {
+        let mut builder = Self::default();
+        let tables = scan::scan_with_scope(
+            xml,
+            b"tbl",
+            Some(context.resolver()?),
+            false,
+            Some(&mut builder),
+        )?;
+        if tables.is_empty() {
+            return Err(Error::PartNotFound("DrawingML table not found".into()));
+        }
+        Ok(builder)
+    }
+
     // The frame byte and event limits bound all offsets and counts below u32::MAX.
     pub(super) fn event(
         &mut self,
@@ -222,12 +257,12 @@ impl Builder {
                 // The public selector takes the first closing table, including
                 // when a nested table appears in extension content.
                 self.stack.clear();
-                self.rows.clear();
-                self.cells.clear();
+                self.spans.rows.clear();
+                self.spans.cells.clear();
                 self.grid.clear();
-                self.declarations.clear();
+                self.spans.declarations.clear();
                 self.link = 0;
-                self.scope = resolver.clone();
+                self.spans.scope = resolver.clone();
             } else if self.stack.is_empty() {
                 return;
             }
@@ -243,13 +278,13 @@ impl Builder {
             self.stack.push(Open {
                 kind,
                 start: start as u32,
-                first_cell: self.cells.len() as u32,
+                first_cell: self.spans.cells.len() as u32,
                 parent_scope: self.link,
             });
             if matches!(event, Event::Start(_)) {
                 if kind != Table && memchr::memmem::find(tag.attributes_raw(), b"xmlns").is_some() {
-                    self.declarations.push((start as u32, self.link));
-                    self.link = self.declarations.len() as u32;
+                    self.spans.declarations.push((start as u32, self.link));
+                    self.link = self.spans.declarations.len() as u32;
                 }
                 return;
             }
@@ -262,9 +297,10 @@ impl Builder {
             match open.kind {
                 Table => self.done = true,
                 Row => self
+                    .spans
                     .rows
-                    .push((span, open.first_cell..self.cells.len() as u32)),
-                Cell => self.cells.push((span, self.link)),
+                    .push((span, open.first_cell..self.spans.cells.len() as u32)),
+                Cell => self.spans.cells.push((span, self.link)),
                 _ => {},
             }
         }
@@ -322,6 +358,17 @@ mod tests {
             }
         }
         assert_eq!(SCANS.get(), 2, "one owner scope and one frame scan");
+        SCANS.set(0);
+        let text = handle.cell_text_index()?;
+        assert_eq!(text.paragraph_count(39, 5), Some(1));
+        assert!(SCANS.get() <= 6, "batch indexing rescanned the owner");
+        SCANS.set(0);
+        assert_eq!(handle.table()?.cell_contents()?.len(), 40);
+        assert_eq!(
+            SCANS.get(),
+            4,
+            "one scan and scope each for frame and table"
+        );
         Ok(())
     }
 

@@ -243,7 +243,8 @@ struct CachedScene {
     tables: Box<[usize]>,
     /// Each table indexed so far, by scene position: its cells'
     /// paragraphs and text runs, indexed once per run.
-    cells: HashMap<usize, Arc<Cells>>,
+    // Hold the lazy reader only for this immutable scene, never on the file.
+    cells: HashMap<usize, (Arc<Cells>, Option<Box<super::super::node::TreeItem>>)>,
     /// The notes page's body placeholder: its notes-scene position and
     /// body; `Some(None)` when the slide has none.
     notes: Option<NotesBody>,
@@ -869,7 +870,7 @@ fn text_node<'f>(
 fn cached_cell<'f>(
     file: &'f Pptx,
     path: &crate::path::PathArg<'_>,
-    scene_cache: &Option<(usize, CachedScene)>,
+    scene_cache: &mut Option<(usize, CachedScene)>,
 ) -> Option<super::super::Node<'f>> {
     use super::super::node::{Item, TableItem, TreeItem};
     let story = story_path(path.path())?;
@@ -877,21 +878,29 @@ fn cached_cell<'f>(
     if story.paragraph.is_some() {
         return None;
     }
-    let (slide, cached) = scene_cache.as_ref()?;
+    let (slide, cached) = scene_cache.as_mut()?;
     if *slide != story.slide {
         return None;
     }
     let frame = *cached.tables.get(table)?;
-    if !cached.cells.get(&frame)?.index.has_cell(row, column) {
+    let (cells, reader) = cached.cells.get_mut(&frame)?;
+    if !cells.index.has_cell(row, column) {
         return None;
     }
-    let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
-    let table = TreeItem::new(
-        u32::try_from(*slide).ok()?,
-        Kind::Table,
-        handle,
-        u32::try_from(table).ok()?,
-    );
+    if reader.is_none() {
+        let handle = cached.scene.as_ref()?.shape(Position::new(frame)).ok()??;
+        let tree = TreeItem::new(
+            u32::try_from(*slide).ok()?,
+            Kind::Table,
+            handle,
+            u32::try_from(table).ok()?,
+        );
+        // Initialize the shared frame before cloning. Property lookup still
+        // handles any read error under the existing reapplication rules.
+        let _ = tree.table_index();
+        *reader = Some(Box::new(tree));
+    }
+    let table = reader.as_deref()?.clone();
     Some(super::super::Node::new(
         file,
         Item::Cell(TableItem {
@@ -1528,7 +1537,7 @@ fn story_plan(
                 return Ok(None);
             };
             let cells = match cached.cells.get(&frame) {
-                Some(cells) => Arc::clone(cells),
+                Some((cells, _)) => Arc::clone(cells),
                 None => {
                     let capture_text =
                         file.signature() == crate::format::signature::Signature::Signed;
@@ -1541,7 +1550,7 @@ fn story_plan(
                     };
                     cached.cells.try_reserve(1).map_err(allocation)?;
                     let capture_charge = cells.capture_charge();
-                    cached.cells.insert(frame, Arc::clone(&cells));
+                    cached.cells.insert(frame, (Arc::clone(&cells), None));
                     staged_bytes = staged_bytes.saturating_add(capture_charge);
                     bound(
                         LimitKind::StagedBytes,

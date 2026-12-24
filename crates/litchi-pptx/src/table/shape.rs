@@ -298,10 +298,7 @@ impl<'a> Table<'a> {
     }
 
     /// Every cell's local properties and text body, by row and position in
-    /// the row, as [`Cell::properties`] and [`Cell::text_body`] read each. A
-    /// table that declares no namespace has one namespace scope, resolved once,
-    /// so reading every cell is proportional to the table rather than to the
-    /// part per row and cell.
+    /// the row, as [`Cell::properties`] and [`Cell::text_body`] read each.
     ///
     /// # Errors
     ///
@@ -313,13 +310,14 @@ impl<'a> Table<'a> {
         let table = self.xml()?;
         let Some(context) = self.context.filter(|_| !contains(table, b"xmlns")) else {
             let mut out = Vec::new();
-            for row in self.rows()? {
+            self.visit_rows(&mut |row| {
                 let mut cells = Vec::new();
-                for cell in row.cells()? {
+                for cell in row {
                     cells.push((cell.properties()?, cell.text_body()?));
                 }
                 out.push(cells);
-            }
+                Ok(())
+            })?;
             return Ok(out);
         };
         let scope = context.resolver()?;
@@ -1149,9 +1147,9 @@ impl CellTextIndex {
     /// [`Cell::text_body`] refuses is indexed as one without a body.
     pub(crate) fn from_cells(table: Table<'_>) -> Result<Self> {
         let mut index = Self::default();
-        for row in table.rows()? {
+        table.visit_rows(&mut |row| {
             index.open_row()?;
-            for cell in row.cells()? {
+            for cell in row {
                 index.open_cell()?;
                 if let Ok(Some(body)) = cell.text_body() {
                     index.open_body();
@@ -1168,7 +1166,8 @@ impl CellTextIndex {
                 index.close_cell();
             }
             index.close_row();
-        }
+            Ok(())
+        })?;
         Ok(index)
     }
 
@@ -1399,7 +1398,12 @@ impl<'a> Cell<'a> {
     ///
     /// Returns an error if the operation fails.
     pub fn text(self) -> Result<String> {
-        extract_text(self.xml()?, self.context)
+        extract_text(
+            self.xml()?,
+            self.context
+                .map(|context| context.resolver(self.xml))
+                .transpose()?,
+        )
     }
 
     /// The cell's text body (`a:txBody`) with its local properties, read
@@ -1577,7 +1581,7 @@ impl<'a> Cell<'a> {
         if let Some(scope) = shared {
             *reader.resolver_mut() = scope.clone();
         } else if let Some(context) = self.context {
-            *reader.resolver_mut() = context.resolver()?;
+            *reader.resolver_mut() = context.resolver(self.xml)?;
         } else {
             // Bare public fragments inherit the cell prefix and the customary
             // DrawingML prefix. Explicit declarations on the cell take precedence.
@@ -2209,7 +2213,7 @@ pub(super) fn properties_from_switches(values: [Option<bool>; 6]) -> Option<Prop
     })
 }
 
-fn extract_text(xml: &[u8], context: Option<CellScope<'_>>) -> Result<String> {
+fn extract_text(xml: &[u8], context: Option<NamespaceResolver>) -> Result<String> {
     if xml.len() > MAX_XML_BYTES {
         return Err(limit(
             crate::error::CodecLimitKind::XmlBytes,
@@ -2220,7 +2224,7 @@ fn extract_text(xml: &[u8], context: Option<CellScope<'_>>) -> Result<String> {
     let allow_fragment_fallback = context.is_none();
     let mut reader = NsReader::from_reader(xml);
     if let Some(context) = context {
-        *reader.resolver_mut() = context.resolver()?;
+        *reader.resolver_mut() = context;
     }
     let mut fragment_prefix = None;
     let mut depth = 0usize;
