@@ -9237,41 +9237,7 @@ fn is_namespaced_token(value: &str) -> bool {
     let Some((prefix, local)) = value.split_once(':') else {
         return false;
     };
-    !prefix.is_empty()
-        && !local.is_empty()
-        && prefix.chars().all(is_ncname_char)
-        && prefix.chars().next().is_some_and(is_ncname_start)
-        && local.chars().all(is_ncname_char)
-        && local.chars().next().is_some_and(is_ncname_start)
-}
-
-fn is_ncname_start(character: char) -> bool {
-    matches!(
-        character,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{00c0}'..='\u{00d6}'
-            | '\u{00d8}'..='\u{00f6}'
-            | '\u{00f8}'..='\u{02ff}'
-            | '\u{0370}'..='\u{037d}'
-            | '\u{037f}'..='\u{1fff}'
-            | '\u{200c}'..='\u{200d}'
-            | '\u{2070}'..='\u{218f}'
-            | '\u{2c00}'..='\u{2fef}'
-            | '\u{3001}'..='\u{d7ff}'
-            | '\u{f900}'..='\u{fdcf}'
-            | '\u{fdf0}'..='\u{fffd}'
-            | '\u{10000}'..='\u{effff}'
-    )
-}
-
-fn is_ncname_char(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character,
-            '-' | '.' | '0'..='9' | '\u{00b7}' | '\u{0300}'..='\u{036f}' | '\u{203f}'..='\u{2040}'
-        )
+    litchi_core::xml::is_ncname(prefix) && litchi_core::xml::is_ncname(local)
 }
 
 fn is_token_list(value: &str, expected: usize) -> bool {

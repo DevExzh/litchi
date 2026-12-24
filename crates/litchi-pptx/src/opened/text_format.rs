@@ -1329,9 +1329,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
 }
 
 fn check_characters(value: &str) -> Result<()> {
-    if value.chars().all(|ch| {
-        matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::Invalid(

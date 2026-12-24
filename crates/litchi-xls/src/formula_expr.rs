@@ -273,6 +273,7 @@ fn decode_with_origin(
 }
 
 pub(crate) mod legacy;
+mod operators;
 
 /// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
 /// PtgSxName addresses the following SxName records, not workbook NAMEs.
@@ -734,10 +735,12 @@ impl Decoder<'_> {
             return Err(DecodeError::Invalid);
         }
         let mut arguments = self.arguments(count)?;
-        let callee = arguments.remove(0);
-        let function = match callee {
-            Expr::Call(Function::Named(name), held) if held.is_empty() => Function::Named(name),
-            Expr::Name(name) => Function::Custom(name),
+        let mut callee = arguments.remove(0);
+        let function = match &mut callee {
+            Expr::Call(Function::Named(name), held) if held.is_empty() => {
+                Function::Named(std::mem::take(name))
+            },
+            Expr::Name(name) => Function::Custom(name.clone()),
             _ => return Err(DecodeError::Invalid),
         };
         self.push(Expr::Call(function, arguments))
@@ -1087,7 +1090,13 @@ impl Encoder<'_> {
         self.out.rgce.push(byte);
     }
 
-    fn emit(&mut self, expr: &Expr, desired: Class, force_array: bool) -> Result<(), EncodeError> {
+    /// Encode an expression that is not an operator.
+    fn operand(
+        &mut self,
+        expr: &Expr,
+        desired: Class,
+        force_array: bool,
+    ) -> Result<(), EncodeError> {
         match expr {
             Expr::Number(value) => {
                 if value.fract() == 0.0 && (0.0..=65_535.0).contains(value) {
@@ -1143,86 +1152,12 @@ impl Encoder<'_> {
             Expr::Call(function, arguments) => {
                 self.call(function, arguments, desired, force_array)?;
             },
-            Expr::Unary(operator, operand) => {
-                self.operator_operand(operand, desired, force_array)?;
-                self.push(match operator {
-                    UnaryOp::Plus => 0x12,
-                    UnaryOp::Minus => 0x13,
-                });
-            },
-            Expr::Percent(operand) => {
-                self.operator_operand(operand, desired, force_array)?;
-                self.push(0x14);
-            },
-            Expr::Paren(inner) => {
-                self.emit(inner, desired, force_array)?;
-                self.push(0x15);
-            },
-            Expr::Binary(operator, left, right) => {
-                let reference_operator = matches!(
-                    operator,
-                    BinaryOp::Range | BinaryOp::Union | BinaryOp::Intersect
-                );
-                // PtgRange, PtgUnion and PtgIsect have no class bits. A
-                // PtgMemFunc owns the reference expression and supplies the
-                // array class when the consumer needs its values.
-                let memory = (reference_operator && desired == Class::Array).then(|| {
-                    self.out
-                        .rgce
-                        .extend_from_slice(&[0x09 | class_bits(Class::Array), 0, 0]);
-                    self.out.rgce.len()
-                });
-                if reference_operator {
-                    self.emit(left, Class::Reference, force_array)?;
-                    self.emit(right, Class::Reference, force_array)?;
-                } else {
-                    self.operator_operand(left, desired, force_array)?;
-                    self.operator_operand(right, desired, force_array)?;
-                }
-                self.push(match operator {
-                    BinaryOp::Add => 0x03,
-                    BinaryOp::Sub => 0x04,
-                    BinaryOp::Mul => 0x05,
-                    BinaryOp::Div => 0x06,
-                    BinaryOp::Power => 0x07,
-                    BinaryOp::Concat => 0x08,
-                    BinaryOp::Lt => 0x09,
-                    BinaryOp::Le => 0x0A,
-                    BinaryOp::Eq => 0x0B,
-                    BinaryOp::Ge => 0x0C,
-                    BinaryOp::Gt => 0x0D,
-                    BinaryOp::Ne => 0x0E,
-                    BinaryOp::Intersect => 0x0F,
-                    BinaryOp::Union => 0x10,
-                    BinaryOp::Range => 0x11,
-                });
-                if let Some(start) = memory {
-                    let length = self.out.rgce.len() - start;
-                    let bytes = u16::try_from(length).map_err(|_| EncodeError::Limit {
-                        limit: FormulaLimit::TokenBytes,
-                        value: length as u64,
-                        maximum: MAX_TOKEN_BYTES as u64,
-                    })?;
-                    self.out.rgce[start - 2..start].copy_from_slice(&bytes.to_le_bytes());
-                }
+            // The caller follows operators to their first operand.
+            Expr::Unary(..) | Expr::Binary(..) | Expr::Percent(_) | Expr::Paren(_) => {
+                return self.emit(expr, desired, force_array);
             },
         }
         Ok(())
-    }
-
-    /// An operand of a value operator: a reference parent becomes value.
-    fn operator_operand(
-        &mut self,
-        operand: &Expr,
-        desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
-        let local = if desired == Class::Reference {
-            Class::Value
-        } else {
-            desired
-        };
-        self.emit(operand, local, force_array)
     }
 
     fn reference(

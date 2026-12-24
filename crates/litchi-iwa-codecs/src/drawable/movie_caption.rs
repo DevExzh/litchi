@@ -10,10 +10,6 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
-
 mod read;
 pub use read::decode_caption_info;
 use read::{Budget, decode_caption_info_with_budget, validate_decode_input};

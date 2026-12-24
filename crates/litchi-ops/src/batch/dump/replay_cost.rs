@@ -82,9 +82,13 @@ fn cost(item: &BatchItem<'_>) -> Cost {
                 formula_bytes = 8 * value.as_text().map_or(0, str::len);
                 kind
             },
-            "value" => {
+            "value" | "runs" => {
                 text = value.as_text().unwrap_or_default();
-                if kind == Kind::Single {
+                // A rich cell with its own XF assignments is an
+                // independent edit, even between two scalar writes.
+                if key.as_str() == "runs" && props.len() != 1 {
+                    Kind::Single
+                } else if kind == Kind::Single {
                     Kind::Value
                 } else {
                     kind
@@ -177,9 +181,13 @@ pub(super) fn exceeded(
     if items.len().saturating_add(metadata_keys) > limits.max_operations() {
         return Some("batch item limit");
     }
+    over_history(items, source).then_some("replay history limit")
+}
+
+// Check history even if the item count will be reduced by dropping optional layout.
+pub(super) fn over_history(items: &[BatchItem<'_>], source: usize) -> bool {
     // The estimate can be about a tenth low.
-    (snapshot_bytes(items, source) > limits.max_snapshot_bytes() / 8 * 7)
-        .then_some("replay history limit")
+    snapshot_bytes(items, source) > SemanticLimits::default().max_snapshot_bytes() / 8 * 7
 }
 
 /// Reserve space for the existing commands first, including metadata keys.
@@ -266,6 +274,17 @@ mod tests {
         item.path = Some(path.to_owned().into());
         item.props = Some(Props::new().with(Key::wire(key), value.to_owned()));
         item
+    }
+
+    #[test]
+    fn a_run_array_with_a_cell_format_needs_its_own_edit() {
+        let mut item = set("/sheet[1]/A1", "runs", r#"[{"text":"x","italic":true}]"#);
+        assert!(cost(&item).kind == Kind::Value);
+        item.props
+            .as_mut()
+            .unwrap()
+            .push(Key::wire("font.bold"), true);
+        assert!(cost(&item).kind == Kind::Single);
     }
 
     #[test]

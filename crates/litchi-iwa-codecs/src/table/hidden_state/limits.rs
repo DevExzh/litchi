@@ -1,6 +1,6 @@
 use super::{DecodeError, DecodeLimit, DecodeOptions, MAX_CONSTRUCTED_STATES, MAX_RECURSION};
+use crate::table::cells::dependency;
 use crate::table::physical_sort;
-use litchi_iwa_protos as proto;
 
 /// Exact strict traversal accounting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,7 +335,7 @@ impl Budget {
 
     pub(super) fn merge_dependency_report(
         &mut self,
-        report: proto::numbers_table_cell_dependency_codec::DecodeReport,
+        report: dependency::DecodeReport,
     ) -> Result<(), DecodeError> {
         self.fields = self
             .fields
