@@ -273,7 +273,11 @@ fn runs_yield_to_pictures_before_sheet_protection() {
     use crate::{File, NewNode};
 
     const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
-    let mut file = crate::create(FileFormat::Xls).unwrap();
+    let mut file = crate::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/xls/SimpleChart.xls"),
+    )
+    .unwrap();
     for anchor in ["D1", "D2"] {
         file = file
             .add(
@@ -310,9 +314,20 @@ fn runs_yield_to_pictures_before_sheet_protection() {
             1,
         )
         .unwrap();
-        assert_eq!(out.warnings.len(), usize::from(fallback));
+        assert_eq!(out.warnings.len(), 1 + usize::from(fallback));
+        assert_eq!(
+            out.warnings
+                .iter()
+                .filter(|w| w.message() == "dump skipped charts on /sheet[1]")
+                .count(),
+            1,
+        );
         if fallback {
-            assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+            assert!(
+                out.warnings
+                    .iter()
+                    .any(|w| w.property_wire() == Some("runs"))
+            );
         }
         let count = |key| out.items.iter().filter(|item| assigns(item, key)).count();
         assert_eq!(count(if fallback { "value" } else { "runs" }), rows);

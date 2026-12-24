@@ -20,6 +20,7 @@ pub(super) fn emit(
     let Ok(reader) = book.owner().sheet_feature_reader() else {
         return false;
     };
+    let warnings = out.warnings.len();
     for sheet in 0..sheets {
         if reader.has_chart(sheet) {
             out.warnings.push(crate::Error::new(
@@ -34,7 +35,6 @@ pub(super) fn emit(
         Err(_) => None,
     };
     let start = out.items.len();
-    let warnings = out.warnings.len();
     let mut budget = None;
     // Index by the source BLIP slot across all sheets, even when the first
     // frame using that slot cannot be emitted.
