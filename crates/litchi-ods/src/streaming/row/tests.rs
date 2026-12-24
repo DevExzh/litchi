@@ -73,7 +73,12 @@ fn snapshot(value: &str, maximum: usize, parent_work: u64, child_work: u64) -> S
             (Some((limit.resource, limit.observed, limit.limit)), None)
         },
         Some(ProducerFailure::Execution(error)) => (None, Some(error)),
-        Some(ProducerFailure::CounterOverflow(_) | ProducerFailure::Untyped) => {
+        Some(
+            ProducerFailure::CounterOverflow(_)
+            | ProducerFailure::Untyped
+            | ProducerFailure::Source(_)
+            | ProducerFailure::Invalid(_),
+        ) => {
             unreachable!("a row writer records only limit and execution refusals")
         },
         None => (None, None),
