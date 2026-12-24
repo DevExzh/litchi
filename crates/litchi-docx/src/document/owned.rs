@@ -41,6 +41,7 @@ pub use smartart::{NewSmartArt, SmartArtParts};
 pub use stories::NewStory;
 pub use story_edit::StoryTarget;
 pub(crate) use substitute::story_parts_of;
+pub(super) use watermark::implicit_section;
 pub use watermark::{WatermarkEdit, WatermarkShape};
 
 /// An isolated main-document edit retaining its complete source package.

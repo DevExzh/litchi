@@ -6,7 +6,7 @@ use super::{
 use crate::node::{Value, spec::PropSpec};
 use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
 use crate::transaction::SemanticLimits;
-use crate::value::{Base, ColorContext, Length, LengthContext, Scalar, ValueType};
+use crate::value::{Base, Color, ColorContext, Length, LengthContext, Scalar, ValueType};
 use crate::{Code, Error, Key, Props, Result};
 use litchi_docx::{
     ImageWatermark,
@@ -19,7 +19,7 @@ const fn key(name: &'static str, index: u8) -> Entry<u8> {
         name,
         match index {
             1 => ValueType::Color(ColorContext::Word),
-            3 => ValueType::Int,
+            3 => ValueType::Number,
             _ => ValueType::Text,
         },
     );
@@ -56,11 +56,34 @@ pub(super) static TABLE: Table<u8, 9, 2> = Table::new(
 );
 pub(super) static PROPS: &[PropSpec] = &TABLE.readable();
 
+// VML permits a palette reference after the fallback colour.
+fn resolve_color(value: &str) -> Option<String> {
+    let token = value.split_once(" [").map_or(value, |v| v.0);
+    if token.eq_ignore_ascii_case("window") {
+        return Some("#FFFFFF".to_owned());
+    }
+    match Color::parse(token, ColorContext::Word).ok()?.base() {
+        Base::Rgb(rgb) => Some(rgb.with_alpha(255).to_string()),
+        _ => None,
+    }
+}
+
 fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
     for (index, story) in parts::stories(docx)?.iter().enumerate() {
-        if story.part().role() == Role::Header
-            && let Some(mark) = WatermarkShape::first(&parts::story_xml(docx, index)?)?
-        {
+        if story.part().role() != Role::Header {
+            continue;
+        }
+        let xml = parts::story_xml(docx, index)?;
+        // The names of watermark shapes and of the gallery all end in
+        // "atermark". Ordinary pictures and WordArt need no XML scan.
+        if !memchr::memmem::find_iter(xml.as_slice(), b"ater").any(|at| {
+            xml.get(at + 4..at + 8)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"mark"))
+        }) {
+            continue;
+        }
+        if let Some(mut mark) = WatermarkShape::first(&xml)? {
+            mark.color = mark.color.as_deref().and_then(resolve_color);
             return Ok(Some((mark, story.part().name())));
         }
     }
@@ -76,7 +99,7 @@ pub(super) fn value<'a>(mark: &WatermarkShape, index: usize) -> Option<Value<'a>
         0 => &mark.text,
         1 => &mark.color,
         2 => &mark.font,
-        3 => return Some(Value::from(mark.rotation?)),
+        3 => return Value::number(mark.rotation?),
         4 => &mark.opacity,
         5 => &mark.size,
         6 => &mark.width,
@@ -107,9 +130,26 @@ fn prepare(
     let mut seen = 0u16;
     for (wire, raw) in props.iter() {
         let name = wire.as_str();
-        let (_, entry) = TABLE
+        let (slot, entry) = TABLE
             .resolve(name)
             .map_err(|e| e.with_property_wire(name))?;
+        let normalized;
+        let raw = match (slot, raw.as_text()) {
+            (1, Some(v)) if v.ends_with(']') && v.contains(" [") => {
+                normalized = crate::PropValue::from(v.split(" [").next().unwrap_or(v));
+                &normalized
+            },
+            (3, Some(v)) if v.ends_with("fd") => {
+                let degrees = v
+                    .trim_end_matches("fd")
+                    .parse::<f64>()
+                    .map_err(|_| invalid().with_property_wire(name))?
+                    / 65536.;
+                normalized = crate::PropValue::from(degrees);
+                &normalized
+            },
+            _ => raw,
+        };
         entry
             .prepare(op, raw, |index, value| {
                 if seen & (1 << index) != 0 {
@@ -127,8 +167,8 @@ fn prepare(
                         p.color = Some(rgb.with_alpha(255).to_string());
                         return Ok(());
                     },
-                    Some(Scalar::Int(n)) => {
-                        p.rotation = Some(i32::try_from(n).map_err(|_| invalid())?.rem_euclid(360));
+                    Some(Scalar::Number(n)) => {
+                        p.rotation = Some(n.rem_euclid(360.0));
                         return Ok(());
                     },
                     Some(Scalar::Text(t))
@@ -147,11 +187,7 @@ fn prepare(
                         p.font = Some(text.to_owned());
                     },
                     4 => {
-                        let number = text.parse::<f64>().map_err(|_| invalid())?;
-                        if !(0.0..=1.0).contains(&number) {
-                            return Err(invalid());
-                        }
-                        p.opacity = Some(text.to_owned());
+                        p.opacity = Some(WatermarkShape::opacity(text).ok_or_else(invalid)?);
                     },
                     5..=7 => {
                         let context = if index == 5 {
@@ -163,11 +199,15 @@ fn prepare(
                         if length.emu() <= 0 {
                             return Err(invalid());
                         }
-                        let size = Some(if ["pt", "cm", "in"].iter().any(|s| text.ends_with(s)) {
-                            text.to_owned()
-                        } else {
-                            format!("{}pt", length.points())
-                        });
+                        let size = Some(
+                            if !text.contains(char::is_whitespace)
+                                && ["pt", "cm", "in"].iter().any(|s| text.ends_with(s))
+                            {
+                                text.to_owned()
+                            } else {
+                                format!("{}pt", length.points())
+                            },
+                        );
                         match index {
                             5 => p.size = size,
                             6 => p.width = size,
@@ -200,10 +240,7 @@ fn prepare(
             .map_err(|e| e.with_property_wire(name))?;
     }
     if matches!(op, Operation::Add) && image.is_none() && p.text.is_none() {
-        return Err(Error::new(
-            Code::InvalidValue,
-            "a watermark needs text or an image",
-        ));
+        p.text = Some("DRAFT".to_owned());
     }
     Ok((p, image))
 }
@@ -237,28 +274,18 @@ impl Docx {
                 "a watermark needs the owning package",
             ));
         };
-        if let Err(error) = eager.edit_watermark(operation) {
-            use litchi_docx::document::{Error as Leaf, Refusal};
-            if matches!(
-                error,
-                Leaf::Refused {
-                    reason: Refusal::StoryReference,
-                    ..
-                }
-            ) {
-                if matches!(operation, WatermarkEdit::Add(..)) {
-                    return Err(Error::new(
-                        Code::DuplicateName,
-                        "the document already has a watermark",
-                    ));
-                }
-                if let Some((key, _)) = props.and_then(|p| p.iter().next()) {
-                    return Err(unsupported().with_property_wire(key.as_str()));
-                }
-                return Err(Error::new(
-                    Code::UnsupportedCapability,
-                    "a header contains multiple watermarks",
-                ));
+        if let Err(error) = eager.edit_watermark(operation, resolve_color) {
+            if let litchi_docx::document::Error::Watermark(property) = error
+                && let Some((key, _)) = props.and_then(|p| {
+                    p.iter().find(|(key, _)| {
+                        property.is_empty()
+                            || TABLE
+                                .lookup(key.as_str())
+                                .is_some_and(|(i, _)| PROPS[i].name == property)
+                    })
+                })
+            {
+                return Err(unsupported().with_property_wire(key.as_str()));
             }
             return Err(error.into());
         }

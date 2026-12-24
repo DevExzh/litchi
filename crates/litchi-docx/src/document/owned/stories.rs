@@ -687,7 +687,7 @@ fn references(xml: &[u8]) -> Result<Vec<Reference>> {
 }
 
 /// How many header or footer references in `xml` name relationship `id`.
-fn count_references(xml: &[u8], id: &str) -> Result<usize> {
+pub(super) fn count_references(xml: &[u8], id: &str) -> Result<usize> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut count = 0usize;
     loop {
@@ -720,7 +720,7 @@ fn count_references(xml: &[u8], id: &str) -> Result<usize> {
 }
 
 /// A `w:sectPr` fragment without its references to relationship `id`.
-fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
+pub(super) fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
     let mut output = xml.to_vec();
     let mut found = references(xml)?;
     found.retain(|reference| reference.id == id);
@@ -948,6 +948,15 @@ fn story_with_text(
         .iter()
         .copied()
         .filter(|run| !field_runs.contains(run))
+        // A watermark belongs to the page, not to the header's text.
+        .filter(|run| {
+            let run = &tree.elements[*run];
+            !super::watermark::may_hold(&xml[run.start..run.end])
+                || tree
+                    .elements
+                    .iter()
+                    .any(|e| e.is(b"t") && run.start < e.start && e.end < run.end)
+        })
         .collect();
     let run_properties = static_runs.first().and_then(|run| {
         tree.child(*run, b"rPr").map(|child| {

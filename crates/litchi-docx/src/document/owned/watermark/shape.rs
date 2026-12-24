@@ -1,14 +1,14 @@
 //! Word's VML watermark shapes. Keep offsets into the original header so that
 //! changing one attribute never regenerates a paragraph, run or shape.
 use super::super::stories;
+use super::alternate;
 use crate::document::{Error, Refusal, Result};
 use crate::part_scan::{self, Element, Tree};
 use crate::picture_spans::with_attribute;
-use crate::writer::{ImageWatermark, Watermark};
 
-const VML: &str = "urn:schemas-microsoft-com:vml";
-const PICTURE: &str = "WordPictureWatermark";
-const TEXT: &str = "PowerPlusWaterMarkObject";
+pub(super) const VML: &str = "urn:schemas-microsoft-com:vml";
+pub(super) const PICTURE: &str = "WordPictureWatermark";
+pub(super) const TEXT: &str = "PowerPlusWaterMarkObject";
 
 /// Watermark attributes in VML units. An absent attribute in an edit is left alone.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,7 +20,7 @@ pub struct WatermarkShape {
     /// Text path font family.
     pub font: Option<String>,
     /// Rotation in degrees.
-    pub rotation: Option<i32>,
+    pub rotation: Option<f64>,
     /// Fractional opacity.
     pub opacity: Option<String>,
     /// Font size in points, including its unit.
@@ -34,17 +34,40 @@ pub struct WatermarkShape {
 }
 
 impl WatermarkShape {
+    /// Decode the decimal, percentage and fixed-point forms of a VML opacity.
+    #[must_use]
+    pub fn opacity(raw: &str) -> Option<String> {
+        let (value, divisor) = if let Some(n) = raw.strip_suffix('f') {
+            (n, 65536.)
+        } else if let Some(n) = raw.strip_suffix('%') {
+            (n, 100.)
+        } else {
+            (raw, 1.)
+        };
+        let n = value.parse::<f64>().ok()? / divisor;
+        (0.0..=1.0).contains(&n).then(|| {
+            if divisor == 1. {
+                raw.to_owned()
+            } else {
+                n.to_string()
+            }
+        })
+    }
+
     /// Read the first watermark in a header without loading image data.
     ///
     /// # Errors
     /// Returns an error for unreadable XML.
     pub fn first(xml: &[u8]) -> Result<Option<Self>> {
-        if !xml.windows(5).any(|s| s == b"shape") {
-            return Ok(None);
-        }
         let tree = scan(xml)?;
         Ok(find(&tree).next().map(|m| m.values))
     }
+}
+
+/// Whether a run holds the name of a watermark shape.
+pub(in crate::document::owned) fn may_hold(run: &[u8]) -> bool {
+    run.windows(8)
+        .any(|name| name.eq_ignore_ascii_case(b"atermark"))
 }
 
 pub(super) fn invalid() -> Error {
@@ -58,7 +81,7 @@ pub(super) fn scan(xml: &[u8]) -> Result<Tree> {
     Ok(part_scan::scan_qualified(xml, 256, |_| true)?)
 }
 
-fn namespace<'a>(tree: &'a Tree, mut index: usize, prefix: &[u8]) -> Option<&'a [u8]> {
+pub(super) fn namespace<'a>(tree: &'a Tree, mut index: usize, prefix: &[u8]) -> Option<&'a [u8]> {
     loop {
         let element = &tree.elements[index];
         for (key, value) in &element.declarations {
@@ -77,7 +100,30 @@ fn style<'a>(e: &'a Element, key: &str) -> Option<&'a str> {
     })
 }
 
+pub(super) fn relation<'a>(tree: &'a Tree, i: usize, suffix: &[u8]) -> Option<(&'a str, &'a str)> {
+    let (key, value) = tree.elements[i].attributes.iter().find(|(name, _)| {
+        name.strip_suffix(suffix)
+            .and_then(|p| namespace(tree, i, p))
+            .is_some_and(|ns| {
+                ns == stories::relationships_namespace(false).as_bytes()
+                    || ns == stories::relationships_namespace(true).as_bytes()
+            })
+    })?;
+    Some((std::str::from_utf8(key).ok()?, value))
+}
+
+fn named(id: &str) -> bool {
+    [TEXT, PICTURE].iter().any(|s| {
+        id.get(..s.len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(s))
+    })
+}
+
 pub(super) struct Mark<'a> {
+    pub(super) tree: &'a Tree,
+    pub(super) index: usize,
+    pub(super) alternate: Option<usize>,
+    pub(super) gallery: Option<usize>,
     shape: &'a Element,
     child: &'a Element,
     fill: Option<&'a Element>,
@@ -95,12 +141,41 @@ pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
                 return None;
             }
             let id = shape.attribute(b"id").unwrap_or_default();
-            let named = id.starts_with(TEXT) || id.starts_with(PICTURE);
-            let background = shape.attribute(b"type") == Some("#_x0000_t136")
-                && style(shape, "z-index").is_some_and(|s| s.starts_with('-'))
-                && style(shape, "mso-position-horizontal") == Some("center")
-                && style(shape, "mso-position-vertical") == Some("center");
-            if !named && !background {
+            let mut alternate = None;
+            let mut gallery = None;
+            let mut parent = shape.parent;
+            while let Some(at) = parent {
+                let e = &tree.elements[at];
+                if e.is(b"del") || e.is(b"moveFrom") {
+                    return None;
+                }
+                if e.is(b"AlternateContent")
+                    && namespace(tree, at, &e.prefix) == Some(alternate::MC)
+                {
+                    alternate = Some(at);
+                }
+                if e.is(b"sdt")
+                    && let Some(g) = tree
+                        .child(at, b"sdtPr")
+                        .and_then(|p| tree.child(p, b"docPartObj"))
+                        .and_then(|p| tree.child(p, b"docPartGallery"))
+                    && tree.elements[g]
+                        .attributes
+                        .iter()
+                        .any(|(k, v)| k.ends_with(b":val") && v.eq_ignore_ascii_case("Watermarks"))
+                {
+                    gallery = Some(at)
+                }
+                parent = e.parent;
+            }
+            if !named(id)
+                && gallery.is_none()
+                && !alternate.is_some_and(|root| {
+                    tree.elements[root + 1..i]
+                        .iter()
+                        .any(|e| e.is(b"docPr") && e.attribute(b"name").is_some_and(named))
+                })
+            {
                 return None;
             }
             let child = |local: &[u8]| {
@@ -113,9 +188,13 @@ pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
                 height: style(shape, "height").map(str::to_owned),
                 rotation: Some(
                     style(shape, "rotation")
-                        .and_then(|s| s.parse::<i32>().ok())
+                        .and_then(|s| match s.strip_suffix("fd") {
+                            Some(n) => Some(n.parse::<f64>().ok()? / 65536.),
+                            None => s.parse::<f64>().ok(),
+                        })
+                        .filter(|n| n.is_finite())
                         .unwrap_or_default()
-                        .rem_euclid(360),
+                        .rem_euclid(360.),
                 ),
                 ..Default::default()
             };
@@ -132,33 +211,23 @@ pub(super) fn find(tree: &Tree) -> impl Iterator<Item = Mark<'_>> {
                 let color = fill
                     .and_then(|e| e.attribute(b"color"))
                     .or_else(|| shape.attribute(b"fillcolor"));
-                values.color = Some(match color {
-                    Some(color) if !color.eq_ignore_ascii_case("black") => {
-                        color.to_ascii_uppercase()
-                    },
-                    _ => "#000000".to_owned(),
-                });
-                values.opacity = Some(
-                    fill.and_then(|e| e.attribute(b"opacity"))
-                        .unwrap_or("1")
-                        .to_owned(),
+                values.color = Some(color.unwrap_or("#000000").to_owned());
+                values.opacity = WatermarkShape::opacity(
+                    fill.and_then(|e| e.attribute(b"opacity")).unwrap_or("1"),
                 );
                 (path, None)
             } else {
                 let j = child(b"imagedata")?;
                 let data = &tree.elements[j];
-                let (key, value) = data.attributes.iter().find(|(name, _)| {
-                    name.strip_suffix(b":id")
-                        .and_then(|p| namespace(tree, j, p))
-                        .is_some_and(|ns| {
-                            ns == stories::relationships_namespace(false).as_bytes()
-                                || ns == stories::relationships_namespace(true).as_bytes()
-                        })
-                })?;
-                values.image_id = Some(value.clone());
-                (data, Some(std::str::from_utf8(key).ok()?))
+                let (key, value) = relation(tree, j, b":id")?;
+                values.image_id = Some(value.to_owned());
+                (data, Some(key))
             };
             Some(Mark {
+                tree,
+                index: i,
+                alternate,
+                gallery,
                 shape,
                 child,
                 fill,
@@ -193,21 +262,63 @@ fn set_style(style: &mut String, key: &str, value: &str) {
     style.push_str(value);
 }
 
+pub(super) type Edits = Vec<(usize, usize, Vec<u8>)>;
+
+pub(super) fn tag(
+    xml: &[u8],
+    edits: &mut Edits,
+    e: &Element,
+    attrs: [(&str, Option<&str>); 2],
+) -> Result<()> {
+    let mut bytes: Option<Vec<u8>> = None;
+    for (key, value) in attrs {
+        if let Some(value) = value
+            && e.attribute(key.as_bytes()).unwrap_or_default() != value
+        {
+            bytes = Some(
+                with_attribute(
+                    bytes.as_deref().unwrap_or(&xml[e.start..e.tag_end]),
+                    key,
+                    value,
+                )
+                .ok_or_else(invalid)?,
+            );
+        }
+    }
+    if let Some(bytes) = bytes {
+        edits.push((e.start, e.tag_end, bytes))
+    }
+    Ok(())
+}
+
 impl Mark<'_> {
+    /// Refuse the properties the other kind of watermark has.
+    pub(super) fn accepts(&self, p: &WatermarkShape, image: bool) -> Result<()> {
+        let picture = self.values.image_id.is_some();
+        for (key, given) in [
+            ("text", p.text.is_some()),
+            ("font", p.font.is_some()),
+            ("color", p.color.is_some()),
+            ("size", p.size.is_some()),
+            ("opacity", p.opacity.is_some()),
+        ] {
+            if picture && given {
+                return Err(Error::Watermark(key));
+            }
+        }
+        if image && !picture {
+            return Err(Error::Watermark("image"));
+        }
+        Ok(())
+    }
+
     pub(super) fn rewrite(
         &self,
         xml: &[u8],
-        change: Option<&WatermarkShape>,
+        p: &WatermarkShape,
         image_id: Option<&str>,
+        resolve: fn(&str) -> Option<String>,
     ) -> Result<Vec<u8>> {
-        let Some(p) = change else {
-            return Ok(part_scan::splice(
-                xml,
-                self.shape.start,
-                self.shape.end,
-                b"",
-            ));
-        };
         let old = &self.values;
         let mut shape = self
             .shape
@@ -230,7 +341,9 @@ impl Mark<'_> {
             ("height", &p.height, &old.height),
         ] {
             if let Some(value) = next
-                && next != before
+                && !before
+                    .as_ref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(value))
             {
                 set_style(&mut shape, key, value)
             }
@@ -246,34 +359,35 @@ impl Mark<'_> {
             set_style(&mut path, "font-size", size)
         }
         let mut edits = Vec::new();
-        let mut tag = |e: &Element, attrs: [(&str, Option<&str>); 2]| -> Result<()> {
-            let mut bytes = xml[e.start..e.tag_end].to_vec();
-            for (key, value) in attrs {
-                if let Some(value) = value
-                    && e.attribute(key.as_bytes()).unwrap_or_default() != value
-                {
-                    bytes = with_attribute(&bytes, key, value).ok_or_else(invalid)?;
-                }
-            }
-            edits.push((e.start, e.tag_end, bytes));
-            Ok(())
-        };
-        let color = p.color.as_deref().filter(|c| {
-            p.color != old.color
-                || self
-                    .shape
-                    .attribute(b"fillcolor")
-                    .is_some_and(|v| !v.eq_ignore_ascii_case(c))
+        self.update_choice(xml, p, image_id, resolve, &mut edits)?;
+        let color = p.color.as_deref().filter(|&c| {
+            [
+                self.shape.attribute(b"fillcolor"),
+                self.fill.and_then(|e| e.attribute(b"color")),
+                old.color.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|v| resolve(v).as_deref() != Some(c))
         });
-        tag(self.shape, [("style", Some(&shape)), ("fillcolor", color)])?;
+        tag(
+            xml,
+            &mut edits,
+            self.shape,
+            [("style", Some(&shape)), ("fillcolor", color)],
+        )?;
         let data = match self.id {
             Some(id) => (id, image_id),
             None => ("string", p.text.as_deref()),
         };
-        tag(self.child, [("style", Some(&path)), data])?;
-        let opacity = p.opacity.as_deref().filter(|_| p.opacity != old.opacity);
+        tag(xml, &mut edits, self.child, [("style", Some(&path)), data])?;
+        let opacity = p.opacity.as_deref().filter(|v| {
+            old.opacity.as_deref().and_then(|n| n.parse::<f64>().ok()) != v.parse::<f64>().ok()
+        });
         if let Some(fill) = self.fill {
             tag(
+                xml,
+                &mut edits,
                 fill,
                 [
                     ("opacity", opacity),
@@ -296,63 +410,4 @@ impl Mark<'_> {
         }
         Ok(out)
     }
-}
-
-pub(super) fn insert(
-    xml: &[u8],
-    tree: &Tree,
-    number: u32,
-    strict: bool,
-    p: &WatermarkShape,
-    picture: Option<(&ImageWatermark, &str)>,
-) -> Result<Vec<u8>> {
-    let w = if strict {
-        stories::STRICT_WORD_NAMESPACE
-    } else {
-        stories::WORD_NAMESPACE
-    };
-    let r = stories::relationships_namespace(strict);
-    let para = match picture {
-        Some((image, id)) => image.to_header_xml(number, id)?.replacen(TEXT, PICTURE, 1),
-        None => {
-            let mut mark = Watermark::text("");
-            mark.set_color("#000000");
-            mark.to_header_xml(number)?
-        },
-    };
-    let start = format!(
-        r#"<w:p xmlns:w="{w}" xmlns:v="{VML}" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:r="{r}">"#
-    );
-    let mut para = para.replacen("<w:p>", &start, 1);
-    // Word can share a shape type among runs. In particular a previous removal
-    // may have left the definition for another shape in this header.
-    let kind = if picture.is_some() {
-        "_x0000_t75"
-    } else {
-        "_x0000_t136"
-    };
-    if tree.elements.iter().enumerate().any(|(i, e)| {
-        e.is(b"shapetype")
-            && e.attribute(b"id") == Some(kind)
-            && namespace(tree, i, &e.prefix) == Some(VML.as_bytes())
-    }) {
-        let begin = para.find("<v:shapetype ").ok_or_else(invalid)?;
-        let end = para.find("<v:shape ").ok_or_else(invalid)?;
-        para.replace_range(begin..end, "");
-    }
-    let fresh = scan(para.as_bytes())?;
-    let mark = find(&fresh).next().ok_or_else(invalid)?;
-    let paragraph = mark.rewrite(para.as_bytes(), Some(p), None)?;
-    let root = tree.root()?;
-    if root.empty {
-        let mut bytes = xml[..root.tag_end - 2].to_vec();
-        bytes.push(b'>');
-        bytes.extend_from_slice(&paragraph);
-        bytes.extend_from_slice(
-            format!("</{}>", part_scan::qualified(&root.prefix, "hdr")).as_bytes(),
-        );
-        bytes.extend_from_slice(&xml[root.end..]);
-        return Ok(bytes);
-    }
-    Ok(part_scan::splice(xml, root.close, root.close, &paragraph))
 }

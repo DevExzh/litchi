@@ -128,3 +128,237 @@ fn word_watermark_changes_only_the_requested_attributes() {
         );
     }
 }
+
+fn parts(file: &File) -> std::collections::BTreeMap<String, Vec<u8>> {
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+    (0..zip.len())
+        .map(|i| {
+            let mut entry = zip.by_index(i).unwrap();
+            let mut data = Vec::new();
+            entry.read_to_end(&mut data).unwrap();
+            (entry.name().unwrap().into_owned(), data)
+        })
+        .collect()
+}
+
+#[test]
+fn watermark_cycles_release_only_created_headers() {
+    for body in ["<w:p/>", "<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr/>"] {
+        let source = open(body, false);
+        let mut file = source.clone();
+        for _ in 0..5 {
+            file = file
+                .add("/body", NewNode::wire("watermark"))
+                .unwrap()
+                .into_file();
+            assert_eq!(values(&file, PATH)["text"], "DRAFT");
+            file = file
+                .add(
+                    "/body",
+                    NewNode::wire("watermark").prop(Key::wire("image"), PNG),
+                )
+                .unwrap()
+                .into_file();
+            file = reopened(&file.remove(PATH).unwrap());
+            assert_eq!(
+                parts(&file).keys().collect::<Vec<_>>(),
+                parts(&source).keys().collect::<Vec<_>>()
+            );
+            assert!(!doc_xml(&file).contains("headerReference"));
+        }
+        let header = file
+            .add("/", NewNode::wire("header").prop(Key::wire("text"), "Stay"))
+            .unwrap()
+            .into_file();
+        let marked = header
+            .add("/", NewNode::wire("watermark"))
+            .unwrap()
+            .into_file();
+        let headers = parts(&marked);
+        let xml = std::str::from_utf8(&headers["word/header1.xml"]).unwrap();
+        assert_eq!(xml.matches("<w:p>").count(), 1);
+        assert!(xml.contains("Stay"));
+        let clean = parts(&marked.remove(PATH).unwrap());
+        assert_eq!(
+            clean["word/header1.xml"],
+            parts(&header)["word/header1.xml"]
+        );
+    }
+}
+
+#[test]
+fn libreoffice_watermark_updates_the_drawing_and_its_fallback() {
+    let source = crate::open_bytes(
+        include_bytes!("../../../../../../test-data/word/watermarks/picture.docx").to_vec(),
+    )
+    .unwrap();
+    let reported = values(&source, PATH);
+    let reported = reported.iter();
+    let same = source
+        .set(
+            PATH,
+            reported
+                .map(|(k, v)| (Key::wire(k.as_str()), v.as_str()))
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), source.to_bytes().unwrap());
+    let changed = source
+        .set(
+            PATH,
+            props! {Key::wire("width")=>"50pt",Key::wire("image")=>PNG},
+        )
+        .unwrap();
+    let edited = parts(&changed);
+    assert_eq!(edited.keys().filter(|k| k.contains("/media/")).count(), 1);
+    for n in 1..=3 {
+        let header = std::str::from_utf8(&edited[&format!("word/header{n}.xml")]).unwrap();
+        assert!(header.contains("width:50pt"));
+        assert_eq!(header.matches("cx=\"635000\"").count(), 2);
+        assert!(!header.contains("rId1\"") && !header.contains("rId2\""));
+    }
+    let removed = parts(&source.remove(PATH).unwrap());
+    assert!(!removed.keys().any(|k| k.contains("/media/")));
+    for n in 1..=3 {
+        assert!(
+            !std::str::from_utf8(&removed[&format!("word/header{n}.xml")])
+                .unwrap()
+                .contains("AlternateContent")
+        );
+    }
+}
+
+fn marked_header(inner: &str) -> File {
+    use std::io::{Cursor, Write as _};
+    let source = open("<w:p/>", false)
+        .add("/", NewNode::wire("header").prop(Key::wire("text"), "head"))
+        .unwrap()
+        .into_file();
+    let mut bytes = parts(&source);
+    let xml = format!(
+        r#"<w:hdr xmlns:w="{}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{inner}</w:hdr>"#,
+        super::W
+    );
+    bytes.insert("word/header1.xml".into(), xml.into_bytes());
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in bytes {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&data).unwrap();
+    }
+    crate::open_bytes(zip.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn watermark_recognition_and_value_equality() {
+    for (fill, color) in [
+        ("silver", "#C0C0C0"),
+        ("silver [3212]", "#C0C0C0"),
+        ("red", "#FF0000"),
+        ("#abc", "#AABBCC"),
+    ] {
+        let shape = format!(
+            r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1" fillcolor="{fill}" style="rotation:1474560fd;width:77pt"><v:fill opacity="32768f"/><v:textpath string="Hold"/></v:shape></w:pict></w:r></w:p>"#
+        );
+        let file = marked_header(&shape);
+        let got = values(&file, PATH);
+        assert_eq!(got["rotation"], "22.5");
+        assert_eq!(got["color"], color);
+        assert_eq!(got["opacity"], "0.5");
+        for (k, v) in &got {
+            let same = file
+                .set(PATH, [(Key::wire(k.as_str()), v.as_str())])
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap(), "{k}");
+        }
+        let copy = values(&replay(&file), PATH);
+        for key in ["rotation", "color", "opacity"] {
+            assert_eq!(copy[key], got[key])
+        }
+        assert_eq!(
+            values(&put(&file, PATH, "rotation", "-22.5"), PATH)["rotation"],
+            "337.5"
+        );
+    }
+    let art = r##"<w:p><w:r><w:pict><v:shape id="WordArt 1" type="#_x0000_t136" style="z-index:-1;mso-position-horizontal:center;mso-position-vertical:center"><v:textpath string="Logo"/></v:shape></w:pict></w:r></w:p>"##;
+    assert!(marked_header(art).get(PATH).is_err());
+    let gallery = marked_header(&format!(
+        r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent>{art}</w:sdtContent></w:sdt>"#
+    ));
+    let clean = parts(&gallery.remove(PATH).unwrap());
+    assert!(
+        !std::str::from_utf8(&clean["word/header1.xml"])
+            .unwrap()
+            .contains("sdt")
+    );
+}
+
+fn header_xml(file: &File) -> String {
+    String::from_utf8(parts(file)["word/header1.xml"].clone()).unwrap()
+}
+
+#[test]
+fn drawing_text_watermarks_change_in_both_forms_or_not_at_all() {
+    let file = marked_header(
+        r##"<w:p><w:r><mc:AlternateContent xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><mc:Choice Requires="wps"><w:drawing><w:txbxContent><w:p><w:r><w:t>Old</w:t></w:r></w:p></w:txbxContent></w:drawing></mc:Choice><mc:Fallback><w:pict><v:shape id="PowerPlusWaterMarkObject1" fillcolor="silver" style="width:77pt"><v:textpath string="Old"/></v:shape></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>"##,
+    );
+    let changed = header_xml(&put(&file, PATH, "text", "A & B"));
+    assert!(changed.contains("<w:t>A &amp; B</w:t>"));
+    assert!(changed.contains(r#"string="A &amp; B""#));
+    for (key, value) in [("Color", "red"), ("WIDTH", "9pt"), ("font", "Arial")] {
+        let error = file
+            .set(
+                PATH,
+                props! {Key::wire("text")=>"New", Key::wire(key)=>value},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn removal_follows_the_references_and_keeps_a_header_readable() {
+    // A section added later takes the references with it.
+    let marked = open("<w:p/><w:sectPr/>", false)
+        .add("/body", NewNode::wire("watermark"))
+        .unwrap()
+        .into_file()
+        .add("/body", NewNode::wire("section"))
+        .unwrap()
+        .into_file();
+    let clean = reopened(&marked.remove(PATH).unwrap());
+    assert!(!doc_xml(&clean).contains("headerReference"));
+    assert!(!parts(&clean).keys().any(|name| name.contains("header")));
+
+    // Two marks go together, and a foreign header keeps a paragraph.
+    let shape = r##"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p></w:sdtContent></w:sdt>"##;
+    let twice = marked_header(&shape.repeat(2));
+    let xml = header_xml(&twice.remove(PATH).unwrap());
+    assert!(xml.ends_with("<w:p/></w:hdr>"), "{xml}");
+    assert!(!xml.contains("sdt"));
+}
+
+#[test]
+fn header_text_and_watermark_share_a_paragraph() {
+    let control = marked_header(
+        "<w:sdt><w:sdtContent><w:p><w:r><w:t>Page</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+    );
+    let before = header_xml(&control);
+    let marked = control
+        .add("/body", NewNode::wire("watermark"))
+        .unwrap()
+        .into_file();
+    assert_eq!(header_xml(&marked).matches("</w:p>").count(), 1);
+    assert_eq!(header_xml(&marked.remove(PATH).unwrap()), before);
+
+    let marked = marked_header("<w:p><w:r><w:t>Head</w:t></w:r></w:p>")
+        .add("/body", NewNode::wire("watermark"))
+        .unwrap()
+        .into_file();
+    let changed = put(&marked, "/header[1]", "text", "Other");
+    let xml = header_xml(&changed);
+    assert!(xml.contains("Other") && !xml.contains("Head<"));
+    assert_eq!(values(&changed, PATH)["text"], "DRAFT");
+}

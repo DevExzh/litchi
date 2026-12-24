@@ -165,6 +165,7 @@ impl fmt::Debug for Error {
                 .field("observed", observed)
                 .field("maximum", maximum)
                 .finish(),
+            Self::Watermark(key) => f.debug_tuple("Watermark").field(key).finish(),
             Self::FormField { index, reason } => f
                 .debug_struct("FormField")
                 .field("index", index)

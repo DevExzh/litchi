@@ -9701,7 +9701,7 @@
           "get": true
         },
         "rotation": {
-          "type": "int",
+          "type": "number",
           "add": true,
           "set": true,
           "get": true
