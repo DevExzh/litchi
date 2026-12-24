@@ -1,5 +1,8 @@
 //! Exact-source formatting of top-level table definitions.
 
+mod structure;
+pub use structure::TableChange;
+
 use super::{Change, Commit, Edit, Error, splice_body_ranges};
 use crate::lexer::{ControlWord as C, Lexer, Token};
 use crate::table::{Row, Table};
