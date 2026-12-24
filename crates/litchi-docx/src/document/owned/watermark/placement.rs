@@ -140,8 +140,8 @@ pub(super) fn insert(
     }
 }
 
-/// The header without its watermarks. A header litchi did not make keeps one
-/// paragraph, as Word requires.
+/// The header without its watermarks. A header that would be left without
+/// content gets an empty paragraph, except one litchi added for the watermark.
 pub(super) fn strip(xml: &[u8], tree: &Tree) -> Result<Vec<u8>> {
     let Some(mut out) = shape::find(tree).next().map(|mark| mark.remove(xml)) else {
         return Ok(xml.to_vec());
@@ -180,8 +180,35 @@ impl Mark<'_> {
                 && e.is(b"shape")
                 && e.attribute(b"type").map(|s| s.trim_start_matches('#')) == kind
         });
-        let mut private_type = None;
+        // The paragraph of a gallery that is all a header holds keeps its
+        // properties: only the content control around it goes.
+        let kept = self
+            .gallery
+            .filter(|&g| tree.children(0).eq([g]))
+            .and_then(|g| {
+                let content = tree.child(g, b"sdtContent")?;
+                let paragraph = tree.children(content).next()?;
+                let plain = [g, content]
+                    .iter()
+                    .all(|&i| tree.elements[i].declarations.is_empty());
+                (plain
+                    && tree.elements[paragraph].is(b"p")
+                    && tree.children(content).eq([paragraph]))
+                .then_some((g, paragraph))
+            });
+        let mut cuts = Vec::new();
         while let Some(parent) = tree.elements[at].parent {
+            if self.gallery == Some(at) {
+                break;
+            }
+            if let Some((gallery, paragraph)) = kept
+                && paragraph == parent
+            {
+                let (outer, inner) = (&tree.elements[gallery], &tree.elements[paragraph]);
+                cuts.push((outer.start, inner.start));
+                cuts.push((inner.end, outer.end));
+                break;
+            }
             let outer = &tree.elements[parent];
             if !matches!(
                 outer.local.as_ref(),
@@ -208,7 +235,7 @@ impl Mark<'_> {
                     && e.attribute(b"id") == kind
                     && namespace(tree, sibling, &e.prefix) == Some(VML.as_bytes())
                 {
-                    private_type = Some(e);
+                    cuts.push((e.start, e.end));
                 } else if !(outer.is(b"r") && e.is(b"rPr")
                     || outer.is(b"p") && e.is(b"pPr")
                     || outer.is(b"sdt") && e.is(b"sdtPr"))
@@ -222,16 +249,13 @@ impl Mark<'_> {
             at = parent;
         }
         let removed = &tree.elements[at];
-        let mut out = part_scan::splice(xml, removed.start, removed.end, b"");
-        if let Some(t) = private_type
-            && (t.end <= removed.start || t.start >= removed.end)
-        {
-            let shift = if t.start >= removed.end {
-                removed.end - removed.start
-            } else {
-                0
-            };
-            out.drain(t.start - shift..t.end - shift);
+        // The shape type may lie inside the run that goes.
+        cuts.retain(|&(start, end)| end <= removed.start || removed.end <= start);
+        cuts.push((removed.start, removed.end));
+        cuts.sort_unstable();
+        let mut out = xml.to_vec();
+        for (start, end) in cuts.into_iter().rev() {
+            out.drain(start..end);
         }
         out
     }

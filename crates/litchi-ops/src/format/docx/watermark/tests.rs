@@ -160,7 +160,12 @@ fn watermark_cycles_release_only_created_headers() {
                 )
                 .unwrap()
                 .into_file();
-            file = reopened(&file.remove(PATH).unwrap());
+            let mut removal = crate::BatchItem::new("remove");
+            removal.path = Some(PATH.into());
+            let commit = file.batch([removal], BatchMode::Atomic).unwrap();
+            let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+            assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+            file = reopened(commit.file());
             assert_eq!(
                 parts(&file).keys().collect::<Vec<_>>(),
                 parts(&source).keys().collect::<Vec<_>>()
@@ -333,11 +338,29 @@ fn removal_follows_the_references_and_keeps_a_header_readable() {
     assert!(!parts(&clean).keys().any(|name| name.contains("header")));
 
     // Two marks go together, and a foreign header keeps a paragraph.
-    let shape = r##"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="X"/></v:shape></w:pict></w:r></w:p></w:sdtContent></w:sdt>"##;
-    let twice = marked_header(&shape.repeat(2));
-    let xml = header_xml(&twice.remove(PATH).unwrap());
-    assert!(xml.ends_with("<w:p/></w:hdr>"), "{xml}");
-    assert!(!xml.contains("sdt"));
+    let gallery = |content: &str| {
+        format!(
+            r#"<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Watermarks"/></w:docPartObj></w:sdtPr><w:sdtContent>{content}</w:sdtContent></w:sdt>"#
+        )
+    };
+    let run = r##"<w:r><w:pict><v:shape id="PowerPlusWaterMarkObject1"><v:textpath string="X"/></v:shape></w:pict></w:r>"##;
+    let style = r#"<w:pPr><w:pStyle w:val="Header"/></w:pPr>"#;
+    let block = gallery(&format!("<w:p>{style}{run}</w:p>"));
+    let inline = format!("<w:p>{style}{}</w:p>", gallery(run));
+    for (inner, left) in [
+        (block.repeat(2), format!("<w:p>{style}</w:p>")),
+        (block.clone(), format!("<w:p>{style}</w:p>")),
+        (inline.clone(), format!("<w:p>{style}</w:p>")),
+        (
+            format!("{inline}<w:p/>"),
+            format!("<w:p>{style}</w:p><w:p/>"),
+        ),
+        (format!("{block}<w:p/>"), "<w:p/>".to_owned()),
+    ] {
+        let xml = header_xml(&marked_header(&inner).remove(PATH).unwrap());
+        let content = xml.split_once('>').unwrap().1;
+        assert_eq!(content, format!("{left}</w:hdr>"));
+    }
 }
 
 #[test]
