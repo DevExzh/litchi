@@ -22,6 +22,8 @@ pub(crate) use doc::Report as DocReport;
 mod import;
 mod limits;
 mod merge;
+#[cfg(feature = "ods")]
+mod ods;
 mod options;
 #[cfg(feature = "pptx")]
 mod pptx;
@@ -3493,16 +3495,30 @@ impl Edit {
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<(T, bool)> {
+        let mut operation = Some(operation);
+        let mut value = None;
+        let changed = self.isolate(&mut |edit| {
+            if let Some(operation) = operation.take() {
+                value = Some(operation(edit)?);
+            }
+            Ok(())
+        })?;
+        value.map(|value| (value, changed)).ok_or_else(pending)
+    }
+
+    /// The part of [`isolated`](Self::isolated) that is the same for every
+    /// command: whether the command changed the file.
+    fn isolate(&mut self, operation: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<bool> {
         self.check()?;
         self.flush_pending()?;
         let mut savepoint = self.savepoint();
         #[cfg(feature = "docx")]
         let story_first = self.story_first;
         let reported = self.reported.len();
-        let result = operation(self).and_then(|value| {
+        let result = operation(self).and_then(|()| {
             self.check()?;
             self.flush_pending()?;
-            Ok((value, self.steps.changed()?))
+            self.steps.changed()
         });
         // The isolated command's change is its steps'.
         self.reported.truncate(reported);

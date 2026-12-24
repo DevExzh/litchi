@@ -239,7 +239,7 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 if let Some(body) = docx.cached_body() {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Document, _) => {
@@ -256,7 +256,7 @@ impl File {
                     && let File::Docx(docx) = signed.file()
                     && let Some(body) = docx.cached_body()
                 {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,

@@ -36,6 +36,7 @@ pub(super) const DIAGRAM_NS: &[u8] = b"http://schemas.openxmlformats.org/drawing
 const PRESENTATIONML_NS: &[u8] = b"http://schemas.openxmlformats.org/presentationml/2006/main";
 const STRICT_PRESENTATIONML_NS: &[u8] = b"http://purl.oclc.org/ooxml/presentationml/main";
 
+#[inline(never)]
 pub(super) fn is_presentationml_name(
     namespace: &ResolveResult<'_>,
     name: QName<'_>,
@@ -277,6 +278,9 @@ pub(super) fn direction_subtype(effect: &Effect, direction: &Direction) -> Optio
 }
 
 pub(super) fn direction_from_subtype(effect: &Effect, subtype: u32) -> Option<Direction> {
+    if effect.preset_class() == "exit" {
+        return direction_from_subtype(&Effect::from_preset_id(effect.preset_id()), subtype);
+    }
     match effect {
         Effect::FlyIn | Effect::Wipe => match subtype {
             1 => Some(Direction::Up),
@@ -309,6 +313,7 @@ pub(super) fn direction_from_subtype(effect: &Effect, subtype: u32) -> Option<Di
     }
 }
 
+#[inline(never)]
 pub(super) fn parse_timing_value(value: &str) -> Result<TimingValue> {
     if value == "indefinite" {
         return Ok(TimingValue::Indefinite);
@@ -324,6 +329,7 @@ pub(super) fn parse_timing_value(value: &str) -> Result<TimingValue> {
     Ok(TimingValue::Milliseconds(value))
 }
 
+#[inline(never)]
 pub(super) fn parse_xml_bool(value: &str) -> Result<bool> {
     match value {
         "1" | "true" => Ok(true),
@@ -339,6 +345,7 @@ pub(super) fn parse_progress(value: &str, name: &str) -> Result<MotionFraction> 
     MotionFraction::new(value)
 }
 
+#[inline(never)]
 pub(super) fn parse_shape_id(value: &str) -> Result<u32> {
     let id = value
         .parse::<u32>()
@@ -349,6 +356,21 @@ pub(super) fn parse_shape_id(value: &str) -> Result<u32> {
     Ok(id)
 }
 
+// Keep the owned string and the optional conversion in one place for all
+// timing and build switches, including the differing schema defaults.
+#[inline(never)]
+pub(super) fn bool_attribute(
+    element: &BytesStart<'_>,
+    name: &[u8],
+    decoder: Decoder,
+) -> Result<Option<bool>> {
+    attribute(element, name, decoder)?
+        .as_deref()
+        .map(parse_xml_bool)
+        .transpose()
+}
+
+#[inline(never)]
 pub(super) fn attribute(
     element: &BytesStart<'_>,
     name: &[u8],
@@ -359,6 +381,7 @@ pub(super) fn attribute(
     )?)
 }
 
+#[inline(never)]
 pub(super) fn check_attribute_count(element: &BytesStart<'_>, limits: Limits) -> Result<()> {
     let mut count = 0usize;
     let mut bytes = 0usize;

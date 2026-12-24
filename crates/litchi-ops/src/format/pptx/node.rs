@@ -163,7 +163,7 @@ pub(super) struct AnimationItem {
     pub(super) slide: u32,
     pub(super) shape: Option<TreeItem>,
     pub(super) index: u32,
-    pub(super) effects: Arc<[litchi_pptx::animations::EffectInstance]>,
+    pub(super) effects: Arc<Vec<litchi_pptx::animations::Playback>>,
     pub(super) effect: usize,
 }
 
@@ -1868,7 +1868,7 @@ fn optional<T: Default>(result: std::result::Result<T, impl Into<Error>>) -> Res
 
 enum PropKind<'a> {
     Section(&'a SectionItem),
-    Animation(&'a litchi_pptx::animations::EffectInstance),
+    Animation(&'a litchi_pptx::animations::Playback),
     Root {
         size: (i64, i64),
         settings: Box<litchi_pptx::opened::PresentationSettings>,
@@ -2708,34 +2708,7 @@ impl<'a> Props<'a> {
                 "slideCount" => Some(Value::Int(section.count as i64)),
                 _ => None,
             },
-            PropKind::Animation(effect) => {
-                use litchi_pptx::animations::{Duration, Trigger};
-                match super::spec::ANIMATION_PROPS.get(index)?.name {
-                    "effect" => Some(Value::Text(Cow::Borrowed(animation_name(&effect.effect)))),
-                    "class" => Some(Value::Text(Cow::Borrowed(
-                        match effect.effect.preset_class() {
-                            "entr" => "entrance",
-                            "emph" => "emphasis",
-                            "path" => "motion",
-                            other => other,
-                        },
-                    ))),
-                    "presetId" => Some(Value::Int(i64::from(effect.effect.preset_id()))),
-                    "trigger" => Some(Value::Text(Cow::Borrowed(match effect.trigger {
-                        Trigger::OnClick => "onClick",
-                        Trigger::AfterPrevious => "afterPrevious",
-                        Trigger::WithPrevious => "withPrevious",
-                    }))),
-                    "order" => Some(Value::Int(effect.order.into())),
-                    "shapeId" => Some(Value::Int(effect.shape_id.into())),
-                    "delay" => Some(Value::Int(effect.delay.into())),
-                    "duration" => match effect.duration {
-                        Duration::Finite(ms) => Some(Value::Int(ms.into())),
-                        Duration::Indefinite => None,
-                    },
-                    _ => None,
-                }
-            },
+            PropKind::Animation(effect) => super::animation::value(effect, index),
             PropKind::Theme(theme) => super::theme::value(theme, index),
             PropKind::Column(item) => super::columns::value(item, index),
             PropKind::Hyperlink(item) => super::links::value(item, index),
@@ -2755,32 +2728,6 @@ impl<'a> Props<'a> {
             },
             PropKind::Empty => None,
         }
-    }
-}
-
-fn animation_name(effect: &litchi_pptx::animations::Effect) -> &str {
-    use litchi_pptx::animations::Effect;
-    match effect {
-        Effect::Appear => "appear",
-        Effect::Fade => "fade",
-        Effect::FlyIn => "fly",
-        Effect::FloatIn => "float",
-        Effect::Split => "split",
-        Effect::Wipe => "wipe",
-        Effect::Zoom => "zoom",
-        Effect::Bounce => "bounce",
-        Effect::Spin => "spin",
-        Effect::GrowShrink => "growShrink",
-        Effect::Custom(token) => match (effect.preset_class(), effect.preset_id()) {
-            ("exit", 1) => "disappear",
-            ("exit", 2) => "fly",
-            ("exit", 10) => "fade",
-            ("exit", 22) => "wipe",
-            ("entr" | "exit", 3) => "blinds",
-            ("entr" | "exit", 5) => "checkerboard",
-            ("entr" | "exit", 9) => "dissolve",
-            _ => token,
-        },
     }
 }
 

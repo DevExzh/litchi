@@ -2921,6 +2921,7 @@ check_capabilities!(crate::format::docx::SPEC);
 /// The DOCX part elements `set`, `add` and `remove` write.
 #[cfg(feature = "docx")]
 const DOCX_PART_WRITES: &[&str] = &[
+    "watermark",
     "style",
     "abstractNum",
     "num",
