@@ -16,9 +16,10 @@
 
 mod paragraph;
 mod settings;
-pub use settings::{DocumentSettings, SectionLayouts};
+mod story;
 mod table;
 pub use paragraph::ParagraphLayouts;
+pub use settings::{DocumentSettings, SectionLayouts};
 
 use super::{Error as PackageError, OpenOptions, Package, model::EditProfile};
 use crate::body_text;

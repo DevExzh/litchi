@@ -1,8 +1,10 @@
 //! Display and query values shared by the binary and XML presentation adapters.
 
+#[cfg(any(feature = "ppt", feature = "pptx"))]
 use crate::value::Tokens;
 
 /// Paragraph alignment, as OfficeCLI's `MapTextAlignToFriendly` prints it.
+#[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) static ALIGN: Tokens = Tokens::new(
     "alignment",
     &[
