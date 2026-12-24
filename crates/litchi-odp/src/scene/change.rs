@@ -2,6 +2,8 @@
 
 mod click;
 mod formatting;
+pub(super) mod frame;
+pub use frame::PictureSource;
 mod page;
 pub use page::PageSettings;
 mod table;
@@ -287,6 +289,19 @@ pub enum Change {
         page: usize,
         /// The text box.
         text_box: NewTextBox,
+    },
+    /// Append an image frame to a slide.
+    InsertPicture {
+        /// Zero-based page position.
+        page: usize,
+        /// Optional drawing name.
+        name: Option<String>,
+        /// Position and extent in SVG x, y, width, height order.
+        geometry: Box<[String; 4]>,
+        /// Accessible title.
+        alt: Option<String>,
+        /// Package reference or inline binary data.
+        source: PictureSource,
     },
     /// Remove an object.
     RemoveObject {
@@ -700,6 +715,13 @@ impl<'a> Planner<'a> {
                 self.frame_title(frame, alt, desc)
             },
             Change::SetPageName { page, name } => self.set_page_name(*page, name),
+            Change::InsertPicture {
+                page,
+                name,
+                geometry,
+                alt,
+                source,
+            } => self.insert_picture(*page, name.as_deref(), geometry, alt.as_deref(), source),
             Change::InsertTextBox { page, text_box } => {
                 self.insert_text_box(*page, text_box, None, None, None)
             },
@@ -1286,7 +1308,12 @@ impl<'a> Planner<'a> {
                     _ => ("height", object.height.as_deref()),
                 };
                 (
-                    self.prefix(self.scene.prefixes.svg.as_ref(), "SVG")?,
+                    match self.scene.prefixes.svg.as_deref() {
+                        Some(svg) => svg,
+                        None => StartTag::parse(&self.xml[object.start_tag.clone()])?
+                            .prefix_of(litchi_odf_common::namespace::SVGNS)
+                            .ok_or_else(|| unsupported("the frame has no SVG namespace binding"))?,
+                    },
                     local,
                     current,
                 )
@@ -1333,51 +1360,6 @@ impl<'a> Planner<'a> {
         let range = page.start_tag.clone();
         self.names.push(name.to_owned());
         self.tag(&range, format!("{prefix}:name"), Some(name.to_owned()));
-        Ok(())
-    }
-
-    fn insert_text_box(
-        &mut self,
-        index: usize,
-        text_box: &NewTextBox,
-        graphic: Option<&str>,
-        paragraph: Option<&str>,
-        z_index: Option<u32>,
-    ) -> Result<()> {
-        let page = self.page(index)?;
-        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let svg = self.prefix(self.scene.prefixes.svg.as_ref(), "SVG")?;
-        let story = Story {
-            range: 0..0,
-            paragraphs: Vec::new(),
-            replaceable: true,
-            insertion: 0,
-            empty: None,
-        };
-        let paragraphs = self.story_markup(&story, &text_box.text, paragraph)?;
-        let mut markup = format!("<{draw}:frame");
-        if let Some(name) = graphic {
-            markup.push_str(&format!(r#" {draw}:style-name="{name}""#));
-        }
-        if let Some(z) = z_index {
-            markup.push_str(&format!(r#" {draw}:z-index="{z}""#));
-        }
-        if let Some(name) = &text_box.name {
-            markup.push_str(&format!(" {draw}:name=\"{}\"", escape_attribute(name)));
-        }
-        for (local, value) in ["x", "y", "width", "height"].iter().zip(&text_box.geometry) {
-            markup.push_str(&format!(" {svg}:{local}=\"{}\"", escape_attribute(value)));
-        }
-        markup.push_str(&format!(
-            "><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"
-        ));
-        if page.empty {
-            return self.expand(page.range.clone(), &markup);
-        }
-        let at = page
-            .insertion
-            .ok_or_else(|| unsupported("this ODP page has no insertion point"))?;
-        self.push(at..at, Fragment::Markup(markup));
         Ok(())
     }
 
