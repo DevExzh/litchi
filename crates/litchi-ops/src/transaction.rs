@@ -20,6 +20,8 @@ mod doc;
 mod import;
 mod limits;
 mod merge;
+#[cfg(feature = "ods")]
+mod ods;
 mod options;
 #[cfg(feature = "pptx")]
 mod pptx;
@@ -596,6 +598,9 @@ pub struct Edit {
     /// A v2 batch starting from the canonical blank DOC can register fonts.
     #[cfg(feature = "doc")]
     pub(crate) doc_replay: bool,
+    /// Missing ODP connector sites in a dump mean automatic attachment.
+    #[cfg(feature = "odp")]
+    pub(crate) odp_replay: bool,
     /// Runs from a dump are independent even after a publication barrier.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_replay: bool,
@@ -734,6 +739,8 @@ impl File {
                 doc_replay: false,
                 #[cfg(feature = "rtf")]
                 rtf_replay: false,
+                #[cfg(feature = "odp")]
+                odp_replay: false,
                 steps: Steps::default(),
                 limits,
                 failure: None,
@@ -1235,6 +1242,7 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    false,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1283,6 +1291,8 @@ impl Edit {
         );
         #[cfg(feature = "rtf")]
         let replay = self.rtf_replay;
+        #[cfg(feature = "odp")]
+        let odp_replay = self.odp_replay;
         self.execute(|file| match file {
             #[cfg(feature = "docx")]
             File::Docx(handle) => {
@@ -1405,6 +1415,7 @@ impl Edit {
                     _parent.into_path()?,
                     _node.into_node()?,
                     &operation_limits,
+                    odp_replay,
                 )?;
                 wrap_odp(handle, commit, path)
             },
@@ -1426,6 +1437,23 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "odp")]
+        if let File::Odp(handle) = &self.current {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            let path = if let RunState::Odp(run) = &mut self.pending {
+                run.append(&parent, &node, &self.limits, _item, self.odp_replay)
+            } else {
+                let mut run = crate::format::odp::write::coalesce::Run::new(handle);
+                let path = run.append(&parent, &node, &self.limits, _item, self.odp_replay);
+                if path.is_some() {
+                    self.begin(RunState::Odp(run));
+                }
+                path
+            };
+            self.operations += usize::from(path.is_some());
+            return Ok(path);
+        }
         #[cfg(feature = "xlsx")]
         if let File::Xlsx(handle) = &self.current {
             let parent = parent.into_path()?;
@@ -1448,7 +1476,7 @@ impl Edit {
             let parent = self.admit_argument(parent.into_path())?;
             let node = self.admit_argument(node.into_node())?;
             if matches!(self.pending, RunState::Idle)
-                && let Some(run) = Appends::start(&handle, &parent, &node, _item)?
+                && let Some(run) = Appends::start(&handle, &parent, &node, _item, self.rtf_replay)?
             {
                 self.begin(RunState::RtfAppends(Box::new(run)));
             }
@@ -1561,15 +1589,17 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "odp")]
+        if matches!(self.current, File::Odp(_)) && self.limits == SemanticLimits::default() {
+            return true;
+        }
         #[cfg(feature = "xlsx")]
         if matches!(self.current, File::Xlsx(_)) {
             return true;
         }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
-            // Ordinary RTF appends inherit the preceding run. A dump names each
-            // run's formatting independently, including omitted highlights.
-            return self.rtf_replay;
+            return true;
         }
         #[cfg(feature = "odt")]
         if matches!(self.current, File::Odt(_)) && self.limits == SemanticLimits::default() {
@@ -3463,16 +3493,30 @@ impl Edit {
         &mut self,
         operation: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<(T, bool)> {
+        let mut operation = Some(operation);
+        let mut value = None;
+        let changed = self.isolate(&mut |edit| {
+            if let Some(operation) = operation.take() {
+                value = Some(operation(edit)?);
+            }
+            Ok(())
+        })?;
+        value.map(|value| (value, changed)).ok_or_else(pending)
+    }
+
+    /// The part of [`isolated`](Self::isolated) that is the same for every
+    /// command: whether the command changed the file.
+    fn isolate(&mut self, operation: &mut dyn FnMut(&mut Self) -> Result<()>) -> Result<bool> {
         self.check()?;
         self.flush_pending()?;
         let mut savepoint = self.savepoint();
         #[cfg(feature = "docx")]
         let story_first = self.story_first;
         let reported = self.reported.len();
-        let result = operation(self).and_then(|value| {
+        let result = operation(self).and_then(|()| {
             self.check()?;
             self.flush_pending()?;
-            Ok((value, self.steps.changed()?))
+            self.steps.changed()
         });
         // The isolated command's change is its steps'.
         self.reported.truncate(reported);
@@ -4131,6 +4175,7 @@ fn wrap_xlsx<T>(
     value: T,
 ) -> Result<(Step, T)> {
     let check_settings_ownership = commit.check_settings_ownership;
+    let skipped_anchors = commit.skipped_anchors;
     let leaf_operations = commit.operations();
     let snapshot_bytes = commit.snapshot_bytes();
     let (after, source, target, _) = commit.into_parts();
@@ -4140,6 +4185,7 @@ fn wrap_xlsx<T>(
             after: File::Xlsx(after),
             leaf: Leaf::Xlsx(Box::new(XlsxLeaf {
                 check_settings_ownership,
+                skipped_anchors,
                 source,
                 target,
             })),

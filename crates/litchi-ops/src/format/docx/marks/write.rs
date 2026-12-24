@@ -15,7 +15,9 @@
 //!
 //! Both owners take these edits: they change only the main document.
 
+pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
+use field::{FIELD_TYPES, spaced};
 
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
@@ -58,145 +60,6 @@ pub(in super::super) enum NewMark {
     Field(Option<&'static str>),
     /// A table of contents.
     Toc,
-}
-
-/// OfficeCLI's field types and the instruction word each writes.
-const FIELD_TYPES: &[(&str, &str)] = &[
-    ("page", "PAGE"),
-    ("pagenum", "PAGE"),
-    ("pagenumber", "PAGE"),
-    ("numpages", "NUMPAGES"),
-    ("section", "SECTION"),
-    ("sectionpages", "SECTIONPAGES"),
-    ("date", "DATE"),
-    ("createdate", "CREATEDATE"),
-    ("savedate", "SAVEDATE"),
-    ("printdate", "PRINTDATE"),
-    ("time", "TIME"),
-    ("edittime", "EDITTIME"),
-    ("author", "AUTHOR"),
-    ("lastsavedby", "LASTSAVEDBY"),
-    ("title", "TITLE"),
-    ("subject", "SUBJECT"),
-    ("filename", "FILENAME"),
-    ("numwords", "NUMWORDS"),
-    ("numchars", "NUMCHARS"),
-    ("revnum", "REVNUM"),
-    ("template", "TEMPLATE"),
-    ("keywords", "KEYWORDS"),
-    ("comments", "COMMENTS"),
-    ("doccomments", "COMMENTS"),
-    ("mergefield", "MERGEFIELD"),
-    ("ref", "REF"),
-    ("pageref", "PAGEREF"),
-    ("noteref", "NOTEREF"),
-    ("seq", "SEQ"),
-    ("styleref", "STYLEREF"),
-    ("docproperty", "DOCPROPERTY"),
-    ("if", "IF"),
-];
-
-/// The instruction word of field type `kind`.
-fn field_word(kind: &str) -> Option<&'static str> {
-    FIELD_TYPES
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(kind.trim()))
-        .map(|(_, word)| *word)
-}
-
-/// The instruction and cached result OfficeCLI writes for a typed field;
-/// a field of the date family gets no result (Litchi never reads the
-/// clock), which `refresh` computes.
-fn typed_field(values: &MarkValues, kind: &str) -> Result<(String, Option<String>)> {
-    let name = values.field_name.as_deref();
-    let format = values.format.as_deref();
-    let word = field_word(kind).ok_or_else(|| {
-        error(Code::InvalidValue, "unknown field type")
-            .with_property_wire("fieldType")
-            .with_suggestion("give the field's instruction instead")
-    })?;
-    let named = |quoted: bool| -> Result<String> {
-        let name = name.filter(|name| !name.trim().is_empty()).ok_or_else(|| {
-            error(Code::MissingProperty, "this field type needs a name").with_property_wire("name")
-        })?;
-        Ok(if quoted || name.contains(char::is_whitespace) {
-            format!("\"{name}\"")
-        } else {
-            name.to_owned()
-        })
-    };
-    Ok(match word {
-        "DATE" | "CREATEDATE" | "SAVEDATE" | "PRINTDATE" | "TIME" => (
-            match format.filter(|format| !format.is_empty()) {
-                Some(format) => format!(" {word} \\@ \"{format}\" "),
-                None => format!(" {word} "),
-            },
-            None,
-        ),
-        "PAGE" | "NUMPAGES" | "SECTION" | "SECTIONPAGES" => {
-            (format!(" {word} "), Some("1".to_owned()))
-        },
-        "MERGEFIELD" => {
-            let name = named(false)?;
-            let shown = format!("\u{ab}{}\u{bb}", name.trim_matches('"'));
-            (format!(" {word} {name} "), Some(shown))
-        },
-        "REF" | "NOTEREF" | "PAGEREF" => {
-            let name = named(false)?;
-            let shown = if word == "PAGEREF" {
-                "1".to_owned()
-            } else {
-                format!("\u{ab}{}\u{bb}", name.trim_matches('"'))
-            };
-            let switch = if values.hyperlink == Some(true) {
-                " \\h"
-            } else {
-                ""
-            };
-            (format!(" {word} {name}{switch} "), Some(shown))
-        },
-        "IF" => {
-            let expression = values
-                .expression
-                .as_deref()
-                .filter(|expression| !expression.trim().is_empty())
-                .ok_or_else(|| {
-                    error(Code::MissingProperty, "an IF field needs its expression")
-                        .with_property_wire("expression")
-                })?;
-            let quote =
-                |text: Option<&str>| format!("\"{}\"", text.unwrap_or("").replace('"', "'"));
-            (
-                format!(
-                    " IF {expression} {} {} ",
-                    quote(values.true_text.as_deref()),
-                    quote(values.false_text.as_deref())
-                ),
-                None,
-            )
-        },
-        "SEQ" => (format!(" {word} {} ", named(false)?), None),
-        "STYLEREF" | "DOCPROPERTY" => {
-            let name = named(true)?;
-            let shown = format!("\u{ab}{}\u{bb}", name.trim_matches('"'));
-            (format!(" {word} {name} "), Some(shown))
-        },
-        _ => (format!(" {word} "), None),
-    })
-}
-
-/// An instruction as OfficeCLI writes a raw one: with a leading and a
-/// trailing space.
-fn spaced(instruction: &str) -> String {
-    let mut out = String::with_capacity(instruction.len() + 2);
-    if !instruction.starts_with(' ') {
-        out.push(' ');
-    }
-    out.push_str(instruction);
-    if !instruction.ends_with(' ') {
-        out.push(' ');
-    }
-    out
 }
 
 /// The levels and switches of a `TOC` instruction.
@@ -346,6 +209,8 @@ struct MarkValues {
     name: Option<String>,
     text: Option<String>,
     field_type: Option<String>,
+    options: litchi_docx::document::fields::FieldOptions,
+    id: Option<String>,
     instruction: Option<String>,
     field_name: Option<String>,
     format: Option<String>,
@@ -366,15 +231,65 @@ fn admit_mark<const N: usize, const A: usize>(
     operation: Operation,
 ) -> Result<MarkValues> {
     let mut values = MarkValues::default();
+    let mut seen = 0_u32;
     for (key, value) in props.iter() {
         let (_, entry) = table.resolve(key.as_str()).map_err(|error| {
             error
                 .with_property_wire(key.as_str().to_owned())
                 .with_format(FileFormat::Docx)
         })?;
+        if entry.spec.name == "instruction"
+            && !key.as_str().eq_ignore_ascii_case("instruction")
+            && props
+                .iter()
+                .any(|(k, _)| k.as_str().eq_ignore_ascii_case("instruction"))
+        {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "the instruction is already supplied",
+            )
+            .with_property_wire(key.as_str()));
+        }
+        let adding = matches!(operation, Operation::Add);
+        let mut entry = *entry;
+        if matches!(
+            entry.access,
+            crate::registry::Access::SetAndAdd(MarkSetter::FieldName)
+        ) {
+            // An unused name is accepted on add and skippable on set.
+            // Validate it only after resolving the field type.
+            entry.constraint = crate::registry::Constraint::None;
+        }
         entry
             .prepare(operation, value, |setter, value| {
+                if seen & (1 << setter as u32) != 0 && !(adding && setter == MarkSetter::FieldName)
+                {
+                    return Err(error(
+                        Code::UnsupportedProperty,
+                        "a property was supplied more than once",
+                    ));
+                }
+                seen |= 1 << setter as u32;
                 match setter {
+                    MarkSetter::FieldId => values.id = text_of(value),
+                    MarkSetter::FieldLock => values.options.locked = bool_of(value) == Some(true),
+                    MarkSetter::FieldAlign => {
+                        let token = match bool_of(value) {
+                            Some(false) => "baseline",
+                            Some(true) => entry.spec.name,
+                            None => match value {
+                                Some(Scalar::Token(t)) => t,
+                                _ => {
+                                    return Err(error(
+                                        Code::InvalidValue,
+                                        "invalid field alignment",
+                                    ));
+                                },
+                            },
+                        };
+                        values.options.vertical_align =
+                            litchi_docx::properties::VerticalAlign::from_xml(token);
+                    },
                     MarkSetter::BookmarkName => values.name = text_of(value),
                     MarkSetter::BookmarkText | MarkSetter::FieldText => {
                         values.text = text_of(value)
@@ -382,7 +297,7 @@ fn admit_mark<const N: usize, const A: usize>(
                     MarkSetter::FieldType => values.field_type = text_of(value),
                     MarkSetter::FieldInstruction => values.instruction = text_of(value),
                     MarkSetter::FieldName => values.field_name = text_of(value),
-                    MarkSetter::FieldFormat => values.format = text_of(value),
+                    MarkSetter::FieldFormat => values.format = text_of(value).map(field::picture),
                     MarkSetter::TocLevels => values.levels = text_of(value),
                     MarkSetter::TocHyperlinks => values.hyperlinks = bool_of(value),
                     MarkSetter::TocPageNumbers => values.page_numbers = bool_of(value),
@@ -449,7 +364,7 @@ impl NewMark {
             // `section` adds a section break (OfficeCLI), not a field.
             FIELD_TYPES
                 .iter()
-                .filter(|(known, _)| *known != "section")
+                .filter(|(known, _)| !matches!(*known, "section" | "hyperlink"))
                 .find(|(known, _)| name.eq_ignore_ascii_case(known))
                 .map(|(known, _)| Self::Field(Some(*known)))
         }
@@ -779,13 +694,15 @@ impl Docx {
                     }
                     removals.push(Removal::Run(path));
                 },
-                MarkValue::Bookmark(_) | MarkValue::Toc(_) if nodes.len() == 1 => {
+                MarkValue::Bookmark(_) | MarkValue::Toc(_) | MarkValue::Field(_)
+                    if nodes.len() == 1 =>
+                {
                     return self.remove_field_mark(editor, node);
                 },
                 _ => {
                     return Err(error(
                         Code::UnsupportedCapability,
-                        "tab stops, breaks, bookmarks and tables of contents are removed (one bookmark or table of contents a call); fields, watermarks and text boxes are not",
+                        "remove one bookmark, field or table of contents at a time, or select tab stops or breaks",
                     ));
                 },
             }
@@ -960,109 +877,6 @@ impl Docx {
         Ok((commit, mark_path("bookmark", position)))
     }
 
-    /// `add` of a field: under a paragraph (of the body, a header, a footer
-    /// or a note) before a run, or under the body in a new paragraph. The
-    /// path returned is the field's result run, as OfficeCLI returns it.
-    fn add_field(
-        &self,
-        editor: DocxEditor,
-        parent: &Node<'_>,
-        shortcut: Option<&'static str>,
-        node: &NewNode<'_>,
-    ) -> Result<(Commit, Path<'static>)> {
-        let values = admit_mark(&FIELD_REGISTRY, node.props(), Operation::Add)?;
-        let kind = values.field_type.as_deref().or(shortcut);
-        let (instruction, result) = match (&values.instruction, kind) {
-            // A raw instruction overrides the typed one (OfficeCLI).
-            (Some(instruction), _) => (spaced(instruction), None),
-            (None, Some(kind)) => typed_field(&values, kind)?,
-            (None, None) => {
-                return Err(error(
-                    Code::MissingProperty,
-                    "a field needs its fieldType or instruction",
-                )
-                .with_property_wire("fieldType"));
-            },
-        };
-        let result = values.text.clone().or(result);
-        // The result run follows the begin, instruction and separate runs;
-        // without a result, the separate run is the last before the end.
-        let offset = if result.as_deref().is_some_and(|result| !result.is_empty()) {
-            3
-        } else {
-            2
-        };
-        match parent.element_kind() {
-            Kind::Paragraph => {
-                let (at, ordinal) = self.mark_run_slot(parent, node)?;
-                let story = super::super::element::story_path(parent)?;
-                let path = match &story {
-                    Some((_, path)) => path.clone(),
-                    None => element_path(parent)?,
-                };
-                let mut edit = self.eager_work(editor)?;
-                let WorkEdit::Eager(eager) = &mut edit else {
-                    return Err(refusal("fields need the owning package editor"));
-                };
-                match &story {
-                    // A header, footer or note paragraph.
-                    Some((key, _)) => {
-                        eager.edit_story(
-                            super::super::story::target(key),
-                            |story| -> Result<Position> {
-                                Ok(story.insert_field_at(
-                                    &path,
-                                    at,
-                                    &instruction,
-                                    result.as_deref(),
-                                )?)
-                            },
-                        )?;
-                    },
-                    None => {
-                        eager
-                            .insert_field_at(&path, at, &instruction, result.as_deref())
-                            .map_err(Error::from)?;
-                    },
-                }
-                let commit = edit.commit(self)?;
-                Ok((
-                    commit,
-                    path_with(parent, Some((Kind::Run, Position::new(ordinal + offset)))),
-                ))
-            },
-            Kind::Body => {
-                let mut edit = self.eager_work(editor)?;
-                let anchor = super::super::structure::body_anchor(self, node.placement(), false)?;
-                let position =
-                    edit.insert_paragraph(anchor, &litchi_docx::document::NewParagraph::new())?;
-                let WorkEdit::Eager(eager) = &mut edit else {
-                    return Err(refusal("fields need the owning package editor"));
-                };
-                eager
-                    .insert_field_at(
-                        &ElementPath::new([ElementStep::Paragraph(position)]),
-                        None,
-                        &instruction,
-                        result.as_deref(),
-                    )
-                    .map_err(Error::from)?;
-                let commit = edit.commit(self)?;
-                let paragraph = path_with(parent, Some((Kind::Paragraph, position)));
-                let mut steps = paragraph.steps().to_vec();
-                steps.push(
-                    PathStep::new(Kind::Run.step_name())
-                        .with(Predicate::Index(Position::new(offset))),
-                );
-                Ok((commit, Path::from_steps(steps)))
-            },
-            _ => Err(error(
-                Code::UnsupportedCapability,
-                "a field is added under a paragraph or the body",
-            )),
-        }
-    }
-
     /// `add` of a table of contents under the body: one paragraph holding a
     /// `TOC` field with the "Update field" placeholder, after a `TOCHeading`
     /// title paragraph when `title` is given.
@@ -1101,7 +915,7 @@ impl Docx {
         let position =
             edit.insert_paragraph(anchor, &litchi_docx::document::NewParagraph::new())?;
         let path = ElementPath::new([ElementStep::Paragraph(position)]);
-        {
+        let ordinal = {
             let WorkEdit::Eager(eager) = &mut edit else {
                 return Err(refusal(
                     "a table of contents needs the owning package editor",
@@ -1115,7 +929,32 @@ impl Docx {
                     Some("Update field to see table of contents"),
                 )
                 .map_err(Error::from)?;
-        }
+            // Equal field instructions cannot distinguish consecutive tables
+            // of contents. Use the field's owning paragraph before adding a title.
+            if before == 0 || anchor == litchi_docx::document::BodyAnchor::End {
+                None
+            } else {
+                eager.fields().ok().and_then(|index| {
+                    index
+                        .fields()
+                        .iter()
+                        .filter(|field| {
+                            field
+                                .instruction()
+                                .split_whitespace()
+                                .next()
+                                .is_some_and(|word| word.eq_ignore_ascii_case("TOC"))
+                        })
+                        .position(|field| {
+                            index
+                                .paragraphs()
+                                .get(field.paragraphs().0)
+                                .and_then(|paragraph| paragraph.body_position())
+                                == Some(position.get())
+                        })
+                })
+            }
+        };
         if let Some(title) = values.title.filter(|title| !title.is_empty()) {
             let mut heading = litchi_docx::document::NewParagraph::new()
                 .with_run(litchi_docx::document::NewRun::new(title));
@@ -1134,6 +973,9 @@ impl Docx {
             .count();
         if count != before + 1 {
             return Err(refusal("the new table of contents did not read back"));
+        }
+        if let Some(ordinal) = ordinal.filter(|&i| i < count) {
+            return Ok((commit, mark_path("toc", ordinal)));
         }
         // Tables of contents before the new one keep their positions.
         let position = super::fields(commit.file())?
@@ -1297,7 +1139,7 @@ impl Docx {
                                 values.page_numbers,
                             )
                         }),
-                        _ => values.instruction.as_deref().map(spaced),
+                        _ => values.changed_code(props, field.instruction(), &index, position)?,
                     };
                     if let Some(levels) = &values.levels
                         && !levels
@@ -1313,13 +1155,12 @@ impl Docx {
                             instruction,
                         });
                     }
-                    if let Some(text) = &values.text {
+                    if let Some(text) = &values.text
+                        && (field.result().unwrap_or_default() != text
+                            || (text.is_empty() && !index.accepts_text(position)))
+                    {
                         if !index.accepts_text(position) {
-                            return Err(error(
-                                Code::UnsupportedCapability,
-                                "this field's result spans paragraphs or holds more than plain runs",
-                            )
-                            .with_property_wire("text"));
+                            return Err(field::unsupported(props, "text"));
                         }
                         updates.push(Update::Text {
                             field: position,
@@ -1360,6 +1201,14 @@ impl Docx {
                 eager
                     .refresh_fields(&index, &[Update::RemoveBookmark { bookmark: position }])
                     .map_err(Error::from)?;
+            },
+            MarkValue::Field(field) => {
+                let position = Self::direct_field_index(node, field, &index)
+                    .or_else(|| {
+                        field_index(document, &index, Self::field_position(node, document).ok()?)
+                    })
+                    .ok_or_else(|| error(Code::PathNotFound, "the field is gone"))?;
+                eager.remove_field(&index, position)?;
             },
             MarkValue::Toc(_) => {
                 let wanted = Self::field_position(node, document)?;

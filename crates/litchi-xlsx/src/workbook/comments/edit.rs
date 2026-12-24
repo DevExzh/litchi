@@ -53,6 +53,8 @@ use crate::Package;
 use crate::error::{Result, invalid};
 use crate::part_edit::{Staged, WorksheetLayout, family};
 
+pub(crate) mod relocate;
+
 family!("comment");
 
 /// The most notes one worksheet may carry after an edit.
@@ -665,29 +667,13 @@ impl Edit {
         }
         let drawing = self.staged.blob(&vml_uri)?;
         let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
-        let boxes = shapes(drawing, &limits)?;
-        if !unambiguous_note_names(drawing) {
-            return Err(unsupported());
-        }
-        let moved = litchi_sheet::note::retarget_vml(
+        let moved = relocate::boxes(
             drawing,
-            boxes.iter().map(|s| (s.span.clone(), s.note)),
-            from,
-            to,
+            &limits,
+            &|at| if at == from { to } else { at },
+            Some(to),
         )
-        .ok_or_else(unsupported)?;
-        // Verify the same physical box changed, with every other binding intact.
-        let coordinate = |cell: litchi_sheet::Cell| Some((cell.row().get(), cell.column().get()));
-        let after = shapes(&moved, &limits).map_err(|_error| unsupported())?;
-        if !after.iter().map(|s| s.note).eq(boxes.iter().map(|s| {
-            if s.note == coordinate(from) {
-                coordinate(to)
-            } else {
-                s.note
-            }
-        })) {
-            return Err(unsupported());
-        }
+        .map_err(|_| unsupported())?;
         let mut candidate = self.staged.clone();
         candidate.replace_blob(&vml_uri, moved)?;
         candidate.replace_blob(&name, updated)?;

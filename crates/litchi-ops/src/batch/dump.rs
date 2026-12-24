@@ -15,16 +15,22 @@
 mod doc;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "xlsx")]
+mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -143,7 +149,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -169,7 +175,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -233,7 +239,11 @@ impl File {
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
-            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
+            (Plan::Presentation, _) => match &root {
+                #[cfg(feature = "odp")]
+                Node::Odp(slides) => odp::presentation(&mut out, slides)?,
+                _ => presentation(&mut out, &root, format)?,
+            },
         }
         #[cfg(feature = "doc")]
         if let File::Doc(doc) = match self {
@@ -349,7 +359,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
@@ -368,6 +378,8 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
+    #[cfg(feature = "rtf")]
+    rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
@@ -428,6 +440,8 @@ impl Out {
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
+            #[cfg(feature = "rtf")]
+            rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
@@ -1229,9 +1243,26 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
     #[cfg(feature = "docx")]
+    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
+    #[cfg(feature = "docx")]
     let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "docx")]
+        if let Some(finder) = &fields
+            && let Some(native) = child.as_docx()
+            && let Some(block) = native.block()?
+            && finder.find_iter(block.xml_bytes()).any(|i| {
+                let bytes = block.xml_bytes();
+                i > 0
+                    && matches!(bytes[i - 1], b'<' | b':')
+                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
+            })
+        {
+            fields = None;
+            out.warnings.push(Error::new(Code::UnsupportedElement,
+                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
+        }
         match child.kind() {
             ElementKind::Paragraph => {
                 #[cfg(feature = "docx")]
@@ -1255,6 +1286,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     single_runs.insert(paragraph_path);
                 }
             },
+            #[cfg(feature = "rtf")]
+            ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
@@ -1292,6 +1325,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "rtf")]
+    if !out.rtf_tables.pending.is_empty() {
+        rtf::order(out, first_item);
     }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
@@ -1903,6 +1940,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
     #[cfg(feature = "xlsx")]
+    let mut sorted = false;
+    #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
@@ -1932,12 +1971,37 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             &["hidden"]
         };
+        #[cfg(feature = "xlsx")]
+        let (props, sort) = if format == FileFormat::Xlsx {
+            let mut view = child.view().format()?;
+            let sort = view.take_xlsx_sort();
+            (
+                out.props_from(
+                    &child,
+                    ElementKind::Sheet,
+                    Command::Add,
+                    exclude,
+                    Some(view),
+                )?,
+                sort,
+            )
+        } else {
+            (
+                out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
+                None,
+            )
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(sort) = sort {
+            sorted |= sorts::emit(out, sheets, sort);
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
@@ -2099,6 +2163,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
+        if sorted {
+            sorts::check_limit(out);
+        }
     }
     Ok(())
 }
@@ -2183,6 +2250,15 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_tables()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,

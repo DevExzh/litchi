@@ -11,6 +11,7 @@ use litchi_sheet::{
 use std::ops::Range;
 
 mod dimensions;
+mod table;
 pub use dimensions::{Layout, Resize};
 mod page;
 pub(crate) mod print;
@@ -224,10 +225,53 @@ impl Edit {
             ));
         }
         let mut out = xml.to_vec();
+        let mut drop_filter = None;
+        let mut list_end = 0;
+        let mut depth = 0;
         for record in Records::new(xml, limits) {
             let rec = record?;
+            match rec.kind() {
+                kind::AC_BEGIN | kind::FRT_BEGIN => depth += 1,
+                kind::AC_END | kind::FRT_END => depth -= 1,
+                kind::BEGIN_LIST_COLS if depth == 0 => break,
+                _ => {},
+            }
+            if depth != 0 {
+                continue;
+            }
             let payload = rec.payload();
             let start = rec.offset() + crate::raw::Header::parse(&xml[rec.offset()..], limits)?.1;
+            if rec.kind() == kind::BEGIN_LIST {
+                list_end = start + payload.len();
+            } else if rec.kind() == kind::BEGIN_A_FILTER
+                && header == Some(false)
+                && before.header_row_count != 0
+                && let Some(filter) = &before.auto_filter
+                && xml[rec.offset()..].starts_with(filter.source_records())
+            {
+                // Excel may put an ACUID immediately before the filter.
+                let mut prefix = Records::new(&xml[list_end..rec.offset()], limits);
+                let from = if prefix
+                    .next()
+                    .transpose()?
+                    .is_some_and(|r| r.kind() == kind::AC_BEGIN)
+                    && prefix
+                        .next()
+                        .transpose()?
+                        .is_some_and(|r| r.kind().get() == 0x0c00 && r.len() == 16)
+                    && prefix
+                        .next()
+                        .transpose()?
+                        .is_some_and(|r| r.kind() == kind::AC_END)
+                    && prefix.next().is_none()
+                {
+                    list_end
+                } else {
+                    rec.offset()
+                };
+                drop_filter = Some(from..rec.offset() + filter.source_records().len());
+                continue;
+            }
             if matches!(rec.kind(), kind::BEGIN_LIST | kind::BEGIN_A_FILTER) {
                 let end = rect.end();
                 let last_row = end.0
@@ -263,6 +307,28 @@ impl Edit {
                 }
             }
         }
+        if let Some(span) = drop_filter {
+            out.drain(span);
+        } else if header == Some(true)
+            && before.header_row_count == 0
+            && before.auto_filter.is_none()
+        {
+            // The buttons leave with the header row, so they return with it.
+            let end = rect.end();
+            let range = crate::package::table::Range {
+                first_row: rect.start().row().get(),
+                last_row: end.0 - 1,
+                first_column: rect.start().column().get(),
+                last_column: end.1 - 1,
+            };
+            let mut filter = Vec::new();
+            crate::package::table::write::write_header_filter(
+                &mut Encoder::new(&mut filter, limits),
+                range,
+                totals,
+            )?;
+            out.splice(list_end..list_end, filter);
+        }
         crate::package::table::parse_table_part(&out, limits)?;
         self.staged.replace_blob(&uri, out)
     }
@@ -279,9 +345,16 @@ impl Edit {
         let bytes = self.staged.blob(&uri)?;
         let mut records = Records::new(bytes, limits);
         let mut span = None;
+        let mut payload = crate::package::table::style_client_payload(style);
         while let Some(record) = records.next() {
             let r = record?;
             if r.kind() == kind::TABLE_STYLE_CLIENT {
+                // Only the low four flags describe a ListObject. Preserve
+                // the ignored PivotTable and reserved flags on a style edit.
+                if let [low, high, ..] = r.payload() {
+                    payload[0] |= low & !0x0f;
+                    payload[1] = *high;
+                }
                 span = Some(r.offset()..records.offset());
                 break;
             }
@@ -291,8 +364,7 @@ impl Edit {
             }
         }
         let span = span.ok_or(Error::InvalidFormat("missing end of table"))?;
-        let style = crate::package::table::style_client_payload(style);
-        let replacement = record_with_limits(kind::TABLE_STYLE_CLIENT, &style, limits)?;
+        let replacement = record_with_limits(kind::TABLE_STYLE_CLIENT, &payload, limits)?;
         let bytes = crate::part_edit::splice(bytes, span, &replacement);
         crate::package::table::parse_table_part(&bytes, limits)?;
         self.staged.replace_blob(&uri, bytes)

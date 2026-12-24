@@ -818,6 +818,7 @@ impl Error {
     /// received the argument can tell the two apart.
     #[cfg(any(
         feature = "docx",
+        feature = "pptx",
         feature = "xlsx",
         feature = "xlsb",
         feature = "ods",
@@ -1950,6 +1951,7 @@ fn classify_xlsx_join_source(source: Option<&litchi_xlsx::Error>) -> Class {
 impl Classify for litchi_xlsx::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::UncalculatedSortKey(_) | Self::PartialTableSort(_) => Class::of(Code::UnsupportedProperty),
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => classify_equation(error),
@@ -1997,6 +1999,7 @@ impl Classify for litchi_xlsx::Error {
             // limits.
             Self::Refused(refusal) => refusal.classify(),
             Self::InvalidSparklineProperty { .. } => Class::of(Code::InvalidValue),
+            Self::TableFormulaReference(_) => Class::of(Code::UnsupportedCapability),
             Self::UnreadableFormulas { .. } => Class::of(Code::UnsupportedProperty),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),

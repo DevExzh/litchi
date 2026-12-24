@@ -599,7 +599,7 @@ impl Role {
 }
 
 impl Map {
-    fn from_element(
+    pub(crate) fn from_element(
         element: &BytesStart<'_>,
         decoder: quick_xml::encoding::Decoder,
         label: &str,

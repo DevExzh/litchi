@@ -343,20 +343,6 @@ pub(crate) const GROUP_PROPS: &[PropSpec] = &[
     PropSpec::new("zorder", ValueType::Int),
 ];
 
-pub(super) static ENDPOINTS: &[(&str, PropSpec)] = &[
-    ("start-shape", PropSpec::new("startShape", ValueType::Text)),
-    ("end-shape", PropSpec::new("endShape", ValueType::Text)),
-    (
-        "start-glue-point",
-        PropSpec::new("startIdx", ValueType::Int),
-    ),
-    ("end-glue-point", PropSpec::new("endIdx", ValueType::Int)),
-    ("type", PropSpec::new("shape", ValueType::Text)),
-];
-
-pub(super) static CONNECTOR_PROPS: &[PropSpec] =
-    &extend::<_, { GROUP_PROPS.len() + ENDPOINTS.len() }>(GROUP_PROPS, ENDPOINTS);
-
 /// A table cell.
 pub(super) static CELL_BASE: &[PropSpec] = &[
     PropSpec::new("colSpan", ValueType::Int),
@@ -751,7 +737,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/connector[N]"],
-            CONNECTOR_PROPS,
+            super::registry::CONNECTOR_PROPS,
         ),
         element(
             Kind::Ole,

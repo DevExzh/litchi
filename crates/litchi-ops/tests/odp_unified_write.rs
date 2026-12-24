@@ -1043,7 +1043,7 @@ fn connectors_report_presets_and_preserve_custom_glue_points() {
     }
     assert_eq!(
         prop(&file, "/slide[1]/connector[1]", "startIdx").as_deref(),
-        Some("0")
+        None
     );
     assert_eq!(
         prop(&file, "/slide[1]/connector[1]", "endIdx").as_deref(),

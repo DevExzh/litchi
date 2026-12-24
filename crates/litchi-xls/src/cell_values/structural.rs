@@ -392,16 +392,7 @@ fn publish_strings(
         }
         if ext_sst.is_some() {
             for entry in &scan.entries[..prefix] {
-                let i = scan
-                    .segments
-                    .partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
-                let segment = &scan.segments[i];
-                let within = entry.start - segment.logical_offset;
-                let record_offset = u16::try_from(within + 4)
-                    .map_err(|_| Error::InvalidData("ExtSST record offset exceeds u16".into()))?;
-                encoded
-                    .locations
-                    .push((segment.source_offset as usize + within, record_offset));
+                encoded.locations.push(scan.position(entry)?);
             }
         }
     }
@@ -1183,12 +1174,6 @@ fn workbook_globals(workbook: &[u8]) -> Result<Vec<RawRecord>> {
     Ok(globals)
 }
 
-fn ext_sst_bucket_size(unique: u32) -> Result<u16> {
-    let size = (unique / 128 + 1).max(8);
-    u16::try_from(size)
-        .map_err(|_error| Error::InvalidData("ExtSST bucket size exceeds u16".into()))
-}
-
 fn encode_sst_tail_records(
     text: &str,
     formatting_runs: &[crate::records::SharedStringFormatRun],
@@ -1352,25 +1337,11 @@ impl EncodedSst {
         sst_start: usize,
         unique: u32,
     ) -> Result<crate::shared_string_index::SharedStringIndex> {
-        let bucket_size = ext_sst_bucket_size(unique)?;
-        let mut buckets = Vec::new();
-        buckets
-            .try_reserve((self.locations.len() / usize::from(bucket_size)).saturating_add(1))
-            .map_err(|_error| Error::Allocation("retaining ExtSST buckets"))?;
-        let mut index = 0_usize;
-        while index < self.locations.len() {
-            let (relative, record_offset) = self.locations[index];
-            let absolute = sst_start
-                .checked_add(relative)
-                .and_then(|value| u32::try_from(value).ok())
-                .ok_or_else(|| Error::InvalidData("ExtSST string position exceeds u32".into()))?;
-            buckets.push(crate::shared_string_index::SharedStringBucket::try_new(
-                absolute,
-                record_offset,
-            )?);
-            index = index.saturating_add(usize::from(bucket_size));
+        let mut buckets = crate::shared_string_index::BucketBuilder::new(unique)?;
+        while let Some(&(relative, offset)) = self.locations.get(buckets.next()) {
+            buckets.push(sst_start.saturating_add(relative), offset)?;
         }
-        crate::shared_string_index::SharedStringIndex::try_new(unique, buckets)
+        buckets.finish()
     }
 }
 

@@ -4,7 +4,7 @@
 use super::{Result, invalid_error};
 use quick_xml::events::Event;
 
-pub(super) fn compact(xml: String) -> Result<Vec<u8>> {
+pub(in crate::advanced) fn compact(xml: String) -> Result<Vec<u8>> {
     if !xml.contains(['\n', '\r', '\t']) && !xml.contains("> ") {
         return Ok(xml.into_bytes());
     }
@@ -28,6 +28,14 @@ pub(super) fn compact(xml: String) -> Result<Vec<u8>> {
                     | b"table:table-row"
                     | b"table:table-cell"
                     | b"table:covered-table-cell"
+                    | b"config:config-item-map-entry"
+                    | b"table:database-range"
+                    | b"table:filter"
+                    | b"table:filter-or"
+                    | b"table:filter-and"
+                    | b"table:sort"
+                    | b"table:subtotal-rules"
+                    | b"table:subtotal-rule"
                     | b"style:style"
             )),
             Event::End(_) => {

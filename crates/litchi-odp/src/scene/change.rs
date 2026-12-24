@@ -1,6 +1,8 @@
 //! Scene changes and their checked byte-splice plans.
 
 mod click;
+mod connector;
+pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
 pub use frame::PictureSource;
@@ -138,6 +140,22 @@ pub struct NewPage {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
+    /// Append a line or attached connector with a local drawing style.
+    InsertConnector {
+        /// Zero-based page.
+        page: usize,
+        /// Endpoints and label.
+        connector: Box<Connector>,
+        /// Local graphic properties.
+        properties: Vec<(GraphicAttribute, String)>,
+    },
+    /// Edit the route or label of a connector.
+    SetConnector {
+        /// Existing line or connector.
+        object: ObjectRef,
+        /// Changes to its endpoints or label.
+        connector: Box<Connector>,
+    },
     /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
     SetTableProperties {
         /// The table frame, optionally with a cell position.
@@ -433,6 +451,8 @@ pub(crate) enum Fragment {
     Markup(String),
     /// One rewritten start tag.
     StartTag(String),
+    /// The closing tag when a line becomes a connector.
+    EndTag(String),
     /// Source markup relocated from another range of the same part.
     Relocated(Range<usize>),
     /// Removal.
@@ -442,7 +462,9 @@ pub(crate) enum Fragment {
 impl Fragment {
     pub(crate) fn bytes<'a>(&'a self, xml: &'a str) -> &'a str {
         match self {
-            Self::Text(text) | Self::Markup(text) | Self::StartTag(text) => text,
+            Self::Text(text) | Self::Markup(text) | Self::StartTag(text) | Self::EndTag(text) => {
+                text
+            },
             Self::Relocated(range) => &xml[range.clone()],
             Self::Delete => "",
         }
@@ -517,6 +539,7 @@ struct Planner<'a> {
     /// Attribute changes per start tag: range, self-closing, changes.
     tags: BTreeMap<usize, (Range<usize>, Vec<(String, Option<String>)>)>,
     style_tags: litchi_odf_common::drawing::style::StyleTags,
+    connector_ids: Option<std::collections::HashSet<String>>,
     /// New page names chosen in this plan.
     names: Vec<String>,
     /// Character formatting staged per formatted node.
@@ -536,6 +559,7 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
         edits: Vec::new(),
         tags: BTreeMap::new(),
         style_tags: Default::default(),
+        connector_ids: None,
         names: Vec::new(),
         formats: Formats::default(),
         drawings: Vec::new(),
@@ -576,6 +600,10 @@ pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan>
                     || matches!(fragment, Fragment::Relocated(_))
                 {
                     return Err(invalid("two ODP scene changes insert at the same position"));
+                }
+                if let Fragment::Markup(markup) = last_fragment {
+                    markup.push_str(fragment.bytes(xml));
+                    continue;
                 }
                 let joined = format!("{}{}", last_fragment.bytes(xml), fragment.bytes(xml));
                 *last_fragment = Fragment::Markup(joined);
@@ -626,6 +654,20 @@ impl<'a> Planner<'a> {
 
     fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
+            Change::SetConnector { object, connector } => {
+                let shape = self.object(object)?;
+                if !matches!(shape.kind(), ObjectKind::Line | ObjectKind::Connector) {
+                    return Err(invalid("expected a line or connector"));
+                }
+                self.connector(object.page, Some(shape), connector, None)
+            },
+            Change::InsertConnector {
+                page,
+                connector,
+                properties,
+            } if properties.is_empty() && self.drawings.is_empty() => {
+                self.connector(*page, None, connector, None)
+            },
             Change::SetTableProperties { .. } => {
                 self.tables.push(change);
                 Ok(())
@@ -726,6 +768,7 @@ impl<'a> Planner<'a> {
                 self.insert_text_box(*page, text_box, None, None, None)
             },
             Change::SetPageSettings { .. }
+            | Change::InsertConnector { .. }
             | Change::InsertStyledTextBox { .. }
             | Change::SetGraphicProperties { .. } => {
                 self.drawings.push(change);
@@ -944,7 +987,7 @@ impl<'a> Planner<'a> {
                 out.push_str(&template(&self.xml[wrapper.start_tag.clone()])?);
             }
             out.push_str(&start);
-            out.push_str(&encode(prefix, line)?.markup);
+            super::markup::append_text(&mut out, prefix, line)?;
             out.push_str("</");
             out.push_str(&end);
             out.push('>');
@@ -1390,7 +1433,8 @@ impl<'a> Planner<'a> {
         }
         let object = self.object(reference)?;
         if let Some(id) = &object.id
-            && referenced(self.xml, id, &object.start_tag)
+            && (referenced(self.xml, id, &object.start_tag)
+                || self.connected(&self.page(reference.page)?.objects, id))
         {
             return Err(unsupported(
                 "the ODP object is referenced by an animation or another object",

@@ -49,7 +49,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `view FILE [MODE \| --mode MODE]` | Print a view: `text` (default), `annotated`, `outline`, `stats` or `issues`. |
 | `set FILE PATH --prop K=V... [--find T] [--replace T]` | Set properties on a node, or on every match of a scoped selector. Use `--find` and `--replace` for literal replacements. The command also accepts the name `replace`. |
 | `add FILE PARENT (--type T \| --from PATH) [--prop K=V...] [--index N \| --after PATH \| --before PATH]` | Add an element, or a copy of the element at `--from`. `--at` is another name for `--index`. |
-| `remove FILE PATH [--prop K=V...]` | Remove a node. |
+| `remove FILE PATH [--prop K=V...] [--shift left \| up]` | Remove a node. |
 | `move FILE PATH [--to PARENT] [--index N \| --after PATH \| --before PATH]` | Move a node. |
 | `swap FILE PATH1 PATH2` | Swap two nodes. |
 | `batch FILE (--input F \| --commands JSON) [--atomic \| --best-effort]` | Run a JSON array of batch items; `--input -` reads standard input. Atomic by default. |
@@ -140,8 +140,39 @@ With `--unsupported warn` on `set`, `add` or `batch`, the other properties
 are applied, each skipped property is reported as a warning, and the run
 exits 9.
 
+For DOCX, XLSX and PPTX charts, a setting the chart type ignores can
+produce a warning even without `--unsupported warn`. This applies to
+`marker`, `showMarkers`, `markerSize`, `lineWidth`, `smooth` and
+`scatterStyle`. Those warnings alone keep exit 0 by default. Turning off
+an absent feature succeeds without changing the chart. When setting
+`chartType`, these options apply to the new type in either key order.
+
 `refresh` never reads the system clock: date and time fields change only
 when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
+
+In XLSX, `remove book.xlsx /Sheet1/B2:C4` erases the stored values,
+formulas and cell formatting. Use `--shift left` or `--shift up` to close
+the gap within those rows or columns. Cell shifts leave formulas, hyperlinks, conditional formatting and validation ranges unchanged.
+
+Use `add book.xlsx /Sheet1 --type row --index 1 --prop height=24pt` to
+insert a row before row 2. The index starts at zero. Omit it to append,
+or use `--type column --prop name=B --prop width=15` to insert a column
+by letter. Both accept `hidden`, and `cols` seeds blank cells in a new row.
+Remove whole rows or columns with `/Sheet1/row[2]`, `/Sheet1/col[B]`,
+`/Sheet1/2:5` or `/Sheet1/B:D`. These edits update ordinary A1 references.
+Litchi refuses dependencies it cannot move safely, including shared or
+array formulas, tables, charts, pivots and drawings.
+
+When editing a DOCX file, use `query FILE field` to find fields in document
+order. Nested fields have their own positions, so a table of contents can
+occupy several field positions. Its displayed text includes the cached page
+numbers of the nested references.
+
+Use `fieldType` and its operands for a typed field, or give the whole code
+with `instruction`. A raw instruction takes precedence on `add`. A `set`
+that supplies both must give the same type. The `text` property sets the
+cached result independently. Litchi stores external references and command
+instructions as text and never runs them or loads their targets.
 
 Use `litchi query FILE chart` to include embedded charts that `*` omits.
 For a binary PowerPoint chart such as `/slide[1]/chart[1]`, use `get` on

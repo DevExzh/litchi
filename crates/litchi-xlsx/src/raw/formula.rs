@@ -117,7 +117,7 @@ struct ParsedReference<'a> {
     end: usize,
 }
 
-pub(super) fn translate(
+pub(crate) fn translate(
     formula: &str,
     origin_row: u32,
     origin_column: u32,
@@ -414,6 +414,18 @@ fn parse_reference(formula: &str, start: usize) -> Option<ParsedReference<'_>> {
     {
         return None;
     }
+    // A space can also denote an intersection. Only a known function
+    // followed by its argument list takes precedence over an A1 reference.
+    if prefix.is_empty()
+        && bytes.get(end).is_some_and(u8::is_ascii_whitespace)
+        && bytes[end..].trim_ascii_start().starts_with(b"(")
+        && litchi_sheet::formula::functions::biff12_by_name(
+            &formula[start..end].to_ascii_uppercase(),
+        )
+        .is_some()
+    {
+        return None;
+    }
     Some(ParsedReference {
         prefix,
         reference,
@@ -607,6 +619,14 @@ mod tests {
         assert_eq!(
             translate(input, 1, 1, 3, 2),
             r#"SUM(B3,$A3,B$1,$A$1,B3:C4,B:D,3:5,'My Sheet'!B3,Sheet1:Sheet3!B3,[1]Sheet1!B3,INDIRECT("A1"),LOG10(2),Table1[A1])"#
+        );
+    }
+
+    #[test]
+    fn function_with_space_and_reference_intersection() {
+        assert_eq!(
+            translate("log10 (A1)+LOG10!B2+A1 (C3:D4)", 1, 1, 3, 2),
+            "log10 (B3)+LOG10!C4+B3 (D5:E6)"
         );
     }
 

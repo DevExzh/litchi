@@ -12,6 +12,7 @@
 //! unified writes stage checked scene splices on one `Package::edit()`.
 
 pub(crate) mod children;
+pub(crate) mod connector;
 mod crop;
 mod graphic;
 mod nav;
@@ -57,6 +58,8 @@ struct OdpState {
     odf_options: litchi_odf_common::OpenOptions,
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
+    /// Top-level shape IDs are needed only when connecting named targets.
+    connector_ids: OnceLock<std::collections::HashMap<String, usize>>,
     /// Only internal drawing links need a name-to-page index.
     page_names: OnceLock<std::collections::HashMap<String, usize>>,
     #[cfg(feature = "markdown")]
@@ -189,6 +192,7 @@ impl Odp {
             origin,
             odf_options,
             scene: OnceLock::new(),
+            connector_ids: OnceLock::new(),
             page_names: OnceLock::new(),
             #[cfg(feature = "markdown")]
             markdown_slides: OnceLock::new(),
@@ -229,6 +233,7 @@ impl Odp {
                 origin,
                 odf_options: shared.odf_options,
                 scene: OnceLock::new(),
+                connector_ids: OnceLock::new(),
                 page_names: OnceLock::new(),
                 #[cfg(feature = "markdown")]
                 markdown_slides: OnceLock::new(),
@@ -616,7 +621,12 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        self.add_with_limits(parent, node, &crate::transaction::SemanticLimits::default())
+        self.add_with_limits(
+            parent,
+            node,
+            &crate::transaction::SemanticLimits::default(),
+            false,
+        )
     }
 
     /// Add with the caller's transaction limits.
@@ -625,8 +635,9 @@ impl Odp {
         parent: crate::path::PathArg<'p>,
         node: crate::NewNode<'n>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<(write::WriteCommit, crate::path::Path<'static>)> {
-        write::add_with_limits(self, parent, node, limits)
+        write::add_with_limits(self, parent, node, limits, replay)
     }
 
     /// Remove the selected slides, objects, paragraphs or runs.

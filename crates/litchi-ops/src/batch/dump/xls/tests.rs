@@ -267,12 +267,13 @@ fn without_optional_workbook_keys_the_sheet_settings_still_count() {
     assert_eq!(out.warnings[0].property_wire(), Some("runs"));
 }
 
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
 #[test]
 fn runs_yield_to_pictures_before_sheet_protection() {
     use super::super::replay_cost::assigns;
     use crate::{File, NewNode};
 
-    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
     let mut file = crate::create(FileFormat::Xls).unwrap();
     for anchor in ["D1", "D2"] {
         file = file
@@ -356,5 +357,42 @@ fn oversized_picture_does_not_displace_runs() {
         out.warnings[0]
             .message()
             .contains("pictures beyond replay limits")
+    );
+}
+
+#[test]
+fn retrying_pictures_without_cell_runs_warns_once_per_chart_sheet() {
+    use super::super::xls_pictures;
+    use crate::{File, NewNode};
+
+    let file = crate::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/xls/SimpleChart.xls"),
+    )
+    .unwrap();
+    let File::Xls(book) = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap()
+        .file
+    else {
+        panic!()
+    };
+    let mut out = Out::new(FileFormat::Xls);
+    // Reserve all command slots so the picture forces a plain-cell retry.
+    let slots = SemanticLimits::default().max_operations();
+    out.xls_runs.present = true;
+    assert!(xls_pictures::emit(&mut out, &book, 1, 0, 0, slots));
+    assert!(out.warnings.is_empty());
+    out.xls_runs.present = false;
+    assert!(!xls_pictures::emit(&mut out, &book, 1, 0, 0, slots));
+    assert_eq!(
+        out.warnings
+            .iter()
+            .filter(|w| w.message() == "dump skipped charts on /sheet[1]")
+            .count(),
+        1
     );
 }

@@ -115,6 +115,41 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Sorting XLSX rows
+
+Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B
+from highest to lowest, then by column C from lowest to highest. Add
+`sortHeader=true` to keep the first row in place. A sheet path uses the
+stored cells' extent and assumes a header when the sheet has an auto-filter.
+A range includes its first row by default. For a table, select its entire
+data range, excluding the header and totals.
+
+Hidden rows, including rows excluded by a filter, keep their positions.
+Visible rows with equal keys retain their original order. Numbers and dates
+sort together. Text comparisons ignore case and compare base letters before
+accents. Punctuation and locale-specific ordering can differ from Excel.
+Blanks come last in either direction. If a formula used as a key has no
+cached result, recalculate and save the workbook before sorting.
+
+Values, styles, cached results, notes, comment threads, hyperlinks and
+validation rules follow their cells. Relative references in moved formulas
+adjust to the new location. Row heights move only when the selection covers
+all stored cells in those rows. Cell-bound pictures, shapes and charts that
+fit in one row follow it. The command warns once if a drawing spans rows or
+its anchor cannot move safely.
+
+A sort is refused if it would tear apart a validation rule whose formula has
+relative references, because the cell that the formula counts from would
+no longer be certain. Merged cells and shared or array formulas in the
+selection are refused too.
+
+Formulas outside the selection, fixed-position drawings, conditional formats,
+sparklines, protected ranges, ignored errors and cell watches keep their
+addresses.
+The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
+again after editing the data. Set `sort=none` or pass an empty `sort`
+value to clear the saved setting without rearranging the rows.
+
 ## XLSX column widths
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
@@ -390,7 +425,7 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
-## XLSX shape and picture effects
+## XLSX and XLSB shape and picture effects
 
 Use these properties when adding or editing a shape or picture, for example
 at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
@@ -432,7 +467,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLS and XLSX pictures
+## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -450,18 +485,18 @@ accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
 Reads return numeric crop percentages. Setting `crop=0` removes the crop
 in XLS unless the picture needs to override a workbook default. A picture
-without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
-after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+without a crop returns no crop properties in XLS. XLSX and XLSB report `0,0,0,0`
+after clearing. Both support `opacity` (a fraction from 0 to 1 or a
 percentage such as `75%`) and `decorative` (whether assistive technology
-should skip the image). XLSX reads return opacity as a fraction.
+should skip the image). Both report opacity as a fraction.
 
 An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
 If several pictures share an image, the first add embeds it. Later adds use a
 `cid:` reference to that image in the workbook. Keep those adds in order.
 The add command uses whole cells for position and size. The dump warns once
 per sheet when it omits pictures, offsets within cells, unsupported links or
-other formatting. An XLSX dump skips pictures and warns once per sheet whose
-drawing references images, including fills and fallbacks.
+other formatting. XLSX and XLSB dumps skip pictures and warn once per sheet
+whose drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 

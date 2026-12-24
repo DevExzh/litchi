@@ -663,11 +663,13 @@ pub(super) fn axis_indices(text: &str, count: usize) -> Result<Vec<usize>> {
         return Ok(Vec::new());
     }
     if text.eq_ignore_ascii_case("true") {
-        return Ok(if count > 1 {
-            vec![count - 1]
-        } else {
-            Vec::new()
-        });
+        if count < 2 {
+            return Err(admission::unsupported(
+                "secondaryAxis",
+                "a secondary axis needs a series on the primary axis too",
+            ));
+        }
+        return Ok(vec![count - 1]);
     }
     let mut result = Vec::new();
     for token in text.split(',') {

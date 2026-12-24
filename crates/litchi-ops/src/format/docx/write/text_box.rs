@@ -21,6 +21,44 @@ fn drawing(docx: &Docx, index: u32) -> Result<u32> {
         .ok_or_else(|| refusal("editing a text box requires a unique drawing identifier"))
 }
 
+/// Why the text of a box cannot change when the edit was refused for a table
+/// or a content control. Reads the box only after a refusal.
+pub(in super::super) fn blocked_text(
+    docx: &Docx,
+    index: u32,
+    error: &litchi_docx::document::Error,
+) -> Option<String> {
+    use litchi_docx::{
+        BlockKind,
+        document::{Error::Refused, Refusal},
+    };
+    let Refused {
+        reason: Refusal::ComplexContent,
+        ..
+    } = error
+    else {
+        return None;
+    };
+    let blocks = text_box(docx, index as usize).ok()?.blocks().ok()??;
+    let child = blocks.iter().find_map(|block| match block.kind() {
+        BlockKind::Table => Some("table"),
+        BlockKind::ContentControl => Some("content control"),
+        _ => None,
+    })?;
+    Some(format!(
+        "/body/textbox[{}] contains a {child}, so its text cannot be edited",
+        index + 1
+    ))
+}
+
+fn box_error(docx: &Docx, index: u32, error: litchi_docx::document::Error) -> Error {
+    match blocked_text(docx, index, &error) {
+        Some(message) => Error::new(Code::UnsupportedCapability, message)
+            .with_format(litchi_core::FileFormat::Docx),
+        None => error.into(),
+    }
+}
+
 impl Docx {
     pub(in super::super) fn add_box_paragraph(
         &self,
@@ -28,7 +66,8 @@ impl Docx {
         parent: &Node<'_>,
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
-        let id = drawing(self, parent.address.steps()[1].ordinal)?;
+        let index = parent.address.steps()[1].ordinal;
+        let id = drawing(self, index)?;
         let paragraph = new_paragraph(node.props())?;
         let anchor = self.story_anchor(parent, node.placement())?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
@@ -36,10 +75,13 @@ impl Docx {
             return Err(refusal("a text box requires the owning package"));
         };
         let mut position = None;
-        owner.edit_text_box(id, &mut |tree| {
-            position = Some(tree.insert_paragraph_at(&ElementPath::body(), anchor, &paragraph)?);
-            Ok(())
-        })?;
+        owner
+            .edit_text_box(id, &mut |tree| {
+                position =
+                    Some(tree.insert_paragraph_at(&ElementPath::body(), anchor, &paragraph)?);
+                Ok(())
+            })
+            .map_err(|error| box_error(self, index, error))?;
         let position = position.ok_or_else(|| refusal("the text box has no story"))?;
         let position = added_position(parent, Kind::Paragraph, position)?;
         Ok((
@@ -126,7 +168,7 @@ impl Docx {
             {
                 return Err(error);
             }
-            result?;
+            result.map_err(|error| box_error(self, index, error))?;
         }
         edit.commit(self)
     }
