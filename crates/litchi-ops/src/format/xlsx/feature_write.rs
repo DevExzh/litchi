@@ -86,7 +86,6 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
 mod chart_anchor;
 pub(crate) mod data_bars;
-pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod drawing;
 pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
@@ -1426,24 +1425,11 @@ impl Geometry {
     /// The placement, from `current` (a set) or defaults (an add).
     fn placement(&self, current: Option<Placement>, defaults: [u32; 4]) -> Result<Placement> {
         if let Some(anchor) = &self.anchor {
-            let anchor = anchor.trim().replace('$', "");
-            let rect = match xlsx::Rect::from_a1(&anchor) {
-                Ok(rect) => rect,
-                Err(_) => {
-                    // A single cell spans four columns and two rows.
-                    let cell = litchi_core::selector::CellRef::parse(&anchor)
-                        .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
-                    return Ok(Placement::TwoCell {
-                        from: Marker::cell(cell.column(), cell.row()),
-                        to: Marker::cell(cell.column() + 4, cell.row() + 2),
-                    });
-                },
-            };
-            let start = rect.start();
-            let (end_row, end_column) = rect.end();
+            let [x, y, width, height] = crate::format::workbook::chart::anchor_range(anchor)
+                .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
             return Ok(Placement::TwoCell {
-                from: Marker::cell(start.column().get(), start.row().get()),
-                to: Marker::cell(end_column, end_row),
+                from: Marker::cell(x, y),
+                to: Marker::cell(x + width, y + height),
             });
         }
         let (mut x, mut y, mut width, mut height) = match current {

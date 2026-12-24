@@ -250,11 +250,11 @@ const fn chart_entries() -> [Entry<ChartSetter>; CHART_WRITE_COUNT] {
     entries
 }
 
-pub(crate) static CHART_WRITE_TABLE: crate::format::chart::ChartTable<
-    ChartSetter,
-    CHART_WRITE_COUNT,
-    10,
-> = shared::chart_table(chart_entries(), &[], CHART_FORMAT_START);
+/// The chart property table of a workbook form.
+pub(crate) type Table = shared::ChartTable<ChartSetter, CHART_WRITE_COUNT, 10>;
+
+pub(crate) static CHART_WRITE_TABLE: Table =
+    shared::chart_table(chart_entries(), &[], CHART_FORMAT_START);
 
 pub(crate) const CHART_CAPABILITY_PROPS: &[PropSpec] = &CHART_WRITE_TABLE.props;
 
