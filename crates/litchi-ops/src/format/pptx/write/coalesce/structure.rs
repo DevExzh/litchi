@@ -34,8 +34,14 @@ impl Pptx {
     /// Decline an invalid first item before buffering the rest of a group.
     /// The ordinary command supplies its precise refusal or warning.
     pub(crate) fn starts_shape_group(&self, item: &BatchItem<'_>, limits: &SemanticLimits) -> bool {
+        if crate::format::pptx::animation::candidate(item) {
+            return true;
+        }
         match BatchOp::try_from(item) {
-            Ok(BatchOp::Add { node, .. }) => Addition::parse(&node, limits).is_ok(),
+            Ok(BatchOp::Add { node, .. }) => {
+                crate::format::pptx::animation::kind(node.kind_name())
+                    || Addition::parse(&node, limits).is_ok()
+            },
             Ok(BatchOp::Remove { target }) => {
                 let Some((slide, DirectKind::Shape, ordinal, None)) =
                     target.path().and_then(|p| direct_path(p.path()))
@@ -62,6 +68,9 @@ impl Pptx {
     ) -> Option<(Commit, Paths)> {
         if !self.supports_shape_add() || !self.supports_shape_removal() {
             return None;
+        }
+        if crate::format::pptx::animation::candidate(items.first()?) {
+            return self.direct_animations(items, limits);
         }
         self.check_source_for_write().ok()?;
         let source = self.editable_owner().ok()?;

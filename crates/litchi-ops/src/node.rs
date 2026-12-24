@@ -247,6 +247,8 @@ impl<'f> Node<'f> {
         let format = match self {
             #[cfg(feature = "xlsx")]
             Self::Xlsx(node) => node.props_for(Some(key.name()))?,
+            #[cfg(feature = "pptx")]
+            Self::Pptx(node) => node.key_format(key.name())?,
             #[cfg(feature = "xlsb")]
             Self::Xlsb(node) => node.props_for(Some(key.name()))?,
             #[allow(unreachable_patterns)]

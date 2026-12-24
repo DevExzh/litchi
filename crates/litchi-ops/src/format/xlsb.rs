@@ -57,6 +57,7 @@ mod children;
 pub(crate) mod create;
 mod dump;
 mod feature_write;
+pub(crate) use feature_write::table::is_range;
 mod features;
 mod header;
 mod merge_write;

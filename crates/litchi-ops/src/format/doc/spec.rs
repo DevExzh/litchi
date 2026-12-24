@@ -490,70 +490,8 @@ const fn read(name: &'static str, ty: ValueType) -> PropSpec {
 /// `/styles`: the number of styles.
 pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 
-/// A style, in the DOCX style order: identity and UI flags,
-/// then the style's own character properties, then its own paragraph
-/// properties. Values are the style's direct `UPX` properties, never the
-/// inherited chain.
-pub(crate) static STYLE_PROPS: &[PropSpec] = &[
-    read("id", ValueType::Text),
-    read("name", ValueType::Text),
-    read("type", ValueType::Token(&STYLE_TYPE)),
-    read("default", ValueType::Bool),
-    read("basedOn", ValueType::Text),
-    read("next", ValueType::Text),
-    read("linked", ValueType::Text),
-    read("autoRedefine", ValueType::Bool),
-    read("hidden", ValueType::Bool),
-    read("qFormat", ValueType::Bool),
-    read("uiPriority", ValueType::Int),
-    read("semiHidden", ValueType::Bool),
-    read("unhideWhenUsed", ValueType::Bool),
-    read("locked", ValueType::Bool),
-    read("customStyle", ValueType::Bool),
-    read("font", ValueType::Text),
-    read("font.ea", ValueType::Text),
-    read("font.cs", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("size.cs", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("bold", ValueType::Bool),
-    read("bold.cs", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("italic.cs", ValueType::Bool),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("underline", ValueType::Token(&UNDERLINE)),
-    read("strike", ValueType::Bool),
-    read("dstrike", ValueType::Bool),
-    read("caps", ValueType::Bool),
-    read("smallCaps", ValueType::Bool),
-    read("vanish", ValueType::Bool),
-    read("highlight", ValueType::Token(&HIGHLIGHT)),
-    read("superscript", ValueType::Bool),
-    read("subscript", ValueType::Bool),
-    read("charSpacing", ValueType::Length(SIGNED_POINTS)),
-    read("align", ValueType::Token(&ALIGNMENT)),
-    read("spaceBefore", ValueType::Length(SPACING)),
-    read("spaceAfter", ValueType::Length(SPACING)),
-    read("firstLineIndent", ValueType::Length(SIGNED_POINTS)),
-    read("leftIndent", ValueType::Length(SIGNED_POINTS)),
-    read("rightIndent", ValueType::Length(SIGNED_POINTS)),
-    read("outlineLvl", ValueType::Int),
-    read("keepNext", ValueType::Bool),
-    read("keepLines", ValueType::Bool),
-    read("pageBreakBefore", ValueType::Bool),
-    read("basedOn.path", ValueType::Text),
-    read("widowControl", ValueType::Bool),
-    read("contextualSpacing", ValueType::Bool),
-    read("spaceBeforeAuto", ValueType::Bool),
-    read("spaceAfterAuto", ValueType::Bool),
-    read("suppressLineNumbers", ValueType::Bool),
-    read("suppressAutoHyphens", ValueType::Bool),
-    read("kinsoku", ValueType::Bool),
-    read("wordWrap", ValueType::Bool),
-    read("overflowPunct", ValueType::Bool),
-    read("topLinePunct", ValueType::Bool),
-    read("autoSpaceDE", ValueType::Bool),
-    read("autoSpaceDN", ValueType::Bool),
-];
+mod style;
+pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
 /// `/numbering`: the numbers of list definitions and instances.
 pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
@@ -1265,6 +1203,7 @@ const _: () = assert!(
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
     "num",
+    "style",
     "footnote",
     "endnote",
     "document",
@@ -1282,9 +1221,26 @@ pub(crate) const SETTABLE: &[&str] = &[
     "equation",
 ];
 /// Elements the unified DOC writer creates.
-pub(crate) const ADDABLE: &[&str] = &["num", "p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const ADDABLE: &[&str] = &[
+    "num",
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+];
 /// Elements the unified DOC writer removes.
-pub(crate) const REMOVABLE: &[&str] = &["p", "r", "hyperlink", "bookmark", "tab", "equation"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "style",
+    "p",
+    "r",
+    "hyperlink",
+    "bookmark",
+    "tab",
+    "equation",
+];
 
 /// A gap for an OfficeCLI Word element the table has no kind for:
 /// naming it is `unsupported_capability`.

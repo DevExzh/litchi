@@ -436,7 +436,7 @@ impl Edit {
         self.set_character_fragment(target, value.property(), fragment, true, true)
     }
 
-    fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
+    pub(super) fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
         let ops = value.property().opcodes();
         match value {

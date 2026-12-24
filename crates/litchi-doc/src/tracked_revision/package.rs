@@ -50,6 +50,8 @@ mod layout;
 mod lists;
 mod pictures;
 mod properties;
+mod styles;
+pub(crate) use styles::StyleUsers;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;
@@ -1914,16 +1916,7 @@ impl RevisionEditor {
     /// other FIB entry that may refer to their original storage.
     pub(crate) fn publish_font_table(&mut self, table: &[u8]) -> Result<()> {
         crate::parts::fonts::FontTable::parse(table)?;
-        let mut candidate = self.clone();
-        append_table_block(
-            &mut candidate.word,
-            &mut candidate.table,
-            crate::parts::fonts::FIB_INDEX,
-            table,
-        )?;
-        candidate.commit()?;
-        *self = candidate;
-        Ok(())
+        self.publish_table(crate::parts::fonts::FIB_INDEX, table)
     }
 
     /// The bytes of one FIB-pointed table-stream structure, `None` when the

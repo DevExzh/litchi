@@ -331,6 +331,21 @@ impl SheetHandle {
         }
     }
 
+    /// Whether this worksheet holds structured tables, without reading them
+    /// from a source file.
+    pub(crate) fn has_tables(&self) -> bool {
+        match self {
+            Self::Source { sheet, .. } => sheet.has_tables(),
+            handle => handle.worksheet_position().is_some_and(|i| {
+                handle.eager().is_ok_and(|book| {
+                    book.structured_tables()
+                        .binary_search_by_key(&i.get(), |(sheet, _)| *sheet)
+                        .is_ok()
+                })
+            }),
+        }
+    }
+
     /// Return this worksheet's structured tables.  The leaf remains the sole
     /// parser and owns any source-side semantic cache.
     pub(crate) fn tables(&self) -> Result<Vec<Table>> {

@@ -4,6 +4,9 @@ use super::{
     dispatch,
 };
 
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+use crate::format::chart::defaults::Notices;
+
 // A transaction keeps its original failure until the isolated attempt
 // rolls back. Restore the wire spelling after that rollback, before retry.
 fn wire_error(item: &BatchItem<'_>, error: Error) -> Error {
@@ -35,17 +38,47 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let notices = Notices::begin();
         let (path, changed) = edit
             .isolated(|edit| dispatch(format, edit, verb, item))
             .map_err(|error| wire_error(item, error))?;
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let warnings = notices.collect(item.props.as_ref(), index);
         Applied {
             path: path.map(Box::new),
             changed,
+            #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+            warnings,
+            #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
             warnings: Box::default(),
             found: 0,
         }
         .with_matched(edit.take_matched())
     };
+    #[cfg(feature = "xlsx")]
+    if result.changed
+        && edit.skipped_sort_anchors()
+        && let Some((key, _)) = item
+            .props
+            .as_ref()
+            .and_then(|props| props.iter().find(|(k, _)| k.eq_ignore_ascii_case("sort")))
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(
+                Code::UnsupportedElement,
+                "sort left drawing objects in place that span rows or have unsafe anchors",
+            )
+            .with_property_wire(key.as_str())
+            .with_format(litchi_core::FileFormat::Xlsx)
+            .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
     #[cfg(feature = "ppt")]
     if result.changed
         && let Some(message) = edit.preview_warning()
@@ -54,6 +87,21 @@ pub(super) fn apply_item(
         warnings.push(
             Error::new(Code::StalePreview, message)
                 .with_format(litchi_core::FileFormat::Ppt)
+                .with_item(index),
+        );
+        return Ok(Applied {
+            warnings: warnings.into_boxed_slice(),
+            ..result
+        });
+    }
+    #[cfg(feature = "xlsb")]
+    if result.changed
+        && let Some(message) = edit.dropped_warning()
+    {
+        let mut warnings = result.warnings.into_vec();
+        warnings.push(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb)
                 .with_item(index),
         );
         return Ok(Applied {
@@ -92,8 +140,12 @@ fn apply_skipping(
                 found: 0,
             });
         }
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let notices = Notices::begin();
         let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
             Ok((path, changed)) => {
+                #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+                notices.append(props, index, &mut warnings);
                 return Ok(Applied {
                     path: path.map(Box::new),
                     changed,
@@ -141,7 +193,28 @@ fn apply_skipping(
             },
             _ => error,
         };
-        let Some(rest) = props.and_then(|props| without_refused(format, props, &error)) else {
+        // A table cannot be made without its range, so the refusal of the
+        // range is the error of the command.
+        #[cfg(feature = "xlsb")]
+        let vital = format == Some(litchi_core::FileFormat::Xlsb)
+            && verb == Verb::Add
+            && (item.kind.as_deref()).is_some_and(|kind| {
+                kind.eq_ignore_ascii_case("table") || kind.eq_ignore_ascii_case("listobject")
+            })
+            && (error.property_wire()).is_some_and(crate::format::xlsb::is_range);
+        #[cfg(not(feature = "xlsb"))]
+        let vital = false;
+        // A repeated chart format key can be skipped on add to keep the chart.
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        let error = if verb == Verb::Add && Notices::is_duplicate() {
+            error.caused_by_argument(Code::UnsupportedProperty)
+        } else {
+            error
+        };
+        let rest = props
+            .filter(|_| !vital)
+            .and_then(|props| without_refused(format, props, &error));
+        let Some(rest) = rest else {
             // The command failed for another reason after skipping: the
             // error is that of the reduced command, so it carries what was
             // skipped (`Error::warnings`) rather than hiding the cause.
@@ -193,7 +266,7 @@ pub(super) fn style_warning<'a>(
 
 /// `props` without the property `error` refused, when `error` is an
 /// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(
+pub(super) fn without_refused<'a>(
     format: Option<litchi_core::FileFormat>,
     props: &Props<'a>,
     error: &Error,
@@ -208,6 +281,13 @@ fn without_refused<'a>(
         // alias, or something that is not one of the props: never guess.
         return None;
     }
+    // A chart rejects the later assignment. Keep the first when the
+    // rejected spelling occurs more than once, just as for two aliases.
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+    let mut keep_first =
+        Notices::is_duplicate() && props.iter().filter(|(k, _)| skipped(k)).nth(1).is_some();
+    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+    let mut keep_first = false;
     // RTF diagnoses repeated assignments. Retry with the last spelling
     // and value so a repeated key does not lose both assignments.
     let mut remaining = if format == Some(litchi_core::FileFormat::Rtf) {
@@ -220,7 +300,7 @@ fn without_refused<'a>(
         props
             .iter()
             .filter(|(key, _)| {
-                if !skipped(key) {
+                if !skipped(key) || std::mem::take(&mut keep_first) {
                     return true;
                 }
                 remaining = remaining.saturating_sub(1);

@@ -54,6 +54,9 @@ impl Pptx {
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
         self.admit_remove_owner()?;
+        if super::write::request::target_kind(&target) == Some(super::spec::Kind::Animation) {
+            return self.edit_animation(&target, None, limits);
+        }
         if let Some(commit) = self.try_remove_smartart_node(&target, limits)? {
             return Ok(commit);
         }
@@ -98,7 +101,30 @@ impl Pptx {
                             edit.remove_slide(Position::new(slide))?;
                         },
                         Target::Shape { slide, position } => {
-                            edit.remove_shape(Position::new(slide), position)?;
+                            if let Err(err) = edit.remove_shape(Position::new(slide), position) {
+                                // Dropping an animated picture can require a relationship
+                                // edit beyond the source-local slide operation.
+                                if operations == 1
+                                    && err
+                                        .refusal()
+                                        .is_some_and(|r| r.operation() == "slide_order")
+                                    && let Some(handle) = self.slide_scene(slide)?.and_then(|s| {
+                                        s.shape(Position::new(position)).ok().flatten()
+                                    })
+                                    && let Some(id) = handle.view().id()
+                                    && self
+                                        .animation_effects(slide)?
+                                        .iter()
+                                        .any(|p| p.timing.shape_id == id)
+                                {
+                                    let mut native = self
+                                        .eager_base(&source)?
+                                        .edit_with_options(opened_edit_options(native_limit))?;
+                                    native.remove_shape(Position::new(slide), position)?;
+                                    return self.commit_native(source, native);
+                                }
+                                return Err(err.into());
+                            }
                         },
                     }
                 }

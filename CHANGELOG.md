@@ -10,11 +10,22 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
+- PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
+- DOCX users can add, edit, remove and replay text and picture watermarks across section headers.
+- ODS and FODS users can insert, remove and move rows and columns in filtered sheets and keep database ranges with sheets they rename, move or copy.
+- XLSX users can sort a sheet or range by multiple columns, keep a header row and read or clear the saved sort order.
+- XLSX users can remove cells and ranges, shift cells left or up, and insert or delete whole rows and columns with updates to ordinary A1 references across sheets.
+- RTF users can create tables with data, column widths and borders, insert rows, append cells, and remove rows or tables. Dumps keep body tables in paragraph order.
+- PPTX `get` shows inherited text formatting and its sources on shapes, placeholders and runs, including table cells, plus theme names and presentation statistics at `/`.
+- ODP and FODP users can add, edit and remove lines and connectors, attach endpoints to shapes, and replay slides, text boxes and connectors from a dump.
 - XLS users can read, write and replay rich text in cells and edit underline and strikethrough on individual runs.
 - XLSX users can create tables over cell ranges, with headings, a style and a totals row, and remove tables while keeping their cells. Editing a heading cell renames the table column.
 - DOCX users can format whole paragraphs with `bold`, `size`, `color` and other run settings, edit the paragraphs of text boxes, address elements by their stored identifiers, and list content controls and form fields with `view forms`. `formula` is accepted wherever an equation takes `latex`. In `litchi-docx`, `text_box_stories()` returns the text boxes with their stories, `edit_text_box` edits one, `format_body_paragraph_runs` formats the runs of a paragraph, and `Refusal::TextBoxCopies` reports stored copies that differ.
 - In `litchi_xlsb::sheet::settings`, `Edit::set_sizes` applies a list of `Resize` requests and reports which changed the sheet. Atomic and best-effort XLSB batches can update thousands of heights, widths and cell values within the existing undo history limit.
+- DOCX field edits preserve nested fields and store instructions without running commands or loading external content. `query field` lists nested fields, and `query toc` includes cached page numbers.
 - DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
+- XLS users can reposition existing legends, change chart and plot fills, and edit blank-cell display, pie and doughnut settings, bubble scale and 3-D series spacing. Dumps warn about omitted charts.
 - XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
@@ -32,7 +43,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSX users can rename unreferenced tables, fit columns to formatted values and set the validation dropdown flag. XLSX dumps warn about omitted tables, column layout and print titles. XLSX and XLSB column edits keep column ranges ordered and disjoint.
+- XLSB users can create and rename tables, edit column headings and table styles, and read totals functions and labels. Setting a heading cell renames its column; clearing it or giving two columns the same name is refused. Dumps warn when they omit tables.
 - XLSB users can replace embedded pictures in place, move pictures while keeping their sub-cell offsets, and set rows and columns to repeat on every printed page.
+- XLSB users can set shadow, glow, soft edge, reflection, gradient fill and link of shapes and pictures, and crop pictures or change their opacity. XLSB dumps warn once per sheet about pictures they skip.
 - XLSB users can set sheet gridlines, headings, paper size, page fitting and margins, and read manual page breaks and sheet protection details.
 - DOCX users can set fonts, kerning, shading, borders, emphasis marks, direction and vertical alignment on runs, set the font of a whole paragraph, and add borders, shading and East Asian line breaking to styles. Dumps replay these properties and warn when a shading color loses its theme reference. Long documents with many formatted runs now replay in one batch.
 - ODS and FODS users can format shape text, alignment and margins, adjust picture opacity, and set shadows on shapes and pictures.
@@ -497,6 +510,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
 - DOC dumps with many formatted paragraphs and runs replay faster in atomic batches.
@@ -508,6 +522,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Moved `litchi_iwa_protos::{chart_arrangement_codec, chart_data_codec, chart_grid_creation_codec, chart_metadata_codec}` to `litchi_iwa_codecs::chart::{arrangement, data, grid_creation, metadata}` and `litchi_iwa_protos::{keynote_chart_axis_title_codec, keynote_chart_axis_value_settings_codec, keynote_chart_caption_codec, keynote_chart_caption_graph_codec, keynote_chart_legend_codec, keynote_chart_title_codec}` to `litchi_iwa_codecs::chart::{axis_title, axis_value_settings, caption, caption_graph, legend, title}`. The shared `litchi_iwa_protos::chart_caption_codec` path also moves to `litchi_iwa_codecs::chart::caption`.
 - Moved `litchi_iwa_protos::{annotation_author_codec, comment_storage_codec}` to `litchi_iwa_codecs::text::{annotation_author, comment_storage}`, `litchi_iwa_protos::{drawable_parent_codec, drawable_container_codec, image_adjustments_codec, movie_playback_codec, shape_properties_codec, shape_style_codec}` to `litchi_iwa_codecs::drawable::{parent, container, image_adjustments, movie_playback, shape_properties, shape_style}`, `litchi_iwa_protos::chart_style_codec` to `litchi_iwa_codecs::chart::style` and `litchi_iwa_protos::{theme_codec, theme_presets_codec}` to `litchi_iwa_codecs::theme::{archive, presets}`.
 - Moved `litchi_iwa_protos::hyperlink_codec` to `litchi_iwa_codecs::text::hyperlink` and `litchi_iwa_protos::number_attachment_codec` to `litchi_iwa_codecs::text::number_attachment`.
+- Reading and searching large PPTX tables takes time in proportion to the number of cells, and so do batches that set the text, fill, paragraphs or runs of many cells.
 - PPTX batches apply shape fills, additions, removals and paragraph formatting faster. Gradient and shadow edits preserve PowerPoint’s scaling, rotation and alignment settings, and paint warnings identify the source slide.
 - **Breaking:** Rust date APIs use `jiff` types in place of `chrono` types. In `litchi-core`, `Timestamp::Utc`, `utc()` and `From` use `jiff::Timestamp`; `Timestamp::Unzoned`, `unzoned()` and `From` use `jiff::civil::DateTime`; `naive()` returns `Option<jiff::civil::DateTime>`; and the new `Timestamp::Extended` holds leap seconds, local years outside −9999 to 9999 and UTC instants outside `jiff::Timestamp` (from 9999-12-30T22:00:01Z on, for example), for which `utc()` and `unzoned()` return `None` and `clock()` returns every field; `naive()` returns `None` only for leap seconds and years outside −9999 to 9999. In `litchi-odf-common`, `datatype::Date` uses `jiff::civil::Date` (years −9999 to 9999 only), `datatype::DateTime` uses `litchi_core::metadata::OffsetDateTime`, `datatype::Duration` uses `jiff::SignedDuration`, and `DurationValue::to_chrono()` is now `to_signed_duration()`. In `litchi-odt`, `DateValue::Date` and `DateValue::DateTime` follow those types and the new `DateValue::ExtendedDate` holds wider years. In `litchi-ole-common`, the `Metadata` times and `FileTime::{date_time, from_date_time}` use `jiff::Timestamp`, and `Metadata::edit_time` and `FileTime::{duration, from_duration}` use `jiff::SignedDuration`. In `litchi-ooxml-common`, `custom::Value::Time` and the conversions into `Value`, `W3c` and `DateTime` use `jiff::Timestamp`, and the new `Value::ExtendedTime` holds leap seconds and later instants.
 - Debug builds of this repository are faster and smaller: they keep only file names and lines for backtraces, and generated iWork sources are reused. A `release-fast` profile and an opt-in sccache setup are described in `docs/development.md`; the `profiling` profile now keeps line tables only.
@@ -852,6 +867,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODF files whose manifest states no version, or only on its root entry, keep it that way when litchi rewrites the package. litchi stated version 1.3, and LibreOffice then refused files of another version.
+- DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
+- DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.
+- XLS conversions now index shared strings correctly. Text and formatting edits repair placeholder indexes in older Litchi workbooks.
 - DOCX, PPTX, XLSX and XLSB edits preserve shared parts when another relationship uses different letter case or points to the part from the package root.
 - XLSB accepts the first custom number format in a workbook, validates new format codes and follows Excel’s icon order. Conversions to XLSB retain more conditional formats and long validation lists, and the CLI counts losses by sheet and content type.
 - ODS and FODS preserve significant spaces, tabs and line breaks in cells, formatted runs and comments.

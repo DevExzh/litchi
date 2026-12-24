@@ -207,18 +207,20 @@ fn write_override<T: XmlSink>(xml: &mut T, value: &Override) {
 /// Returns an error when input violates DrawingML constraints, exceeds a configured
 /// bound, or an underlying XML, MCE, I/O, or formatting operation fails.
 pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
-    let parsed = parse(xml, "theme", limits)?;
-    let colors = parsed
-        .colors
-        .ok_or_else(|| invalid("theme has no color palette"))?;
-    let fonts = parsed
-        .fonts
-        .ok_or_else(|| invalid("theme has no font set"))?;
-    Ok(Theme {
-        name: parsed.name.unwrap_or_default(),
-        colors,
-        fonts,
-    })
+    producer_theme(xml, limits, ReadMode::Document, false).map(|(theme, _)| theme)
+}
+
+/// Parse a complete document theme and retain the optional format scheme name.
+/// Unlike [`read_with_format_scheme`], this enforces the same palette and
+/// font constraints as [`read`].
+///
+/// # Errors
+/// Returns the same validation and resource errors as [`read`].
+pub fn read_document_with_format_scheme(
+    xml: &[u8],
+    limits: Limits,
+) -> Result<(Theme, Option<String>)> {
+    producer_theme(xml, limits, ReadMode::Document, true)
 }
 
 /// Read a producer theme for a targeted scheme replacement. Empty
@@ -228,7 +230,7 @@ pub fn read(xml: &[u8], limits: Limits) -> Result<Theme> {
 /// # Errors
 /// Rejects missing schemes, invalid namespace declarations and exceeded limits.
 pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
-    producer_theme(xml, limits, ReadMode::Edit).map(|(theme, _)| theme)
+    producer_theme(xml, limits, ReadMode::Edit, false).map(|(theme, _)| theme)
 }
 
 /// Read the available theme properties and formatting scheme name.
@@ -238,11 +240,16 @@ pub fn read_for_edit(xml: &[u8], limits: Limits) -> Result<Theme> {
 /// # Errors
 /// Returns an error for an invalid theme or an exceeded input limit.
 pub fn read_with_format_scheme(xml: &[u8], limits: Limits) -> Result<(Theme, Option<String>)> {
-    producer_theme(xml, limits, ReadMode::Properties)
+    producer_theme(xml, limits, ReadMode::Properties, true)
 }
 
-fn producer_theme(xml: &[u8], limits: Limits, mode: ReadMode) -> Result<(Theme, Option<String>)> {
-    let parsed = parse_part(xml, "theme", limits, mode)?;
+fn producer_theme(
+    xml: &[u8],
+    limits: Limits,
+    mode: ReadMode,
+    capture_format: bool,
+) -> Result<(Theme, Option<String>)> {
+    let parsed = parse_part(xml, "theme", limits, mode, capture_format)?;
     Ok((
         Theme {
             name: parsed.name.unwrap_or_default(),
@@ -508,7 +515,7 @@ pub fn read_override(xml: &[u8], limits: Limits) -> Result<Override> {
 /// # Errors
 /// Rejects malformed theme markup, invalid bindings and exceeded limits.
 pub fn validate_retained_override(xml: &[u8], limits: Limits) -> Result<()> {
-    parse_part(xml, "themeOverride", limits, ReadMode::Edit).map(|_| ())
+    parse_part(xml, "themeOverride", limits, ReadMode::Edit, false).map(|_| ())
 }
 
 /// Replace a direct `clrScheme` or `fontScheme` child of `themeElements`.
@@ -1037,6 +1044,7 @@ enum ReadMode {
 #[derive(Default)]
 struct Parsed {
     mode: ReadMode,
+    capture_format: bool,
     format_scheme: Option<String>,
     name: Option<String>,
     colors: Option<Palette>,
@@ -1101,10 +1109,16 @@ fn is_font_face_parent(stack: &[Frame]) -> bool {
 }
 
 fn parse(xml: &[u8], root_name: &str, limits: Limits) -> Result<Parsed> {
-    parse_part(xml, root_name, limits, ReadMode::Document)
+    parse_part(xml, root_name, limits, ReadMode::Document, false)
 }
 
-fn parse_part(xml: &[u8], root_name: &str, limits: Limits, mode: ReadMode) -> Result<Parsed> {
+fn parse_part(
+    xml: &[u8],
+    root_name: &str,
+    limits: Limits,
+    mode: ReadMode,
+    capture_format: bool,
+) -> Result<Parsed> {
     let limits = limits.validate()?;
     if xml.len() > limits.max_xml_bytes {
         return Err(limit(LimitKind::XmlBytes, xml.len(), limits.max_xml_bytes));
@@ -1129,6 +1143,7 @@ fn parse_part(xml: &[u8], root_name: &str, limits: Limits, mode: ReadMode) -> Re
     let mut stack: Vec<Frame> = Vec::new();
     let mut parsed = Parsed {
         mode,
+        capture_format,
         ..Parsed::default()
     };
     let mut palette_name = String::new();
@@ -1336,7 +1351,7 @@ fn open(
             minor: None,
             target: None,
         });
-    } else if parsed.mode == ReadMode::Properties
+    } else if parsed.capture_format
         && drawingml
         && depth == scheme_depth
         && local == b"fmtScheme"

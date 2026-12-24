@@ -22,6 +22,8 @@ mod ppt_chart;
 mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]
 mod xls_picture;
+#[path = "cli/xls_string_index.rs"]
+mod xls_string_index;
 #[path = "cli/xlsb_conversion.rs"]
 mod xlsb_conversion;
 

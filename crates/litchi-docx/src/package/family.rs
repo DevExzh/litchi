@@ -85,10 +85,7 @@ macro_rules! graph_family {
     ($what:literal) => {
         crate::package::family::graph_family!($what, own_limits);
 
-        #[doc = concat!(
-            "The configured budgets of the ", $what, " family. It has none of its ",
-            "own yet: the package's open limits bound every part it reads."
-        )]
+        #[doc = concat!("The ", $what, " family uses the package's open limits for every part it reads.")]
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         #[non_exhaustive]
         pub enum LimitKind {}
@@ -98,64 +95,16 @@ macro_rules! graph_family {
                 match *self {}
             }
         }
-
     };
     // A family that declares its own `LimitKind`.
     ($what:literal, own_limits) => {
-        #[doc = concat!(
-            "A replayable ", $what, " change: the exact before and after state of ",
-            "every part and relationship the edit changed. Apply it with the ",
-            "family's `Package::apply_*` to a package holding the before state; ",
-            "[`Patch::inverse`] restores it."
-        )]
-        #[derive(Clone, Default, PartialEq)]
-        pub struct Patch(pub(crate) crate::package::graph_patch::GraphPatch);
-
-        impl Patch {
-            /// Whether applying the patch changes nothing.
-            #[must_use]
-            pub fn is_noop(&self) -> bool {
-                self.0.is_noop()
-            }
-
-            /// The patch that restores the before state.
-            #[must_use]
-            pub fn inverse(&self) -> Self {
-                Self(self.0.inverse())
-            }
-        }
-
-        impl std::fmt::Debug for Patch {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.debug_tuple("Patch").field(&self.0).finish()
-            }
-        }
-
-        #[doc = concat!("A published ", $what, " change: the new package, its patch and diagnostics.")]
-        pub type Commit = litchi_core::edit::Commit<crate::Package, Patch>;
-
-        pub use litchi_core::edit::Diagnostics;
-
-        #[doc = concat!("The error of the ", $what, " family: the crate's error.")]
-        pub type Error = crate::Error;
-
-        #[doc = concat!("Result of the ", $what, " family.")]
-        pub(crate) type Result<T> = std::result::Result<T, Error>;
-
-        #[allow(dead_code, reason = "a family with its own publication path commits without staging")]
-        fn commit_staged(staged: crate::package::family::Staged) -> Result<Commit> {
-            let (package, patch, diagnostics) = staged.commit()?;
-            Ok(Commit::new(package, Patch(patch), diagnostics))
-        }
-
-        fn apply_patch(
-            package: &crate::Package,
-            patch: &Patch,
-            operation: &'static str,
-        ) -> Result<Commit> {
-            let (package, diagnostics) = package.apply_graph_patch(&patch.0, operation)?;
-            Ok(Commit::new(package, patch.clone(), diagnostics))
-        }
+        litchi_opc::graph_family!(
+            $what,
+            crate::package::graph_patch::GraphPatch,
+            crate::Package,
+            crate::package::family::Staged,
+            crate::Error
+        );
     };
 }
 

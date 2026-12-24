@@ -389,7 +389,7 @@ fn raw_layer_verbs_answer_by_package() {
         );
         assert_eq!(
             capabilities.verb(Verb::Dump).is_supported(),
-            !matches!(format, FileFormat::Odp | FileFormat::Ppt),
+            format != FileFormat::Ppt,
             "{format:?}"
         );
         for verb in [

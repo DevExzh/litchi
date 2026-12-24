@@ -5,6 +5,27 @@ use crate::format::xlsx::{BatchStage, Outcomes};
 use crate::{BatchItem, File};
 
 impl Edit {
+    pub(crate) fn shift_cells(
+        &mut self,
+        path: crate::path::PathArg<'_>,
+        up: bool,
+    ) -> crate::Result<()> {
+        // The batch dispatcher has checked the operation limit and isolated
+        // this command, including flushing earlier pending edits.
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        let File::Xlsx(handle) = &self.current else {
+            return Err(super::pending());
+        };
+        let (step, ()) = wrap_xlsx(handle, handle.shift_cells(path, up, &limits)?, ())?;
+        self.admit_published(step, Vec::new())?;
+        self.operations += 1;
+        Ok(())
+    }
+
     /// A staging refusal gives the precise boundary. Only a failure at
     /// publication needs probes. Discard every probe, so no partial result
     /// can split a successful run of scalar cells into smaller history steps.

@@ -1643,6 +1643,72 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "legend": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend.overlay": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "chartFill": {
+          "type": "string",
+          "aliases": [
+            "chartareafill"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "plotFill": {
+          "type": "string",
+          "aliases": [
+            "plotareafill"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapdepth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstSliceAngle": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "explosion": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "holeSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bubbleScale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dispBlanksAs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

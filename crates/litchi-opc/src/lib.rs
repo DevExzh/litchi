@@ -50,6 +50,7 @@ pub mod members;
 pub mod package;
 pub mod packuri;
 pub mod part;
+pub mod patch;
 mod payload;
 pub mod phys_pkg;
 pub mod pkgreader;

@@ -600,16 +600,26 @@ impl SourceBackedPresentation {
     /// Returns typed source, execution, limit, relationship or XML errors.
     pub fn theme(&self) -> Result<Option<litchi_drawingml::theme::Theme>> {
         super::with_fences(&self.inner, || {
-            let root = &self.inner._presentation;
-            let target = match crate::shape::theme::package::theme_target(root.rels())? {
-                Some(uri) => uri,
-                None => match self.first_master_theme(&master_targets(&self.inner, root)?)? {
-                    Some(uri) => uri,
-                    None => return Ok(None),
-                },
-            };
-            self.load_theme(&target).map(Some)
+            self.theme_uri()?
+                .map(|target| self.load_theme(&target))
+                .transpose()
         })
+    }
+
+    /// URI of the presentation theme, falling back to the first master.
+    ///
+    /// # Errors
+    /// Reports a changed source or an invalid master relationship.
+    pub fn presentation_theme_uri(&self) -> Result<Option<PackURI>> {
+        super::with_fences(&self.inner, || self.theme_uri())
+    }
+
+    fn theme_uri(&self) -> Result<Option<PackURI>> {
+        let root = &self.inner._presentation;
+        match crate::shape::theme::package::theme_target(root.rels())? {
+            Some(uri) => Ok(Some(uri)),
+            None => self.first_master_theme(&master_targets(&self.inner, root)?),
+        }
     }
 
     // The relationship table identifies the theme without inflating the

@@ -12,7 +12,9 @@ use super::{
 use crate::Result;
 
 impl Effect {
-    pub(in crate::animations) fn from_preset_parts(class: &str, id: u32) -> Self {
+    /// Resolve a preset in its native class, retaining unrecognized combinations.
+    #[must_use]
+    pub fn from_preset_parts(class: &str, id: u32) -> Self {
         match (class, id) {
             ("entr", 1) => Self::Appear,
             ("entr", 2) => Self::FlyIn,
@@ -210,7 +212,7 @@ impl Restart {
         }
     }
 
-    pub(in crate::animations) const fn as_str(self) -> &'static str {
+    pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Always => "always",
             Self::WhenNotActive => "whenNotActive",
@@ -354,7 +356,7 @@ impl SyncBehavior {
 }
 
 impl Repeat {
-    pub(in crate::animations) fn write_value(self) -> String {
+    pub(crate) fn write_value(self) -> String {
         match self {
             Self::Finite(value) => value.to_string(),
             Self::Indefinite => "indefinite".to_string(),

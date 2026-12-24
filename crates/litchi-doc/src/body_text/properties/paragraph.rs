@@ -84,6 +84,31 @@ pub enum ParagraphValue {
 }
 
 impl ParagraphValue {
+    pub(in crate::body_text) fn style_fragment(
+        self,
+        group: &[u8],
+    ) -> Result<(&'static [u16], Vec<u8>)> {
+        if self.decoration() {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        let mut bytes = Vec::new();
+        self.encode_physical(&mut bytes);
+        let line = if matches!(self, Self::LineRule(_)) {
+            ParagraphProperties::from_sprm(group)
+                .map_err(Error::Invalid)?
+                .line_spacing
+        } else {
+            None
+        };
+        if line == Some(i16::MIN) {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        }
+        self.encode(&mut bytes, line)?;
+        crate::parts::styles::validate_paragraph_style_sprms(&bytes, 0, false)
+            .map_err(Error::Invalid)?;
+        Ok((self.opcodes(), bytes))
+    }
+
     pub(crate) fn decoration(&self) -> bool {
         self.compound()
             || matches!(
@@ -97,7 +122,7 @@ impl ParagraphValue {
 
     // Word 97 physical and later logical variants describe the same
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
-    fn opcodes(self) -> &'static [u16] {
+    pub(in crate::body_text) fn opcodes(self) -> &'static [u16] {
         match self {
             Self::List { .. } => &[
                 crate::sprm_operations::SPRM_P_ILVL,

@@ -13,18 +13,26 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(feature = "odp")]
+mod odp;
 #[cfg(feature = "ods")]
 mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf;
 use presentation::presentation;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
 mod charts;
 #[cfg(feature = "xlsx")]
 mod data_bars;
+#[cfg(feature = "xlsx")]
+mod sorts;
 #[cfg(feature = "xlsb")]
 mod xlsb;
 #[cfg(feature = "xlsx")]
@@ -143,7 +151,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx => Some(Plan::Presentation),
+        FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -169,12 +177,20 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes.
+    /// placeholders and shapes. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
+        self.dump_with(true)
+    }
+
+    // A DOC dump over the batch item limit is repeated without styles, so
+    // that the references to them go too.
+    fn dump_with(&self, doc_styles: bool) -> Result<Dump> {
+        #[cfg(not(feature = "doc"))]
+        let _ = doc_styles;
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -190,6 +206,10 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "doc")]
+        {
+            out.doc_styles = doc_styles && format == FileFormat::Doc;
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
@@ -219,21 +239,32 @@ impl File {
                 owner.ensure_current()?;
                 result?;
                 if let Some(body) = docx.cached_body() {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "doc")]
+                if out.doc_styles
+                    && out.items.len()
+                        > crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    return self.dump_with(false);
+                }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
                     && let Some(body) = docx.cached_body()
                 {
-                    docx::finish(&mut out, body)?;
+                    docx::finish(&mut out, body, docx)?;
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
-            (Plan::Presentation, _) => presentation(&mut out, &root, format)?,
+            (Plan::Presentation, _) => match &root {
+                #[cfg(feature = "odp")]
+                Node::Odp(slides) => odp::presentation(&mut out, slides)?,
+                _ => presentation(&mut out, &root, format)?,
+            },
         }
         #[cfg(feature = "doc")]
         if let File::Doc(doc) = match self {
@@ -290,20 +321,6 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
             header.other_font,
             complex,
         ];
-        // Resolved run and paragraph values are emitted separately. A
-        // modified built-in definition also controls future text and can
-        // carry settings that have no writable counterpart.
-        if sheet
-            .resolve_paragraph_style_sprms(0)
-            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
-            || sheet
-                .resolve_character_style_sprms(10)
-                .is_ok_and(|(_, chp)| !chp.is_empty())
-        {
-            out.warnings.push(Error::new(Code::UnsupportedProperty,
-                "DOC replay retains writable formatting but does not recreate modified default styles")
-                .with_property_wire("style"));
-        }
     }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
     // The blank template has a single shared fallback. If the source
@@ -350,7 +367,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS and PPTX");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
@@ -369,6 +386,8 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
+    #[cfg(feature = "rtf")]
+    rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
@@ -390,6 +409,9 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    /// Whether the dump writes the styles of a DOC.
+    #[cfg(feature = "doc")]
+    doc_styles: bool,
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
@@ -431,6 +453,8 @@ impl Out {
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
+            #[cfg(feature = "rtf")]
+            rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
@@ -449,6 +473,8 @@ impl Out {
             xls_runs: xls::Runs::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
+            #[cfg(feature = "doc")]
+            doc_styles: false,
             #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
@@ -1038,6 +1064,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc.styles.push(style_id(&style?)?);
         }
     }
+    #[cfg(feature = "doc")]
+    if let Node::Doc(source) = root {
+        if out.doc_styles {
+            doc_styles::emit(out, source, &mut doc.styles)?;
+            out.doc_styles = out.items.len() > 1;
+        } else {
+            doc::warn(out, "dump skipped DOC styles at the batch item limit");
+        }
+    }
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
         let child = child?;
@@ -1187,6 +1222,7 @@ fn doc_layout(key: &str) -> bool {
     matches!(
         key,
         "align"
+            | "styleId"
             | "indent"
             | "rightIndent"
             | "firstLineIndent"
@@ -1234,9 +1270,26 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
     #[cfg(feature = "docx")]
+    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
+    #[cfg(feature = "docx")]
     let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "docx")]
+        if let Some(finder) = &fields
+            && let Some(native) = child.as_docx()
+            && let Some(block) = native.block()?
+            && finder.find_iter(block.xml_bytes()).any(|i| {
+                let bytes = block.xml_bytes();
+                i > 0
+                    && matches!(bytes[i - 1], b'<' | b':')
+                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
+            })
+        {
+            fields = None;
+            out.warnings.push(Error::new(Code::UnsupportedElement,
+                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
+        }
         match child.kind() {
             ElementKind::Paragraph => {
                 #[cfg(feature = "docx")]
@@ -1260,6 +1313,8 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     single_runs.insert(paragraph_path);
                 }
             },
+            #[cfg(feature = "rtf")]
+            ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
@@ -1297,6 +1352,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "rtf")]
+    if !out.rtf_tables.pending.is_empty() {
+        rtf::order(out, first_item);
     }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
@@ -1717,6 +1776,9 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {
             let mut props = props;
+            doc::one_effect(out, &child, &mut props, &|pair| {
+                node.last_effect(paragraph.as_doc(), pair)
+            });
             let (slots, loss) = node.dump_run_fonts(&mut props)?;
             if loss {
                 out.warnings.push(
@@ -1913,6 +1975,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     let mut bars = data_bars::Bars::default();
     #[cfg(feature = "xlsx")]
+    let mut sorted = false;
+    #[cfg(feature = "xlsx")]
     let mut tables = xlsx_tables::Tables::default();
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
@@ -1940,12 +2004,37 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         } else {
             &["hidden"]
         };
+        #[cfg(feature = "xlsx")]
+        let (props, sort) = if format == FileFormat::Xlsx {
+            let mut view = child.view().format()?;
+            let sort = view.take_xlsx_sort();
+            (
+                out.props_from(
+                    &child,
+                    ElementKind::Sheet,
+                    Command::Add,
+                    exclude,
+                    Some(view),
+                )?,
+                sort,
+            )
+        } else {
+            (
+                out.props(&child, ElementKind::Sheet, Command::Add, exclude)?,
+                None,
+            )
+        };
+        #[cfg(not(feature = "xlsx"))]
         let props = out.props(&child, ElementKind::Sheet, Command::Add, exclude)?;
         if sheets == 1 {
             // The created workbook has its first sheet already.
             out.set("/sheet[1]", props);
         } else {
             out.add("/", ElementKind::Sheet, props);
+        }
+        #[cfg(feature = "xlsx")]
+        if let Some(sort) = sort {
+            sorted |= sorts::emit(out, sheets, sort);
         }
         if !separate && sheet_hidden(&child)? {
             hidden.push((sheets, Props::new().with(crate::Key::wire("hidden"), true)));
@@ -2104,6 +2193,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         out.set("/", settings);
         bars.emit(out);
         tables.emit(out);
+        if sorted {
+            sorts::check_limit(out);
+        }
     }
     Ok(())
 }
@@ -2188,6 +2280,15 @@ fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
 fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Result<()> {
     #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods"))]
     charts::warn_skipped(out, sheet, index);
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_tables()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     let (xlsb_sparklines, xlsb_layout, xlsb_rules) = match sheet {
         Node::Xlsb(node) => node.dump_omissions()?,

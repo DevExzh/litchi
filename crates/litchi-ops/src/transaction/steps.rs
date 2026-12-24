@@ -87,6 +87,7 @@ pub(super) struct PptxLeaf {
 
 #[cfg(feature = "xlsx")]
 pub(super) struct XlsxLeaf {
+    pub(super) skipped_anchors: bool,
     pub(super) check_settings_ownership: bool,
     pub(super) source: litchi_xlsx::Package,
     pub(super) target: litchi_xlsx::Package,
@@ -100,6 +101,16 @@ pub(super) struct Steps {
     pub(super) count: usize,
     pub(super) leaf_operations: usize,
     pub(super) last: Option<Step>,
+}
+
+#[cfg(feature = "xlsx")]
+impl super::Edit {
+    pub(crate) fn skipped_sort_anchors(&self) -> bool {
+        self.steps
+            .last
+            .as_ref()
+            .is_some_and(|step| matches!(&step.leaf, Leaf::Xlsx(pair) if pair.skipped_anchors))
+    }
 }
 
 #[cfg(feature = "ppt")]
@@ -116,6 +127,25 @@ impl super::Edit {
         };
         matches!(leaf, Leaf::Ppt(patch) if matches!(patch.as_ref(), StepPatch::Metadata(SidePatch::Chart{..})))
             .then_some("The embedded chart changed. The slide still shows its old preview. Open and save the chart in Microsoft Graph to refresh it.")
+    }
+}
+
+#[cfg(feature = "xlsb")]
+impl super::Edit {
+    /// What the latest XLSB command had to drop.
+    pub(crate) fn dropped_warning(&self) -> Option<&'static str> {
+        use crate::format::xlsb::write::Patch;
+        let leaf = match &self.steps.last.as_ref()?.leaf {
+            Leaf::Ends(ends) => &ends.1,
+            single => single,
+        };
+        match leaf {
+            Leaf::Xlsb(patch) => match patch.as_ref() {
+                Patch::Feature(images) => images.warning(),
+                _ => None,
+            },
+            _ => None,
+        }
     }
 }
 
