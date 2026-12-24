@@ -2,7 +2,7 @@
 
 use super::super::{Group, check_text, escape};
 use super::{Error, Expected, InlineObject, Package, Source, Splices, refused};
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 impl InlineObject {
     /// Encode the supplied instruction and cached result without evaluation.
@@ -27,9 +27,6 @@ impl InlineObject {
         Ok(Self::new(bytes, Expected::Field(code.to_owned(), text)))
     }
 }
-
-/// The markers of ranges that can cross the edge of a field.
-const RANGES: [[&[u8]; 2]; 2] = [[b"bkmkstart", b"bkmkend"], [b"atrfstart", b"atrfend"]];
 
 /// The group of every parsed field, in the order of the model.
 pub(super) fn groups<'a>(
@@ -101,30 +98,50 @@ pub(super) fn remove(
 /// They belong to a bookmark or a comment that outlives the field.
 fn crossing(source: &Source<'_>, field: &Group) -> Vec<u8> {
     let first = source.groups.partition_point(|g| g.open <= field.open);
-    let mut open: HashMap<String, usize> = HashMap::new();
-    let mut kept = Vec::new();
-    for (i, group) in source.groups.iter().enumerate().skip(first) {
-        if group.open > field.close {
-            break;
-        }
-        let word = group.word.as_slice();
-        let Some(pair) = RANGES.iter().position(|pair| pair.contains(&word)) else {
-            continue;
+    let groups = source.groups.get(first..).unwrap_or_default();
+    let inside = groups.partition_point(|g| g.open < field.close);
+    let groups = groups.get(..inside).unwrap_or_default();
+    // Whether a marker starts a range, and the name of the range.
+    let marker = |group: &Group| {
+        let (start, kind) = match group.word.as_slice() {
+            b"bkmkstart" => (true, 'b'),
+            b"bkmkend" => (false, 'b'),
+            b"atrfstart" => (true, 'c'),
+            b"atrfend" => (false, 'c'),
+            _ => return None,
         };
         let mut name = source.group_text(group);
-        name.push(if pair == 0 { 'b' } else { 'c' });
-        if RANGES.iter().any(|[start, _]| *start == word) {
-            kept.extend(open.insert(name, i));
-        } else if open.remove(&name).is_none() {
+        name.push(kind);
+        Some((start, name))
+    };
+    let mut open = HashSet::new();
+    let mut kept = Vec::new();
+    for (i, group) in groups.iter().enumerate() {
+        if let Some((start, name)) = marker(group)
+            && !(if start {
+                open.insert(name)
+            } else {
+                open.remove(&name)
+            })
+        {
             kept.push(i);
         }
     }
-    kept.extend(open.into_values());
+    // The last start of each name still open is the one without an end.
+    for (i, group) in groups.iter().enumerate().rev() {
+        if let Some((true, name)) = marker(group)
+            && open.remove(&name)
+        {
+            kept.push(i);
+        }
+    }
     kept.sort_unstable();
-    kept.iter()
-        .filter_map(|&i| source.bytes().get(source.groups.get(i)?.range.clone()))
-        .collect::<Vec<_>>()
-        .concat()
+    let mut bytes = Vec::new();
+    for group in kept.iter().filter_map(|&i| groups.get(i)) {
+        let raw = source.bytes().get(group.range.clone());
+        bytes.extend_from_slice(raw.unwrap_or_default());
+    }
+    bytes
 }
 
 pub(super) fn verify_removal(old: &Package, new: &Package, removed: &[usize]) -> Result<(), Error> {

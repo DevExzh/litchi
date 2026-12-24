@@ -99,40 +99,21 @@ pub(super) fn add(
 
 const PLACES: &str = "place an RTF object at the start or the end of its paragraph, or by its index among the links and pictures before the text";
 
-/// How many pictures, links, fields and bookmarks are staged.
-type Count = [usize; 4];
-
-/// The staged objects by paragraph, for counts in logarithmic time: entry `i`
-/// covers the paragraphs whose number has the same leading bits.
-struct Staged(Vec<Count>);
-
-impl Staged {
-    /// The objects of one kind in the first `end` paragraphs.
-    fn before(&self, mut end: usize, kind: Kind) -> usize {
-        let mut sum = 0;
-        while end > 0 {
-            sum += self.0[end - 1][kind as usize];
-            end &= end - 1;
-        }
-        sum
-    }
-
-    fn add(&mut self, at: usize, kind: Kind) {
-        let mut i = at + 1;
-        while let Some(entry) = self.0.get_mut(i - 1) {
-            entry[kind as usize] += 1;
-            i += i & i.wrapping_neg();
-        }
-    }
+/// An object that waits for the edit of its batch.
+struct Staged {
+    /// Sorts the objects into source order.
+    key: (usize, usize),
+    kind: Kind,
+    is_link: bool,
+    place: InlinePlace,
+    object: InlineObject,
 }
 
 pub(super) struct Objects {
     places: InlinePlaces,
-    added: Staged,
     names: HashSet<String>,
     bytes: usize,
-    /// Each object with the key that sorts it into source order.
-    items: Vec<((usize, usize), InlinePlace, InlineObject)>,
+    items: Vec<Staged>,
 }
 
 impl Objects {
@@ -141,7 +122,6 @@ impl Objects {
         let marks = file.0.package.raw().bookmarks().bookmarks();
         let names = marks.iter().map(|mark| mark.name.to_string()).collect();
         Ok(Self {
-            added: Staged(vec![[0; 4]; places.paragraphs()]),
             places,
             names,
             bytes: 0,
@@ -214,31 +194,38 @@ impl Objects {
             Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
         };
-        let item = size_of::<((usize, usize), InlinePlace, InlineObject)>();
         self.bytes = self
             .bytes
             .saturating_add(object.encoded_len())
-            .saturating_add(item);
+            .saturating_add(size_of::<Staged>());
         bound(
             LimitKind::StagedBytes,
             self.bytes,
             limits.max_staged_bytes(),
         )?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        // An object at the start precedes what others have put there.
         let end = index.is_none();
-        let mut position = count + self.added.before(p + usize::from(end), kind);
+        let i = self.items.len();
+        let key = if end { (p * 2 + 1, i) } else { (p * 2, !i) };
         let under = matches!(kind, Kind::Picture | Kind::Hyperlink);
-        if under {
-            position -= self.added.before(p, kind);
-        }
+        // The number of items in a batch is limited. An object at the start
+        // precedes what others have put there.
+        let staged = self.items.iter().filter(|item| {
+            item.key < key
+                && (!under || item.key.0 / 2 == p)
+                && match kind {
+                    Kind::Hyperlink => item.is_link,
+                    Kind::Field => matches!(item.kind, Kind::Field | Kind::Hyperlink),
+                    _ => item.kind == kind,
+                }
+        });
+        let position = count + staged.count() + 1;
         let name = match kind {
             Kind::Picture => "picture",
             Kind::Hyperlink => "hyperlink",
             Kind::Field => "field",
             Kind::Bookmark => "bookmark",
         };
-        let position = position + 1;
         let path = if under {
             format!("/body/p[{}]/{name}[{position}]", p + 1)
         } else {
@@ -246,17 +233,13 @@ impl Objects {
         };
         let path = Path::parse(&path).map(Path::into_owned);
         let path = path.map_err(|_| refusal(Code::PathNotFound, "no path to the RTF object"))?;
-        if kind == Kind::Hyperlink {
-            self.added.add(p, Kind::Field);
-        } else {
-            self.added.add(p, kind);
-        }
-        if is_link {
-            self.added.add(p, Kind::Hyperlink);
-        }
-        let i = self.items.len();
-        let key = if end { (p * 2 + 1, i) } else { (p * 2, !i) };
-        self.items.push((key, place, object));
+        self.items.push(Staged {
+            key,
+            kind,
+            is_link,
+            place,
+            object,
+        });
         Ok(path)
     }
 
@@ -266,14 +249,14 @@ impl Objects {
         limits: &SemanticLimits,
         first: Option<usize>,
     ) -> Result<Commit> {
-        let mut order: Vec<_> = self.items.iter().map(|(key, ..)| *key).collect();
+        let mut order: Vec<_> = self.items.iter().map(|item| item.key).collect();
         order.sort_unstable();
         let mut items: Vec<_> = self.items.into_iter().map(Some).collect();
         let command = |(p, i): &(usize, usize)| if p % 2 == 0 { !i } else { *i };
         let items = order
             .iter()
             .filter_map(|key| items.get_mut(command(key))?.take())
-            .map(|(_, place, object)| (place, object))
+            .map(|item| (item.place, item.object))
             .collect();
         let native = native_edit(file, limits)?
             .commit_inline(InlineChange::Insert(&self.places, items))

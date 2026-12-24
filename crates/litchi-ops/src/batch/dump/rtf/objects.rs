@@ -138,15 +138,18 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
 
 type Item = (ElementKind, Props<'static>);
 
+/// Set a property that has a text.
 #[inline(never)]
-fn push(props: &mut Props<'static>, key: &'static str, value: &str) {
-    props.push(Key::wire(key), value.to_owned());
+fn push(props: &mut Props<'static>, key: &'static str, value: Option<&str>) {
+    if let Some(value) = value.filter(|value| !value.is_empty()) {
+        props.push(Key::wire(key), value.to_owned());
+    }
 }
 
 fn bookmark(name: &str) -> Option<Item> {
     InlineObject::bookmark(name.to_owned()).ok()?;
     let mut props = Props::new();
-    push(&mut props, "name", name);
+    push(&mut props, "name", Some(name));
     Some((ElementKind::Bookmark, props))
 }
 
@@ -171,23 +174,15 @@ fn field(field: &litchi_rtf::Field<'_>, exact: &mut bool) -> Option<Item> {
                 .is_ok_and(|object| object.instruction() == Some(code))
     });
     let kind = if let Some(link) = link {
-        for (key, value) in [
-            ("url", link.external_target()),
-            ("anchor", link.bookmark()),
-            ("tooltip", link.screen_tip()),
-        ] {
-            if let Some(value) = value.filter(|value| !value.is_empty()) {
-                push(&mut props, key, value);
-            }
-        }
+        push(&mut props, "url", link.external_target());
+        push(&mut props, "anchor", link.bookmark());
+        push(&mut props, "tooltip", link.screen_tip());
         ElementKind::Hyperlink
     } else {
-        push(&mut props, "instruction", code);
+        push(&mut props, "instruction", Some(code));
         ElementKind::Field
     };
-    if !text.is_empty() {
-        push(&mut props, "text", text);
-    }
+    push(&mut props, "text", Some(text));
     Some((kind, props))
 }
 
@@ -207,21 +202,22 @@ fn picture(pic: &Picture<'_>) -> Option<Item> {
     let mut props = Props::new();
     let mut src = format!("data:image/{mime};base64,");
     base64::engine::general_purpose::STANDARD.encode_string(pic.data(), &mut src);
-    push(&mut props, "src", &src);
-    for (key, n) in ["width", "height"].into_iter().zip(pic.display_twips()) {
-        let n = n.filter(|v| *v > 0)?;
-        push(&mut props, key, &format!("{}pt", f64::from(n) / 20.0));
+    push(&mut props, "src", Some(&src));
+    let [Some(width @ 1..), Some(height @ 1..)] = pic.display_twips() else {
+        return None;
+    };
+    let points = |twips| f64::from(twips) / 20.0;
+    push(&mut props, "width", Some(&format!("{}pt", points(width))));
+    push(&mut props, "height", Some(&format!("{}pt", points(height))));
+    let alt = pic.alt_text().unwrap_or_default();
+    if alt.trim() != alt || alt.chars().any(char::is_control) {
+        return None;
     }
-    if let Some(alt) = pic.alt_text() {
-        if alt.trim() != alt || alt.chars().any(char::is_control) {
-            return None;
-        }
-        push(&mut props, "alt", alt);
-    }
+    push(&mut props, "alt", Some(alt));
     if let Some(crop) = pic.crop_percentages() {
         let [left, top, right, bottom] = crop.map(|v| f64::from(v) / 1000.0);
         let crop = format!("{left},{top},{right},{bottom}");
-        push(&mut props, "crop", &crop);
+        push(&mut props, "crop", Some(&crop));
     }
     Some((ElementKind::Picture, props))
 }

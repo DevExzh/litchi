@@ -473,6 +473,8 @@ impl Out {
         }
     }
 
+    // Many callers share one copy.
+    #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
         self.warnings.push(Error::new(
             Code::UnsupportedElement,

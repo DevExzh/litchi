@@ -78,12 +78,6 @@ impl InlinePlaces {
         })
     }
 
-    /// The number of paragraphs.
-    #[must_use]
-    pub fn paragraphs(&self) -> usize {
-        self.paragraphs.len()
-    }
-
     /// The place at the end of a paragraph.
     #[must_use]
     pub fn end(&self, paragraph: usize) -> Option<InlinePlace> {
@@ -150,15 +144,10 @@ impl InlinePlaces {
 
 /// Whether a paragraph can start with a group that has this first word.
 fn is_object(word: &[u8]) -> bool {
-    [
-        b"field".as_slice(),
-        b"pict",
-        b"shppict",
-        b"bkmkstart",
-        b"shp",
-        b"object",
-    ]
-    .contains(&word)
+    matches!(
+        word,
+        b"field" | b"pict" | b"shppict" | b"bkmkstart" | b"shp" | b"object"
+    )
 }
 
 /// The places of every body paragraph. An empty one has its first character
