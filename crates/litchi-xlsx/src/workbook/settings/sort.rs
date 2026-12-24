@@ -192,7 +192,9 @@ impl Package {
             order.notes(staged, &uri)?;
             // Drawing edits stage only after all marker splices are ready.
             // An unreadable drawing stays intact and gets one warning.
-            skipped = order.drawings(self, staged, &sheet, &uri).unwrap_or(true);
+            skipped = order
+                .drawings(self, staged, &sheet, &uri, range)
+                .unwrap_or(true);
             let main = guard::owner(self.opc())?;
             staged.replace_blob(main.partname(), raw::recalc::invalidate(main.blob())?)?;
             crate::workbook::edit::drop_chain(book, staged)?;

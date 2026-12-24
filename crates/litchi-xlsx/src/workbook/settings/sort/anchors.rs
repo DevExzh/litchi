@@ -17,6 +17,7 @@ impl Order {
         staged: &mut Staged,
         sheet: &Worksheet,
         owner: &PackURI,
+        selection: Option<crate::Rect>,
     ) -> Result<bool> {
         let Some(name) = objects::drawing_of(staged.opc().get_part(owner)?.rels())? else {
             return Ok(false);
@@ -26,7 +27,10 @@ impl Order {
         let mut skipped = false;
         for object in package.drawing_elements(sheet.position())? {
             let checkpoint = edits.len();
-            if self.anchor(sheet, xml, &object, &mut edits).is_none() {
+            if self
+                .anchor(sheet, xml, &object, &mut edits, selection)
+                .is_none()
+            {
                 // Neither end of an unmovable anchor may change.
                 edits.truncate(checkpoint);
                 skipped = true;
@@ -47,6 +51,7 @@ impl Order {
         xml: &[u8],
         object: &crate::drawing::edit::Element,
         edits: &mut Edits,
+        selection: Option<crate::Rect>,
     ) -> Option<()> {
         let placement = object.placement?;
         let from = match placement {
@@ -54,9 +59,11 @@ impl Order {
             Placement::OneCell { from, .. } | Placement::TwoCell { from, .. } => from,
             _ => return None,
         };
-        if !self
-            .area
-            .contains(crate::Address::at(from.row, from.col).ok()?)
+        // A drawing can be the only content in a column beyond the last
+        // stored cell. A sheet sort carries it with the rest of its record.
+        let at = crate::Address::at(from.row, from.col).ok()?;
+        if !(self.area.start().row().get()..self.area.end().0).contains(&from.row)
+            || selection.is_some_and(|range| !range.contains(at))
         {
             return Some(());
         }

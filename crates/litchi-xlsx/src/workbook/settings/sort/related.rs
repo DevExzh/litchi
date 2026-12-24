@@ -67,9 +67,12 @@ impl Order {
                 _ => continue,
             };
             let local = tag.local_name();
-            if !crate::raw::namespace::is_spreadsheetml_name(&ns, tag.name(), local.as_ref())
-                && !(local.as_ref() == b"threadedComment"
-                    && matches!(&ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==crate::threaded_comments::NAMESPACE))
+            if local.as_ref() == b"threadedComment" {
+                if !matches!(ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==crate::threaded_comments::NAMESPACE)
+                {
+                    continue;
+                }
+            } else if !crate::raw::namespace::is_spreadsheetml_name(&ns, tag.name(), local.as_ref())
             {
                 if local.as_ref() == b"dataValidation"
                     && matches!(ns,quick_xml::name::ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main")

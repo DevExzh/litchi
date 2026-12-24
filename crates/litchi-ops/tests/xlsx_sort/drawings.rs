@@ -81,3 +81,18 @@ fn anchored_objects_follow_cells_and_only_one_warning_is_emitted() {
         }
     }
 }
+
+#[test]
+fn sheet_sort_includes_objects_beyond_stored_cells() {
+    let file = with_shapes();
+    let commit = file.apply(set("/Sheet1", "A")).unwrap();
+    assert_eq!(commit.value().warnings.len(), 1);
+    assert_eq!(
+        read(commit.file(), "/Sheet1/shape[4]", "y").as_deref(),
+        Some("2")
+    );
+    assert_eq!(
+        read(commit.file(), "/Sheet1/picture[1]", "y").as_deref(),
+        Some("2")
+    );
+}
