@@ -22,7 +22,7 @@ encryption = ["dep:litchi-crypto", "litchi-ooxml-common/encryption"]
 # 1.9 MB of fonts).
 equation = ["dep:litchi-equation", "litchi-equation/ole", "litchi-equation/render"]
 # Format-independent font models, caller-supplied resolution, and glyph collection.
-fonts = ["dep:litchi-fonts"]
+fonts = []
 # OpenType glyph subsetting without native system-font discovery.
 font-subset = ["fonts", "litchi-fonts/subset"]
 # Native system-font discovery without OpenType subsetting.
@@ -39,6 +39,7 @@ caseless = { workspace = true }
 litchi-core = { workspace = true }
 litchi-drawingml = { workspace = true }
 litchi-equation = { workspace = true, optional = true }
+litchi-fonts = { workspace = true }
 litchi-ooxml-common = { workspace = true }
 litchi-opc = { workspace = true }
 litchi-sign = { workspace = true, optional = true }
@@ -54,10 +55,6 @@ xml-minifier = { workspace = true }
 [dependencies.litchi-crypto]
 workspace = true
 features = ["ooxml"]
-optional = true
-
-[dependencies.litchi-fonts]
-workspace = true
 optional = true
 
 [dev-dependencies]
