@@ -158,7 +158,12 @@ impl<'f> Children<'f> {
                 comments: nav::comments(parent.docx)?.into_iter(),
                 next: 0,
             },
-            Value::Body(_) | Value::Cell(_) | Value::Sdt(_) if wants_blocks(kinds) => {
+            _ if (matches!(
+                parent.value,
+                Value::Body(_) | Value::Cell(_) | Value::Sdt(_)
+            ) && wants_blocks(kinds))
+                || (parent.kind == Kind::TextBox && kinds.contains(Kind::Paragraph)) =>
+            {
                 match container_of(parent)? {
                     Some(container) => Source::Blocks { container, next: 0 },
                     None => Source::Done,

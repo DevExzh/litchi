@@ -347,3 +347,71 @@ fn changing_box_text_only_lists_boxes_for_selection() {
     assert_eq!(BOX_READS.get(), 1);
     assert_eq!(doc_xml(&result).matches(">changed<").count(), 2);
 }
+
+#[test]
+fn alternate_text_box_paragraphs_are_one_story() {
+    for eager in [false, true] {
+        let file = open(&alternate_box(), eager);
+        let bytes = file.to_bytes().unwrap();
+        let path = "/body/textbox[1]/p[1]";
+        let commit = file
+            .edit(|edit| {
+                edit.set(
+                    path,
+                    props! { Key::wire("align")=>"center", Key::wire("italic")=>true },
+                )?;
+                let added = edit.add(
+                    "/body/textbox[1]",
+                    crate::NewNode::wire("paragraph")
+                        .prop(Key::wire("text"), "Second")
+                        .prop(Key::wire("size"), "14pt"),
+                )?;
+                assert_eq!(added.to_string(), "/body/textbox[1]/p[2]");
+                edit.set(
+                    &added,
+                    props! { Key::wire("text")=>"Last", Key::wire("bold")=>true },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let next = reopened(commit.file());
+        let xml = doc_xml(&next);
+        for snippet in [">Old<", ">Last<", "<w:i", "center"] {
+            assert_eq!(xml.matches(snippet).count(), 2, "{snippet} in {xml}");
+        }
+        assert!(!xml.contains("gfxdata"));
+        assert_eq!(super::values(&next, path)["align"], "center");
+        assert_eq!(
+            super::values(&next, "/body/textbox[1]/p[2]/r[1]")["bold"],
+            "true"
+        );
+        assert_eq!(
+            next.query("/body/textbox[1]/p")
+                .unwrap()
+                .collect::<crate::Result<Vec<_>>>()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            put(&next, path, "italic", "true").to_bytes().unwrap(),
+            next.to_bytes().unwrap()
+        );
+        let removed = next.remove(path).unwrap();
+        assert!(!doc_xml(&removed).contains(">Old<"));
+        assert_eq!(
+            removed.get(path).unwrap().view().text().unwrap().as_deref(),
+            Some("Last")
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            bytes
+        );
+    }
+}

@@ -69,6 +69,9 @@ impl Docx {
         let kind = node.kind_name();
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
+        if paragraph && parent.element_kind() == Kind::TextBox {
+            return self.add_box_paragraph(editor, parent, node).map(Ok);
+        }
         if paragraph && is_story(parent.element_kind()) {
             return self.add_story_paragraph(editor, parent, node).map(Ok);
         }

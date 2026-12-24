@@ -1541,7 +1541,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Paragraph,
                     "paragraph",
                     &["p", "paragraph"],
-                    CONTAINERS,
+                    &[K::Body, K::Cell, K::Sdt, K::TextBox],
                     &[
                         K::Run,
                         K::Hyperlink,
@@ -1562,6 +1562,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         "/body/p[@paraId=X]",
                         "/body/tbl[N]/tr[M]/tc[K]/p[J]",
                         "/body/sdt[N]/p[M]",
+                        "/body/textbox[N]/p[M]",
                         "/header[N]/p[M]",
                         "/footnote[N]/p[M]",
                     ],
@@ -1920,6 +1921,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "textbox",
                 &["textbox"],
                 &[K::Body],
+                // As for headers, enter this story only through its explicit scope.
                 &[],
                 &["/body/textbox[N]"],
                 super::marks::TEXT_BOX_PROPS,

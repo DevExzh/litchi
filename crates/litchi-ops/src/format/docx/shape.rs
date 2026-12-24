@@ -25,6 +25,25 @@ use litchi_docx::{
 };
 use litchi_drawingml::{chart::edit::formatting::Fill, geom::Preset, line::PresetDash};
 
+pub(super) type Story = (Option<u32>, Option<litchi_docx::Blocks>);
+
+pub(super) fn story(docx: &Docx, index: usize) -> Result<&Story> {
+    let cache = &docx.parts().text_stories;
+    docx.owner().check_source()?;
+    if cache.get().is_none() {
+        let snapshot = match docx.owner() {
+            super::DocxOwner::Eager(p) => p.document_snapshot(),
+            super::DocxOwner::Source(p) => p.document_snapshot(),
+        }?;
+        let stories = litchi_docx::textbox::story_blocks(snapshot.shared_xml()?)?;
+        cache.get_or_init(|| stories);
+    }
+    cache
+        .get()
+        .and_then(|stories| stories.get(index))
+        .ok_or_else(|| refusal("the text box has no story"))
+}
+
 #[cfg(test)]
 std::thread_local! {
     pub(super) static BOX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

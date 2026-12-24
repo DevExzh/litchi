@@ -41,6 +41,7 @@ macro_rules! both {
 mod cell;
 mod find;
 mod paragraph_runs;
+pub(super) mod text_box;
 mod wrapped;
 
 /// Complete result of one DOCX leaf transaction.
@@ -455,6 +456,11 @@ impl Docx {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
         };
+        if nodes.iter().any(text_box::inside) {
+            return self
+                .edit_box_paragraphs(editor, &nodes, Some(&props))
+                .map(O::from_commit);
+        }
         // Equations, in every story.
         let editor = match self.try_set_equation(editor, &nodes, &props)? {
             Ok(commit) => return Ok(O::from_commit(commit)),

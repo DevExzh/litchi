@@ -316,6 +316,9 @@ impl Docx {
     fn remove_inner<'p>(&self, target: TargetArg<'p>, snapshot_budget: usize) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let nodes = self.resolve_targets(&target)?;
+        if nodes.iter().any(super::write::text_box::inside) {
+            return self.edit_box_paragraphs(editor, &nodes, None);
+        }
         // Equations, in every story.
         if !nodes.is_empty()
             && nodes

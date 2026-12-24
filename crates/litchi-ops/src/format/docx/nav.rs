@@ -322,6 +322,15 @@ pub(super) fn container_of(node: &Node<'_>) -> Result<Option<Blocks>> {
     Ok(match &node.value {
         Value::Body(lock) => Some(node.body_blocks(lock)?),
         Value::Cell(cell) => Some(cell.blocks()?),
+        Value::Mark(_) if node.kind == Kind::TextBox => {
+            let index = node
+                .address
+                .steps()
+                .last()
+                .ok_or_else(missing_child)?
+                .ordinal;
+            super::shape::story(node.docx, index as usize)?.1.clone()
+        },
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Some(control.blocks()?),
             None => None,
@@ -397,7 +406,10 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 | Value::Sdt(_)
                 | Value::Part(super::parts::PartValue::Story(_) | super::parts::PartValue::Note(..)),
                 _,
-            ) if kind.block_kind().is_some() => {
+            )
+            | (Value::Mark(_), Kind::Paragraph)
+                if kind.block_kind().is_some() =>
+            {
                 let Some(container) = container_of(parent)? else {
                     return Ok(Lookup::Missing);
                 };

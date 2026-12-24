@@ -853,7 +853,8 @@
       "parent": [
         "body",
         "cell",
-        "sdt"
+        "sdt",
+        "textbox"
       ],
       "elementAliases": [
         "p"
@@ -870,6 +871,7 @@
           "/body/p[N]",
           "/body/tbl[N]/tr[M]/tc[K]/p[J]",
           "/body/sdt[N]/p[M]",
+          "/body/textbox[N]/p[M]",
           "/header[N]/p[M]",
           "/footnote[N]/p[M]"
         ]

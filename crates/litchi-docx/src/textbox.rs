@@ -245,6 +245,8 @@ struct ShapeBuilder {
     in_run_properties: bool,
     in_text: bool,
     in_content: bool,
+    story: Option<(usize, crate::namespace::NamespaceBindings)>,
+    blocks: Option<crate::Blocks>,
 }
 
 impl ShapeBuilder {
@@ -310,10 +312,40 @@ pub fn load_text_boxes(xml_bytes: &[u8]) -> Result<Vec<TextBox>> {
     if processed.len() > MAX_DOCUMENT_XML {
         return Err(limit("processed document XML bytes"));
     }
-    parse_text_boxes(processed.as_ref())
+    parse_text_boxes(processed.as_ref(), None)
 }
 
-fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
+/// Index each visible text-box story in the order of [`load_text_boxes`].
+/// The identifier is absent on legacy VML. WordArt may have no story.
+///
+/// # Errors
+/// Returns an error for malformed markup or a document exceeding the read limits.
+pub fn story_blocks(
+    xml: std::sync::Arc<Vec<u8>>,
+) -> Result<Vec<(Option<u32>, Option<crate::Blocks>)>> {
+    if xml.len() > MAX_DOCUMENT_XML {
+        return Err(limit("document XML bytes"));
+    }
+    let xml = crate::parts::memo::VisiblePayload::project(&xml)?.xml(xml);
+    if xml.len() > MAX_DOCUMENT_XML {
+        return Err(limit("processed document XML bytes"));
+    }
+    let mut stories = Stories {
+        xml: &xml,
+        items: Vec::new(),
+        scopes: Default::default(),
+    };
+    parse_text_boxes(&xml, Some(&mut stories))?;
+    Ok(stories.items)
+}
+
+struct Stories<'a> {
+    xml: &'a std::sync::Arc<Vec<u8>>,
+    items: Vec<(Option<u32>, Option<crate::Blocks>)>,
+    scopes: crate::namespace::NamespaceCapture,
+}
+
+fn parse_text_boxes(xml: &[u8], mut stories: Option<&mut Stories<'_>>) -> Result<Vec<TextBox>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut stack: Vec<ShapeBuilder> = Vec::new();
@@ -322,7 +354,9 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
 
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
     loop {
+        let at = reader.buffer_position();
         let decoder = reader.decoder();
         let event = reader
             .read_event()
@@ -339,6 +373,16 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
                     return Err(limit("XML structure"));
                 }
                 handle_element(&namespace, &element, decoder, &resolver, &mut stack, false)?;
+                if let Some(index) = &mut stories
+                    && element.local_name().as_ref() == b"txbxContent"
+                    && is_wordprocessing_namespace(&namespace)
+                    && let Some(builder) = stack.last_mut()
+                {
+                    builder.story = Some((
+                        origin.offset(at).ok_or_else(|| limit("offset"))?,
+                        index.scopes.capture(&resolver)?,
+                    ));
+                }
             },
             Event::Empty(element) => {
                 nodes = nodes.checked_add(1).ok_or_else(|| limit("XML structure"))?;
@@ -410,16 +454,38 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
                         b"txbxContent" => {
                             if let Some(builder) = stack.last_mut() {
                                 builder.in_content = false;
+                                if let Some(index) = &stories
+                                    && let Some((start, scope)) = builder.story.take()
+                                {
+                                    let end = origin
+                                        .offset(reader.buffer_position())
+                                        .ok_or_else(|| limit("offset"))?;
+                                    builder.blocks = Some(crate::Blocks::index(
+                                        std::sync::Arc::clone(index.xml),
+                                        u32::try_from(start).map_err(|_| limit("offset"))?,
+                                        u32::try_from(end - start).map_err(|_| limit("offset"))?,
+                                        &scope,
+                                        crate::document::ContainerRoot::Element {
+                                            names: &[b"txbxContent"],
+                                            properties: None,
+                                        },
+                                        crate::parts::memo::RawPositions::Unproven,
+                                    )?);
+                                }
                             }
                         },
                         b"drawing" | b"pict" => {
-                            if let Some(builder) = stack.pop()
-                                && let Some(text_box) = builder.finish()
-                            {
-                                if text_boxes.len() >= MAX_TEXT_BOXES {
-                                    return Err(limit("text box count"));
+                            if let Some(mut builder) = stack.pop() {
+                                let blocks = builder.blocks.take();
+                                if let Some(text_box) = builder.finish() {
+                                    if let Some(index) = &mut stories {
+                                        index.items.push((text_box.id, blocks));
+                                    }
+                                    if text_boxes.len() >= MAX_TEXT_BOXES {
+                                        return Err(limit("text box count"));
+                                    }
+                                    text_boxes.push(text_box);
                                 }
-                                text_boxes.push(text_box);
                             }
                         },
                         _ => {},
