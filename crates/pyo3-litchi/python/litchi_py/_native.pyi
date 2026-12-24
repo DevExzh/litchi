@@ -1506,6 +1506,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Sdt],
+        props: Optional[_v.SdtProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Section],
         props: Optional[_v.SectionProps] = None,
         *,
@@ -2603,6 +2614,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Run],
         props: Optional[Union[_v.RunProps, _v.PptxRunProps, _v.RtfRunProps, _v.OdfRunProps]] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Sdt],
+        props: Optional[_v.SdtProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
