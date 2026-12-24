@@ -136,15 +136,12 @@ pub mod buffa_theme_archive_generated {
     ));
 }
 
-/// Private Buffa lazy-view projection for `TSWP.StorageArchive.text` only.
-///
-/// It is generated in isolation with unknown retention disabled. The source
-/// IWA payload remains the byte-authoritative preservation representation.
+/// Internal contract between `litchi-iwa-protos` and `litchi-iwa-codecs`, outside the public API.
 #[doc(hidden)]
-mod buffa_text_storage_generated {
+pub mod buffa_text_storage_generated {
     #![allow(
         unreachable_pub,
-        reason = "The Buffa projection is intentionally private to this crate."
+        reason = "The generated views are hidden and shared with the codec crate."
     )]
     #![allow(
         non_snake_case,
@@ -1338,11 +1335,6 @@ pub mod buffa_keynote_slide_background_generated {
 /// focused format API.
 #[doc(hidden)]
 pub mod archive_codec;
-
-/// Internal raw-text projection codec implemented by the private Buffa
-/// sidecar. Generated types remain inaccessible to downstream crates.
-#[doc(hidden)]
-pub mod text_storage_codec;
 
 /// Internal raw GroupNode category-label projection implemented by the
 /// private Buffa sidecar. Generated types remain inaccessible to downstream

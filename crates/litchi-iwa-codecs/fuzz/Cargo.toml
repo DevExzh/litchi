@@ -13,6 +13,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.13"
 litchi-iwa-codecs = { path = ".." }
 litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
+litchi-iwa-text-wire = { path = "../../litchi-iwa-text-wire" }
 
 [[bin]]
 name = "comment_storage_codec"
@@ -150,6 +151,13 @@ bench = false
 [[bin]]
 name = "pages_movie_caption_codec"
 path = "fuzz_targets/pages_movie_caption_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pages_section_text_codec"
+path = "fuzz_targets/pages_section_text_codec.rs"
 test = false
 doc = false
 bench = false

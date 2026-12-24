@@ -8,7 +8,7 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-use crate::buffa_text_storage_generated::LitchiIwaProjection as projection;
+use litchi_iwa_protos::buffa_text_storage_generated::LitchiIwaProjection as projection;
 
 /// Finite limits already established by the text wire adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,8 +106,8 @@ pub fn decode_storage_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tswp;
     use buffa::Message as _;
+    use litchi_iwa_protos::tswp;
     use std::mem::size_of;
 
     fn string_field(payload: &[u8]) -> Vec<u8> {

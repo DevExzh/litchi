@@ -5,7 +5,6 @@
 | `numbers_table_model` | Read Numbers table models and their cell storage. |
 | `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
 | `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
-| `pages_section_text_codec` | Read and rewrite text in Pages sections. |
 | `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
 | `table_dimension` | Decode table row and column header storage. |
 | `table_info_codec` | Read and rewrite table ownership and lock state. |

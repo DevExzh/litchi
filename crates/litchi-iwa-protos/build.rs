@@ -69,7 +69,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/table_info_codec.rs");
     println!("cargo:rerun-if-changed=src/table_appearance_codec.rs");
-    println!("cargo:rerun-if-changed=src/text_storage_codec.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
     // `enforce_source_rules` also reads consumers of these codecs in the Pages
     // and Numbers crates. They are not listed, because an edit there would
@@ -2317,11 +2316,6 @@ fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
             "src/archive_codec.rs",
             "buffa_archive_header_generated::LitchiIwaArchiveHeaderProjection",
             "mod buffa_archive_header_generated {",
-        ),
-        (
-            "src/text_storage_codec.rs",
-            "crate::buffa_text_storage_generated::",
-            "mod buffa_text_storage_generated {",
         ),
         (
             "src/group_node_category_codec.rs",

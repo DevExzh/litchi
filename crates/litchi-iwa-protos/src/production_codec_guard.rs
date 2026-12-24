@@ -9,7 +9,6 @@ mod tests {
 
     const FOCUSED_CODECS: &[(&str, &str)] = &[
         ("archive", include_str!("archive_codec.rs")),
-        ("text_storage", include_str!("text_storage_codec.rs")),
         (
             "group_node_category",
             include_str!("group_node_category_codec.rs"),

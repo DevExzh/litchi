@@ -19,7 +19,6 @@ bench = false
 [dependencies]
 libfuzzer-sys = "0.4.13"
 litchi-iwa-protos = { path = ".." }
-litchi-iwa-text-wire = { path = "../../litchi-iwa-text-wire" }
 
 [[bin]]
 name = "numbers_tile_storage"
@@ -31,13 +30,6 @@ bench = false
 [[bin]]
 name = "numbers_formula_archive"
 path = "fuzz_targets/numbers_formula_archive.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "pages_section_text_codec"
-path = "fuzz_targets/pages_section_text_codec.rs"
 test = false
 doc = false
 bench = false

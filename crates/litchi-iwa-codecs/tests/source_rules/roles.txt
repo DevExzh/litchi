@@ -18,6 +18,7 @@ fuzz/fuzz_targets/pages_footnote_graph_codec.rs fuzz
 fuzz/fuzz_targets/pages_header_footer_codec.rs fuzz
 fuzz/fuzz_targets/pages_movie_caption_codec.rs fuzz
 fuzz/fuzz_targets/pages_section_codec.rs fuzz
+fuzz/fuzz_targets/pages_section_text_codec.rs fuzz
 src/chart/arrangement.rs wire
 src/chart/arrangement/read.rs lazy buffa_chart_arrangement_generated
 src/chart/arrangement/rewrite.rs wire
@@ -266,6 +267,7 @@ src/text/comment_storage/tests/leaf_tests.rs test
 src/text/hyperlink.rs raw
 src/text/mod.rs structural
 src/text/number_attachment.rs lazy buffa_number_attachment_generated
+src/text/storage.rs lazy buffa_text_storage_generated
 src/theme/archive.rs wire
 src/theme/archive/builder.rs raw
 src/theme/archive/emit.rs raw

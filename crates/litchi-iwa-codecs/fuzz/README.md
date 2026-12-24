@@ -22,6 +22,7 @@
 | `pages_footnote_codec` | Read and rewrite stored Pages footnote markers. |
 | `pages_footnote_graph_codec` | Check links between Pages footnotes and their text. |
 | `pages_movie_caption_codec` | Resolve inherited Pages caption settings. |
+| `pages_section_text_codec` | Read and rewrite text in Pages sections. |
 
 ```sh
 cargo +nightly fuzz run <target>
