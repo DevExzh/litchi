@@ -7,11 +7,20 @@ new `File`; the input stays readable and unchanged, including when a write
 fails. Untouched content is preserved as it was read: parts, records and
 markup that an edit does not reach are carried over, not regenerated.
 
-## Confidential content in PPT and XLS files
+## Confidential content in DOC, PPT and XLS files
+
+**Do not use DOC edits to redact confidential content.** Editing or
+clearing `title`, `subject`, `keywords`, `author` or `lastModifiedBy`
+updates the OLE property sets. Word's separate association table
+(`SttbfAssoc`) can still contain the previous values. A reader can use
+those values when a summary property is missing, even if `get /` no
+longer lists it. Old section, document property and string records
+can also remain recoverable in the file.
 
 Replacing a picture or editing text in a PPT or XLS file can leave the old
 content recoverable, even after you remove the slide or delete the replacement
-picture from the workbook. **Do not use these edits to redact confidential
+picture from the workbook. This also applies to images used as PPT shape fills.
+**Do not use these edits to redact confidential
 content.** Converting to PPTX or XLSX with `litchi convert` writes the current
 slides or sheets to a new file, but it is not a redaction either. It carries
 over other data that can still show the old content, for example the preview image of the

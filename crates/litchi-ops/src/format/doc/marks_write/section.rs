@@ -1,0 +1,626 @@
+//! Additional section settings stored together in the addressed SEPX.
+
+use super::super::{edit::decoration, parts, spec::SECTION_PROPS};
+use super::{
+    Code, Error, FileFormat, PropValue, Props, Result, boolean, int, invalid, page_dimension,
+    signed_twips, text, token, unsigned_twips,
+};
+use crate::node::Value;
+use litchi_doc::body_text::SectionValue as V;
+use litchi_doc::parts::numbering::NumberFormat;
+use litchi_doc::parts::pap::{Border, BorderStyle};
+use litchi_doc::section::LayoutField as F;
+use litchi_doc::section::{
+    BreakKind, FootnotePosition, LineNumberRestart, NoteNumberRestart as Restart, Protection,
+    Section, TextFlow, VerticalJustification,
+    borders::{ApplyTo, Borders, Depth, Offset},
+};
+
+static NOTE_FIELDS: [F; 8] = [
+    F::FootnoteFormat,
+    F::FootnoteRestart,
+    F::FootnotePosition,
+    F::EndnoteFormat,
+    F::EndnoteRestart,
+    F::FootnoteStart,
+    F::EndnoteStart,
+    F::EndnotePosition,
+];
+
+type Lines = [Option<Border>; 4];
+
+pub(in crate::format::doc) fn read(
+    s: &Section,
+    doc: &super::Doc,
+    lines: Option<&Lines>,
+    index: usize,
+) -> Option<Value<'static>> {
+    let b = &s.page_borders;
+    let n = &s.notes;
+    let reader = doc.parsed();
+    if (35..=41).contains(&index) && reader.document_wide_notes() {
+        let value = reader.layout_value(NOTE_FIELDS[index - 35])?;
+        return Some(match index {
+            35 | 38 => Value::Token(parts::number_format(
+                NumberFormat::try_from(u8::try_from(value).ok()?).ok()?,
+            )),
+            36 | 39 => {
+                Value::Token(["continuous", "eachSect", "eachPage"].get(usize::from(value))?)
+            },
+            37 => Value::Token(match value {
+                1 => "pageBottom",
+                2 => "beneath",
+                _ => return None,
+            }),
+            _ => Value::Int(value.into()),
+        });
+    }
+    let restart = |mode| {
+        Value::Token(match mode {
+            Restart::Continuous => "continuous",
+            Restart::EachSection => "eachSect",
+            Restart::EachPage => "eachPage",
+        })
+    };
+    Some(match index {
+        24..=27 => return parts::border_value(lines?[index - 24]?),
+        28 => Value::Token(if b.offset_from == Offset::Text {
+            "text"
+        } else {
+            "page"
+        }),
+        29 => Value::Token(if b.depth == Depth::InFront {
+            "front"
+        } else {
+            "back"
+        }),
+        30 => Value::Token(match b.apply_to {
+            ApplyTo::AllPages => "allPages",
+            ApplyTo::FirstPage => "firstPage",
+            ApplyTo::AllButFirstPage => "notFirstPage",
+        }),
+        31 => Value::Int(s.paper.first_page_source?.into()),
+        32 => Value::Int(s.paper.other_page_source?.into()),
+        33 => Value::Token(match s.text_flow {
+            TextFlow::HorizontalNonAsian => "lrTb",
+            TextFlow::TopToBottomAsian => "tbRl",
+            TextFlow::BottomToTop => "btLr",
+            _ => return None,
+        }),
+        34 if s.behavior.protection != Protection::DocumentDefault => {
+            Value::Bool(s.behavior.protection == Protection::Protected)
+        },
+        35 => Value::Token(parts::number_format(n.footnote_number_format)),
+        36 => restart(n.footnote_restart),
+        37 => Value::Token(if n.footnote_position == FootnotePosition::BeneathText {
+            "beneath"
+        } else {
+            "pageBottom"
+        }),
+        38 => Value::Token(parts::number_format(n.endnote_number_format)),
+        39 => restart(n.endnote_restart),
+        40 if n.footnote_restart == Restart::Continuous => {
+            Value::Int(n.footnote_offset_operand.into())
+        },
+        41 if n.endnote_restart == Restart::Continuous => {
+            Value::Int(n.endnote_offset_operand.into())
+        },
+        42 => Value::Token(match reader.layout_value(F::EndnotePosition)? {
+            3 => "docEnd",
+            0 if n.show_endnotes_at_section_end => "sectEnd",
+            _ => return None,
+        }),
+        43 => Value::Bool(s.columns.equal().is_some()),
+        44 => {
+            let mut spaces = String::new();
+            for gap in s
+                .columns
+                .unequal_columns()?
+                .iter()
+                .filter_map(|c| c.spacing_after_twips())
+            {
+                if !spaces.is_empty() {
+                    spaces.push(',');
+                }
+                spaces.push_str(&gap.to_string());
+            }
+            return (!spaces.is_empty()).then(|| Value::Text(spaces.into()));
+        },
+        _ => return None,
+    })
+}
+
+pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
+    (0..=u8::MAX)
+        .filter_map(|code| NumberFormat::try_from(code).ok())
+        .find(|&format| parts::number_format(format).eq_ignore_ascii_case(name))
+        .ok_or_else(|| invalid("unknown DOC number format", key))
+}
+
+pub(super) struct Layout<'a> {
+    source: (ApplyTo, Depth, Offset),
+    lines: Option<&'a Lines>,
+    borders: Borders,
+    first: [Option<&'a PropValue<'a>>; SECTION_PROPS.len()],
+    edges: Lines,
+    all: Option<Border>,
+}
+
+impl<'a> Layout<'a> {
+    pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
+        Self {
+            source: (source.apply_to, source.depth, source.offset_from),
+            lines,
+            borders: source,
+            first: [None; SECTION_PROPS.len()],
+            edges: [None; 4],
+            all: None,
+        }
+    }
+
+    #[inline(never)]
+    pub(super) fn apply(
+        &mut self,
+        name: &str,
+        value: &'a PropValue<'a>,
+        out: &mut Vec<V>,
+    ) -> Result<()> {
+        let Some((i, spec)) = SECTION_PROPS
+            .iter()
+            .enumerate()
+            .find(|(_, p)| p.access.set && name.eq_ignore_ascii_case(p.name))
+        else {
+            return Err(refused(name, "the DOC section property is not writable"));
+        };
+        // The original page-setup setter accepts repeated assignments.
+        // Its SEPX encoder selects the last value of each property.
+        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value)? {
+            return Ok(());
+        }
+        let key = name;
+        if matches!(i, 33 | 34)
+            && (value.is_null()
+                || value.as_text().is_some_and(|s| {
+                    s.eq_ignore_ascii_case("none") || (i == 33 && s.eq_ignore_ascii_case("off"))
+                }))
+        {
+            return Err(refused(
+                key,
+                "use an explicit DOC section value instead of clearing this setting",
+            ));
+        }
+        let token = if matches!(spec.ty, crate::value::ValueType::Token(_)) {
+            token(value, spec.ty, key).map_err(|error| {
+                let input = value.as_text().unwrap_or_default().trim();
+                let known = match i {
+                    33 => ["lrTbV", "tbRlV", "tbLrV", "tbV", "rlV", "lrV"].as_slice(),
+                    35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
+                    37 => &["sectEnd"],
+                    39 => &["eachPage"],
+                    _ => &[],
+                };
+                if known.iter().any(|v| input.eq_ignore_ascii_case(v)) {
+                    refused(key, "this Word setting has no equivalent DOC section value")
+                } else {
+                    error
+                }
+            })?
+        } else {
+            ""
+        };
+        let number = if matches!(i, 18 | 19 | 31 | 32 | 40 | 41) {
+            let n = int(value, key)?;
+            let limit = match i {
+                18 => 100,
+                19 => 31680,
+                40 | 41 => 16383,
+                _ => 65535,
+            };
+            if (0..=limit).contains(&n) {
+                n as u16
+            } else if limit != 65535 && (0..=i64::from(i32::MAX)).contains(&n) {
+                return Err(refused(key, "this number exceeds the DOC section field"));
+            } else {
+                return Err(invalid(
+                    "expected a nonnegative number within the Word range",
+                    key,
+                ));
+            }
+        } else {
+            0
+        };
+        let setting = match i {
+            0 => V::Break(match token {
+                "continuous" => BreakKind::Continuous,
+                "nextColumn" => BreakKind::NewColumn,
+                "evenPage" => BreakKind::EvenPage,
+                "oddPage" => BreakKind::OddPage,
+                _ => BreakKind::NewPage,
+            }),
+            1 => V::PageWidth(page_dimension(value, key)?),
+            2 => V::PageHeight(page_dimension(value, key)?),
+            3 => V::Landscape(token == "landscape"),
+            4 => V::MarginTop(signed_twips(value, key)?),
+            5 => V::MarginBottom(signed_twips(value, key)?),
+            6 => V::MarginLeft(unsigned_twips(value, key)?),
+            7 => V::MarginRight(unsigned_twips(value, key)?),
+            8 => V::HeaderDistance(unsigned_twips(value, key)?),
+            9 => V::FooterDistance(unsigned_twips(value, key)?),
+            10 => V::Gutter(unsigned_twips(value, key)?),
+            11 => V::Columns(
+                u16::try_from(int(value, key)?)
+                    .ok()
+                    .filter(|count| (1..=45).contains(count))
+                    .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
+            ),
+            12 => V::ColumnSpace(unsigned_twips(value, key)?),
+            13 => V::ColumnSeparator(boolean(value, key)?),
+            20 => V::RightToLeft(token == "rtl"),
+            21 => V::RightToLeftGutter(boolean(value, key)?),
+            15 => V::PageNumberFormat(number_format(text(value, key)?, key)?),
+            16 => {
+                let clear = value.is_null()
+                    || value.as_text().is_some_and(|v| {
+                        v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("off")
+                    });
+                V::PageNumberStart(if clear {
+                    None
+                } else {
+                    Some(
+                        u32::try_from(int(value, key)?)
+                            .ok()
+                            .filter(|&n| n <= V::MAX_PAGE_START)
+                            .ok_or_else(|| {
+                                invalid("DOC page start must be between 0 and 32766", key)
+                            })?,
+                    )
+                })
+            },
+            14 => V::TitlePage(boolean(value, key)?),
+            22 => V::VerticalAlignment(match token {
+                "center" => VerticalJustification::Center,
+                "both" => VerticalJustification::Justified,
+                "bottom" => VerticalJustification::Bottom,
+                _ => VerticalJustification::Top,
+            }),
+            17 => V::LineRestart(match token {
+                "restartPage" => LineNumberRestart::EachPage,
+                "restartSection" => LineNumberRestart::EachSection,
+                _ => LineNumberRestart::Continuous,
+            }),
+            18 => V::LineInterval(number),
+            19 => V::LineDistance(number),
+            23..=27 => {
+                let wire = if i == 23 {
+                    if token == "box" {
+                        "single;32;auto"
+                    } else {
+                        "none"
+                    }
+                } else {
+                    text(value, key)?
+                };
+                let line =
+                    decoration::border(wire, spec.name).map_err(|e| e.with_property_wire(key))?;
+                if i == 23 {
+                    self.all = Some(line);
+                } else {
+                    let side = i - 24;
+                    let old = self.lines.and_then(|l| l[side]);
+                    if !(2..=96).contains(&line.width)
+                        && !old.is_some_and(|b| {
+                            Border {
+                                shadow: false,
+                                frame: false,
+                                ..b
+                            } == line
+                        })
+                    {
+                        return Err(invalid(
+                            "page border width must be 2 through 96 eighths of a point",
+                            key,
+                        ));
+                    }
+                    self.edges[side] = Some(line);
+                }
+                return Ok(());
+            },
+            28 => {
+                self.borders.offset_from = if token == "page" {
+                    Offset::PageEdge
+                } else {
+                    Offset::Text
+                };
+                return Ok(());
+            },
+            29 => {
+                self.borders.depth = if token == "front" {
+                    Depth::InFront
+                } else {
+                    Depth::Behind
+                };
+                return Ok(());
+            },
+            30 => {
+                self.borders.apply_to = match token {
+                    "firstPage" => ApplyTo::FirstPage,
+                    "notFirstPage" => ApplyTo::AllButFirstPage,
+                    _ => ApplyTo::AllPages,
+                };
+                return Ok(());
+            },
+            31 => V::FirstTray(number),
+            32 => V::OtherTray(number),
+            33 => V::TextFlow(match token {
+                "tbRl" => TextFlow::TopToBottomAsian,
+                "btLr" => TextFlow::BottomToTop,
+                _ => TextFlow::HorizontalNonAsian,
+            }),
+            34 => V::FormProtection(boolean(value, key)?),
+            36 | 39 => {
+                let mode = match token {
+                    "eachSect" => Restart::EachSection,
+                    "eachPage" => Restart::EachPage,
+                    _ => Restart::Continuous,
+                };
+                if i == 36 {
+                    V::FootnoteRestart(mode)
+                } else {
+                    V::EndnoteRestart(mode)
+                }
+            },
+            35 => V::FootnoteFormat(number_format(token, key)?),
+            38 => V::EndnoteFormat(number_format(token, key)?),
+            37 => V::FootnotePosition(if token == "beneath" {
+                FootnotePosition::BeneathText
+            } else {
+                FootnotePosition::BottomOfPage
+            }),
+            40 => V::FootnoteStart(number),
+            41 => V::EndnoteStart(number),
+            42 => V::EndnotesAtDocumentEnd(token == "docEnd"),
+            _ => return Err(refused(name, "the DOC section property is not writable")),
+        };
+        out.push(setting);
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(super) fn finish(self, values: &mut Vec<V>, props: &Props<'_>) -> Result<()> {
+        if values.iter().any(|v| matches!(v, V::LineInterval(0)))
+            && (self.first[17].is_some() || self.first[19].is_some())
+        {
+            return Err(refused(
+                spelling(props, "lineNumberCountBy"),
+                "zero disables the requested line numbering",
+            ));
+        }
+        let b = self.borders;
+        if self.all.is_some_and(|line| line.style == BorderStyle::None)
+            && self.first[24..=30].iter().any(Option::is_some)
+        {
+            return Err(refused(
+                spelling(props, "pgBorders"),
+                "clearing page borders conflicts with an explicit border setting",
+            ));
+        }
+        for (side, old) in [b.top, b.left, b.bottom, b.right].into_iter().enumerate() {
+            self.finish_edge(values, side, old.is_some());
+        }
+        if (b.apply_to, b.depth, b.offset_from) != self.source {
+            values.push(V::BorderPlacement(b.apply_to, b.depth, b.offset_from));
+        }
+        Ok(())
+    }
+    // All four sides have the same precedence and flag preservation rules.
+    #[inline(never)]
+    fn finish_edge(&self, values: &mut Vec<V>, side: usize, had_border: bool) {
+        // As in DOCX, explicit sides take precedence over the box,
+        // independently of the order in which they were supplied.
+        let Some(mut line) = self.edges[side].or(self.all) else {
+            return;
+        };
+        let actual = self.lines.and_then(|l| l[side]);
+        if line.style == BorderStyle::None && actual.is_none() && !had_border {
+            return;
+        }
+        if let Some(edge) = actual
+            && line.style != BorderStyle::None
+        {
+            line.shadow = edge.shadow;
+            line.frame = edge.frame;
+        }
+        values.push(V::PageBorder(side as u8, line));
+    }
+}
+
+/// Remember the first wire value by property index. A matching repeat
+/// contributes no second assignment, even when the key changes case.
+pub(in crate::format::doc) fn repeated<'a>(
+    first: &mut Option<&'a PropValue<'a>>,
+    key: &str,
+    value: &'a PropValue<'a>,
+) -> Result<bool> {
+    match first {
+        Some(previous) if *previous != value => Err(refused(
+            key,
+            "the values for this repeated DOC property differ",
+        )),
+        Some(_) => Ok(true),
+        None => {
+            *first = Some(value);
+            Ok(false)
+        },
+    }
+}
+
+#[cold]
+#[inline(never)]
+pub(in crate::format::doc) fn refused(key: &str, message: &'static str) -> Error {
+    Error::new(Code::UnsupportedProperty, message)
+        .with_property_wire(key)
+        .with_format(FileFormat::Doc)
+}
+
+#[cold]
+#[inline(never)]
+pub(in crate::format::doc) fn spelling<'p>(
+    props: &'p Props<'_>,
+    canonical: &'static str,
+) -> &'p str {
+    props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .map_or(canonical, |(k, _)| k.as_str())
+}
+
+#[cold]
+pub(in crate::format::doc) fn state_error(error: Error, key: &str) -> Error {
+    match error.code() {
+        Code::DocumentProtected => {
+            let refusal = refused(key, "the DOC is protected against this change");
+            match error.suggestion() {
+                Some(hint) => refusal.with_suggestion(hint.to_owned()),
+                None => refusal,
+            }
+        },
+        Code::UnsupportedCapability | Code::UnsupportedProperty => {
+            refused(key, "the current DOC cannot store this property")
+        },
+        _ => error.with_property_wire(key),
+    }
+}
+
+#[cold]
+pub(in crate::format::doc) fn layout_error(
+    err: litchi_doc::package::edit::Error,
+    props: &Props<'_>,
+    key: &str,
+) -> Error {
+    use litchi_doc::body_text::{Error as Body, Refusal as R};
+    if let litchi_doc::package::edit::Error::Body(Body::Refused(reason)) = &err {
+        let (field, message) = match reason {
+            R::MissingLayoutField(f) => {
+                (f, "the DOC document properties do not contain this field")
+            },
+            R::DocumentWideNote(f) => (f, "this note setting would also change other sections"),
+            R::InactiveNoteStart(f) => {
+                (f, "a DOC section note start requires continuous numbering")
+            },
+            R::TrackedText => {
+                return refused(
+                    key,
+                    "resolve the section's tracked changes before editing its layout",
+                );
+            },
+            _ => return state_error(err.into(), key),
+        };
+        let name = match field {
+            F::MirrorMargins => spelling(props, "mirrorMargins"),
+            F::FacingPages => spelling(props, "evenAndOddHeaders"),
+            F::AutoHyphenation => spelling(props, "autoHyphenation"),
+            F::TabStop => spelling(props, "defaultTabStop"),
+            _ => NOTE_FIELDS
+                .iter()
+                .position(|v| v == field)
+                .map_or(key, |i| spelling(props, SECTION_PROPS[i + 35].name)),
+        };
+        return refused(name, message);
+    }
+    state_error(err.into(), key)
+}
+
+/// A new DOC has one section. Collect representable properties even when
+/// an unrelated border or note setting needs a warning.
+#[inline(never)]
+pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
+    use crate::Key;
+    let reader = doc.parsed();
+    let sections = reader.sections();
+    let mut props = Props::new();
+    let [s] = sections else {
+        return (props, !sections.is_empty());
+    };
+    let lines = reader.page_border_lines(0);
+    let b = &s.page_borders;
+    // The flat replay restores only the settings below. Check other
+    // layout fields on the already parsed section without building props.
+    let mut skipped = s.page != Default::default()
+        || s.break_kind != BreakKind::NewPage
+        || s.page_numbering != Default::default()
+        || s.columns.equal() != Some((1, 720, false))
+        || s.behavior.different_first_page
+        || s.behavior.right_to_left
+        || s.behavior.right_to_left_gutter
+        || [b.top, b.left, b.bottom, b.right]
+            .iter()
+            .flatten()
+            .any(|e| matches!(e.style, litchi_doc::section::borders::Style::Art(_)));
+    for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
+        let v = match i {
+            17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
+            24..=27 => {
+                let Some(edge) = lines.and_then(|l| l[i - 24]) else {
+                    continue;
+                };
+                if !(2..=96).contains(&edge.width) {
+                    skipped = true;
+                    continue;
+                }
+                skipped |= edge.shadow || edge.frame;
+                read(s, doc, lines, i)
+            },
+            28..=30
+                if b.apply_to != ApplyTo::AllPages
+                    || b.depth != Depth::InFront
+                    || b.offset_from != Offset::Text
+                    || [b.top, b.left, b.bottom, b.right]
+                        .iter()
+                        .any(Option::is_some) =>
+            {
+                read(s, doc, lines, i)
+            },
+            31..=32 if s.paper != Default::default() => read(s, doc, lines, i),
+            33 if s.text_flow != TextFlow::default() => {
+                let flow = read(s, doc, lines, i);
+                skipped |= flow.is_none();
+                flow
+            },
+            34 if s.behavior.protection != Protection::DocumentDefault => read(s, doc, lines, i),
+            35..=42 => {
+                let v = read(s, doc, lines, i);
+                // A fresh DOC uses continuous numbering from one. Older
+                // documents can restart at a custom value which a modern
+                // SEPX would ignore.
+                match (i, v.as_ref()) {
+                    (35, Some(Value::Token("decimal")))
+                    | (38, Some(Value::Token("lowerRoman")))
+                    | (36 | 39, Some(Value::Token("continuous")))
+                    | (37, Some(Value::Token("pageBottom")))
+                    | (40 | 41, Some(Value::Int(1)))
+                    | (42, Some(Value::Token("sectEnd"))) => continue,
+                    (39, Some(Value::Token("eachPage"))) | (35..=39 | 42, None) => {
+                        skipped = true;
+                        continue;
+                    },
+                    (40 | 41, Some(_))
+                        if !matches!(
+                            read(s, doc, lines, if i == 40 { 36 } else { 39 }),
+                            Some(Value::Token("continuous"))
+                        ) =>
+                    {
+                        skipped = true;
+                        continue;
+                    },
+                    _ => v,
+                }
+            },
+            _ => continue,
+        };
+        if let Some(v) = v {
+            let prop = super::super::metadata::replay_value(v);
+            props.push(Key::wire(spec.name), prop);
+        }
+    }
+    (props, skipped)
+}

@@ -12,6 +12,7 @@ mod decode;
 mod file;
 mod model;
 mod png;
+mod references;
 mod validation;
 
 #[cfg(test)]
@@ -60,3 +61,4 @@ pub use model::{
     Storage, Store, Uid, Uids,
 };
 pub use png::{png_frame, png_frame_len};
+pub use references::count_references;

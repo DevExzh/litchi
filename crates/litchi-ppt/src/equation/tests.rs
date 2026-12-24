@@ -9,6 +9,8 @@ use litchi_core::Position;
 use litchi_core::edit::RefusalKind;
 use litchi_equation::Limits;
 
+mod pictures;
+
 use super::read::{self, EQUATION_NATIVE};
 use super::{Equation, Error, Source};
 use crate::Package;
