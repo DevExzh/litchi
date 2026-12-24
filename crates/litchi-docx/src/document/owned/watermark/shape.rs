@@ -312,11 +312,8 @@ pub(super) fn apply(xml: &[u8], mut edits: Edits) -> Vec<u8> {
 impl Mark<'_> {
     /// Add the picture relationships of both forms to `ids`.
     pub(super) fn pictures(&self, ids: &mut BTreeSet<String>) {
-        for id in [self.values.image_id.as_deref(), self.alternate_image()] {
-            if let Some(id) = id {
-                ids.insert(id.to_owned());
-            }
-        }
+        let both = [self.values.image_id.as_deref(), self.alternate_image()];
+        ids.extend(both.into_iter().flatten().map(str::to_owned));
     }
 
     /// Refuse the properties the other kind of watermark has.
