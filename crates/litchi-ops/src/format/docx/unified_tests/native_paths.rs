@@ -82,6 +82,20 @@ fn levels_below_an_identified_definition_are_numbered_from_zero() {
         code(&file, "/numbering/abstractNum[@id=101]"),
         Code::PathNotFound
     );
+    for zero in ["level[0]", "lvl[0]", "level[@ilvl=0]"] {
+        let node = file.get(format!("/numbering/abstractNum[@id=100]/{zero}").as_str());
+        assert_eq!(
+            node.unwrap().view().path().to_string(),
+            format!("{position}/level[1]")
+        );
+    }
+    for refused in [
+        format!("{position}/level[0]"),
+        "/numbering/abstractNum[@id=100]/level[1]/level[0]".to_owned(),
+        "/body/p[0]".to_owned(),
+    ] {
+        assert_eq!(code(&file, &refused), Code::InvalidPath, "{refused}");
+    }
     // A raw path keeps counting positions.
     let raw = crate::path::raw::path("/numbering/abstractNum[@id=100]/level[3]").unwrap();
     assert_eq!(

@@ -114,8 +114,8 @@ A DOCX path can also name an element by the identifier stored in the file:
 `/footnote[@footnoteId=N]`, `/endnote[@endnoteId=N]`, `/bookmarkEnd[@id=N]`,
 `/body/p[N]/permStart[@id=X]`, `/numbering/num[@id=N]` and
 `/numbering/abstractNum[@id=N]`. Below such an `abstractNum`, `level[L]` is
-the level index in the file, which starts at 0; write the first level as
-`level[@ilvl=0]`. Everywhere else `level[N]` counts from 1. `/revision` takes
+the level index in the file, which starts at 0. Everywhere else `level[N]`
+counts from 1. `/revision` takes
 `@id`, `@author` and `@type`, alone or together. An `@author` or an identifier
 that several elements share is refused.
 
