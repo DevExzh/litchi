@@ -688,9 +688,9 @@ macro_rules! keyed {
     };
 }
 
-mod chart;
-pub(in super::super) use chart::{AXIS, CHART};
-pub(crate) use chart::{AXIS_TABLE, CHART_TABLE};
+pub(super) mod chart;
+pub(crate) use chart::CHART_TABLE;
+pub(super) use chart::{AXIS, CHART};
 
 /// Note keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -300,37 +300,6 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     Ok(admitted)
 }
 
-fn set_chart(
-    edit: &mut sf::edit::Edit,
-    location: &litchi_xls::chart::Location,
-    axis: Option<litchi_xls::chart::AxisKind>,
-    admitted: Vec<(features::ChartKey, &'static str, Arg)>,
-) -> Result<()> {
-    use crate::format::biff_chart;
-    use litchi_xls::chart::ValueAxisChange;
-
-    let mut scale = ValueAxisChange::default();
-    for (key, name, arg) in admitted {
-        let (scalar, title) = match &arg {
-            Arg::Text(s) => (Scalar::Text(s), Some(s.as_str())),
-            Arg::Int(n) => (Scalar::Int(*n), None),
-            Arg::Number(n) => (Scalar::Number(*n), None),
-            Arg::Bool(b) => (Scalar::Bool(*b), None),
-            _ => return Err(invalid(name, "invalid chart property value")),
-        };
-        if let Some(property) = biff_chart::setting(key, Some(scalar), title, axis, &mut scale)
-            .map_err(|e| e.with_format(FileFormat::Xls).with_property_wire(name))?
-        {
-            edit.set_chart_property(location, property)
-                .map_err(native)?;
-        }
-    }
-    if scale != ValueAxisChange::default() {
-        edit.set_chart_value_axis(location, scale).map_err(native)?;
-    }
-    Ok(())
-}
-
 fn feature_path(sheet: usize, step: &str, index: Option<usize>) -> Path<'static> {
     let mut last = Step::new(step.to_owned());
     if let Some(index) = index {
@@ -556,13 +525,8 @@ impl Xls {
                 let (location, axis) = summary.chart_location.as_ref().ok_or_else(|| {
                     error(Code::InternalError, "the chart has no workbook location")
                 })?;
-                let admitted = if axis.is_some() {
-                    admit(&features::AXIS_TABLE, Operation::Set, props)?
-                } else {
-                    admit(&features::CHART_TABLE, Operation::Set, props)?
-                };
                 let (commit, ()) = publish!(self, limits, |edit| {
-                    set_chart(&mut edit, location, *axis, admitted)?;
+                    features::chart::set(&mut edit, location, *axis, props)?;
                 });
                 commit
             },
