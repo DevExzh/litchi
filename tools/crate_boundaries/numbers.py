@@ -9384,7 +9384,7 @@ def audit_numbers_table_cell_duration_format_codec_source_topology(
     # implementation must remain in the shared source-preserving walker.
     shared_code = _mask_rust_non_code(
         _mask_rust_cfg_test_items(
-            shared_path.read_text(encoding="utf-8") if shared_path.is_file() else ""
+            iwa_codec_source(shared_path) if shared_path.is_file() else ""
         )
     )
     for api in NUMBERS_TABLE_CELL_DURATION_FORMAT_CODEC_REQUIRED_APIS:
