@@ -542,3 +542,20 @@ fn anchors_keep_the_prefix_declared_on_a_removed_field() {
         Some("B")
     );
 }
+
+#[test]
+fn an_unclosed_quote_cannot_swallow_a_new_switch_or_if_text() {
+    for (code, key, value) in [
+        ("REF “a", "HyperLink", "true"),
+        (r#"DATE \* "bad"#, "FormaT", "yyyy"),
+        (r#"IF a=b "x"#, "falseText", "f"),
+        (r#"IF a="b"#, "trueText", "t"),
+    ] {
+        let file = page_with(code);
+        let err = file
+            .set("/field[1]", props! {Key::wire(key)=>value})
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}

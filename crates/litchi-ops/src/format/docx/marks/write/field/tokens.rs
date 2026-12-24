@@ -26,6 +26,17 @@ fn quoted_end(s: &str, delimiter: char) -> Option<usize> {
     None
 }
 
+pub(super) fn unclosed(tokens: &[Token<'_>]) -> bool {
+    let Some((_, last)) = tokens.last() else {
+        return false;
+    };
+    let mut chars = last.chars();
+    chars
+        .next()
+        .and_then(close)
+        .is_some_and(|end| quoted_end(chars.as_str(), end).is_none())
+}
+
 /// A switch occupies two characters even when either space is omitted.
 /// Only IF comparisons split bare words at an operator. Literal braces are
 /// kept as a single operand, including switches and quotes inside them.

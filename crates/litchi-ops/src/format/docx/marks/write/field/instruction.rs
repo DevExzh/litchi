@@ -234,6 +234,9 @@ impl MarkValues {
                 }
             }
             if !found && enabled {
+                if super::tokens::unclosed(&tokens) {
+                    return Err(unsupported(props, "hyperlink"));
+                }
                 edits.suffix.push_str(" \\h");
             }
         }
@@ -258,6 +261,9 @@ impl MarkValues {
                 }
             }
             if !found && !format.is_empty() {
+                if super::tokens::unclosed(&tokens) {
+                    return Err(unsupported(props, "format"));
+                }
                 edits.suffix.push_str(&format!(
                     " \\{} {}",
                     if date(word) { '@' } else { '#' },
@@ -304,6 +310,12 @@ impl MarkValues {
                         edits.replace(token, quoted(text));
                     }
                 } else {
+                    if super::tokens::unclosed(args) {
+                        return Err(unsupported(
+                            props,
+                            if i == 4 { "trueText" } else { "falseText" },
+                        ));
+                    }
                     extra.push(' ');
                     extra.push_str(&quoted(text));
                 }
