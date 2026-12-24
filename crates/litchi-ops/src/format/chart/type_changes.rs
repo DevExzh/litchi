@@ -158,7 +158,7 @@ fn chart_defaults_see_the_new_type_in_each_host_and_key_order() {
             } else {
                 ""
             };
-            let part = PackURI::new(&format!("/{folder}/charts/chart{suffix}1.xml")).unwrap();
+            let part = PackURI::new(format!("/{folder}/charts/chart{suffix}1.xml")).unwrap();
             for fields in [
                 [("ChArtType", to), (key, value)],
                 [(key, value), ("TYPE", to)],
