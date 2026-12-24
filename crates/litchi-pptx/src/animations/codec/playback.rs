@@ -7,7 +7,7 @@ use crate::animations::{
     SequenceContext, Trigger,
 };
 use crate::{Error, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 /// A timed effect including the target details of its child behaviors.
@@ -107,7 +107,7 @@ pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
     xml.push_str("</p:childTnLst></p:cTn>");
     xml.push_str(NAVIGATION);
     xml.push_str("</p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>");
-    let entries = builds(effects);
+    let entries = builds(effects, &mut HashSet::new());
     if !entries.is_empty() {
         xml.push_str("<p:bldLst>");
         xml.push_str(&entries);
@@ -206,7 +206,8 @@ pub(crate) fn groups(
     xml.finish()
 }
 
-pub(crate) fn builds(effects: &[Playback]) -> String {
+/// The build entries of the effects, except those already `listed`.
+pub(crate) fn builds(effects: &[Playback], listed: &mut HashSet<(u32, u32)>) -> String {
     let mut xml = String::new();
 
     for p in effects {
@@ -215,6 +216,9 @@ pub(crate) fn builds(effects: &[Playback]) -> String {
             continue;
         };
         let group = group.value();
+        if !listed.insert((sp, group)) {
+            continue;
+        }
         if p.chart_build.is_some() {
             xml.push_str(&format!(
                 r#"<p:bldGraphic spid="{sp}" grpId="{group}"><p:bldAsOne/></p:bldGraphic>"#

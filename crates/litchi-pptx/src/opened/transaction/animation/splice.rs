@@ -52,7 +52,6 @@ impl Index<'_> {
         kept: &[Playback],
         added: &[Playback],
     ) -> Plan<()> {
-        let entries = animations::builds(added);
         let mut used = HashSet::new();
         let key = |p: &Playback| p.timing.group_id.map(|g| (p.timing.shape_id, g.value()));
         used.extend(kept.iter().filter_map(key));
@@ -64,17 +63,25 @@ impl Index<'_> {
                 deleted.insert(k);
             }
         }
-        if let Ok(list) = self.child(1, b"p:bldLst") {
+        let list = self.child(1, b"p:bldLst").ok();
+        let mut listed = HashSet::new();
+        if let Some(list) = list {
             for i in self.children(list) {
                 if matches!(
                     self.tag(i).name,
                     b"p:bldP" | b"p:bldGraphic" | b"p:bldDgm" | b"p:bldOleChart"
                 ) && let (Some(sp), Some(gr)) = (self.attr(i, b"spid"), self.attr(i, b"grpId"))
-                    && deleted.contains(&(number(sp)?, number(gr)?))
                 {
-                    drop[i] = true;
+                    let build = (number(sp)?, number(gr)?);
+                    drop[i] = deleted.contains(&build);
+                    if !drop[i] {
+                        listed.insert(build);
+                    }
                 }
             }
+        }
+        let entries = animations::builds(added, &mut listed);
+        if let Some(list) = list {
             if !entries.is_empty() {
                 self.append(edits, list, entries)?;
             } else if self.all_dropped(drop, list) {

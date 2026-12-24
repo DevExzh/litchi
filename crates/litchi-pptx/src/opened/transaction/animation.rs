@@ -49,21 +49,7 @@ fn replace(
         .position(|p| p.timing.order == 0)
         .unwrap_or(next.len());
     let (kept, new) = next.split_at(split);
-    let mut added = new.to_vec();
-    let mut groups = HashMap::<u32, u32>::new();
-    for p in kept {
-        if let Some(g) = p.timing.group_id {
-            let value = groups.entry(p.timing.shape_id).or_default();
-            *value = (*value).max(g.value().saturating_add(1));
-        }
-    }
-    for p in &mut added {
-        if p.timing.group_id.is_some() {
-            let next = groups.entry(p.timing.shape_id).or_default();
-            p.timing.group_id = Some((*next).into());
-            *next = next.checked_add(1).ok_or_else(unsupported)?;
-        }
-    }
+    let added = numbered(kept, new);
     // The order of the effects in the new tree.
     let at = append_position(kept);
     let all = [&kept[..at], &added, &kept[at..]].concat();
@@ -88,6 +74,53 @@ fn replace(
         return Err(unsupported());
     }
     Ok(out)
+}
+
+/// Number the builds of the new effects. As in PowerPoint, the paragraphs of a
+/// shape share one build for each class, and a second effect of a paragraph
+/// starts another. Every effect of a whole shape has a build of its own.
+fn numbered(kept: &[Playback], new: &[Playback]) -> Vec<Playback> {
+    /// The first unused identifier of a shape and its latest paragraph build
+    /// of each class.
+    #[derive(Default)]
+    struct Shape<'a> {
+        free: u32,
+        builds: Vec<(&'a str, u32, Vec<(u32, u32)>)>,
+    }
+    let mut added = new.to_vec();
+    let mut shapes = HashMap::<u32, Shape<'_>>::new();
+    for (i, p) in kept.iter().chain(new).enumerate() {
+        let Some(id) = p.timing.group_id else {
+            continue;
+        };
+        let shape = shapes.entry(p.timing.shape_id).or_default();
+        let class = p.timing.effect.preset_class();
+        let range = p.paragraph.zip(p.paragraph_end);
+        let at = shape.builds.iter().position(|b| b.0 == class);
+        let id = match (i.checked_sub(kept.len()), range, at) {
+            (None, ..) => id.value(),
+            (_, Some((from, to)), Some(at))
+                if !shape.builds[at].2.iter().any(|r| r.0 <= to && from <= r.1) =>
+            {
+                shape.builds[at].1
+            },
+            _ => shape.free,
+        };
+        shape.free = shape.free.max(id.saturating_add(1));
+        if let Some(i) = i.checked_sub(kept.len()) {
+            added[i].timing.group_id = Some(id.into());
+        }
+        if let Some(range) = range
+            && p.timing.sequence_context == animations::SequenceContext::Main
+        {
+            match at.map(|at| &mut shape.builds[at]) {
+                Some(build) if build.1 == id => build.2.push(range),
+                Some(build) => *build = (class, id, vec![range]),
+                None => shape.builds.push((class, id, vec![range])),
+            }
+        }
+    }
+    added
 }
 
 fn append_position(effects: &[Playback]) -> usize {

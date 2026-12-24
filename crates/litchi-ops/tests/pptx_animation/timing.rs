@@ -318,3 +318,64 @@ fn replacing_the_effect_of_a_click_regroups_the_rest() {
     let unique: std::collections::HashSet<_> = ids.iter().collect();
     assert_eq!(unique.len(), ids.len());
 }
+
+#[test]
+fn paragraphs_of_a_shape_share_a_build() {
+    fn builds(file: &File) -> Vec<String> {
+        xml(file)
+            .split("<p:bldP ")
+            .skip(1)
+            .map(|b| b.split_once("/>").unwrap().0.to_owned())
+            .collect()
+    }
+    let paragraph = |n: u32| format!("/slide[1]/shape[1]/paragraph[{n}]");
+    let shared = [r#"spid="2" grpId="0" build="p""#];
+    let file = deck()
+        .set(SHAPE, wire_entries(["text=one\ntwo\nthree"]))
+        .unwrap();
+    // One edit for each effect.
+    let mut single = file.clone();
+    for n in 1..=3 {
+        single = add(&single, &paragraph(n), &["effect=fade"]);
+        assert_eq!(builds(&single), shared);
+    }
+    // The same effects in one edit.
+    let items = (1..=3).map(|n| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some(paragraph(n).into());
+        item.kind = Some("animation".into());
+        item.props = Some(Props::new().with(Key::wire("effect"), "fade"));
+        item
+    });
+    let batch = file.batch(items, BatchMode::Atomic).unwrap();
+    assert_eq!(xml(batch.file()), xml(&single));
+    assert_eq!(xml(&single).matches(r#"grpId="0" nodeType"#).count(), 3);
+
+    // The build stays until its last effect goes.
+    let mut rest = single.clone();
+    for _ in 0..2 {
+        rest = rest.remove(FIRST).unwrap();
+        assert_eq!(builds(&rest), shared);
+    }
+    assert_eq!(xml(&rest.remove(FIRST).unwrap()), xml(&file));
+
+    // A second effect, another class and the whole shape have their own.
+    let mut more = add(&single, &paragraph(2), &["effect=wipe"]);
+    more = add(&more, &paragraph(1), &["effect=wipe"]);
+    more = add(&more, &paragraph(1), &["effect=fade", "class=exit"]);
+    more = add(&more, SHAPE, &["effect=fade"]);
+    assert_eq!(
+        builds(&more),
+        [
+            r#"spid="2" grpId="0" build="p""#,
+            r#"spid="2" grpId="1" build="p""#,
+            r#"spid="2" grpId="2" build="p""#,
+            r#"spid="2" grpId="3" animBg="1""#,
+        ]
+    );
+    let replay = litchi_ops::create(FileFormat::Pptx)
+        .unwrap()
+        .batch(more.dump().unwrap().into_items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(builds(replay.file()), builds(&more));
+}
