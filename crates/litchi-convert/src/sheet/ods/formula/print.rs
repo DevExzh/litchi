@@ -13,14 +13,13 @@ type Printed<T> = Result<T, Reason>;
 
 pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
     let mut output = String::from("of:=");
-    let mut pending = Vec::new();
-    let mut next = Some(Step::Expr(expr, 0));
-    while let Some(step) = next {
+    let mut pending = Vec::with_capacity(16);
+    expression(&mut output, expr, 0, &mut pending)?;
+    while let Some(step) = pending.pop() {
         match step {
             Step::Expr(expr, minimum) => expression(&mut output, expr, minimum, &mut pending)?,
             Step::Text(text) => output.push_str(text),
         }
-        next = pending.pop();
     }
     if !output.chars().all(crate::shared::odf::xml::is_xml_char) {
         return Err(Reason::FormulaNotTranslatable);
@@ -35,24 +34,70 @@ enum Step<'a> {
     Text(&'static str),
 }
 
-/// Write an expression up to its first operand and queue the rest.
+/// Write an expression down to the end of its first operand and queue the
+/// rest.
+#[inline(never)]
 fn expression<'a>(
     out: &mut String,
-    expr: &'a Expr,
-    minimum: u8,
+    mut expr: &'a Expr,
+    mut minimum: u8,
     pending: &mut Vec<Step<'a>>,
 ) -> Printed<()> {
-    let precedence = match expr {
-        Expr::Binary(op, ..) => op.precedence(),
-        Expr::Unary(..) => 7,
-        Expr::Percent(_) => 6,
-        _ => 11,
-    };
-    let wrap = precedence < minimum;
-    if wrap {
-        out.push('(');
-        pending.push(Step::Text(")"));
+    loop {
+        let precedence = match expr {
+            Expr::Binary(op, ..) => op.precedence(),
+            Expr::Unary(..) => 7,
+            Expr::Percent(_) => 6,
+            _ => 11,
+        };
+        if precedence < minimum {
+            out.push('(');
+            pending.push(Step::Text(")"));
+        }
+        let first: (&Expr, u8) = match expr {
+            Expr::Call(Function::Named(name), args) => {
+                function(out, name)?;
+                out.push('(');
+                pending.push(Step::Text(")"));
+                let Some((first, rest)) = args.split_first() else {
+                    return Ok(());
+                };
+                for arg in rest.iter().rev() {
+                    pending.push(Step::Expr(arg, 0));
+                    pending.push(Step::Text(";"));
+                }
+                (first, 0)
+            },
+            Expr::Unary(op, arg) => {
+                out.push(if *op == UnaryOp::Minus { '-' } else { '+' });
+                (arg, precedence)
+            },
+            Expr::Percent(arg) => {
+                pending.push(Step::Text("%"));
+                (arg, precedence)
+            },
+            Expr::Binary(op, left, right) => {
+                pending.push(Step::Expr(right, precedence + 1));
+                pending.push(Step::Text(match op {
+                    BinaryOp::Intersect => "!",
+                    BinaryOp::Union => "~",
+                    _ => op.text(),
+                }));
+                (left, precedence)
+            },
+            Expr::Paren(inner) => {
+                out.push('(');
+                pending.push(Step::Text(")"));
+                (inner, 0)
+            },
+            operand => return self::operand(out, operand),
+        };
+        (expr, minimum) = first;
     }
+}
+
+/// Write an expression without operands.
+fn operand(out: &mut String, expr: &Expr) -> Printed<()> {
     match expr {
         Expr::Number(value) => number(out, *value)?,
         Expr::Text(value) => string(out, value),
@@ -87,41 +132,7 @@ fn expression<'a>(
         Expr::Reference(reference) => reference_text(out, reference)?,
         Expr::Name(name) => defined_name(out, name)?,
         Expr::Structured(_) => return Err(Reason::ReferenceNotTranslatable),
-        Expr::Call(Function::Custom(_), _) => return Err(Reason::FunctionNotAvailable),
-        Expr::Call(Function::Named(name), args) => {
-            function(out, name)?;
-            out.push('(');
-            pending.push(Step::Text(")"));
-            for (index, arg) in args.iter().enumerate().rev() {
-                pending.push(Step::Expr(arg, 0));
-                if index > 0 {
-                    pending.push(Step::Text(";"));
-                }
-            }
-        },
-        Expr::Unary(op, arg) => {
-            out.push(if *op == UnaryOp::Minus { '-' } else { '+' });
-            pending.push(Step::Expr(arg, precedence));
-        },
-        Expr::Percent(arg) => {
-            pending.extend([Step::Text("%"), Step::Expr(arg, precedence)]);
-        },
-        Expr::Binary(op, left, right) => {
-            let operator = match op {
-                BinaryOp::Intersect => "!",
-                BinaryOp::Union => "~",
-                _ => op.text(),
-            };
-            pending.extend([
-                Step::Expr(right, precedence + 1),
-                Step::Text(operator),
-                Step::Expr(left, precedence),
-            ]);
-        },
-        Expr::Paren(inner) => {
-            out.push('(');
-            pending.extend([Step::Text(")"), Step::Expr(inner, 0)]);
-        },
+        _ => return Err(Reason::FunctionNotAvailable),
     }
     Ok(())
 }

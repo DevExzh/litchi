@@ -1007,11 +1007,15 @@ where
         &self,
         evaluate: impl Fn(&EvalSession) -> Result<T> + Sync,
     ) -> (EvalSession, Result<T>) {
-        engine::depth::run(self.max_depth, || {
+        let last = Mutex::new(None);
+        engine::depth::run(self.max_depth, &|| {
             let session = EvalSession::default();
             let result = evaluate(&session);
-            (session, result)
-        })
+            *lock(&last) = Some((session, result));
+        });
+        last.into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("a pass stores its result")
     }
 
     /// Evaluate all cells in a worksheet and return a dense 2D grid

@@ -13,26 +13,74 @@ enum Step<'a> {
 #[must_use]
 pub fn print(expr: &Expr) -> String {
     let mut out = String::new();
-    let mut pending = Vec::new();
-    let mut next = Some(Step::Expr(expr));
-    while let Some(step) = next {
+    let mut pending = Vec::with_capacity(16);
+    write_node(&mut out, expr, &mut pending);
+    while let Some(step) = pending.pop() {
         match step {
             Step::Expr(expr) => write_node(&mut out, expr, &mut pending),
             Step::Text(text) => out.push_str(text),
         }
-        next = pending.pop();
     }
     out
 }
 
-/// Write a node up to its first operand and queue the rest.
-fn write_node<'a>(out: &mut String, expr: &'a Expr, pending: &mut Vec<Step<'a>>) {
+/// Write a node down to the end of its first operand and queue the rest.
+#[inline(never)]
+fn write_node<'a>(out: &mut String, mut expr: &'a Expr, pending: &mut Vec<Step<'a>>) {
+    loop {
+        expr = match expr {
+            Expr::Call(function, arguments) => {
+                match function {
+                    Function::Named(name) => out.push_str(name),
+                    Function::Custom(name) => {
+                        write_scope(out, &name.scope);
+                        out.push_str(&name.name);
+                    },
+                }
+                out.push('(');
+                pending.push(Step::Text(")"));
+                let Some((first, rest)) = arguments.split_first() else {
+                    return;
+                };
+                for argument in rest.iter().rev() {
+                    pending.push(Step::Expr(argument));
+                    pending.push(Step::Text(","));
+                }
+                first
+            },
+            Expr::Unary(operator, operand) => {
+                out.push(match operator {
+                    UnaryOp::Plus => '+',
+                    UnaryOp::Minus => '-',
+                });
+                operand
+            },
+            Expr::Binary(operator, left, right) => {
+                pending.push(Step::Expr(right));
+                pending.push(Step::Text(operator.text()));
+                left
+            },
+            Expr::Percent(operand) => {
+                pending.push(Step::Text("%"));
+                operand
+            },
+            Expr::Paren(inner) => {
+                out.push('(');
+                pending.push(Step::Text(")"));
+                inner
+            },
+            operand => return write_operand(out, operand),
+        };
+    }
+}
+
+/// Write a node without operands.
+fn write_operand(out: &mut String, expr: &Expr) {
     match expr {
         Expr::Number(value) => out.push_str(&number(*value)),
         Expr::Text(value) => write_string(out, value),
         Expr::Bool(value) => out.push_str(if *value { "TRUE" } else { "FALSE" }),
         Expr::Error(error) => out.push_str(error.text()),
-        Expr::Missing => {},
         Expr::Array(rows) => write_array(out, rows),
         Expr::Reference(reference) => {
             write_scope(out, &reference.scope);
@@ -43,40 +91,7 @@ fn write_node<'a>(out: &mut String, expr: &'a Expr, pending: &mut Vec<Step<'a>>)
             out.push_str(&name.name);
         },
         Expr::Structured(text) => out.push_str(text),
-        Expr::Call(function, arguments) => {
-            match function {
-                Function::Named(name) => out.push_str(name),
-                Function::Custom(name) => {
-                    write_scope(out, &name.scope);
-                    out.push_str(&name.name);
-                },
-            }
-            out.push('(');
-            pending.push(Step::Text(")"));
-            for (index, argument) in arguments.iter().enumerate().rev() {
-                pending.push(Step::Expr(argument));
-                if index > 0 {
-                    pending.push(Step::Text(","));
-                }
-            }
-        },
-        Expr::Unary(operator, operand) => {
-            out.push(match operator {
-                UnaryOp::Plus => '+',
-                UnaryOp::Minus => '-',
-            });
-            pending.push(Step::Expr(operand));
-        },
-        Expr::Binary(operator, left, right) => pending.extend([
-            Step::Expr(right),
-            Step::Text(operator.text()),
-            Step::Expr(left),
-        ]),
-        Expr::Percent(operand) => pending.extend([Step::Text("%"), Step::Expr(operand)]),
-        Expr::Paren(inner) => {
-            out.push('(');
-            pending.extend([Step::Text(")"), Step::Expr(inner)]);
-        },
+        _ => {},
     }
 }
 

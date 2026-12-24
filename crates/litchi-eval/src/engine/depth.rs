@@ -23,84 +23,76 @@ const LARGEST: usize = 1 << 30;
 #[cfg(not(target_pointer_width = "64"))]
 const LARGEST: usize = 128 << 20;
 
-#[derive(Clone, Copy)]
-struct Stack {
-    /// The address of a local variable of the outermost frame.
-    base: usize,
-    available: usize,
-}
-
 thread_local! {
-    static ACTIVE: Cell<Option<Stack>> = const { Cell::new(None) };
+    /// The lowest address the running evaluation may use, or 0 without one.
+    /// The stacks of the supported platforms grow down.
+    static LOWEST: Cell<usize> = const { Cell::new(0) };
     static EXHAUSTED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Restores the enclosing evaluation when this one ends or panics.
-struct Restore(Option<Stack>);
+/// Ends an evaluation, also when it panics.
+struct End;
 
-impl Drop for Restore {
+impl Drop for End {
     fn drop(&mut self) {
-        ACTIVE.set(self.0);
+        LOWEST.set(0);
     }
 }
 
+#[inline]
 fn address() -> usize {
     let local = 0_u8;
     std::ptr::from_ref(std::hint::black_box(&local)).addr()
 }
 
-fn within<T>(available: usize, pass: impl FnOnce() -> T) -> T {
-    let _restore = Restore(ACTIVE.replace(Some(Stack {
-        base: address(),
-        available,
-    })));
-    pass()
+fn within(available: usize, pass: &dyn Fn()) {
+    LOWEST.set(address().saturating_sub(available).max(1));
+    let _end = End;
+    pass();
 }
 
 /// Run one evaluation pass, and run it again on a thread with a larger stack
 /// when it needs more than its share of this one. `cells` is the longest
 /// chain of formula cells the caller allows.
-pub(crate) fn run<T: Send>(cells: usize, pass: impl Fn() -> T + Sync) -> T {
+pub(crate) fn run(cells: usize, pass: &(dyn Fn() + Sync)) {
     // A workbook can evaluate another workbook while it supplies a cell. The
     // enclosing evaluation then repeats the pass.
-    if ACTIVE.get().is_some() {
+    if LOWEST.get() != 0 {
         return pass();
     }
     EXHAUSTED.set(false);
-    let result = within(CALLER, &pass);
+    within(CALLER, pass);
     if !EXHAUSTED.replace(false) {
-        return result;
+        return;
     }
     let size = cells.saturating_mul(PER_CELL).clamp(SMALLEST, LARGEST);
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new()
             .stack_size(size)
-            .spawn_scoped(scope, || within(size - RESERVE, &pass));
-        match thread.map(std::thread::ScopedJoinHandle::join) {
-            Ok(Ok(result)) => result,
-            Ok(Err(panic)) => std::panic::resume_unwind(panic),
-            // No thread: report the limit the first pass met.
-            Err(_) => result,
+            .spawn_scoped(scope, || within(size - RESERVE, pass));
+        // Without a thread, the limit the first pass met is the result.
+        if let Ok(thread) = thread
+            && let Err(panic) = thread.join()
+        {
+            std::panic::resume_unwind(panic);
         }
-    })
+    });
 }
 
 /// Refuse to go deeper than the stack allows. `cells` is the number of
 /// formula cells on the current chain.
 #[inline]
 pub(super) fn check(cells: impl FnOnce() -> usize) -> Result<()> {
-    match ACTIVE.get() {
-        Some(stack) if stack.base.abs_diff(address()) > stack.available => {
-            EXHAUSTED.set(true);
-            let observed = cells().max(1);
-            Err(Error::Limit {
-                kind: LimitKind::Depth,
-                observed,
-                maximum: observed - 1,
-            })
-        },
-        _ => Ok(()),
+    if address() >= LOWEST.get() {
+        return Ok(());
     }
+    EXHAUSTED.set(true);
+    let observed = cells().max(1);
+    Err(Error::Limit {
+        kind: LimitKind::Depth,
+        observed,
+        maximum: observed - 1,
+    })
 }
 
 #[cfg(test)]

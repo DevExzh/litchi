@@ -3,79 +3,119 @@
 
 use super::{Expr, MAX_COLUMN, MAX_ROW, Target};
 
+/// The levels a traversal follows by recursion, which is faster, before it
+/// keeps the nodes it has to return to in a list.
+const RECURSION: usize = 64;
+
+/// The levels of nested operands that are dropped by recursion.
+const SHALLOW: usize = 8;
+
 impl Expr {
-    /// The operands or arguments directly below this node.
-    fn children(&self) -> [&[Self]; 2] {
+    const fn has_operands(&self) -> bool {
         match self {
-            Self::Call(_, arguments) => [arguments, &[]],
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                [std::slice::from_ref(operand), &[]]
-            },
-            Self::Binary(_, left, right) => {
-                [std::slice::from_ref(left), std::slice::from_ref(right)]
-            },
-            _ => [&[], &[]],
+            Self::Call(_, arguments) => !arguments.is_empty(),
+            Self::Unary(..) | Self::Percent(_) | Self::Paren(_) | Self::Binary(..) => true,
+            _ => false,
         }
     }
 
-    pub(super) fn children_mut(&mut self) -> [&mut [Self]; 2] {
+    /// Queue the nodes directly below this one, the first one last.
+    fn queue_operands<'a>(&'a self, pending: &mut Vec<&'a Self>) {
         match self {
-            Self::Call(_, arguments) => [arguments, &mut []],
+            Self::Call(_, arguments) => pending.extend(arguments.iter().rev()),
             Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                [std::slice::from_mut(operand), &mut []]
+                pending.push(operand);
             },
             Self::Binary(_, left, right) => {
-                [std::slice::from_mut(left), std::slice::from_mut(right)]
+                pending.push(right);
+                pending.push(left);
             },
-            _ => [&mut [], &mut []],
+            _ => {},
+        }
+    }
+
+    /// The node directly below this one at `position`.
+    fn operand_mut(&mut self, position: usize) -> Option<&mut Self> {
+        match (self, position) {
+            (Self::Call(_, arguments), _) => arguments.get_mut(position),
+            (Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand), 0)
+            | (Self::Binary(_, operand, _), 0)
+            | (Self::Binary(_, _, operand), 1) => Some(operand),
+            _ => None,
         }
     }
 
     /// Calls `visit` on this node and every node below it.
     pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
-        let mut pending = Vec::new();
-        let mut next = Some(self);
-        while let Some(node) = next {
-            visit(node);
-            let [first, second] = node.children();
-            pending.extend(first.iter().chain(second).rev());
-            next = pending.pop();
+        self.walk_within(visit, RECURSION);
+    }
+
+    fn walk_within(&self, visit: &mut dyn FnMut(&Self), levels: usize) {
+        if levels == 0 {
+            let mut pending = vec![self];
+            while let Some(node) = pending.pop() {
+                visit(node);
+                node.queue_operands(&mut pending);
+            }
+            return;
+        }
+        visit(self);
+        match self {
+            Self::Call(_, arguments) => {
+                for argument in arguments {
+                    argument.walk_within(visit, levels - 1);
+                }
+            },
+            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
+                operand.walk_within(visit, levels - 1);
+            },
+            Self::Binary(_, left, right) => {
+                left.walk_within(visit, levels - 1);
+                right.walk_within(visit, levels - 1);
+            },
+            _ => {},
         }
     }
 
     /// Calls `visit` mutably on every node, children first.
     pub fn walk_mut(&mut self, visit: &mut impl FnMut(&mut Self)) {
-        // The nodes above `node`, each with the position of the child taken
-        // out of it.
+        self.walk_mut_within(visit, RECURSION);
+    }
+
+    fn walk_mut_within(&mut self, visit: &mut dyn FnMut(&mut Self), levels: usize) {
+        if levels == 0 && self.has_operands() {
+            self.walk_detached(visit);
+            return;
+        }
+        let mut position = 0;
+        while let Some(operand) = self.operand_mut(position) {
+            operand.walk_mut_within(visit, levels - 1);
+            position += 1;
+        }
+        visit(self);
+    }
+
+    /// Takes each node out of the one above it while the nodes below it are
+    /// visited.
+    fn walk_detached(&mut self, visit: &mut dyn FnMut(&mut Self)) {
+        // The nodes above `node`, each with the position of the one missing.
         let mut above: Vec<(Self, usize)> = Vec::new();
         let mut node = std::mem::replace(self, Self::Missing);
         let mut position = 0;
         loop {
-            let [first, second] = node.children_mut();
-            let child = if position < first.len() {
-                first.get_mut(position)
-            } else {
-                second.get_mut(position - first.len())
-            };
-            if let Some(child) = child {
-                if child.children().iter().all(|operands| operands.is_empty()) {
-                    visit(child);
-                    position += 1;
-                } else {
-                    let child = std::mem::replace(child, Self::Missing);
-                    above.push((std::mem::replace(&mut node, child), position));
-                    position = 0;
-                }
+            if let Some(operand) = node.operand_mut(position) {
+                let operand = std::mem::replace(operand, Self::Missing);
+                above.push((std::mem::replace(&mut node, operand), position));
+                position = 0;
                 continue;
             }
             visit(&mut node);
             let Some((parent, taken)) = above.pop() else {
                 break;
             };
-            let child = std::mem::replace(&mut node, parent);
-            let [first, second] = node.children_mut();
-            if let Some(slot) = first.iter_mut().chain(second).nth(taken) {
-                *slot = child;
+            let operand = std::mem::replace(&mut node, parent);
+            if let Some(slot) = node.operand_mut(taken) {
+                *slot = operand;
             }
             position = taken + 1;
         }
@@ -86,23 +126,56 @@ impl Expr {
     /// grid as whole-column (or whole-row) references.
     #[must_use]
     pub fn whole_lines(mut self) -> Self {
-        let mut pending = vec![&mut self];
-        while let Some(node) = pending.pop() {
-            if let Self::Reference(reference) = node {
-                if let Target::Area(first, last) = reference.target {
-                    if first.row == 0 && last.row == MAX_ROW {
-                        reference.target = Target::Columns(first, last);
-                    } else if first.column == 0 && last.column == MAX_COLUMN {
-                        reference.target = Target::Rows(first, last);
-                    }
+        self.walk_mut(&mut |node| {
+            if let Self::Reference(reference) = node
+                && let Target::Area(first, last) = reference.target
+            {
+                if first.row == 0 && last.row == MAX_ROW {
+                    reference.target = Target::Columns(first, last);
+                } else if first.column == 0 && last.column == MAX_COLUMN {
+                    reference.target = Target::Rows(first, last);
                 }
-                continue;
             }
-            for children in node.children_mut() {
-                pending.extend(children);
-            }
-        }
+        });
         self
+    }
+
+    /// The first operand that has operands itself.
+    fn nested(&self) -> Option<&Self> {
+        match self {
+            Self::Call(_, arguments) => arguments.iter().find(|node| node.has_operands()),
+            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
+                Some(&**operand).filter(|node| node.has_operands())
+            },
+            Self::Binary(_, left, right) => [left, right]
+                .into_iter()
+                .map(|node| &**node)
+                .find(|node| node.has_operands()),
+            _ => None,
+        }
+    }
+
+    /// Drop the nodes on the way down through the first nested operands, each
+    /// without the one below it.
+    #[cold]
+    #[inline(never)]
+    fn dismantle(&mut self) {
+        let mut node;
+        let mut above = self;
+        loop {
+            let mut position = 0;
+            let nested = loop {
+                match above.operand_mut(position) {
+                    Some(operand) if operand.has_operands() => {
+                        break std::mem::replace(operand, Self::Missing);
+                    },
+                    Some(_) => position += 1,
+                    None => return,
+                }
+            };
+            node = nested;
+            above = &mut node;
+        }
     }
 
     /// The largest nesting depth of function calls.
@@ -111,10 +184,18 @@ impl Expr {
         let mut deepest = 0;
         let mut pending = vec![(self, 0)];
         while let Some((node, above)) = pending.pop() {
-            let depth = above + usize::from(matches!(node, Self::Call(..)));
-            deepest = deepest.max(depth);
-            for children in node.children() {
-                pending.extend(children.iter().map(|child| (child, depth)));
+            match node {
+                Self::Call(_, arguments) => {
+                    deepest = deepest.max(above + 1);
+                    pending.extend(arguments.iter().map(|argument| (argument, above + 1)));
+                },
+                Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
+                    pending.push((operand, above));
+                },
+                Self::Binary(_, left, right) => {
+                    pending.extend([(&**right, above), (&**left, above)]);
+                },
+                _ => {},
             }
         }
         deepest
@@ -151,32 +232,36 @@ impl Clone for Expr {
         let mut pending = vec![(self, &mut copy)];
         while let Some((source, target)) = pending.pop() {
             *target = source.without_children();
-            for (from, to) in source.children().into_iter().zip(target.children_mut()) {
-                pending.extend(from.iter().zip(to));
+            match (source, target) {
+                (Self::Call(_, from), Self::Call(_, to)) => pending.extend(from.iter().zip(to)),
+                (Self::Unary(_, from), Self::Unary(_, to))
+                | (Self::Percent(from), Self::Percent(to))
+                | (Self::Paren(from), Self::Paren(to)) => pending.push((from, to)),
+                (Self::Binary(_, left, right), Self::Binary(_, to_left, to_right)) => {
+                    pending.push((left, to_left));
+                    pending.push((right, to_right));
+                },
+                _ => {},
             }
         }
         copy
     }
 }
 
+/// Operators in a row are dropped in a loop. Recursion remains for a second
+/// operand with operands of its own. Each such level takes several more
+/// characters or tokens, so the length of a formula keeps it low.
 impl Drop for Expr {
     fn drop(&mut self) {
-        let nested = |node: &Self| node.children().iter().any(|below| !below.is_empty());
-        let mut pending = Vec::new();
-        let detach = |node: &mut Self, pending: &mut Vec<Self>| {
-            for operands in node.children_mut() {
-                for operand in operands {
-                    // An operand over leaves only is dropped in place.
-                    if operand.children().into_iter().flatten().any(nested) {
-                        pending.push(std::mem::replace(operand, Self::Missing));
-                    }
-                }
+        // Most formulas are shallow enough to be dropped as they are.
+        let mut node = &*self;
+        for _ in 0..SHALLOW {
+            match node.nested() {
+                Some(nested) => node = nested,
+                None => return,
             }
-        };
-        detach(self, &mut pending);
-        while let Some(mut node) = pending.pop() {
-            detach(&mut node, &mut pending);
         }
+        self.dismantle();
     }
 }
 
@@ -245,6 +330,15 @@ mod tests {
             }
             let text = format!("{}1{}", "1-(".repeat(8000), ")".repeat(8000));
             trees.push((expr, text));
+            // The shortest level that recursion has to follow, as often as
+            // it fits in the tokens of an XLS cell.
+            let mut expr = Expr::Number(1.0);
+            for _ in 0..1000 {
+                let first = Expr::Percent(Box::new(Expr::Number(1.0)));
+                let group = Expr::Paren(Box::new(expr));
+                expr = Expr::Binary(BinaryOp::Sub, Box::new(first), Box::new(group));
+            }
+            drop(expr);
             for (expr, text) in trees {
                 let mut copy = clean_rendered(expr.clone()).whole_lines();
                 copy.walk_mut(&mut |_| {});
@@ -258,7 +352,7 @@ mod tests {
             }
         };
         std::thread::Builder::new()
-            .stack_size(128 << 10)
+            .stack_size(512 << 10)
             .spawn(run)
             .unwrap()
             .join()

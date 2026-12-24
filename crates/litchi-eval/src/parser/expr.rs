@@ -33,7 +33,7 @@ enum Token {
 /// primary := ATOM        // literal, reference, or function name
 ///          | "(" expr ")"
 pub fn parse_expression(current_sheet: &str, input: &str) -> Option<Expr> {
-    parse_tree(current_sheet, input).map(Tree::into_expr)
+    parse_tree(current_sheet, input).map(|mut tree| std::mem::replace(&mut tree.expr, LEAF))
 }
 
 /// Recognize a call even within another expression, without treating a
@@ -181,33 +181,54 @@ fn tokenize(input: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
-/// A parsed expression that is destroyed without recursion: a long chain of
-/// operators makes a tree as deep as the formula is long.
-pub(crate) struct Tree(Expr);
-
-impl Tree {
-    fn into_expr(mut self) -> Expr {
-        std::mem::replace(&mut self.0, LEAF)
-    }
+/// A parsed expression that is destroyed without deep recursion: a long chain
+/// of operators makes a tree as high as the formula is long.
+pub(crate) struct Tree {
+    expr: Expr,
+    height: usize,
 }
+
+/// The height a tree may have to be dropped by recursion.
+const RECURSION: usize = 64;
 
 impl std::ops::Deref for Tree {
     type Target = Expr;
 
     fn deref(&self) -> &Expr {
-        &self.0
+        &self.expr
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        if self.height > RECURSION {
+            dismantle(&mut self.expr);
+        }
+    }
+}
+
+/// Operands with their heights, dropped like a [`Tree`] when the formula
+/// turns out to be invalid.
+#[derive(Default)]
+struct Operands(Vec<(Expr, usize)>);
+
+impl Drop for Operands {
+    fn drop(&mut self) {
+        for (expr, height) in &mut self.0 {
+            if *height > RECURSION {
+                dismantle(expr);
+            }
+        }
     }
 }
 
 const LEAF: Expr = Expr::Literal(litchi_core::sheet::CellValue::Empty);
 
-impl Drop for Tree {
-    fn drop(&mut self) {
-        let mut pending = Vec::new();
-        detach_operands(&mut self.0, &mut pending);
-        while let Some(mut expr) = pending.pop() {
-            detach_operands(&mut expr, &mut pending);
-        }
+fn dismantle(expr: &mut Expr) {
+    let mut pending = Vec::new();
+    detach_operands(expr, &mut pending);
+    while let Some(mut expr) = pending.pop() {
+        detach_operands(&mut expr, &mut pending);
     }
 }
 
@@ -254,7 +275,8 @@ fn atom(sheet: &str, text: String) -> Expr {
 pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
     let mut tokens = tokenize(input)?.into_iter().peekable();
     let mut pending = Vec::new();
-    let mut values = Vec::<Tree>::new();
+    let mut operands = Operands::default();
+    let values = &mut operands.0;
     let mut needs_operand = true;
     loop {
         let token = tokens.next();
@@ -284,7 +306,7 @@ pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
                     } else {
                         atom(sheet, text)
                     };
-                    values.push(Tree(expr));
+                    values.push((expr, 0));
                     needs_operand = false;
                 },
                 _ => return None,
@@ -315,19 +337,21 @@ pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
                     let (Some(right), Some(left)) = (values.pop(), values.pop()) else {
                         return None;
                     };
-                    Expr::Binary {
+                    let height = 1 + left.1.max(right.1);
+                    let expr = Expr::Binary {
                         op,
-                        left: Box::new(left.into_expr()),
-                        right: Box::new(right.into_expr()),
-                    }
+                        left: Box::new(left.0),
+                        right: Box::new(right.0),
+                    };
+                    (expr, height)
                 },
                 Pending::Minus => {
                     let inner = values.pop()?;
-                    Expr::UnaryMinus(Box::new(inner.into_expr()))
+                    (Expr::UnaryMinus(Box::new(inner.0)), 1 + inner.1)
                 },
             };
             pending.pop();
-            values.push(Tree(result));
+            values.push(result);
         }
         if let Some(op) = op {
             pending.push(Pending::Binary(op, strength));
@@ -345,7 +369,7 @@ pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
             needs_operand = true;
         } else if token.is_none() {
             return if pending.is_empty() && values.len() == 1 {
-                values.pop()
+                values.pop().map(|(expr, height)| Tree { expr, height })
             } else {
                 None
             };
@@ -354,8 +378,10 @@ pub(crate) fn parse_tree(sheet: &str, input: &str) -> Option<Tree> {
                 return None;
             };
             if let Some(name) = function {
-                let args = values.drain(start..).map(Tree::into_expr).collect();
-                values.push(Tree(Expr::FunctionCall { name, args }));
+                let height = values[start..].iter().map(|value| value.1).max();
+                let args = values.drain(start..).map(|value| value.0).collect();
+                let call = Expr::FunctionCall { name, args };
+                values.push((call, 1 + height.unwrap_or(0)));
             }
         }
     }

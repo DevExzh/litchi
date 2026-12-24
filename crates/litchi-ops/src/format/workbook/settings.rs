@@ -225,35 +225,21 @@ pub(crate) fn take<'a>(
 
 pub(crate) fn area(formula: &str) -> String {
     use litchi_sheet::formula::{BinaryOp, Expr, SheetScope, text};
-    enum Step<'a> {
-        Expr(&'a Expr),
-        Text(&'static str),
-    }
-    let Ok(expr) = text::parse(formula) else {
+    let Ok(mut expr) = text::parse(formula) else {
         return formula.to_owned();
     };
-    let mut result = String::with_capacity(formula.len());
-    let mut pending = vec![Step::Expr(&expr)];
-    while let Some(step) = pending.pop() {
-        match step {
-            Step::Text(text) => result.push_str(text),
-            Step::Expr(Expr::Reference(r)) => {
-                let mut local = r.clone();
-                local.scope = SheetScope::Local;
-                result.extend(
-                    text::print(&Expr::Reference(local))
-                        .chars()
-                        .filter(|c| *c != '$'),
-                );
-            },
-            Step::Expr(Expr::Paren(inner)) => pending.push(Step::Expr(inner)),
-            Step::Expr(Expr::Binary(op @ (BinaryOp::Union | BinaryOp::Range), left, right)) => {
-                pending.extend([Step::Expr(right), Step::Text(op.text()), Step::Expr(left)]);
-            },
-            Step::Expr(_) => return formula.to_owned(),
-        }
+    let mut only_areas = true;
+    expr.walk_mut(&mut |node| match node {
+        Expr::Reference(reference) => reference.scope = SheetScope::Local,
+        Expr::Paren(_) | Expr::Binary(BinaryOp::Union | BinaryOp::Range, ..) => {},
+        _ => only_areas = false,
+    });
+    if !only_areas {
+        return formula.to_owned();
     }
-    result
+    let mut printed = text::print(&expr);
+    printed.retain(|c| !matches!(c, '$' | '(' | ')'));
+    printed
 }
 
 pub(crate) fn split_add<'a>(props: &'a Props<'a>) -> (Props<'a>, Props<'a>) {
