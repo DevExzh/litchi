@@ -153,11 +153,10 @@ impl Edit {
             candidate.add_part(Box::new(BlobPart::new(name, content_type.to_owned(), blob)));
         }
         let owner = candidate.get_part(&selected.part_name)?;
-        let conformance = crate::media_parts::document_conformance_with_limits(
+        let conformance = crate::media_parts::edit_conformance(
             owner.blob(),
-            self.semantic_limits()
-                .media_parts()
-                .constrained_by_source(self.working.read_limits()),
+            self.semantic_limits().media_parts(),
+            self.working.read_limits(),
         )?;
         let fragment = frame(
             shape_id,

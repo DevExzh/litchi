@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::Doc;
 use crate::error::{Code, Error, Result};
+use crate::format::forms::Form;
 use crate::view::Mode;
 use serde::Serialize;
 
@@ -63,16 +64,6 @@ pub(crate) struct StatsJson {
     consecutive_spaces: usize,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub(crate) struct Form {
-    path: String,
-    #[serde(rename = "type")]
-    kind: &'static str,
-    name: Option<String>,
-    value: Option<String>,
-    checked: Option<bool>,
-}
-
 fn forms(doc: &Doc) -> Result<Vec<Form>> {
     Ok(doc
         .reader()?
@@ -83,7 +74,7 @@ fn forms(doc: &Doc) -> Result<Vec<Form>> {
             use litchi_doc::parts::form_fields::CheckBoxState;
             Form {
                 path: format!("/formfield[{}]", i + 1),
-                kind: super::objects::form_kind(field),
+                kind: super::objects::form_kind(field).into(),
                 name: field.form_data().map(|data| data.name().to_owned()),
                 value: field.cached_result().map(str::to_owned),
                 checked: field
@@ -167,22 +158,7 @@ pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
 /// Render the four document modes supported by the tier-2 DOC adapter.
 pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Result<()> {
     if mode == Mode::Forms {
-        for field in forms(doc)? {
-            writeln!(
-                out,
-                "[{}] {} {} {}",
-                field.path,
-                field.kind,
-                field.name.as_deref().unwrap_or(""),
-                field
-                    .checked
-                    .map(|v| v.to_string())
-                    .or(field.value)
-                    .unwrap_or_default()
-            )
-            .map_err(sink)?;
-        }
-        return Ok(());
+        return crate::format::forms::write(forms(doc)?, out).map_err(sink);
     }
     let paragraphs = doc.body_paragraph_displayed_texts()?;
     match mode {

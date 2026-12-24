@@ -311,7 +311,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(!property.get(), "{}", property.name());
                     assert_eq!(
                         property.set(),
-                        property.name() == "font",
+                        matches!(
+                            property.name(),
+                            "font"
+                                | "size"
+                                | "bold"
+                                | "italic"
+                                | "underline"
+                                | "strike"
+                                | "highlight"
+                                | "color"
+                        ),
                         "{}",
                         property.name()
                     );
@@ -1610,6 +1620,7 @@ fn pptx_reports_selection_and_structural_writes() {
                     "layout"
                         | "name"
                         | "hidden"
+                        | "transition"
                         | "title"
                         | "text"
                         | "advanceTime"
@@ -1692,6 +1703,7 @@ fn pptx_reports_selection_and_structural_writes() {
                 "layout"
                     | "name"
                     | "hidden"
+                    | "transition"
                     | "title"
                     | "text"
                     | "advanceTime"

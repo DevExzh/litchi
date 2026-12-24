@@ -20,7 +20,6 @@ use std::sync::Arc;
 use litchi_docx::bookmark::Bookmark;
 use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
-use litchi_docx::textbox::TextBox;
 use litchi_docx::{Field, RunBreakType, RunContent, document::WatermarkShape};
 
 use super::node::{Address, Node, Step, Value};
@@ -65,7 +64,7 @@ pub(crate) enum MarkValue {
     FormField(Box<FormField>),
     Toc(Field),
     Watermark(WatermarkShape),
-    TextBox(TextBox),
+    TextBox(Arc<litchi_docx::textbox::TextBox>),
     Revision(Arc<litchi_docx::revision::Revision>),
     Shape(litchi_docx::drawing::Object),
     Ole(litchi_docx::object::EmbeddedObject),
@@ -154,18 +153,26 @@ fn forms(docx: &Docx) -> Result<Vec<FormField>> {
         .finish(snapshot.form_fields().map_err(Error::from))
 }
 
-pub(super) fn is_toc(field: &Field) -> bool {
-    field.field_type().eq_ignore_ascii_case("TOC")
+/// The legacy form fields as the `forms` view lists them.
+pub(super) fn form_view(docx: &Docx) -> Result<Vec<crate::format::forms::Form>> {
+    Ok(forms(docx)?
+        .into_iter()
+        .enumerate()
+        .map(|(i, form)| crate::format::forms::Form {
+            path: format!("/formfield[{}]", i + 1),
+            kind: write::forms::type_name(form.kind).into(),
+            name: form.name,
+            value: match form.result.and_then(|chosen| form.items.get(chosen)) {
+                Some(item) if form.text.is_empty() => Some(item.clone()),
+                _ => Some(form.text),
+            },
+            checked: form.checked,
+        })
+        .collect())
 }
 
-pub(super) fn text_boxes(docx: &Docx) -> Result<Vec<TextBox>> {
-    #[cfg(test)]
-    super::shape::BOX_READS.set(super::shape::BOX_READS.get() + 1);
-    source_or(
-        docx,
-        |package| package.document()?.text_boxes(),
-        |package| package.document()?.text_boxes(),
-    )
+pub(super) fn is_toc(field: &Field) -> bool {
+    field.field_type().eq_ignore_ascii_case("TOC")
 }
 
 /// The tab stops of a paragraph value, in its `w:tabs` order.
@@ -223,13 +230,22 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::Revision) => {
             let all = super::objects::revisions(docx)?;
             let selected = match select {
-                Select::Identity(ids) => Some(all.iter().position(|rev| {
-                    ids.iter().all(|(key, value)| match key.key {
-                        "id" => rev.id() == value,
-                        "type" => super::objects::revision_type(rev).eq_ignore_ascii_case(value),
-                        _ => false,
-                    })
-                })),
+                Select::Identity(ids) => Some(
+                    ids.pick(
+                        all.iter()
+                            .enumerate()
+                            .filter(|(_, rev)| {
+                                ids.iter().all(|(key, value)| match key.key {
+                                    "id" => rev.id() == value,
+                                    "type" => super::objects::revision_type(rev)
+                                        .eq_ignore_ascii_case(value),
+                                    "author" => rev.author() == Some(value),
+                                    _ => false,
+                                })
+                            })
+                            .map(|(i, _)| i),
+                    )?,
+                ),
                 _ => pick(all.len(), select),
             };
             found(selected.map(|index| {
@@ -269,9 +285,9 @@ pub(super) fn child<'f>(
         (Value::Document, Kind::BookmarkEnd) => {
             let all = super::chart::document_inlines(docx, kind)?;
             let index = match select {
-                Select::Identity(ids) => Some(all.iter().position(|n| {
-                    matches!(&n.value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
-                })),
+                Select::Identity(ids) => Some(ids.pick((0..all.len()).filter(|&i| {
+                    matches!(&all[i].value, Value::Mark(m) if ids.iter().all(|(_, v)| inline::has_id(m, v)))
+                }))?),
                 _ => pick(all.len(), select),
             };
             found(index.map(|i| i.and_then(|i| all.into_iter().nth(i))))
@@ -280,9 +296,10 @@ pub(super) fn child<'f>(
             let items = inline::items(&parent.value, kind)?;
             let index = match select {
                 Select::Identity(ids) => Some(
-                    items
-                        .iter()
-                        .position(|m| ids.iter().all(|(_, v)| inline::has_id(m, v))),
+                    ids.pick(
+                        (0..items.len())
+                            .filter(|&i| ids.iter().all(|(_, v)| inline::has_id(&items[i], v))),
+                    )?,
                 ),
                 _ => pick(items.len(), select),
             };
@@ -420,13 +437,13 @@ pub(super) fn child<'f>(
             _ => Lookup::NotApplicable,
         },
         (Value::Body(_), Kind::TextBox) => {
-            let all = text_boxes(docx)?;
+            let all = super::shape::text_boxes(docx)?;
             found(pick(all.len(), select).map(|index| {
                 index.map(|index| {
                     node(
                         docx,
                         kind,
-                        MarkValue::TextBox(all[index].clone()),
+                        MarkValue::TextBox(all[index].shape.clone()),
                         address.with(Step::new(kind, ordinal(index))),
                     )
                 })
@@ -628,10 +645,10 @@ impl Children {
                 }
             },
             Pending::Body { address } => {
-                for (index, text_box) in text_boxes(docx)?.into_iter().enumerate() {
+                for (index, text_box) in super::shape::text_boxes(docx)?.iter().enumerate() {
                     nodes.push((
                         Kind::TextBox,
-                        MarkValue::TextBox(text_box),
+                        MarkValue::TextBox(text_box.shape.clone()),
                         address.with(Step::new(Kind::TextBox, ordinal(index))),
                     ));
                 }
