@@ -191,7 +191,9 @@ impl Pptx {
         let initial = if multiline { "" } else { text };
         let (target, proof, after, ordinal, id) = match &source {
             // Multiline text uses the same paragraph writer as a shape text set.
-            Editable::Source(package) if link.is_none() && name.is_none() && !multiline => {
+            Editable::Source(package)
+                if link.is_none() && name.is_none() && !multiline && !format.edits_images(b"") =>
+            {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;

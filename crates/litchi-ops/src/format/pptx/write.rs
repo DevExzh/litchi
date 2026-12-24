@@ -567,6 +567,9 @@ impl Pptx {
                 requires_opened_text |=
                     tree.handle.scene().is_rewritten() || needs_body_edit(old, new_text);
             }
+            requires_opened_text |= values
+                .format
+                .edits_images(tree.handle.view().xml().map_err(native_error)?);
             targets.push(Target {
                 slide: target.0,
                 position: target.1,
@@ -934,7 +937,7 @@ fn error(code: Code, message: &'static str) -> Error {
 fn is_style(key: &str) -> bool {
     use super::spec::ShapeKey;
     SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
-        (ShapeKey::Opacity as usize..=ShapeKey::Material as usize).contains(&i)
+        (ShapeKey::Opacity as usize..=ShapeKey::SourceRect as usize).contains(&i)
     })
 }
 

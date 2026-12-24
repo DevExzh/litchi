@@ -2,6 +2,7 @@
 //! through the native `set_text_properties` edits of both PPTX owners.
 pub(in crate::format::pptx) mod glyph;
 mod paragraph;
+pub(in crate::format::pptx) mod picture_fill;
 use super::{Commit, Editable, Pptx, Proof, allocation, bound, error, validate_text};
 use crate::format::pptx::Nav;
 use crate::format::pptx::node::Item;
@@ -92,6 +93,7 @@ pub(in crate::format::pptx) struct TextValues {
     drawing: DrawingFormat,
     style: Option<Box<super::super::style::Assignments>>,
     glyph: Option<Box<glyph::Glyph>>,
+    picture: Option<Box<picture_fill::Assignments>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -234,6 +236,7 @@ impl TextValues {
     fn has_separate_format(&self) -> bool {
         self.style.is_some()
             || self.glyph.is_some()
+            || self.picture.is_some()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
@@ -253,6 +256,18 @@ impl TextValues {
 
     pub(super) fn assigns_rgb(&self) -> bool {
         self.color.flatten().is_some()
+    }
+
+    /// Whether the edit needs the opened package, which owns the image
+    /// parts: it assigns a picture fill, or its fill replaces the one in
+    /// the shape `xml`.
+    pub(in crate::format::pptx) fn edits_images(&self, xml: &[u8]) -> bool {
+        let paints = self.fill.is_some()
+            || self.shape_fill.is_some()
+            || self.style.as_ref().is_some_and(|style| {
+                style.value.gradient.is_some() || style.value.pattern.is_some()
+            });
+        self.picture.is_some() || (paints && memchr::memmem::find(xml, b"blipFill").is_some())
     }
 
     pub(super) fn has_shape_fill(&self) -> bool {
@@ -373,6 +388,7 @@ impl TextValues {
             .saturating_add(self.tabs.as_deref().map_or(0, size_of_val))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
             .saturating_add(self.style.as_ref().map_or(0, |s| s.bytes))
+            .saturating_add(self.picture.as_ref().map_or(0, |p| p.charge()))
             .saturating_add(self.glyph.as_ref().map_or(0, |g| g.charge()))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
@@ -397,6 +413,9 @@ impl TextValues {
         }
         if let Some(style) = &self.style {
             properties = properties.with_shape_style(&style.value);
+        }
+        if let Some(picture) = &self.picture {
+            properties = properties.with_picture_fill(picture.value());
         }
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
@@ -493,6 +512,7 @@ impl TextValues {
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
             TextSetter::TextWarp => self.frame.warp.is_some(),
             TextSetter::TextFill => self.glyph.as_ref().is_some_and(|g| g.has_fill()),
+            TextSetter::Picture(part) => self.picture.as_ref().is_some_and(|p| p.has(part)),
             TextSetter::TextOutline(part) => self.glyph.as_ref().is_some_and(|g| g.has(part)),
             TextSetter::Script(_) => self.character.baseline.is_some(),
             TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
@@ -938,6 +958,11 @@ impl TextValues {
                     _ => unreachable!("text coercion"),
                 };
                 self.stage(TextSetter::Color, color, limits)?;
+            },
+            TextSetter::Picture(part) => {
+                self.picture
+                    .get_or_insert_default()
+                    .stage(part, value, limits)?;
             },
             TextSetter::TextOutline(part) => {
                 self.glyph

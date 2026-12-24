@@ -489,6 +489,8 @@ mod glyphs;
 mod ordering;
 #[path = "pptx_property_roundtrip/paragraph.rs"]
 mod paragraph;
+#[path = "pptx_property_roundtrip/picture_fill.rs"]
+mod picture_fill;
 #[path = "pptx_property_roundtrip/shape_effects.rs"]
 mod shape_effects;
 #[path = "pptx_property_roundtrip/spelling.rs"]

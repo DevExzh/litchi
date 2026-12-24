@@ -46,6 +46,9 @@ pub use shape_style::{LinearGradient, ShapeStyle};
 mod body_format;
 #[path = "glyph_format.rs"]
 mod glyph_format;
+#[path = "picture_fill.rs"]
+mod picture_fill;
+pub use picture_fill::{FillImage, PictureFill, RelativeRect};
 #[path = "shape_3d.rs"]
 pub mod shape_3d;
 pub use body_format::TextFrameFormat;
@@ -277,6 +280,7 @@ pub struct TextProperties<'a> {
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
     adjustments: Option<&'a [Guide]>,
+    picture: Option<picture_fill::Resolved<'a>>,
 }
 
 impl<'a> TextProperties<'a> {
@@ -439,6 +443,17 @@ impl<'a> TextProperties<'a> {
         self.adjustments = Some(guides);
         self
     }
+    /// Change the picture fill of a shape or table cell. Adding or removing
+    /// a picture needs an edit of an opened package, which owns the image
+    /// parts.
+    #[must_use]
+    pub const fn with_picture_fill(mut self, fill: PictureFill<'a>) -> Self {
+        self.picture = Some(picture_fill::Resolved {
+            fill,
+            relationship: None,
+        });
+        self
+    }
     /// The replacement text, if any.
     #[must_use]
     pub const fn text(&self) -> Option<&'a str> {
@@ -472,7 +487,7 @@ impl<'a> TextProperties<'a> {
             ));
         }
         if !self.has_shape_properties() {
-            return Ok(());
+            return self.validate_picture_target(shape);
         }
         let supported = match shape {
             Shape::Auto(_) => !self.drawing.has_picture_properties(),
@@ -489,7 +504,7 @@ impl<'a> TextProperties<'a> {
             _ => false,
         };
         if supported && (self.style.is_none() || matches!(shape, Shape::Auto(_))) {
-            Ok(())
+            self.validate_picture_target(shape)
         } else {
             Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedProperty,
@@ -497,6 +512,17 @@ impl<'a> TextProperties<'a> {
                 "the selected drawing kind does not support these drawing properties",
             ))
         }
+    }
+
+    fn validate_picture_target(&self, shape: crate::shape::Shape<'_>) -> Result<()> {
+        use crate::shape::Shape;
+        if self.picture.is_some() && !matches!(shape, Shape::Auto(_) | Shape::Table(_)) {
+            return Err(shape_style::unsupported(
+                "image",
+                "the selected drawing kind has no picture fill",
+            ));
+        }
+        Ok(())
     }
 
     fn has_paragraph_properties(&self) -> bool {
@@ -519,7 +545,10 @@ impl<'a> TextProperties<'a> {
             || !self.borders.is_empty()
     }
     fn is_empty(&self) -> bool {
-        !self.has_body_properties() && !self.has_cell_properties() && !self.has_shape_properties()
+        !self.has_body_properties()
+            && !self.has_cell_properties()
+            && !self.has_shape_properties()
+            && self.picture.is_none()
     }
 }
 
@@ -540,6 +569,47 @@ impl<'a> TextAssignment<'a> {
             properties,
             table_edges: table_edges::Edges::Cell,
         }
+    }
+    /// Whether the edit assigns a picture fill.
+    pub(super) const fn has_picture(&self) -> bool {
+        self.properties.picture.is_some()
+    }
+    /// The image the edit fills its target with.
+    pub(super) fn picture_image(&self) -> Option<&'a [u8]> {
+        match self.properties.picture?.fill.image {
+            Some(FillImage::Set(data)) => Some(data),
+            _ => None,
+        }
+    }
+    /// Whether the edit assigns a fill that takes the place of a picture.
+    pub(super) fn paints(&self) -> bool {
+        let style = self.properties.style;
+        self.properties.shape_fill.is_some()
+            || self.properties.fill.is_some()
+            || style.is_some_and(|style| {
+                style.gradient.as_ref().is_some_and(Option::is_some)
+                    || style.pattern.as_ref().is_some_and(Option::is_some)
+            })
+    }
+    /// The same edit with the relationship of its image, which another fill
+    /// removes.
+    pub(super) fn with_relationship<'b>(&self, relationship: Option<&'b str>) -> TextAssignment<'b>
+    where
+        'a: 'b,
+    {
+        let mut edit: TextAssignment<'b> = *self;
+        if let Some(picture) = &mut edit.properties.picture {
+            picture.relationship = relationship;
+        } else if edit.paints() {
+            edit.properties.picture = Some(picture_fill::Resolved {
+                fill: PictureFill {
+                    image: Some(FillImage::Remove),
+                    ..PictureFill::default()
+                },
+                relationship: None,
+            });
+        }
+        edit
     }
     /// The addressed element.
     #[must_use]
@@ -1304,6 +1374,17 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     {
         return Err(unsupported_property(
             "cell properties require a cell target",
+        ));
+    }
+    if properties.picture.is_some()
+        && !matches!(
+            edit.target,
+            TextTarget::Shape { .. } | TextTarget::Cell { .. } | TextTarget::CellMerge { .. }
+        )
+    {
+        return Err(shape_style::unsupported(
+            "image",
+            "a picture fill requires a shape or table cell",
         ));
     }
     let mut seen_edges = [false; 6];
@@ -3417,12 +3498,30 @@ fn rewrite_sppr(
                 .transpose()?,
         });
     }
-    if changes.is_empty() && properties.style.is_none() {
+    if changes.is_empty() && properties.style.is_none() && properties.picture.is_none() {
         return Ok(());
     }
     let element = &shape[sppr.span.clone()];
-    let mut rewritten =
-        rewrite_scoped_properties(element, &[], &changes, sppr_rank, Some(inherited))?;
+    let filled = properties
+        .picture
+        .map(|picture| {
+            let bind = |fill| sibling.bind(fill);
+            picture.apply(
+                element,
+                (prefix, sppr_rank),
+                &bind,
+                inherited,
+                properties.strict,
+            )
+        })
+        .transpose()?;
+    let mut rewritten = rewrite_scoped_properties(
+        filled.as_deref().unwrap_or(element),
+        &[],
+        &changes,
+        sppr_rank,
+        Some(inherited),
+    )?;
     if let Some(style) = properties.style {
         rewritten = style.apply(&rewritten, inherited, properties.strict)?;
     }
@@ -3472,6 +3571,7 @@ fn rewrite_shape(
         || properties.adjustments.is_some()
         || properties.shape_fill.is_some()
         || properties.style.is_some()
+        || properties.picture.is_some()
         || drawing.has_shape_properties()
     {
         rewrite_sppr(shape, &kids, properties, &mut splices, &scope)?;
@@ -3891,7 +3991,8 @@ fn rewrite_scoped_cell(
         };
         splices.replace(body.span.clone(), rewritten);
     }
-    if properties.has_cell_properties() || frame.direction.is_some() {
+    if properties.has_cell_properties() || properties.picture.is_some() || frame.direction.is_some()
+    {
         let mut changes = Vec::new();
         let tcpr = child(cell, &kids, b"tcPr");
         let cell_scope = scope
@@ -4008,11 +4109,22 @@ fn rewrite_scoped_cell(
             attributes.push((b"anchor", anchor.map(|anchor| anchor.token().as_bytes())));
         }
         let creates = changes.iter().any(|change| change.bytes.is_some())
-            || attributes.iter().any(|(_, value)| value.is_some());
+            || attributes.iter().any(|(_, value)| value.is_some())
+            || properties
+                .picture
+                .is_some_and(|picture| !matches!(picture.fill.image, Some(FillImage::Remove)));
         match child(cell, &kids, b"tcPr") {
             Some(tcpr) => {
+                let element = &cell[tcpr.span.clone()];
+                let filled = properties
+                    .picture
+                    .zip(cell_scope.as_ref())
+                    .map(|(picture, scope)| {
+                        picture.apply(element, (prefix, tcpr_rank), &Ok, scope, properties.strict)
+                    })
+                    .transpose()?;
                 let rewritten = rewrite_scoped_properties(
-                    &cell[tcpr.span.clone()],
+                    filled.as_deref().unwrap_or(element),
                     &attributes,
                     &changes,
                     tcpr_rank,
@@ -4024,6 +4136,15 @@ fn rewrite_scoped_cell(
                 let mut empty = b"<".to_vec();
                 empty.extend_from_slice(&qualified(prefix, "tcPr"));
                 empty.extend_from_slice(b"/>");
+                if let Some((picture, scope)) = properties.picture.zip(cell_scope.as_ref()) {
+                    empty = picture.apply(
+                        &empty,
+                        (prefix, tcpr_rank),
+                        &Ok,
+                        scope,
+                        properties.strict,
+                    )?;
+                }
                 let created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
                 if node.empty {
                     return expand_and_insert(cell, &node, &splices, created);

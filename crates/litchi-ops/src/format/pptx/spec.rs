@@ -16,6 +16,7 @@ mod keys;
 mod shape;
 use super::properties::Properties;
 use super::write::text::glyph::Part as OutlinePart;
+use super::write::text::picture_fill::Part as PicturePart;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
@@ -750,6 +751,9 @@ props! {
         Depth = "depth": ValueType::Text,
         Lighting = "lighting": ValueType::Text,
         Material = "material": ValueType::Text,
+        Image = "image": ValueType::Text,
+        FillRect = "fillRect": ValueType::Text,
+        SourceRect = "srcRect": ValueType::Text,
     }
 }
 
@@ -1954,6 +1958,8 @@ pub(super) enum TextSetter {
     TextFill,
     /// The outline of the glyphs (`a:rPr/a:ln`).
     TextOutline(OutlinePart),
+    /// The picture that fills a shape or cell, or its placement.
+    Picture(PicturePart),
     /// Raised or lowered text, by this baseline offset.
     Script(i32),
     Level,
@@ -2131,6 +2137,13 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec.access.get = false;
     spec
 }
+
+/// The setters of `image`, `fillRect` and `srcRect`.
+const PICTURE_SETTERS: [TextSetter; 3] = [
+    TextSetter::Picture(PicturePart::Image),
+    TextSetter::Picture(PicturePart::FillRect),
+    TextSetter::Picture(PicturePart::SourceRect),
+];
 
 /// The setters of `textOutline`, `textOutline.color`, `textOutline.width`,
 /// `superscript` and `subscript`.
@@ -2559,6 +2572,10 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::LineReduction))
         } else if index == ShapeKey::TextWarp as usize {
             Some(ShapeSetter::Format(TextSetter::TextWarp))
+        } else if index >= ShapeKey::Image as usize && index <= ShapeKey::SourceRect as usize {
+            Some(ShapeSetter::Format(
+                PICTURE_SETTERS[index - ShapeKey::Image as usize],
+            ))
         } else if index == ShapeKey::TextFill as usize {
             Some(ShapeSetter::Format(TextSetter::TextFill))
         } else if index >= ShapeKey::TextOutline as usize && index <= ShapeKey::Subscript as usize {
@@ -2665,7 +2682,7 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_ALIAS_COUNT: usize = 17;
+const SHAPE_ALIAS_COUNT: usize = 18;
 const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
     const fn alias(name: &'static str, entry: ShapeKey) -> crate::registry::Alias {
         crate::registry::Alias {
@@ -2691,6 +2708,7 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
         alias("lightRig", ShapeKey::Lighting),
         alias("wordArt", ShapeKey::TextWarp),
         alias("textGradient", ShapeKey::TextFill),
+        alias("imageFill", ShapeKey::Image),
     ]
 };
 const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, SHAPE_ALIAS_COUNT> =

@@ -316,6 +316,13 @@ const RULES: &[Rules] = &[
             Rule::Paint("gradient", "pattern"),
             Rule::Paint("pattern", "fill"),
             Rule::Paint("lineGradient", "line"),
+            Rule::Paint("image", "fill"),
+            Rule::Paint("image", "gradient"),
+            Rule::Paint("image", "pattern"),
+            Rule::Covers("fillRect", PAINTS, Code::UnsupportedProperty),
+            Rule::Covers("srcRect", PAINTS, Code::UnsupportedProperty),
+            Rule::Retain("image", "fillRect"),
+            Rule::Retain("image", "srcRect"),
             Rule::Retain("fill", "opacity"),
             Rule::Retain("gradient", "opacity"),
             Rule::Retain("pattern", "opacity"),
@@ -342,6 +349,9 @@ const RULES: &[Rules] = &[
         rules: &[Rule::Requires(&["miterLimit"], "lineJoin", "miter")],
     },
 ];
+
+/// The fills that take the place of a picture.
+const PAINTS: &[&str] = &["fill", "gradient", "pattern"];
 
 pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kind> {
     if metadata::is_root(target) || metadata::is_target(target) {

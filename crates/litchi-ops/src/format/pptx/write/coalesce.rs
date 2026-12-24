@@ -1216,7 +1216,10 @@ fn format_plan(
         {
             return Ok(None);
         }
-        if file.signature() == crate::format::signature::Signature::Signed {
+        if file.signature() == crate::format::signature::Signature::Signed
+            || (!file.edits_eagerly()
+                && values.edits_images(handle.view().xml().map_err(native_error)?))
+        {
             return Ok(None);
         }
         if !values.is_empty_except_shape_fill() {
