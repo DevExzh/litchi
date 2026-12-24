@@ -64,7 +64,7 @@ fn refuses_conflicts_by_the_requested_key_and_preserves_other_tables() {
         }
         for bad in ["sAles", "A1", "R1C1", "TOTAL"] {
             let request = add(
-                props! {Key::wire("ref")=>"H1:I4",Key::wire("displayNAME")=>bad,
+                props! {Key::wire("ref")=>"H1:I3",Key::wire("displayNAME")=>bad,
                 Key::wire("columns")=>"Cost,Cost", Key::wire("showTotals")=>true, Key::wire("totalsRowFunction")=>"none,sum"},
             );
             let options = Options::new().unsupported(Unsupported::Warn);
@@ -94,7 +94,7 @@ fn dump_replays_table_after_its_cells_and_preserves_undo() {
         .unwrap();
     let book = source
         .apply(add(props! {
-            Key::wire("name")=>"Results",Key::wire("range")=>"A1:B3",
+            Key::wire("name")=>"Results",Key::wire("range")=>"A1:B2",
             Key::wire("columns")=>"Name,Qty",Key::wire("tableStyle")=>"light3",
             Key::wire("totalsRow")=>true,Key::wire("totalsRowFunction")=>"none,sum"
         }))
@@ -167,7 +167,7 @@ fn comma_heading_and_custom_total_reuse_the_source_cells() {
     let source = crate::open_bytes(workbook(&[data], "", STRINGS, &styles())).unwrap();
     let book = source
         .apply(add(props! {
-            Key::wire("ref")=>"A1:A3", Key::wire("totalRow")=>true,
+            Key::wire("ref")=>"A1:A2", Key::wire("totalRow")=>true,
             Key::wire("totalsRowFunction")=>"custom"
         }))
         .unwrap()

@@ -44,13 +44,14 @@ impl Tables {
                     if self.history > SemanticLimits::default().max_snapshot_bytes() {
                         break;
                     }
-                    if let Some((area, props)) = properties(node, table)
+                    if let Some((area, props, complete)) = properties(node, table)
                         && !areas.iter().any(|other: &Rect| overlaps(*other, area))
                         && self.names.insert(table.name.to_uppercase())
                     {
                         areas.push(area);
                         self.items.push((index, props, self.table_bytes));
-                        skipped |= table.sort_state.is_some()
+                        skipped |= !complete
+                            || table.sort_state.is_some()
                             || table.columns.iter().any(|c| {
                                 c.calculated_column_formula.is_some()
                                     || c.totals_row_label.is_some()
@@ -112,11 +113,13 @@ fn overlaps(a: Rect, b: Rect) -> bool {
         && b.start().column().get() < a.end().1
 }
 
+/// The range of a table, the properties that create it again and whether they
+/// keep every totals function.
 #[cold]
 fn properties(
     sheet: &crate::format::xlsx::Node<'_>,
     table: &Table,
-) -> Option<(Rect, Props<'static>)> {
+) -> Option<(Rect, Props<'static>, bool)> {
     let area = table.range().ok()?;
     let header = table.header_row_count.unwrap_or(1);
     let total = table.totals_row_count.unwrap_or(0);
@@ -124,8 +127,8 @@ fn properties(
         || table.name != table.display_name
         || total > 1
         || header > 1
-        || area.rows() <= total
-        || area.rows() < total + header
+        // A new table needs a data row.
+        || area.rows() <= total + header
         || table
             .columns
             .iter()
@@ -140,7 +143,10 @@ fn properties(
         return None;
     }
     let mut props = Props::new();
-    props.push(Key::wire("ref"), area.a1());
+    // The totals row is added below the given range.
+    let (end, right) = area.end();
+    let data = Rect::new(area.start(), end - total, right).ok()?;
+    props.push(Key::wire("ref"), data.a1());
     props.push(Key::wire("name"), table.name.clone());
     props.push(
         Key::wire("style"),
@@ -164,21 +170,20 @@ fn properties(
             props.push(Key::wire(key), flag);
         }
     }
-    if total != 0
-        && table
-            .columns
+    let mut complete = true;
+    if total != 0 {
+        // Replay installs the cells first, so name only the functions whose
+        // totals the row holds. The list also says that the row is in use.
+        let list = sheet.dump_table_totals(table, area)?;
+        complete = list
             .iter()
-            .any(|c| c.totals_row_function.is_some())
-    {
-        if area.rows() <= total + header {
-            return None;
-        }
-        let list = table
-            .columns
+            .zip(&table.columns)
+            .all(|(function, column)| *function == column.totals_row_function);
+        let list: Vec<_> = list
             .iter()
-            .map(|c| c.totals_row_function.map_or("none", |f| f.as_str()))
-            .collect::<Vec<_>>();
+            .map(|f| f.map_or("none", |f| f.as_str()))
+            .collect();
         props.push(Key::wire("totalsRowFunction"), list.join(","));
     }
-    Some((area, props))
+    Some((area, props, complete))
 }

@@ -461,19 +461,23 @@ impl Xlsx {
                 change.total,
             )
             .map_err(|err| {
-                if matches!(err, xlsx::Error::Unsupported { .. }) {
-                    let field = if change.reference.is_some() {
-                        "ref"
-                    } else {
-                        "totalRow"
-                    };
-                    let key = props.iter().find(|(k, _)| {
-                        super::tables::canonical(k.as_str()).eq_ignore_ascii_case(field)
-                    });
-                    return error(Code::UnsupportedProperty, err.to_string())
-                        .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
+                let field = if change.reference.is_some() {
+                    "ref"
+                } else if change.total.is_some() {
+                    "totalRow"
+                } else {
+                    "headerRow"
+                };
+                let key = props.iter().find(|(k, _)| {
+                    super::tables::canonical(k.as_str()).eq_ignore_ascii_case(field)
+                });
+                match err {
+                    xlsx::Error::Unsupported { .. } => {
+                        error(Code::UnsupportedProperty, err.to_string())
+                    },
+                    err => authored(err),
                 }
-                authored(err)
+                .with_property_wire(key.map_or(field, |(k, _)| k.as_str()))
             })?;
         }
         let commit = edit.commit()?;

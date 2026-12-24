@@ -39,7 +39,7 @@ impl super::Node<'_> {
         table: &litchi_xlsx::Table,
         area: litchi_sheet::Rect,
     ) -> Option<bool> {
-        use litchi_xlsx::{Address, Cell, TotalsRowFunction, Value};
+        use litchi_xlsx::{Address, Cell, Value};
         let super::Item::Sheet(sheet) = self.item() else {
             return None;
         };
@@ -47,9 +47,9 @@ impl super::Node<'_> {
             .columns
             .iter()
             .any(|c| c.name.contains(',') || c.heading() != c.name);
-        for (i, c) in table.columns.iter().enumerate() {
-            let col = area.start().column().get() + i as u32;
-            if !explicit {
+        if !explicit {
+            for (i, c) in table.columns.iter().enumerate() {
+                let col = area.start().column().get() + i as u32;
                 let at = Address::at(area.start().row().get(), col).ok()?;
                 if table.header_row_count == Some(0)
                     || !matches!(sheet.grid.get()?.view(at).ok()?.stored(),Some(Cell::Value(Value::Text(t))) if t.as_str()==c.heading())
@@ -57,17 +57,29 @@ impl super::Node<'_> {
                     return None;
                 }
             }
-            if c.totals_row_function == Some(TotalsRowFunction::Custom) {
-                let at = Address::at(area.end().0 - 1, col).ok()?;
-                if !matches!(
-                    sheet.grid.get()?.view(at).ok()?.stored(),
-                    Some(Cell::Formula(_))
-                ) {
-                    return None;
-                }
-            }
         }
         Some(explicit)
+    }
+
+    /// The totals functions of a table whose cells hold those totals.
+    pub(crate) fn dump_table_totals(
+        &self,
+        table: &litchi_xlsx::Table,
+        area: litchi_sheet::Rect,
+    ) -> Option<Vec<Option<litchi_xlsx::TotalsRowFunction>>> {
+        let super::Item::Sheet(sheet) = self.item() else {
+            return None;
+        };
+        let row = area.end().0 - 1;
+        let mut totals = Vec::new();
+        for (i, column) in table.columns.iter().enumerate() {
+            let at = litchi_xlsx::Address::at(row, area.start().column().get() + i as u32).ok()?;
+            let view = sheet.grid.get()?.view(at).ok()?;
+            totals.push(column.totals_row_function.filter(|function| {
+                litchi_xlsx::sheet::settings::holds_total(view.stored(), *function)
+            }));
+        }
+        Some(totals)
     }
 
     pub(crate) fn dump_omits_print_titles(&self) -> bool {

@@ -20,17 +20,58 @@ use std::collections::HashMap;
 pub struct NewTable {
     /// The table name, or an empty string for the next free `TableN`.
     pub name: String,
-    /// The whole range, including any heading and totals rows.
+    /// The range of any heading row and the data rows. A totals row is added
+    /// below it.
     pub range: Rect,
     /// Whether the first row holds the headings.
     pub header: bool,
-    /// Whether the last row holds the totals.
+    /// Whether the table gets a totals row.
     pub total: bool,
+    /// Whether the row below the range may already hold these totals. Each
+    /// column with a function then needs a cell with that total, and the
+    /// row keeps its cells. Otherwise the row must be empty.
+    pub reuse_total: bool,
     /// The headings and total functions in column order. Blank and repeated
     /// headings are completed as Excel completes them.
     pub columns: Vec<(String, Option<Function>)>,
     /// The style name and its options.
     pub style: TableStyleInfo,
+}
+
+#[cold]
+fn total_refused(reason: &'static str) -> Error {
+    Error::refused(RefusalKind::UnsupportedProperty, "table_total_row", reason)
+}
+
+/// The first argument of `SUBTOTAL` for a total, or zero for a custom formula.
+fn subtotal(function: Function) -> u8 {
+    match function {
+        Function::Average => 101,
+        Function::CountNums => 102,
+        Function::Count => 103,
+        Function::Max => 104,
+        Function::Min => 105,
+        Function::StdDev => 107,
+        Function::Sum => 109,
+        Function::Var => 110,
+        Function::Custom => 0,
+    }
+}
+
+/// Whether a cell already holds the total of a table column.
+#[must_use]
+pub fn holds_total(cell: Option<&crate::Cell>, function: Function) -> bool {
+    let Some(crate::Cell::Formula(formula)) = cell else {
+        return false;
+    };
+    let code = subtotal(function);
+    code == 0
+        || formula
+            .text()
+            .to_ascii_uppercase()
+            .strip_prefix("SUBTOTAL(")
+            .and_then(|rest| rest.split_once(','))
+            .is_some_and(|(first, _)| first.trim().parse() == Ok(code))
 }
 
 #[cold]
@@ -216,7 +257,7 @@ fn editable(xml: &[u8]) -> Result<()> {
 
 impl Package {
     /// Create a worksheet table, assigning its identifiers and completing blank
-    /// and duplicate headings. The supplied range includes any totals row.
+    /// and duplicate headings. A totals row is added below the supplied range.
     /// Returns the new table's zero-based position and the reversible edit.
     ///
     /// # Errors
@@ -230,23 +271,39 @@ impl Package {
         options: EditOptions,
     ) -> Result<(usize, Commit)> {
         let mut edit = self.edit_worksheet_settings(options)?;
-        let area = table.range;
+        let data = table.range;
         let uri = edit.staged.worksheet(sheet)?;
         editable(edit.staged.blob(&uri)?)?;
         let target = edit.staged.free_name("/xl/tables/table", ".xml")?;
-        edit.check_table_area(sheet, &target, None, area)?;
+        edit.check_table_area(sheet, &target, None, data)?;
         let id = identity(self, &mut table)?;
         let header = u32::from(table.header);
-        let total = u32::from(table.total);
-        if area.rows() < header + total || area.rows() <= total {
-            return Err(invalid("the range must fit the header and totals rows"));
+        if data.rows() <= header {
+            return Err(invalid(
+                "the range must hold a data row below the heading row",
+            ));
         }
-        if table.columns.len() != area.columns() as usize {
+        if table.columns.len() != data.columns() as usize {
             return Err(invalid("table width does not match its columns"));
         }
-        let end = area.end().0;
-        let first = area.start().row().get();
-        let left = area.start().column().get();
+        let (end, right) = data.end();
+        let first = data.start().row().get();
+        let left = data.start().column().get();
+        let mut occupied = false;
+        if table.total {
+            let row = Rect::at(end, left, end + 1, right)
+                .map_err(|_| total_refused("the table ends at the last worksheet row"))?;
+            table.range = Rect::new(data.start(), end + 1, right)?;
+            edit.check_table_area(sheet, &target, Some(data), table.range)
+                .map_err(|error| match error {
+                    Error::Unsupported { feature } => total_refused(feature),
+                    error => error,
+                })?;
+            occupied = crate::workbook::cell_search::occupied(edit.staged.blob(&uri)?, row)?;
+            if occupied && !table.reuse_total {
+                return Err(total_refused("the row below the table is occupied"));
+            }
+        }
         if let Some(name) = &table.style.name {
             table.style.name = table_style(&edit, name)?;
         }
@@ -278,23 +335,14 @@ impl Package {
                     },
                 }
             }
-            let code = match function {
-                Some(function) if table.total => match function {
-                    Function::Average => 101,
-                    Function::CountNums => 102,
-                    Function::Count => 103,
-                    Function::Max => 104,
-                    Function::Min => 105,
-                    Function::StdDev => 107,
-                    Function::Sum => 109,
-                    Function::Var => 110,
-                    Function::Custom => 0,
-                },
-                _ => continue,
+            let Some(function) = function.filter(|_| table.total) else {
+                continue;
             };
-            let at = Address::at(end - 1, col)?;
+            let code = subtotal(function);
+            let at = Address::at(end, col)?;
+            let total = grid.cell(at)?;
             if code == 0 {
-                let Some(crate::Cell::Formula(formula)) = grid.cell(at)?.stored() else {
+                let Some(crate::Cell::Formula(formula)) = total.stored() else {
                     return Err(Error::refused(
                         RefusalKind::UnsupportedProperty,
                         "table_total",
@@ -303,8 +351,14 @@ impl Package {
                 };
                 totals.resize(i, None);
                 totals.push(Some(formula.text().to_owned()));
+            } else if occupied {
+                if !holds_total(total.stored(), function) {
+                    return Err(total_refused(
+                        "the row below the table is occupied and does not hold these totals",
+                    ));
+                }
             } else {
-                let range = Rect::at(first + header, col, end - 1, col + 1)?;
+                let range = Rect::at(first + header, col, end, col + 1)?;
                 let formula = format!("SUBTOTAL({code},{})", range.a1());
                 ws.set(at, crate::Content::Formula(Formula::new(formula)?))?;
             }

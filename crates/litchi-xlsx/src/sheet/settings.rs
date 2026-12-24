@@ -11,7 +11,7 @@ pub(crate) mod print;
 mod table_name;
 mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
-pub use tables::NewTable;
+pub use tables::{NewTable, holds_total};
 
 family!("worksheet settings");
 
@@ -250,12 +250,14 @@ impl Edit {
                 end_col,
             )?;
         }
+        // A table that a file stores without data rows can still be changed.
+        let empty = before_range.rows() <= before.header_row_count.unwrap_or(1) + old_totals;
         if range.columns() as usize != before.columns.len()
-            || range.rows() < headers + totals
+            || range.rows() < headers + totals + u32::from(!empty)
             || range.rows() <= totals
         {
             return Err(invalid(
-                "the table range does not fit its columns, header and totals",
+                "the table range must keep its columns and hold a data row besides the header and totals",
             ));
         }
         let start = table_root(xml)?.0;
@@ -416,7 +418,6 @@ fn splice(bytes: &[u8], span: Range<usize>, replacement: &[u8]) -> Vec<u8> {
     out
 }
 
-// Rewrite only an opening tag. Each untouched attribute retains its escaped value.
 /// Where the root tag of a table part starts and ends, and its prefix.
 #[inline(never)]
 fn table_root(xml: &[u8]) -> Result<(usize, usize, String)> {
@@ -435,6 +436,7 @@ fn table_root(xml: &[u8]) -> Result<(usize, usize, String)> {
     }
 }
 
+// Rewrite only an opening tag. Each untouched attribute retains its escaped value.
 pub(crate) fn attrs(xml: &[u8], changes: &[(&str, Option<String>)]) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let event = reader.read_event().map_err(malformed)?;

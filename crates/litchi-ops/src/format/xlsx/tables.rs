@@ -166,9 +166,11 @@ impl Xlsx {
             return Err(invalid(name_key, "expected a nonempty table name"));
         }
         let range_key = key(2);
-        let mut area = text[2]
-            .and_then(|s| Rect::from_a1(&s.replace('$', "")).ok())
-            .ok_or_else(|| invalid(range_key, "supply a rectangular table range"))?;
+        let Some(range) = text[2] else {
+            return Err(invalid(range_key, "a table needs a range that it can use"));
+        };
+        let mut area = Rect::from_a1(&range.replace('$', ""))
+            .map_err(|_| invalid(range_key, "supply a rectangular table range"))?;
         let book = base.workbook_ref();
         let date_1904 = book.date_system() == xlsx::DateSystem::Excel1904;
         let grid = book
@@ -195,6 +197,7 @@ impl Xlsx {
             range: area,
             header: flags[8],
             total: flags[9],
+            reuse_total: text[12].is_some(),
             columns: Vec::new(),
             style: xlsx::TableStyleInfo {
                 name: Some(text[3].unwrap_or("TableStyleMedium2").to_owned()),
@@ -253,6 +256,7 @@ impl Xlsx {
                     xlsx::Error::Refused(r) => (
                         match r.operation() {
                             "table_total" => func_key,
+                            "table_total_row" => key(9),
                             "table_style" => key(3),
                             "table_name" => name_key,
                             _ => range_key,

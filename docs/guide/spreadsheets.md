@@ -86,10 +86,15 @@ Use `none` to clear a group list or a print title range.
 ## XLSX tables
 
 Add a `table` under a worksheet. Give `ref` (also accepted as `range`) the
-full rectangle, including any header and totals rows. For example, use
-`ref=A1:B6`, `columns=Item,Price`, `totalRow=true` and
-`totalsRowFunction=none,sum` to total the prices in B2 through B5.
-`autoExpand=true` extends the rectangle through consecutive populated rows.
+rectangle of the header row and at least one data row. `autoExpand=true`
+extends the rectangle through consecutive populated rows.
+
+`totalRow=true` adds a totals row below that rectangle. For example, use
+`ref=A1:B5`, `columns=Item,Price`, `totalRow=true` and
+`totalsRowFunction=none,sum` to total the prices in B2 through B5 in B6.
+The row below must be empty, or already hold the totals that
+`totalsRowFunction` lists. In the second case its cells stay as they are, and
+columns with `none` can hold anything.
 
 Without `columns`, the first row supplies the headings. Litchi converts
 the headings to text, fills blanks and numbers duplicates. Set
