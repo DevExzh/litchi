@@ -232,6 +232,17 @@ src/package/media.rs lazy buffa_package_metadata_media_generated
 src/package/media/content_replacement_tests.rs test
 src/package/metadata.rs lazy buffa_package_metadata_generated
 src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated
+src/package/metadata/component_removal/tests.rs test
+src/package/metadata/tests.rs test
+src/package/metadata/tests/addition_tokens_tests.rs test
+src/package/metadata/tests/additions_tests.rs test
+src/package/metadata/tests/combined_tests.rs test
+src/package/metadata/tests/data_map_tests.rs test
+src/package/metadata/tests/inspection_tests.rs test
+src/package/metadata/tests/removal_tokens_tests.rs test
+src/package/metadata/tests/removals_tests.rs test
+src/package/metadata/tests/save_tokens_tests.rs test
+src/package/metadata/tests/watermark_tests.rs test
 src/package/mod.rs structural
 src/pages/body.rs wire
 src/pages/body/read.rs lazy buffa_pages_body_generated
