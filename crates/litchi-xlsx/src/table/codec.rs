@@ -494,7 +494,7 @@ pub fn parse_table_xml(xml: impl AsRef<[u8]>) -> Result<Option<Table>> {
     TableParser::parse(processed.xml.as_ref())
 }
 
-fn parse_sort_state(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortState> {
+pub(crate) fn parse_sort_state(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortState> {
     let range = required_string(element, b"ref", decoder, "table sortState reference")?;
     validate_table_range(&range, "table sortState reference")?;
     let sort_method = attribute_value(element, b"sortMethod", decoder)?
@@ -520,7 +520,10 @@ fn parse_sort_state(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortSt
     })
 }
 
-fn parse_sort_condition(element: &BytesStart<'_>, decoder: Decoder) -> Result<SortCondition> {
+pub(crate) fn parse_sort_condition(
+    element: &BytesStart<'_>,
+    decoder: Decoder,
+) -> Result<SortCondition> {
     let range = required_string(element, b"ref", decoder, "table sort condition reference")?;
     validate_table_range(&range, "table sort condition reference")?;
     let sort_by = attribute_value(element, b"sortBy", decoder)?
