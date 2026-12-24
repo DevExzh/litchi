@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX users can add and edit block and inline content controls, including checkboxes, date pickers, lists, placeholders and locks.
+- XLS users can inspect chart series and edit names, equal-length ranges, colors, line styles, markers, smoothing and negative-value fills on existing two-dimensional charts. Supported extended fills and lines retain exact RGB colors.
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
 - In ODT and FODT, `/` edits the first master page’s paper size, orientation, margins, columns, numbering format and writing direction. Hyperlink edits respect local XLink prefixes, and dumps keep the visible text of links without a usable URL.
@@ -20,6 +22,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX users can set the final section’s layout from the document root, override note formatting by script, edit control aliases and tags, and batch run additions in a table cell. Warning mode keeps supported edits when layout or control changes are unavailable.
 - DOC users can set paragraph borders, patterned shading, tab stops and grid alignment, adjust right indents automatically, and append paragraphs to files saved by LibreOffice.
 - ODT and FODT users can read and edit the title, subject, description, author, last editor and keywords at `/`, and read the creation date, modification date and revision number.
+- PPTX users can read drawing IDs, reorder drawings within slides and groups, attach or detach connector ends, and resize groups proportionally.
 - PPTX users can set slide, layout and master backgrounds, advance slides by time or click, and apply table borders around merged cells.
 - XLS users can edit workbook calculation settings, the active tab, object visibility, passwordless structure and window locks, and company and manager metadata.
 - XLSX users can rename unreferenced tables, fit columns to formatted values and set the validation dropdown flag. XLSX dumps warn about omitted tables, column layout and print titles. XLSX and XLSB column edits keep column ranges ordered and disjoint.
