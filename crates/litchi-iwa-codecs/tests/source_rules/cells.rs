@@ -12,6 +12,11 @@ const NO_ENCODING: &[&str] = &[
 
 #[test]
 fn cell_modules_are_hidden() {
+    let table = super::fs::read_to_string("src/table/mod.rs").unwrap();
+    for name in ["cells", "dimension"] {
+        let declaration = format!("#[doc(hidden)]\npub mod {name};");
+        assert_eq!(table.matches(&declaration).count(), 1, "{name}");
+    }
     let modules = super::fs::read_to_string("src/table/cells/mod.rs").unwrap();
     for name in [
         "control",
