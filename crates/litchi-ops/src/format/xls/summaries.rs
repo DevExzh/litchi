@@ -55,7 +55,6 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
         return Ok(file
             .owner()
             .sheet_chart_sources(handle.position())?
-            .into_iter()
             .enumerate()
             .map(|(i, (entry, details))| chart(i, entry, details))
             .collect());
