@@ -14,14 +14,7 @@
 //! - [`ChartEdit`], the admitted values of a chart, series or axis `set`,
 //!   applied through the source-preserving chart editor.
 //!
-//! XLSB uses [`Summary`] and [`ChartEdit`] for existing worksheet charts.
-#![cfg_attr(
-    not(any(feature = "pptx", feature = "xlsx", feature = "docx")),
-    allow(
-        dead_code,
-        reason = "XLSB edits existing charts only. Chart creation serves the XML hosts."
-    )
-)]
+//! XLSX and XLSB share these through `format::workbook::chart`.
 
 mod admission;
 #[cfg(any(feature = "docx", feature = "pptx"))]

@@ -417,7 +417,32 @@ For `glow` and `shadow`, a color alone uses the default dimensions. Use
 `FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
 `gradientFill` in a command. Each replaces the other. Set `hyperlink` on
 a shape to an external target. Use `none` or null to clear the link or
-gradient. A dump omits worksheet drawings.
+gradient. A dump omits these shapes and pictures.
+
+## XLSX and XLSB charts
+
+Add a `chart` to a worksheet, change it at a path such as `/Sheet1/chart[1]`,
+and remove it with its data. Both formats take the same properties.
+
+- `dataRange=Sheet1!A1:C5` reads the names from the first row, the
+  categories from the first column and one series from each other column.
+- `data=North:1,2,3;South:4,5,6` stores the values in the chart, with
+  `categories=Q1,Q2,Q3`.
+- `series1.values=Sheet1!B2:B5`, `series1.name` and `series1.color` describe
+  one series.
+- `chartType` selects the type, for example `column`, `line`, `pie`,
+  `scatter` or `waterfall`.
+- `anchor=D2:K16`, or `x`, `y`, `width` and `height` in cells, place the chart.
+
+The chart keeps a copy of the cell values that it read. Changing the cells
+later does not change that copy; a spreadsheet program refreshes it. Add a
+`series` below a chart to append data. Set names, values and colours at
+`/Sheet1/chart[1]/series[1]`, and scales and gridlines at
+`/Sheet1/chart[1]/axis[1]`. Renaming a worksheet updates the ranges.
+
+An XLSB dump replays the charts that `add` can build with exactly the same
+content. It warns once per sheet about others, such as charts from another
+program or with values from formulas. An XLSX dump omits charts.
 
 ## XLSX data bars
 
