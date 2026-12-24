@@ -55,7 +55,11 @@ impl Footprint {
             } => Self::Attribute(object.clone(), *attribute),
             Change::SetPictureAlt { object, .. } => Self::Alt(object.clone()),
             Change::SetShapeClick { object, .. } => Self::Click(object.clone()),
-            Change::SetGraphicProperties { object, .. } => Self::Graphic(object.clone()),
+            // A connector label can expand a self-closing start tag, so a
+            // later style or label edit must see it before planning.
+            Change::SetConnector { object, .. } | Change::SetGraphicProperties { object, .. } => {
+                Self::Graphic(object.clone())
+            },
             Change::SetTableProperties { target, .. } => Self::Table(target.clone()),
             Change::SetPageSettings { page, .. } | Change::SetPageName { page, .. } => {
                 Self::PageName(*page)
@@ -222,9 +226,7 @@ impl Odp {
         if nodes.iter().any(|node| {
             matches!(
                 node.element(),
-                crate::format::odp::Kind::Hyperlink
-                    | crate::format::odp::Kind::Presentation
-                    | crate::format::odp::Kind::Connector
+                crate::format::odp::Kind::Hyperlink | crate::format::odp::Kind::Presentation
             )
         }) {
             return Ok(None);

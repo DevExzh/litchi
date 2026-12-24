@@ -324,6 +324,12 @@ fn prepare(
     if let Some(label) = values.text.take()
         && object.is_none_or(|o| o.text() != label)
     {
+        // Reject a bad label at its own batch item, before the shared splice.
+        if label.chars().any(|c| {
+            matches!(c, '\u{fffe}' | '\u{ffff}') || c < ' ' && !matches!(c, '\n' | '\r' | '\t')
+        }) {
+            return Err(invalid("text", "connector text must be valid XML"));
+        }
         if !scene.can_label_connector(object) {
             return Err(refuse("text", "cannot replace a mixed connector label"));
         }
@@ -396,15 +402,24 @@ pub(super) fn set(
     props: &Props<'_>,
     plan: &mut Plan,
 ) -> Result<()> {
+    // Route changes depend on other drawings. Independent labels and
+    // strokes use the same per-object barrier as graphic style edits.
+    plan.separate |= values.connector.is_some() || values.name.is_some();
+    values.reads_style = true;
     let connector = prepare(node.file(), at.page, node.object(), values, props)?;
     if connector.points.is_some() || connector.text.is_some() || connector.clear.contains(&true) {
         plan.staged = plan
             .staged
             .saturating_add(connector.text.as_ref().map_or(0, String::len));
-        plan.cell_text.push(Change::SetConnector {
+        let change = Change::SetConnector {
             object: at.clone(),
             connector: Box::new(connector),
-        });
+        };
+        if values.graphic.is_empty() && values.name.is_none() {
+            plan.changes.push(change);
+        } else {
+            plan.cell_text.push(change);
+        }
     }
     Ok(())
 }

@@ -334,3 +334,64 @@ fn line_promotion_splices_around_opaque_children_and_respects_decoded_references
         );
     }
 }
+
+#[test]
+fn independent_labels_and_strokes_share_a_commit_but_a_repeated_target_reads_the_edit() {
+    let line = r#"<d:line svg:x1="0cm" svg:y1="1cm" svg:x2="2cm" svg:y2="3cm"/>"#;
+    for file in presentations(&FLAT.replace("<p:notes>", &format!("{}<p:notes>", line.repeat(4)))) {
+        let mut invalid = set("tExT", "\0");
+        invalid.path = Some("/slide[1]/connector[2]".into());
+        let refused = file
+            .batch([set("text", "first"), invalid], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(refused.item(), Some(1));
+        assert_eq!(refused.property_wire(), Some("tExT"));
+        let written = file
+            .edit(|tx| {
+                for (n, (key, value)) in [
+                    ("text", "one"),
+                    ("text", "two"),
+                    ("color", "#123456"),
+                    ("lineWidth", "4pt"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    tx.set(
+                        format!("{FIRST}/connector[{}]", n + 1).as_str(),
+                        Props::from_wire([(key, value)]),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(written.diagnostics().commits(), 1);
+        assert!(xml(written.file()).contains("one"));
+        check(written.file(), "/slide[1]/connector[3]", "color", "#123456");
+        check(written.file(), "/slide[1]/connector[4]", "lineWidth", "4pt");
+        assert_eq!(
+            written
+                .patch()
+                .inverse()
+                .apply(written.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let back = written
+            .file()
+            .batch([set("text", "new"), set("text", "one")], BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            back.file()
+                .get(PATH)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("one")
+        );
+    }
+}
