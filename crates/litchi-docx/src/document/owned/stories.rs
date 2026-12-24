@@ -695,7 +695,7 @@ fn references(xml: &[u8]) -> Result<Vec<Reference>> {
 }
 
 /// How many header or footer references in `xml` name relationship `id`.
-pub(super) fn count_references(xml: &[u8], id: &str) -> Result<usize> {
+fn count_references(xml: &[u8], id: &str) -> Result<usize> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut count = 0usize;
     loop {

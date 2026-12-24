@@ -31,6 +31,7 @@ impl Edit<Package> {
 
     // Only the first section lacks a predecessor. Add missing kinds there,
     // leaving later inheritance and the title/even-page switches untouched.
+    #[inline(never)]
     pub(super) fn add_watermark_headers(&mut self, strict: bool) -> Result<()> {
         let inventory = self.section_inventory()?;
         let first = inventory.sections().first().ok_or_else(invalid)?;
@@ -67,7 +68,7 @@ impl Edit<Package> {
             edit.replace_body_section(&section, &after)?;
             return Ok(());
         }
-        self.rewrite_section(&inventory, 0, |section| {
+        self.rewrite_section(&inventory, 0, &|section| {
             stories::insert_reference(
                 section,
                 &crate::part_scan::scan(section, 1)?,
@@ -77,6 +78,7 @@ impl Edit<Package> {
     }
 
     /// Remove every reference to the headers `ids`, then the headers.
+    #[inline(never)]
     pub(super) fn drop_watermark_headers(
         &mut self,
         ids: &BTreeSet<String>,
@@ -90,7 +92,7 @@ impl Edit<Package> {
             }) else {
                 break;
             };
-            self.rewrite_section(&inventory, index, |section| {
+            self.rewrite_section(&inventory, index, &|section| {
                 let mut next = section.to_vec();
                 for id in ids {
                     next = stories::without_references(&next, id)?;
@@ -108,11 +110,12 @@ impl Edit<Package> {
         self.drop_released_relationships(ids)
     }
 
+    #[inline(never)]
     fn rewrite_section(
         &mut self,
         inventory: &Inventory,
         index: usize,
-        change: impl FnOnce(&[u8]) -> Result<Vec<u8>>,
+        change: &dyn Fn(&[u8]) -> Result<Vec<u8>>,
     ) -> Result<()> {
         let section = inventory.sections().get(index).ok_or_else(invalid)?;
         let (start, end) = inventory

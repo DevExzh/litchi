@@ -335,6 +335,7 @@ impl Mark<'_> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn rewrite(
         &self,
         xml: &[u8],
@@ -353,32 +354,24 @@ impl Mark<'_> {
             .attribute(b"style")
             .unwrap_or_default()
             .to_owned();
-        if let Some(n) = p.rotation
-            && Some(n) != old.rotation
-        {
-            set_style(&mut shape, "rotation", &n.to_string())
-        }
-        for (key, next, before) in [
-            ("width", &p.width, &old.width),
-            ("height", &p.height, &old.height),
+        let rotation = p.rotation.filter(|_| p.rotation != old.rotation);
+        let rotation = rotation.map(|n| n.to_string());
+        let font = p.font.as_ref().filter(|_| p.font != old.font);
+        let font = font.map(|font| format!("\"{font}\""));
+        for (in_path, key, next, before) in [
+            (false, "rotation", &rotation, &None),
+            (false, "width", &p.width, &old.width),
+            (false, "height", &p.height, &old.height),
+            (true, "font-family", &font, &None),
+            (true, "font-size", &p.size, &old.size),
         ] {
+            let same = |b: &String, v: &str| b.eq_ignore_ascii_case(v);
             if let Some(value) = next
-                && !before
-                    .as_ref()
-                    .is_some_and(|b| b.eq_ignore_ascii_case(value))
+                && !before.as_ref().is_some_and(|b| same(b, value))
             {
-                set_style(&mut shape, key, value)
+                let style = if in_path { &mut path } else { &mut shape };
+                set_style(style, key, value)
             }
-        }
-        if let Some(font) = &p.font
-            && p.font != old.font
-        {
-            set_style(&mut path, "font-family", &format!("\"{font}\""))
-        }
-        if let Some(size) = &p.size
-            && p.size != old.size
-        {
-            set_style(&mut path, "font-size", size)
         }
         let mut edits = Vec::new();
         self.update_choice(xml, p, image_id, resolve, &mut edits)?;

@@ -33,6 +33,7 @@ impl<'a> Mark<'a> {
         Some(relation(self.tree, i, b":embed")?.1)
     }
 
+    #[inline(never)]
     pub(super) fn update_choice(
         &self,
         xml: &[u8],
@@ -73,6 +74,7 @@ impl<'a> Mark<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     fn update_drawing(
         &self,
         xml: &[u8],

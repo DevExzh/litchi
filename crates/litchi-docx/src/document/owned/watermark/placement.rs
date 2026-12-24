@@ -14,6 +14,7 @@ pub(super) fn empty_header(strict: bool) -> String {
     format!(r#"<w:hdr xmlns:w="{word}" xmlns:watermark="{VML}"></w:hdr>"#)
 }
 
+#[inline(never)]
 pub(super) fn insert(
     xml: &[u8],
     number: u32,
@@ -138,6 +139,7 @@ pub(super) fn insert(
 /// The header without its watermarks. A header that would be left without
 /// content gets an empty paragraph, except one litchi added for the watermark.
 /// Their picture relationships go to `pictures`.
+#[inline(never)]
 pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u8>> {
     let mut out = xml.to_vec();
     loop {
@@ -162,6 +164,7 @@ pub(super) fn strip(xml: &[u8], pictures: &mut BTreeSet<String>) -> Result<Vec<u
 }
 
 impl Mark<'_> {
+    #[inline(never)]
     fn remove(&self, xml: &[u8]) -> Vec<u8> {
         let tree = self.tree;
         let shape = &tree.elements[self.index];
