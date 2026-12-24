@@ -10,13 +10,15 @@
 mod add_shape;
 mod chart;
 mod presentation;
+mod ruler;
 use add_shape::add_shape;
 use presentation::{dimension_plan, master_id};
+use ruler::ruler_plans;
 pub(crate) mod coalesce;
 mod elements;
 mod equations;
 pub(crate) mod find;
-mod picture;
+pub(super) mod picture;
 use text::native_edit_error;
 mod table;
 mod text;
@@ -26,7 +28,9 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::Anchor;
-use litchi_ppt::slide_order::{ShapeTextReplacement, SlideAdvance, SlideTransitionVisual};
+use litchi_ppt::slide_order::{
+    BackgroundEdit, BackgroundTarget, ShapeTextReplacement, SlideAdvance, SlideTransitionVisual,
+};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::node::Node;
@@ -34,6 +38,7 @@ use super::spec::{
     Kind, NOTES_WRITE_TABLE, PARAGRAPH_WRITE_TABLE, PLACEHOLDER_WRITE_TABLE, SHAPE_WRITE_TABLE,
     SLIDE_WRITE_TABLE, ShapeSetter, SlideSetter, TextSetter,
 };
+use super::styles::background;
 use super::{Nav, Ppt};
 use crate::error::{Code, Error, Result};
 use crate::path::PathArg;
@@ -128,6 +133,8 @@ impl ShapeValues {
                 n.saturating_add(size_of_val(d)).saturating_add(match d {
                     Name(s) | Description(s) => s.len(),
                     ColumnWidths(widths) => size_of_val(widths.as_slice()),
+                    Image { data, .. } => data.len(),
+                    GradientStops { stops, .. } => size_of_val(stops.as_ref()),
                     _ => 0,
                 })
             }))
@@ -139,7 +146,7 @@ impl ShapeValues {
 struct SlideValues {
     name: Option<String>,
     title: Option<String>,
-    background: Option<[u8; 3]>,
+    background: Option<Box<BackgroundEdit>>,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
     speed: Option<litchi_ppt::TransitionSpeed>,
@@ -159,9 +166,9 @@ struct ShapePlan {
     flips: [Option<bool>; 2],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct SlidePlan {
-    background: Option<[u8; 3]>,
+    background: Option<Box<BackgroundEdit>>,
     insert_timing: bool,
     layout: Option<litchi_ppt::writer::spec::SlideLayoutType>,
     master_id: Option<u32>,
@@ -185,6 +192,7 @@ enum Plan {
         replacement: ShapeTextReplacement,
         count: usize,
     },
+    Tabs(NativeTarget, Position, Box<[litchi_ppt::TextTabStop]>),
     Ruler {
         target: NativeTarget,
         paragraph: Option<Position>,
@@ -193,7 +201,8 @@ enum Plan {
     },
     Preferences(litchi_ppt::slide_order::Preferences),
     PhotoAlbum(Option<litchi_ppt::PhotoAlbumChange>),
-    MasterBackground(u32, [u8; 3]),
+    MasterBackground(u32, Box<BackgroundEdit>),
+    MasterName(u32, String),
     Scheme([Option<[u8; 3]>; 8]),
     Dimensions(
         litchi_ppt::DocumentDimensions,
@@ -465,9 +474,18 @@ fn admit_plans(
     use litchi_ppt::slide_order::DrawingChange;
     let mut actions = size_of_val(plans).saturating_add(size_of_val(spans));
     let mut payload = 0usize;
+    let mut previous_image = None;
     for plan in plans {
         let drawing = match plan {
             Plan::Shape(shape) => shape.drawing.as_slice(),
+            Plan::Slide(SlidePlan {
+                background: Some(change),
+                ..
+            })
+            | Plan::MasterBackground(_, change) => {
+                actions = actions.saturating_add(size_of::<BackgroundEdit>());
+                change.paint.as_slice()
+            },
             Plan::Element(Action::CellDrawing(_, _, _, drawing)) => drawing.as_slice(),
             _ => &[],
         };
@@ -475,6 +493,14 @@ fn admit_plans(
         for value in drawing {
             if let DrawingChange::Name(s) | DrawingChange::Description(s) = value {
                 payload = payload.saturating_add(s.len());
+            } else if let DrawingChange::Image { data, .. } = value {
+                // An expanded selection shares one admitted image between its plans.
+                if !previous_image.is_some_and(|prior| std::sync::Arc::ptr_eq(prior, data)) {
+                    payload = payload.saturating_add(data.len());
+                    previous_image = Some(data);
+                }
+            } else if let DrawingChange::GradientStops { stops, .. } = value {
+                actions = actions.saturating_add(size_of_val(stops.as_ref()));
             } else if let DrawingChange::ColumnWidths(widths) = value {
                 actions = actions.saturating_add(size_of_val(widths.as_slice()));
             }
@@ -485,6 +511,11 @@ fn admit_plans(
                 payload = payload.saturating_add(replacement.text().len());
                 None
             },
+            Plan::Tabs(_, _, tabs) => {
+                actions = actions.saturating_add(size_of_val(tabs.as_ref()));
+                None
+            },
+            Plan::MasterName(_, name) => Some(name),
             Plan::Shape(shape) => shape.text.as_ref(),
             Plan::SlideName(plan) | Plan::Title(plan) | Plan::Notes(plan) => Some(&plan.text),
             Plan::Element(Action::Comment(_, _, change)) => change.text.as_ref(),
@@ -959,8 +990,9 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
     let mut current = None;
     let mut mask = 0;
     for (i, (key, requested)) in props.iter().enumerate() {
-        if kind == Kind::Picture
-            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src"))
+        if (kind == Kind::Picture
+            && (key.eq_ignore_ascii_case("path") || key.eq_ignore_ascii_case("src")))
+            || (kind == Kind::Shape && key.eq_ignore_ascii_case("image"))
         {
             mask |= 1 << i;
             continue;
@@ -974,7 +1006,10 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
         // The projected fill can be dormant under a master. The title
         // projection does not prove exclusive text ownership. The native
         // editors check both cases before deciding whether a set is a no-op.
-        if kind == Kind::Slide && matches!(spec.name, "title" | "background") {
+        if kind == Kind::Slide && spec.name == "title"
+            || matches!(kind, Kind::Slide | Kind::SlideMaster)
+                && spec.name.starts_with("background")
+        {
             mask |= 1 << i;
             continue;
         }
@@ -1021,7 +1056,7 @@ fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Res
                     .unwrap_or(false)
                     || requested.as_text().is_some_and(|s| s == value.to_string())
             });
-        if !equal {
+        if !equal || (spec.name == "gradient" && super::styles::stale_shade(node)?) {
             mask |= 1 << i;
         }
     }
@@ -1396,75 +1431,6 @@ fn append_node<'f>(
     Ok(())
 }
 
-/// Ruler offsets are shared by a paragraph level. Keep the ordinary text
-/// formatting span separate so it can never emit master-only PF masks.
-fn ruler_plans<'a>(
-    nodes: &[Node<'_>],
-    requested: &'a Props<'_>,
-    plans: &mut Vec<Plan>,
-    limits: &SemanticLimits,
-) -> Result<Props<'a>> {
-    let mut other = Props::new();
-    let mut margin = None;
-    let mut indent = None;
-    for (key, value) in requested.iter() {
-        if !key.eq_ignore_ascii_case("marginLeft") && !key.eq_ignore_ascii_case("indent") {
-            other.push(key.reborrow(), value.reborrow());
-            continue;
-        }
-        if nodes.iter().any(|node| {
-            !matches!(
-                node.property_kind(),
-                Kind::Shape | Kind::Placeholder | Kind::Paragraph
-            )
-        }) {
-            return Err(unsupported_target(
-                "a text ruler requires a shape or paragraph",
-            ));
-        }
-        let (_, entry) = super::spec::PARAGRAPH_FORMAT_TABLE.resolve(key.as_str())?;
-        entry.prepare(Operation::Set, value, |(), scalar| {
-            let Some(Scalar::Length(len)) = scalar else {
-                return Err(invalid_geometry("a ruler offset requires a length"));
-            };
-            let n = i16::try_from(master_from_emu(len.emu(), entry.spec.name)?)
-                .map_err(|_| invalid_geometry("ruler offset exceeds signed master units"))?;
-            let slot = if entry.spec.name == "indent" {
-                &mut indent
-            } else {
-                &mut margin
-            };
-            if slot.replace(n).is_some() {
-                return Err(invalid_geometry("duplicate ruler offset"));
-            }
-            Ok(())
-        })?;
-    }
-    if indent.is_some() || margin.is_some() {
-        if other.iter().any(|(k, _)| k.eq_ignore_ascii_case("text")) {
-            return Err(invalid_geometry("set text and ruler offsets separately"));
-        }
-        bound(
-            LimitKind::StagedBytes,
-            nodes.len().saturating_mul(size_of::<Plan>()),
-            limits.max_staged_bytes(),
-        )?;
-        for node in nodes {
-            let target = node
-                .native_shape_target()
-                .ok_or_else(|| unsupported_target("ruler edits need a direct slide shape"))?;
-            super::elements::shape_runs(node).map_err(text_edit_error)?;
-            plans.push(Plan::Ruler {
-                target,
-                paragraph: node.paragraph_index().map(Position::new),
-                margin,
-                indent,
-            });
-        }
-    }
-    Ok(other)
-}
-
 fn build_plans(
     nodes: Vec<Node<'_>>,
     props: &Props<'_>,
@@ -1547,10 +1513,19 @@ fn build_plans(
                 limits.max_expanded_targets(),
             )?;
         }
-        let per_target = values.charge();
+        let image = values
+            .drawing
+            .iter()
+            .find_map(|d| match d {
+                DrawingChange::Image { data, .. } => Some(data.len()),
+                _ => None,
+            })
+            .unwrap_or(0);
+        let per_target = values.charge().saturating_sub(image);
         let staged = nodes
             .len()
             .checked_mul(per_target)
+            .and_then(|n| n.checked_add(image))
             .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
         if staged > limits.max_staged_bytes() {
             return Err(staged_limit(staged, limits.max_staged_bytes()));
@@ -1726,7 +1701,7 @@ fn build_plans(
                 insert_timing,
                 position,
                 layout: values.layout,
-                background: values.background,
+                background: values.background.clone(),
                 master_id: values.master_id,
                 hidden: values.hidden,
                 advance,
@@ -1974,8 +1949,13 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     if let Some(Scalar::Text(s)) = value {
                         bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
                     }
-                    super::styles::admit(&mut values.drawing, entry.spec.name, value)
-                        .map_err(|e| e.with_property_wire(entry.spec.name))
+                    super::styles::admit(
+                        &mut values.drawing,
+                        entry.spec.name,
+                        value,
+                        limits.max_staged_bytes(),
+                    )
+                    .map_err(|e| e.with_property_wire(entry.spec.name))
                 },
                 ShapeSetter::Text => {
                     let text = match value {
@@ -2051,9 +2031,24 @@ fn admit_slide_props(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<SlideValues> {
+    if props.len() > 1 {
+        crate::format::presentation_values::check_background_alpha(props)
+            .map_err(|e| e.with_format(FileFormat::Ppt))?;
+    }
     let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
+        if key.eq_ignore_ascii_case("background.scale") {
+            value
+                .with_coerced(crate::value::ValueType::Int, |v| match v {
+                    Some(Scalar::Int(1..=500)) => Err::<(), _>(Error::new(
+                        Code::UnsupportedProperty,
+                        "PPT has no relative tile scale",
+                    )),
+                    _ => Err(invalid_geometry("use a background scale from 1 to 500")),
+                })
+                .map_err(|e| e.with_property_wire(key.as_str()))?;
+        }
         // Inline titles retain the unknown-property contract. The command
         // channel can then skip just this assignment in warning mode, even
         // when the title matches the projection or other properties follow.
@@ -2089,7 +2084,11 @@ fn admit_slide_props(
             )
             .with_format(FileFormat::Ppt)
         })?;
-        if seen_properties & bit != 0 {
+        // These setters accept a repeated value and refuse a different one,
+        // so that warning mode can skip the key and apply the others.
+        let repeatable = matches!(entry.spec.name, "background.alpha" | "background.mode")
+            || entry.spec.name == "name" && nodes.iter().all(|n| n.element() == Kind::SlideMaster);
+        if seen_properties & bit != 0 && !repeatable {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "a PPT slide property was assigned more than once",
@@ -2104,6 +2103,12 @@ fn admit_slide_props(
                     let Some(Scalar::Text(text)) = value else {
                         return Err(invalid_geometry("expected a slide name"));
                     };
+                    if values.name.as_ref().is_some_and(|old| old != text) {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "the name was assigned different values",
+                        ));
+                    }
                     values.name = Some(text.to_owned());
                     Ok(())
                 },
@@ -2114,17 +2119,12 @@ fn admit_slide_props(
                     values.title = Some(text.to_owned());
                     Ok(())
                 },
-                SlideSetter::Background => {
-                    let Some(Scalar::Text(name)) = value else {
-                        return Err(invalid_geometry(
-                            "expected an opaque slide background color",
-                        ));
-                    };
-                    values.background = Some(super::styles::paint(name)?.ok_or_else(|| {
-                        invalid_geometry("expected an opaque slide background color")
-                    })?);
-                    Ok(())
-                },
+                SlideSetter::Background => background::assign(
+                    values.background.get_or_insert_default(),
+                    entry.spec.name,
+                    value,
+                    limits.max_staged_bytes(),
+                ),
                 SlideSetter::DuplicateFrom => {
                     return Err(invalid_geometry("duplicateFrom requires slide insertion"));
                 },
@@ -2208,7 +2208,11 @@ fn admit_slide_props(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     Ok(values)
 }
@@ -2410,11 +2414,13 @@ fn stage_plans(
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::MasterName(..)
             | Plan::MasterBackground(..)
             | Plan::Scheme(_)
             | Plan::Dimensions(..)
             | Plan::PhotoAlbum(_)
             | Plan::Preferences(_)
+            | Plan::Tabs(..)
             | Plan::Ruler { .. }
             | Plan::Element(_) => 1,
         })
@@ -2440,7 +2446,7 @@ fn stage_plans(
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
     picture::stage(&mut edit, &plans, limits)?;
-    if plans.len() > 1 && spans.is_empty() && coalesce::stage_gradients(&mut edit, &plans)? {
+    if plans.len() > 1 && spans.is_empty() && coalesce::stage_fills(&mut edit, &plans)? {
         return edit.commit().map_err(native_edit_error);
     }
     for &(target, start, length, format) in spans {
@@ -2523,6 +2529,9 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
+            Plan::Tabs(target, index, tabs) => edit
+                .set_paragraph_tabs(target, index, &tabs)
+                .map_err(|e| presentation::named_error(native_edit_error(e), "tabs"))?,
             Plan::Ruler {
                 target,
                 paragraph,
@@ -2531,9 +2540,14 @@ fn stage_plans(
             } => edit
                 .set_text_indentation(target, paragraph, margin, indent)
                 .map_err(native_edit_error)?,
-            Plan::MasterBackground(id, rgb) => edit
-                .set_master_background(id, rgb)
-                .map_err(native_edit_error)?,
+            Plan::MasterName(id, name) => edit
+                .set_master_name(id, &name)
+                .map_err(|e| presentation::named_error(native_edit_error(e), "name"))?,
+            Plan::MasterBackground(id, change) => edit
+                .set_background(BackgroundTarget::Master(id), &change)
+                .map_err(|e| {
+                    presentation::named_error(native_edit_error(e), background::failed_key(&change))
+                })?,
             Plan::Scheme(colors) => edit.set_scheme_colors(colors).map_err(native_edit_error)?,
             Plan::PhotoAlbum(Some(change)) => {
                 edit.set_photo_album(change).map_err(native_edit_error)?
@@ -2548,9 +2562,14 @@ fn stage_plans(
                     edit.set_slide_layout(plan.position, plan.layout, plan.master_id)
                         .map_err(native_edit_error)?;
                 }
-                if let Some(rgb) = plan.background {
-                    edit.set_slide_background(plan.position, rgb)
-                        .map_err(native_edit_error)?;
+                if let Some(change) = plan.background {
+                    edit.set_background(BackgroundTarget::Slide(plan.position), &change)
+                        .map_err(|e| {
+                            presentation::named_error(
+                                native_edit_error(e),
+                                background::failed_key(&change),
+                            )
+                        })?;
                 }
                 if plan.insert_timing {
                     let advance = plan.advance.unwrap_or_else(SlideAdvance::on_click);

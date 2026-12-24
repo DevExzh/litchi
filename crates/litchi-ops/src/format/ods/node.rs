@@ -422,7 +422,13 @@ impl<'f> Node<'f> {
                 Props::Workbook(self.file.metadata_ref()?, self.file),
             ),
             Item::Sheet(_) => (
-                SHEET_PROPS,
+                // Sheet creation only uses name and tabColor. Visibility,
+                // groups, print titles and filter ranges are replayed later.
+                if dump.is_some() {
+                    &SHEET_PROPS[..6]
+                } else {
+                    SHEET_PROPS
+                },
                 Props::Layout(LayoutTarget::Sheet, self.sheet, self.file),
             ),
             Item::Cell(cell) => {
@@ -570,8 +576,7 @@ pub(super) fn definition_reference(definition: &Definition) -> &str {
 
 /// The snapshot's annotation owner, parsed once.
 pub(super) fn annotations(file: &Ods) -> Result<&litchi_ods::annotations::Snapshot> {
-    let limits = file.odf_options().xml_limits_value();
-    file.cache().annotations(|| file.content_xml(), &limits)
+    file.cache().annotations(file)
 }
 
 /// The content index of the worksheet at `position`.

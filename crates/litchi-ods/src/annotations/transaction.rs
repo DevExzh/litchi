@@ -92,6 +92,7 @@ impl Snapshot {
         Edit {
             before: self.clone(),
             draft: self.clone(),
+            range: None,
         }
     }
 }
@@ -103,6 +104,7 @@ impl Snapshot {
 pub struct Edit {
     before: Snapshot,
     draft: Snapshot,
+    range: Option<std::ops::Range<usize>>,
 }
 
 impl Edit {
@@ -156,7 +158,11 @@ impl Edit {
         ensure_unique_site(site, &cell)?;
         let fragment = codec::serialize(&annotation, &self.draft.xml_limits)?;
         let source = codec::insert(self.draft.source_xml(), site, &fragment)?;
-        self.publish(source, Some(&cell))
+        let range = site
+            .span
+            .insert_at
+            .map_or(site.span.start..site.span.end, |at| at..at);
+        self.publish(source, Some(&cell), range)
     }
 
     /// Set a cell annotation, adding it when absent or replacing it in place.
@@ -211,7 +217,7 @@ impl Edit {
         let fragment = codec::serialize(&annotation, &self.draft.xml_limits)?;
         let span = annotation_span(&parsed, &cell)?;
         let source = codec::replace(self.draft.source_xml(), span, &fragment)?;
-        self.publish(source, Some(&cell))
+        self.publish(source, Some(&cell), span.start..span.end)
     }
 
     /// Remove an annotation by source-order index and return its value.
@@ -239,7 +245,7 @@ impl Edit {
         let span = annotation_span(&parsed, &cell)?;
         let source = codec::remove(self.draft.source_xml(), span)?;
         let annotation = entry.annotation().clone();
-        self.publish(source, None)?;
+        self.publish(source, None, span.start..span.end)?;
         Ok(annotation)
     }
 
@@ -255,6 +261,7 @@ impl Edit {
     /// Discard every staged change in place.
     pub fn reset(&mut self) {
         self.draft = self.before.clone();
+        self.range = None;
     }
 
     /// Validate and atomically materialize the candidate.
@@ -266,19 +273,28 @@ impl Edit {
         let changed = self.before.source != self.draft.source;
         Ok(Commit {
             snapshot: self.draft,
+            range: self.range,
             changed,
         })
     }
 
     /// Adopt `source` as the candidate; an added or replaced annotation must
     /// read back at `written`.
-    fn publish(&mut self, source: String, written: Option<&model::Cell>) -> Result<()> {
+    fn publish(
+        &mut self,
+        source: String,
+        written: Option<&model::Cell>,
+        range: std::ops::Range<usize>,
+    ) -> Result<()> {
         let draft = Snapshot::parse(source, &self.before.xml_limits)?;
         if let Some(cell) = written {
             draft
                 .cell(cell.sheet(), cell.row(), cell.column())?
                 .ok_or_else(|| model::not_found(cell))?;
         }
+        // A single change has an exact range in the original part. Later
+        // changes use offsets relative to an intermediate document.
+        self.range = (self.draft.source == self.before.source).then_some(range);
         self.draft = draft;
         Ok(())
     }
@@ -288,10 +304,24 @@ impl Edit {
 #[derive(Debug)]
 pub(crate) struct Commit {
     snapshot: Snapshot,
+    range: Option<std::ops::Range<usize>>,
     changed: bool,
 }
 
 impl Commit {
+    /// Keep structural whitespace outside a single changed cell or annotation.
+    pub(crate) fn splice(&self, original_len: usize) -> Option<(std::ops::Range<usize>, Vec<u8>)> {
+        let range = self.range.clone()?;
+        let suffix = original_len.checked_sub(range.end)?;
+        let bytes = self.content_xml().as_bytes();
+        Some((
+            range.clone(),
+            bytes
+                .get(range.start..bytes.len().checked_sub(suffix)?)?
+                .to_vec(),
+        ))
+    }
+
     /// Whether the source XML changed.
     #[must_use]
     pub(crate) const fn changed(&self) -> bool {

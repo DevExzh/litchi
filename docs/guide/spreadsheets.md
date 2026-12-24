@@ -9,7 +9,7 @@ writes the original bytes unchanged, and `File::export` converts them to XLSX.
 Their formula cells keep their cached results.
 
 Before sharing an edited XLS workbook, see
-[Confidential content in PPT and XLS files](editing.md#confidential-content-in-ppt-and-xls-files).
+[Confidential content in DOC, PPT and XLS files](editing.md#confidential-content-in-doc-ppt-and-xls-files).
 
 ## Cells and sheets by path
 
@@ -62,6 +62,26 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     Ok(())
 }
 ```
+
+## ODS and FODS worksheet layout
+
+Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
+repeat those rows and columns on each printed page. Set `autoFilter` to
+an A1 range such as `A1:D20` to show filter buttons. Clear the filter
+with `none`, `false` or an empty value.
+
+On a single row or column, set `outline` to a level from 0 through 7 and
+read it back as `outlineLevel`. Adjacent lines at the same level form a
+group. Set `collapsed` on a group member or on the summary row below
+the group or column to its right. A summary controls the innermost
+group that ends immediately before it, even inside a larger group.
+Use `hidden` for the line's own visibility.
+
+To group whole ranges, set `rowGroups` or `colGroups` on the sheet. List
+outer groups before their children and add `!` after a collapsed group.
+For example, `rowGroups=2:10,4:6!` groups rows 2 through 10 and collapses
+the subgroup from 4 through 6. Each list replaces the groups on that axis.
+Use `none` to clear a group list or a print title range.
 
 ## XLSX table names
 
@@ -317,6 +337,27 @@ reference can vary in letter case when the change works in both directions
 one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
+
+## XLSX shape and picture effects
+
+Use these properties when adding or editing a shape or picture, for example
+at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
+Set an effect to `none`, `false` or null to clear it.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `glow` | `accent1-8-75` | Theme or RGB color, radius in points and opacity in percent |
+| `shadow` | `000000-4-45-3-40` | Outer shadow color, blur in points, angle in degrees, distance in points and opacity in percent |
+| `reflection` | `half` | `tight`, `half` or `full` |
+| `softEdge` | `2pt` | Radius in points |
+
+For `glow` and `shadow`, a color alone uses the default dimensions. Use
+`true` for the default color as well. Shapes also accept a linear
+`gradientFill` such as `FF0000-0000FF:45` or
+`FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
+`gradientFill` in a command. Each replaces the other. Set `hyperlink` on
+a shape to an external target. Use `none` or null to clear the link or
+gradient. A dump omits worksheet drawings.
 
 ## XLSX data bars
 

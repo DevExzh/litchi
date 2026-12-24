@@ -664,3 +664,17 @@ fn a_caller_budget_bounds_metafile_decoding() {
     assert!(file.file_data_within(100).expect("readable").is_some());
     assert!(file.file_data_within(99).expect("readable").is_none());
 }
+
+#[test]
+fn picture_counts_follow_simple_references_across_drawings() {
+    let mut counts = [0; 3];
+    let picture = record(3, 1, 0xf00b, &[4, 0x41, 2, 0, 0, 0]);
+    let fill = record(3, 1, 0xf121, &[0x86, 0x41, 2, 0, 0, 0]);
+    let inline = record(3, 1, 0xf122, &[0x86, 0xc1, 2, 0, 0, 0, 0, 0]);
+    let group = record(15, 0, 0xf003, &[fill, inline].concat());
+    count_references(&picture, &mut counts).unwrap();
+    count_references(&group, &mut counts).unwrap();
+    assert_eq!(counts, [0, 0, 2]);
+    let truncated = record(3, 2, 0xf00b, &[4, 0x41, 2, 0, 0, 0]);
+    assert!(count_references(&truncated, &mut counts).is_err());
+}
