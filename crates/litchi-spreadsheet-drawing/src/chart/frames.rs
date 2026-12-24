@@ -36,7 +36,7 @@ pub struct Frame {
 }
 
 /// The ordinary chart frames of a drawing, and its largest `cNvPr` id.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Inventory {
     /// The frames, in drawing order.
     pub frames: Vec<Frame>,
@@ -477,7 +477,8 @@ pub fn validate(xml: &[u8], maximum: usize) -> Result<bool> {
 
 /// Append a frame and its chart part to a drawing; an extended
 /// (`cx:chartSpace`) chart also gets its style and color parts. Returns the
-/// relationship the frame names. The names of the new parts go to `added`.
+/// relationship the frame names. The names of the new parts go to `added`,
+/// and `inventory` then describes the drawing with the new frame.
 ///
 /// # Errors
 ///
@@ -487,7 +488,7 @@ pub fn insert(
     package: &mut OpcPackage,
     drawing: &PackURI,
     frame: &NewFrame<'_>,
-    inventory: &Inventory,
+    inventory: &mut Inventory,
     added: &mut Vec<PackURI>,
 ) -> Result<String> {
     let &NewFrame {
@@ -544,8 +545,15 @@ pub fn insert(
         .ok_or_else(|| invalid("drawing shape ids are exhausted"))?;
     let fragment = anchor_xml(anchor, id, name, &relationship_id, extended);
     let mut bytes = part.blob().to_vec();
-    bytes.splice(inventory.root_close..inventory.root_close, fragment.bytes());
+    let start = inventory.root_close;
+    bytes.splice(start..start, fragment.bytes());
     part.set_blob(bytes);
+    inventory.max_id = id;
+    inventory.root_close = start + fragment.len();
+    inventory.frames.push(Frame {
+        anchor: start..inventory.root_close,
+        relationship_id: relationship_id.clone(),
+    });
     Ok(relationship_id)
 }
 

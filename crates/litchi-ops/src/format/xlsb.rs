@@ -74,6 +74,7 @@ pub(crate) mod source;
 mod spec;
 mod views;
 pub(crate) mod write;
+pub(crate) use feature_write::chart::run::Run as ChartRun;
 
 pub(crate) use children::Children;
 pub(crate) use features::FEATURE_ELEMENTS;

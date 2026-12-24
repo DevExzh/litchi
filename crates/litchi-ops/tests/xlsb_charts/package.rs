@@ -206,3 +206,56 @@ fn charts_need_a_worksheet() {
         .collect::<Vec<_>>();
     assert_eq!(refused, [Code::UnsupportedType]);
 }
+
+/// New charts that follow each other share one edit. The file, the paths,
+/// the warnings and the refusals are those of the single commands.
+#[test]
+fn charts_added_in_a_row_equal_single_adds() {
+    let mut start = book(FileFormat::Xlsb);
+    start = run(&start, &Add("/", "sheet", &[("name", "Next")])).unwrap();
+    start = add(&start, &[DATA]);
+    let item = |parent: &str, props: &str| {
+        format!(r#"{{"command":"add","parent":"{parent}","type":"chart","props":{{{props}}}}}"#)
+    };
+    let items = [
+        item("/Sheet1", r#""dataRange":"A1:C5","title":"One""#),
+        item("/Next", r#""data":"A:1,2","chartType":"pie""#),
+        item("/Sheet1", r#""data":"A:1,2","chartType":"funnel""#),
+        // An option that this chart type does not use gives a warning.
+        item(
+            "/Sheet1",
+            r#""data":"A:1,2","chartType":"column","smooth":"true""#,
+        ),
+        r#"{"command":"set","path":"/Sheet1/chart[3]","props":{"title":"Set"}}"#.to_owned(),
+        r#"{"command":"add","parent":"/Sheet1","type":"shape","props":{"text":"S"}}"#.to_owned(),
+        item("/Sheet1", r#""data":"B:3","name":"Named","x":"4""#),
+        r#"{"command":"remove","path":"/Sheet1/chart[1]"}"#.to_owned(),
+        item("/Sheet1", r#""data":"C:3""#),
+        item("/Next", r#""data":"D:3""#),
+    ];
+    let mut single = start.clone();
+    let mut paths = Vec::new();
+    for item in &items {
+        let done = batch(&single, &format!("[{item}]"), &Options::new()).unwrap();
+        paths.push(format!("{:?}", done.value()));
+        single = done.into_file();
+    }
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode);
+        let done = batch(&start, &format!("[{}]", items.join(",")), &options).unwrap();
+        for (index, (result, path)) in done.value().iter().zip(&paths).enumerate() {
+            let result =
+                format!("{result:?}").replace(&format!("item: Some({index})"), "item: Some(0)");
+            assert_eq!(&format!("[{result}]"), path, "{index}");
+        }
+        assert_eq!(changed(&single, done.file()), [""; 0]);
+        let back = done.patch().inverse().apply(done.file()).unwrap();
+        assert!(back.to_bytes().unwrap() == start.to_bytes().unwrap());
+    }
+
+    // A refusal names its item, also between charts that are fine.
+    let bad = item("/Sheet1", r#""chartType":"nonsense","data":"A:1""#);
+    let list = format!("[{},{},{bad},{}]", items[0], items[1], items[2]);
+    let error = batch(&start, &list, &Options::new()).unwrap_err();
+    assert_eq!(error.item(), Some(2));
+}

@@ -4,6 +4,8 @@
 //! module resolves the paths, reads the cells and publishes one worksheet
 //! drawing transaction.
 
+pub(crate) mod run;
+
 use super::super::XlsbEditor;
 use super::super::chart::{CHART_TABLE, ChartItem};
 use super::super::node::{Grid, SheetHandle};
@@ -20,6 +22,9 @@ struct Book<'a> {
     file: &'a Xlsb,
     sheet: usize,
     editor: OnceLock<XlsbEditor<'a>>,
+    /// Whether the workbook has a theme and how many charts the sheet has,
+    /// when a transaction that holds more than the file knows them.
+    staged: Option<(bool, usize)>,
 }
 
 impl<'a> Book<'a> {
@@ -28,6 +33,14 @@ impl<'a> Book<'a> {
             file,
             sheet,
             editor: OnceLock::new(),
+            staged: None,
+        }
+    }
+
+    fn staged(file: &'a Xlsb, sheet: usize, staged: (bool, usize)) -> Self {
+        Self {
+            staged: Some(staged),
+            ..Self::new(file, sheet)
         }
     }
 
@@ -58,10 +71,16 @@ impl Host for Book<'_> {
     }
 
     fn has_theme(&self) -> Result<bool> {
+        if let Some((has_theme, _)) = self.staged {
+            return Ok(has_theme);
+        }
         Ok(shared::has_theme(self.editor()?.opc_package()))
     }
 
     fn chart_count(&self) -> Result<usize> {
+        if let Some((_, count)) = self.staged {
+            return Ok(count);
+        }
         self.editor()?
             .edit_drawings()
             .and_then(|edit| edit.chart_count(self.sheet))

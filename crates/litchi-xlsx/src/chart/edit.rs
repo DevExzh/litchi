@@ -813,7 +813,7 @@ impl Edit {
                 drawing
             },
         };
-        let inventory = read_inventory(staged.get_part(&drawing)?.blob())?;
+        let mut inventory = read_inventory(staged.get_part(&drawing)?.blob())?;
         LimitKind::Charts.check(inventory.frames.len() + 1)?;
         let mut added = Vec::new();
         let relationship_id = frames::insert(
@@ -825,7 +825,7 @@ impl Edit {
                 xml,
                 extended,
             },
-            &inventory,
+            &mut inventory,
             &mut added,
         )
         .map_err(shared)?;

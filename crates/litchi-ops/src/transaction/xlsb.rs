@@ -2,10 +2,47 @@
 //! and direct scalar writes. Size changes preserve cell values and spans.
 
 use super::{Edit, File, Result, pending, wrap_xlsb};
-use crate::format::xlsb::write::coalesce::Run;
+use crate::format::xlsb::{ChartRun, write::coalesce::Run};
+use crate::path::{Path, PathArg};
 use crate::{BatchItem, BatchMode, Code, TargetArg};
 
 impl Edit {
+    /// Stage a new chart with the ones just before it. `None` leaves the
+    /// item to the ordinary route.
+    pub(super) fn append_xlsb_chart(
+        &mut self,
+        parent: &PathArg<'_>,
+        node: &crate::NewNode<'_>,
+        item: usize,
+    ) -> Result<Option<Path<'static>>> {
+        if !ChartRun::admits(node) || self.operations >= self.limits.max_operations() {
+            return Ok(None);
+        }
+        self.check()?;
+        if !matches!(self.pending, super::RunState::XlsbCharts(_)) {
+            self.flush_pending()?;
+            let File::Xlsb(file) = &self.current else {
+                return Err(pending());
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            // The ordinary route reports why a file cannot be edited.
+            let Ok(run) = ChartRun::new(file, self.limits.with_snapshot_budget(budget), item)
+            else {
+                return Ok(None);
+            };
+            self.begin(super::RunState::XlsbCharts(Box::new(run)));
+        }
+        let super::RunState::XlsbCharts(run) = &mut self.pending else {
+            return Err(pending());
+        };
+        let path = run.add(parent, node)?;
+        self.operations += usize::from(path.is_some());
+        Ok(path)
+    }
+
     pub(crate) fn xlsb_group(
         &mut self,
         items: &[(usize, BatchItem<'_>)],

@@ -5,6 +5,8 @@
 //! per worksheet in drawing order, ordinary and extended ones together, as
 //! [`crate::Workbook::drawing_charts`] lists them.
 
+use std::sync::Arc;
+
 use litchi_drawingml::chart::edit::{AxisChange, SeriesFormat, format_worksheet_series};
 use litchi_opc::PackURI;
 use litchi_spreadsheet_drawing::Error as DrawingError;
@@ -33,7 +35,29 @@ fn shared(error: DrawingError) -> PackageError {
     }
 }
 
+/// The drawing the last chart was added to, so that the next one does not
+/// read it again. It holds for as long as the drawing keeps this markup.
+#[derive(Debug, Clone)]
+pub(super) struct Appended {
+    drawing: PackURI,
+    markup: Arc<Vec<u8>>,
+    inventory: frames::Inventory,
+    charts: usize,
+}
+
 impl Edit {
+    /// What is known of `drawing` from adding the chart before.
+    fn appended(&mut self, drawing: &PackURI) -> Result<Option<(frames::Inventory, usize)>> {
+        let Some(last) = self.appended.take() else {
+            return Ok(None);
+        };
+        let markup = self.staged.opc().get_part(drawing)?.blob_arc();
+        Ok(
+            (last.drawing == *drawing && Arc::ptr_eq(&last.markup, &markup))
+                .then_some((last.inventory, last.charts)),
+        )
+    }
+
     fn chart_limits(&self) -> Limits {
         Limits::from_source_limits(self.staged.opc().read_limits())
     }
@@ -117,7 +141,13 @@ impl Edit {
             return Err(invalid("the chart name contains a NUL character"));
         }
         let drawing = self.drawing(sheet)?;
-        let inventory = frames::inventory(self.staged.blob(&drawing)?).map_err(shared)?;
+        let (mut inventory, before) = match self.appended(&drawing)? {
+            Some((inventory, charts)) => (inventory, Some(charts)),
+            None => (
+                frames::inventory(self.staged.blob(&drawing)?).map_err(shared)?,
+                None,
+            ),
+        };
         if inventory.frames.len() >= MAX_CHARTS {
             return Err(invalid("the worksheet drawing holds too many charts"));
         }
@@ -132,7 +162,7 @@ impl Edit {
             self.staged.opc_mut()?,
             &drawing,
             &frame,
-            &inventory,
+            &mut inventory,
             &mut added,
         );
         self.staged.touch(&drawing);
@@ -140,10 +170,23 @@ impl Edit {
             self.staged.touch(part);
         }
         let id = id.map_err(shared)?;
-        self.chart_frames(&drawing)?
-            .iter()
-            .position(|frame| frame.relationship_id == id)
-            .ok_or_else(|| invalid("the added chart did not read back"))
+        // The new frame is the last one of its drawing.
+        let index = match before {
+            Some(charts) => charts,
+            None => self
+                .chart_frames(&drawing)?
+                .iter()
+                .position(|frame| frame.relationship_id == id)
+                .ok_or_else(|| invalid("the added chart did not read back"))?,
+        };
+        let markup = self.staged.opc().get_part(&drawing)?.blob_arc();
+        self.appended = Some(Appended {
+            drawing,
+            markup,
+            inventory,
+            charts: index + 1,
+        });
+        Ok(index)
     }
 
     /// The markup of the chart at `index` on a staged worksheet.

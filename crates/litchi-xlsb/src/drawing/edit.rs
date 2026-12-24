@@ -332,6 +332,7 @@ impl Package {
         Ok(Edit {
             staged: Staged::of_package(self)?,
             options,
+            appended: None,
         })
     }
 
@@ -353,6 +354,7 @@ impl Package {
 pub struct Edit {
     staged: Staged,
     options: EditOptions,
+    appended: Option<chart::Appended>,
 }
 
 impl Edit {

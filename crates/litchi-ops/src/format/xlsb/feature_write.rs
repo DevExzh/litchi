@@ -19,7 +19,7 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
-mod chart;
+pub(crate) mod chart;
 mod dimensions;
 pub(super) mod sparkline;
 pub(super) mod table;
