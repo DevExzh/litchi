@@ -189,3 +189,34 @@ fn empty_simple_field_takes_code_and_cache_together() {
         );
     }
 }
+
+#[test]
+fn unsupported_field_operands_leave_the_cache_edit_in_warning_mode() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, ItemResult, Props};
+
+    let file = litchi_ops::open_bytes(super::bytes())
+        .unwrap()
+        .add("/body", NewNode::wire("page"))
+        .unwrap()
+        .file;
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        for invalid in [
+            ("IdEnTiFiEr", "Figure"),
+            ("CoDe", "DDEAUTO app"),
+            ("Name", "Ref"),
+        ] {
+            let mut item = BatchItem::new("set");
+            item.path = Some("/field[1]".into());
+            item.props = Some(Props::from_wire([invalid, ("text", "cached")]));
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let batch = file.batch_with([item], &options).unwrap();
+            let ItemResult::Applied(done) = &batch.value()[0] else {
+                panic!("cache edit refused");
+            };
+            assert_eq!(done.warnings.len(), 1);
+            assert_eq!(done.warnings[0].property_wire(), Some(invalid.0));
+            assert!(main_document_xml(batch.file()).contains(">cached<"));
+        }
+    }
+}

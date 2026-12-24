@@ -12,6 +12,7 @@ pub(super) struct Part {
     range: Range<usize>,
     code: Option<Range<usize>>,
     marker: bool,
+    removal: Range<usize>,
 }
 
 impl Scanner<'_> {
@@ -33,6 +34,7 @@ impl Scanner<'_> {
         };
         self.out.parts.push(Part {
             range: open..end,
+            removal: open..end,
             marker: local == b"fldChar",
             code,
         });
@@ -51,6 +53,21 @@ impl Field {
 }
 
 impl Fields {
+    // Remove dedicated runs as units. A shared marker run must keep
+    // neighbouring text, other fields and any unrecognised children.
+    pub(super) fn finish_run(&mut self, run: &super::OpenRun, close: usize, end: usize) {
+        if let Some(part) = self.parts.last_mut()
+            && part.range.end == close
+            && (run.content == part.range.start
+                || run
+                    .properties
+                    .as_ref()
+                    .is_some_and(|r| r.start == run.content && r.end == part.range.start))
+        {
+            part.removal = run.start..end;
+        }
+    }
+
     fn parts(&self, span: Range<usize>) -> &[Part] {
         let first = self.parts.partition_point(|p| p.range.start < span.start);
         let last = self.parts.partition_point(|p| p.range.start < span.end);
@@ -106,7 +123,7 @@ impl Fields {
                 }
             }
             if part.range.start >= cursor {
-                splices.push((part.range.start, part.range.end, Vec::new()));
+                splices.push((part.removal.start, part.removal.end, Vec::new()));
                 cursor = part.range.end;
             }
         }

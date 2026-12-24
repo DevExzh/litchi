@@ -818,6 +818,7 @@ struct OpenParagraph {
 
 struct OpenRun {
     start: usize,
+    content: usize,
     depth: usize,
     parent: usize,
     properties: Option<Range<usize>>,
@@ -1227,6 +1228,7 @@ impl Scanner<'_> {
                 let parent = self.parent_start();
                 self.runs.push(OpenRun {
                     start,
+                    content: end,
                     depth,
                     parent,
                     properties: None,
@@ -1414,6 +1416,7 @@ impl Scanner<'_> {
                 let Some(run) = self.runs.pop() else {
                     return Ok(());
                 };
+                self.out.finish_run(&run, start, end);
                 for (field, kind, character) in run.markers {
                     let marker = Marker {
                         run: run.start..end,
