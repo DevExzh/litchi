@@ -104,6 +104,27 @@ fn a_run_overrides_the_exclusive_effect_of_its_style() {
 }
 
 #[test]
+fn a_run_whose_styles_supply_both_exclusive_effects_replays() {
+    let file = blank()
+        .batch(
+            &[
+                add(&[("name", "Base"), ("strike", "true")]),
+                add(&[("name", "Kid"), ("dstrike", "true")]),
+                set("/styles/Kid", &[("basedOn", "Base")]),
+                set("/body/p[1]", &[("style", "Kid"), ("text", "Label")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap()
+        .into_file();
+    assert_eq!(warnings(&file), []);
+    let back = replay(&file);
+    for key in ["strike", "dstrike"] {
+        check(&back, "/body/p[1]/r[1]", key, "true");
+    }
+}
+
+#[test]
 fn a_lost_flag_of_a_user_style_is_named() {
     let file = blank()
         .batch(

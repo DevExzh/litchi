@@ -115,9 +115,23 @@ pub(super) fn one_effect(
     out: &mut Out,
     node: &Node<'_>,
     props: &mut Props<'static>,
-    last: &dyn Fn([CharacterEffect; 2]) -> [Option<CharacterEffect>; 2],
+    last: &dyn Fn([CharacterEffect; 2]) -> ([Option<CharacterEffect>; 2], bool),
 ) {
     use CharacterEffect as E;
+    let skipped = |out: &mut Out, key: &str, kept| {
+        out.warnings.push(
+            Error::new(
+                Code::UnsupportedProperty,
+                format!(
+                    "dump skipped `{key}` of the {} at {}, which excludes `{kept}`",
+                    node.kind(),
+                    node.positional_path()
+                ),
+            )
+            .with_property_wire(key)
+            .with_format(FileFormat::Doc),
+        );
+    };
     // Word stores the second of each pair after the first.
     for (pair, keys) in [
         ([E::Strike, E::DoubleStrike], ["strike", "dstrike"]),
@@ -131,7 +145,20 @@ pub(super) fn one_effect(
         let (Some(first), Some(second)) = (on(keys[0]), on(keys[1])) else {
             continue;
         };
-        let [shown, inherited] = last(pair);
+        let ([shown, inherited], both) = last(pair);
+        // A style and its base can each supply one effect. No assignment to
+        // a run is possible then, and the text shows the one of its styles.
+        if both {
+            if shown != inherited {
+                let first = usize::from(shown != Some(pair[0]));
+                skipped(out, keys[first], keys[1 - first]);
+            }
+            *props = std::mem::take(props)
+                .into_iter()
+                .filter(|(key, _)| !keys.iter().any(|k| key.as_str().eq_ignore_ascii_case(k)))
+                .collect();
+            continue;
+        }
         let (at, kept, hidden) = if shown == Some(pair[0]) {
             (second, keys[0], pair[1])
         } else {
@@ -142,18 +169,7 @@ pub(super) fn one_effect(
                 if i != at {
                     return Some((key, value));
                 }
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!(
-                            "dump skipped `{key}` of the {} at {}, which excludes `{kept}`",
-                            node.kind(),
-                            node.positional_path()
-                        ),
-                    )
-                    .with_property_wire(key.as_str())
-                    .with_format(FileFormat::Doc),
-                );
+                skipped(out, key.as_str(), kept);
                 (inherited == Some(hidden)).then_some((key, PropValue::Bool(false)))
             })
             .collect();

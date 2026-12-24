@@ -224,17 +224,17 @@ fn shading(
 // Skip the aliases before looking up fonts or printing colors.
 impl super::Node<'_> {
     /// Which of two exclusive effects, both on, this run of `paragraph`
-    /// shows, and which one its styles show.
+    /// shows, which one its styles show, and whether they switch both on.
     pub(crate) fn last_effect(
         &self,
         paragraph: Option<&Self>,
         pair: [CharacterEffect; 2],
-    ) -> [Option<CharacterEffect>; 2] {
+    ) -> ([Option<CharacterEffect>; 2], bool) {
         let paragraph = paragraph.and_then(|p| p.native_paragraph().ok()?);
         let style = paragraph.and_then(|p| p.properties().style_index);
         match (self.doc.reader(), self.run()) {
             (Ok(doc), Some(run)) => doc.last_run_effect(run, style.or(Some(0)), pair),
-            _ => [None; 2],
+            _ => ([None; 2], false),
         }
     }
 

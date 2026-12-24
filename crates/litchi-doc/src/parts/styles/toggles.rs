@@ -88,25 +88,37 @@ impl StyleSheet {
 
 impl crate::Document {
     /// As [`StyleSheet::last_effect`], for a run in a paragraph of `style`
-    /// and for the styles of that run alone.
+    /// and for the styles of that run alone, and whether those styles
+    /// switch both effects on even when each keeps only its last one.
     #[must_use]
     pub fn last_run_effect(
         &self,
         run: &crate::Run,
         style: Option<u16>,
         pair: [CharacterEffect; 2],
-    ) -> [Option<CharacterEffect>; 2] {
+    ) -> ([Option<CharacterEffect>; 2], bool) {
         let Some(sheet) = self.stylesheet() else {
-            return [None; 2];
+            return ([None; 2], false);
         };
+        let character = run.properties().style_index;
         let inherited = sheet
-            .last_effect(None, run.properties().style_index, pair)
+            .last_effect(None, character, pair)
             .or_else(|| sheet.last_effect(None, style, pair));
+        let on = |style, effect: CharacterEffect| sheet.toggle(&[], style, effect.opcodes()[0]);
+        let both = pair.into_iter().all(|e| on(character, e) || on(style, e))
+            && [character, style].into_iter().any(|mut at| {
+                while let Some(s) = at.and_then(|i| sheet.get(i)) {
+                    let own = sheet.last_effect(s.character_properties(), None, pair);
+                    if own.is_some() && own != inherited {
+                        return true;
+                    }
+                    at = s.base_style;
+                }
+                false
+            });
         let direct = self.character_groups(run).map(|(_, group)| group).next();
-        [
-            sheet.last_effect(direct, None, pair).or(inherited),
-            inherited,
-        ]
+        let shown = sheet.last_effect(direct, None, pair).or(inherited);
+        ([shown, inherited], both)
     }
 }
 

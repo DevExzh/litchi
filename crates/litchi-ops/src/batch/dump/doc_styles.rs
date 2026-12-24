@@ -130,7 +130,7 @@ pub(super) fn emit(
             })
             .collect();
         doc::one_effect(out, &node, &mut props, &|pair| {
-            [sheet.last_effect(None, Some(s.index), pair), None]
+            ([sheet.last_effect(None, Some(s.index), pair), None], false)
         });
         if let Some((original, _)) = default {
             out.set(&format!("/styles/{original}"), props);
