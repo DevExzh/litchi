@@ -13,10 +13,14 @@ mod hidden_state;
 mod keynote;
 #[path = "../../litchi-iwa-protos/build/lexed_source.rs"]
 mod lexed_source;
+#[path = "source_rules/numbers.rs"]
+mod numbers;
 #[path = "source_rules/pages.rs"]
 mod pages;
 #[path = "source_rules/projections.rs"]
 mod projections;
+#[path = "source_rules/table.rs"]
+mod table;
 
 use guard::{
     FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, has_forbidden_codec_marker,

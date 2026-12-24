@@ -6,8 +6,9 @@ use std::{
 };
 
 use litchi_iwa_archive::package::OwnedExactArtifacts;
+use litchi_iwa_codecs::table::info as table_info_codec;
+use litchi_iwa_codecs::table::title as numbers_table_title_codec;
 use litchi_iwa_common::{WireLimits, wire::WireView};
-use litchi_iwa_protos::{numbers_table_title_codec, table_info_codec};
 use thiserror::Error as ThisError;
 
 use super::Package;

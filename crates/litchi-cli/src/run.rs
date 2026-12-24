@@ -21,6 +21,8 @@ struct ConvertJson<'a> {
     target: &'static str,
     findings_retained: usize,
     findings_omitted: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<ConvertWarning<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     findings: Option<&'a [Finding]>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +132,13 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
     }
 }
 
+#[derive(serde::Serialize)]
+struct ConvertWarning<'a> {
+    #[serde(flatten)]
+    finding: &'a Finding,
+    count: u64,
+}
+
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.input)?;
     let options = litchi_ops::conversion::Options::new()
@@ -151,6 +160,11 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
+                warnings: exported
+                    .report
+                    .xlsb_warnings()
+                    .map(|(finding, count)| ConvertWarning { finding, count })
+                    .collect(),
                 findings: args.upgrade_biff8.then(|| exported.report.findings()),
                 converted: args
                     .upgrade_biff8
@@ -177,6 +191,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             )
         }
         .map_err(|error| render::io(&error))?;
+        for (warning, count) in exported.report.xlsb_warnings() {
+            writeln!(out, "warning {warning} (count {count})")
+                .map_err(|error| render::io(&error))?;
+        }
         if args.upgrade_biff8 {
             for finding in exported.report.findings() {
                 writeln!(out, "{finding}").map_err(|error| render::io(&error))?;
