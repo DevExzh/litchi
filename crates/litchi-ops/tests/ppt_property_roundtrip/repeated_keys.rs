@@ -32,7 +32,7 @@ fn check(file: &File, path: &str, same: &[&str], different: &[&str], other: &str
     ] {
         let twice = file.set(path, wire_entries(&fields[..])).unwrap();
         assert!(twice.to_bytes().unwrap() == once.to_bytes().unwrap());
-        let changed = file.apply_with(&item(path, &fields), &warn).unwrap();
+        let changed = file.apply_with(item(path, &fields), &warn).unwrap();
         assert!(changed.value().warnings.is_empty(), "{fields:?}");
     }
 
@@ -44,7 +44,7 @@ fn check(file: &File, path: &str, same: &[&str], different: &[&str], other: &str
         let error = file.set(path, wire_entries(&fields[..])).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{fields:?}");
         assert!(error.property_wire().unwrap().eq_ignore_ascii_case(key));
-        let single = file.apply_with(&item(path, &fields), &warn).unwrap();
+        let single = file.apply_with(item(path, &fields), &warn).unwrap();
         let warnings = &single.value().warnings;
         assert_eq!(warnings.len(), 1, "{fields:?}");
         assert!(
