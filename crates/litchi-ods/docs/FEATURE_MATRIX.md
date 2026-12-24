@@ -9,7 +9,7 @@
 | Open, create, and save ODS/OTS packages | ✅ | ✅ | ✅ |
 | Flat single-XML ODS (`.fods`) | ✅ | ✅ | N/A |
 | Flat ODS cell edits | ✅ | N/A | ✅ |
-| Flat ODS edits other than cells | ❌ | N/A | ❌ |
+| Flat ODS edits other than cells | 🟡 | N/A | 🟡 |
 | ZIP package, manifest, and MIME validation | ✅ | ✅ | ✅ |
 | Unified package transactions and durable patches | ✅ | ✅ | ✅ |
 | `content.xml` access | ✅ | ✅ | ✅ |
@@ -42,6 +42,8 @@
 | Feature | Status | Read | Write |
 |---|---|---|---|
 | Sheets, rows, columns, and cells | ✅ | ✅ | ✅ |
+| Repeated-run splitting and nested row and column groups | ✅ | ✅ | ✅ |
+| Print title rows and columns | ✅ | ✅ | ✅ |
 | Positional existing-cell publication (ordinary scalar cells) | 🟡 | ✅ | 🟡 |
 | Cross-document worksheet transfer (plain scalar sheets without dependencies) | 🟡 | ✅ | ✅ |
 | Cell scalar types | ✅ | ✅ | ✅ |
@@ -89,7 +91,6 @@
 | Feature | Status | Read | Write |
 |---|---|---|---|
 | Full public worksheet authoring | 🟡 | ✅ | ✅ |
-| Repeated-run splitting and arbitrary grouping | ❌ | N/A | ❌ |
 | Full OpenFormula semantics | 🟡 | 🟡 | ❌ |
 | XLSX slicers and timelines | ❌ | ❌ | ❌ |
 | XLSX PivotTable/data-model extensions | ❌ | ❌ | ❌ |
