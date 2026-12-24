@@ -239,7 +239,7 @@ fn replacing_keeps_the_object_kind_compression_and_other_records() {
     let after_store = store_entries(after);
     assert_eq!(after_store.len(), before_store.len() + 1);
     assert_eq!(after_store[6], (0, 0, 0, 0));
-    let mut doc = super::tree::parse(&after_records[&document_persist(&after)]).unwrap();
+    let mut doc = super::tree::parse(&after_records[&document_persist(after)]).unwrap();
     let group = super::object::drawing_group(&mut doc).unwrap();
     group.expand_all(0).unwrap();
     let empty = &group.child(0xF001).unwrap().children()[6];
