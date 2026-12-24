@@ -544,11 +544,11 @@ impl Out {
             format
         };
         #[cfg(feature = "xlsx")]
-        if element == ElementKind::Sheet && format.implicit_xlsx_fit() {
-            self.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!("dump skipped XLSX fitToPage on {}", node.positional_path()),
-            ));
+        if element == ElementKind::Sheet && format.active_xlsx_fit() {
+            let message = format!("dump skipped XLSX fitToPage on {}", node.positional_path());
+            self.warnings.push(
+                Error::new(Code::UnsupportedProperty, message).with_property_wire("fitToPage"),
+            );
         }
         for prop in format {
             let key = prop.key();
@@ -1870,10 +1870,14 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xlsx")]
     if format == FileFormat::Xlsx {
         let mut settings = Props::new();
-        let (properties, palette) = root
-            .as_xlsx()
-            .ok_or_else(|| refused(file))?
-            .workbook_dump_props()?;
+        let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
+        let (properties, palette) = workbook.workbook_dump_props()?;
+        if workbook.dump_omits_print_titles() {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "dump skipped XLSX print titles",
+            ));
+        }
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {
@@ -2051,6 +2055,18 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let (tables, columns) = node.dump_omissions();
+        for (omitted, kind) in [(tables, "tables"), (columns, "column layout")] {
+            if omitted {
+                out.warnings.push(Error::new(
+                    Code::UnsupportedElement,
+                    format!("dump skipped XLSX {kind} on /sheet[{index}]"),
+                ));
+            }
+        }
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

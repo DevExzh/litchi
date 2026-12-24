@@ -4,15 +4,16 @@ use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::pages::page_layout::{
+    self as pages_page_layout_codec, DecodeOptions as PageLayoutDecodeOptions, PageLayoutSnapshot,
+    WireResourceLimit,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, encode_varint_into,
     varint::encoded_len,
     wire::{WireFieldView, WireView, patch_length_delimited_field},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::pages_page_layout_codec::{
-    self, DecodeOptions as PageLayoutDecodeOptions, PageLayoutSnapshot, WireResourceLimit,
-};
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError};

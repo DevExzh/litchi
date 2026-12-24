@@ -13,13 +13,13 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::EntryEdit;
+use litchi_iwa_codecs::pages::drawable_order::{
+    self as drawable_order_codec, DecodeError, DecodeOptions, DrawableOrderWrite, WireResourceLimit,
+};
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes, varint::encoded_len, wire::WireView,
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::pages_drawable_order_codec::{
-    self as drawable_order_codec, DecodeError, DecodeOptions, DrawableOrderWrite, WireResourceLimit,
-};
 use thiserror::Error as ThisError;
 
 use super::Package;

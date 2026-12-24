@@ -1,4 +1,6 @@
-use super::{Budget, DecodeError, DecodeOptions, MIN_SIGN_EXTENDED_INT32, take_exact, take_varint};
+use super::{
+    Budget, DecodeError, MIN_SIGN_EXTENDED_INT32, skip_strict_group, take_exact, take_varint,
+};
 
 pub(super) fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
     match value {
@@ -74,26 +76,12 @@ impl<'source> StrictField<'source> {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum ParseItem<'source> {
+pub(super) enum ParseItem<'source> {
     Field(StrictField<'source>),
     EndGroup(u32),
 }
 
-pub(super) fn next_strict_field<'source>(
-    source: &mut &'source [u8],
-    options: DecodeOptions,
-    budget: &mut Budget,
-) -> Result<Option<StrictField<'source>>, DecodeError> {
-    match parse_strict_field(source, options.recursion_limit, budget)? {
-        Some(ParseItem::Field(field)) => Ok(Some(field)),
-        Some(ParseItem::EndGroup(number)) => {
-            Err(buffa::DecodeError::InvalidEndGroup(number).into())
-        },
-        None => Ok(None),
-    }
-}
-
-fn parse_strict_field<'source>(
+pub(super) fn parse_strict_field<'source>(
     source: &mut &'source [u8],
     recursion_limit: u32,
     budget: &mut Budget,
@@ -154,22 +142,4 @@ fn parse_strict_field<'source>(
         wire_type,
         value,
     })))
-}
-
-fn skip_strict_group(
-    source: &mut &[u8],
-    expected_field_number: u32,
-    recursion_limit: u32,
-    budget: &mut Budget,
-) -> Result<(), DecodeError> {
-    loop {
-        match parse_strict_field(source, recursion_limit, budget)? {
-            Some(ParseItem::Field(_)) => {},
-            Some(ParseItem::EndGroup(number)) if number == expected_field_number => return Ok(()),
-            Some(ParseItem::EndGroup(number)) => {
-                return Err(buffa::DecodeError::InvalidEndGroup(number).into());
-            },
-            None => return Err(buffa::DecodeError::UnexpectedEof.into()),
-        }
-    }
 }

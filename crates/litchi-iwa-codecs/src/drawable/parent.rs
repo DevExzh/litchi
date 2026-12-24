@@ -1,4 +1,4 @@
-//! Strict private Buffa projection for `TSD.DrawableArchive.parent`.
+//! Strict hidden Buffa projection for `TSD.DrawableArchive.parent`.
 //!
 //! Object-index construction visits a drawable payload for every native
 //! drawable.  The compatibility path needs only the optional parent edge;
