@@ -586,7 +586,7 @@ impl OpenCell {
             self.reserve(raw.len())?;
             if let [byte @ b'!'..=b'~'] = raw {
                 self.text.push(char::from(*byte));
-                self.whitespace = Whitespace::Content;
+                self.whitespace.mark();
             } else {
                 let value = std::str::from_utf8(raw).map_err(|error| {
                     Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
@@ -610,7 +610,7 @@ impl OpenCell {
         {
             self.reserve(1)?;
             self.text.push(character);
-            self.whitespace = Whitespace::Content;
+            self.whitespace.mark();
             return Ok(());
         }
         let mut encoded = [0_u8; 4];
@@ -872,7 +872,7 @@ fn parse_impl(
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
-                            whitespace: Whitespace::Start,
+                            whitespace: Whitespace::Literal,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
@@ -1858,7 +1858,7 @@ impl WorksheetHandler {
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
-                            whitespace: Whitespace::Start,
+                            whitespace: Whitespace::Literal,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,

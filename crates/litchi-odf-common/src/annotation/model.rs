@@ -110,7 +110,7 @@ impl Element {
     pub fn plain_text(&self) -> String {
         let mut out = String::new();
         let mut remaining = MAX_ANNOTATION_TEXT_BYTES;
-        let mut state = Whitespace::Start;
+        let mut state = Whitespace::Literal;
         self.render(&mut out, &mut state, &mut remaining);
         state.finish(&mut out);
         out

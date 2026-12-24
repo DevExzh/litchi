@@ -694,7 +694,7 @@ impl RegionBuilder {
                 self.text.push('\n');
             }
             self.seen_paragraph = true;
-            self.whitespace = Some(Whitespace::Start);
+            self.whitespace = Some(Whitespace::Literal);
         } else if let Some(state) = &mut self.whitespace {
             let (ch, n) = match local.as_ref() {
                 b"s" => (

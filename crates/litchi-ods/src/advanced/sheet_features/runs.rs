@@ -139,7 +139,7 @@ fn parse(
     for p in paragraphs(spans, cell) {
         let paragraph = &spans[p];
         let first = runs.len();
-        let mut state = Whitespace::Start;
+        let mut state = Whitespace::Literal;
         let mut start = paragraph.tag_end;
         let plain = |range: Range<usize>,
                      runs: &mut Vec<Run>,
@@ -235,7 +235,7 @@ fn characters(
     let raw = &xml[range.clone()];
     if !raw.bytes().any(|b| b <= b' ' || matches!(b, b'<' | b'&')) {
         if !raw.is_empty() {
-            *state = Whitespace::Content;
+            state.mark();
         }
         return Ok(Arc::from(raw));
     }

@@ -19,6 +19,9 @@ pub enum Whitespace {
     Content,
     /// A raw space must be discarded if this is the end of the paragraph.
     Trailing,
+    /// Spreadsheet cells keep raw white space: Calc writes the space at the
+    /// end of a line, or inside a span, as plain characters and shows it.
+    Literal,
 }
 
 impl Whitespace {
@@ -26,6 +29,16 @@ impl Whitespace {
     /// non-breaking space remains part of the surrounding word.
     pub fn push(&mut self, out: &mut String, value: &str) {
         if value.is_empty() {
+            return;
+        }
+        if *self == Self::Literal {
+            // XML input normalization: CRLF and CR are one LF.
+            let mut lines = value.split('\r');
+            out.push_str(lines.next().unwrap_or_default());
+            for line in lines {
+                out.push('\n');
+                out.push_str(line.strip_prefix('\n').unwrap_or(line));
+            }
             return;
         }
         let initial = out.len();
@@ -77,7 +90,7 @@ impl Whitespace {
             2..=32 if ch == ' ' => out.push_str(&"                                "[..count]),
             _ => out.extend(std::iter::repeat_n(ch, count)),
         }
-        *self = Self::Content;
+        self.mark();
         Ok(())
     }
 
@@ -86,7 +99,16 @@ impl Whitespace {
         if *self == Self::Trailing {
             out.pop();
         }
-        *self = Self::Start;
+        if *self != Self::Literal {
+            *self = Self::Start;
+        }
+    }
+
+    /// Record text that was appended without [`Self::push`].
+    pub fn mark(&mut self) {
+        if *self != Self::Literal {
+            *self = Self::Content;
+        }
     }
 }
 

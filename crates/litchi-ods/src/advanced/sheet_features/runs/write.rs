@@ -449,9 +449,19 @@ pub(crate) fn split_markup(markup: String) -> Result<Vec<u8>> {
             {
                 out.extend_from_slice(&markup.as_bytes()[copied..at]);
                 if paragraph != 0 {
-                    // The XML audit requires explicit character data here.
-                    // ODF collapses a raw gap to at most one space.
-                    out.extend_from_slice(b"&#32;");
+                    // XML normalizes both CRLF and a single CR to one LF.
+                    let mut bytes = t.iter().copied().peekable();
+                    while let Some(byte) = bytes.next() {
+                        out.extend_from_slice(match byte {
+                            b'\t' => b"&#9;".as_slice(),
+                            b'\r' => {
+                                bytes.next_if_eq(&b'\n');
+                                b"&#10;"
+                            },
+                            b'\n' => b"&#10;",
+                            _ => b"&#32;",
+                        });
+                    }
                 }
                 copied = offset(reader.buffer_position())?;
             },
