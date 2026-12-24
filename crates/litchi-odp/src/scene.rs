@@ -53,8 +53,8 @@ use litchi_core::Result;
 use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
-    Attribute, Change, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource, Scope,
-    ShapeAction, StoryRef,
+    Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
+    Scope, ShapeAction, StoryRef,
 };
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,

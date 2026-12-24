@@ -1,6 +1,8 @@
 //! Scene changes and their checked byte-splice plans.
 
 mod click;
+mod connector;
+pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
 pub use frame::PictureSource;
@@ -138,6 +140,22 @@ pub struct NewPage {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Change {
+    /// Append a line or attached connector with a local drawing style.
+    InsertConnector {
+        /// Zero-based page.
+        page: usize,
+        /// Endpoints and label.
+        connector: Box<Connector>,
+        /// Local graphic properties.
+        properties: Vec<(GraphicAttribute, String)>,
+    },
+    /// Edit the route or label of a connector.
+    SetConnector {
+        /// Existing line or connector.
+        object: ObjectRef,
+        /// Changes to its endpoints or label.
+        connector: Box<Connector>,
+    },
     /// Change one frame's table or one cell. Widths are comma-separated ODF lengths.
     SetTableProperties {
         /// The table frame, optionally with a cell position.
@@ -626,6 +644,18 @@ impl<'a> Planner<'a> {
 
     fn change(&mut self, change: &'a Change) -> Result<()> {
         match change {
+            Change::SetConnector { object, connector } => {
+                let shape = self.object(object)?;
+                if !matches!(shape.kind(), ObjectKind::Line | ObjectKind::Connector) {
+                    return Err(invalid("expected a line or connector"));
+                }
+                self.connector(object.page, Some(shape), connector, None)
+            },
+            Change::InsertConnector {
+                page,
+                connector,
+                properties,
+            } if properties.is_empty() => self.connector(*page, None, connector, None),
             Change::SetTableProperties { .. } => {
                 self.tables.push(change);
                 Ok(())
@@ -726,6 +756,7 @@ impl<'a> Planner<'a> {
                 self.insert_text_box(*page, text_box, None, None, None)
             },
             Change::SetPageSettings { .. }
+            | Change::InsertConnector { .. }
             | Change::InsertStyledTextBox { .. }
             | Change::SetGraphicProperties { .. } => {
                 self.drawings.push(change);
