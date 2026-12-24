@@ -127,3 +127,38 @@ pub(super) static GRID: Tokens = Tokens::new(
     &["default", "lines", "linesAndChars", "snapToChars"],
     &[],
 );
+
+/// Run `underline`: `ST_Underline`.
+pub(crate) static UNDERLINE: Tokens = Tokens::new(
+    "underline",
+    &[
+        "none",
+        "single",
+        "words",
+        "double",
+        "thick",
+        "dotted",
+        "dottedHeavy",
+        "dash",
+        "dashedHeavy",
+        "dashLong",
+        "dashLongHeavy",
+        "dotDash",
+        "dashDotHeavy",
+        "dotDotDash",
+        "dashDotDotHeavy",
+        "wave",
+        "wavyHeavy",
+        "wavyDouble",
+    ],
+    &[],
+);
+
+/// `font.hint`: `w:rFonts/@w:hint`.
+pub(crate) static FONT_HINT: Tokens = Tokens::new("font hint", &["default", "eastAsia", "cs"], &[]);
+
+pub(crate) static EMPHASIS: Tokens = Tokens::new(
+    "emphasis",
+    &["none", "dot", "comma", "circle", "underDot"],
+    &[],
+);

@@ -24,8 +24,10 @@ use super::styles::StyleSheet;
 use super::tap::{StyleRows, TableStyleCondition, matching_table_style_conditions};
 use super::text::CpOffsets;
 use crate::cp_range::CpRange;
-use crate::sprm::Grpprl;
-use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_type};
+mod cascade;
+#[cfg(test)]
+pub(crate) use cascade::cascade_character_properties;
+pub(crate) use cascade::cascade_character_properties_with_table;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -76,6 +78,7 @@ pub(crate) struct SharedParagraph {
 pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
+    pub(crate) modifiers: super::chp::RunModifiers,
     pub(crate) range: CpRange,
 }
 
@@ -801,13 +804,14 @@ impl<'a> ParagraphExtractor<'a> {
                     continue;
                 }
 
-                let properties =
+                let (properties, modifiers) =
                     run.cascaded(self.stylesheet, table_style_chpx, &paragraph_style_chpx)?;
                 Self::push_run(
                     &mut runs,
                     SharedRun {
                         text: run_text,
                         properties,
+                        modifiers,
                         range: CpRange {
                             start: actual_start,
                             end: actual_end,
@@ -823,14 +827,17 @@ impl<'a> ParagraphExtractor<'a> {
             if !para_text.is_empty()
                 && let Some(range) = CpRange::new(para_start, para_end)
             {
-                let properties = cascade_character_properties_with_table(
+                let mut modifiers = Default::default();
+                let properties = cascade::cascade_with_modifiers(
                     self.stylesheet,
                     table_style_chpx,
                     &paragraph_style_chpx,
                     &CharacterProperties::default(),
                     &[],
+                    &mut modifiers,
                 )?;
                 runs.push(SharedRun {
+                    modifiers,
                     text: para_text,
                     properties: Arc::new(properties),
                     range,
@@ -845,6 +852,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
+            && previous.modifiers == run.modifiers
             && previous.properties == run.properties
         {
             previous.text.push_str(&run.text);
@@ -852,47 +860,6 @@ impl<'a> ParagraphExtractor<'a> {
         } else {
             runs.push(run);
         }
-    }
-}
-
-impl CharacterFormat {
-    fn cascaded(
-        &self,
-        stylesheet: Option<&StyleSheet>,
-        table: &[u8],
-        paragraph: &Arc<[u8]>,
-    ) -> Result<Arc<CharacterProperties>> {
-        // With no direct style switch the bytes of the two style layers
-        // completely determine the result. Cache one ordinary paragraph
-        // style per direct format. Table conditions use their own cascade.
-        // Keep long inherited groups transient when many distinct CHPX runs
-        // select different paragraph styles in succession.
-        const MAX_CACHED_STYLE_BYTES: usize = 128;
-        let cacheable =
-            table.is_empty() && self.direct_only && paragraph.len() <= MAX_CACHED_STYLE_BYTES;
-        if cacheable {
-            if paragraph.is_empty() {
-                return Ok(Arc::clone(&self.properties));
-            }
-            if let Some((bytes, resolved)) = self.styled.get()
-                && (Arc::ptr_eq(bytes, paragraph) || bytes.as_ref() == paragraph.as_ref())
-            {
-                return Ok(Arc::clone(resolved));
-            }
-        }
-        let resolved = Arc::new(cascade_character_properties_with_table(
-            stylesheet,
-            table,
-            paragraph,
-            &self.properties,
-            &self.direct_grpprl,
-        )?);
-        if cacheable && self.styled.get().is_none() {
-            let _ = self
-                .styled
-                .set((Arc::clone(paragraph), Arc::clone(&resolved)));
-        }
-        Ok(resolved)
     }
 }
 
@@ -989,103 +956,6 @@ impl<'a> ParagraphCursor<'a> {
 }
 
 #[cfg(test)]
-pub(crate) fn cascade_character_properties(
-    stylesheet: Option<&StyleSheet>,
-    paragraph_style_chpx: &[u8],
-    direct_properties: &CharacterProperties,
-    direct_grpprl: &[u8],
-) -> Result<CharacterProperties> {
-    cascade_character_properties_with_table(
-        stylesheet,
-        &[],
-        paragraph_style_chpx,
-        direct_properties,
-        direct_grpprl,
-    )
-}
-
-pub(crate) fn cascade_character_properties_with_table(
-    stylesheet: Option<&StyleSheet>,
-    table_style_chpx: &[u8],
-    paragraph_style_chpx: &[u8],
-    direct_properties: &CharacterProperties,
-    direct_grpprl: &[u8],
-) -> Result<CharacterProperties> {
-    if stylesheet.is_none() && table_style_chpx.is_empty() && paragraph_style_chpx.is_empty() {
-        return Ok(direct_properties.clone());
-    }
-    // These style and CHPX bytes were already decoded at open by the
-    // stylesheet and CHPX bin-table parses, which recorded any operand
-    // repair in the document report; this lazy cascade applies the same
-    // repairs without recording them a second time.
-    let mut repairs = crate::leniency::ToleranceReport::default();
-    let mut paragraph_baseline = CharacterProperties::from_sprm(table_style_chpx)?;
-    for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
-        CharacterProperties::apply_sprm(&mut paragraph_baseline, &sprm, &mut repairs)?;
-    }
-    let mut current = paragraph_baseline.clone();
-    let sprms = Grpprl::parse(direct_grpprl)?;
-    for sprm in sprms.iter() {
-        if get_sprm_type(sprm.opcode) != 2 {
-            continue;
-        }
-        if sprm.opcode == SPRM_C_ISTD {
-            let requested = sprm.operand_word().ok_or_else(|| {
-                super::super::package::Error::Corrupted(
-                    "sprmCIstd is missing its style index".to_string(),
-                )
-            })?;
-            let style_chpx = stylesheet
-                .map(|styles| styles.resolve_character_style_sprms(requested))
-                .transpose()?
-                .map(|(_, character)| character)
-                .unwrap_or_default();
-            let mut styled = paragraph_baseline.clone();
-            for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
-                CharacterProperties::apply_sprm(&mut styled, &style_sprm, &mut repairs)?;
-            }
-            styled.style_index = Some(requested);
-            preserve_character_style_state(&current, &mut styled);
-            current = styled;
-        } else {
-            CharacterProperties::apply_sprm(&mut current, &sprm, &mut repairs)?;
-        }
-    }
-    Ok(current)
-}
-
-fn preserve_character_style_state(
-    previous: &CharacterProperties,
-    styled: &mut CharacterProperties,
-) {
-    styled.is_revision_deleted = previous.is_revision_deleted;
-    styled.deletion_author_index = previous.deletion_author_index;
-    styled.deletion_timestamp = previous.deletion_timestamp;
-    styled.deletion_revision_id = previous.deletion_revision_id;
-    styled.deletion_revision_save_id = previous.deletion_revision_save_id;
-    styled.is_bidi = previous.is_bidi;
-    styled.is_complex_scripts = previous.is_complex_scripts;
-    styled.is_revision_inserted = previous.is_revision_inserted;
-    styled.revision_author_index = previous.revision_author_index;
-    styled.revision_timestamp = previous.revision_timestamp;
-    styled.revision_id = previous.revision_id;
-    styled.is_spec = previous.is_spec;
-    styled.is_data = previous.is_data;
-    styled.is_ole2 = previous.is_ole2;
-    styled.is_obj = previous.is_obj;
-    styled.pic_offset = previous.pic_offset;
-    styled.obj_offset = previous.obj_offset;
-    styled.has_formatting_revision = previous.has_formatting_revision;
-    styled.formatting_revision_author_index = previous.formatting_revision_author_index;
-    styled.formatting_revision_timestamp = previous.formatting_revision_timestamp;
-    styled.script_hint = previous.script_hint;
-    styled.highlight = previous.highlight;
-    styled.insertion_revision_save_id = previous.insertion_revision_save_id;
-    styled.formatting_revision_save_id = previous.formatting_revision_save_id;
-    styled.display_field_revision = previous.display_field_revision.clone();
-}
-
-#[cfg(test)]
 mod tests {
     use super::super::pap::Justification;
     use super::super::tap::{TableLook, TableLookFlags, TableProperties, TableStyleDefaults};
@@ -1100,14 +970,14 @@ mod tests {
         };
         let bold: Arc<[u8]> = [0x35, 0x08, 1].into();
         let italic: Arc<[u8]> = [0x36, 0x08, 1].into();
-        let first = format.cascaded(None, &[], &bold).unwrap();
-        let again = format.cascaded(None, &[], &bold).unwrap();
+        let (first, _) = format.cascaded(None, &[], &bold).unwrap();
+        let (again, _) = format.cascaded(None, &[], &bold).unwrap();
         assert!(Arc::ptr_eq(&first, &again));
         assert_eq!(first.is_bold, Some(true));
-        let other = format.cascaded(None, &[], &italic).unwrap();
+        let (other, _) = format.cascaded(None, &[], &italic).unwrap();
         assert_eq!(other.is_italic, Some(true));
         assert_eq!(other.is_bold, None);
-        let table = format.cascaded(None, &italic, &bold).unwrap();
+        let (table, _) = format.cascaded(None, &italic, &bold).unwrap();
         assert_eq!((table.is_bold, table.is_italic), (Some(true), Some(true)));
     }
 
@@ -1127,6 +997,7 @@ mod tests {
         let run = |text: &str, properties: &CharacterProperties, start: u32| SharedRun {
             text: text.to_string(),
             properties: Arc::new(properties.clone()),
+            modifiers: Default::default(),
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
         let consolidate = |source: Vec<SharedRun>| {

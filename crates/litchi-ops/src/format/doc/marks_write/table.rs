@@ -96,7 +96,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     let specs = match kind {
         Kind::Table => spec::TABLE_PROPS,
         Kind::Row => spec::ROW_PROPS,
-        _ => spec::CELL_PROPS,
+        _ => &spec::CELL_PROPS[..spec::CELL_TEXT],
     };
     let mut values = Vec::new();
     for (name, v) in props.iter() {
@@ -177,7 +177,7 @@ fn parse(doc: &Doc, kind: Kind, props: &Props<'_>) -> Result<Vec<V>> {
     Ok(values)
 }
 
-pub(super) fn stage(
+pub(in crate::format::doc) fn stage(
     edit: &mut litchi_doc::Edit<'_>,
     node: &Node<'_>,
     props: &Props<'_>,
