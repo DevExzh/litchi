@@ -343,7 +343,7 @@ pub(super) fn release_picture(
     }
     let offset = u32::from_le_bytes([payload[28], payload[29], payload[30], payload[31]]);
     let delayed = payload.len() == 36 && payload[0] != 0;
-    *entry = Node::atom(2, 0, FBSE, vec![0; 36]);
+    *entry = Node::atom(2, 0, FBSE, crate::odraw::EMPTY_FBSE.to_vec());
     if !delayed {
         return Ok(());
     }
