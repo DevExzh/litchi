@@ -25,6 +25,8 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
+pub(crate) mod shape_types;
+
 const VML_NAMESPACE: &[u8] = b"urn:schemas-microsoft-com:vml";
 
 /// Rotation applied to diagonal text watermarks (`rotation:315`).
@@ -286,39 +288,7 @@ impl Watermark {
         xml.push_str(r"<w:r><w:rPr><w:noProof/></w:rPr><w:pict>");
 
         // Shapetype for diagonal text (NO v:group wrapper for watermarks!)
-        xml.push_str(r#"<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">"#);
-
-        // Formulas for shape
-        xml.push_str(r"<v:formulas>");
-        xml.push_str(r#"<v:f eqn="sum #0 0 10800"/>"#);
-        xml.push_str(r#"<v:f eqn="prod #0 2 1"/>"#);
-        xml.push_str(r#"<v:f eqn="sum 21600 0 @1"/>"#);
-        xml.push_str(r#"<v:f eqn="sum 0 0 @2"/>"#);
-        xml.push_str(r#"<v:f eqn="sum 21600 0 @3"/>"#);
-        xml.push_str(r#"<v:f eqn="if @0 @3 0"/>"#);
-        xml.push_str(r#"<v:f eqn="if @0 21600 @1"/>"#);
-        xml.push_str(r#"<v:f eqn="if @0 0 @2"/>"#);
-        xml.push_str(r#"<v:f eqn="if @0 @4 21600"/>"#);
-        xml.push_str(r#"<v:f eqn="mid @5 @6"/>"#);
-        xml.push_str(r#"<v:f eqn="mid @8 @5"/>"#);
-        xml.push_str(r#"<v:f eqn="mid @7 @8"/>"#);
-        xml.push_str(r#"<v:f eqn="mid @6 @7"/>"#);
-        xml.push_str(r#"<v:f eqn="sum @6 0 @5"/>"#);
-        xml.push_str(r"</v:formulas>");
-
-        xml.push_str(r#"<v:path textpathok="t" o:connecttype="custom" "#);
-        xml.push_str(r#"o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" "#);
-        xml.push_str(r#"o:connectangles="270,180,90,0"/>"#);
-
-        xml.push_str(r#"<v:textpath on="t" fitshape="t"/>"#);
-
-        xml.push_str(r"<v:handles>");
-        xml.push_str(r##"<v:h position="#0,bottomRight" xrange="6629,14971"/>"##);
-        xml.push_str(r"</v:handles>");
-
-        xml.push_str(r#"<o:lock v:ext="edit" text="t" shapetype="t"/>"#);
-
-        xml.push_str(r"</v:shapetype>");
+        xml.push_str(shape_types::TEXT);
 
         // Main shape
         xml.push_str(&format!(r#"<v:shape id="PowerPlusWaterMarkObject{idx}" "#));
@@ -628,25 +598,7 @@ impl ImageWatermark {
         let mut xml = String::with_capacity(1024);
         xml.push_str(r#"<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr>"#);
         xml.push_str(r"<w:r><w:rPr><w:noProof/></w:rPr><w:pict>");
-        xml.push_str(r#"<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">"#);
-        xml.push_str(r#"<v:stroke joinstyle="miter"/>"#);
-        xml.push_str(r"<v:formulas>");
-        xml.push_str(r#"<v:f eqn="if lineDrawn pixelLineWidth 0"/>"#);
-        xml.push_str(r#"<v:f eqn="sum @0 1 0"/>"#);
-        xml.push_str(r#"<v:f eqn="sum 0 0 @1"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @2 1 2"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @3 21600 pixelWidth"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @3 21600 pixelHeight"/>"#);
-        xml.push_str(r#"<v:f eqn="sum @0 0 1"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @6 1 2"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @7 21600 pixelWidth"/>"#);
-        xml.push_str(r#"<v:f eqn="sum @8 21600 0"/>"#);
-        xml.push_str(r#"<v:f eqn="prod @7 21600 pixelHeight"/>"#);
-        xml.push_str(r#"<v:f eqn="sum @10 21600 0"/>"#);
-        xml.push_str(r"</v:formulas>");
-        xml.push_str(r#"<v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/>"#);
-        xml.push_str(r#"<o:lock v:ext="edit" aspectratio="t"/>"#);
-        xml.push_str(r"</v:shapetype>");
+        xml.push_str(shape_types::PICTURE);
         xml.push_str(&format!(
             r##"<v:shape id="PowerPlusWaterMarkObject{idx}" o:spid="_x0000_s102{}" type="#_x0000_t75" "##,
             4 + idx
