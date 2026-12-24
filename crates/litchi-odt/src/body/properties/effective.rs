@@ -8,21 +8,30 @@ use std::borrow::Cow;
 pub(in crate::body) struct Resolved {
     text: TextProperties<'static>,
     paragraph: ParagraphProperties<'static>,
+    tabs: Option<u32>,
+    has_text: bool,
+    has_paragraph: bool,
 }
 
 impl Resolved {
     fn apply(&mut self, style: Style<'_>) {
         let data = style.data();
         if let Some((tag, p)) = style.property_tag(data.text.as_ref()) {
+            self.has_text = true;
             self.text.overlay(tag, p, super::shared);
         }
         if let Some((tag, p)) = style.property_tag(data.paragraph.as_ref()) {
+            self.has_paragraph = true;
             self.paragraph.overlay(tag, p, super::shared);
+            if !matches!(style.tab_range(), Ok(None)) {
+                self.tabs = Some(style.index);
+            }
         }
     }
 }
 
 impl<'a> Style<'a> {
+    #[inline(never)]
     fn effective(self) -> &'a Resolved {
         let slot = &self.data().effective;
         if let Some(value) = slot.get() {
@@ -78,6 +87,19 @@ impl<'a> Style<'a> {
         self.data().effective.get_or_init(|| Box::new(base))
     }
 
+    /// Borrow both cached groups for the lifetime of a property query.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resolved_properties(
+        self,
+    ) -> (
+        &'a ParagraphProperties<'static>,
+        &'a TextProperties<'static>,
+    ) {
+        let value = self.effective();
+        (&value.paragraph, &value.text)
+    }
+
     /// Local character properties with missing values inherited from parents.
     #[must_use]
     pub fn inherited_text_properties(self) -> TextProperties<'a> {
@@ -86,12 +108,42 @@ impl<'a> Style<'a> {
         }
     }
 
+    /// Presence of paragraph, character and extended layout declarations.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn formatting_groups(self) -> (bool, bool, bool) {
+        let v = self.effective();
+        let layout = v.tabs.is_some()
+            || !v.paragraph.edges.is_empty()
+            || v.paragraph.fields[9].is_some()
+            || v.paragraph.fields[10].is_some();
+        (v.has_paragraph, v.has_text, layout)
+    }
+
+    /// Whether this style or an ancestor declares a tab collection.
+    #[must_use]
+    pub fn has_tab_stops(self) -> bool {
+        self.effective().tabs.is_some()
+    }
+
+    /// Tab stops from the closest style that declares them.
+    #[must_use]
+    pub fn inherited_tab_stops(self) -> Option<Vec<crate::body::parts::TabStop<'a>>> {
+        Self {
+            body: self.body,
+            index: self.effective().tabs?,
+        }
+        .tab_stops()
+    }
+
     /// Local paragraph properties with missing values inherited from parents.
     #[must_use]
     pub fn inherited_paragraph_properties(self) -> ParagraphProperties<'a> {
         let value = &self.effective().paragraph;
         ParagraphProperties {
             fields: Cow::Borrowed(&value.fields),
+            edges: Cow::Borrowed(&value.edges),
+            conflicting_edges: value.conflicting_edges,
             keep_lines: value.keep_lines,
             widows: value.widows,
             orphans: value.orphans,
