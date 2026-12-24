@@ -1,0 +1,330 @@
+//! Translate table, row and cell additions into one native source edit.
+
+use super::super::super::{Kind, node::Item};
+use super::super::{
+    LimitKind, NewNode, Node, Path, Placement, Position, Predicate, Props, RunTables, Step, marks,
+    native_edit, publish_format,
+};
+use super::{
+    Commit, Error, Result, Rtf, SemanticLimits, Target, bound, destination, invalid, spec,
+};
+use crate::Code;
+use litchi_core::FileFormat;
+use litchi_rtf::edit::TableChange;
+use litchi_rtf::table::MAX_TABLE_CELLS_PER_ROW;
+
+pub(in crate::format::rtf::write) fn kind(node: &NewNode<'_>) -> Option<Kind> {
+    let name = node.kind_name();
+    [(Kind::Table, "tbl"), (Kind::Row, "tr"), (Kind::Cell, "tc")]
+        .into_iter()
+        .find(|(kind, alias)| {
+            super::super::name_eq(name, alias) || super::super::name_eq(name, kind.type_name())
+        })
+        .map(|(kind, _)| kind)
+}
+
+fn unsupported() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "this property cannot seed the RTF table element",
+    )
+}
+
+pub(in crate::format::rtf::write) fn path(target: Target) -> Path<'static> {
+    let step = |name, n| Step::new(name).with(Predicate::Index(Position::new(n)));
+    match target {
+        Target::Table(t) => Path::from_steps([Step::new("body"), step("tbl", t)]),
+        Target::Row(t, r) => Path::from_steps([Step::new("body"), step("tbl", t), step("tr", r)]),
+        Target::Cell(t, r, c) => Path::from_steps([
+            Step::new("body"),
+            step("tbl", t),
+            step("tr", r),
+            step("tc", c),
+        ]),
+    }
+}
+
+pub(in crate::format::rtf::write) fn columns(props: &Props<'_>, default: usize) -> Result<usize> {
+    let mut cols = None;
+    for (key, value) in props.iter() {
+        let err = |e: Error| {
+            e.with_property_wire(key.as_str().to_owned())
+                .with_format(FileFormat::Rtf)
+        };
+        if !key.eq_ignore_ascii_case("cols") {
+            return Err(err(unsupported()));
+        }
+        let n = marks::integer(spec::ROW_PROPS, "cols", value).map_err(err)?;
+        if cols.is_some() || !(1..=MAX_TABLE_CELLS_PER_ROW as i64).contains(&n) {
+            return Err(err(invalid()));
+        }
+        cols = Some(n as usize);
+    }
+    Ok(cols.unwrap_or(default))
+}
+
+fn missing(key: &'static str) -> Error {
+    Error::new(
+        Code::MissingProperty,
+        "a new RTF table needs its dimensions or data",
+    )
+    .with_property_wire(key)
+}
+
+fn table(
+    file: &Rtf,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<litchi_rtf::edit::Commit> {
+    let mut resources = RunTables::new(&file.0.package);
+    let mut rows = None;
+    let mut cols = None;
+    let mut data = Vec::new();
+    let mut widths = Vec::new();
+    let mut borders = [None; 6];
+    let mut seen = 0u32;
+    for (key, value) in props.iter() {
+        let mut parse = || {
+            let (index, entry) = spec::TABLE_PROPS
+                .iter()
+                .enumerate()
+                .find(|(_, p)| p.access.add && key.eq_ignore_ascii_case(p.name))
+                .ok_or_else(unsupported)?;
+            if seen & (1 << index) != 0 {
+                return Err(invalid());
+            }
+            seen |= 1 << index;
+            let text = || value.as_text().ok_or_else(invalid);
+            match index {
+                0 | 1 => {
+                    let n = marks::integer(spec::TABLE_PROPS, entry.name, value)?;
+                    if n <= 0
+                        || n > if index == 0 {
+                            65_536
+                        } else {
+                            MAX_TABLE_CELLS_PER_ROW as i64
+                        }
+                    {
+                        return Err(invalid());
+                    }
+                    if index == 0 {
+                        rows = Some(n as usize);
+                    } else {
+                        cols = Some(n as usize);
+                    }
+                },
+                5 => {
+                    for width in text()?.split(',') {
+                        if widths.len() >= MAX_TABLE_CELLS_PER_ROW {
+                            return Err(invalid());
+                        }
+                        widths.push(super::width(width)?);
+                    }
+                    if widths.iter().copied().map(u32::from).sum::<u32>() > 31_680 {
+                        return Err(unsupported());
+                    }
+                },
+                8..=14 => {
+                    let b = super::border(file, text()?, Some(&mut resources))?;
+                    if index == 8 {
+                        for side in &mut borders {
+                            side.get_or_insert(b);
+                        }
+                    } else {
+                        *borders.get_mut(index - 9).ok_or_else(invalid)? = Some(b);
+                    }
+                },
+                15 => {
+                    let text = text()?;
+                    if text
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                    {
+                        return Err(invalid());
+                    }
+                    bound(
+                        LimitKind::StagedBytes,
+                        text.len(),
+                        limits.max_staged_bytes(),
+                    )?;
+                    for line in text.split(';') {
+                        if data.len() >= 65_536 {
+                            return Err(invalid());
+                        }
+                        let cells: Vec<_> =
+                            line.split(',').take(MAX_TABLE_CELLS_PER_ROW + 1).collect();
+                        if cells.len() > MAX_TABLE_CELLS_PER_ROW {
+                            return Err(invalid());
+                        }
+                        data.push(cells);
+                    }
+                },
+                _ => return Err(unsupported()),
+            }
+            Ok(())
+        };
+        parse().map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+    }
+    let n = data.iter().map(Vec::len).max();
+    let cols = cols
+        .or_else(|| (!widths.is_empty()).then_some(widths.len()))
+        .or(n)
+        .ok_or_else(|| missing("cols"))?;
+    if !widths.is_empty() && widths.len() != cols {
+        return Err(invalid().with_property_wire("colWidths"));
+    }
+    let rows = rows
+        .or_else(|| (!data.is_empty()).then_some(data.len()))
+        .ok_or_else(|| missing("rows"))?;
+    if rows < data.len() || n.is_some_and(|v| v > cols) {
+        return Err(invalid().with_property_wire("data"));
+    }
+    if widths.is_empty() {
+        widths.resize(cols, 8640 / cols as u16);
+    }
+    bound(
+        LimitKind::StagedBytes,
+        rows.saturating_mul(cols).saturating_mul(48),
+        limits.max_staged_bytes(),
+    )?;
+    Ok(resources.commit(native_edit(file, limits)?, |edit| {
+        edit.commit_table_change(TableChange::Append(rows, &widths, &data, &borders))
+    })?)
+}
+
+fn cell<'a>(props: &'a Props<'_>) -> Result<(&'a str, u16)> {
+    let mut width = None;
+    let mut text = None;
+    for (key, value) in props.iter() {
+        let err = |e: Error| e.with_property_wire(key.as_str().to_owned());
+        if key.eq_ignore_ascii_case("text") && text.is_none() {
+            text = Some(
+                value
+                    .as_text()
+                    .filter(|s| {
+                        !s.chars()
+                            .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+                    })
+                    .ok_or_else(|| err(invalid()))?,
+            );
+        } else if key.eq_ignore_ascii_case("width") && width.is_none() {
+            let raw = value.to_string();
+            let s = raw.trim();
+            if s.eq_ignore_ascii_case("nil")
+                || s.eq_ignore_ascii_case("auto")
+                || s.strip_suffix('%')
+                    .is_some_and(|v| v.parse::<f64>().is_ok_and(|n| (0.0..=100.).contains(&n)))
+            {
+                return Err(err(unsupported()));
+            }
+            width = Some(super::width(s.strip_suffix("dxa").unwrap_or(s)).map_err(err)?);
+        } else if key.eq_ignore_ascii_case("text") || key.eq_ignore_ascii_case("width") {
+            return Err(err(invalid()));
+        } else {
+            return Err(err(unsupported()));
+        }
+    }
+    Ok((text.unwrap_or_default(), width.unwrap_or(1440)))
+}
+
+pub(in crate::format::rtf::write) fn add(
+    file: &Rtf,
+    parent: &Node<'_>,
+    kind: Kind,
+    node: &NewNode<'_>,
+    limits: &SemanticLimits,
+) -> Result<(Commit, Path<'static>)> {
+    bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+    let placement = node.placement();
+    let end = matches!(placement, None | Some(Placement::End));
+    let props = node.props();
+    let (native, target) = match (kind, parent.item) {
+        (Kind::Table, Item::Bare) if end && parent.element_kind() == Kind::Body => (
+            table(file, props, limits)?,
+            Target::Table(file.0.package.tables().len()),
+        ),
+        (Kind::Row, Item::Table { table, value }) => {
+            let count = value.row_count();
+            let at = match placement {
+                None | Some(Placement::End) => count,
+                Some(Placement::Start) => 0,
+                Some(Placement::Position(p)) => p.get(),
+                Some(Placement::After(p) | Placement::Before(p)) => {
+                    let sibling = super::super::resolve_exact(file, p)?;
+                    let Item::Row { table: t, row, .. } = sibling.item else {
+                        return Err(invalid());
+                    };
+                    if t != table {
+                        return Err(invalid());
+                    }
+                    row + usize::from(matches!(placement, Some(Placement::After(_))))
+                },
+                Some(Placement::Into(..)) => return Err(invalid()),
+            };
+            if at > count {
+                return Err(Error::new(
+                    Code::OutOfRange,
+                    "RTF row index exceeds table size",
+                ));
+            }
+            let n = columns(props, value.rows().last().map_or(1, |r| r.cell_count()))?;
+            (
+                native_edit(file, limits)?.commit_table_change(TableChange::Rows(
+                    table,
+                    at,
+                    &[n],
+                ))?,
+                Target::Row(table, at),
+            )
+        },
+        (Kind::Cell, Item::Row { table, row, value }) if end => {
+            let (text, width) = cell(props)?;
+            (
+                native_edit(file, limits)?
+                    .commit_table_change(TableChange::Cell(table, row, text, width))?,
+                Target::Cell(table, row, value.cell_count()),
+            )
+        },
+        _ => {
+            return Err(Error::new(
+                Code::UnsupportedType,
+                "append an RTF table under the body, a row under a table or a cell under a row",
+            ));
+        },
+    };
+    Ok((publish_format(file, native, limits)?, path(target)))
+}
+
+pub(in crate::format::rtf::write) fn remove(
+    file: &Rtf,
+    selection: &[destination::Target],
+    limits: &SemanticLimits,
+) -> Result<Commit> {
+    let mut targets = Vec::new();
+    for &item in selection {
+        let destination::Target::Grid(target @ (Target::Table(_) | Target::Row(..))) = item else {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "RTF removal requires whole tables or rows",
+            )
+            .with_format(FileFormat::Rtf));
+        };
+        targets.push(target);
+    }
+    targets.sort_unstable();
+    let native = native_edit(file, limits)?.commit_table_change(TableChange::Remove(&targets))?;
+    publish_format(file, native, limits)
+}
+
+impl<'f> Node<'f> {
+    pub(crate) fn replay_table(&self) -> Option<&'f litchi_rtf::table::Table<'f>> {
+        match self.item {
+            Item::Table { value, .. } => Some(value),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn table_border(&self, side: &litchi_rtf::Border) -> Option<String> {
+        super::super::super::paragraph::border_text(self.doc, side)
+    }
+}

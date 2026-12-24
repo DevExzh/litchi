@@ -1,9 +1,9 @@
-//! Atomic replay of the fully specified paragraph and run additions in a dump.
+//! Atomic replay of paragraph and run additions or a sequence of table rows.
 //! Each run starts at its paragraph’s default character state.
 
 use super::{
     Commit, NewNode, ParagraphLayoutPatch, Path, PathArg, Position, Result, Rtf, RunTables,
-    SemanticLimits, coalesce,
+    SemanticLimits, coalesce, table::structure,
 };
 use crate::transaction::LimitKind;
 use crate::{ElementKind, Key};
@@ -18,6 +18,27 @@ pub(crate) struct Appends {
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
+    rows: Option<(usize, Vec<usize>)>,
+}
+
+fn row(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<usize> {
+    let [body, table] = parent.path().steps() else {
+        return None;
+    };
+    if parent.raw
+        || !parent.is_absolute()
+        || !coalesce::body_step(body)
+        || !(super::name_eq(table.name(), "tbl") || super::name_eq(table.name(), "table"))
+        || structure::kind(node) != Some(super::super::Kind::Row)
+        || !matches!(node.placement(), None | Some(super::Placement::End))
+        || !node
+            .props()
+            .iter()
+            .all(|(k, _)| k.eq_ignore_ascii_case("cols"))
+    {
+        return None;
+    }
+    Some(table.index()?.get())
 }
 
 fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
@@ -40,8 +61,13 @@ impl Appends {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         first: usize,
+        replay: bool,
     ) -> Result<Option<Self>> {
-        if !paragraph(parent, node) || base.0.package.paragraph_count() != 0 {
+        let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
+        // Only dumps specify every run independently of preceding formatting.
+        if rows.is_none()
+            && (!replay || !paragraph(parent, node) || base.0.package.paragraph_count() != 0)
+        {
             return Ok(None);
         }
         base.admit_edit()?;
@@ -54,6 +80,7 @@ impl Appends {
             runs: Vec::new(),
             ordinal: 0,
             bytes: 0,
+            rows: rows.map(|t| (t, Vec::new())),
         }))
     }
 
@@ -63,7 +90,27 @@ impl Appends {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
-        let path = if paragraph(parent, node) {
+        let path = if let Some((t, counts)) = &mut self.rows {
+            if row(parent, node) != Some(*t) {
+                return Ok(None);
+            }
+            let table = &self.base.0.package.tables()[*t];
+            let at = table.row_count() + counts.len();
+            let default = counts
+                .last()
+                .copied()
+                .unwrap_or_else(|| table.rows().last().map_or(1, |r| r.cell_count()));
+            let n = structure::columns(node.props(), default)?;
+            if at >= 65_536 {
+                return Err(crate::Error::new(
+                    crate::Code::OutOfRange,
+                    "RTF row limit exceeded",
+                ));
+            }
+            counts.push(n);
+            self.bytes = self.bytes.saturating_add(32 + n * 64);
+            structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
+        } else if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
             if !fields.appearance.is_empty() {
@@ -109,6 +156,16 @@ impl Appends {
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
         let options = super::destination::native_options(limits)?;
+        if let Some((t, counts)) = self.rows {
+            let package = &self.base.0.package;
+            let change =
+                litchi_rtf::edit::TableChange::Rows(t, package.tables()[t].row_count(), &counts);
+            let native = package
+                .edit_with_options(options)
+                .commit_table_change(change)?;
+            let commit = super::publish_format(&self.base, native, limits)?;
+            return Ok((self.base, commit));
+        }
         let native = self.tables.commit_body_with_appearance(
             &self.paragraphs,
             &self.runs,

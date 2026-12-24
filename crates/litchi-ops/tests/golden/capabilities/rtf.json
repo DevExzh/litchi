@@ -882,11 +882,11 @@
         "tbl"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -902,13 +902,13 @@
       "properties": {
         "rows": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "cols": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -937,7 +937,7 @@
         },
         "colWidths": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
@@ -955,44 +955,50 @@
         },
         "border.all": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.top": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.bottom": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.left": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.right": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.horizontal": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "border.vertical": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "data": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -1012,11 +1018,11 @@
         "tr"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1070,6 +1076,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "cols": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -1088,7 +1100,7 @@
         "tc"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1102,13 +1114,13 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2876,39 +2888,12 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "table",
-      "context": "native-table-structure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "the native RTF editor cannot insert tables"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "table",
-      "context": "native-table-structure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "the native RTF editor cannot remove tables"
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "table",
       "context": "native-table-structure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF table structure editor",
       "reason": "table formatting requires explicit row definitions without merges or nested tables"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "row",
-      "context": "native-table-structure",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF table structure editor",
-      "reason": "the native RTF editor cannot insert or remove rows or cells"
     },
     {
       "subject": "operation",
