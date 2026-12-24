@@ -481,7 +481,7 @@ fn grid_numbers_outside_binary_word_keep_the_other_settings_in_warning_mode() {
         ("docGrid.linePitch", "1 through 31680"),
         ("docGrid.charSpace", "-670925 through 6488064"),
     ] {
-        let e = doc.apply(&set("/", &[(key, "nonsense")])).unwrap_err();
+        let e = doc.apply(set("/", &[(key, "nonsense")])).unwrap_err();
         assert_eq!(e.code(), Code::InvalidValue);
         assert!(e.message().contains(range));
     }
@@ -494,7 +494,7 @@ fn protected_settings_keep_authorization_suggestions() {
     );
     let doc = open_bytes(bytes.to_vec()).unwrap();
     for (path, key, v) in [(FIRST, "titlePage", "true"), ("/", "title", "New")] {
-        let e = doc.apply(&set(path, &[(key, v)])).unwrap_err();
+        let e = doc.apply(set(path, &[(key, v)])).unwrap_err();
         assert_eq!(e.code(), Code::UnsupportedProperty);
         assert_eq!(e.property_wire(), Some(key));
         assert_eq!(
