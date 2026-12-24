@@ -279,6 +279,13 @@ pub(super) fn admit(
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
                                 values.reads_style = true;
+                                // Compare connector colors in the same spelling as get.
+                                // The stroke writer already normalized the caller's RGB.
+                                let value = if kind == Kind::Connector && key == Attr::Stroke {
+                                    values.graphic.last().map(|(_, s)| Scalar::Text(s))
+                                } else {
+                                    value
+                                };
                                 if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);
                                 } else if !writable {

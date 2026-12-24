@@ -402,3 +402,25 @@ fn independent_labels_and_strokes_share_a_commit_but_a_repeated_target_reads_the
         );
     }
 }
+
+#[test]
+fn a_repeated_lowercase_connector_color_reports_no_change() {
+    for file in presentations(FLAT) {
+        let line = file.add(FIRST, NewNode::wire("line")).unwrap().file;
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = line
+                .batch([set("color", "#ff0000"), set("color", "#ff0000")], mode)
+                .unwrap();
+            let [
+                litchi_ops::ItemResult::Applied(first),
+                litchi_ops::ItemResult::Applied(second),
+            ] = result.value()
+            else {
+                panic!("expected two successful color assignments")
+            };
+            assert!(first.changed);
+            assert!(!second.changed);
+            check(result.file(), PATH, "color", "#FF0000");
+        }
+    }
+}
