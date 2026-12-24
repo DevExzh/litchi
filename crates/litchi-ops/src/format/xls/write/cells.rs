@@ -106,9 +106,13 @@ pub(super) fn set_cells_with_limits(
             && let Some(path) = target.path()
         {
             let node = crate::path::resolve::get(&super::Nav::new(file), path)?;
+            // Excel can omit the first marker for an inherited font.
+            // Compare the admitted spans before rebuilding that encoding.
             if node.has_runs()
-                && super::super::runs::json(file, node.cell_state()?, None).as_deref()
-                    == props.as_slice()[0].1.as_text()
+                && let Some(current) = super::super::runs::json(file, node.cell_state()?, None)
+                && (props.as_slice()[0].1.as_text() == Some(current.as_str())
+                    || super::super::runs::Runs::parse("runs", &current, limits)
+                        .is_ok_and(|original| original.spans == runs.spans))
             {
                 return no_op(file, limits);
             }

@@ -239,10 +239,14 @@ fn excel_implicit_prefix_round_trips_as_the_same_cell() {
     assert_eq!(array[0]["text"], "RICH_TEXT_015 ");
     assert_eq!(array[1]["bold"], true);
     assert_eq!(array[3]["italic"], true);
-    let same = file
-        .set(cell, props! { Key::wire("runs") => runs })
-        .unwrap();
-    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let pretty = serde_json::to_string_pretty(&array).unwrap();
+    let before = file.to_bytes().unwrap();
+    for json in [runs, pretty] {
+        let same = file
+            .set(cell, props! { Key::wire("runs") => json })
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+    }
 }
 
 #[test]
