@@ -637,11 +637,11 @@ impl Xlsb {
                     ws.get_cell(r.first_row, c)
                         .is_some_and(|cell| cell.is_formula())
                 }) {
-                    // A cell that stops being a formula must leave the
-                    // calculation order. The part is optional: without it
-                    // the application derives the order again.
-                    let mut chain = base.edit_calculation_chain().map_err(authored)?;
-                    chain.remove().map_err(authored)?;
+                    let mut chain = base.edit_worksheet_settings_with_options(
+                        xlsb::sheet::settings::EditOptions::default()
+                            .max_snapshot_bytes(limits.max_snapshot_bytes()),
+                    )?;
+                    chain.remove_calculation_chain().map_err(authored)?;
                     unchained = chain.commit().map_err(authored)?.into_package();
                     &unchained
                 } else {

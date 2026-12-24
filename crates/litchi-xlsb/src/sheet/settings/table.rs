@@ -67,6 +67,36 @@ impl Edit {
         Ok(())
     }
 
+    /// Drop the stored calculation order of the workbook, if there is one. It
+    /// is an optional cache; a cell that stops being a formula must leave it.
+    pub fn remove_calculation_chain(&mut self) -> Result<()> {
+        let mut staged = self.staged.clone();
+        let workbook = staged.opc().main_document_part()?;
+        let owner = workbook.partname().clone();
+        let chains = workbook
+            .rels()
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.reltype(),
+                    relationship_type::CALC_CHAIN | relationship_type::STRICT_CALC_CHAIN
+                )
+            })
+            .map(|r| Ok((r.r_id().to_owned(), r.target_partname()?)))
+            .collect::<Result<Vec<_>>>()?;
+        for (id, part) in chains {
+            staged
+                .opc_mut()?
+                .get_part_mut(&owner)?
+                .rels_mut()
+                .remove(&id);
+            staged.touch(&owner);
+            staged.remove_part(&part)?;
+        }
+        self.staged = staged;
+        Ok(())
+    }
+
     /// The ranges of the data tables and of the array formulas with more than
     /// one cell on one worksheet. A table may not contain or cut any of them.
     ///
