@@ -101,6 +101,7 @@
     {"id": "xlsb-run-properties", "keys": ["delta:xlsb:run.*"], "disposition": "deferred", "reason": "Existing rich-text runs accept text and font changes. Inserting runs needs rich-string construction and new character boundaries."},
     {"id": "xlsb-sheet-properties", "keys": ["delta:xlsb:sheet.password", "delta:xlsb:sheet.sort"], "disposition": "deferred", "reason": "Print areas and repeated rows and columns are editable. Passwords and sorting need protection or sheet data changes."},
     {"id": "xlsb-workbook-properties", "keys": ["delta:xlsb:workbook.*"], "disposition": "deferred", "reason": "Workbook metadata is writable at the root. Remaining properties need binary workbook settings or theme edits."},
+    {"id": "xlsb-table-options", "keys": ["delta:xlsb:table.autoExpand", "delta:xlsb:table.totalsRowFunction"], "disposition": "deferred", "reason": "Table creation accepts an explicit range. Automatic expansion and creation of totals formulas need additional cell edits."},
     {"id": "xlsb-family", "keys": ["delta:xlsb:*"], "disposition": "deferred", "reason": "XLSB is outside the v1 boundary"},
     {"id": "xls-parity", "keys": ["delta:xls:sort"], "disposition": "deferred", "reason": "XLS has no unified sort operation"},
     {"id": "ods-parity", "keys": ["delta:ods:*"], "disposition": "deferred", "reason": "ODS element parity: remaining chart and axis properties, chart creation, series, table and detected table, deferred to P1 because ODS is outside the v1 boundary; follow-ups: typed refusals of the ODS feature nodes and detected tables"},

@@ -1977,6 +1977,12 @@ pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
 /// `totalColor` (string): chart in docx, pptx, xlsx.
 pub const TOTAL_COLOR: PropKey<Text> = PropKey::new("totalColor");
 
+/// `totalFunction` (string, read only): table in xlsb.
+pub const TOTAL_FUNCTION: PropKey<Text> = PropKey::new("totalFunction");
+
+/// `totalLabel` (string, read only): table in xlsb.
+pub const TOTAL_LABEL: PropKey<Text> = PropKey::new("totalLabel");
+
 /// `totalRow` (bool): table in xls, xlsb, xlsx.
 pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
 
@@ -11777,6 +11783,14 @@ pub mod table {
     /// `tblLook` (string), scoped to the `table` element.
     /// Declared by docx.
     pub const TBL_LOOK: PropKey<Text> = PropKey::new("tblLook");
+
+    /// `totalFunction` (string, read only), scoped to the `table` element.
+    /// Declared by xlsb.
+    pub const TOTAL_FUNCTION: PropKey<Text> = PropKey::new("totalFunction");
+
+    /// `totalLabel` (string, read only), scoped to the `table` element.
+    /// Declared by xlsb.
+    pub const TOTAL_LABEL: PropKey<Text> = PropKey::new("totalLabel");
 
     /// `totalRow` (bool), scoped to the `table` element.
     /// Declared by xls, xlsb, xlsx.
