@@ -135,8 +135,7 @@ impl Appends {
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
         if let Some(objects) = &mut self.objects {
-            let Some(p) = super::objects::target(parent, node).filter(|p| objects.ordered(*p))
-            else {
+            let Some(p) = super::objects::target(parent, node) else {
                 return Ok(None);
             };
             return match objects.push(&self.base, p, node, limits) {

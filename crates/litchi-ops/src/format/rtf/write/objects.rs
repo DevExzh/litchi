@@ -1,4 +1,5 @@
-//! Consecutive inserts share one source index and one checked publication.
+//! Consecutive inserts, in any order of their places, share one source index
+//! and one checked publication.
 
 use super::{
     Commit, NewNode, Node, Path, PathArg, Placement, Position, Predicate, Rtf, SemanticLimits,
@@ -92,11 +93,39 @@ pub(super) fn add(
 /// fields and bookmarks of the document.
 type Count = [usize; 4];
 
+/// The staged objects by place, for counts in logarithmic time: entry `i`
+/// covers the places whose number has the same leading bits.
+struct Staged(Vec<Count>);
+
+impl Staged {
+    /// The objects at the first `end` places, two for each paragraph.
+    fn before(&self, mut end: usize) -> Count {
+        let mut sum = [0; 4];
+        while end > 0 {
+            for (sum, n) in sum.iter_mut().zip(self.0[end - 1]) {
+                *sum += n;
+            }
+            end &= end - 1;
+        }
+        sum
+    }
+
+    fn add(&mut self, at: usize, count: Count) {
+        let mut i = at + 1;
+        while let Some(entry) = self.0.get_mut(i - 1) {
+            for (sum, n) in entry.iter_mut().zip(count) {
+                *sum += n;
+            }
+            i += i & i.wrapping_neg();
+        }
+    }
+}
+
 pub(super) struct Objects {
-    /// The counts at the start and at the end of every paragraph.
-    counts: Vec<[Count; 2]>,
-    /// The objects added to the paragraph of the last item, and to the file.
-    added: Count,
+    /// The counts at the start and at the end of every paragraph, and
+    /// whether both are the same place.
+    counts: Vec<([Count; 2], bool)>,
+    added: Staged,
     names: Option<HashSet<String>>,
     bytes: usize,
     items: Vec<(Place, InlineObject)>,
@@ -149,20 +178,15 @@ impl Objects {
                 at[0][2] = start;
                 at[1][2] = end;
             }
-            counts.push(at);
+            counts.push((at, range.is_empty()));
         }
         Ok(Self {
+            added: Staged(vec![[0; 4]; counts.len() * 2]),
             counts,
-            added: [0; 4],
             names: None,
             bytes: 0,
             items: Vec::new(),
         })
-    }
-
-    /// Whether an object at `place` follows all the staged ones.
-    pub(super) fn ordered(&self, place: Place) -> bool {
-        self.items.last().is_none_or(|(last, _)| *last <= place)
     }
 
     fn bookmark(&mut self, file: &Rtf, props: &Props<'_>) -> Result<(InlineObject, String)> {
@@ -209,10 +233,10 @@ impl Objects {
         limits: &SemanticLimits,
     ) -> Result<Path<'static>> {
         let (p, end) = place;
-        let count = self
+        let (count, empty) = self
             .counts
             .get(p)
-            .map(|counts| counts[usize::from(end)])
+            .map(|(counts, empty)| (counts[usize::from(end)], *empty))
             .ok_or_else(|| {
                 Error::new(Code::PathNotFound, "the RTF body paragraph does not exist")
                     .with_format(FileFormat::Rtf)
@@ -238,13 +262,19 @@ impl Objects {
         bound(LimitKind::StagedBytes, bytes, limits.max_staged_bytes())?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         self.bytes = bytes;
-        if self.items.last().is_some_and(|((last, _), _)| *last != p) {
-            self.added[0] = 0;
-            self.added[1] = 0;
-        }
+        // An empty paragraph ends where it starts.
+        let end = end || empty;
+        let at = p * 2 + usize::from(end);
         let axis = kind as usize;
+        let staged = self.added.before(at + 1)[axis];
+        // Pictures and links count from their paragraph.
+        let earlier = if axis < 2 {
+            self.added.before(p * 2)[axis]
+        } else {
+            0
+        };
         let step = |name: &'static str| {
-            let i = count[axis] + self.added[axis];
+            let i = count[axis] + staged - earlier;
             Step::new(name).with(Predicate::Index(Position::new(i)))
         };
         let under = |step| {
@@ -260,15 +290,22 @@ impl Objects {
             Kind::Field => Path::from_steps([step("field")]),
             Kind::Bookmark => Path::from_steps([step("bookmark")]),
         };
-        self.added[0] += usize::from(kind == Kind::Picture);
-        self.added[1] += usize::from(is_link);
-        self.added[2] += usize::from(matches!(kind, Kind::Field | Kind::Hyperlink));
-        self.added[3] += usize::from(kind == Kind::Bookmark);
+        let is_field = matches!(kind, Kind::Field | Kind::Hyperlink);
+        self.added.add(
+            at,
+            [
+                kind == Kind::Picture,
+                is_link,
+                is_field,
+                kind == Kind::Bookmark,
+            ]
+            .map(usize::from),
+        );
         if let (Some(names), Some(name)) = (&mut self.names, name) {
             names.insert(name);
         }
         let object = if end { object } else { object.at_start() };
-        self.items.push((place, object));
+        self.items.push(((p, end), object));
         Ok(path)
     }
 
@@ -278,14 +315,18 @@ impl Objects {
         limits: &SemanticLimits,
         first: Option<usize>,
     ) -> Result<Commit> {
-        let items = self.items.into_iter().map(|((p, _), o)| (p, o)).collect();
+        let mut items: Vec<_> = self.items.into_iter().enumerate().collect();
+        items.sort_by_key(|(_, (place, _))| *place);
+        let order: Vec<_> = items.iter().map(|(i, _)| *i).collect();
+        let items = items.into_iter().map(|(_, ((p, _), o))| (p, o)).collect();
         let native = native_edit(file, limits)?
             .commit_inline(InlineChange::Insert(items))
             .map_err(|e| {
                 if let litchi_rtf::edit::Error::Update { index, source } = e {
                     let error = Error::from(*source);
                     if let Some(start) = first {
-                        return error.with_item(start + index);
+                        let item = order.get(index).copied().unwrap_or(index);
+                        return error.with_item(start + item);
                     }
                     return error;
                 }

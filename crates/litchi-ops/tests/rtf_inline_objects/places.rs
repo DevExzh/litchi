@@ -2,7 +2,8 @@
 
 use super::{P, PNG, item, property};
 use litchi_core::FileFormat;
-use litchi_ops::{BatchItem, BatchMode, Code, File, open_bytes};
+
+use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, open_bytes};
 
 /// Two fields in cells, a cell of two paragraphs and the mark that closes
 /// the table, none of which is a paragraph of the body.
@@ -198,4 +199,59 @@ fn pictures_share_one_place() {
         assert_eq!(file.query("picture").unwrap().count(), left);
     }
     assert_eq!(file.to_bytes().unwrap(), source);
+}
+
+#[test]
+fn objects_in_any_order_share_one_edit() {
+    let source =
+        br"{\rtf1\ansi\pard A{\field{\*\fldinst DATE}{\fldrslt d}}\par\pard\par\pard C\par}";
+    let file = open_bytes(source).unwrap();
+    let link = |i: usize| [("url", ["#a", "#b", "#c", "#d"][i % 4])];
+    let adds: Vec<_> = [
+        (3, false),
+        (1, false),
+        (2, true),
+        (3, true),
+        (2, false),
+        (1, true),
+        (2, true),
+        (3, false),
+        (1, false),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (p, start))| {
+        let path = format!("/body/p[{p}]");
+        let item = match i % 3 {
+            0 => item("hyperlink", &link(i)),
+            1 => item("field", &[("fieldType", "page")]),
+            _ => item("picture", &[("src", PNG)]),
+        };
+        at(&path, start, item)
+    })
+    .collect();
+    let mut single = file.clone();
+    let paths: Vec<_> = adds
+        .iter()
+        .map(|item| {
+            let commit = single.apply(item).unwrap();
+            single = commit.file().clone();
+            commit.value().path.clone()
+        })
+        .collect();
+    let result = file.batch(&adds, BatchMode::Atomic).unwrap();
+    assert_eq!(result.diagnostics().commits(), 1);
+    let batched = result.value().iter().map(|item| match item {
+        ItemResult::Applied(applied) => applied.path.clone(),
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(batched.collect::<Vec<_>>(), paths);
+    let kinds = ["field", "hyperlink", "picture"];
+    for kind in kinds {
+        let list = |file: &File| -> Vec<_> {
+            let nodes = file.query(kind).unwrap();
+            nodes.map(|node| node.unwrap().path().to_string()).collect()
+        };
+        assert_eq!(list(result.file()), list(&single), "{kind}");
+    }
 }
