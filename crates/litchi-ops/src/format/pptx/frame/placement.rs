@@ -1,0 +1,101 @@
+//! Map between a connector's local frame and its two drawn ends (ECMA-376
+//! Part 1 §20.1.7.6). Reflections act before the clockwise rotation.
+use super::{DrawingFormat, Handle};
+use litchi_drawingml::transform::Transform;
+use litchi_pptx::shape::Bounds;
+
+pub(super) type Point = [f64; 2];
+
+pub(super) fn center(b: Bounds) -> Point {
+    [
+        b.x() as f64 + b.width() as f64 * 0.5,
+        b.y() as f64 + b.height() as f64 * 0.5,
+    ]
+}
+
+fn rotate([x, y]: Point, angle: i32, inverse: bool) -> Point {
+    let (s, c) = (f64::from(angle) / 60_000.).to_radians().sin_cos();
+    let s = if inverse { -s } else { s };
+    [x * c - y * s, x * s + y * c]
+}
+
+fn reflect(p: Point, t: &Transform) -> Point {
+    [
+        if t.flip_horizontal() { -p[0] } else { p[0] },
+        if t.flip_vertical() { -p[1] } else { p[1] },
+    ]
+}
+
+pub(super) fn orient(p: Point, t: &Transform) -> Point {
+    rotate(reflect(p, t), t.rotation().value(), false)
+}
+
+pub(super) fn ends(b: Bounds, t: &Transform) -> [Point; 2] {
+    let [x, y] = center(b);
+    let [u, v] = orient([b.width() as f64 * 0.5, b.height() as f64 * 0.5], t);
+    [[x - u, y - v], [x + u, y + v]]
+}
+
+/// Walk the connector's parent chain into its child coordinate system.
+/// Sites on siblings are already expressed in that system.
+pub(super) fn local(connector: &Handle, target: &Handle, mut p: Point) -> Option<Point> {
+    if connector.parent().map(|g| g.position()) == target.parent().map(|g| g.position()) {
+        return Some(p);
+    }
+    let mut groups = Vec::new();
+    let mut parent = connector.parent();
+    while let Some(g) = parent {
+        parent = g.parent();
+        groups.push(g);
+    }
+    for g in groups.iter().rev() {
+        let t = g.view().transform().ok()??;
+        let b = g.view().bounds()?;
+        let [x, y] = center(b);
+        let [dx, dy] = reflect(rotate([p[0] - x, p[1] - y], t.rotation().value(), true), &t);
+        let o = t.child_offset()?;
+        let e = t.child_extent()?;
+        p = [
+            o.x().as_emu()? as f64 + (0.5 + dx / b.width() as f64) * e.width().as_emu() as f64,
+            o.y().as_emu()? as f64 + (0.5 + dy / b.height() as f64) * e.height().as_emu() as f64,
+        ];
+    }
+    p.iter().all(|v| v.is_finite()).then_some(p)
+}
+
+/// Keep the midpoint fixed and undo the rotation on the end-to-end vector.
+/// Round only when emitting the integer EMU transform.
+pub(super) fn frame(
+    [a, b]: [Point; 2],
+    old: Option<&Transform>,
+    drawing: &mut DrawingFormat,
+) -> (i64, i64, i64, i64) {
+    let angle = drawing
+        .rotation
+        .unwrap_or_else(|| old.map_or(0, |t| t.rotation().value()));
+    let [dx, dy] = rotate([b[0] - a[0], b[1] - a[1]], angle, true);
+    let w = dx.abs().round();
+    let h = dy.abs().round();
+    for (flip, delta, previous) in [
+        (
+            &mut drawing.flip_h,
+            dx,
+            old.is_some_and(Transform::flip_horizontal),
+        ),
+        (
+            &mut drawing.flip_v,
+            dy,
+            old.is_some_and(Transform::flip_vertical),
+        ),
+    ] {
+        if delta.abs() >= 0.5 && previous != (delta < 0.) {
+            flip.get_or_insert(delta < 0.);
+        }
+    }
+    (
+        ((a[0] + b[0] - w) * 0.5).round() as i64,
+        ((a[1] + b[1] - h) * 0.5).round() as i64,
+        w as i64,
+        h as i64,
+    )
+}

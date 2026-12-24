@@ -1,6 +1,8 @@
 //! Write the nonvisual identity, transform and outline of a slide drawing.
 
 mod connections;
+mod placement;
+mod sites;
 
 use connections::Connections;
 use litchi_core::Position;
@@ -622,12 +624,12 @@ impl Pptx {
             let mut endpoints = connections.resolve(file, slide, Some(shape))?;
             let mut local = local;
             if let Some(bounds) = endpoints.retarget(&connections, &mut drawing)? {
-                let [x, y, w, h] = axes;
+                let explicit = local.unwrap_or(bounds);
                 local = Some((
-                    x.unwrap_or(bounds.0),
-                    y.unwrap_or(bounds.1),
-                    w.unwrap_or(bounds.2),
-                    h.unwrap_or(bounds.3),
+                    axes[0].map_or(bounds.0, |_| explicit.0),
+                    axes[1].map_or(bounds.1, |_| explicit.1),
+                    axes[2].map_or(bounds.2, |_| explicit.2),
+                    axes[3].map_or(bounds.3, |_| explicit.3),
                 ));
             }
             endpoints.attach(&mut native, slide, shape)?;
