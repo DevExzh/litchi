@@ -472,7 +472,13 @@ fn parse_rule(raw: &[u8], source: Source) -> Result<Rule> {
         return Err(invalid("conditional-formatting rule is too large"));
     }
     let wrapped = wrap(if source == Source::Core { b"" } else { b"x14" }, raw);
-    let inline_dxf = capture_first(&wrapped, CORE, STRICT, b"dxf", Inherited::Verbatim)?
+    // An Office 2010 rule can wrap ordinary spreadsheet style components
+    // in x14:dxf. Keep accepting inline core and Strict containers too.
+    let mut inline = capture_first(&wrapped, CORE, STRICT, b"dxf", Inherited::Verbatim)?;
+    if source == Source::Office2010 && inline.is_none() {
+        inline = capture_first(&wrapped, X14, X14, b"dxf", Inherited::Verbatim)?;
+    }
+    let inline_dxf = inline
         .map(|value| parse_dxf(&value.bytes, Inherited::Verbatim))
         .transpose()?;
     let mut reader = NsReader::from_reader(wrapped.as_slice());

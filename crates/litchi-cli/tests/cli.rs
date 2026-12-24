@@ -20,6 +20,8 @@ mod merge_onto_template;
 mod ppt_chart;
 #[path = "cli/xls_picture.rs"]
 mod xls_picture;
+#[path = "cli/xlsb_conversion.rs"]
+mod xlsb_conversion;
 
 const BIN: &str = env!("CARGO_BIN_EXE_litchi");
 
@@ -2335,6 +2337,8 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
     }
 }
 
+#[path = "cli/equation_inputs.rs"]
+mod equation_inputs;
 #[path = "cli/xlsx_effects.rs"]
 mod xlsx_effects;
 

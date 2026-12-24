@@ -143,7 +143,7 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
             file.set(SHAPE, props! { litchi_ops::Key::wire("fill") => "accent1" })
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
@@ -219,14 +219,36 @@ fn slide_transitions_set_and_clear() {
         assert_eq!(error.property_wire(), Some("transition"));
         assert_eq!(file.to_bytes().unwrap(), bytes);
 
-        // A transition is set after the slide is added, not on `add`.
+        // A new slide has nothing to clear, so its timing still applies.
         let node = NewNode::wire("slide")
-            .with_props(props! { litchi_ops::Key::wire("layout") => "Blank", litchi_ops::Key::wire("transition") => "fade" })
-            .unwrap();
+            .prop(litchi_ops::Key::wire("transition"), "none")
+            .prop(litchi_ops::Key::wire("advanceTime"), 1250);
+        let result = file.add("/", node).unwrap().file;
         assert_eq!(
-            file.add("/", node).unwrap_err().code(),
-            Code::UnsupportedProperty
+            prop(&result, "/slide[2]", "advanceTime").as_deref(),
+            Some("1250")
         );
+        for effect in ["fade", "morph"] {
+            let node = NewNode::wire("slide")
+                .prop(litchi_ops::Key::wire("advanceTime"), 1250)
+                .prop(litchi_ops::Key::wire("transition"), effect)
+                .prop(litchi_ops::Key::wire("advanceClick"), false);
+            let result = file.add("/", node).unwrap().file;
+            let reopened = open(&result.to_bytes().unwrap(), eager);
+            assert_eq!(
+                prop(&reopened, "/slide[2]", "advanceTime").as_deref(),
+                Some("1250")
+            );
+            assert_eq!(
+                prop(&reopened, "/slide[2]", "advanceClick").as_deref(),
+                Some("false")
+            );
+            assert!(
+                prop(&reopened, "/slide[2]", "transition")
+                    .unwrap()
+                    .starts_with(effect)
+            );
+        }
     }
 }
 
@@ -504,8 +526,8 @@ fn background_controls_use_the_requested_fill_in_both_key_orders() {
         for keys in [
             ["background.scale=45", "background.mode=stretch"],
             ["background.mode=stretch", "background.scale=45"],
-            ["background=FF000080", "background.alpha=50"],
-            ["background.alpha=50", "background=FF000080"],
+            ["background=80FF0000", "background.alpha=50"],
+            ["background.alpha=50", "background=#FF000080"],
         ] {
             assert!(tiled.set(path, wire_entries(&keys[..])).is_err());
         }
@@ -608,4 +630,36 @@ fn background_image_lives_until_its_last_reference() {
             .unwrap(),
         deck.to_bytes().unwrap()
     );
+}
+
+#[test]
+fn a_slide_with_hundreds_of_shapes_takes_every_kind_of_object() {
+    let mut builder = litchi_pptx::builder::Builder::new().unwrap();
+    let slide = builder.presentation().unwrap().add_slide().unwrap();
+    for _ in 0..400 {
+        slide.add_text_box("alpha", 0, 0, 1_828_800, 914_400);
+    }
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let key = litchi_ops::Key::wire;
+    const POSTER: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    for eager in [false, true] {
+        let file = open(&bytes, eager);
+        for node in [
+            NewNode::wire("table").prop(key("data"), "a,b;c,d"),
+            NewNode::wire("connector"),
+            NewNode::wire("picture").prop(key("src"), POSTER),
+            NewNode::wire("video")
+                .prop(key("src"), "data:video/mp4;base64,AAAA")
+                .prop(key("poster"), POSTER),
+            NewNode::wire("placeholder").prop(key("phType"), "title"),
+            NewNode::wire("notes").prop(key("text"), "note"),
+        ] {
+            let kind = node.kind_name().to_owned();
+            let added = file
+                .add("/slide[1]", node)
+                .unwrap_or_else(|error| panic!("{kind}: {error}"));
+            let read = open(&added.file.to_bytes().unwrap(), eager);
+            assert!(read.get(added.path.to_string().as_str()).is_ok(), "{kind}");
+        }
+    }
 }

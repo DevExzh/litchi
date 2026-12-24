@@ -52,7 +52,11 @@ pub(super) fn strict(xml: &[u8]) -> Result<bool> {
     }
 }
 
-pub(super) fn plan(source: &Snapshot, position: usize, layout_name: &str) -> Result<Patch> {
+pub(super) fn plan(
+    source: &Snapshot,
+    position: usize,
+    layout_name: crate::master_layout::selection::Selector<'_>,
+) -> Result<Patch> {
     if position > source.slides.len() {
         return Err(Error::SlideIndexOutOfBounds {
             index: position,
@@ -77,10 +81,10 @@ pub(super) fn plan(source: &Snapshot, position: usize, layout_name: &str) -> Res
             maximum: source.limits.max_parts(),
         });
     }
-    if layout_name.len() > source.limits.max_text_bytes() {
+    if layout_name.text().len() > source.limits.max_text_bytes() {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::NameBytes),
-            observed: layout_name.len(),
+            observed: layout_name.text().len(),
             maximum: source.limits.max_text_bytes(),
         });
     }
@@ -138,21 +142,7 @@ pub(super) fn plan(source: &Snapshot, position: usize, layout_name: &str) -> Res
         &source.package,
         source.owner_state.semantic_limits.clone(),
     );
-    let mut layout = None;
-    let mut matches = 0;
-    for candidate in presentation.slide_layouts()? {
-        if candidate.name()? == layout_name {
-            matches += 1;
-            layout = Some(candidate.part().part().partname().clone());
-        }
-    }
-    if matches > 1 {
-        return Err(Error::AmbiguousSlideLayoutName {
-            name: layout_name.to_owned(),
-            matches,
-        });
-    }
-    let layout = layout.ok_or_else(|| Error::SlideLayoutNameNotFound(layout_name.to_owned()))?;
+    let layout = layout_name.resolve(&presentation)?;
     let strict = strict(main.blob())?;
     let id = super::copy_plan::next_slide_id(&source.slides).map_err(source_refusal)?;
     let relationship_id =

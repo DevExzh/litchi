@@ -1742,8 +1742,11 @@ impl Edit {
     /// signed package, and a failed resource admission leave this edit's
     /// previous staged state unchanged.
     pub fn insert_slide(&mut self, position: Position, layout_name: &str) -> Result<Slide> {
-        self.insert_slide_located(position, layout_name)
-            .map(|(slide, _)| slide)
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Exact(layout_name),
+        )
+        .map(|(slide, _)| slide)
     }
 
     /// Insert a slide and locate its stable key in the staged order.
@@ -1752,6 +1755,17 @@ impl Edit {
         &mut self,
         position: Position,
         layout_name: &str,
+    ) -> Result<(Slide, Position)> {
+        self.insert_selected(
+            position,
+            crate::master_layout::selection::Selector::Hint(layout_name),
+        )
+    }
+
+    fn insert_selected(
+        &mut self,
+        position: Position,
+        layout_name: crate::master_layout::selection::Selector<'_>,
     ) -> Result<(Slide, Position)> {
         self.working.check()?;
         let topology_budget =

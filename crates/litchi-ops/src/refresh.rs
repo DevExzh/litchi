@@ -91,6 +91,12 @@
 
 use std::fmt;
 
+#[cfg(all(
+    feature = "eval",
+    any(feature = "xlsx", feature = "xlsb", feature = "xls")
+))]
+pub(crate) use litchi_core::selector::column_letters;
+
 use crate::error::{Code, Error, Result};
 
 /// An explicit date and time for date fields, in the document's local
@@ -884,25 +890,6 @@ fn alphabetic(number: u64) -> Option<String> {
     let letter = char::from(b'A' + u8::try_from((number - 1) % 26).ok()?);
     let repeat = usize::try_from((number - 1) / 26 + 1).ok()?;
     Some(std::iter::repeat_n(letter, repeat).collect())
-}
-
-/// `A`, `B`, ..., `AA` for a zero-based column.
-#[cfg(all(
-    feature = "eval",
-    any(feature = "xlsx", feature = "xlsb", feature = "xls")
-))]
-pub(crate) fn column_letters(mut column: u32) -> String {
-    let mut letters = Vec::new();
-    loop {
-        letters.push(char::from(
-            b'A' + u8::try_from(column % 26).unwrap_or_default(),
-        ));
-        if column < 26 {
-            break;
-        }
-        column = column / 26 - 1;
-    }
-    letters.iter().rev().collect()
 }
 
 /// One workbook formula's report entry. `written` says whether a stale

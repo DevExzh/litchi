@@ -566,7 +566,11 @@ impl TextValues {
             },
             TextSetter::Color => {
                 self.color = Some(match value {
-                    Some(Scalar::Color(color)) => Some(rgb(&color)?),
+                    Some(Scalar::Color(color)) => {
+                        let (rgb, alpha) = rgb(&color)?;
+                        self.character.color_alpha = alpha;
+                        Some(rgb)
+                    },
                     None => None,
                     _ => unreachable!("colour coercion"),
                 });
@@ -628,15 +632,15 @@ impl TextValues {
                 }
             },
             TextSetter::Border(edge) => {
-                if self.has(setter) {
-                    return Err(error(
-                        Code::InvalidValue,
-                        "a cell border was assigned twice",
-                    ));
-                }
                 let border = value.map(super::super::borders::parse).transpose()?;
-                for edge in super::super::borders::edges(edge) {
-                    self.borders.push((*edge, border));
+                for side in super::super::borders::edges(edge) {
+                    if let Some((_, old)) = self.borders.iter_mut().find(|(s, _)| s == side) {
+                        if edge.is_some() {
+                            *old = border;
+                        }
+                    } else {
+                        self.borders.push((*side, border));
+                    }
                 }
             },
             TextSetter::Margin(_) | TextSetter::Padding => {
@@ -734,7 +738,11 @@ impl TextValues {
             },
             TextSetter::Highlight => {
                 self.character.highlight = Some(match value {
-                    Some(Scalar::Color(color)) => Some(rgb(&color)?),
+                    Some(Scalar::Color(color)) => {
+                        let (rgb, alpha) = rgb(&color)?;
+                        self.character.highlight_alpha = alpha;
+                        Some(rgb)
+                    },
                     None => None,
                     _ => unreachable!("registry value type"),
                 });
@@ -906,6 +914,12 @@ impl TextValues {
             },
             TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
             TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
+            TextSetter::ShapeFill if matches!(value, Some(Scalar::Text(text)) if super::paint::is_gradient(text)) =>
+            {
+                self.style
+                    .get_or_insert_default()
+                    .stage(super::super::spec::ShapeKey::Gradient, value)?;
+            },
             TextSetter::ShapeFill => {
                 self.shape_fill = Some(match value {
                     Some(Scalar::Text(text)) => Some(shape_fill(text)?),
@@ -1010,7 +1024,7 @@ fn baseline(value: &str) -> Result<i32> {
 }
 
 /// A shape fill: `none`, or a colour in the drawing vocabulary that the
-/// native writer can store (opaque RGB).
+/// native writer can store (RGB with optional alpha).
 pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(ShapeFill::None);
@@ -1021,9 +1035,11 @@ pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
                 .with_property_wire("fill")
                 .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
         })?;
-    Ok(ShapeFill::Solid(
-        rgb(&color).map_err(|error| error.with_property_wire("fill"))?,
-    ))
+    let (color, alpha) = rgb(&color).map_err(|error| error.with_property_wire("fill"))?;
+    Ok(match alpha {
+        Some(a) => ShapeFill::Rgba(color, a),
+        None => ShapeFill::Solid(color),
+    })
 }
 
 /// A preset geometry token (`ST_ShapeType`), matched as OfficeCLI matches
@@ -1068,20 +1084,21 @@ fn font_size(points: f64) -> Result<u32> {
     Ok(hundredths as u32)
 }
 
-fn rgb(color: &crate::value::Color) -> Result<Rgb> {
+fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
     match color.base() {
-        Base::Rgb(value) if value.alpha() == 255 && color.transforms().is_empty() => {
-            Ok(Rgb([value.red(), value.green(), value.blue()]))
-        },
+        Base::Rgb(value) if color.transforms().is_empty() => Ok((
+            Rgb([value.red(), value.green(), value.blue()]),
+            (value.alpha() != 255).then_some(value.alpha()),
+        )),
         _ => Err(error(
-            Code::UnsupportedCapability,
-            "only opaque RGB colours without transforms are writable",
+            Code::UnsupportedProperty,
+            "only RGB colours without transforms are writable",
         )
         .with_suggestion("use a hex colour such as 1F4E79")),
     }
 }
 
-/// A table cell fill colour: opaque RGB, or a theme colour without
+/// A table cell fill colour: RGB, or a theme colour without
 /// transforms.
 pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
     if let Base::Scheme(scheme) = color.base()
@@ -1089,11 +1106,16 @@ pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<
     {
         return Ok(CellFill::Scheme(drawing_scheme(scheme)));
     }
-    rgb(color).map(CellFill::Rgb).map_err(|error| {
-        error.with_property_wire("fill").with_suggestion(
-            "use a hex colour such as 1F4E79, a theme colour such as accent1, or none",
-        )
-    })
+    rgb(color)
+        .map(|(rgb, alpha)| match alpha {
+            Some(a) => CellFill::Rgba(rgb, a),
+            None => CellFill::Rgb(rgb),
+        })
+        .map_err(|error| {
+            error.with_property_wire("fill").with_suggestion(
+                "use a hex colour such as 1F4E79, a theme colour such as accent1, or none",
+            )
+        })
 }
 
 /// The `DrawingML` token of a theme colour.
@@ -1210,9 +1232,16 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
             values.fill = Some(Some(CellFill::None));
             continue;
         }
-        entry.prepare(operation, value, |setter, value| {
+        if matches!(entry.access, crate::registry::Access::Set(TextSetter::Fill))
+            && let Some(fill) = super::paint::cell_gradient(value)
+        {
+            values.fill = Some(Some(fill.map_err(|e| e.with_property_wire(key.as_str()))?));
+            continue;
+        }
+        let prepared = entry.prepare(operation, value, |setter, value| {
             values.stage(setter, value, limits)
-        })?;
+        });
+        prepared.map_err(|e| super::property_error(e, key.as_str()))?;
     }
     Ok(values)
 }
