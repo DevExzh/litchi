@@ -1563,7 +1563,7 @@ pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 /// `role` (string, read only): axis in docx, odp, ods, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
 
-/// `rotation` (int | number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `rotation` (number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
 /// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
@@ -13080,7 +13080,7 @@ pub mod watermark {
     /// Declared by docx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
-    /// `rotation` (int), scoped to the `watermark` element.
+    /// `rotation` (number), scoped to the `watermark` element.
     /// Declared by docx.
     pub const ROTATION: PropKey<i64> = PropKey::new("rotation");
 
