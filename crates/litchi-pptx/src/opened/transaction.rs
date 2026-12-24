@@ -1609,6 +1609,7 @@ impl Edit {
         )?;
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
+        let has_timing = memchr::memmem::rfind(blob, b"timing").is_some();
         let retained_relationships = shape_relationship_ids(&xml, owner.rels())?;
         let mut candidate = self.working.clone();
         let mut dependency_roots = Vec::new();
@@ -1629,6 +1630,9 @@ impl Edit {
         }
         remove_unreferenced_dependencies(&mut candidate, dependency_roots)?;
         self.working = candidate;
+        if has_timing {
+            self.preserve_timing(&selected.part_name);
+        }
         Ok(true)
     }
 
@@ -1857,7 +1861,7 @@ impl Edit {
                 plain,
             )?;
         }
-        animation::copy(
+        let copied_timing = animation::copy(
             source_owner.blob(),
             &mut xml,
             &shape_id_mapping,
@@ -1894,6 +1898,9 @@ impl Edit {
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
         self.working = candidate;
+        if copied_timing {
+            self.preserve_timing(&destination.part_name);
+        }
         Ok(shape_id)
     }
 

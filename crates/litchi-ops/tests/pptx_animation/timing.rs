@@ -41,6 +41,8 @@ fn fade_keeps_foreign_attributes_and_untouched_siblings() {
             r#"<p:extLst><p:ext uri="custom"/></p:extLst></p:timing>"#,
         )
         .replace(r#"id="7" dur"#, r#"id="500" dur"#)
+        .replace("?><p:sld", "?>\r\n<p:sld")
+        .replace(r#"delay="indefinite"/>"#, r#"delay="indefinite" />"#)
     });
     let original = xml(&d);
     let changed = d

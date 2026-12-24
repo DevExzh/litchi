@@ -132,10 +132,21 @@ impl Edit {
             ));
         }
         let xml = replace(owner.blob(), &raw, &old, effects, limits)?;
+        crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
         self.working
             .get_part_mut(&selected.part_name)?
             .set_blob(xml);
+        self.preserve_timing(&selected.part_name);
         Ok(true)
+    }
+
+    // Call only after the final slide payload has passed a complete scene
+    // read. Compaction would rewrite whitespace even within opaque timing.
+    pub(super) fn preserve_timing(&mut self, part: &litchi_opc::PackURI) {
+        self.note_scene_read(part);
+        if let Some(read) = self.scene_read.get_mut(part) {
+            read.preserve_xml = true;
+        }
     }
 }
 
@@ -164,9 +175,9 @@ pub(super) fn copy(
     dest: &mut Vec<u8>,
     map: &HashMap<u32, u32>,
     limits: Limits,
-) -> Result<()> {
+) -> Result<bool> {
     if memchr::memmem::find(source, b"timing").is_none() {
-        return Ok(());
+        return Ok(false);
     }
     let sequence = Sequence::parse_slide_xml(source, limits)?;
     if !sequence
@@ -174,7 +185,7 @@ pub(super) fn copy(
         .iter()
         .any(|e| map.contains_key(&e.shape_id))
     {
-        return Ok(());
+        return Ok(false);
     }
     let effects = targets(sequence)?;
     let (old, raw) = read(dest, limits)?;
@@ -187,7 +198,7 @@ pub(super) fn copy(
         }
     }
     *dest = replace(dest, &raw, &old, &next, limits)?;
-    Ok(())
+    Ok(true)
 }
 
 /// The timing splice must account for all removed identities. The ordinary
