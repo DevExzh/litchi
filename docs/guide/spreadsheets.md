@@ -90,6 +90,20 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Sorting XLSX rows
+
+Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B
+from highest to lowest, then by column C from lowest to highest. Add
+`sortHeader=true` to keep the first row in place. A sheet path uses the
+stored cells' extent and assumes a header when the sheet has an auto-filter.
+A range includes its first row by default. For a table, select its entire
+data range, excluding the header and totals.
+
+Ties retain their original order. Text comparisons ignore case, blanks
+come last in both directions, and formula keys use their cached values.
+The saved `sort` value reads back as `B:desc,C:asc`. Set `sort=none`
+to clear that setting while keeping the current row order.
+
 ## XLSX column widths
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
