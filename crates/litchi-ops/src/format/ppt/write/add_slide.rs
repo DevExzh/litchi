@@ -98,3 +98,28 @@ impl Slide {
         )
     }
 }
+
+/// Even with two full text atoms per slide, the group leaves room for
+/// the drawing and slide directory in the native patch.
+pub(crate) const GROUP: usize = 16;
+
+pub(crate) fn append(
+    file: &super::Ppt,
+    items: &[crate::BatchItem<'_>],
+    limits: &super::SemanticLimits,
+) -> Option<(super::WriteCommit, usize)> {
+    file.admit_edit_for_write().ok()?;
+    let start = file.slide_count().ok()?;
+    let slides = items
+        .iter()
+        .map(|item| Slide::parse(item.props.as_ref()?).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let native = super::stage_structural(file, slides.len(), limits, |edit| {
+        for (i, slide) in (start..).zip(slides) {
+            slide.insert(edit, Position::new(i))?;
+        }
+        Ok(())
+    })
+    .ok()?;
+    Some((super::finish_commit(file, native, limits).ok()?, start))
+}

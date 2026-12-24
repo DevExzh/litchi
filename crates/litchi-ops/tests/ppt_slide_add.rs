@@ -465,3 +465,76 @@ fn unavailable_slide_properties_leave_the_other_assignments_in_warning_mode() {
         }
     }
 }
+
+#[test]
+fn replay_groups_keep_paths_undo_and_failing_indices() {
+    use litchi_ops::{Key, Props, batch::ItemResult};
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let mut items = source.dump().unwrap().into_items();
+    for i in 1..=20 {
+        let mut item = BatchItem::new("add");
+        item.kind = Some("slide".into());
+        item.parent = Some("/".into());
+        item.props = Some(Props::new().with(Key::wire("title"), format!("Title {i}")));
+        items.push(item);
+    }
+    let change = source.batch(&items, BatchMode::Atomic).unwrap();
+    for (i, result) in change.value().iter().enumerate().skip(1) {
+        let ItemResult::Applied(added) = result else {
+            panic!("missing slide {i}")
+        };
+        assert_eq!(
+            added.path.as_ref().unwrap().to_string(),
+            format!("/slide[{i}]")
+        );
+    }
+    assert_eq!(change.file().dump().unwrap().items().len(), items.len());
+    assert_eq!(
+        change
+            .patch()
+            .inverse()
+            .apply(change.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        source.to_bytes().unwrap()
+    );
+    items[7].props = Some(Props::new().with(Key::wire("layout"), "999"));
+    let error = source.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!((error.code(), error.item()), (Code::InvalidValue, Some(7)));
+    let partial = source.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(matches!(&partial.value()[7], ItemResult::Failed(_)));
+    assert_eq!(previews(partial.file()).len(), 19);
+}
+
+#[test]
+fn two_content_uses_separate_half_body_slots_after_the_title() {
+    use litchi_ops::{Key, props::wire_entries};
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let added = source
+        .add(
+            "/",
+            NewNode::wire("slide")
+                .prop(Key::wire("layout"), "twoObj")
+                .prop(Key::wire("title"), "Columns")
+                .prop(Key::wire("text"), "Left"),
+        )
+        .unwrap();
+    let file = added
+        .file
+        .set("/slide[1]", wire_entries(&["title=Updated"][..]))
+        .unwrap();
+    let package = litchi_ppt::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let reader = package.presentation().unwrap();
+    let page = reader.slide_at(0).unwrap().unwrap();
+    let bodies = page.outline_text_bodies();
+    assert_eq!(
+        bodies
+            .iter()
+            .map(|b| b.text_type().value())
+            .collect::<Vec<_>>(),
+        [0, 7, 7]
+    );
+    assert_eq!(bodies[1].text().unwrap(), "Left");
+    assert!(bodies[2].text().unwrap().is_empty());
+}

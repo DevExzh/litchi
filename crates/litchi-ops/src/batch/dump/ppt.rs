@@ -81,14 +81,23 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             .map(str::len)
             .sum::<usize>();
         directory += 128 + 2 * bytes;
-        size += 4096 + directory;
-        history += 2 * size + 4 * bytes;
-        if history > limits.max_snapshot_bytes() || out.items.len() >= limits.max_operations() {
+        size += 4096;
+        let revision = size + directory;
+        let projected = history + 2 * revision;
+        if projected > limits.max_snapshot_bytes() || out.items.len() >= limits.max_operations() {
             out.warnings.push(Error::new(
                 Code::LimitExceeded,
                 "PPT dump stopped before exceeding replay history or batch limits",
             ));
             break;
+        }
+        if out
+            .items
+            .len()
+            .is_multiple_of(crate::format::ppt::write::add_slide::GROUP)
+        {
+            history = projected;
+            size = revision;
         }
         out.add("/", ElementKind::Slide, props);
     }

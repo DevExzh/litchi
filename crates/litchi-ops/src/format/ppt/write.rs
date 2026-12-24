@@ -8,7 +8,7 @@
 //! streams itself.
 
 mod add_shape;
-mod add_slide;
+pub(crate) mod add_slide;
 mod chart;
 mod presentation;
 mod ruler;
@@ -822,11 +822,12 @@ pub(crate) fn add_with_limits(
     .map_err(|e| text::authored_key(e, node.props()))?;
     file.check_source_for_write()?;
     let commit = finish_commit(file, native, limits)?;
-    Ok((
-        commit,
-        crate::path::Path::from_steps([crate::path::Step::new("slide")
-            .with(crate::path::Predicate::Index(Position::new(position)))]),
-    ))
+    Ok((commit, slide_path(position)))
+}
+
+pub(crate) fn slide_path(position: usize) -> crate::path::Path<'static> {
+    crate::path::Path::from_steps([crate::path::Step::new("slide")
+        .with(crate::path::Predicate::Index(Position::new(position)))])
 }
 
 /// Move one slide to a final sibling position or relative to another slide.

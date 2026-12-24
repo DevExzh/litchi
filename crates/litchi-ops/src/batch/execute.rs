@@ -2,6 +2,8 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "ppt")]
+mod ppt;
 #[cfg(feature = "pptx")]
 mod pptx;
 #[cfg(feature = "rtf")]
@@ -379,6 +381,8 @@ impl File {
         let coalesce = mode == BatchMode::Atomic;
         let commit = self.edit_group(edit_options, coalesce, |edit| {
             let mut results = Vec::new();
+            #[cfg(feature = "ppt")]
+            let mut ppt_replay = false;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -452,6 +456,19 @@ impl File {
                         group.push(next);
                     }
                     rtf::apply(edit, &group, &mut results)?;
+                    continue;
+                }
+                #[cfg(feature = "ppt")]
+                if ppt_replay && ppt::candidate(&item) {
+                    let mut group = vec![item];
+                    while group.len() < crate::format::ppt::write::add_slide::GROUP
+                        && let Some((_, next)) = items.next_if(|(n, next)| {
+                            *n < limits.max_operations() && ppt::candidate(next)
+                        })
+                    {
+                        group.push(next);
+                    }
+                    ppt::apply(edit, &group, options, index, &mut results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
@@ -603,6 +620,13 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "ppt")]
+                        if index == 0
+                            && verb == Verb::Meta
+                            && let File::Ppt(ppt) = self
+                        {
+                            ppt_replay = ppt.slide_count()? == 0;
+                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;

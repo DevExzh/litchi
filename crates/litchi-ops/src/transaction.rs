@@ -21,6 +21,8 @@ mod import;
 mod limits;
 mod merge;
 mod options;
+#[cfg(feature = "ppt")]
+mod ppt;
 #[cfg(feature = "pptx")]
 mod pptx;
 mod refresh;
