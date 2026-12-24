@@ -507,6 +507,11 @@ impl RevisionEditor {
     /// Append the native SEPX and the directory of CP tables in their historical
     /// order. Callers either discard this editor on failure or work on a clone.
     pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+        self.stage_section_grpprl(index, grpprl)?;
+        self.finish_sections()
+    }
+
+    pub(crate) fn stage_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
         if self.section_bounds == SectionBounds::Unchecked {
             self.begin_section_scope(SectionBounds::Unchecked);
         }
@@ -529,6 +534,10 @@ impl RevisionEditor {
             .get_mut(index * 12 + 2..index * 12 + 6)
             .ok_or_else(|| corrupted("section index is out of range"))?;
         record.copy_from_slice(&fc.to_le_bytes());
+        Ok(())
+    }
+
+    pub(crate) fn finish_sections(&mut self) -> Result<()> {
         self.append_clx_and_cp_tables()?;
         self.patch_sizes()?;
         Ok(())

@@ -12,7 +12,9 @@ use crate::sprm_operations::{
 };
 use litchi_core::Position;
 
+mod batch;
 mod notes;
+pub(crate) use batch::SectionChanges;
 
 /// One section page-setup value set through `sprmS*` SEPX properties.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,30 +264,37 @@ impl SectionValue {
     }
 }
 
+fn document_values(
+    dop: &[u8],
+    values: crate::package::edit::DocumentSettings,
+) -> Result<Option<Vec<u8>>> {
+    use crate::section::LayoutField as F;
+    let mut updated = dop.to_vec();
+    if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
+        return Err(Error::Refused(Refusal::InvalidProperty));
+    }
+    for (field, value) in [
+        (F::FacingPages, values.facing_pages.map(u16::from)),
+        (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
+        (F::MirrorMargins, values.mirror_margins.map(u16::from)),
+        (F::TabStop, values.default_tab_stop),
+    ] {
+        if let Some(value) = value
+            && !field.write(&mut updated, value)
+        {
+            return Err(Error::Refused(Refusal::MissingLayoutField(field)));
+        }
+    }
+    Ok((updated != dop).then_some(updated))
+}
+
 impl Edit {
     pub(crate) fn set_document_settings(
         &mut self,
         values: crate::package::edit::DocumentSettings,
     ) -> Result<()> {
-        use crate::section::LayoutField as F;
         let dop = self.editor.dop_bytes().map_err(Error::Invalid)?;
-        let mut updated = dop.to_vec();
-        if values.default_tab_stop.is_some_and(|n| n > i16::MAX as u16) {
-            return Err(Error::Refused(Refusal::InvalidProperty));
-        }
-        for (field, value) in [
-            (F::FacingPages, values.facing_pages.map(u16::from)),
-            (F::AutoHyphenation, values.auto_hyphenation.map(u16::from)),
-            (F::MirrorMargins, values.mirror_margins.map(u16::from)),
-            (F::TabStop, values.default_tab_stop),
-        ] {
-            if let Some(value) = value
-                && !field.write(&mut updated, value)
-            {
-                return Err(Error::Refused(Refusal::MissingLayoutField(field)));
-            }
-        }
-        if updated != dop {
+        if let Some(updated) = document_values(dop, values)? {
             self.ensure_operation_capacity()?;
             self.editor
                 .set_section_layout(None, Some(&updated))
@@ -318,7 +327,7 @@ impl Edit {
             Origin::Existing
         };
         let after = encode_layout(before, values, origin)?;
-        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values, None)?;
         if after.is_some() || dop.is_some() {
             self.ensure_operation_capacity()?;
             self.editor
@@ -351,7 +360,7 @@ impl Edit {
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
         let after = encode_layout(before, values, Origin::Authored)?;
-        let dop = notes::update(&self.editor, sections.len(), before, values)?;
+        let dop = notes::update(&self.editor, sections.len(), before, values, None)?;
         if after.is_none() && dop.is_none() {
             return Ok(false);
         }

@@ -31,9 +31,9 @@ pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 
-pub(crate) use properties::Layouts;
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
+pub(crate) use properties::{Layouts, SectionChanges};
 
 use crate::DateTime;
 use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};

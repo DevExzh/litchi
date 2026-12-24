@@ -9,6 +9,7 @@ pub(super) fn update(
     sections: usize,
     before: &[u8],
     values: &[V],
+    pending: Option<&[u8]>,
 ) -> Result<Option<Vec<u8>>> {
     let mut bytes = None;
     for &value in values {
@@ -55,7 +56,10 @@ pub(super) fn update(
         if sections > 1 && !legacy && field != F::EndnotePosition {
             continue;
         }
-        let dop = editor.dop_bytes().map_err(Error::Invalid)?;
+        let dop = match pending {
+            Some(bytes) => bytes,
+            None => editor.dop_bytes().map_err(Error::Invalid)?,
+        };
         let missing = || Error::Refused(Refusal::MissingLayoutField(field));
         let old = field.read(dop).ok_or_else(missing)?;
         if old == number {
