@@ -8,108 +8,23 @@ use quick_xml::{
     events::BytesStart,
     name::{Namespace, NamespaceResolver, ResolveResult},
 };
+use std::num::IntErrorKind;
 
-/// XML whitespace state shared by all the runs in a paragraph.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Whitespace {
-    /// No text has been seen since the paragraph started.
-    #[default]
-    Start,
-    /// The last character belongs to the paragraph even at its end.
-    Content,
-    /// A raw space must be discarded if this is the end of the paragraph.
-    Trailing,
-    /// Spreadsheet cells keep raw white space: Calc writes the space at the
-    /// end of a line, or inside a span, as plain characters and shows it.
-    Literal,
-}
-
-impl Whitespace {
-    /// Append raw character data. Only XML whitespace collapses, so a
-    /// non-breaking space remains part of the surrounding word.
-    pub fn push(&mut self, out: &mut String, value: &str) {
-        if value.is_empty() {
-            return;
-        }
-        if *self == Self::Literal {
-            // XML input normalization: CRLF and CR are one LF.
-            let mut lines = value.split('\r');
-            out.push_str(lines.next().unwrap_or_default());
-            for line in lines {
-                out.push('\n');
-                out.push_str(line.strip_prefix('\n').unwrap_or(line));
-            }
-            return;
-        }
-        let initial = out.len();
-        let mut start = 0;
-        let bytes = value.as_bytes();
-        for (at, &byte) in bytes.iter().enumerate() {
-            if byte > b' ' {
-                continue;
-            }
-            let collapse = if at == 0 {
-                *self != Self::Content
-            } else {
-                bytes[at - 1] <= b' '
-            };
-            if !collapse && byte == b' ' {
-                continue;
-            }
-            out.push_str(&value[start..at]);
-            if !collapse {
-                out.push(' ');
-            }
-            start = at + 1;
-        }
-        out.push_str(&value[start..]);
-        if bytes[bytes.len() - 1] > b' ' {
-            *self = Self::Content;
-        } else if out.len() > initial {
-            *self = Self::Trailing;
-        }
+/// Append a counted `text:s`, `text:tab` or `text:line-break`, after checking
+/// the caller's expansion budget.
+///
+/// # Errors
+/// Returns an error if the control exceeds the remaining budget.
+pub fn push_control(out: &mut String, ch: char, count: usize, budget: &mut usize) -> Result<()> {
+    *budget = budget.checked_sub(count).ok_or_else(|| {
+        Error::InvalidFormat("ODF text control exceeds the expansion limit".into())
+    })?;
+    match count {
+        1 => out.push(ch),
+        2..=32 if ch == ' ' => out.push_str(&"                                "[..count]),
+        _ => out.extend(std::iter::repeat_n(ch, count)),
     }
-
-    /// Append a counted control, after checking the caller's expansion budget.
-    ///
-    /// # Errors
-    /// Returns an error if the control exceeds the remaining budget.
-    pub fn explicit(
-        &mut self,
-        out: &mut String,
-        ch: char,
-        count: usize,
-        budget: &mut usize,
-    ) -> Result<()> {
-        *budget = budget.checked_sub(count).ok_or_else(|| {
-            Error::InvalidFormat("ODF text control exceeds the expansion limit".into())
-        })?;
-        match count {
-            0 => return Ok(()),
-            1 => out.push(ch),
-            2..=32 if ch == ' ' => out.push_str(&"                                "[..count]),
-            _ => out.extend(std::iter::repeat_n(ch, count)),
-        }
-        self.mark();
-        Ok(())
-    }
-
-    /// Discard a final raw space and reset at a paragraph boundary.
-    pub fn finish(&mut self, out: &mut String) {
-        if *self == Self::Trailing {
-            out.pop();
-        }
-        if *self != Self::Literal {
-            *self = Self::Start;
-        }
-    }
-
-    /// Record text that was appended without [`Self::push`].
-    pub fn mark(&mut self) {
-        if *self != Self::Literal {
-            *self = Self::Content;
-        }
-    }
+    Ok(())
 }
 
 /// Read the count on a resolved `text:s` element.
@@ -151,15 +66,17 @@ pub fn space_count(
     Ok(1)
 }
 
-/// Parse a decoded `text:c` value.
+/// Parse a decoded `text:c` value. A count above `usize::MAX` saturates, so
+/// that the caller's expansion budget refuses it.
 ///
 /// # Errors
 /// Returns an error if the count is not a nonnegative integer.
 pub fn parse_count(value: &str) -> Result<usize> {
-    value
-        .trim_ascii()
-        .parse()
-        .map_err(|_| Error::InvalidFormat("invalid text:s count".into()))
+    match value.trim_ascii().parse() {
+        Ok(count) => Ok(count),
+        Err(error) if *error.kind() == IntErrorKind::PosOverflow => Ok(usize::MAX),
+        Err(_) => Err(Error::InvalidFormat("invalid text:s count".into())),
+    }
 }
 
 /// Whether the space at byte `at` can be literal in compact paragraph XML.

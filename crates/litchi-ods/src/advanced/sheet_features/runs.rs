@@ -12,7 +12,7 @@ use super::{
 };
 use crate::worksheet::validation::{MAX_CONTENT_XML_BYTES, MAX_TEXT_BYTES};
 use litchi_core::Result;
-use litchi_odf_common::text::Whitespace;
+use litchi_odf_common::text::push_control;
 pub use styles::Property;
 use styles::Styles;
 pub(crate) use write::{edit, split_markup, styled_text};
@@ -138,16 +138,10 @@ fn parse(
     let initial = budget;
     for p in paragraphs(spans, cell) {
         let paragraph = &spans[p];
-        let first = runs.len();
-        let mut state = Whitespace::Literal;
         let mut start = paragraph.tag_end;
-        let plain = |range: Range<usize>,
-                     runs: &mut Vec<Run>,
-                     budget: &mut usize,
-                     state: &mut Whitespace|
-         -> Result<()> {
+        let plain = |range: Range<usize>, runs: &mut Vec<Run>, budget: &mut usize| -> Result<()> {
             if !range.is_empty() {
-                let text = characters(xml, spans, range.clone(), budget, state)?;
+                let text = characters(xml, spans, range.clone(), budget)?;
                 if !text.is_empty() {
                     runs.push(Run {
                         text,
@@ -164,7 +158,7 @@ fn parse(
             .peekable();
         while let Some(i) = styled.next() {
             let s = &spans[i];
-            plain(start..s.start, &mut runs, &mut budget, &mut state)?;
+            plain(start..s.start, &mut runs, &mut budget)?;
             let mut end = s.end;
             // Calc needs tabs and line breaks outside the span. Rejoin
             // the pieces of one authored run across its paired controls.
@@ -190,7 +184,6 @@ fn parse(
                         s.start..end
                     },
                     &mut budget,
-                    &mut state,
                 )?,
                 style: name
                     .and_then(|n| styles.index(&n))
@@ -200,23 +193,7 @@ fn parse(
             });
             start = end;
         }
-        plain(
-            start..paragraph.close_start,
-            &mut runs,
-            &mut budget,
-            &mut state,
-        )?;
-        if state == Whitespace::Trailing
-            && let Some(last) = runs[first..].iter_mut().rev().find(|r| !r.text.is_empty())
-        {
-            last.text = Arc::from(&last.text[..last.text.len() - 1]);
-            if runs
-                .last()
-                .is_some_and(|r| r.span.is_none() && r.text.is_empty())
-            {
-                runs.pop();
-            }
-        }
+        plain(start..paragraph.close_start, &mut runs, &mut budget)?;
     }
     *expansion -= initial - budget;
     Ok(runs)
@@ -230,17 +207,13 @@ fn characters(
     spans: &[Span],
     range: Range<usize>,
     budget: &mut usize,
-    state: &mut Whitespace,
 ) -> Result<Arc<str>> {
     let raw = &xml[range.clone()];
-    if !raw.bytes().any(|b| b <= b' ' || matches!(b, b'<' | b'&')) {
-        if !raw.is_empty() {
-            state.mark();
-        }
+    if !raw.bytes().any(|b| matches!(b, b'<' | b'&' | b'\r')) {
         return Ok(Arc::from(raw));
     }
     let mut text = String::new();
-    inline_text(xml, spans, range, budget, state, &mut text)?;
+    inline_text(xml, spans, range, budget, &mut text)?;
     Ok(text.into())
 }
 
@@ -249,7 +222,6 @@ pub(super) fn inline_text(
     spans: &[Span],
     range: Range<usize>,
     budget: &mut usize,
-    state: &mut Whitespace,
     text: &mut String,
 ) -> Result<()> {
     use quick_xml::events::Event;
@@ -259,19 +231,16 @@ pub(super) fn inline_text(
         let at = range.start + usize::try_from(reader.buffer_position()).map_err(|_| invalid())?;
         match reader.read_event().map_err(|_| invalid())? {
             Event::Eof => return Ok(()),
-            Event::Text(t) => state.push(
-                text,
+            Event::Text(t) => text.push_str(
                 &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
                     .map_err(|_| invalid())?,
             ),
-            Event::CData(t) => state.push(text, &t.decode().map_err(|_| invalid())?),
+            Event::CData(t) => text.push_str(
+                &t.xml_content(quick_xml::XmlVersion::Explicit1_0)
+                    .map_err(|_| invalid())?,
+            ),
             Event::GeneralRef(r) => {
-                let c = crate::xml_reference::decode(r.as_ref()).map_err(|_| invalid())?;
-                if matches!(c, '\r' | '\n' | '\t') {
-                    state.explicit(text, c, 1, budget)?;
-                } else {
-                    state.push(text, c.encode_utf8(&mut [0; 4]));
-                }
+                text.push(crate::xml_reference::decode(r.as_ref()).map_err(|_| invalid())?)
             },
             Event::Start(tag)
                 if matches!(tag.name().as_ref(), b"text:note" | b"office:annotation") =>
@@ -311,15 +280,14 @@ pub(super) fn inline_text(
                         };
                         (
                             ' ',
-                            count
-                                .as_deref()
-                                .map(litchi_odf_common::text::parse_count)
-                                .transpose()?
-                                .unwrap_or(1),
+                            // A damaged count stands for a single space.
+                            count.as_deref().map_or(1, |count| {
+                                litchi_odf_common::text::parse_count(count).unwrap_or(1)
+                            }),
                         )
                     },
                 };
-                state.explicit(text, ch, n, budget)?;
+                push_control(text, ch, n, budget)?;
             },
             _ => {},
         }

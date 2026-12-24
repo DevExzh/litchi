@@ -691,16 +691,7 @@ fn cell_positions(xml: &str, spans: &[Span], table: usize) -> Result<BTreeMap<us
 fn text_of(xml: &str, spans: &[Span], index: usize, budget: &mut usize) -> Result<String> {
     let span = &spans[index];
     let mut out = String::new();
-    let mut state = litchi_odf_common::text::Whitespace::Literal;
-    runs::inline_text(
-        xml,
-        spans,
-        span.tag_end..span.close_start,
-        budget,
-        &mut state,
-        &mut out,
-    )?;
-    state.finish(&mut out);
+    runs::inline_text(xml, spans, span.tag_end..span.close_start, budget, &mut out)?;
     Ok(out)
 }
 

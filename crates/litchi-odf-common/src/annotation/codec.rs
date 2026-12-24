@@ -139,7 +139,7 @@ impl Builder {
 
     fn reserve_element(&mut self, element: &Element) -> Result<()> {
         if super::model::local_name(element.name()) == "s" {
-            self.charge_text(element.space_count()?)?;
+            self.charge_text(element.space_count())?;
         }
         if self.stack.len() >= MAX_ANNOTATION_NESTING.min(self.limits.max_depth()) {
             return Err(Error::InvalidFormat(

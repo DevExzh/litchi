@@ -62,7 +62,7 @@ fn indented_cells_splice_or_split_without_losing_paragraph_text() {
                 .must();
             let after = commit.file();
             assert_eq!(json(after, &path)["format"]["italic"], true);
-            assert_eq!(text(after, &cell).trim_ascii(), "left middle right");
+            assert_eq!(text(after, &cell).trim_ascii(), "left  middle right");
             let xml = content_xml(after);
             assert!(xml.contains("<text:p>untouched &amp; safe</text:p>"));
             if rows == 1 && columns == 1 {
@@ -91,7 +91,7 @@ fn indented_cells_splice_or_split_without_losing_paragraph_text() {
                 )
                 .must()
                 .file;
-            assert_eq!(text(&added, &cell).trim_ascii(), "left middle right!");
+            assert_eq!(text(&added, &cell).trim_ascii(), "left  middle right!");
             let removed = file.edit(|tx| tx.remove(cell.as_str())).must();
             assert_eq!(json(removed.file(), &cell)["format"]["empty"], true);
             assert_eq!(
@@ -106,7 +106,7 @@ fn indented_cells_splice_or_split_without_losing_paragraph_text() {
             );
             if at != "A1" {
                 for changed in [after, &added, removed.file()] {
-                    assert_eq!(text(changed, "/S/A1"), "left middle right");
+                    assert_eq!(text(changed, "/S/A1"), "left  middle right");
                     assert!(json(changed, "/S/A1/run[2]")["format"]["italic"].is_null());
                 }
             }
@@ -215,8 +215,8 @@ fn whitespace_between_spans_is_paragraph_data() {
         let changed = file
             .set("/S/A1/run[1]", props! {Key::wire("italic")=>true})
             .must();
-        assert_eq!(text(&changed, "/S/A1"), "one two");
-        assert_eq!(text(&changed, "/S/B1"), "one two");
+        assert_eq!(text(&changed, "/S/A1"), "one  two");
+        assert_eq!(text(&changed, "/S/B1"), "one  two");
     }
 }
 
@@ -245,7 +245,7 @@ fn remove_resolves_value_and_style_attributes_at_the_cell() {
 }
 
 #[test]
-fn splitting_preserves_comment_and_collapses_raw_line_endings() {
+fn splitting_preserves_comment_and_paragraph_line_endings() {
     let rows = r#"<table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell table:number-columns-repeated="2" office:value-type="string"><office:annotation><text:p>memo</text:p></office:annotation><text:p><text:span>one</text:span>line marker<text:span>two</text:span></text:p></table:table-cell></table:table-row>"#;
     for bytes in indented(rows) {
         let file = open_bytes(bytes.clone()).must();
@@ -256,7 +256,7 @@ fn splitting_preserves_comment_and_collapses_raw_line_endings() {
         assert_eq!(xml.matches("<text:p>memo</text:p>").count(), 2);
         assert!(!xml.contains("&#13;"));
         for at in ["A1", "B1"] {
-            assert_eq!(text(edit.file(), &format!("/S/{at}")), "one two");
+            assert_eq!(text(edit.file(), &format!("/S/{at}")), "one\ntwo");
         }
         assert_eq!(
             edit.patch()

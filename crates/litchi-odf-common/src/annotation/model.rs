@@ -1,7 +1,7 @@
 //! Semantic `ODF` annotation values and contextual rich-content operations.
 
 use super::package::{MAX_ANNOTATION_BODY_ELEMENTS, MAX_ANNOTATION_TEXT_BYTES};
-use crate::text::{self, Piece, Whitespace};
+use crate::text::{self, Piece};
 use litchi_core::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -110,40 +110,36 @@ impl Element {
     pub fn plain_text(&self) -> String {
         let mut out = String::new();
         let mut remaining = MAX_ANNOTATION_TEXT_BYTES;
-        let mut state = Whitespace::Literal;
-        self.render(&mut out, &mut state, &mut remaining);
-        state.finish(&mut out);
+        self.render(&mut out, &mut remaining);
         out
     }
 
-    fn render(&self, out: &mut String, state: &mut Whitespace, remaining: &mut usize) {
+    fn render(&self, out: &mut String, remaining: &mut usize) {
         let local = local_name(&self.name);
         let control = match local {
-            "s" => Some((' ', self.space_count().unwrap_or(1))),
+            "s" => Some((' ', self.space_count())),
             "tab" => Some(('\t', 1)),
             "line-break" => Some(('\n', 1)),
             _ => None,
         };
         if let Some((c, n)) = control {
             // Parsed controls have already been checked by the builder.
-            let _ = state.explicit(out, c, n.min(*remaining), remaining);
+            let _ = text::push_control(out, c, n.min(*remaining), remaining);
         }
         for child in &self.children {
             match child {
-                Node::Text(value) if local == "p" || local == "span" || local == "a" => {
-                    state.push(out, value)
-                },
                 Node::Text(value) => out.push_str(value),
-                Node::Element(element) => element.render(out, state, remaining),
+                Node::Element(element) => element.render(out, remaining),
             }
         }
     }
 
-    pub(super) fn space_count(&self) -> Result<usize> {
+    /// The count of a `text:s`; a damaged one stands for a single space.
+    pub(super) fn space_count(&self) -> usize {
         self.attributes
             .iter()
             .find(|(name, _)| local_name(name) == "c")
-            .map_or(Ok(1), |(_, v)| text::parse_count(v))
+            .map_or(1, |(_, v)| text::parse_count(v).unwrap_or(1))
     }
 
     pub(crate) fn collect_prefixes(&self, prefixes: &mut BTreeSet<String>) {

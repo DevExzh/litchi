@@ -663,20 +663,36 @@ fn source_backed_sink_does_not_change_existing_text_projection() {
 }
 
 #[test]
-fn whitespace_is_scoped_to_the_paragraph_and_controls_are_bounded() {
+fn raw_whitespace_stays_and_controls_are_bounded() {
     for (source, expected) in [
-        ("   a\t\t b  ", "a b"),
-        ("  a <text:span>  b </text:span> <![CDATA[c]]>  ", "a b c"),
+        // Calc writes single spaces at the ends of lines and spans raw.
+        ("<text:s/>x ", " x "),
+        ("a </text:p><text:p> b", "a \n b"),
+        ("<text:span>a </text:span><text:span> b</text:span>", "a  b"),
+        ("<text:span> a</text:span><text:span>b </text:span>", " ab "),
+        ("   a\t\t b  ", "   a\t\t b  "),
+        ("a\r\nb\rc&#13;d", "a\nb\nc\rd"),
+        ("a <![CDATA[ c ]]> ", "a  c  "),
         ("a <text:s text:c=\"2\"/>b", "a   b"),
+        ("a<text:span><text:s/>b<text:tab/></text:span>", "a b\t"),
         (
             "<text:s/>a<text:tab></text:tab>b<text:line-break/>c<text:s/>",
             " a\tb\nc ",
         ),
-        ("a</text:p><text:p/><text:p> b ", "a\n\nb"),
+        ("a</text:p><text:p/><text:p>b", "a\n\nb"),
         ("\u{a0}x\u{a0}", "\u{a0}x\u{a0}"),
         (
             "<t:s xmlns:t=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" t:c=\"&#51;\"/>",
             "   ",
+        ),
+        // A damaged count stands for a single space.
+        (
+            "a<text:s text:c=\"-1\"/>b<text:s text:c=\"x\"/>c<text:s text:c=\"\"/>d",
+            "a b c d",
+        ),
+        (
+            "<text:a xmlns:xlink=\"http://www.w3.org/1999/xlink\" xlink:href=\"https://example.com/\">a<text:span> b</text:span></text:a>",
+            "a b",
         ),
     ] {
         let doc = spreadsheet(&format!(
@@ -685,11 +701,13 @@ fn whitespace_is_scoped_to_the_paragraph_and_controls_are_bounded() {
         ));
         assert_eq!(doc.text().unwrap(), expected, "{source:?}");
     }
-    let body = row(&cell(r#"<text:s text:c="18446744073709551616"/>"#));
-    let xml = content(&format!(
-        r#"<table:table table:name="S">{body}</table:table>"#
-    ));
-    assert!(litchi_ods::worksheet::display_sheets(&xml, Default::default()).is_err());
+    for count in ["99999999999", "18446744073709551616"] {
+        let body = row(&cell(&format!(r#"<text:s text:c="{count}"/>"#)));
+        let xml = content(&format!(
+            r#"<table:table table:name="S">{body}</table:table>"#
+        ));
+        assert!(litchi_ods::worksheet::display_sheets(&xml, Default::default()).is_err());
+    }
 }
 
 #[test]

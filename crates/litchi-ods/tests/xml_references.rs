@@ -13,7 +13,7 @@ const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 
-// ODF collapses the literal CR to one space in the paragraph. The numeric
+// The literal CR is normalized to LF by XML 1.0 text decoding.  The numeric
 // &#13; remains CR because it is a separate general-reference event.  The
 // nested &amp;lt; case proves that reference decoding is not recursive.
 const MIXED_REFERENCES: &str = concat!(
@@ -32,7 +32,7 @@ const MIXED_REFERENCES: &str = concat!(
     r#"</office:body></office:document-content>"#,
 );
 
-const EXPECTED_CELL_TEXT: &str = "ordinary line\rnumeric\nline\ttab🙂|& < > \" '|&lt;|tail";
+const EXPECTED_CELL_TEXT: &str = "ordinary\nline\rnumeric\nline\ttab🙂|& < > \" '|&lt;|tail";
 const EXPECTED_LINK_CELL_TEXT: &str = "beforelink\r&lt;🙂after";
 const EXPECTED_LINK_TEXT: &str = "link\r&lt;🙂";
 
@@ -98,7 +98,7 @@ fn nested_entity_reference_decodes_once_and_keeps_numeric_cr_distinct() -> litch
             .iter()
             .filter(|&&byte| byte == b'\n')
             .count(),
-        1
+        2
     );
     assert_eq!(
         text.as_bytes()

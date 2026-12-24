@@ -1,7 +1,7 @@
 //! Bounded ODF master-page and header/footer reader.
 
 use crate::core::{ResolvedReader, XmlStreamLimits};
-use crate::text::{Whitespace, space_count};
+use crate::text::{push_control, space_count};
 use std::collections::HashSet;
 
 type OdfResult<T> = std::result::Result<T, crate::Error>;
@@ -65,7 +65,7 @@ struct RegionBuilder {
     depth: usize,
     text: String,
     remaining: usize,
-    whitespace: Option<Whitespace>,
+    in_paragraph: bool,
     seen_paragraph: bool,
 }
 
@@ -477,7 +477,7 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                         depth: 1,
                         text: String::new(),
                         remaining: MAX_EXPANDED_SPACES,
-                        whitespace: None,
+                        in_paragraph: false,
                         seen_paragraph: false,
                     });
                 } else if let Some(region) = active_region.as_mut() {
@@ -518,7 +518,7 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
                 })?;
                 region.start(&reader, &element)?;
                 if matches!(element.local_name().as_ref(), b"p" | b"h") {
-                    region.whitespace = None;
+                    region.in_paragraph = false;
                 }
             },
             Event::Text(value) if active_region.is_some() => {
@@ -552,9 +552,7 @@ pub fn read(source: &str, limits: XmlStreamLimits) -> OdfResult<Vec<Master>> {
             Event::End(element) if active_master.is_some() => {
                 if let Some(active) = active_region.as_mut() {
                     if text_element && matches!(element.local_name().as_ref(), b"p" | b"h") {
-                        if let Some(mut state) = active.whitespace.take() {
-                            state.finish(&mut active.text);
-                        }
+                        active.in_paragraph = false;
                     }
                     active.depth = active.depth.checked_sub(1).ok_or_else(|| {
                         Error::InvalidFormat("invalid header/footer nesting".to_string())
@@ -682,8 +680,8 @@ fn namespaced_attr(
 
 impl RegionBuilder {
     fn push(&mut self, value: &str) {
-        if let Some(state) = &mut self.whitespace {
-            state.push(&mut self.text, value);
+        if self.in_paragraph {
+            self.text.push_str(value);
         }
     }
 
@@ -694,8 +692,8 @@ impl RegionBuilder {
                 self.text.push('\n');
             }
             self.seen_paragraph = true;
-            self.whitespace = Some(Whitespace::Literal);
-        } else if let Some(state) = &mut self.whitespace {
+            self.in_paragraph = true;
+        } else if self.in_paragraph {
             let (ch, n) = match local.as_ref() {
                 b"s" => (
                     ' ',
@@ -703,14 +701,9 @@ impl RegionBuilder {
                 ),
                 b"tab" => ('\t', 1),
                 b"line-break" => ('\n', 1),
-                b"span" | b"a" => return Ok(()),
-                _ => {
-                    // A field occupies a position even without cached text.
-                    *state = Whitespace::Content;
-                    return Ok(());
-                },
+                _ => return Ok(()),
             };
-            state.explicit(&mut self.text, ch, n, &mut self.remaining)?;
+            push_control(&mut self.text, ch, n, &mut self.remaining)?;
         }
         Ok(())
     }

@@ -476,7 +476,7 @@ fn splitting_indented_repetitions_keeps_sibling_paragraphs() {
             assert_eq!(prop(&changed, &path, "value").as_deref(), Some("X"));
             assert_eq!(
                 prop(&changed, &format!("/Data/A{row}"), "value").as_deref(),
-                Some("café b")
+                Some("café\nb")
             );
             for col in ["B", "D"] {
                 assert_eq!(

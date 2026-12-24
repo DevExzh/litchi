@@ -11,7 +11,7 @@ use crate::model::source::CellRange;
 use crate::model::structure::Visibility;
 use litchi_core::{Error, Result, xml::escape_xml};
 use litchi_odf_common::leniency::{ContentDefect, DefectLocation, ToleranceReport};
-use litchi_odf_common::text::{Whitespace, space_count};
+use litchi_odf_common::text::{push_control, space_count};
 use litchi_odf_common::{ResolvedReader, XmlStreamLimits};
 use quick_xml::{
     XmlVersion,
@@ -408,7 +408,6 @@ struct OpenCell {
     text: String,
     paragraph_count: usize,
     paragraph_open: bool,
-    whitespace: Whitespace,
     text_depth: usize,
     hyperlinks: Vec<Link>,
     open_hyperlink: Option<OpenHyperlink>,
@@ -506,9 +505,9 @@ impl OpenCell {
             }
         } else if self.paragraph_open && matches!(local, b"s" | b"tab" | b"line-break") {
             self.control(local, element, resolver, decoder, expansion)?;
-        } else if self.open_hyperlink.is_some() {
+        } else if self.open_hyperlink.is_some() && local != b"span" {
             return Err(Error::InvalidFormat(
-                "ODS cell hyperlinks may contain only text and whitespace".to_string(),
+                "ODS cell hyperlinks may contain only text and spans".to_string(),
             ));
         }
         self.text_depth = self.text_depth.checked_add(1).ok_or_else(|| {
@@ -526,7 +525,8 @@ impl OpenCell {
         expansion: &mut usize,
     ) -> Result<()> {
         let (ch, count) = match local {
-            b"s" => (' ', space_count(element, resolver, decoder)?),
+            // A damaged count stands for a single space.
+            b"s" => (' ', space_count(element, resolver, decoder).unwrap_or(1)),
             b"tab" => ('\t', 1),
             _ => ('\n', 1),
         };
@@ -536,9 +536,7 @@ impl OpenCell {
             ));
         }
         self.reserve(count)?;
-        self.whitespace
-            .explicit(&mut self.text, ch, count, expansion)?;
-        Ok(())
+        push_control(&mut self.text, ch, count, expansion)
     }
 
     fn handle_empty_text(
@@ -579,20 +577,26 @@ impl OpenCell {
             .map_err(|_| Error::InvalidFormat("ODS cell text allocation failed".to_string()))
     }
 
-    // Both readers consume UTF-8 XML. Collapsing raw whitespace already
-    // handles CR and CRLF, so no separate line-ending pass is needed.
+    /// Append character data of a paragraph. Calc keeps the raw white space
+    /// of a cell and so does this; indentation between the paragraphs is not
+    /// text. Both readers consume UTF-8 XML, where only CR and CRLF need XML
+    /// line ending normalization.
     fn append_data(&mut self, raw: &[u8]) -> Result<()> {
-        if self.paragraph_open && self.annotation_depth == 0 && self.note_depth == 0 {
-            self.reserve(raw.len())?;
-            if let [byte @ b'!'..=b'~'] = raw {
-                self.text.push(char::from(*byte));
-                self.whitespace.mark();
-            } else {
-                let value = std::str::from_utf8(raw).map_err(|error| {
-                    Error::InvalidFormat(format!("invalid ODS cell text: {error}"))
-                })?;
-                self.whitespace.push(&mut self.text, value);
-            }
+        if !self.in_paragraph_text() {
+            return Ok(());
+        }
+        self.reserve(raw.len())?;
+        if let [byte @ b' '..=b'~'] = raw {
+            self.text.push(char::from(*byte));
+            return Ok(());
+        }
+        let value = std::str::from_utf8(raw)
+            .map_err(|error| Error::InvalidFormat(format!("invalid ODS cell text: {error}")))?;
+        let mut lines = value.split('\r');
+        self.text.push_str(lines.next().unwrap_or_default());
+        for line in lines {
+            self.text.push('\n');
+            self.text.push_str(line.strip_prefix('\n').unwrap_or(line));
         }
         Ok(())
     }
@@ -601,20 +605,16 @@ impl OpenCell {
         let character = crate::xml_reference::decode(reference).map_err(|error| {
             Error::InvalidFormat(format!("invalid ODS XML character reference: {error}"))
         })?;
-        // Earlier spreadsheet writers also stored tabs and line endings
-        // as character references, distinct from literal XML whitespace.
-        if matches!(character, '\r' | '\t' | '\n')
-            && self.paragraph_open
-            && self.annotation_depth == 0
-            && self.note_depth == 0
-        {
-            self.reserve(1)?;
+        // A referenced CR is data, not a line ending to normalize.
+        if self.in_paragraph_text() {
+            self.reserve(character.len_utf8())?;
             self.text.push(character);
-            self.whitespace.mark();
-            return Ok(());
         }
-        let mut encoded = [0_u8; 4];
-        self.append_data(character.encode_utf8(&mut encoded).as_bytes())
+        Ok(())
+    }
+
+    fn in_paragraph_text(&self) -> bool {
+        self.paragraph_open && self.annotation_depth == 0 && self.note_depth == 0
     }
 
     fn end_text(&mut self, local: &[u8]) -> Result<()> {
@@ -655,16 +655,6 @@ impl OpenCell {
                 return Err(Error::InvalidFormat(
                     "ODS cell paragraph closed while a hyperlink is open".to_string(),
                 ));
-            }
-            self.whitespace.finish(&mut self.text);
-            // A trailing raw space can belong to an already closed anchor.
-            for link in self.hyperlinks.iter_mut().rev() {
-                let range = link.range();
-                if range.end <= self.text.len() {
-                    break;
-                }
-                link.text.pop();
-                link.set_range(range.start.min(self.text.len())..self.text.len());
             }
             self.paragraph_open = false;
         }
@@ -872,7 +862,6 @@ fn parse_impl(
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
-                            whitespace: Whitespace::Literal,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
@@ -1858,7 +1847,6 @@ impl WorksheetHandler {
                             text: String::new(),
                             paragraph_count: 0,
                             paragraph_open: false,
-                            whitespace: Whitespace::Literal,
                             text_depth: 0,
                             hyperlinks: Vec::new(),
                             open_hyperlink: None,
