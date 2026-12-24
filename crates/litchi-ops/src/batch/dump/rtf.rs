@@ -26,7 +26,7 @@ pub(super) fn table(out: &mut Out, node: &Node<'_>, parent: &str) {
 }
 
 fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
-    let Some(table) = node.replay_table() else {
+    let Some((table, body)) = node.replay_table() else {
         return false;
     };
     let Some(first) = table.rows().first() else {
@@ -48,9 +48,13 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     let mut extra = Vec::new();
     let mut props = Props::new();
     let mut widths = String::new();
-    let mut last = first.geometry().left_edge_twips().unwrap_or(0);
+    let left = first.geometry().left_edge_twips().unwrap_or(0);
+    let mut last = left;
     for c in first.cells() {
-        let Some(edge) = c.right_boundary().filter(|&e| e > last && e <= 31680) else {
+        let Some(edge) = c
+            .right_boundary()
+            .filter(|&e| e > last && e.saturating_sub(left) <= 31680)
+        else {
             widths.clear();
             break;
         };
@@ -60,10 +64,7 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
         widths.push_str(&edge.saturating_sub(last).to_string());
         last = edge;
     }
-    if !widths.is_empty()
-        && first.cell_count() == cols
-        && first.geometry().left_edge_twips().unwrap_or(0) >= 0
-    {
+    if !widths.is_empty() && first.cell_count() == cols {
         props.push(Key::wire("colWidths"), widths);
     } else {
         exact = false;
@@ -123,9 +124,18 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
     }
     let state = &mut out.rtf_tables;
     let edits = state.edits + 1 + usize::from(!extra.is_empty());
+    // RTF history retains the two source snapshots and a copy of each
+    // endpoint in a structural patch. Include body text (Unicode escapes)
+    // and paragraph/run controls in every edit, even for tiny tables.
     let bytes = state.bytes.saturating_add(size);
+    let overhead = out.items.len().saturating_mul(512);
+    let snapshot = bytes
+        .saturating_add(body.saturating_mul(10))
+        .saturating_add(overhead);
+    let events = bytes / 4 + body + overhead / 4;
     if out.items.len() + 1 + extra.len() > limits.max_operations()
-        || bytes.saturating_mul(edits) > limits.max_snapshot_bytes() / 8
+        || snapshot.saturating_mul(edits) > limits.max_snapshot_bytes() / 8
+        || events >= litchi_rtf::SourceLimits::default().max_events()
     {
         return false;
     }

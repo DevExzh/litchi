@@ -147,6 +147,7 @@ fn table(
                         text.len(),
                         limits.max_staged_bytes(),
                     )?;
+                    let mut staged = text.len();
                     for line in text.split(';') {
                         if data.len() >= 65_536 {
                             return Err(invalid());
@@ -156,6 +157,8 @@ fn table(
                         if cells.len() > MAX_TABLE_CELLS_PER_ROW {
                             return Err(invalid());
                         }
+                        staged = staged.saturating_add(cells.len() * 48);
+                        bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
                         data.push(cells);
                     }
                 },
@@ -165,19 +168,26 @@ fn table(
         };
         parse().map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
     }
+    let conflict = |key: &'static str| {
+        let name = props
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map_or(key, |(k, _)| k.as_str());
+        invalid().with_property_wire(name.to_owned())
+    };
     let n = data.iter().map(Vec::len).max();
     let cols = cols
         .or_else(|| (!widths.is_empty()).then_some(widths.len()))
         .or(n)
         .ok_or_else(|| missing("cols"))?;
     if !widths.is_empty() && widths.len() != cols {
-        return Err(invalid().with_property_wire("colWidths"));
+        return Err(conflict("colWidths"));
     }
     let rows = rows
         .or_else(|| (!data.is_empty()).then_some(data.len()))
         .ok_or_else(|| missing("rows"))?;
     if rows < data.len() || n.is_some_and(|v| v > cols) {
-        return Err(invalid().with_property_wire("data"));
+        return Err(conflict("data"));
     }
     if widths.is_empty() {
         widths.resize(cols, 8640 / cols as u16);
@@ -192,7 +202,8 @@ fn table(
     })?)
 }
 
-fn cell<'a>(props: &'a Props<'_>) -> Result<(&'a str, u16)> {
+fn cell<'a>(props: &'a Props<'_>, right: i32) -> Result<(&'a str, u16)> {
+    let space = 31680i32.saturating_sub(right).clamp(0, 31680) as u16;
     let mut width = None;
     let mut text = None;
     for (key, value) in props.iter() {
@@ -217,14 +228,18 @@ fn cell<'a>(props: &'a Props<'_>) -> Result<(&'a str, u16)> {
             {
                 return Err(err(unsupported()));
             }
-            width = Some(super::width(s.strip_suffix("dxa").unwrap_or(s)).map_err(err)?);
+            let n = super::width(s.strip_suffix("dxa").unwrap_or(s)).map_err(err)?;
+            if n > space {
+                return Err(err(unsupported()));
+            }
+            width = Some(n);
         } else if key.eq_ignore_ascii_case("text") || key.eq_ignore_ascii_case("width") {
             return Err(err(invalid()));
         } else {
             return Err(err(unsupported()));
         }
     }
-    Ok((text.unwrap_or_default(), width.unwrap_or(1440)))
+    Ok((text.unwrap_or_default(), width.unwrap_or(1440.min(space))))
 }
 
 pub(in crate::format::rtf::write) fn add(
@@ -278,7 +293,17 @@ pub(in crate::format::rtf::write) fn add(
             )
         },
         (Kind::Cell, Item::Row { table, row, value }) if end => {
-            let (text, width) = cell(props)?;
+            let right = value
+                .cells()
+                .last()
+                .and_then(|c| c.right_boundary())
+                .unwrap_or(0);
+            let (text, width) = cell(props, right)?;
+            bound(
+                LimitKind::StagedBytes,
+                text.len(),
+                limits.max_staged_bytes(),
+            )?;
             (
                 native_edit(file, limits)?
                     .commit_table_change(TableChange::Cell(table, row, text, width))?,
@@ -317,9 +342,9 @@ pub(in crate::format::rtf::write) fn remove(
 }
 
 impl<'f> Node<'f> {
-    pub(crate) fn replay_table(&self) -> Option<&'f litchi_rtf::table::Table<'f>> {
+    pub(crate) fn replay_table(&self) -> Option<(&'f litchi_rtf::table::Table<'f>, usize)> {
         match self.item {
-            Item::Table { value, .. } => Some(value),
+            Item::Table { value, .. } => Some((value, self.doc.0.package.body().len())),
             _ => None,
         }
     }

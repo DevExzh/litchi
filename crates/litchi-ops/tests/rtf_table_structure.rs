@@ -250,3 +250,19 @@ fn plain_paragraph_batches_end_before_the_table() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn dump_counts_body_history_for_each_table() {
+    let body = "x".repeat(200_000);
+    let tables = r"\trowd\cellx1440\intbl A\cell\row\pard\par ".repeat(80);
+    let source = open_bytes(format!(r"{{\rtf1\ansi {body}\par {tables}}}").into_bytes()).unwrap();
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("table"))
+            .count()
+            < 60
+    );
+}
