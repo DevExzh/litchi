@@ -324,3 +324,37 @@ fn runs_yield_to_pictures_before_sheet_protection() {
         assert!(assigns(&out.items[end - 3], "src"));
     }
 }
+
+#[test]
+fn oversized_picture_does_not_displace_runs() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==").unwrap();
+    png.resize(3 * 1024 * 1024, 0);
+    let file = crate::create(FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    format!("data:image/png;base64,{}", STANDARD.encode(png)),
+                )
+                .prop(Key::wire("anchor"), "C2"),
+        )
+        .unwrap()
+        .file;
+    let crate::File::Xls(book) = &file else {
+        panic!()
+    };
+    let mut out = Out::new(FileFormat::Xls);
+    out.xls_runs.present = true;
+    assert!(!super::super::xls_pictures::emit(
+        &mut out, book, 1, 0, 0, 0
+    ));
+    assert_eq!(out.warnings.len(), 1);
+    assert!(
+        out.warnings[0]
+            .message()
+            .contains("pictures beyond replay limits")
+    );
+}
