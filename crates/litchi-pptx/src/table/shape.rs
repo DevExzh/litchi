@@ -4,6 +4,7 @@
 //! compact byte spans are allocated while indexing, so reading a large table
 //! does not duplicate its XML subtrees.
 
+mod gradient;
 mod opacity;
 pub(crate) use opacity::opacity_byte;
 
@@ -1607,6 +1608,7 @@ impl<'a> Cell<'a> {
         let xml = self.xml()?;
         if memchr::memmem::find(xml, b"ln").is_some()
             || memchr::memmem::find(xml, b"vert").is_some()
+            || memchr::memmem::find(xml, b"gradFill").is_some()
         {
             // The source reader above owns the public value and its errors.
             // Extra fields can be absent on otherwise readable cells.
@@ -1659,6 +1661,9 @@ impl<'a> Cell<'a> {
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
                 if path.len() == 2 {
+                    if !empty && local == b"gradFill" && properties.fill.is_none() {
+                        properties.fill = gradient::read(reader.clone());
+                    }
                     line = CellEdge::from_local(&local)
                         .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
                 } else if let Some((edge, stroke)) = &mut line {

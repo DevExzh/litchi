@@ -219,7 +219,7 @@ fn typed_refusals_leave_the_handle_unchanged() {
     );
     assert_eq!(
         code(file.set(RUN, props! { litchi_ops::Key::wire("color") => "accent1" })),
-        Some(Code::UnsupportedCapability)
+        Some(Code::UnsupportedProperty)
     );
     assert_eq!(
         code(file.set(
@@ -850,4 +850,22 @@ fn trailing_alpha_round_trips_through_run_and_cell_paints() {
             assert_eq!(prop(&opaque, path, key).as_deref(), Some("#1256AB"));
         }
     }
+}
+
+#[test]
+fn two_color_cell_gradient_preserves_its_angle() {
+    use litchi_ops::Key;
+    let original = open(&fixture(), false);
+    let set = |file: &File, fill: &str| file.set(CELL, props! {Key::wire("fill")=>fill}).unwrap();
+    let deck = reopen(&set(&original, "FF0000-0000FF-90"), false);
+    let value = prop(&deck, CELL, "fill").unwrap();
+    assert_eq!(value, "linear;FF0000;0000FF;90");
+    assert_eq!(
+        set(&deck, &value).to_bytes().unwrap(),
+        deck.to_bytes().unwrap()
+    );
+    assert_eq!(
+        prop(&set(&deck, "ABCDEF"), CELL, "fill").as_deref(),
+        Some("#ABCDEF")
+    );
 }

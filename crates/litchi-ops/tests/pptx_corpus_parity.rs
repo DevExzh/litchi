@@ -143,7 +143,7 @@ fn shape_fill_and_geometry_set_read_back_and_repeat_as_no_ops() {
             file.set(SHAPE, props! { litchi_ops::Key::wire("fill") => "accent1" })
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }

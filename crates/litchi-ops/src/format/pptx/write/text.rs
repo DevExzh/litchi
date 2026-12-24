@@ -1084,7 +1084,7 @@ fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
             (value.alpha() != 255).then_some(value.alpha()),
         )),
         _ => Err(error(
-            Code::UnsupportedCapability,
+            Code::UnsupportedProperty,
             "only RGB colours without transforms are writable",
         )
         .with_suggestion("use a hex colour such as 1F4E79")),
@@ -1225,11 +1225,27 @@ pub(in crate::format::pptx) fn admit_for<const N: usize, const A: usize>(
             values.fill = Some(Some(CellFill::None));
             continue;
         }
+        if matches!(entry.access, crate::registry::Access::Set(TextSetter::Fill))
+            && let Some(text) = value.as_text()
+            && text.contains(['-', ';'])
+            && let Some((colors, positions, angle)) = super::super::style::gradient(text, true)
+        {
+            let ([a, b], []) = (colors.as_slice(), positions.as_slice()) else {
+                return Err(error(
+                    Code::UnsupportedProperty,
+                    "cell gradients require two endpoint colors",
+                )
+                .with_property_wire(key.as_str()));
+            };
+            values.fill = Some(Some(CellFill::Linear([*a, *b], angle)));
+            continue;
+        }
         let rgba = super::paint::input(entry.spec.ty, value);
         let value = rgba.as_ref().unwrap_or(value);
-        entry.prepare(operation, value, |setter, value| {
+        let prepared = entry.prepare(operation, value, |setter, value| {
             values.stage(setter, value, limits)
-        })?;
+        });
+        prepared.map_err(|e| super::property_error(e, key.as_str()))?;
     }
     Ok(values)
 }

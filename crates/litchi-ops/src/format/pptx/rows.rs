@@ -310,7 +310,7 @@ impl TableOptions {
             seen |= bit;
             let rgba = super::write::paint::input(entry.spec.ty, value);
             let value = rgba.as_ref().unwrap_or(value);
-            entry.prepare(operation, value, |setter, value| {
+            let prepared = entry.prepare(operation, value, |setter, value| {
                 match (setter, value) {
                     (TableSetter::Rows, Some(Scalar::Int(value))) => options.rows = Some(value),
                     (TableSetter::Cols, Some(Scalar::Int(value))) => options.cols = Some(value),
@@ -378,7 +378,8 @@ impl TableOptions {
                     _ => {},
                 }
                 Ok(())
-            })?;
+            });
+            prepared.map_err(|e| super::write::property_error(e, key.as_str()))?;
         }
         if matches!(operation, Operation::Set) && seen == 0 {
             return Err(error(Code::MissingProperty, "nothing to set"));

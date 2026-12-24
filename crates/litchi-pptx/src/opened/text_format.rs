@@ -186,6 +186,8 @@ pub enum CellFill {
     Rgb(Rgb),
     /// A solid RGB colour with an opacity byte.
     Rgba(Rgb, u8),
+    /// A two-stop scaled linear gradient with a clockwise angle in degrees.
+    Linear([litchi_drawingml::chart::edit::formatting::Color; 2], u16),
     /// A solid theme colour (`a:solidFill/a:schemeClr`).
     Scheme(litchi_drawingml::color::Scheme),
     /// No fill (`a:noFill`).
@@ -1900,8 +1902,12 @@ fn same_cell_fill(
     })
 }
 
-fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
-    match fill {
+fn cell_fill(prefix: &[u8], fill: CellFill, strict: bool) -> Result<Vec<u8>> {
+    Ok(match fill {
+        CellFill::Linear(colors, angle) => {
+            litchi_drawingml::fill::linear_xml(prefix, &colors, &[], angle, strict, false)?
+                .into_bytes()
+        },
         CellFill::Rgb(color) => srgb_fill(prefix, color),
         CellFill::Rgba(color, alpha) => rgb_element(prefix, "solidFill", color, Some(alpha)),
         CellFill::Scheme(scheme) => {
@@ -1923,7 +1929,7 @@ fn cell_fill(prefix: &[u8], fill: CellFill) -> Vec<u8> {
             output.extend_from_slice(b"/>");
             output
         },
-    }
+    })
 }
 
 fn typeface(prefix: &[u8], local: &str, face: &str) -> Vec<u8> {
@@ -3943,7 +3949,9 @@ fn rewrite_scoped_cell(
         {
             changes.push(ChildChange {
                 rank: 7,
-                bytes: fill.map(|fill| cell_fill(prefix, fill)),
+                bytes: fill
+                    .map(|fill| cell_fill(prefix, fill, properties.strict))
+                    .transpose()?,
             });
         }
         let margins: Vec<Option<String>> = properties
