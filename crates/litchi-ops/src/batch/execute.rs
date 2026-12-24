@@ -554,9 +554,7 @@ impl File {
                             // A closing prior run already carries its originating
                             // wire index. Do not reattribute it to the next item.
                             Err(error) if error.item().is_some() => return Err(error),
-                            // Runs admit every property before staging, so a
-                            // refusal is this item's own and nothing of it was
-                            // staged: retry it alone, skipping what is refused.
+                            // Keep the remaining keys in this native run if possible.
                             Err(error)
                                 if unsupported == Unsupported::Warn
                                     && (error.code() == Code::UnsupportedProperty
@@ -564,9 +562,23 @@ impl File {
                                         || style_warning(&item, self.format(), &error)
                                             .is_some()) =>
                             {
+                                if let Some(applied) = warnings::retry_join(
+                                    self.format(),
+                                    edit,
+                                    path,
+                                    props,
+                                    index,
+                                    error,
+                                )? {
+                                    results.push(ItemResult::Applied(applied));
+                                    continue;
+                                }
                                 None
                             },
-                            Err(error) => return Err(error.with_item(index)),
+                            Err(error) => {
+                                edit.flush_pending()?;
+                                return Err(error.with_item(index));
+                            },
                         }
                     },
                     Verb::Remove if coalesce => {

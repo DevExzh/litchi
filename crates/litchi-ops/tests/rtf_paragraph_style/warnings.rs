@@ -63,6 +63,33 @@ fn check(
 }
 
 #[test]
+fn reduced_run_assignments_stay_in_one_commit() {
+    let file = open_bytes(PLAIN).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for key in ["kern", "bold"] {
+        let items = ["/body/p[1]/r[1]", "/body/p[2]/r[1]"].map(|path| {
+            set(
+                path,
+                &[
+                    ("Unknown", "1"),
+                    (key, if key == "kern" { "20" } else { "true" }),
+                ],
+            )
+        });
+        let edit = file.batch_with(&items, &options).unwrap();
+        assert_eq!(edit.diagnostics().commits(), 1);
+        for (i, result) in edit.value().iter().enumerate() {
+            let ItemResult::Applied(applied) = result else {
+                panic!()
+            };
+            assert!(applied.changed);
+            assert_eq!(applied.warnings[0].item(), Some(i));
+            assert_eq!(applied.warnings[0].property_wire(), Some("Unknown"));
+        }
+    }
+}
+
+#[test]
 fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     let fill = ("FiLl", "FF0000");

@@ -47,6 +47,50 @@ pub(super) fn apply_item(
     Ok(result)
 }
 
+/// A join rejects an unsupported key before staging any part of this
+/// command. Offer the reduced set to the same run. If it cannot join,
+/// ordinary dispatch retries the original item with its full warning policy.
+pub(super) fn retry_join(
+    format: Option<litchi_core::FileFormat>,
+    edit: &mut Edit,
+    path: &str,
+    props: &Props<'_>,
+    index: usize,
+    mut error: Error,
+) -> Result<Option<Applied>> {
+    let mut warnings = Vec::new();
+    let mut remaining = None;
+    loop {
+        if error.item().is_some() {
+            return Err(error);
+        }
+        let Some(rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
+        else {
+            return Ok(None);
+        };
+        warnings.push(error.with_item(index));
+        let changed = if rest.is_empty() {
+            false
+        } else {
+            match edit.coalesce_set(path, &rest, index) {
+                Ok(Some(changed)) => changed,
+                Ok(None) => return Ok(None),
+                Err(next) => {
+                    remaining = Some(rest);
+                    error = next;
+                    continue;
+                },
+            }
+        };
+        return Ok(Some(Applied {
+            path: None,
+            changed,
+            warnings: warnings.into_boxed_slice(),
+            found: 0,
+        }));
+    }
+}
+
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its
 /// properties with `unsupported_property`, drop that property (every
 /// assignment of it) and run again. Each attempt is isolated, so only the
