@@ -735,7 +735,7 @@ pub const FIT_TEXT: PropKey<bool> = PropKey::new("fitText");
 /// `fitToPage` (string): sheet in xlsb, xlsx.
 pub const FIT_TO_PAGE: PropKey<Text> = PropKey::new("fitToPage");
 
-/// `fldLock` (bool, read only): field in doc, docx, odm, odt, oth, rtf.
+/// `fldLock` (bool): field in doc, docx, odm, odt, oth, rtf.
 pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 
 /// `flip` (string): picture, shape in ods, xls, xlsb, xlsx.
@@ -894,7 +894,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, footnote, group, permEnd, permStart, picture, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
+/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, field, footnote, group, permEnd, permStart, picture, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `image` (string): shape in ppt.
@@ -1896,13 +1896,13 @@ pub const STYLE_NAME: PropKey<Text> = PropKey::new("styleName");
 /// `subject` (string): document, drawing, metadata, presentation, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const SUBJECT: PropKey<Text> = PropKey::new("subject");
 
-/// `subscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odp, ods, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `subscript` (bool): cell, field, heading, paragraph, range, run, style in doc, docx, odm, odp, ods, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
 /// `subtitle` (string): chart in odc.
 pub const SUBTITLE: PropKey<Text> = PropKey::new("subtitle");
 
-/// `superscript` (bool): cell, heading, paragraph, range, run, style in doc, docx, odm, odp, ods, odt, oth, ppt, rtf, xls, xlsb, xlsx.
+/// `superscript` (bool): cell, field, heading, paragraph, range, run, style in doc, docx, odm, odp, ods, odt, oth, ppt, rtf, xls, xlsb, xlsx.
 pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
 /// `suppressAutoHyphens` (bool): paragraph, style in doc, docx.
@@ -5228,7 +5228,7 @@ pub mod field {
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FIELD_TYPE: PropKey<Text> = PropKey::new("fieldType");
 
-    /// `fldLock` (bool, read only), scoped to the `field` element.
+    /// `fldLock` (bool), scoped to the `field` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 
@@ -5240,6 +5240,10 @@ pub mod field {
     /// Declared by docx.
     pub const HYPERLINK: PropKey<bool> = PropKey::new("hyperlink");
 
+    /// `id` (string), scoped to the `field` element.
+    /// Declared by docx.
+    pub const ID: PropKey<Text> = PropKey::new("id");
+
     /// `instruction` (string), scoped to the `field` element.
     /// Declared by doc, docx, rtf.
     pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
@@ -5248,6 +5252,14 @@ pub mod field {
     /// Declared by docx, odm, odt, oth.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `subscript` (bool), scoped to the `field` element.
+    /// Declared by docx.
+    pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
+
+    /// `superscript` (bool), scoped to the `field` element.
+    /// Declared by docx.
+    pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
+
     /// `text` (string), scoped to the `field` element.
     /// Declared by docx.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
@@ -5255,6 +5267,10 @@ pub mod field {
     /// `trueText` (string), scoped to the `field` element.
     /// Declared by docx.
     pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
+
+    /// `vertAlign` (enum), scoped to the `field` element.
+    /// Declared by docx.
+    pub const VERT_ALIGN: PropKey<tokens::field::VertAlign> = PropKey::new("vertAlign");
 }
 
 /// The `fill.*` properties.
