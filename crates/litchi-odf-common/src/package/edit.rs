@@ -1,7 +1,7 @@
 //! Bounded package reconstruction primitives shared by ODF family editors.
 
 mod pictures;
-pub use pictures::append_pictures;
+pub use pictures::{append_pictures, prune_pictures};
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
@@ -185,7 +185,7 @@ fn replace_content_xml_with_mode(
             constants::ODF_CONTENT,
             replacement,
             verify_payloads,
-            Vec::new(),
+            None,
         ) {
             return Ok(bytes);
         }
@@ -231,7 +231,7 @@ pub fn replace_content_xml_spliced(
     if source.get_file(constants::ODF_CONTENT)? == replacement {
         return Ok(source.as_bytes().to_vec());
     }
-    if let Some(bytes) = preserve(source, &path, replacement, false, Vec::new()) {
+    if let Some(bytes) = preserve(source, &path, replacement, false, None) {
         return Ok(bytes);
     }
     rebuild_package(
@@ -262,7 +262,7 @@ pub fn replace_styles_xml_spliced(
     if path != constants::ODF_STYLES {
         return invalid("expected a styles.xml publication");
     }
-    preserve(source, &path, replacement, false, Vec::new()).ok_or_else(|| {
+    preserve(source, &path, replacement, false, None).ok_or_else(|| {
         Error::Unsupported("cannot preserve ZIP members during this style edit".into())
     })
 }
@@ -299,7 +299,7 @@ pub fn replace_chart_content(
     if source.get_file(path)? == xml.as_bytes() {
         return Ok(source.as_bytes().to_vec());
     }
-    preserve(source, path, xml.as_bytes().to_vec(), true, Vec::new()).ok_or_else(|| {
+    preserve(source, path, xml.as_bytes().to_vec(), true, None).ok_or_else(|| {
         let reason = if package
             .files()
             .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
@@ -317,7 +317,7 @@ fn preserve(
     member: &str,
     replacement: Vec<u8>,
     verify_payloads: bool,
-    additions: Vec<RegeneratedEntry>,
+    pictures: Option<pictures::Change<'_>>,
 ) -> Option<Vec<u8>> {
     let mut replacement = Some(replacement);
     let package = source.package().ok()?;
@@ -394,6 +394,9 @@ fn preserve(
                     .compression_method(compression),
             });
             replaced = true;
+        } else if matches!(&pictures, Some(pictures::Change::Remove(paths)) if paths.contains(name))
+        {
+            plan.push(PreservationAction::Omit(preserved.id()));
         } else {
             plan.push(PreservationAction::Copy(preserved.id()));
         }
@@ -401,8 +404,10 @@ fn preserve(
     if records.next_entry().ok()?.is_some() || !replaced {
         return None;
     }
-    for addition in additions {
-        plan.try_append(addition).ok()?;
+    if let Some(pictures::Change::Append(additions)) = pictures {
+        for addition in additions {
+            plan.try_append(addition).ok()?;
+        }
     }
     index.write_to(&plan, Vec::new()).ok()
 }
