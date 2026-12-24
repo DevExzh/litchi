@@ -18,7 +18,7 @@ pub(crate) enum Setter {
     /// `draw:name` of an object or page.
     Name,
     Page(super::slide::Setting),
-    Connector(usize),
+    Connector(u8),
     Alt,
     Source,
     Crop(u8),

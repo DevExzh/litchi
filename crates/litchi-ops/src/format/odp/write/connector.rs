@@ -20,7 +20,8 @@ pub(super) struct Request {
 }
 
 impl Request {
-    pub(super) fn stage(&mut self, i: usize, value: Option<Scalar<'_>>) -> Result<()> {
+    pub(super) fn stage(&mut self, i: u8, value: Option<Scalar<'_>>) -> Result<()> {
+        let i = usize::from(i);
         let invalid = || Error::new(Code::InvalidValue, "invalid connector property");
         match (i, value) {
             (0 | 1, Some(Scalar::Text(s))) => self.targets[i] = Some(s.to_owned()),
@@ -151,6 +152,23 @@ fn attachments(
         let shape = &objects[n];
         if object.is_some_and(|o| std::ptr::eq(o, shape)) {
             return Err(invalid(key, "a connector cannot attach to itself"));
+        }
+        if let Some(id) = shape.id() {
+            let ids = file.0.connector_ids.get_or_init(|| {
+                let mut ids = std::collections::HashMap::new();
+                for target in scene.pages().iter().flat_map(|p| p.objects()) {
+                    if let Some(id) = target.id() {
+                        *ids.entry(id.to_owned()).or_default() += 1;
+                    }
+                }
+                ids
+            });
+            if ids.get(id) != Some(&1) || !scene.can_attach_connector(xml, shape) {
+                return Err(refuse(
+                    key,
+                    "the target needs a unique, consistent drawing ID",
+                ));
+            }
         }
         if sites[i].is_some_and(|n| n > 3) {
             return Err(refuse(

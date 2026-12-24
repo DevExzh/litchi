@@ -58,6 +58,8 @@ struct OdpState {
     odf_options: litchi_odf_common::OpenOptions,
     /// The scene index of the owner's `content.xml`, built on first use.
     scene: OnceLock<Scene>,
+    /// Top-level shape IDs are needed only when connecting named targets.
+    connector_ids: OnceLock<std::collections::HashMap<String, usize>>,
     /// Only internal drawing links need a name-to-page index.
     page_names: OnceLock<std::collections::HashMap<String, usize>>,
     #[cfg(feature = "markdown")]
@@ -190,6 +192,7 @@ impl Odp {
             origin,
             odf_options,
             scene: OnceLock::new(),
+            connector_ids: OnceLock::new(),
             page_names: OnceLock::new(),
             #[cfg(feature = "markdown")]
             markdown_slides: OnceLock::new(),
@@ -230,6 +233,7 @@ impl Odp {
                 origin,
                 odf_options: shared.odf_options,
                 scene: OnceLock::new(),
+                connector_ids: OnceLock::new(),
                 page_names: OnceLock::new(),
                 #[cfg(feature = "markdown")]
                 markdown_slides: OnceLock::new(),

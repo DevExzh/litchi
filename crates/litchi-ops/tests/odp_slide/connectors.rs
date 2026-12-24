@@ -281,3 +281,31 @@ fn changing_a_target_reapplies_the_requested_site_in_either_order() {
         }
     }
 }
+
+#[test]
+fn ambiguous_target_does_not_hide_valid_properties() {
+    for ids in [r#"d:id="other" xml:id="conflict""#, r#"xml:id="b""#] {
+        let shapes = SHAPES.replace("d:name=\"A\"", &format!(r#"{ids} d:name="A""#));
+        let data = FLAT.replace(
+            "<p:notes>",
+            &format!(
+                r#"{shapes}
+            <d:line svg:x1="1cm" svg:y1="2cm" svg:x2="5cm" svg:y2="4cm"/><p:notes>"#
+            ),
+        );
+        for file in presentations(&data) {
+            let mut item = set("FrOm", "3");
+            item.props
+                .as_mut()
+                .unwrap()
+                .push(litchi_ops::Key::wire("name"), "Link");
+            let error = file.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some("FrOm"));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let saved = file.apply_with(&item, &warn).unwrap();
+            check(saved.file(), PATH, "name", "Link");
+            assert!(!xml(saved.file()).contains("start-shape"));
+        }
+    }
+}

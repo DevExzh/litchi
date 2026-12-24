@@ -36,6 +36,16 @@ impl Scene {
         Some([a?, b?, c?, d?])
     }
 
+    /// Whether the target's existing drawing ID can be used as an XML IDREF.
+    #[must_use]
+    pub fn can_attach_connector(&self, xml: &str, target: &Object) -> bool {
+        let Some(id) = target.id() else { return true };
+        xml.get(target.start_tag.clone()).is_some_and(|tag| {
+            property_value(tag, "xml", "id").is_none_or(|value| value == id)
+                && crate::model::media::validate_ncname(id, "connector target").is_ok()
+        })
+    }
+
     /// Whether the root declares the namespaces needed to place a connector.
     #[must_use]
     pub fn can_route_connector(&self) -> bool {
@@ -85,13 +95,12 @@ impl Planner<'_> {
             .ok_or_else(|| invalid("missing connector target"))?;
         let tag = &self.xml[target.start_tag.clone()];
         let id = if let Some(id) = target.id() {
-            if let Some(xml_id) = property_value(tag, "xml", "id") {
-                if xml_id != id {
-                    return Err(unsupported("inconsistent drawing IDs"));
-                }
+            if !self.scene.can_attach_connector(self.xml, target) {
+                return Err(unsupported("inconsistent drawing IDs"));
+            }
+            if property_value(tag, "xml", "id").is_some() {
                 return Ok(id.to_owned());
             }
-            crate::model::media::validate_ncname(id, "connector target")?;
             id.to_owned()
         } else {
             if self.connector_ids.is_none() {
