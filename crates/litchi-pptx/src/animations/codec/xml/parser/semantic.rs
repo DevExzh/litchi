@@ -11,7 +11,7 @@ use super::super::semantic::{
 };
 use super::validation::{
     DIAGRAM_NS, MAX_ANIMATION_BUILDS, MAX_ANIMATIONS, MAX_PARAGRAPH_TEMPLATES,
-    MAX_PRESERVED_TIMING_BYTES, TimingValue, attribute, check_attribute_count,
+    MAX_PRESERVED_TIMING_BYTES, TimingValue, attribute, bool_attribute, check_attribute_count,
     direction_from_subtype, is_chartml_name, is_drawingml_name, is_known_ole_chart_program_id,
     is_namespace_name, is_presentationml_name, parse_build_auto_advance, parse_group_id,
     parse_progress, parse_shape_id, parse_timing_value, parse_xml_bool,
@@ -330,10 +330,7 @@ impl TimingParser {
                         .map(|value| GraphicDiagramBuildType::parse(&value))
                         .transpose()?
                         .unwrap_or_default();
-                    let reverse = attribute(element, b"rev", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let reverse = bool_attribute(element, b"rev", decoder)?.unwrap_or(false);
                     pending.mode = Some(GraphicBuildMode::Diagram {
                         build_type,
                         reverse,
@@ -345,10 +342,8 @@ impl TimingParser {
                         .map(|value| GraphicChartBuildType::parse(&value))
                         .transpose()?
                         .unwrap_or_default();
-                    let animate_background = attribute(element, b"animBg", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(true);
+                    let animate_background =
+                        bool_attribute(element, b"animBg", decoder)?.unwrap_or(true);
                     pending.mode = Some(GraphicBuildMode::Chart {
                         build_type,
                         animate_background,
@@ -510,10 +505,7 @@ impl TimingParser {
                         .map(|value| ParagraphBuildType::parse(&value))
                         .transpose()?
                         .unwrap_or_default();
-                    let ui_expand = attribute(element, b"uiExpand", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let ui_expand = bool_attribute(element, b"uiExpand", decoder)?.unwrap_or(false);
                     let build_level_attribute = attribute(element, b"bldLvl", decoder)?;
                     let build_level = build_level_attribute
                         .as_deref()
@@ -531,15 +523,10 @@ impl TimingParser {
                             "bldLvl is only supported when paragraph build type is p",
                         ));
                     }
-                    let animate_background = attribute(element, b"animBg", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let animate_background =
+                        bool_attribute(element, b"animBg", decoder)?.unwrap_or(false);
                     let auto_update_animate_background =
-                        attribute(element, b"autoUpdateAnimBg", decoder)?
-                            .map(|value| parse_xml_bool(&value))
-                            .transpose()?
-                            .unwrap_or(true);
+                        bool_attribute(element, b"autoUpdateAnimBg", decoder)?.unwrap_or(true);
                     let reverse_attribute = attribute(element, b"rev", decoder)?;
                     let reverse = reverse_attribute
                         .as_deref()
@@ -572,10 +559,7 @@ impl TimingParser {
                         self.paragraph_build_index = Some(self.sequence.paragraph_builds.len() - 1);
                     }
                 } else if kind == 2 {
-                    let ui_expand = attribute(element, b"uiExpand", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let ui_expand = bool_attribute(element, b"uiExpand", decoder)?.unwrap_or(false);
                     let build_type = attribute(element, b"bld", decoder)?
                         .map(|value| DiagramBuildType::parse(&value))
                         .transpose()?
@@ -595,10 +579,7 @@ impl TimingParser {
                             "graphical-object build is missing its content choice",
                         ));
                     }
-                    let ui_expand = attribute(element, b"uiExpand", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let ui_expand = bool_attribute(element, b"uiExpand", decoder)?.unwrap_or(false);
                     self.pending_graphic_build = Some(PendingGraphicBuild {
                         depth,
                         shape_id,
@@ -608,18 +589,13 @@ impl TimingParser {
                         mode: None,
                     });
                 } else if kind == 4 {
-                    let ui_expand = attribute(element, b"uiExpand", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(false);
+                    let ui_expand = bool_attribute(element, b"uiExpand", decoder)?.unwrap_or(false);
                     let build_type = attribute(element, b"bld", decoder)?
                         .map(|value| OleChartBuildType::parse(&value))
                         .transpose()?
                         .unwrap_or_default();
-                    let animate_background = attribute(element, b"animBg", decoder)?
-                        .map(|value| parse_xml_bool(&value))
-                        .transpose()?
-                        .unwrap_or(true);
+                    let animate_background =
+                        bool_attribute(element, b"animBg", decoder)?.unwrap_or(true);
                     self.sequence.ole_chart_builds.push(OleChartBuild {
                         shape_id,
                         group_id,
@@ -827,10 +803,7 @@ impl TimingParser {
                 let restart = attribute(element, b"restart", decoder)?
                     .map(|value| Restart::parse(&value))
                     .transpose()?;
-                let auto_reverse = attribute(element, b"autoRev", decoder)?
-                    .map(|value| parse_xml_bool(&value))
-                    .transpose()?
-                    .unwrap_or(false);
+                let auto_reverse = bool_attribute(element, b"autoRev", decoder)?.unwrap_or(false);
                 let repeat = attribute(element, b"repeatCount", decoder)?
                     .map(|value| {
                         Ok::<Repeat, Error>(match parse_timing_value(&value)? {
@@ -853,9 +826,7 @@ impl TimingParser {
                 let deceleration = attribute(element, b"decel", decoder)?
                     .map(|value| parse_progress(&value, "deceleration"))
                     .transpose()?;
-                let display = attribute(element, b"display", decoder)?
-                    .map(|value| parse_xml_bool(&value))
-                    .transpose()?;
+                let display = bool_attribute(element, b"display", decoder)?;
                 let repeat_duration = attribute(element, b"repeatDur", decoder)?
                     .map(|value| {
                         Ok::<Duration, Error>(match parse_timing_value(&value)? {
@@ -867,9 +838,7 @@ impl TimingParser {
                 let sync_behavior = attribute(element, b"syncBehavior", decoder)?
                     .map(|value| SyncBehavior::parse(&value))
                     .transpose()?;
-                let after_effect = attribute(element, b"afterEffect", decoder)?
-                    .map(|value| parse_xml_bool(&value))
-                    .transpose()?;
+                let after_effect = bool_attribute(element, b"afterEffect", decoder)?;
                 let time_filter = attribute(element, b"tmFilter", decoder)?
                     .map(|value| TimeFilter::parse(&value))
                     .transpose()?;

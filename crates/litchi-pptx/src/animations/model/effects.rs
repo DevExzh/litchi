@@ -69,6 +69,7 @@ impl Effect {
     /// Get the preset ID for this effect.
     /// These are defined in ECMA-376 Part 1.
     #[must_use]
+    #[inline(never)]
     pub fn preset_id(&self) -> u32 {
         match self {
             Effect::Appear => 1,
@@ -91,6 +92,7 @@ impl Effect {
     /// Get the preset class for this effect.
     /// Valid values: "entr" (entrance), "exit", "emph" (emphasis), "path", "verb", "mediacall"
     #[must_use]
+    #[inline(never)]
     pub fn preset_class(&self) -> &str {
         match self {
             // Entrance effects

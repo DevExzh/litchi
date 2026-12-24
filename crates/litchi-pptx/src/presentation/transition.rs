@@ -2340,6 +2340,7 @@ pub(crate) fn timing_position(xml: &[u8]) -> Result<usize> {
     Ok(layout.insertion)
 }
 
+#[inline(never)]
 pub(crate) fn presentation_is_protected(
     xml: &[u8],
     limits: crate::presentation_properties::metadata::protection::Limits,

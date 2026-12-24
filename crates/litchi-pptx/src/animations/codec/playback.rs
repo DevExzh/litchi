@@ -35,6 +35,7 @@ impl Playback {
 
 impl Sequence {
     /// Collect effects in document order with their paragraph, path and chart data.
+    #[inline(never)]
     pub fn into_playback(self) -> Vec<Playback> {
         let mut charts = HashMap::new();
         for (i, b) in self.graphic_builds.iter().enumerate() {
@@ -64,6 +65,7 @@ impl Sequence {
 }
 
 #[cold]
+#[inline(never)]
 pub(crate) fn unsupported() -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedContent,
@@ -74,6 +76,7 @@ pub(crate) fn unsupported() -> Error {
 
 const END: &str = "</p:childTnLst></p:cTn></p:par>";
 
+#[inline(never)]
 pub(crate) fn render(effects: &[Playback], limit: usize) -> Result<String> {
     if effects.is_empty() {
         return Ok(String::new());
