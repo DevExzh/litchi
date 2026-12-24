@@ -31,6 +31,9 @@
 //! # Ok::<(), litchi_drawingml::Error>(())
 //! ```
 
+mod formatting;
+pub use formatting::TextSettings;
+
 use std::fmt::{self, Write as _};
 
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
@@ -240,21 +243,6 @@ fn gap(value: u32) -> String {
     (f64::from(value) / 100.0).to_string()
 }
 
-/// A chart or axis title, as rich text (`cx:tx/cx:rich`): the form
-/// applications other than Excel read as well.
-fn write_title(xml: &mut BoundedXml, chart: bool, title: &str) {
-    let _ = write!(
-        xml,
-        r#"<cx:title{}><cx:tx><cx:rich><a:bodyPr/><a:p><a:r><a:t>{}</a:t></a:r></a:p></cx:rich></cx:tx></cx:title>"#,
-        if chart {
-            r#" pos="t" align="ctr" overlay="0""#
-        } else {
-            ""
-        },
-        Escaped(title)
-    );
-}
-
 fn write_level_text(xml: &mut BoundedXml, points: &[String]) {
     let _ = write!(xml, r#"<cx:lvl ptCount="{}">"#, points.len());
     for (index, point) in points.iter().enumerate() {
@@ -426,19 +414,11 @@ fn write_series(xml: &mut BoundedXml, spec: &Spec, index: usize, series: &Series
 fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     let kind = spec.variant().kind;
     let appearance = spec.appearance();
-    match kind {
-        Kind::Treemap | Kind::Sunburst => return,
-        Kind::Funnel => {
-            let _ = write!(
-                xml,
-                r#"<cx:axis id="0"><cx:catScaling gapWidth="{}"/><cx:tickLabels/></cx:axis>"#,
-                gap(appearance.gap_width.unwrap_or(6))
-            );
-            return;
-        },
-        _ => {},
+    if matches!(kind, Kind::Treemap | Kind::Sunburst) {
+        return;
     }
     let default_gap = match kind {
+        Kind::Funnel => 6,
         Kind::Waterfall => 50,
         Kind::BoxWhisker => 100,
         _ => 0,
@@ -449,9 +429,12 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
         gap(appearance.gap_width.unwrap_or(default_gap))
     );
     if let Some(title) = spec.category_axis_title() {
-        write_title(xml, false, title);
+        formatting::title(xml, spec, false, title);
     }
-    xml.push_str("<cx:tickLabels/></cx:axis>");
+    formatting::end_axis(xml, spec, false);
+    if kind == Kind::Funnel {
+        return;
+    }
     xml.push_str(r#"<cx:axis id="1"><cx:valScaling"#);
     if let Some(max) = appearance.axis_max {
         let _ = write!(xml, r#" max="{max}""#);
@@ -464,17 +447,25 @@ fn write_axes(xml: &mut BoundedXml, spec: &Spec) {
     }
     xml.push_str("/>");
     if let Some(title) = spec.value_axis_title() {
-        write_title(xml, false, title);
+        formatting::title(xml, spec, false, title);
     }
     if !appearance.hide_gridlines {
-        xml.push_str("<cx:majorGridlines/>");
+        formatting::gridlines(
+            xml,
+            "majorGridlines",
+            appearance.gridlines.as_ref().and_then(Option::as_ref),
+        );
     }
-    xml.push_str("<cx:tickLabels/></cx:axis>");
+    if let Some(line) = &appearance.minor_gridlines {
+        formatting::gridlines(xml, "minorGridlines", line.as_ref());
+    }
+    formatting::end_axis(xml, spec, true);
     if kind == Kind::Pareto {
         xml.push_str(concat!(
             r#"<cx:axis id="2"><cx:valScaling max="1" min="0"/>"#,
-            r#"<cx:units unit="percentage"/><cx:tickLabels/></cx:axis>"#
+            r#"<cx:units unit="percentage"/>"#
         ));
+        formatting::end_axis(xml, spec, false);
     }
 }
 
@@ -515,7 +506,7 @@ pub(crate) fn write_with_limits(
     }
     xml.push_str("</cx:chartData><cx:chart>");
     if let Some(title) = spec.title() {
-        write_title(&mut xml, true, title);
+        formatting::title(&mut xml, spec, true, title);
     }
     xml.push_str("<cx:plotArea><cx:plotAreaRegion>");
     for (index, series) in spec.series().iter().enumerate() {
@@ -731,9 +722,7 @@ impl Node {
     /// The text of a `cx:tx` (or `cx:title`): its `txData/v`, or the runs
     /// of its rich text.
     fn text_body(&self, limits: Limits) -> Result<Option<(Option<String>, String)>> {
-        let Some(tx) = self.child("tx") else {
-            return Ok(None);
-        };
+        let tx = self.child("tx").unwrap_or(self);
         if let Some(data) = tx.child("txData") {
             let formula = data.child("f").map(|f| f.text.clone());
             let Some(value) = data.child("v").map(|v| v.text.clone()) else {
@@ -741,7 +730,7 @@ impl Node {
             };
             return Ok(Some((formula, value)));
         }
-        let Some(rich) = tx.child("rich") else {
+        let Some(rich) = tx.child("rich").or_else(|| self.child("txPr")) else {
             return Ok(None);
         };
         let mut text = String::new();
@@ -1365,6 +1354,7 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
     {
         spec = spec.with_title(title);
     }
+    formatting::read(&mut spec, chart, plot_area);
     let data_of = |node: &Node| {
         let id = node
             .child("dataId")
@@ -1459,6 +1449,11 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
             appearance.axis_min = number(scaling, "min");
             appearance.major_unit = number(scaling, "majorUnit");
             appearance.hide_gridlines = axis.child("majorGridlines").is_none();
+            appearance.gridlines = axis
+                .child("majorGridlines")
+                .and_then(formatting::line)
+                .map(Some);
+            appearance.minor_gridlines = axis.child("minorGridlines").map(formatting::line);
             if let Some((_, title)) = axis
                 .child("title")
                 .map(|node| node.text_body(limits))
@@ -1551,12 +1546,23 @@ fn read_layout(
         Kind::Histogram | Kind::Pareto => {
             if let Some(binning) = layout.child("binning") {
                 let bins = Bins {
-                    count: binning
-                        .child("binCount")
-                        .and_then(|node| node.attribute("val")?.parse().ok()),
+                    count: binning.child("binCount").and_then(|node| {
+                        node.attribute("val")
+                            .unwrap_or(&node.text)
+                            .trim()
+                            .parse()
+                            .ok()
+                    }),
                     size: binning
                         .child("binSize")
-                        .and_then(|node| number(node, "val")),
+                        .and_then(|node| {
+                            node.attribute("val")
+                                .unwrap_or(&node.text)
+                                .trim()
+                                .parse::<f64>()
+                                .ok()
+                        })
+                        .filter(|v| v.is_finite()),
                     closed_left: binning.attribute("intervalClosed") == Some("l"),
                     overflow: number(binning, "overflow"),
                     underflow: number(binning, "underflow"),
