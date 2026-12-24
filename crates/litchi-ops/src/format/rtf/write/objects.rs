@@ -14,6 +14,8 @@ use std::collections::HashSet;
 mod field;
 
 /// An error that names the key as it was typed.
+#[cold]
+#[inline(never)]
 fn refuse(code: Code, key: &str, message: &'static str) -> Error {
     Error::new(code, message)
         .with_property_wire(key.to_owned())
@@ -151,33 +153,38 @@ impl Objects {
         } else {
             None
         };
-        let mut pictures = package.inline_pictures_from(0, 0).peekable();
-        let mut fields = all
-            .iter()
-            .filter(|f| f.owner == litchi_rtf::FieldOwner::Body)
-            .peekable();
-        let mut marks = package.raw().bookmarks().bookmarks().iter().peekable();
-        let mut total = [0; 2];
+        let of_kind = |link: bool| {
+            let body = all
+                .iter()
+                .filter(|f| f.owner == litchi_rtf::FieldOwner::Body);
+            body.filter(|f| !link || f.field_type == litchi_rtf::field::FieldType::Hyperlink)
+                .map(|f| f.position)
+                .collect()
+        };
+        let marks = package.raw().bookmarks().bookmarks().iter();
+        let mut positions: [Vec<usize>; 4] = [
+            package
+                .inline_pictures_from(0, 0)
+                .map(|(_, at)| at)
+                .collect(),
+            of_kind(true),
+            of_kind(false),
+            marks.map(|mark| mark.position).collect(),
+        ];
+        for list in &mut positions {
+            list.sort_unstable();
+        }
+        let before =
+            |end| -> Count { [0, 1, 2, 3].map(|i| positions[i].partition_point(|at| *at < end)) };
         let mut counts = Vec::with_capacity(package.paragraph_count());
         for (p, paragraph) in package.body().paragraphs().enumerate() {
             let range = paragraph.text_range();
-            let mut count = [0; 4];
+            // Pictures and links count from their paragraph.
+            let [pictures, links, ..] = before(range.start);
             let mut at = [range.start, range.end].map(|end| {
-                while let Some((_, at)) = pictures.next_if(|(_, at)| *at <= end) {
-                    count[0] += usize::from(at >= range.start);
-                }
-                while let Some(field) = fields.next_if(|field| field.position <= end) {
-                    total[0] += 1;
-                    count[1] += usize::from(
-                        field.position >= range.start
-                            && field.field_type == litchi_rtf::field::FieldType::Hyperlink,
-                    );
-                }
-                while marks.next_if(|mark| mark.position <= end).is_some() {
-                    total[1] += 1;
-                }
-                count[2] = total[0];
-                count[3] = total[1];
+                let mut count = before(end + 1);
+                count[0] -= pictures;
+                count[1] -= links;
                 count
             });
             if let Some(ordinals) = &ordinals {

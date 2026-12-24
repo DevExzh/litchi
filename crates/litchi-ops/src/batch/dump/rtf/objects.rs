@@ -130,6 +130,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
 
 type Item = (ElementKind, Props<'static>);
 
+#[inline(never)]
 fn push(props: &mut Props<'static>, key: &'static str, value: String) {
     props.push(Key::wire(key), value);
 }
