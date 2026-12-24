@@ -51,7 +51,7 @@ pub(super) fn border(out: &mut Vec<u8>, side: u8, line: Border) -> Result<()> {
     border_pair(out, old, current, line)
 }
 
-pub(in crate::body_text::properties) fn border_pair(
+pub(in crate::body_text) fn border_pair(
     out: &mut Vec<u8>,
     old: u16,
     current: u16,
@@ -104,10 +104,15 @@ fn shading80(shade: Shading) -> [u8; 2] {
     old.to_le_bytes()
 }
 
-fn shading(out: &mut Vec<u8>, shade: Shading) {
-    out.extend(op::SPRM_P_SHD80.to_le_bytes());
+pub(in crate::body_text) fn shading_pair(
+    out: &mut Vec<u8>,
+    old: u16,
+    current: u16,
+    shade: Shading,
+) {
+    out.extend(old.to_le_bytes());
     out.extend(shading80(shade));
-    out.extend(op::SPRM_P_SHD.to_le_bytes());
+    out.extend(current.to_le_bytes());
     out.push(10);
     append_shading(out, Some(shade), false);
 }
@@ -181,7 +186,7 @@ pub(super) fn encode(
         return Err(INVALID);
     }
     if mask & 7 != 0 && shade != properties.shading.unwrap_or_default() {
-        shading(out, shade);
+        shading_pair(out, op::SPRM_P_SHD80, op::SPRM_P_SHD, shade);
         remove.extend([op::SPRM_P_SHD80, op::SPRM_P_SHD]);
     }
     if clear || !tabs.is_empty() {

@@ -344,31 +344,7 @@ pub(crate) static LINE_RULE: Tokens = Tokens::new("line rule", &["auto", "exact"
 /// `direction`: `rtl` or `ltr`, from `w:bidi` (paragraphs) or `w:rtl` (runs).
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 
-/// Run `underline`: `ST_Underline`.
-pub(crate) static UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "none",
-        "single",
-        "words",
-        "double",
-        "thick",
-        "dotted",
-        "dottedHeavy",
-        "dash",
-        "dashedHeavy",
-        "dashLong",
-        "dashLongHeavy",
-        "dotDash",
-        "dashDotHeavy",
-        "dotDotDash",
-        "dashDotDotHeavy",
-        "wave",
-        "wavyHeavy",
-        "wavyDouble",
-    ],
-    &[],
-);
+pub(crate) use crate::format::word::UNDERLINE;
 
 /// Run `highlight`: `ST_HighlightColor`.
 pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
@@ -395,8 +371,7 @@ pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
     &[],
 );
 
-/// `font.hint`: `w:rFonts/@w:hint`.
-pub(crate) static FONT_HINT: Tokens = Tokens::new("font hint", &["default", "eastAsia", "cs"], &[]);
+pub(crate) use crate::format::word::FONT_HINT;
 
 /// `font.*Theme`: `ST_Theme`.
 pub(crate) static THEME_FONT: Tokens = Tokens::new(
