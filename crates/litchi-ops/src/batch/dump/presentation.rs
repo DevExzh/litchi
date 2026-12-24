@@ -228,7 +228,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         let mut count = placeholders.iter().filter(|(_, used)| *used).count();
         #[cfg(feature = "pptx")]
         if let Some(targets) = &mut targets {
-            for (_, slot) in targets {
+            for slot in targets.values_mut() {
                 *slot = placeholders[..=*slot]
                     .iter()
                     .filter(|(_, used)| *used)
