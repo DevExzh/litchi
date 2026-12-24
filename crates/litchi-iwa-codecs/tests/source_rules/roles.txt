@@ -263,6 +263,7 @@ src/table/hidden_state/validate.rs raw
 src/table/hidden_state/wire.rs wire
 src/table/info.rs lazy buffa_drawable_parent_generated buffa_table_info_generated
 src/table/merge_formula.rs lazy+bounded buffa_formula_generated
+src/table/merge_formula/tests.rs test
 src/table/mod.rs structural
 src/table/model_discovery.rs lazy buffa_numbers_names_generated buffa_numbers_table_header_settings_generated
 src/table/physical_sort.rs lazy buffa_table_physical_sort_generated
