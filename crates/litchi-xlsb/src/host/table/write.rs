@@ -54,7 +54,7 @@ fn write_wide_string(data: &mut Vec<u8>, value: &str) {
     }
 }
 
-fn write_nullable_wide_string(data: &mut Vec<u8>, value: &Option<String>) {
+pub(crate) fn write_nullable_wide_string(data: &mut Vec<u8>, value: &Option<String>) {
     match value {
         Some(value) => write_wide_string(data, value),
         None => data.extend_from_slice(&u32::MAX.to_le_bytes()),
@@ -162,8 +162,50 @@ pub(crate) fn style_client_payload(style: &StyleInfo) -> Vec<u8> {
     data
 }
 
+/// The filter buttons of an ordinary header row. They cover the headers and
+/// the data, not the totals row.
+pub(crate) fn write_header_filter<W: std::io::Write>(
+    writer: &mut Encoder<W>,
+    range: super::model::Range,
+    totals: u32,
+) -> Result<()> {
+    let filter = crate::auto_filter::AutoFilter {
+        first_row: range.first_row,
+        last_row: range
+            .last_row
+            .checked_sub(totals)
+            .ok_or_else(|| malformed("BrtBeginList", "invalid totals row"))?,
+        first_column: range.first_column,
+        last_column: range.last_column,
+    };
+    writer.write_record(
+        rt::BEGIN_A_FILTER,
+        &crate::auto_filter::encode_range(filter, crate::raw::Limits::DEFAULT)?,
+    )?;
+    Ok(writer.write_record(rt::END_A_FILTER, &[])?)
+}
+
+/// The records of one column.
+pub(crate) fn write_column<W: std::io::Write>(
+    writer: &mut Encoder<W>,
+    column: &Column,
+) -> Result<()> {
+    writer.write_record(rt::BEGIN_LIST_COL, &column_payload(column))?;
+    if let Some(formula) = &column.calculated_column_formula {
+        writer.write_record(rt::LIST_CC_FMLA, &formula_payload(formula))?;
+    }
+    if let Some(formula) = &column.totals_row_formula {
+        writer.write_record(rt::LIST_TR_FMLA, &formula_payload(formula))?;
+    }
+    Ok(writer.write_record(rt::END_LIST_COL, &[])?)
+}
+
 /// Serialize one table into its complete table-part stream.
 pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
+    write_list(table, false)
+}
+
+pub(crate) fn write_list(table: &Table, default_filter: bool) -> Result<Vec<u8>> {
     let mut data = Vec::with_capacity(256);
     let mut writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
     writer.write_record(rt::BEGIN_LIST, &list_payload(table))?;
@@ -171,6 +213,8 @@ pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
     if let Some(filter) = &table.auto_filter {
         filter.check_owner(table.range)?;
         writer.write_encoded_records(filter.source_records())?;
+    } else if default_filter {
+        write_header_filter(&mut writer, table.range, table.totals_row_count)?;
     }
     if let Some(sort) = &table.sort_state {
         sort.check_owner(table.range)?;
@@ -182,19 +226,19 @@ pub(crate) fn write_table_part(table: &Table) -> Result<Vec<u8>> {
             .map_err(|_| malformed("BrtBeginListCols", "column count overflow"))?;
         writer.write_record(rt::BEGIN_LIST_COLS, &declared.to_le_bytes())?;
         for column in &table.columns {
-            writer.write_record(rt::BEGIN_LIST_COL, &column_payload(column))?;
-            if let Some(formula) = &column.calculated_column_formula {
-                writer.write_record(rt::LIST_CC_FMLA, &formula_payload(formula))?;
-            }
-            if let Some(formula) = &column.totals_row_formula {
-                writer.write_record(rt::LIST_TR_FMLA, &formula_payload(formula))?;
-            }
-            writer.write_record(rt::END_LIST_COL, &[])?;
+            write_column(&mut writer, column)?;
         }
         writer.write_record(rt::END_LIST_COLS, &[])?;
     }
 
-    if let Some(style) = &table.style_info {
+    // [MS-XLSB] 2.1.7.51 requires the record also without a style. Only the
+    // single-cell tables of 2.1.7.46 have none.
+    let plain = StyleInfo::default();
+    if let Some(style) = table
+        .style_info
+        .as_ref()
+        .or((!table.single_cell).then_some(&plain))
+    {
         writer.write_record(rt::TABLE_STYLE_CLIENT, &style_client_payload(style))?;
     }
 
