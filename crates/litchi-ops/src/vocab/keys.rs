@@ -810,7 +810,7 @@ pub const GLOW: PropKey<Text> = PropKey::new("glow");
 /// `gradient` (string): chart, placeholder, shape in docx, ppt, pptx, xlsb, xlsx.
 pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
-/// `gradientFill` (string, read only): shape in ods, xls, xlsb, xlsx.
+/// `gradientFill` (string): shape in ods, xls, xlsb, xlsx.
 pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
 
 /// `gradients` (string): chart in docx, pptx, xlsb, xlsx.
@@ -7684,7 +7684,7 @@ pub mod picture {
     /// Declared by ppt.
     pub const FRAME_KIND: PropKey<Text> = PropKey::new("frameKind");
 
-    /// `glow` (string, read only), scoped to the `picture` element.
+    /// `glow` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
@@ -7732,7 +7732,7 @@ pub mod picture {
     /// Declared by doc.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
 
-    /// `reflection` (string, read only), scoped to the `picture` element.
+    /// `reflection` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
@@ -7752,7 +7752,7 @@ pub mod picture {
     /// Declared by ods, ppt, xls, xlsb, xlsx.
     pub const SHADOW: PropKey<Text> = PropKey::new("shadow");
 
-    /// `softEdge` (string, read only), scoped to the `picture` element.
+    /// `softEdge` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const SOFT_EDGE: PropKey<Text> = PropKey::new("softEdge");
 
@@ -10173,7 +10173,7 @@ pub mod shape {
     /// Declared by ppt, pptx.
     pub const GRADIENT: PropKey<Text> = PropKey::new("gradient");
 
-    /// `gradientFill` (string, read only), scoped to the `shape` element.
+    /// `gradientFill` (string), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const GRADIENT_FILL: PropKey<Text> = PropKey::new("gradientFill");
 
@@ -10205,7 +10205,7 @@ pub mod shape {
     /// Declared by odp, pptx.
     pub const HIGHLIGHT: PropKey<Color> = PropKey::new("highlight");
 
-    /// `hyperlink` (string, read only), scoped to the `shape` element.
+    /// `hyperlink` (string), scoped to the `shape` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const HYPERLINK: PropKey<Text> = PropKey::new("hyperlink");
 
