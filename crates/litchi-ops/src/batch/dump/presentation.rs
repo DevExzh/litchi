@@ -312,6 +312,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             );
         }
     }
+    // Prioritize the shapes, including those on later slides. Dropping
+    // only the last effects could also break a chain of relative triggers.
+    #[cfg(feature = "pptx")]
+    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+        let before = out.items.len();
+        out.items
+            .retain(|item| item.kind.as_deref() != Some("animation"));
+        if out.items.len() < before {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omitted animations to fit the batch operation limit",
+                )
+                .with_format(FileFormat::Pptx)
+                .with_property_wire("animation"),
+            );
+        }
+    }
     Ok(())
 }
 
