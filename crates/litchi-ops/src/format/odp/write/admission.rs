@@ -1,10 +1,8 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{
-    FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, SLIDE_WRITE_TABLE, Setter,
-};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
-    Code, Error, Result,
+    Code, Error, PropValue, Result,
     props::Props,
     registry::Operation,
     transaction::{LimitKind, SemanticLimits},
@@ -36,20 +34,29 @@ pub(super) fn admit(
     let mut current = None;
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
+    let mut all_scripts = false;
+    let mut crop = super::super::crop::Crop::default();
+    let mut crop_key = None;
+    let mut clear_time = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
         let key = key.as_str();
         let property_entry;
         let (index, entry) = match kind {
-            Kind::Slide => SLIDE_WRITE_TABLE.resolve(key),
-            Kind::Picture | Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
-            Kind::Shape
+            Kind::Chart | Kind::Ole | Kind::Media => FRAME_WRITE_TABLE.resolve(key),
+            Kind::Slide
+            | Kind::Picture
+            | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
             | Kind::Run
             | Kind::Table
             | Kind::Cell => match super::super::registry::property_entry(kind, key) {
-                Ok((index, entry)) => {
+                Ok((index, mut entry)) => {
+                    // A new slide can have an empty name. A rename cannot.
+                    if target.is_none() && kind == Kind::Slide && entry.spec.name == "name" {
+                        entry.constraint = crate::registry::Constraint::None;
+                    }
                     property_entry = entry;
                     Ok((index, &property_entry))
                 },
@@ -69,18 +76,38 @@ pub(super) fn admit(
                 .with_property_wire(key.to_owned())
         })?;
         let bit = 1_u128 << (index % 128);
-        if seen & bit != 0 {
+        // New slides historically take the last supplied name.
+        if seen & bit != 0
+            && !(target.is_none() && kind == Kind::Slide && entry.spec.name == "name")
+        {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "an ODP property was assigned more than once",
             )
             .with_format(FileFormat::Odp)
-            .with_property_wire(entry.spec.name));
+            .with_property_wire(key));
         }
         seen |= bit;
+        // Clearing is a distinct request even on a slide timed at zero.
+        let value = if entry.spec.name == "advanceTime" && clears_timer(value) {
+            clear_time = true;
+            &PropValue::Int(0)
+        } else if kind == Kind::Slide
+            && value.is_null()
+            && matches!(entry.spec.name, "background" | "transition")
+        {
+            &PropValue::Text(std::borrow::Cow::Borrowed("none"))
+        } else {
+            value
+        };
         entry
             .prepare(operation, value, |setter, value| {
                 use litchi_odp::scene::TextAttribute;
+                if let Some(node) = target
+                    && matches!(setter, Setter::Table(_))
+                {
+                    node.file().automatic_styles()?;
+                }
                 values.reads_style |= matches!(
                     setter,
                     Setter::Style(_)
@@ -108,13 +135,7 @@ pub(super) fn admit(
                     // A whole-story shortcut decides which runs to update
                     // from the current paragraph and run styles.
                     values.reads_style |= kind != Kind::Run;
-                    if current.is_none() {
-                        current = Some(super::super::node::Props::new(node)?);
-                    }
-                    let equal = current
-                        .as_ref()
-                        .and_then(|p| p.get(index))
-                        .is_some_and(|v| Some(v.as_scalar()) == value);
+                    let equal = agrees(&mut current, node, index, value)?;
                     same_style &= equal;
                     // Preserve an existing RFC language tag verbatim, including
                     // variants outside the language/script/country writer.
@@ -132,12 +153,8 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
-                        if values
-                            .format
-                            .font
-                            .as_deref()
-                            .is_some_and(|name| name != font)
-                        {
+                        all_scripts |= entry.spec.name == "font";
+                        if values.format.font.as_deref().is_some_and(|old| old != font) {
                             return Err(Error::new(
                                 Code::InvalidArgument,
                                 "font and font.latin disagree",
@@ -175,13 +192,81 @@ pub(super) fn admit(
                             values.format.align = litchi_odf_common::value::TextAlign::parse(s);
                         }
                     },
+                    Setter::Crop(index) => {
+                        let Some(Scalar::Text(value)) = value else {
+                            unreachable!("picture crop")
+                        };
+                        values.reads_style = true;
+                        crop.set(usize::from(index), value)?;
+                        crop_key = Some(key);
+                    },
+                    Setter::Source => {
+                        let Some(Scalar::Text(src)) = value else {
+                            unreachable!("picture source")
+                        };
+                        values.src = Some(src.to_owned());
+                    },
+                    Setter::Alt | Setter::Link => {
+                        let Some(Scalar::Text(s)) = value else {
+                            unreachable!("drawing text")
+                        };
+                        bound(LimitKind::StagedBytes, s.len(), limits.max_staged_bytes())?;
+                        if setter == Setter::Alt {
+                            if s.trim() != s {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "picture alt text cannot have outer whitespace",
+                                ));
+                            }
+                            values.alt = Some(s.to_owned());
+                        } else {
+                            if s.is_empty() {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "use none to clear a link",
+                                ));
+                            }
+                            values.link = Some(s.to_owned());
+                        }
+                    },
                     Setter::Graphic(key) => {
+                        let before = values.graphic.len();
                         super::super::graphic::stage(
                             &mut values.graphic,
                             target,
                             key,
                             value.expect("graphic properties cannot be cleared"),
                         )?;
+                        if let Some(node) = target
+                            && let Some(object) = node.object()
+                        {
+                            let writable = node.scene().can_edit_graphic_style(
+                                node.file().content_xml()?,
+                                node.file().automatic_styles()?,
+                                object,
+                            );
+                            use litchi_odf_common::drawing::GraphicAttribute as Attr;
+                            if matches!(key, Attr::Fill | Attr::Opacity)
+                                && !node.scene().can_sync_paint(
+                                    node.file().content_xml()?,
+                                    node.file().automatic_styles()?,
+                                    object,
+                                    &values.graphic[before..],
+                                )
+                            {
+                                return Err(style_refusal());
+                            }
+                            if !writable
+                                || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
+                            {
+                                values.reads_style = true;
+                                if agrees(&mut current, node, index, value)? {
+                                    values.graphic.truncate(before);
+                                } else if !writable {
+                                    return Err(style_refusal());
+                                }
+                            }
+                        }
                     },
                     Setter::ZIndex => {
                         let Some(Scalar::Int(index)) = value else {
@@ -204,6 +289,34 @@ pub(super) fn admit(
                         )?;
                         values.text = Some(text.to_owned());
                     },
+                    Setter::Page(setting) => {
+                        super::super::slide::stage(
+                            &mut values.page,
+                            setting,
+                            value.expect("page value"),
+                        )?;
+                        if clear_time {
+                            if values.page.advance_click == Some(false) {
+                                return Err(Error::new(
+                                    Code::UnsupportedProperty,
+                                    "an ODP slide without a timer requires manual advance",
+                                ));
+                            }
+                            values.page.advance_click = Some(true);
+                        }
+                        if let Some(node) = target
+                            && let Some(page) =
+                                node.slide_position().and_then(|i| node.scene().page(i))
+                            && !node.scene().can_edit_page_style(
+                                node.file().automatic_styles()?,
+                                page,
+                                &values.page,
+                            )
+                            && !agrees(&mut current, node, index, value)?
+                        {
+                            return Err(style_refusal());
+                        }
+                    },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
                             unreachable!("ODP name coercion returned a non-text scalar");
@@ -220,6 +333,16 @@ pub(super) fn admit(
                             Setter::Width => 2,
                             _ => 3,
                         };
+                        if target.is_none()
+                            && kind == Kind::Picture
+                            && index >= 2
+                            && length.emu() <= 0
+                        {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "picture extents must be positive",
+                            ));
+                        }
                         values.geometry[index] = Some(crate::format::odf_units::odf_length(length));
                     },
                     Setter::Bold | Setter::Italic | Setter::Underline => {
@@ -255,18 +378,41 @@ pub(super) fn admit(
                 }
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Odp))?;
+            .map_err(|error| {
+                let error = if entry.spec.name == "opacity" && percentage(value) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP opacity requires a fraction from zero to one",
+                    )
+                } else {
+                    error
+                };
+                error.with_format(FileFormat::Odp).with_property_wire(key)
+            })?;
     }
-    if seen == 0 && (target.is_some() || kind != Kind::Paragraph) {
+    if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
         return Err(Error::new(
             Code::InvalidArgument,
             "the ODP write has no writable property",
         )
         .with_format(FileFormat::Odp));
     }
+    // The general font shortcut spans all scripts. A script-specific
+    // font in the same call takes precedence regardless of input order.
+    if all_scripts && let Some(font) = &values.format.font {
+        use litchi_odp::scene::TextAttribute::{Asian, Complex};
+        for attr in [Asian, Complex] {
+            if !values.format.attributes.iter().any(|(key, _)| *key == attr) {
+                values.format.attributes.push((attr, font.clone()));
+            }
+        }
+    }
     if let Some(node) = target
         && same_style
         && !values.format.is_empty()
+        && current
+            .as_ref()
+            .is_some_and(|p| p.scripts_agree(&values.format))
         && (values.text.is_none() || values.text.as_deref() == node.text_member()?.as_deref())
     {
         values.reads_style = true;
@@ -284,5 +430,83 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    if let Some(key) = crop_key {
+        let before = values.graphic.len();
+        crop.apply(target, &mut values.graphic)
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        if target.is_none() {
+            values.crop_key = Some(key.to_owned());
+        } else if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(extent) = super::super::picture::size::existing(node)
+        {
+            super::super::picture::size::validate(&values.graphic, extent)
+                .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire(key))?;
+        }
+        if values.graphic.len() != before
+            && let Some(node) = target
+            && let Some(object) = node.object()
+            && (!node.scene().can_write_clip()
+                || !node.scene().can_edit_graphic_style(
+                    node.file().content_xml()?,
+                    node.file().automatic_styles()?,
+                    object,
+                ))
+        {
+            return Err(style_refusal()
+                .with_format(FileFormat::Odp)
+                .with_property_wire(key));
+        }
+    }
     Ok(values)
+}
+
+// OfficeCLI also accepts percentage opacity. Keep invalid numbers strict.
+fn percentage(value: &PropValue<'_>) -> bool {
+    use crate::PropValue::*;
+    match value {
+        Int(n) => (2..=100).contains(n),
+        Number(n) => (2.0..=100.0).contains(n),
+        Text(s) => {
+            let s = s.trim();
+            let min = if s.ends_with('%') { 0.0 } else { 2.0 };
+            s.strip_suffix('%')
+                .unwrap_or(s)
+                .parse::<f64>()
+                .is_ok_and(|n| (min..=100.0).contains(&n))
+        },
+        _ => false,
+    }
+}
+
+pub(super) fn style_refusal() -> Error {
+    Error::new(
+        Code::UnsupportedProperty,
+        "the target style has missing or alternate namespace prefixes",
+    )
+}
+
+/// Compare against the same original node for every key in one assignment.
+#[inline(never)]
+fn agrees<'a>(
+    current: &mut Option<super::super::node::Props<'a>>,
+    node: &'a Node<'_>,
+    index: usize,
+    value: Option<Scalar<'_>>,
+) -> Result<bool> {
+    if current.is_none() {
+        *current = Some(super::super::node::Props::new(node)?);
+    }
+    Ok(current
+        .as_ref()
+        .and_then(|p| p.get(index))
+        .is_some_and(|v| Some(v.as_scalar()) == value))
+}
+
+fn clears_timer(value: &PropValue<'_>) -> bool {
+    matches!(value, PropValue::Bool(false) | PropValue::Null)
+        || value.as_text().is_some_and(|s| {
+            let s = s.trim();
+            s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false")
+        })
 }

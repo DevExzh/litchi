@@ -12,7 +12,7 @@ pub(super) fn workbook(
     root: &Node<'_>,
     sheet_settings: Vec<Sheet>,
     source: usize,
-) -> Result<()> {
+) -> Result<(usize, usize)> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
     // applying protection. OLE metadata uses a separate transaction.
@@ -67,8 +67,9 @@ pub(super) fn workbook(
             );
         }
     }
-    plan(out, source, settings, metadata, sheet_settings);
-    Ok(())
+    let start = out.items.len();
+    let keys = plan(out, source, settings, metadata, sheet_settings);
+    Ok((out.items.len() - start, keys))
 }
 
 fn plan(
@@ -77,7 +78,7 @@ fn plan(
     mut settings: Props<'static>,
     mut metadata: Props<'static>,
     sheets: Vec<Sheet>,
-) {
+) -> usize {
     let added = settings
         .iter()
         .any(|(k, _)| k.as_str() != "workbook.date1904")
@@ -91,7 +92,7 @@ fn plan(
         let start = out.items.len();
         append(out, settings.clone(), metadata.clone(), sheets.clone());
         let Some(limit) = super::replay_cost::exceeded(&out.items, source, metadata.len()) else {
-            return;
+            return metadata.len();
         };
         out.items.truncate(start);
         settings = settings
@@ -110,7 +111,9 @@ fn plan(
             .with_format(FileFormat::Xls),
         );
     }
+    let keys = metadata.len();
     append(out, settings, metadata, sheets);
+    keys
 }
 
 fn append(

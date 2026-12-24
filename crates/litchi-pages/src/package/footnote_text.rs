@@ -13,9 +13,9 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{ComponentCatalog, package::EntryEdit};
+use litchi_iwa_codecs::pages::footnote as pages_footnote_codec;
 use litchi_iwa_common::{WireLimits, encode_varint_into, varint::encoded_len, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::pages_footnote_codec;
 use litchi_iwa_text_wire::RewriteError;
 use thiserror::Error as ThisError;
 
@@ -928,13 +928,12 @@ pub(super) fn native_footnotes_with_budget(
         .map_err(map_package_error)?;
         budget.charge_work(marker_payload.len())?;
         budget.charge_references(1)?;
-        let marker_value =
-            litchi_iwa_protos::pages_footnote_marker_codec::decode_textual_attachment(
-                marker_payload,
-                footnote_marker_decode_options(marker_payload, package.state.source.limits())
-                    .map_err(map_package_error)?,
-            )
-            .map_err(|_error| Error::InvalidSource)?;
+        let marker_value = litchi_iwa_codecs::pages::footnote_marker::decode_textual_attachment(
+            marker_payload,
+            footnote_marker_decode_options(marker_payload, package.state.source.limits())
+                .map_err(map_package_error)?,
+        )
+        .map_err(|_error| Error::InvalidSource)?;
         if marker_value.kind() != Some(FOOTNOTE_MARK_KIND) {
             return Err(Error::InvalidSource);
         }

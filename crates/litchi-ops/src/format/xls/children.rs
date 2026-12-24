@@ -500,8 +500,15 @@ impl<'f> Children<'f> {
     }
 
     pub(super) fn count(node: &Node<'f>, options: &ViewOptions) -> Result<usize> {
+        let children = Self::view(node, options)?;
+        match &children.state {
+            // Listing these cannot fail, so no node is built to count them.
+            State::Rows { rows, .. } => return Ok(rows.len()),
+            State::Coordinates { coords, .. } => return Ok(coords.len()),
+            _ => {},
+        }
         let mut count = 0_usize;
-        for child in Self::view(node, options)? {
+        for child in children {
             child?;
             count = count.saturating_add(1);
         }

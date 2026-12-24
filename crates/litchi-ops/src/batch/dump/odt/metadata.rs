@@ -12,12 +12,14 @@ pub(in crate::batch::dump) fn document_properties(
     let Some(odt) = root.as_odt() else {
         return Ok(());
     };
-    let Some(xml) = odt.metadata_xml()? else {
-        return Ok(());
-    };
+    let xml = odt.metadata_xml()?.unwrap_or_default();
+    let (page, skipped) = odt.page_dump()?;
+    if skipped {
+        out.warnings.push(Error::new(Code::UnsupportedProperty, "dump skipped additional ODT page layouts, explicit column widths or unsupported page values").with_property_wire("pageLayout").with_format(FileFormat::Odt));
+    }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
-    if writable {
+    if writable || page {
         let limits = SemanticLimits::default();
         // One value is limited to 1 MiB. Keep the entire source part
         // within that bound, including repeated keywords and XML syntax.
@@ -25,7 +27,12 @@ pub(in crate::batch::dump) fn document_properties(
             warning = Some("dump skipped ODT metadata above the 1 MiB replay limit");
         } else if out.items.len() >= limits.max_operations() {
             warning = Some("dump skipped ODT metadata to stay within the batch operation limit");
-        } else if !super::history::fits(out, blank, xml.len(), limits.max_snapshot_bytes())? {
+        } else if !super::history::fits(
+            out,
+            blank,
+            xml.len() + if page { 1024 } else { 0 },
+            limits.max_snapshot_bytes(),
+        )? {
             warning = Some("dump skipped ODT metadata to stay within the replay history limit");
         } else {
             let mut props = out.props(root, ElementKind::Document, Command::Set, &[])?;

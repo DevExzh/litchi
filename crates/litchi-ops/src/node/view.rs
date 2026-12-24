@@ -469,8 +469,8 @@ impl<'a> Source<'a> {
 )]
 impl<'a> Format<'a> {
     #[cfg(feature = "xlsx")]
-    pub(crate) fn implicit_xlsx_fit(&self) -> bool {
-        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.implicit_fit())
+    pub(crate) fn active_xlsx_fit(&self) -> bool {
+        matches!(&self.source, Source::Xlsx(crate::format::xlsx::Props::Sheet { settings, .. }) if settings.active_fit().is_some())
     }
 
     #[cfg(feature = "pptx")]
@@ -520,7 +520,14 @@ impl<'a> Format<'a> {
     }
 
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
-        while let Some(spec) = self.props.get(self.next) {
+        while self.next < self.props.len() {
+            #[cfg(feature = "odt")]
+            if matches!(self.next, 2 | 12 | 26 | 42)
+                && let Source::Odt(source) = &mut self.source
+            {
+                self.next = source.next_paragraph_property(self.next);
+            }
+            let spec = self.props.get(self.next)?;
             let index = self.next;
             self.next += 1;
             if spec.raw || self.hidden.contains(&spec.name) {

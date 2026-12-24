@@ -8,6 +8,7 @@
 //! every other byte and member keeps its source.
 
 mod admission;
+mod picture;
 use admission::admit;
 pub(crate) mod coalesce;
 pub(crate) mod find;
@@ -83,6 +84,11 @@ pub(crate) struct Plan {
 struct Values {
     text: Option<String>,
     name: Option<String>,
+    alt: Option<String>,
+    src: Option<String>,
+    crop_key: Option<String>,
+    link: Option<String>,
+    page: litchi_odp::scene::PageSettings,
     geometry: [Option<String>; 4],
     /// Character formatting (paragraphs and runs).
     format: TextPropertyUpdate,
@@ -276,7 +282,20 @@ fn shape_click_change(
     let click = if link.eq_ignore_ascii_case("none") {
         None
     } else {
-        Some(super::parts::shape_action(file.scene()?, link).map_err(link_refusal)?)
+        let scene = file.scene()?;
+        let action = super::parts::shape_action(scene, link)
+            .map_err(|e| e.with_format(FileFormat::Odp).with_property_wire("link"))?;
+        if let Some(shape) = scene.object(object)
+            && !shape.accepts_click(file.content_xml()?, &action)
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "an empty ODP drawing element cannot gain a click action",
+            )
+            .with_format(FileFormat::Odp)
+            .with_property_wire("link"));
+        }
+        Some(action)
     };
     Ok(Change::SetShapeClick {
         object: object.clone(),
@@ -362,7 +381,17 @@ pub(crate) fn plan_set(
                 _ => node.own_story().map(|story| (story, None)),
             };
         }
-        plan_node(node, values, &mut plan, limits)?;
+        plan_node(node, values, &mut plan, limits).map_err(|error| {
+            if error.property_wire() == Some("link")
+                && let Some((key, _)) = props
+                    .iter()
+                    .find(|(key, _)| key.as_str().eq_ignore_ascii_case("link"))
+            {
+                error.with_property_wire(key.as_str())
+            } else {
+                error
+            }
+        })?;
         bound(
             LimitKind::StagedBytes,
             plan.staged,
@@ -460,11 +489,39 @@ fn plan_node(
     }
     match node.item() {
         Item::Slide(page) => {
+            if values.page != Default::default() {
+                plan.changes.push(Change::SetPageSettings {
+                    page: *page,
+                    settings: values.page,
+                });
+            }
             if let Some(name) = values.name {
+                if super::parts::page_named(node.file(), &name).is_some_and(|owner| owner != *page)
+                    && node.scene().page(*page).and_then(|p| p.name()) != Some(name.as_str())
+                {
+                    return Err(Error::new(
+                        Code::InvalidArgument,
+                        "another ODP page already has this name",
+                    )
+                    .with_format(FileFormat::Odp)
+                    .with_property_wire("name"));
+                }
                 plan.changes.push(Change::SetPageName { page: *page, name });
             }
         },
         Item::Object(object, kind) => {
+            if let Some(link) = values.link {
+                plan.staged = plan.staged.saturating_add(link.len());
+                plan.changes
+                    .push(shape_click_change(node.file(), object, &link)?);
+            }
+            if let Some(alt) = values.alt {
+                plan.staged = plan.staged.saturating_add(alt.len());
+                plan.changes.push(Change::SetPictureAlt {
+                    object: object.clone(),
+                    alt,
+                });
+            }
             if let Some(text) = values.text {
                 if *kind != Kind::Shape || node.own_story().is_none() {
                     return Err(unsupported_target(
@@ -698,10 +755,11 @@ fn commit_scene(
     }
     let styles_changed = file.is_flat()
         && (formatting
-            || changes.iter().any(|c| {
+            || cell_text.iter().chain(changes).any(|c| {
                 matches!(
                     c,
                     Change::InsertStyledTextBox { .. }
+                        | Change::SetPageSettings { .. }
                         | Change::SetGraphicProperties { .. }
                         | Change::SetTableProperties { .. }
                 )
@@ -771,7 +829,7 @@ fn leaf_error(error: litchi_odf_common::Error) -> Error {
 // add, remove, move, swap
 // ---------------------------------------------------------------------------
 
-/// Add a slide under `/`, a text box under a slide, or a paragraph under a
+/// Add a slide under `/`, a frame under a slide, or a paragraph under a
 /// text story (shape, notes, table cell).
 pub(crate) fn add_with_limits(
     file: &Odp,
@@ -786,30 +844,25 @@ pub(crate) fn add_with_limits(
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {
-            let mut new_page = NewPage::default();
-            for (key, value) in node.props().iter() {
-                match key.as_str().to_ascii_lowercase().as_str() {
-                    "name" => new_page.name = Some(text_value(value, "name")?),
-                    _ => return Err(add_property(key.as_str(), "a new ODP slide accepts `name` only")),
-                }
-            }
+            let values = admit(None, Kind::Slide, node.props(), limits)?;
+            let mut new_page = NewPage { name: values.name, ..Default::default() };
             if scene.pages().is_empty() {
                 new_page.master = file.masters()?.first().map(|master| master.name.clone());
             }
             let count = scene.pages().len();
             let index = insertion_index(file, count, node.placement(), Kind::Slide)?;
-            let commit = commit_changes(
-                file,
-                &[Change::InsertPage {
-                    index,
-                    page: new_page,
-                }],
-                limits,
-            )?;
+            let insert = [Change::InsertPage { index, page: new_page }];
+            let commit = if values.page == Default::default() {
+                commit_changes(file, &insert, limits)?
+            } else {
+                let settings = Change::SetPageSettings { page: index, settings: values.page };
+                commit_scene(file, &insert, &[settings], limits)?
+            };
             let path = crate::path::Path::from_steps([crate::path::Step::new("slide")
                 .with(crate::path::Predicate::Index(Position::new(index)))]);
             Ok((commit, path))
         },
+        (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(
@@ -841,7 +894,14 @@ pub(crate) fn add_with_limits(
                         .filter(|object| object_kind(object) == Kind::Shape)
                         .count()
                 });
-            let commit = commit_changes(file, &[change], limits)?;
+            let commit = if let Some(link) = values.link {
+                let count = scene.page(*page).ok_or_else(|| unsupported_target("missing ODP slide"))?.objects().len();
+                let object = litchi_odp::scene::ObjectRef::new(*page, count);
+                let click = shape_click_change(file, &object, &link)?;
+                commit_scene(file, &[change], &[click], limits)?
+            } else {
+                commit_changes(file, &[change], limits)?
+            };
             let mut steps = parent.steps().to_vec();
             steps.push(crate::node::PathStep::at("shape", Position::new(ordinal)));
             Ok((commit, owned_path(&steps)))

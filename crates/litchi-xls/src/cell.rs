@@ -1,6 +1,6 @@
 //! Cell representation for XLS files
 
-use crate::formula::{FormulaContext, SharedRendering, ptg_exp_anchor, render_formula};
+use crate::formula::{FormulaContext, Rendered, SharedRendering, ptg_exp_anchor, render_cell};
 use crate::formula_metadata::Metadata;
 use crate::formula_metadata::array::Owner as ArrayFormula;
 use crate::number_format::Formatting;
@@ -119,7 +119,7 @@ pub struct Cell {
 /// The formula parts of a cell.
 #[derive(Clone, Default)]
 struct FormulaParts {
-    text: OnceLock<Option<Arc<str>>>,
+    text: OnceLock<Option<Rendered>>,
     bytes: Option<FormulaBytes>,
     metadata: Option<Metadata>,
 }
@@ -205,7 +205,7 @@ impl Cell {
             col,
             value,
             formula: Some(Box::new(FormulaParts {
-                text: OnceLock::from(Some(Arc::from(formula))),
+                text: OnceLock::from(Some(Rendered::literal(Arc::from(formula)))),
                 ..FormulaParts::default()
             })),
             shared_string_index: None,
@@ -355,7 +355,23 @@ impl Cell {
         self.formula_metadata()?.array_owner()
     }
 
+    /// Formula with native literal spelling and written grouping, without the leading equals sign.
+    #[must_use]
+    pub fn display_formula(&self) -> Option<&str> {
+        self.rendered_formula().map(Rendered::display)
+    }
+
+    /// [`display_formula`](Self::display_formula) as shared text.
+    #[must_use]
+    pub fn display_formula_arc(&self) -> Option<Arc<str>> {
+        self.rendered_formula().map(Rendered::display_arc)
+    }
+
     fn formula_text(&self) -> Option<&Arc<str>> {
+        self.rendered_formula().map(Rendered::native)
+    }
+
+    pub(crate) fn rendered_formula(&self) -> Option<&Rendered> {
         let parts = self.formula.as_ref()?;
         parts
             .text
@@ -364,7 +380,7 @@ impl Cell {
                     .as_ref()?
                     .render(u16::try_from(self.row).ok()?, u16::try_from(self.col).ok()?),
                 FormulaBytes::Tokens(_, context) | FormulaBytes::Short { context, .. } => {
-                    render_formula(self.formula_bytes()?, context.as_deref()).map(Arc::from)
+                    render_cell(self.formula_bytes()?, context.as_deref())
                 },
             })
             .as_ref()
@@ -376,8 +392,8 @@ impl Cell {
         self.array_formula().is_some()
     }
 
-    /// The rendered formula text, shared without copying.
-    pub(crate) fn formula_arc(&self) -> Option<Arc<str>> {
+    #[cfg(test)]
+    fn formula_arc(&self) -> Option<Arc<str>> {
         self.formula_text().cloned()
     }
 
@@ -390,7 +406,7 @@ impl Cell {
         }
     }
 
-    pub(crate) fn set_rendered_formula_arc(&mut self, formula: Option<Arc<str>>) {
+    pub(crate) fn set_rendered_formula_arc(&mut self, formula: Option<Rendered>) {
         match (self.formula.as_mut(), formula) {
             (Some(parts), text) => parts.text = OnceLock::from(text),
             (None, None) => {},

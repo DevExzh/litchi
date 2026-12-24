@@ -87,6 +87,7 @@ impl Ns {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Prefixes {
     bound: [Option<Box<str>>; 12],
+    pub(super) tags: litchi_odf_common::drawing::style::StyleTags,
 }
 
 impl Prefixes {
@@ -107,7 +108,11 @@ impl Prefixes {
                         for (name, value) in attributes(&xml[start..end]) {
                             if let Some(prefix) = name.strip_prefix("xmlns:") {
                                 let value = unescape(value);
-                                if let Some(ns) = Ns::ALL.iter().find(|ns| ns.uri() == value) {
+                                if let Some(ns) = Ns::ALL.iter().find(|ns| ns.uri() == value)
+                                    && (!matches!(ns, Ns::Style | Ns::Draw | Ns::Fo)
+                                        || prefixes.bound[ns.slot()].is_none()
+                                        || prefix == ns.conventional())
+                                {
                                     prefixes.bound[ns.slot()] = Some(prefix.into());
                                 }
                             }
@@ -121,7 +126,52 @@ impl Prefixes {
         prefixes
     }
 
+    /// Collect only the names used by a page layout. With two aliases
+    /// for one attribute namespace a newly written side could duplicate it.
+    pub(crate) fn page(root: &str) -> Option<Self> {
+        use litchi_odf_common::namespace::{FONS, OFFICENS, STYLENS};
+        let mut names = Self::default();
+        for (name, raw) in attributes(root) {
+            let Some(prefix) = name.strip_prefix("xmlns:") else {
+                continue;
+            };
+            let ns = match unescape(raw).as_ref() {
+                OFFICENS => Ns::Office,
+                STYLENS => Ns::Style,
+                FONS => Ns::Fo,
+                _ => continue,
+            };
+            if names.bound[ns.slot()].replace(prefix.into()).is_some() && ns != Ns::Office {
+                return None;
+            }
+        }
+        Some(names)
+    }
+
+    pub(super) fn styles(xml: &str) -> Self {
+        let mut p = Self::of_root(xml);
+        p.tags = litchi_odf_common::drawing::style::StyleTags::read(
+            xml,
+            [
+                p.prefix(Ns::Style),
+                p.prefix(Ns::Draw),
+                p.prefix(Ns::Fo),
+                "presentation",
+            ],
+        );
+        p
+    }
+
+    pub(super) fn style_name<'a>(&self, start: u32, raw: &'a [u8]) -> Option<(Ns, &'a [u8])> {
+        let name = self
+            .tags
+            .get(start as usize)
+            .map_or(raw, |tag| tag_name(tag).as_bytes());
+        Some((self.resolve(name)?.0, tag_name_local(raw)))
+    }
+
     /// The prefix bound to `ns`, or its conventional spelling.
+    #[inline(never)]
     pub(crate) fn prefix(&self, ns: Ns) -> &str {
         if ns == Ns::Xml {
             return "xml";
@@ -134,6 +184,18 @@ impl Prefixes {
     /// Whether the part declares a prefix for `ns`.
     pub(crate) fn is_bound(&self, ns: Ns) -> bool {
         ns == Ns::Xml || self.bound[ns.slot()].is_some()
+    }
+
+    /// Select the actual prefix of a link whose binding is local to the body.
+    pub(super) fn with_xlink(&self, prefix: &str) -> Self {
+        // Scoped hyperlinks need the prefix spellings alone. Style tags
+        // may contain a copy of every style in the part.
+        let mut names = Self {
+            bound: self.bound.clone(),
+            ..Self::default()
+        };
+        names.bound[Ns::Xlink.slot()] = Some(prefix.into());
+        names
     }
 
     /// The namespace a prefix is bound to, if it is one of [`Ns`].
@@ -150,6 +212,7 @@ impl Prefixes {
     }
 
     /// Whether the qualified `name` is `ns:local`.
+    #[inline(never)]
     pub(crate) fn is(&self, name: &[u8], ns: Ns, local: &str) -> bool {
         let prefix = self.prefix(ns).as_bytes();
         name.len() == prefix.len() + 1 + local.len()
@@ -159,12 +222,14 @@ impl Prefixes {
     }
 
     /// Split a qualified name into its namespace and local name.
+    #[inline(never)]
     pub(crate) fn resolve<'n>(&self, name: &'n [u8]) -> Option<(Ns, &'n [u8])> {
         let colon = memchr::memchr(b':', name)?;
         Some((self.namespace(&name[..colon])?, &name[colon + 1..]))
     }
 
     /// Write `ns:local` into `out`.
+    #[inline(never)]
     pub(crate) fn push_name(&self, out: &mut String, ns: Ns, local: &str) {
         out.push_str(self.prefix(ns));
         out.push(':');
@@ -173,6 +238,7 @@ impl Prefixes {
 }
 
 /// The offset just past the `>` closing the tag that starts at `start`.
+#[inline(never)]
 pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
     let mut quote = None;
     let mut index = start + 1;
@@ -193,6 +259,7 @@ pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
 }
 
 /// The qualified name of the tag `tag` (starting with `<`).
+#[inline(never)]
 pub(crate) fn tag_name(tag: &str) -> &str {
     let body = tag.trim_start_matches('<').trim_start_matches('/');
     let end = body
@@ -209,7 +276,19 @@ pub(crate) fn tag_name_local(name: &[u8]) -> &[u8] {
     }
 }
 
+/// The decoded value of `ns:local` in `tag`.
+#[inline(never)]
+pub(super) fn attribute<'a>(
+    tag: &'a str,
+    p: &Prefixes,
+    ns: Ns,
+    local: &str,
+) -> Option<Cow<'a, str>> {
+    attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
+}
+
 /// The raw (still escaped) attributes of one start tag, in source order.
+#[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
     let offset = tag.find(name).map_or(tag.len(), |index| index + name.len());

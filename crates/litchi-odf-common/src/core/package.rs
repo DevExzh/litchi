@@ -5,6 +5,9 @@
 //!
 //! Uses soapberry-zip for high-performance zero-copy ZIP parsing.
 
+mod prefix;
+
+use crate::error::password_required;
 use crate::leniency::ToleranceReport;
 use crate::limits::SourceLimits;
 pub use crate::package::ArchiveLimits;
@@ -669,7 +672,7 @@ impl SourceBackedPackage {
         let mut manifest = prefer_current(
             source.as_ref(),
             source_version,
-            super::manifest::Manifest::for_package(&manifest_xml),
+            super::manifest::Manifest::for_package(&manifest_xml, password.is_some()),
         )?;
         adopt_manifest_root_fallback(&mut manifest, &mimetype, &mut tolerance);
         let mime_result = if manifest.mimetype == mimetype {
@@ -1019,11 +1022,10 @@ impl SourceBackedPackage {
                     "Encrypted ODF entry '{path}' must use ZIP Store"
                 )));
             }
-            let password = self.password.as_ref().ok_or_else(|| {
-                Error::InvalidFormat(format!(
-                    "Password required for encrypted ODF entry '{path}'"
-                ))
-            })?;
+            let password = self
+                .password
+                .as_ref()
+                .ok_or_else(|| Error::Refused(password_required(path)))?;
             let size = entry.size.ok_or_else(|| {
                 Error::InvalidFormat(format!(
                     "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2009,7 +2011,11 @@ impl OwnedPackage {
         let meta = match self.meta.get() {
             Some(meta) => Arc::clone(meta),
             None => {
-                let meta = Arc::new(Package::read_meta(&archive, self.limits)?);
+                let meta = Arc::new(Package::read_meta(
+                    &archive,
+                    self.limits,
+                    password.is_some(),
+                )?);
                 Arc::clone(self.meta.get_or_init(|| meta))
             },
         };
@@ -2235,7 +2241,7 @@ impl<'data> Package<'data> {
         password: Option<&'data str>,
         limits: SourceLimits,
     ) -> Result<Self> {
-        let meta = Self::read_meta(&archive, limits)?;
+        let meta = Self::read_meta(&archive, limits, password.is_some())?;
         Ok(Self::from_meta(archive, password, &meta))
     }
 
@@ -2253,7 +2259,11 @@ impl<'data> Package<'data> {
         }
     }
 
-    fn read_meta(archive: &Archive<'data>, limits: SourceLimits) -> Result<PackageMeta> {
+    fn read_meta(
+        archive: &Archive<'data>,
+        limits: SourceLimits,
+        has_password: bool,
+    ) -> Result<PackageMeta> {
         // Read MIME type from mimetype file
         let mimetype = archive
             .read_string_with_limit(
@@ -2274,6 +2284,7 @@ impl<'data> Package<'data> {
         let mut manifest = super::manifest::Manifest::for_package(
             &archive
                 .read_manifest_xml_bounded(limits.max_manifest_bytes(), "ODF manifest bytes")?,
+            has_password,
         )?;
         // An absent or empty manifest root media type falls back to the
         // `mimetype` member. The owning
@@ -2327,11 +2338,9 @@ impl<'data> Package<'data> {
                 "Encrypted ODF entry '{path}' must use ZIP Store"
             )));
         }
-        let password = self.password.ok_or_else(|| {
-            Error::InvalidFormat(format!(
-                "Password required for encrypted ODF entry '{path}'"
-            ))
-        })?;
+        let password = self
+            .password
+            .ok_or_else(|| Error::Refused(password_required(path)))?;
         let size = entry.size.ok_or_else(|| {
             Error::InvalidFormat(format!(
                 "Encrypted ODF entry '{path}' has no plaintext size"
@@ -2760,7 +2769,7 @@ mod tests {
         let after_open = source.read_count();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::InvalidFormat(message)) if message.contains("Password required")
+            Err(Error::Refused(reason)) if reason == password_required("content.xml")
         ));
         assert_eq!(source.read_count(), after_open);
     }
@@ -2936,7 +2945,7 @@ mod tests {
         let package = SourceBackedPackage::from_read_at(source.clone()).unwrap();
         assert!(matches!(
             package.get_file("content.xml"),
-            Err(Error::InvalidFormat(message)) if message.contains("Password required")
+            Err(Error::Refused(reason)) if reason == password_required("content.xml")
         ));
         source.bump_version();
         assert!(matches!(

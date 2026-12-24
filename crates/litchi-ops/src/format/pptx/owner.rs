@@ -260,6 +260,36 @@ impl Pptx {
         self.slide_count()
     }
 
+    // Inspect only slide relationships. Neither the notes XML nor its
+    // dependencies are needed to report a page omitted from the dump.
+    fn slide_relationships(&self, position: usize) -> Option<&litchi_opc::Relationships> {
+        match &self.0.owner {
+            PptxOwner::Eager(package) => Some(
+                super::eager_slide_part(self, package, position)
+                    .ok()??
+                    .part
+                    .rels(),
+            ),
+            PptxOwner::Source(presentation) => {
+                let index = match &self.0.revision {
+                    Some(revision) => revision
+                        .source_position(Position::new(position))
+                        .ok()?
+                        .get(),
+                    None => position,
+                };
+                let slide = presentation.slide(index)?;
+                let package = presentation.source_backed_package();
+                Some(
+                    package
+                        .part(related::raw::slide_part_uri(&slide))
+                        .ok()?
+                        .rels(),
+                )
+            },
+        }
+    }
+
     #[cfg(feature = "markdown")]
     pub(crate) fn markdown_images(
         &self,
@@ -906,5 +936,17 @@ fn strict_scene(scene: Scene) -> Result<Scene> {
         )))
     } else {
         Ok(scene)
+    }
+}
+
+impl super::node::Node<'_> {
+    pub(crate) fn has_notes_page(&self) -> bool {
+        use litchi_opc::constants::relationship_type::{NOTES_SLIDE, STRICT_NOTES_SLIDE};
+        self.slide()
+            .and_then(|index| self.file().slide_relationships(index))
+            .is_some_and(|rels| {
+                rels.iter()
+                    .any(|r| matches!(r.reltype(), NOTES_SLIDE | STRICT_NOTES_SLIDE))
+            })
     }
 }

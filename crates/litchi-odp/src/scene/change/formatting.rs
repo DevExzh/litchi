@@ -8,15 +8,16 @@ use crate::scene::{
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::GraphicAttribute;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Only owners requesting identical overrides can share an in-place edit.
-struct GraphicEdit<'a> {
+#[derive(Default)]
+pub(super) struct GraphicEdit<'a> {
     family: &'static str,
     properties: &'a [(GraphicAttribute, String)],
     targets: usize,
-    references: usize,
+    pub(super) references: usize,
     applied: bool,
 }
 
@@ -141,7 +142,8 @@ impl Planner<'_> {
         if formats.is_empty() && self.drawings.is_empty() && self.tables.is_empty() {
             return Ok(());
         }
-        let styles = self.scene.automatic_styles(self.xml)?;
+        let mut styles = self.scene.automatic_styles(self.xml)?;
+        self.style_tags = std::mem::take(&mut styles.tags);
         let mut definitions = String::new();
         let mut taken: Vec<String> = Vec::new();
         if !self.tables.is_empty() {
@@ -149,7 +151,7 @@ impl Planner<'_> {
         }
         // Edit a style in place only if every reference receives the same
         // overrides. A reference through a parent or hidden drawing also counts.
-        let mut targets = BTreeMap::new();
+        let mut targets = HashMap::new();
         for change in &self.drawings {
             if let Change::SetGraphicProperties { object, properties } = change {
                 let shape = self.object(object)?;
@@ -172,6 +174,8 @@ impl Planner<'_> {
                 }
             }
         }
+        // Pages and objects share the same XML style-name references.
+        let pages = super::page::Pages::plan(self, &styles, &mut targets)?;
         // Do not shadow common styles referenced from the content. Count
         // graphic references and reserve generated names in the same pass.
         let mut used: Vec<usize> = taken
@@ -261,19 +265,23 @@ impl Planner<'_> {
         // sharing a style. Keep their style shared after the edit.
         let mut previous = None;
         for drawing in std::mem::take(&mut self.drawings) {
-            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let (object, properties) = match drawing {
                 Change::SetGraphicProperties { object, properties } => {
                     (Some(self.object(object)?), properties)
                 },
+                Change::SetPageSettings { .. } => continue,
                 Change::InsertStyledTextBox { properties, .. } => (None, properties),
                 _ => unreachable!("only styled drawings are deferred"),
             };
+            let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
             let family = object
                 .map_or(Some("graphic"), |o| self.scene.graphic_family(self.xml, o))
                 .ok_or_else(|| {
                     unsupported("the ODP shape specifies both drawing and presentation styles")
                 })?;
+            if let Some(shape) = object {
+                self.sync_paint(shape, properties, style, &mut derived, &targets)?;
+            }
             let parent = object.and_then(Object::style_name);
             let mut graphic = None;
             let signature = (family, parent, properties.as_slice());
@@ -282,9 +290,7 @@ impl Planner<'_> {
             } else if !properties.is_empty() {
                 if let Some(current) =
                     object.and_then(|o| self.scene.graphic_properties(self.xml, &styles, o))
-                    && properties
-                        .iter()
-                        .all(|(k, v)| current.get(*k).as_ref() == Some(v))
+                    && properties.iter().all(|(k, v)| current.matches(*k, v))
                 {
                     continue;
                 }
@@ -310,6 +316,9 @@ impl Planner<'_> {
                         return Err(invalid("duplicate graphic attribute"));
                     }
                     changes.push((name, Some(value.clone())));
+                    if *key == GraphicAttribute::Opacity {
+                        changes.push((format!("{prefix}:opacity-name"), None));
+                    }
                 }
                 let base = parent.and_then(|name| styles.get(family, name));
                 if let Some(base) = base
@@ -318,7 +327,7 @@ impl Planner<'_> {
                     && edit.targets == edit.references
                 {
                     if !edit.applied {
-                        self.edit_graphic_style(base, style, changes)?;
+                        self.edit_properties(base, style, "graphic-properties", changes)?;
                         edit.applied = true;
                     }
                     continue;
@@ -385,6 +394,7 @@ impl Planner<'_> {
             definition.insert_str(at, &name);
             definitions.push_str(&definition);
         }
+        pages.apply(self, &styles, &mut definitions, derived.used, &mut targets)?;
         if definitions.is_empty() {
             return Ok(());
         }
@@ -413,18 +423,78 @@ impl Planner<'_> {
         Ok(())
     }
 
-    fn edit_graphic_style(
+    // Copy only the paragraph style attached to the shape. Its text:p
+    // children, notes and neighbouring drawings may still need the original.
+    fn sync_paint(
+        &mut self,
+        shape: &Object,
+        properties: &[(GraphicAttribute, String)],
+        style: &str,
+        derived: &mut DerivedStyles<'_>,
+        targets: &HashMap<&str, GraphicEdit<'_>>,
+    ) -> Result<()> {
+        use crate::scene::parts::paint;
+        let Some(base) = shape
+            .text_style_name()
+            .and_then(|name| derived.styles.get("paragraph", name))
+        else {
+            return Ok(());
+        };
+        let Some(source) = self.scene.paint_tag(self.xml, base, &self.style_tags) else {
+            return Ok(());
+        };
+        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+        let mut changes = Vec::new();
+        for (key, value) in properties {
+            if *key == GraphicAttribute::Opacity
+                && crate::scene::parts::property_value(source, draw, "opacity-name").is_some()
+            {
+                changes.push((format!("{draw}:opacity-name"), None));
+            }
+            if paint::area(*key)
+                && let Some((prefix, local)) = self.scene.prefixes.graphic_name(*key)
+                && let Some(old) = crate::scene::parts::property_value(source, prefix, local)
+                && !paint::equal(*key, &old, value)
+            {
+                changes.push((format!("{prefix}:{local}"), Some(value.clone())));
+            }
+        }
+        if !changes.is_empty() {
+            let mut definition =
+                self.derive_style(Some(base), "paragraph", None, "", &[], style)?;
+            let tag = self
+                .scene
+                .paragraph_paint(&definition)
+                .ok_or_else(|| missing("paragraph graphic properties"))?;
+            let updated = StartTag::parse(source)?.write(&changes, source.ends_with("/>"), false);
+            definition.replace_range(tag, &updated);
+            let name = derived.intern(style, "paragraph", definition, targets)?;
+            self.tag(
+                &shape.start_tag,
+                format!("{draw}:text-style-name"),
+                Some(name),
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn edit_properties(
         &mut self,
         base: &crate::scene::AutomaticStyle,
         style: &str,
+        kind: &str,
         changes: Vec<(String, Option<String>)>,
     ) -> Result<()> {
-        if let Some(tag) = self.scene.graphic_tag(self.xml, base) {
+        self.style_tags.check(base.range.start, base.range.end)?;
+        if let Some(tag) =
+            self.scene
+                .properties_tag(self.xml, base.start_tag.end..base.range.end, kind)
+        {
             for (key, value) in changes {
                 self.tag(&tag, key, value);
             }
         } else {
-            let markup = properties_tag(style, "graphic-properties", &changes);
+            let markup = properties_tag(style, kind, &changes);
             if base.empty {
                 self.expand(base.range(), &markup)?;
             } else {
@@ -504,10 +574,11 @@ impl Planner<'_> {
         (properties, paragraph): (&[Property], &[Property]),
         style: &str,
     ) -> Result<String> {
-        use litchi_odf_common::drawing::style::{StyleSource, copy_style};
+        use litchi_odf_common::drawing::style::{StyleSource, copy_with_tags};
         let base = base.map(|base| {
             let kind = match family {
                 "graphic" | "presentation" => Some("graphic-properties"),
+                "drawing-page" => Some("drawing-page-properties"),
                 "table-cell" => Some("table-cell-properties"),
                 "table-row" => Some("table-row-properties"),
                 "table-column" => Some("table-column-properties"),
@@ -530,7 +601,15 @@ impl Planner<'_> {
                 text_insertion: base.text_insertion,
             }
         });
-        copy_style(base, family, parent, name, (properties, paragraph), style)
+        copy_with_tags(
+            &self.style_tags,
+            base,
+            family,
+            parent,
+            name,
+            (properties, paragraph),
+            style,
+        )
     }
 }
 
@@ -572,7 +651,7 @@ impl DerivedStyles<'_> {
         prefix: &str,
         family: &str,
         definition: String,
-        targets: &BTreeMap<&str, GraphicEdit<'_>>,
+        targets: &HashMap<&str, GraphicEdit<'_>>,
     ) -> Result<String> {
         if let Some((_, _, name)) = self
             .pending

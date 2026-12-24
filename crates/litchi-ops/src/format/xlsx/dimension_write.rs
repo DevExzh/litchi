@@ -1,10 +1,7 @@
 //! Bounded XLSX row and column property writes.
 //!
-//! This route owns only the four dimension properties that have a stable
-//! unified vocabulary and a typed native editor: row `height`, `hidden`,
-//! `outlineLevel` and `collapsed`, and the corresponding column `width`,
-//! `hidden`, `outlineLevel` and `collapsed`.  It resolves a row or column
-//! selector against the immutable owner and stages every match in one native
+//! This route resolves a row or column selector against the immutable
+//! owner and stages every match in one native
 //! workbook transaction.  The native leaf remains responsible for worksheet
 //! protection, markup-compatibility fences and the exact SpreadsheetML
 //! rewrite.
@@ -21,11 +18,24 @@ use super::write::{Commit, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::dimensions::Setter;
+use crate::node::spec::PropSpec;
 use crate::props::{Key, Props};
-use crate::registry::Operation;
+use crate::registry::{Access, Constraint, Entry, Operation};
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::Scalar;
+use crate::value::{Scalar, ValueType};
+
+static AUTOFIT: Entry<()> = Entry {
+    spec: super::spec::write_only("autofit", ValueType::Bool),
+    access: Access::Set(()),
+    clear: false,
+    constraint: Constraint::None,
+};
+
+pub(crate) static COLUMN_CAPABILITY_PROPS: &[PropSpec] = &{
+    let p = crate::format::workbook::dimensions::COLUMN_CAPABILITY_PROPS;
+    [p[0], p[1], p[2], p[3], p[4], p[5], AUTOFIT.readable()]
+};
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
 
@@ -40,6 +50,7 @@ struct RowAssignments {
 #[derive(Debug, Default)]
 struct ColumnAssignments {
     width: Option<Option<f64>>,
+    autofit: Option<bool>,
     hidden: Option<Option<bool>>,
     outline_level: Option<Option<i32>>,
     collapsed: Option<Option<bool>>,
@@ -115,10 +126,19 @@ pub(crate) fn try_set_dimensions(
                 apply_rows(&mut edit, &resolved.targets, &assignments)?;
             },
             DimensionAssignments::Column(assignments) => {
-                apply_columns(&mut edit, &resolved.targets, &assignments)?;
+                apply_columns(&source, &mut edit, &resolved.targets, &assignments)?;
             },
         }
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit.commit().map_err(|err| {
+            if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
+                && let Some((key, _)) = props
+                    .iter()
+                    .find(|(k, _)| k.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name))
+            {
+                return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
+            }
+            native_error(err)
+        })?;
         Commit::from_native_with_limit(file, source, native, limits.max_snapshot_bytes()).map(Some)
     })();
     file.check_source_for_replay()?;
@@ -317,7 +337,9 @@ fn row_charge(assignments: &RowAssignments, limits: &SemanticLimits) -> Result<u
 }
 
 fn column_charge(assignments: &ColumnAssignments, limits: &SemanticLimits) -> Result<usize> {
-    let payload = assignments.width.is_some() as usize * size_of::<f64>()
+    let payload = (assignments.width.is_some() || assignments.autofit == Some(true)) as usize
+        * size_of::<f64>()
+        + assignments.autofit.is_some() as usize * size_of::<bool>()
         + assignments.hidden.is_some() as usize * size_of::<bool>()
         + assignments.outline_level.is_some() as usize * size_of::<i32>()
         + assignments.collapsed.is_some() as usize * size_of::<bool>();
@@ -382,6 +404,19 @@ fn admit_rows(props: &Props<'_>) -> Result<RowAssignments> {
 fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
     let mut assignments = ColumnAssignments::default();
     for (key, value) in props.iter() {
+        if key.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name) {
+            AUTOFIT
+                .prepare(Operation::Set, value, |(), value| {
+                    assign_once(&mut assignments.autofit, AUTOFIT.spec.name)?;
+                    let Some(Scalar::Bool(fit)) = value else {
+                        return Err(invalid_property(AUTOFIT.spec.name));
+                    };
+                    assignments.autofit = Some(fit);
+                    Ok(())
+                })
+                .map_err(|error| property_error(error, key))?;
+            continue;
+        }
         let (_, entry) = COLUMN_WRITE_TABLE
             .resolve(key.as_str())
             .map_err(|error| property_error(error, key))?;
@@ -428,6 +463,18 @@ fn admit_columns(props: &Props<'_>) -> Result<ColumnAssignments> {
                 Ok(())
             })
             .map_err(|error| property_error(error, key))?;
+    }
+    if assignments.autofit == Some(true) && assignments.width.is_some() {
+        return Err(
+            Error::new(Code::UnsupportedProperty, "choose either width or autofit")
+                .with_format(FileFormat::Xlsx)
+                .with_property_wire(
+                    props
+                        .iter()
+                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(AUTOFIT.spec.name))
+                        .map_or(AUTOFIT.spec.name, |(k, _)| k.as_str()),
+                ),
+        );
     }
     Ok(assignments)
 }
@@ -503,25 +550,64 @@ fn apply_rows(
     Ok(())
 }
 
+/// One sparse pass over the original sheet for every selected column together.
+/// A zero measurement keeps the width of a column without displayed text.
+fn fitted_widths(source: &xlsx::Package, targets: &[DimensionTarget]) -> Result<Vec<u8>> {
+    use crate::format::workbook::autofit::line_width;
+    let book = source.workbook_ref();
+    let sheet = book
+        .sheet(targets[0].sheet)?
+        .ok_or_else(|| out_of_range("the XLSX worksheet position is out of range"))?;
+    let date_1904 = book.date_system() == xlsx::DateSystem::Excel1904;
+    let mut widths =
+        vec![u8::MAX; targets.last().expect("nonempty sheet group").index as usize + 1];
+    for target in targets {
+        widths[target.index as usize] = 0;
+    }
+    for (at, cell) in sheet.cells(xlsx::Rect::ALL)? {
+        let Some(width) = widths.get_mut(at.column().get() as usize) else {
+            continue;
+        };
+        if *width >= 253 || matches!(cell, xlsx::Cell::Empty) {
+            continue;
+        }
+        let format = sheet.style(at)?.map(|style| style.format()).transpose()?;
+        let code = crate::view::sheet::display::xlsx(format.as_ref());
+        let value = super::sheet::cached_value(cell, code, date_1904);
+        *width = (*width).max(line_width(&value, code, date_1904) as u8);
+    }
+    Ok(widths)
+}
+
 fn apply_columns(
+    source: &xlsx::Package,
     edit: &mut xlsx::workbook::Edit,
     targets: &[DimensionTarget],
     assignments: &ColumnAssignments,
 ) -> Result<()> {
-    let mut position = 0;
-    while position < targets.len() {
-        let sheet_position = targets[position].sheet;
+    for group in targets.chunk_by(|a, b| a.sheet == b.sheet) {
+        let widths = (assignments.autofit == Some(true))
+            .then(|| fitted_widths(source, group))
+            .transpose()?;
         let mut sheet = edit
-            .sheet(sheet_position)
+            .sheet(group[0].sheet)
             .map_err(native_error)?
             .ok_or_else(|| out_of_range("the XLSX worksheet position is out of range"))?;
-        while let Some(target) = targets
-            .get(position)
-            .filter(|target| target.sheet == sheet_position)
-        {
+        for target in group {
             let mut column = sheet
                 .column(xlsx::ColumnAt::from(target.index))
                 .map_err(native_error)?;
+            if let Some(widths) = &widths {
+                let measured = widths[target.index as usize];
+                if measured != 0 {
+                    column
+                        .width(f64::from(measured) + 2.0)
+                        .map_err(native_error)?;
+                    column.best_fit();
+                }
+            } else if assignments.autofit == Some(false) {
+                column.fixed();
+            }
             if let Some(width) = assignments.width {
                 match width {
                     Some(width) => {
@@ -559,7 +645,6 @@ fn apply_columns(
                     },
                 }
             }
-            position += 1;
         }
     }
     Ok(())

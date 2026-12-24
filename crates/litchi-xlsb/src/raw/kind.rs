@@ -401,6 +401,7 @@ pub const END_D_VALS14: Kind = Kind(0x0482);
 
 // Conditional formatting
 pub(crate) const BEGIN_COND_FORMATTINGS: Kind = Kind(1135);
+pub(crate) const END_COND_FORMATTINGS: Kind = Kind(1136);
 pub const BEGIN_COND_FORMATTING: Kind = Kind(0x01CD);
 pub const END_COND_FORMATTING: Kind = Kind(0x01CE);
 pub const BEGIN_CF_RULE: Kind = Kind(0x01CF);
