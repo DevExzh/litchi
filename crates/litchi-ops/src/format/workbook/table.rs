@@ -56,7 +56,7 @@ const TABLE: Table<Key, 8, 4> = Table::new(
         },
     ],
 );
-pub(crate) const PROPS: &[PropSpec] = &capabilities();
+pub(crate) static PROPS: &[PropSpec; 11] = &capabilities();
 const fn capabilities() -> [PropSpec; 11] {
     let mut p = [PropSpec::new("", ValueType::Text); 11];
     let mut i = 0;

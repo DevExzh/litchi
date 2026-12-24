@@ -46,13 +46,18 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(super) mod edges;
+pub(crate) use edges::missing_border;
 pub(crate) mod find;
 mod formatting;
+pub(super) mod lists;
 mod metadata;
 mod page;
+mod paragraph;
 pub(crate) mod refresh;
 mod styles;
 mod table;
+pub(super) mod tabs;
 
 pub(crate) use styles::replayable;
 
@@ -178,6 +183,7 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 pub(crate) struct Staged {
     table: Option<Box<table::Update>>,
     cell_text: bool,
+    reads_paragraph: bool,
     text: Option<String>,
     text_properties: TextPropertyUpdate,
     paragraph_properties: ParagraphPropertyUpdate,
@@ -196,7 +202,7 @@ impl Staged {
 
     /// Whether a later edit inside this node must see the published content first.
     pub(crate) const fn replaces_content(&self) -> bool {
-        self.text.is_some() || self.cell_text
+        self.text.is_some() || self.cell_text || self.paragraph_properties.numbering.is_some()
     }
 
     fn bytes(&self) -> usize {
@@ -208,6 +214,11 @@ impl Staged {
                 .sum::<usize>()
             + size_of::<Self>()
             + self.table.as_ref().map_or(0, |t| t.bytes())
+            + self
+                .paragraph_properties
+                .tab_stops
+                .as_deref()
+                .map_or(0, size_of_val)
     }
 }
 
@@ -256,6 +267,8 @@ fn required<T>(value: Option<T>, key: &'static str) -> Result<T> {
     })
 }
 
+#[cold]
+#[inline(never)]
 fn wrong(key: &'static str) -> Error {
     refusal(Code::InvalidValue, "the property value has the wrong type").with_property_wire(key)
 }
@@ -321,16 +334,30 @@ fn check_style(body: litchi_odt::body::Body<'_>, name: &str, kind: Kind) -> Resu
 }
 
 /// Translate one set call's properties for a node of `kind`.
-fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> Result<Staged> {
+fn translate(
+    kind: Kind,
+    props: &Props<'_>,
+    body: litchi_odt::body::Body<'_>,
+    node: Option<&Node<'_>>,
+) -> Result<Staged> {
     let mut staged = Staged::default();
+    let mut paragraph = matches!(kind, Kind::Paragraph | Kind::Heading)
+        .then(|| paragraph::Assignments::new(props, node));
     let specs = spec::SPEC.elements[kind as usize].props;
     for (key, value) in props.iter() {
-        let name = key.as_str();
+        let name = if paragraph.is_some() {
+            paragraph::spelling(key.as_str())
+        } else {
+            key.as_str()
+        };
         let Some((index, spec)) = specs
             .iter()
             .enumerate()
             .find(|(_, spec)| spec.name.eq_ignore_ascii_case(name))
         else {
+            if paragraph.is_some() {
+                return Err(paragraph::unsupported(name));
+            }
             return Err(refusal(
                 Code::UnsupportedProperty,
                 "the property is not an ODT property of this element",
@@ -338,12 +365,21 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
             .with_property_wire(name.to_owned()));
         };
         if !spec.access.set {
+            if paragraph.is_some() {
+                return Err(paragraph::unsupported(name));
+            }
             return Err(
                 refusal(Code::UnsupportedCapability, "the ODT property is read-only")
                     .with_property_wire(spec.name),
             );
         }
+        let supplied = key.as_str();
         let key = spec.name;
+        if let Some(assignments) = &mut paragraph
+            && assignments.stage(&mut staged, node, index, value, props, supplied)?
+        {
+            continue;
+        }
         let coerced = coerce(value, spec.ty, key)?;
         if spec::table_key(kind, index).is_some() || (kind == Kind::Table && index >= 8) {
             staged
@@ -358,7 +394,8 @@ fn translate(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) ->
                 coerced,
                 &mut staged.text_properties,
                 &mut staged.paragraph_properties,
-            )?;
+            )
+            .map_err(|err| err.with_property_wire(supplied))?;
             continue;
         }
         match key {
@@ -569,8 +606,17 @@ pub(crate) fn set_with_limits<'p, 'v>(
     if nodes.iter().any(|node| node.element_kind().is_part()) {
         return set_parts(file, &nodes, &props, limits);
     }
-    let body = file.body()?;
-    let mut edit = file.body_edit()?;
+    let prepared = if nodes
+        .iter()
+        .any(|n| matches!(n.element_kind(), Kind::Heading | Kind::Paragraph))
+    {
+        paragraph::prepare(file, &props)?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let body = source.body()?;
+    let mut edit = source.body_edit()?;
     let mut operations = 0usize;
     let mut staged_bytes = 0usize;
     for node in &nodes {
@@ -580,7 +626,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
                 "the ODT element has no writable properties",
             ));
         };
-        let staged = translate(node.element_kind(), &props, body)?;
+        let staged = translate(node.element_kind(), &props, body, Some(node))?;
         operations = operations.saturating_add(staged.operations());
         staged_bytes = staged_bytes.saturating_add(staged.bytes());
         bound(LimitKind::Operations, operations, limits.max_operations())?;
@@ -602,7 +648,14 @@ pub(crate) fn set_with_limits<'p, 'v>(
             )?;
         }
     }
-    finish(file, edit, operations, limits)
+    let mut commit = finish(source, edit, operations, limits)?;
+    if prepared.is_some() {
+        commit.before = file.clone();
+        if commit.patch.is_noop() {
+            commit.after = file.clone();
+        }
+    }
+    Ok(commit)
 }
 
 fn ruby_update(props: &Props<'_>) -> Result<litchi_odt::body::RubyUpdate> {
@@ -827,7 +880,7 @@ fn set_parts(
                     refusal(Code::InternalError, "an ODT tab stop no longer resolves")
                 })?;
                 operations += tab_props(props, stop, false)?;
-                list.sort_by_key(|(position, _)| position.unwrap_or(i64::MAX));
+                tabs::sort(list);
             },
             _ => {
                 return Err(refusal(
@@ -1034,6 +1087,7 @@ fn child_path(parent: &Node<'_>, kind: Kind, ordinal: usize) -> Path<'static> {
     Path::from_steps(steps)
 }
 
+#[inline(never)]
 fn find_prop<'a, 'b>(props: &'b Props<'a>, key: &str) -> Option<&'b PropValue<'a>> {
     props
         .iter()
@@ -1046,6 +1100,7 @@ fn add_text(props: &Props<'_>, key: &'static str) -> Result<Option<String>> {
     find_prop(props, key).map_or(Ok(None), |value| coerce_text(value, key))
 }
 
+#[inline(never)]
 fn add_int(props: &Props<'_>, key: &'static str) -> Result<Option<i64>> {
     match find_prop(props, key) {
         Some(value) => match coerce(value, ValueType::Int, key)? {
@@ -1090,20 +1145,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
     let text = || add_text(props, "text").map(Option::unwrap_or_default);
     Ok(match kind {
         Kind::Paragraph | Kind::Heading => {
-            for (key, _) in props.iter() {
-                let name = key.as_str();
-                let known = spec::SPEC.elements[kind as usize]
-                    .props
-                    .iter()
-                    .any(|spec| spec.access.add && spec.name.eq_ignore_ascii_case(name));
-                if !known {
-                    return Err(refusal(
-                        Code::UnsupportedProperty,
-                        "the property is not accepted when adding this ODT element",
-                    )
-                    .with_property_wire(name.to_owned()));
-                }
-            }
+            paragraph::check_add(kind, props)?;
             let style = add_text(props, "style")?
                 .map(|name| styles::application(body, &name, kind))
                 .transpose()?;
@@ -1135,7 +1177,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     formatting.push(key.clone(), value.clone());
                 }
             }
-            let mut staged = translate(Kind::Run, &formatting, body)?;
+            let mut staged = translate(Kind::Run, &formatting, body, None)?;
             let properties = staged.text_properties;
             match staged.attributes.pop() {
                 Some((Attribute::StyleName, Some(style))) => LeafNew::StyledSpan {
@@ -1181,7 +1223,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
             }
         },
         Kind::Row => {
-            let staged = translate(Kind::Row, props, body)?;
+            let staged = translate(Kind::Row, props, body, None)?;
             match staged.table {
                 Some(update) => LeafNew::StyledRow {
                     properties: update.direct,
@@ -1315,7 +1357,17 @@ pub(crate) fn add_with_limits<'p, 'n>(
             }
         }
     }
-    let mut new = new_node(kind, node.props(), body)?;
+    // The append renderer can continue the last body ordinal. Other
+    // placements need the actual predecessor after insertion.
+    let direct = kind == Kind::Paragraph
+        && parent.kind == Kind::Body
+        && matches!(node.placement(), None | Some(Placement::End))
+        && paragraph::has_layout(node.props());
+    let mut new = if direct {
+        coalesce::append_node(kind, &node, body)?
+    } else {
+        new_node(kind, node.props(), body)?
+    };
     if let LeafNew::StyledRow { properties } = &mut new {
         if let Some(i) = properties
             .iter()
@@ -1330,11 +1382,21 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let mut edit = file.body_edit()?;
+    let prepared = if direct {
+        paragraph::prepare(file, node.props())?
+    } else {
+        None
+    };
+    let source = prepared.as_ref().unwrap_or(file);
+    let mut edit = source.body_edit()?;
     edit.insert(Location::new(parent_id, placement), &new)
         .map_err(staging_error)?;
-    let commit = finish(file, edit, 1, limits)?;
+    let mut commit = finish(source, edit, 1, limits)?;
     let path = child_path(&parent, kind, ordinal);
+    if direct {
+        commit.before = file.clone();
+        return Ok((commit, path));
+    }
     // Some formatting needs the inserted node and its final position.
     if formatting.is_empty() {
         formatting = paragraph_formatting(kind, node.props());
@@ -1653,7 +1715,14 @@ pub(crate) fn plan(
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
-    let staged = translate(node.element_kind(), props, file.body()?)?;
+    let staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
+    if file.is_flat()
+        && staged.reads_paragraph
+        && !staged.paragraph_properties.is_empty()
+        && !leaf.body().has_automatic_styles()
+    {
+        return Ok(None);
+    }
     // Table styles and widths can depend on the preceding edit.
     if leaf.kind() == LeafKind::Table
         && (staged.table.is_some() || find_prop(props, "style").is_some())

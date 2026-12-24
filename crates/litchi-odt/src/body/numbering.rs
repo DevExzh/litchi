@@ -1,0 +1,277 @@
+//! Paragraph labels, including one-item lists linked by text:continue-list.
+use super::{
+    Body, Kind, Node, Parts, PartsView,
+    parts::ListLevelKind,
+    xml::{self, Ns},
+};
+use std::ops::Range;
+
+/// The list label on a paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Numbering {
+    /// Remove a numbered-paragraph wrapper.
+    None,
+    /// An unordered list, with a zero-based level.
+    Bullet(u8),
+    /// A decimal list at a zero-based level, optionally restarting at a value.
+    Ordered(u8, Option<u16>),
+}
+
+#[derive(Debug)]
+pub(super) struct Wrapper {
+    pub node: u32,
+    pub group: u32,
+    pub bullet: bool,
+    pub start: u32,
+    pub open_end: u32,
+    pub close: u32,
+    pub end: u32,
+}
+
+#[inline(never)]
+pub(super) fn group_id(id: &str) -> Option<u32> {
+    id.strip_prefix("litchiList")?.parse().ok()
+}
+
+impl Wrapper {
+    pub(super) fn nested(&self, node: Node<'_>) -> bool {
+        node.body.content[self.open_end as usize..node.range().start].contains(":list>")
+    }
+}
+
+impl Body<'_> {
+    #[inline(never)]
+    pub(super) fn list_parts(&self) -> Option<PartsView<'_>> {
+        Some(
+            self.tree
+                .lists
+                .get_or_init(|| {
+                    // The body index already recorded the start of office:text.
+                    // Only the style declarations before it can define labels.
+                    let mut styles = *self;
+                    styles.content = &self.content[..self.data(super::NodeId::BODY).start as usize];
+                    Parts::build(styles).ok().map(Box::new)
+                })
+                .as_ref()?
+                .view(*self),
+        )
+    }
+}
+
+impl<'a> Node<'a> {
+    #[inline(never)]
+    pub(super) fn wrapper(self) -> Option<&'a Wrapper> {
+        let entries = &self.body.tree.numbered;
+        let i = entries.binary_search_by_key(&self.id.0, |w| w.node).ok()?;
+        let w = &entries[i];
+        let data = self.body.data(self.id);
+        (data.start >= w.open_end && data.end <= w.close).then_some(w)
+    }
+
+    pub(super) fn block_range(self) -> Range<usize> {
+        self.wrapper()
+            .map_or_else(|| self.range(), |w| w.start as usize..w.end as usize)
+    }
+
+    /// Whether a numbered paragraph or a structured list item owns this node.
+    #[must_use]
+    pub fn is_numbered(self) -> bool {
+        self.wrapper().is_some() || self.parent().is_some_and(|n| n.kind() == Kind::ListItem)
+    }
+
+    /// The paragraph's bullet or decimal label and its level. List headers and
+    /// additional paragraphs of the same item do not have a separate label.
+    #[must_use]
+    pub fn numbering(self) -> Option<Numbering> {
+        let (name, level, start) = if let Some(w) = self.wrapper() {
+            let tag = &self.body.content[w.start as usize..w.open_end as usize];
+            let attr = |key| xml::attribute(tag, self.body.prefixes(), Ns::Text, key);
+            if w.group != 0 {
+                let head = &self.body.content[w.start as usize..self.range().start];
+                let item = &head[head.rfind('<')?..];
+                let level = (memchr::memchr_iter(b'<', head.as_bytes()).count() / 2) as u16;
+                (
+                    attr("style-name")?,
+                    level,
+                    xml::attribute(item, self.body.prefixes(), Ns::Text, "start-value"),
+                )
+            } else {
+                (
+                    attr("style-name")?,
+                    attr("level")
+                        .as_deref()
+                        .unwrap_or("1")
+                        .parse::<u16>()
+                        .ok()?,
+                    attr("start-value"),
+                )
+            }
+        } else {
+            let item = self.parent()?;
+            if item.kind() != Kind::ListItem
+                || item.children().next()?.id() != self.id
+                || !self.body.prefixes().is(
+                    xml::tag_name(item.start_tag()).as_bytes(),
+                    Ns::Text,
+                    "list-item",
+                )
+            {
+                return None;
+            }
+            let mut level = 0;
+            let mut name = None;
+            let mut at = item.parent();
+            while let Some(p) = at.filter(|n| n.kind() == Kind::List) {
+                level += 1;
+                name = name.or_else(|| p.style_name());
+                at = p
+                    .parent()
+                    .filter(|n| n.kind() == Kind::ListItem)
+                    .and_then(Node::parent);
+            }
+            (name?, level, item.raw_attribute(Ns::Text, "start-value"))
+        };
+        let entry = self.body.list_parts()?.list_style(&name)?.level(level)?;
+        let depth = u8::try_from(level.checked_sub(1)?)
+            .ok()
+            .filter(|v| *v <= 8)?;
+        match entry.kind() {
+            ListLevelKind::Bullet => Some(Numbering::Bullet(depth)),
+            ListLevelKind::Number if entry.num_format().as_deref() == Some("1") => {
+                let restart = match start {
+                    Some(s) => Some(s.parse::<u16>().ok().filter(|v| *v <= 32767)?),
+                    None => {
+                        // A native level can declare its own initial value.
+                        // Only its first item starts at that value.
+                        let seeded = if let Some(w) = self.wrapper() {
+                            w.group == 0 && self.first_in_group(w)
+                        } else {
+                            self.parent().is_some_and(|item| {
+                                item.parent().is_some_and(|list| {
+                                    list.children().next().is_some_and(|c| c.id() == item.id())
+                                        && !list.continues()
+                                })
+                            })
+                        };
+                        match seeded {
+                            true => match entry.start_value() {
+                                None | Some(1) => None,
+                                Some(n) if n <= 32767 => Some(n as u16),
+                                _ => return None,
+                            },
+                            false => None,
+                        }
+                    },
+                };
+                Some(Numbering::Ordered(depth, restart))
+            },
+            _ => None,
+        }
+    }
+    // Node ids follow document order. Only the ancestors of the preceding
+    // node need inspection, even for a paragraph at the end of a long list.
+    #[inline(never)]
+    pub(super) fn previous_block(self) -> Option<Self> {
+        let parent = self.parent()?;
+        let mut n = self.body.node(super::NodeId(self.id.0.checked_sub(1)?))?;
+        while n.id() != parent.id() {
+            if self.body.data(n.id()).next_sibling == self.id.0 {
+                return Some(n);
+            }
+            n = n.parent()?;
+        }
+        None
+    }
+
+    #[inline(never)]
+    fn continues(self) -> bool {
+        self.raw_attribute(Ns::Text, "continue-list").is_some()
+            || matches!(
+                self.raw_attribute(Ns::Text, "continue-numbering")
+                    .as_deref(),
+                Some("true" | "1")
+            )
+    }
+
+    #[inline(never)]
+    pub(super) fn group_name(self, w: &Wrapper) -> Option<std::borrow::Cow<'a, str>> {
+        let tag = &self.body.content[w.start as usize..w.open_end as usize];
+        xml::attribute(
+            tag,
+            self.body.prefixes(),
+            Ns::Text,
+            if w.group == 0 {
+                "list-id"
+            } else {
+                "continue-list"
+            },
+        )
+    }
+
+    #[inline(never)]
+    fn first_in_group(self, w: &Wrapper) -> bool {
+        self.group_name(w)
+            .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))
+    }
+
+    /// An independent list after another numbered paragraph requires a
+    /// restart. A link across an interruption cannot survive a flat replay.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_boundary(self) -> Option<bool> {
+        if let Some(w) = self.wrapper() {
+            let mut at = self.previous_block();
+            while let Some(prev) = at.and_then(Node::wrapper) {
+                if !prev.bullet || !prev.nested(at?) {
+                    break;
+                }
+                at = at?.previous_block();
+            }
+            let prior = at.and_then(Node::wrapper).filter(|w| !w.bullet);
+            if prior.is_some_and(|prev| {
+                if w.group != 0 {
+                    prev.group == w.group
+                } else {
+                    prev.group == 0 && self.group_name(w) == self.group_name(prev)
+                }
+            }) {
+                return None;
+            }
+            return if self.first_in_group(w) {
+                prior.map(|_| true)
+            } else {
+                Some(false)
+            };
+        }
+        let item = self.parent()?;
+        let root = item.parent()?;
+        if item.kind() != Kind::ListItem
+            || root.kind() != Kind::List
+            || root.children().next()?.id() != item.id()
+        {
+            return None;
+        }
+        let before = root.previous_block();
+        if let Some(id) = root.raw_attribute(Ns::Text, "continue-list") {
+            // Only the immediately replayable list can supply the counter.
+            // It can name the target itself or already continue that target.
+            let target = super::lookup(&root.body.tree.native_ids, &id);
+            return (!before.is_some_and(|n| {
+                n.kind() == Kind::List
+                    && target.is_some_and(|target| {
+                        target as usize == n.range().start
+                            || ((target as usize) < n.range().start
+                                && n.raw_attribute(Ns::Text, "continue-list").as_deref()
+                                    == Some(&id))
+                    })
+                    && n.style_name() == root.style_name()
+            }))
+            .then_some(false);
+        }
+        let prev = before?;
+        if root.continues() {
+            return (prev.kind() != Kind::List).then_some(false);
+        }
+        (prev.kind() == Kind::List || prev.wrapper().is_some()).then_some(true)
+    }
+}

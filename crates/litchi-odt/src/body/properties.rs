@@ -19,7 +19,7 @@ type Slots<'a> = [Option<Field<'a>>; 12];
 // A direct read borrows the XML. A cached declaration outlives the view
 // and shares its allocation with every style that inherits the value.
 #[derive(Clone, Debug, Eq)]
-enum Field<'a> {
+pub(super) enum Field<'a> {
     Local(&'a str),
     Shared(std::sync::Arc<str>),
 }
@@ -240,6 +240,8 @@ impl<'a> TextProperties<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ParagraphProperties<'a> {
     fields: Cow<'a, Slots<'a>>,
+    pub(super) edges: Cow<'a, [(super::TableProperty, Field<'a>)]>,
+    pub(super) conflicting_edges: u8,
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
@@ -255,6 +257,8 @@ impl<'a> ParagraphProperties<'a> {
     fn overlay<'t>(&mut self, tag: &'t str, prefixes: &Prefixes, store: fn(&'t str) -> Field<'a>) {
         let fields = self.fields.to_mut();
         let mut sides = 0u8;
+        let mut declared = 0u8;
+        let mut explicit = 0u8;
         let mut margin = None;
         let mut height = None;
         for (name, raw) in xml::attributes(tag) {
@@ -275,6 +279,18 @@ impl<'a> ParagraphProperties<'a> {
                 (Ns::Fo, b"keep-with-next") => 7,
                 (Ns::Fo, b"break-before") => 8,
                 (Ns::Fo, b"background-color") => 9,
+                (Ns::Style, b"contextual-spacing") => 10,
+                (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
+                    super::edit::edges::overlay(
+                        self.edges.to_mut(),
+                        &mut explicit,
+                        &mut declared,
+                        &mut self.conflicting_edges,
+                        key,
+                        store(raw),
+                    );
+                    continue;
+                },
                 (Ns::Fo, b"margin") => {
                     margin = Some(store(raw));
                     continue;
@@ -316,6 +332,25 @@ impl<'a> ParagraphProperties<'a> {
                     *slot = Some(value.clone());
                 }
             }
+        }
+    }
+
+    /// The border or padding on one paragraph side, including shorthand.
+    #[must_use]
+    pub fn edge(&self, side: super::TableProperty) -> Option<&str> {
+        self.edges
+            .iter()
+            .find(|(k, _)| *k == side)
+            .map(|(_, v)| &**v)
+    }
+
+    /// Whether to suppress spacing between paragraphs using this style.
+    #[must_use]
+    pub fn contextual_spacing(&self) -> Option<bool> {
+        match self.fields[10].as_deref()? {
+            "true" | "1" => Some(true),
+            "false" | "0" => Some(false),
+            _ => None,
         }
     }
 
@@ -406,6 +441,7 @@ impl<'a> ParagraphProperties<'a> {
 }
 
 /// Parse an attribute value, reading a malformed one as absent.
+#[inline(never)]
 fn parse_value<T: std::str::FromStr>(raw: Option<&str>) -> Option<T> {
     raw.and_then(|value| value.parse().ok())
 }
@@ -495,6 +531,7 @@ impl TextPropertyUpdate {
 
     /// Whether the edit sets nothing.
     #[must_use]
+    #[inline(never)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -636,6 +673,11 @@ pub struct ParagraphPropertyUpdate {
     pub page_break_before: Option<bool>,
     /// Background colour, or transparent.
     pub shading: Option<ColorOrTransparent>,
+    /// Suppress spacing between adjacent paragraphs of the same style.
+    pub contextual_spacing: Option<bool>,
+    /// List membership of a body paragraph.
+    pub numbering: Option<super::Numbering>,
+    pub(super) edges: Vec<(super::TableProperty, String)>,
     /// The paragraph's tab stops (`style:tab-stops`), replacing the ones
     /// its automatic style declares; an empty list declares none.
     pub tab_stops: Option<Vec<TabStopSpec>>,
@@ -724,6 +766,7 @@ impl ParagraphPropertyUpdate {
 
     /// Whether the edit sets nothing.
     #[must_use]
+    #[inline(never)]
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -750,8 +793,13 @@ impl ParagraphPropertyUpdate {
             widow_control,
             page_break_before,
             shading,
+            contextual_spacing,
+            numbering,
             tab_stops
         );
+        for (side, value) in &later.edges {
+            self.put_edge(*side, value.clone());
+        }
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
@@ -779,6 +827,9 @@ impl ParagraphPropertyUpdate {
                 ));
             },
             Some(LineHeight::Percent(_)) | None => {},
+        }
+        if let Some(n) = self.numbering {
+            n.validate()?;
         }
         if let Some(stops) = &self.tab_stops {
             if stops.len() > 256 {
@@ -854,6 +905,12 @@ impl ParagraphPropertyUpdate {
         if let Some(page) = self.page_break_before {
             let value = if page { "page" } else { "auto" };
             push_token(&mut out, Ns::Fo, "break-before", value);
+        }
+        for (side, value) in &self.edges {
+            out.push((Ns::Fo, side.attribute().2, value.clone()));
+        }
+        if let Some(flag) = self.contextual_spacing {
+            out.push((Ns::Style, "contextual-spacing", flag.to_string()));
         }
         if let Some(color) = self.shading {
             out.push((Ns::Fo, "background-color", color.to_string()));

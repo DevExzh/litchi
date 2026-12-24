@@ -161,11 +161,21 @@ pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
     Ok(part(sheet)?.blob())
 }
 
+pub(super) fn has_tables(rels: &Relationships) -> bool {
+    rels.iter()
+        .any(|rel| matches!(rel.reltype(), rt::TABLE | rt::STRICT_TABLE))
+}
+
 fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
     Ok(part(sheet)?.rels())
 }
 
 impl Worksheet {
+    /// Whether this worksheet has a table relationship, without parsing any table.
+    pub fn has_tables(&self) -> Result<bool> {
+        Ok(has_tables(relationships(self)?))
+    }
+
     /// Inspect the drawing's relationships without parsing drawing XML or loading images.
     ///
     /// # Errors
