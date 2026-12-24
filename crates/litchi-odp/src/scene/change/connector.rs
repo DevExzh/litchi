@@ -38,6 +38,7 @@ impl Scene {
 
     /// Whether the target's existing drawing ID can be used as an XML IDREF.
     #[must_use]
+    #[inline(never)]
     pub fn can_attach_connector(&self, xml: &str, target: &Object) -> bool {
         let Some(id) = target.id() else { return true };
         xml.get(target.start_tag.clone()).is_some_and(|tag| {

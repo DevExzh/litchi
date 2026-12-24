@@ -505,22 +505,22 @@ static CONNECTOR: Properties<20, 1> = {
         (
             "x",
             ValueType::Length(LengthSpec::POSITION),
-            Some(Setter::X),
+            Some(Setter::Connector(5)),
         ),
         (
             "y",
             ValueType::Length(LengthSpec::POSITION),
-            Some(Setter::Y),
+            Some(Setter::Connector(6)),
         ),
         (
             "width",
             ValueType::Length(LengthSpec::EXTENT),
-            Some(Setter::Width),
+            Some(Setter::Connector(7)),
         ),
         (
             "height",
             ValueType::Length(LengthSpec::EXTENT),
-            Some(Setter::Height),
+            Some(Setter::Connector(8)),
         ),
         ("color", ValueType::Text, Some(Setter::Graphic(A::Stroke))),
         (

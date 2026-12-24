@@ -2,19 +2,20 @@
 use super::super::connector::{IDS, SITES, bounds, points, rectangle, reverse, route};
 use super::{
     Item, Kind, Nav, Node, Odp, Plan, SemanticLimits, Values, WriteCommit, admit, commit_changes,
-    object_kind, owned_path,
+    drawing_path, object_kind,
 };
 use crate::{
     Code, Error, Placement, Props, Result,
     format::odf_units::odf_length,
     value::{Length, Scalar},
 };
-use litchi_core::{FileFormat, Position};
+use litchi_core::FileFormat;
 use litchi_odp::scene::{Change, Connector, Object, ObjectRef, Scope};
 
 #[derive(Debug, Default)]
 pub(super) struct Request {
     targets: [Option<String>; 2],
+    axes: [Option<i64>; 4],
     sites: [Option<u32>; 2],
     route: Option<&'static str>,
 }
@@ -28,6 +29,7 @@ impl Request {
             (2 | 3, Some(Scalar::Int(n))) => {
                 self.sites[i - 2] = Some(reverse(u32::try_from(n).map_err(|_| invalid())?))
             },
+            (5..=8, Some(Scalar::Length(n))) => self.axes[i - 5] = Some(n.emu()),
             (4, Some(Scalar::Token(s))) => {
                 self.route = Some(match s {
                     "straightConnector1" => "line",
@@ -62,6 +64,7 @@ fn error(props: &Props<'_>, key: &str, code: Code, reason: &'static str) -> Erro
         .with_property_wire(wire)
 }
 
+#[inline(never)]
 fn resolve(file: &Odp, objects: &[Object], page: usize, value: &str) -> Option<usize> {
     if value.starts_with('/') {
         let path = crate::path::raw::path(value).ok()?;
@@ -100,6 +103,7 @@ fn facing(a: [i64; 2], b: [i64; 2]) -> u32 {
 
 type Ends = [Option<(usize, u32)>; 2];
 
+#[inline(never)]
 fn attachments(
     file: &Odp,
     page: usize,
@@ -257,7 +261,7 @@ fn prepare(
     edit.route = request
         .route
         .filter(|r| object.and_then(|o| route(scene, xml, o)) != Some(*r));
-    let axes = std::mem::take(&mut values.geometry);
+    let axes = request.axes;
     let explicit = axes.iter().all(Option::is_some);
     if object.is_some()
         && axes.iter().all(Option::is_none)
@@ -290,9 +294,7 @@ fn prepare(
     for (i, value) in axes.into_iter().enumerate() {
         if let Some(v) = value {
             key = AXIS[i];
-            rect[i] = Length::parse(&v)
-                .map_err(|_| invalid(key, "invalid coordinate"))?
-                .emu();
+            rect[i] = v;
         }
     }
     for i in 0..2 {
@@ -325,7 +327,7 @@ pub(super) fn set(
     plan: &mut Plan,
 ) -> Result<()> {
     let connector = prepare(node.file(), at.page, node.object(), values, props)?;
-    if connector != Connector::default() {
+    if connector.points.is_some() || connector.text.is_some() {
         plan.staged = plan
             .staged
             .saturating_add(connector.text.as_ref().map_or(0, String::len));
@@ -357,12 +359,7 @@ pub(super) fn add(
         .filter(|o| object_kind(o) == Kind::Connector)
         .count();
     let commit = commit_changes(file, &[change], limits)?;
-    let mut steps = parent.steps().to_vec();
-    steps.push(crate::node::PathStep::at(
-        "connector",
-        Position::new(ordinal),
-    ));
-    Ok((commit, owned_path(&steps)))
+    Ok((commit, drawing_path(parent, Kind::Connector, ordinal)))
 }
 
 #[inline(never)]

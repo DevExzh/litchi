@@ -43,6 +43,7 @@ pub(super) fn route(scene: &Scene, xml: &str, object: &Object) -> Option<&'stati
     }
 }
 
+#[inline(never)]
 pub(crate) fn points(scene: &Scene, xml: &str, object: &Object) -> Option<[i64; 4]> {
     let coords = scene.connector_points(xml, object)?;
     let [x, y, u, v] = coords.map(|s| Length::parse(s.trim()).ok().map(Length::emu));
@@ -65,6 +66,7 @@ pub(crate) fn rectangle(object: &Object) -> Option<[i64; 4]> {
     Some([x, y, x.checked_add(w)?, y.checked_add(h)?])
 }
 
+#[inline(never)]
 pub(crate) fn bounds([x, y, u, v]: [i64; 4]) -> Option<[i64; 4]> {
     Some([
         x.min(u),

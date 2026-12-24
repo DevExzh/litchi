@@ -319,12 +319,7 @@ impl Run {
         self.staged = staged;
         self.changes.push(change);
         self.append = Some((page, kind, ordinal + 1));
-        let mut steps = slide.steps().to_vec();
-        steps.push(crate::node::PathStep::at(
-            kind.name(),
-            litchi_core::Position::new(ordinal),
-        ));
-        Some(super::owned_path(&steps))
+        Some(super::drawing_path(&slide, kind, ordinal))
     }
 
     /// The snapshot the run's sets resolve against.

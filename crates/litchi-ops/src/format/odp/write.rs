@@ -869,7 +869,7 @@ pub(crate) fn add_with_limits(
             Ok((commit, path))
         },
         (Item::Slide(page), "picture" | "image" | "img" | "pic") => picture::add(file, &parent, *page, &node, limits),
-        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file,&parent,*page,&node,limits),
+        (Item::Slide(page), "connector" | "connection" | "line") => connector::add(file, &parent, *page, &node, limits),
         (Item::Slide(page), "shape" | "textbox") => {
             if !matches!(node.placement(), None | Some(Placement::End)) {
                 return Err(Error::new(
@@ -909,9 +909,7 @@ pub(crate) fn add_with_limits(
             } else {
                 commit_changes(file, &[change], limits)?
             };
-            let mut steps = parent.steps().to_vec();
-            steps.push(crate::node::PathStep::at("shape", Position::new(ordinal)));
-            Ok((commit, owned_path(&steps)))
+            Ok((commit, drawing_path(&parent, Kind::Shape, ordinal)))
         },
         (Item::Object(_, Kind::Shape) | Item::Notes(_) | Item::Cell(..), "paragraph" | "p") => {
             let story = parent.own_story().ok_or_else(|| {
@@ -1018,6 +1016,17 @@ fn missing_link() -> Error {
         .with_property_wire("link")
 }
 
+#[inline(never)]
+fn drawing_path(parent: &Node<'_>, kind: Kind, ordinal: usize) -> crate::path::Path<'static> {
+    let mut steps = parent.steps().to_vec();
+    steps.push(crate::node::PathStep::at(
+        kind.name(),
+        Position::new(ordinal),
+    ));
+    owned_path(&steps)
+}
+
+#[inline(never)]
 fn owned_path(steps: &[crate::node::PathStep<'_>]) -> crate::path::Path<'static> {
     crate::node::NodePath::new(steps).to_path().into_owned()
 }
@@ -1037,6 +1046,7 @@ fn text_value(value: &crate::props::PropValue<'_>, key: &'static str) -> Result<
 }
 
 /// The text box an `add` of a shape describes.
+#[inline(never)]
 fn new_text_box(
     geometry: [Option<String>; 4],
     name: Option<String>,
