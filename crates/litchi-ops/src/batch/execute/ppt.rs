@@ -35,14 +35,12 @@ pub(super) struct Group<'a> {
 }
 
 impl<'a> Group<'a> {
-    pub(super) fn start(item: BatchItem<'a>) -> std::result::Result<Self, BatchItem<'a>> {
-        match joins(&item) {
-            Some(text) => Ok(Self {
-                items: vec![item],
-                text,
-            }),
-            None => Err(item),
-        }
+    /// An empty group if `item` can start one. The caller then pushes it.
+    pub(super) fn start(item: &BatchItem<'_>) -> Option<Self> {
+        joins(item).map(|text| Self {
+            items: Vec::new(),
+            text,
+        })
     }
 
     /// Whether the item joins. The caller then pushes it.

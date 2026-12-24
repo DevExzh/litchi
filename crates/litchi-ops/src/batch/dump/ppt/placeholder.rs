@@ -91,7 +91,7 @@ impl Probe {
                     if let Some(runs) = reader.shared_shape_text_runs(index, shape.id())?
                         && slots.found[slot].is_none()
                     {
-                        let values = values(&reader, &page, &runs)?;
+                        let values = values(reader, &page, &runs)?;
                         slots.found[slot] = Some((p.bounds(), values));
                     }
                 }

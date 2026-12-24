@@ -54,7 +54,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             }
         }
         losses.slide(&page);
-        let bodies = bodies(&reader, &page, index, layout, &mut losses)?;
+        let bodies = bodies(reader, &page, index, layout, &mut losses)?;
         for (key, body) in ["title", "text"].into_iter().zip(&bodies) {
             if let Some(text) = body.as_ref().and_then(|body| body.text.as_deref()) {
                 props.push(Key::wire(key), text.replace('\r', "\n"));
@@ -103,7 +103,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                     if !runs.links().is_empty() {
                         losses.add(Loss::Links);
                     }
-                    placeholder::format(&reader, &page, &runs)?
+                    placeholder::format(reader, &page, &runs)?
                 },
                 None => None,
             };
@@ -117,7 +117,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         }
     }
     let probe = placeholder::Probe::new(sized, &placed)?;
-    if !probe.same_design(&reader)? {
+    if !probe.same_design(reader)? {
         losses.add(Loss::Design);
     }
     // Consecutive placements share one revision. Each background and text

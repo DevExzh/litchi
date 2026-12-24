@@ -474,22 +474,18 @@ impl File {
                     continue;
                 }
                 #[cfg(feature = "ppt")]
-                let item = if matches!(self, File::Ppt(_)) {
-                    match ppt::Group::start(item) {
-                        Ok(mut group) => {
-                            while let Some((_, next)) = items.next_if(|(n, next)| {
-                                *n < limits.max_operations() && group.admits(next)
-                            }) {
-                                group.push(next);
-                            }
-                            group.apply(edit, options, index, &mut results)?;
-                            continue;
-                        },
-                        Err(item) => item,
+                if matches!(self, File::Ppt(_))
+                    && let Some(mut group) = ppt::Group::start(&item)
+                {
+                    group.push(item);
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && group.admits(next))
+                    {
+                        group.push(next);
                     }
-                } else {
-                    item
-                };
+                    group.apply(edit, options, index, &mut results)?;
+                    continue;
+                }
                 #[cfg(feature = "pptx")]
                 if coalesce
                     && matches!(self, File::Pptx(_))
