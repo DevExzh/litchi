@@ -1,6 +1,7 @@
 //! ODS character-reference decoding shared by authoring and worksheet paths.
 
 use core::fmt;
+use litchi_core::xml::is_xml_char;
 
 /// A character reference in XML content that cannot be represented under the
 /// XML 1.0 character policy used by ODS.
@@ -55,15 +56,10 @@ pub(crate) fn decode(reference: &[u8]) -> Result<char, Error> {
     };
 
     let character = char::from_u32(value).ok_or(Error::IllegalCharacter)?;
-    if !is_xml_1_0_character(character) {
+    if !is_xml_char(character) {
         return Err(Error::IllegalCharacter);
     }
     Ok(character)
-}
-
-const fn is_xml_1_0_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(value as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 #[cfg(test)]

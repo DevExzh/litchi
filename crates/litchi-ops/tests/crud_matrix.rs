@@ -526,6 +526,15 @@ const RECIPES: &[Recipe] = &[
         props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
         start: false,
     },
+    // A table names its range, a header row included.
+    Recipe {
+        format: "xlsx",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",

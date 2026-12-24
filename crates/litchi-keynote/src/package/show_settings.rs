@@ -1,13 +1,15 @@
 //! Immutable transactions for Keynote presentation settings.
 
+use litchi_iwa_archive::locality::{
+    selected_central_record_preserved, selected_local_record_preserved,
+};
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::fmt;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{SourceCatalog, package::EntryEdit};
 use litchi_iwa_codecs::keynote::document as keynote_document_codec;
-use litchi_iwa_common::{
-    WireLimits, decode_varint_from_bytes, encode_varint_into, varint::encoded_len, wire::WireView,
-};
+use litchi_iwa_common::{WireLimits, encode_varint_into, varint::encoded_len, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
 use thiserror::Error;
 
@@ -801,36 +803,8 @@ fn validate_component_framing(
         physical_limits.snappy_limits().map_err(map_archive_error)?,
     )
     .map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), archive)
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)
 }
 
 fn strict_payload_settings(package: &Package, payload: &[u8]) -> Result<Settings, Error> {
@@ -896,7 +870,8 @@ fn rewrite_package_settings(
     )
     .map_err(map_core_error)?;
     let mut archive = Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)?;
     drop(stream);
     let object = archive
         .object(show_identifier)
@@ -1130,92 +1105,6 @@ pub(super) fn selected_package_member_preserved(
             source.raw_record().central_directory_record(),
             candidate.raw_record().central_directory_record(),
         )
-}
-
-fn selected_local_record_preserved(
-    source: &litchi_iwa_archive::package::Entry,
-    candidate: &litchi_iwa_archive::package::Entry,
-) -> bool {
-    const CRC_AND_SIZES: std::ops::Range<usize> = 14..26;
-
-    let source_record = source.raw_record().local_record();
-    let candidate_record = candidate.raw_record().local_record();
-    let Some(source_header_length) = zip_local_header_length(source_record) else {
-        return false;
-    };
-    let Some(candidate_header_length) = zip_local_header_length(candidate_record) else {
-        return false;
-    };
-    if source_header_length != candidate_header_length
-        || source_record[..CRC_AND_SIZES.start] != candidate_record[..CRC_AND_SIZES.start]
-        || source_record[CRC_AND_SIZES.end..source_header_length]
-            != candidate_record[CRC_AND_SIZES.end..candidate_header_length]
-    {
-        return false;
-    }
-
-    let Some(source_payload_end) = source_header_length
-        .checked_add(source.raw_record().compressed_data().len())
-        .filter(|end| *end <= source_record.len())
-    else {
-        return false;
-    };
-    let Some(candidate_payload_end) = candidate_header_length
-        .checked_add(candidate.raw_record().compressed_data().len())
-        .filter(|end| *end <= candidate_record.len())
-    else {
-        return false;
-    };
-    selected_local_suffix_preserved(
-        source.metadata().local().flags(),
-        &source_record[source_payload_end..],
-        &candidate_record[candidate_payload_end..],
-    )
-}
-
-fn zip_local_header_length(record: &[u8]) -> Option<usize> {
-    if record.get(..4)? != b"PK\x03\x04" {
-        return None;
-    }
-    let name_length = usize::from(u16::from_le_bytes(record.get(26..28)?.try_into().ok()?));
-    let extra_length = usize::from(u16::from_le_bytes(record.get(28..30)?.try_into().ok()?));
-    30usize
-        .checked_add(name_length)?
-        .checked_add(extra_length)
-        .filter(|length| *length <= record.len())
-}
-
-fn selected_local_suffix_preserved(flags: u16, source: &[u8], candidate: &[u8]) -> bool {
-    if flags & 0x0008 == 0 {
-        return source == candidate;
-    }
-    let source_descriptor = if source.starts_with(b"PK\x07\x08") {
-        4
-    } else {
-        0
-    };
-    let candidate_descriptor = if candidate.starts_with(b"PK\x07\x08") {
-        4
-    } else {
-        0
-    };
-    source_descriptor == candidate_descriptor
-        && source.len() == candidate.len()
-        && source.len() >= source_descriptor + 12
-        && source[..source_descriptor] == candidate[..candidate_descriptor]
-        && source[source_descriptor + 12..] == candidate[candidate_descriptor + 12..]
-}
-
-fn selected_central_record_preserved(source: &[u8], candidate: &[u8]) -> bool {
-    const CRC_AND_SIZES: std::ops::Range<usize> = 16..28;
-    const LOCAL_HEADER_OFFSET: std::ops::Range<usize> = 42..46;
-
-    source.len() == candidate.len()
-        && source.len() >= LOCAL_HEADER_OFFSET.end
-        && source[..CRC_AND_SIZES.start] == candidate[..CRC_AND_SIZES.start]
-        && source[CRC_AND_SIZES.end..LOCAL_HEADER_OFFSET.start]
-            == candidate[CRC_AND_SIZES.end..LOCAL_HEADER_OFFSET.start]
-        && source[LOCAL_HEADER_OFFSET.end..] == candidate[LOCAL_HEADER_OFFSET.end..]
 }
 
 fn verify_component_objects(

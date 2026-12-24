@@ -1767,31 +1767,12 @@ fn num_opt<T: std::fmt::Display>(x: &mut BoundedXml, n: &str, v: Option<T>) -> R
     Ok(())
 }
 fn esc_bounded(x: &mut BoundedXml, v: &str) -> Result<()> {
-    for c in v.chars() {
-        match c {
-            '&' => x.push_str("&amp;")?,
-            '<' => x.push_str("&lt;")?,
-            '"' => x.push_str("&quot;")?,
-            '\r' => x.push_str("&#xD;")?,
-            '\n' => x.push_str("&#xA;")?,
-            '\t' => x.push_str("&#x9;")?,
-            _ => x.push_char(c)?,
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(v)
+        .try_for_each(|piece| x.push_str(piece))
 }
 fn esc(x: &mut String, v: &str) {
-    for c in v.chars() {
-        match c {
-            '&' => x.push_str("&amp;"),
-            '<' => x.push_str("&lt;"),
-            '"' => x.push_str("&quot;"),
-            '\r' => x.push_str("&#xD;"),
-            '\n' => x.push_str("&#xA;"),
-            '\t' => x.push_str("&#x9;"),
-            _ => x.push(c),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_string(x, v);
 }
 fn text_escape(x: &mut String, v: &str) {
     for c in v.chars() {
@@ -3767,20 +3748,7 @@ fn patch_optional_attr(
 
 fn escape_attribute(value: &str) -> Vec<u8> {
     let mut result = Vec::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => result.extend_from_slice(b"&amp;"),
-            '<' => result.extend_from_slice(b"&lt;"),
-            '"' => result.extend_from_slice(b"&quot;"),
-            '\r' => result.extend_from_slice(b"&#xD;"),
-            '\n' => result.extend_from_slice(b"&#xA;"),
-            '\t' => result.extend_from_slice(b"&#x9;"),
-            _ => {
-                let mut encoded = [0; 4];
-                result.extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(&mut result, value);
     result
 }
 

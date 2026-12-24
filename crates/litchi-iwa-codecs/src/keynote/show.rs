@@ -10,10 +10,6 @@ use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
-
 #[path = "root_field.rs"]
 mod root_field;
 use root_field::next_strict_field;
