@@ -210,7 +210,9 @@ impl File {
                 };
                 owner.ensure_current()?;
                 result?;
-                docx::Tables::finish(&mut out);
+                if let Some(body) = docx.cached_body() {
+                    docx::Tables::finish(&mut out, body)?;
+                }
                 if docx.cached_body().is_some_and(docx::skipped_pictures) {
                     out.warnings.push(Error::new(
                         Code::UnsupportedElement,
@@ -1783,7 +1785,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
     );
     #[cfg(feature = "docx")]
     let grid = match table.as_docx() {
-        Some(node) => docx::Tables::grid(out, node, index, rows.len(), columns, &mut add)?,
+        Some(node) => docx::Tables::grid(out, node, index, rows.len(), columns)?,
         None => Vec::new(),
     };
     out.add(parent, ElementKind::Table, add);
@@ -1827,7 +1829,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
         }
         #[cfg(feature = "docx")]
         if out.format == FileFormat::Docx {
-            docx::Tables::row(out, &rows[r], &path, r + 1, row_cells.len(), columns)?;
+            docx::Tables::row(out, &rows[r])?;
         }
     }
     Ok(())

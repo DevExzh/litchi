@@ -1823,44 +1823,21 @@ fn plain_cell(xml: &[u8], expected: Option<u32>) -> bool {
 }
 
 impl Node<'_> {
-    pub(crate) fn dump_table_bytes(&self) -> usize {
-        let Some(block) = self.own_block() else {
-            return 0;
-        };
-        let kind = litchi_docx::BlockKind::Table;
-        (0..block.container.count(kind))
-            .filter_map(|i| block.container.nth(kind, litchi_core::Position::new(i)))
-            .map(|block| block.xml_bytes().len())
-            .sum()
-    }
-
-    pub(crate) fn dump_grid(&self) -> Result<Vec<Option<u32>>> {
-        match &self.value {
-            Value::Table(block) => super::column::grid(block),
-            _ => Ok(Vec::new()),
-        }
+    pub(crate) fn dump_grid(block: litchi_docx::IndexedBlock) -> Result<Vec<Option<u32>>> {
+        super::column::grid(&block.into())
     }
 
     pub(crate) fn dump_row(
-        &self,
-        cells: usize,
+        source: &litchi_docx::Row,
         columns: usize,
-        skip: bool,
-        dropped: &mut usize,
     ) -> Result<(crate::Props<'static>, bool)> {
         let mut props = crate::Props::new();
-        let Value::Row(source) = &self.value else {
-            return Ok((props, false));
-        };
         let direct = source.properties()?;
-        if skip {
-            *dropped += usize::from(direct != direct::Row::default());
-            return Ok((props, false));
-        }
-        let fits = cells as u64
-            + u64::from(direct.grid_before.unwrap_or(0))
-            + u64::from(direct.grid_after.unwrap_or(0))
-            == columns as u64;
+        let fits = direct.grid_before.is_none() && direct.grid_after.is_none()
+            || source.cell_count()? as u64
+                + u64::from(direct.grid_before.unwrap_or(0))
+                + u64::from(direct.grid_after.unwrap_or(0))
+                == columns as u64;
         let mut omitted =
             direct.invalid_properties().next().is_some() || direct.justification.is_some();
         for (i, spec) in ROW_PROPS.iter().enumerate() {
@@ -1896,15 +1873,13 @@ impl Node<'_> {
         Ok((props, omitted))
     }
 
-    /// Only the direct cell layout keys can follow a table add. Use
-    /// the same projection and key order as the public cell view.
+    /// Emit the existing cell layout and count additional edits without
+    /// allocating their wire values or retaining individual cell nodes.
     pub(crate) fn dump_cell_layout(
         &self,
         width: u32,
-        merges: bool,
-        skip: bool,
-        dropped: &mut usize,
-        skipped_merges: &mut usize,
+        pending: &mut usize,
+        markers: &mut usize,
     ) -> Result<Option<crate::Props<'static>>> {
         let Value::Cell(source) = &self.value else {
             return Ok(None);
@@ -1919,10 +1894,9 @@ impl Node<'_> {
             && let Some(n) = std::str::from_utf8(&raw[..end])
                 .ok()
                 .and_then(|s| s.parse::<u32>().ok())
-            && (skip || n == width)
             && memchr::memmem::find(rest, b"tcPr").is_none()
         {
-            *dropped += usize::from(n != width);
+            *pending += usize::from(n != width);
             return Ok(None);
         }
         if plain_cell(source.xml_bytes(), Some(width)) {
@@ -1935,35 +1909,9 @@ impl Node<'_> {
         let changed_width = direct
             .width
             .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
-        if skip {
-            *dropped += usize::from(
-                has_merge || direct.conditional_style.is_some() || changed_width.is_some(),
-            );
-        } else if has_merge && !merges {
-            *skipped_merges += 1;
-        }
-        if merges {
-            for (key, marker) in [
-                ("vmerge", direct.vertical_merge),
-                ("hmerge", direct.horizontal_merge),
-            ] {
-                if let Some(m) = marker {
-                    props.push(crate::Key::wire(key), m.as_str());
-                }
-            }
-        }
-        if !skip && let Some(style) = direct.conditional_style {
-            props.push(
-                crate::Key::wire("cnfStyle"),
-                format!("{:012b}", style.mask()),
-            );
-        }
-        if !skip
-            && let Some(w) = changed_width
-            && let Some(value) = replay_width(w)
-        {
-            props.push(crate::Key::wire("width"), value);
-        }
+        *markers += usize::from(has_merge);
+        *pending +=
+            usize::from(has_merge || direct.conditional_style.is_some() || changed_width.is_some());
         for index in [
             C_VALIGN,
             C_PADDING_TOP,
@@ -1980,6 +1928,46 @@ impl Node<'_> {
             }
         }
         Ok(Some(props))
+    }
+
+    pub(crate) fn dump_cell_extras(
+        source: &litchi_docx::Cell,
+        width: u32,
+        merges: bool,
+    ) -> Result<crate::Props<'static>> {
+        let mut props = crate::Props::new();
+        if plain_cell(source.xml_bytes(), Some(width)) {
+            return Ok(props);
+        }
+        let direct = source.properties()?;
+        if direct.invalid_properties().next().is_some() {
+            return Ok(props);
+        }
+        let changed_width = direct
+            .width
+            .filter(|&w| w != Width::Twips(direct::Twips(i64::from(width))));
+        if merges {
+            for (key, marker) in [
+                ("vmerge", direct.vertical_merge),
+                ("hmerge", direct.horizontal_merge),
+            ] {
+                if let Some(m) = marker {
+                    props.push(crate::Key::wire(key), m.as_str());
+                }
+            }
+        }
+        if let Some(style) = direct.conditional_style {
+            props.push(
+                crate::Key::wire("cnfStyle"),
+                format!("{:012b}", style.mask()),
+            );
+        }
+        if let Some(w) = changed_width
+            && let Some(value) = replay_width(w)
+        {
+            props.push(crate::Key::wire("width"), value);
+        }
+        Ok(props)
     }
 }
 

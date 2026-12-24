@@ -625,7 +625,7 @@ fn dense_tables_omit_extra_edits_before_collecting_rows_and_merges() {
     assert_eq!(
         dump.warnings()
             .iter()
-            .filter(|e| e.message().contains("3000 table, row or cell edits"))
+            .filter(|e| e.message().contains("3001 table, row or cell edits"))
             .count(),
         1
     );
