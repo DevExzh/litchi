@@ -360,6 +360,8 @@ struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
+    frames: odt::drawing::Frames,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
     #[cfg(feature = "odt")]
@@ -413,6 +415,8 @@ impl Out {
             format,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
+            #[cfg(feature = "odt")]
+            frames: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
@@ -1025,6 +1029,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     if format == FileFormat::Odt {
+        odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
     }
     Ok(())
@@ -1625,6 +1630,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     runs += 1;
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::Frame if out.format == FileFormat::Odt => {
+                odt::drawing::emit(out, &child, path)?
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},

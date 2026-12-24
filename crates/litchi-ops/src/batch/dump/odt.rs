@@ -1,4 +1,5 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
+pub(super) mod drawing;
 mod history;
 mod metadata;
 pub(super) use metadata::document_properties;
@@ -30,7 +31,11 @@ pub(super) fn group(out: &mut Out, first: usize) {
         return;
     }
 
-    group_inlines(out, first);
+    // References to an earlier picture must stay after its add, including
+    // when the first use is in a table and the second in a body paragraph.
+    if !out.frames.nested {
+        group_inlines(out, first);
+    }
 }
 
 fn group_inlines(out: &mut Out, first: usize) {
