@@ -229,3 +229,85 @@ fn clearing_the_timer_restores_manual_advance_and_preserves_the_effect() {
         }
     }
 }
+
+#[test]
+fn skip_unavailable_crop_without_losing_the_picture_name() {
+    let bytes = include_bytes!(
+        "../../../../test-data/libreoffice-core/sd/qa/unit/data/draw-image-link.fodp"
+    );
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let change = item(PICTURE, &[("name", "New"), ("crop.left", "1cm")]);
+    let commit = file
+        .apply_with(&change, &Options::new().unsupported(Unsupported::Warn))
+        .unwrap();
+    check(commit.file(), PICTURE, "name", "New");
+    assert_eq!(
+        commit.value().warnings[0].property_wire(),
+        Some("crop.left")
+    );
+}
+
+#[test]
+fn crop_errors_are_attributed_before_the_batch_is_committed() {
+    let xml = FLAT.replace(
+        "<p:notes>",
+        r#"<d:frame d:name="Pic"><d:image xlink:href="Pictures/test.png"/></d:frame><p:notes>"#,
+    );
+    for file in presentations(&xml) {
+        for (key, value, code) in [
+            ("Crop.Top", "5%", Code::UnsupportedProperty),
+            ("cropLeft", "10", Code::UnsupportedProperty),
+            ("CROP", "1%,2%,3%,4%", Code::UnsupportedProperty),
+            ("CrOp.Bottom", "101%", Code::InvalidValue),
+            ("cropRight", "bad", Code::InvalidValue),
+            ("crop", "1cm,2cm,3cm", Code::InvalidValue),
+            ("crop", "10%,bad", Code::InvalidValue),
+        ] {
+            let command = item(PICTURE, &[(key, value), ("name", "N")]);
+            let error = file.apply(&command).unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.property_wire(), Some(key));
+            let warnings = Options::new().unsupported(Unsupported::Warn);
+            let one = file.apply_with(&command, &warnings);
+            let batch = [item(SECOND, &[("name", "Z")]), command];
+            let atomic = file.batch_with(&batch, &warnings);
+            let best = file
+                .batch_with(&batch, &warnings.mode(BatchMode::BestEffort))
+                .unwrap();
+            check(best.file(), SECOND, "name", "Z");
+            if code == Code::UnsupportedProperty {
+                let single = one.unwrap();
+                check(single.file(), PICTURE, "name", "N");
+                assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+                check(atomic.unwrap().file(), PICTURE, "name", "N");
+                check(best.file(), PICTURE, "name", "N");
+            } else {
+                assert_eq!(one.unwrap_err().code(), code);
+                assert_eq!(atomic.unwrap_err().item(), Some(1));
+                check(best.file(), PICTURE, "name", "Pic");
+            }
+        }
+    }
+}
+
+#[test]
+fn paragraph_paint_can_mix_drawing_prefixes_on_one_element() {
+    let source = FLAT
+        .replace("</office:automatic-styles>", r##"
+         <style:style style:name="G" style:family="graphic"><style:graphic-properties d:fill="solid" d:fill-color="#abcdef" d:opacity="60%"/></style:style>
+         <style:style style:name="P" style:family="paragraph"><ext:graphic-properties xmlns:ext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:alias="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" alias:fill="solid" d:fill-color="#123456" d:opacity="40%"/></style:style>
+         </office:automatic-styles>"##)
+        .replace(r#"<d:frame p:class="title">"#,r#"<d:frame d:style-name="G" d:text-style-name="P">"#);
+    for file in presentations(&source) {
+        check(&file, SHAPE, "fill", "#123456");
+        check(&file, SHAPE, "opacity", "0.4");
+        let cmd = item(
+            SHAPE,
+            &[("Fill", "112233"), ("Opacity", "0.8"), ("name", "New")],
+        );
+        let changed = file.apply(&cmd).unwrap();
+        check(changed.file(), SHAPE, "name", "New");
+        check(changed.file(), SHAPE, "fill", "#112233");
+        check(changed.file(), SHAPE, "opacity", "0.8");
+    }
+}

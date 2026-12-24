@@ -11,6 +11,8 @@
 //! charts, SmartArt, comments, fields, resources such as styles and
 //! masters) is skipped and reported in [`Dump::warnings`].
 
+#[cfg(feature = "ods")]
+mod ods;
 #[cfg(feature = "odt")]
 mod odt;
 mod presentation;
@@ -343,6 +345,8 @@ struct Out {
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
+    #[cfg(feature = "odt")]
+    omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(any(feature = "ods", feature = "xls"))]
@@ -393,6 +397,8 @@ impl Out {
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
+            #[cfg(feature = "odt")]
+            omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
@@ -499,7 +505,7 @@ impl Out {
         let mut dropped: Vec<&'static str> = Vec::new();
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
-            && element == ElementKind::Cell
+            && matches!(element, ElementKind::Cell | ElementKind::Sheet)
         {
             Some(ods.dump_props(&mut self.omitted_cell_styles)?)
         } else {
@@ -649,8 +655,15 @@ impl Out {
                 Value::Number(value) => PropValue::Number(*value),
                 Value::List(items) => PropValue::List(Cow::Owned(items.to_vec())),
                 _ => {
-                    #[allow(unused_mut, reason = "only DOCX rewrites a value")]
                     let mut text = prop.to_string();
+                    // ODT replays padding separately, including fractional points.
+                    if self.format == FileFormat::Odt
+                        && element == ElementKind::Paragraph
+                        && key.starts_with("border.")
+                        && let Some((at, _)) = text.match_indices(';').nth(2)
+                    {
+                        text.truncate(at);
+                    }
                     #[cfg(feature = "docx")]
                     if self.format == FileFormat::Docx
                         && key == "shading"
@@ -723,7 +736,16 @@ impl Out {
             }
             props.push(crate::Key::wire(key), value);
         }
+        #[cfg(feature = "odt")]
+        if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
+            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
+        }
         for key in dropped {
+            #[cfg(feature = "odt")]
+            if self.format == FileFormat::Odt && key == "listStyle" {
+                self.warnings.push(Error::new(Code::UnsupportedProperty, "dump cannot preserve the original list numbering. Replay may restart or omit the list.").with_property_wire(key));
+                continue;
+            }
             self.warnings.push(
                 Error::new(
                     Code::UnsupportedProperty,
@@ -949,7 +971,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     for child in children(root) {
         let child = child?;
         if child.kind() == ElementKind::Body {
-            body(out, &child, "/body", &doc)?;
+            body(out, &child, "/body", &doc, format == FileFormat::Odt)?;
         } else if format == FileFormat::Docx
             && matches!(child.kind(), ElementKind::Footnotes | ElementKind::Endnotes)
         {
@@ -1027,6 +1049,17 @@ fn style_id(style: &Node<'_>) -> Result<String> {
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
 fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
+    if out.format == FileFormat::Odt {
+        return &[
+            "text",
+            "pbdr.top",
+            "pbdr.bottom",
+            "pbdr.left",
+            "pbdr.right",
+            "fill",
+            "shading.fill",
+        ];
+    }
     let has_id = out
         .capabilities
         .element(ElementKind::Paragraph)
@@ -1112,7 +1145,11 @@ fn doc_layout(key: &str) -> bool {
     )
 }
 
-fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
+fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> Result<()> {
+    #[cfg(feature = "odt")]
+    let warnings = out.warnings.len();
+    #[cfg(feature = "odt")]
+    let mut native = false;
     let first_item = out.items.len();
     let mut single_runs = std::collections::BTreeSet::new();
     let mut paragraphs = 0_usize;
@@ -1139,6 +1176,15 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
             ElementKind::Table => {
                 tables += 1;
                 table(out, &child, path, tables, doc)?;
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::List if out.format == FileFormat::Odt => {
+                if _lists {
+                    odt::list(out, &child, doc, &mut paragraphs, 0)?;
+                } else if !native {
+                    out.skip(&child);
+                }
+                native = true;
             },
             // Avoid loading the section inventory or adding a replay
             // operation when the template already supplies this layout.
@@ -1179,6 +1225,16 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     odt::group(out, first_item);
+    #[cfg(feature = "odt")]
+    if _lists
+        && native
+        && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+    {
+        out.items.truncate(first_item);
+        out.warnings.truncate(warnings);
+        out.omitted_odt = 0;
+        return self::body(out, body, path, doc, false);
+    }
     Ok(())
 }
 
@@ -1356,6 +1412,8 @@ fn paragraph(
     existing: bool,
     doc: &Doc,
 ) -> Result<bool> {
+    #[cfg(feature = "odt")]
+    let first = out.items.len();
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
     // and set. The numbering check already visits every property in it.
@@ -1371,6 +1429,7 @@ fn paragraph(
                 .body_paragraph()
                 .is_some_and(|p| p.format().list_override().is_some())
         },
+        _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
         Node::Doc(p) => p.has_list_binding()?,
         _ => node.view().format()?.any(|prop| {
@@ -1457,6 +1516,16 @@ fn paragraph(
     }
     if doc.runs {
         inlines(out, node, path, doc)?;
+        #[cfg(feature = "odt")]
+        if out.format == FileFormat::Odt
+            && (existing
+                || node
+                    .as_odt()
+                    .and_then(|n| n.leaf())
+                    .is_some_and(|n| n.is_numbered()))
+        {
+            odt::pack_text(out, first, existing);
+        }
         Ok(false)
     } else {
         first_run(out, node, path, &doc.styles)
@@ -1763,6 +1832,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
+    #[cfg(feature = "ods")]
+    let mut bands = ods::Layout::default();
     let mut hidden = Vec::new();
     for child in children(root) {
         let child = child?;
@@ -1791,6 +1862,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         #[cfg(feature = "xls")]
         if let Some(node) = child.as_xls() {
             layout.emit(out, node, sheets)?;
+        }
+        #[cfg(feature = "ods")]
+        if let Some(node) = child.as_ods() {
+            bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
         #[cfg(feature = "xlsx")]
@@ -1851,6 +1926,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     for (index, props) in hidden {
         out.set(&format!("/sheet[{index}]"), props);
     }
+    #[cfg(feature = "ods")]
+    bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
@@ -2001,6 +2078,10 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
+    #[cfg(feature = "ods")]
+    if let Some(node) = child.as_ods() {
+        return node.dump_hidden();
+    }
     #[cfg(feature = "xlsb")]
     if let Node::Xlsb(sheet) = child {
         return Ok(sheet

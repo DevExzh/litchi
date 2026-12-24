@@ -97,7 +97,7 @@ pub(super) fn stage(
 
 // Classify paint without loading a picture or editing any owner.
 #[cold]
-fn other_background(s: &str) -> bool {
+pub(super) fn other_background(s: &str) -> bool {
     let s = s.trim();
     #[cfg(feature = "pptx")]
     if crate::format::pptx::background::paint(s).is_some() {
