@@ -248,7 +248,7 @@ fn inherited(reader: &NsReader<&[u8]>, tag: &BytesStart<'_>) -> String {
         let name = match prefix {
             PrefixDeclaration::Default => "xmlns".to_owned(),
             PrefixDeclaration::Named(prefix) => {
-                format!("xmlns:{}", String::from_utf8_lossy(prefix.as_ref()))
+                format!("xmlns:{}", String::from_utf8_lossy(prefix))
             },
         };
         let own = tag

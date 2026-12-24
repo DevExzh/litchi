@@ -414,13 +414,10 @@ pub(super) fn frame(
             });
         }
         if xy {
-            let domains = [
-                (kind == Kind::Bubble).then(|| Some(cells.y)),
-                Some(Some(column(col))),
-            ];
-            for cell_range_address in domains.into_iter().flatten().flatten() {
+            let domains = [(kind == Kind::Bubble).then_some(cells.y), Some(column(col))];
+            for address in domains.into_iter().flatten() {
                 series.domains.push(DomainSpec {
-                    cell_range_address,
+                    cell_range_address: address,
                     extensions: Extensions::default(),
                 });
             }

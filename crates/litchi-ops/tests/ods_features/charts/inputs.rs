@@ -67,11 +67,11 @@ fn every_chart_key_works_while_adding_and_afterwards() {
     ];
     for file in calc() {
         let base = [("dataRange", "A1:C4"), ("title", "T")];
-        let plain = file.apply(&item(&base)).must().into_file();
+        let plain = file.apply(item(&base)).must().into_file();
         for (key, value) in keys {
             let mut pairs: Vec<_> = base.into_iter().filter(|(k, _)| *k != key).collect();
             pairs.push((key, value));
-            let added = file.apply(&item(&pairs)).must().into_file();
+            let added = file.apply(item(&pairs)).must().into_file();
             let set = plain.set(ROOT, props! {Key::wire(key)=>value}).must();
             let read = |file: &File| {
                 prop(file, ROOT, key)
@@ -83,7 +83,7 @@ fn every_chart_key_works_while_adding_and_afterwards() {
         }
         // The minor unit needs the major unit beside it.
         let units = [("majorUnit", "5"), ("minorUnit", "1")];
-        file.apply(&item(&[base[0], units[0], units[1]])).must();
+        file.apply(item(&[base[0], units[0], units[1]])).must();
         plain
             .apply(&{
                 let mut set = BatchItem::new("set");
@@ -219,20 +219,20 @@ fn excel_and_calc_take_the_same_inputs() {
                 );
                 continue;
             };
-            let error = strict.err().expect(&label);
+            let error = strict.expect_err(&label);
             assert_eq!(
                 (error.code(), error.property_wire()),
                 (code, Some(key)),
                 "{label}"
             );
             let single = file.apply_with(&item, &warn);
-            let atomic = file.batch_with([&item], &warn.clone().mode(BatchMode::Atomic));
+            let atomic = file.batch_with([&item], &warn.mode(BatchMode::Atomic));
             let best = file
-                .batch_with([&item], &warn.clone().mode(BatchMode::BestEffort))
+                .batch_with([&item], &warn.mode(BatchMode::BestEffort))
                 .must();
             if code != Code::UnsupportedProperty {
-                assert_eq!(single.err().expect(&label).code(), code, "{label}");
-                assert_eq!(atomic.err().expect(&label).code(), code, "{label}");
+                assert_eq!(single.expect_err(&label).code(), code, "{label}");
+                assert_eq!(atomic.expect_err(&label).code(), code, "{label}");
                 assert!(matches!(&best.value()[0], ItemResult::Failed(e) if e.code() == code));
                 continue;
             }
@@ -257,7 +257,7 @@ fn excel_and_calc_take_the_same_inputs() {
 fn literal_domains_and_names_have_the_layout_calc_reads() {
     let file = litchi_ops::create(FileFormat::Ods).must();
     let xml = |pairs: &[(&'static str, &'static str)]| {
-        let after = file.apply(&item(pairs)).must().into_file();
+        let after = file.apply(item(pairs)).must().into_file();
         super::part(&after, "Object 1/content.xml")
     };
     // X values follow the label column. Bubble sizes have their own column.
