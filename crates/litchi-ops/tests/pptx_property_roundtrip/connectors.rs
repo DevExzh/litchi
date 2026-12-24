@@ -76,6 +76,10 @@ fn retarget_only_one_end_in_each_orientation() {
             let last = ends(&second, 7);
             near(last[0], [3391270., 2587840.5]);
             near(last[1], after[1]);
+            let repeated = second
+                .set(PATH, props! {Key::wire("fromSide")=>"left"})
+                .unwrap();
+            assert!(repeated.to_bytes().unwrap() == second.to_bytes().unwrap());
         }
     }
 }
@@ -84,6 +88,22 @@ fn retarget_only_one_end_in_each_orientation() {
 fn powerpoint_sites_survive_a_batch_round_trip() {
     for (file, id, key, next, original) in [
         (SOURCE, 7, "toIdx", "3", "2"),
+        ("ooxml/pptx/curvedConnectors.pptx", 7, "from", "2", "4"),
+        ("ooxml/pptx/curvedConnectors.pptx", 7, "to", "3", "5"),
+        (
+            "ooxml/pptx/curvedConnectors.pptx",
+            7,
+            "fromSide",
+            "bottom",
+            "top",
+        ),
+        (
+            "ooxml/pptx/curvedConnectors.pptx",
+            7,
+            "toSide",
+            "right",
+            "bottom",
+        ),
         ("ooxml/pptx/curvedConnectors.pptx", 7, "toIdx", "3", "2"),
         ("ooxml/pptx/curvedConnectors.pptx", 8, "toIdx", "1", "0"),
         ("ooxml/pptx/elbowConnectors.pptx", 7, "toIdx", "3", "2"),
@@ -104,7 +124,7 @@ fn powerpoint_sites_survive_a_batch_round_trip() {
             item
         });
         let changed = file.apply(&items[0]).unwrap();
-        let untouched = usize::from(key == "fromIdx");
+        let untouched = usize::from(key.starts_with("from"));
         near(ends(changed.file(), id)[untouched], before[untouched]);
         let restored = file.batch(&items, BatchMode::Atomic).unwrap();
         let after = ends(restored.file(), id);
@@ -176,4 +196,31 @@ fn custom_sites_use_the_declared_coordinates_and_guide_list() {
         .unwrap();
     assert_eq!(value(&bottom, PATH, "endIdx").as_deref(), Some("1"));
     near(ends(&bottom, 7)[1], [7770923., 4274597.]);
+}
+
+#[test]
+fn plain_frames_use_rectangle_site_numbers() {
+    for (source, target) in [
+        (SHAPES, PICTURE),
+        (SHAPES, TABLE),
+        ("ooxml/pptx/radar-chart.pptx", "/slide[1]/chart[1]"),
+    ] {
+        let file = open_bytes(fixture(source)).unwrap();
+        let line = file.add("/slide[1]", NewNode::wire("connector")).unwrap();
+        let path = line.path.to_string();
+        for (index, side) in ["top", "left", "bottom", "right"].iter().enumerate() {
+            let connected = line
+                .file
+                .set(
+                    path.as_str(),
+                    Props::from_wire([("to", target), ("toSide", *side)]),
+                )
+                .unwrap();
+            assert_eq!(
+                value(&connected, &path, "endIdx"),
+                Some(index.to_string()),
+                "{target} {side}"
+            );
+        }
+    }
 }

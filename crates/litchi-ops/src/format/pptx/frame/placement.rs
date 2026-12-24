@@ -14,7 +14,13 @@ pub(super) fn center(b: Bounds) -> Point {
 }
 
 fn rotate([x, y]: Point, angle: i32, inverse: bool) -> Point {
-    let (s, c) = (f64::from(angle) / 60_000.).to_radians().sin_cos();
+    let (s, c) = match angle.rem_euclid(21_600_000) {
+        0 => return [x, y],
+        5_400_000 => (1., 0.),
+        10_800_000 => return [-x, -y],
+        16_200_000 => (-1., 0.),
+        _ => (f64::from(angle) / 60_000.).to_radians().sin_cos(),
+    };
     let s = if inverse { -s } else { s };
     [x * c - y * s, x * s + y * c]
 }
@@ -68,14 +74,35 @@ pub(super) fn local(connector: &Handle, target: &Handle, mut p: Point) -> Option
 pub(super) fn frame(
     [a, b]: [Point; 2],
     old: Option<&Transform>,
+    fixed: Option<Point>,
     drawing: &mut DrawingFormat,
 ) -> (i64, i64, i64, i64) {
     let angle = drawing
         .rotation
         .unwrap_or_else(|| old.map_or(0, |t| t.rotation().value()));
     let [dx, dy] = rotate([b[0] - a[0], b[1] - a[1]], angle, true);
-    let w = dx.abs().round();
-    let h = dy.abs().round();
+    let mut w = dx.abs().round();
+    let mut h = dy.abs().round();
+    // A quarter-turn puts both coordinates on half EMUs if the extents
+    // have opposite parity. Choose the nearest representable extents that
+    // keep the stationary end on its original grid.
+    if let Some([x, _]) = fixed
+        && angle.rem_euclid(10_800_000) == 5_400_000
+        && (w + h + 2. * x).rem_euclid(2.) != 0.
+    {
+        let adjust = |extent: f64, desired: f64| {
+            if desired < extent {
+                extent - 1.
+            } else {
+                extent + 1.
+            }
+        };
+        if (w - dx.abs()).abs() > (h - dy.abs()).abs() {
+            w = adjust(w, dx.abs());
+        } else {
+            h = adjust(h, dy.abs());
+        }
+    }
     for (flip, delta, previous) in [
         (
             &mut drawing.flip_h,
@@ -88,13 +115,22 @@ pub(super) fn frame(
             old.is_some_and(Transform::flip_vertical),
         ),
     ] {
-        if delta.abs() >= 0.5 && previous != (delta < 0.) {
+        if previous != (delta < 0.) && delta != 0. {
             flip.get_or_insert(delta < 0.);
         }
     }
+    let [x, y] = if let Some(p) = fixed
+        && angle % 5_400_000 == 0
+    {
+        let [u, v] = rotate([w.copysign(dx), h.copysign(dy)], angle, false);
+        let sign = if p == a { 1. } else { -1. };
+        [p[0] + sign * u * 0.5, p[1] + sign * v * 0.5]
+    } else {
+        [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+    };
     (
-        ((a[0] + b[0] - w) * 0.5).round() as i64,
-        ((a[1] + b[1] - h) * 0.5).round() as i64,
+        (x - w * 0.5).round() as i64,
+        (y - h * 0.5).round() as i64,
         w as i64,
         h as i64,
     )

@@ -17,7 +17,7 @@ pub(super) struct Endpoints {
     pub(super) sites: [Option<(u32, u32)>; 2],
     targets: [Option<Handle>; 2],
     clear: [bool; 2],
-
+    previous: [Option<(u32, u32)>; 2],
     connector: Option<Handle>,
 }
 
@@ -55,6 +55,7 @@ impl Connections {
             }
             endpoints.connector = Some(handle);
         }
+        endpoints.previous = current;
         let parent = endpoints
             .connector
             .as_ref()
@@ -268,6 +269,15 @@ impl Endpoints {
             });
             if let Some((p, n)) = point {
                 *idx = n;
+                if *site == self.previous[i] {
+                    *site = None;
+                    // Quantising the centre and extents can displace a
+                    // resolved site by one EMU. Never accumulate that
+                    // rounding on a repeated named-side assignment.
+                    if (p[0] - old[i][0]).abs() <= 1. && (p[1] - old[i][1]).abs() <= 1. {
+                        continue;
+                    }
+                }
                 ends[i] = p;
             } else if side.is_some() {
                 return Err(input.side_error(i));
@@ -276,7 +286,8 @@ impl Endpoints {
         if ends == old {
             return Ok(None);
         }
-        Ok(Some(placement::frame(ends, Some(&t), drawing)))
+        let fixed = (0..2).find(|&i| ends[i] == old[i]).map(|i| old[i]);
+        Ok(Some(placement::frame(ends, Some(&t), fixed, drawing)))
     }
 
     pub(super) fn position(
@@ -313,7 +324,7 @@ impl Endpoints {
                 ends[i][1] += y * b.height() as f64 * 0.5;
             }
         }
-        Ok(placement::frame(ends, None, drawing))
+        Ok(placement::frame(ends, None, None, drawing))
     }
 
     pub(super) fn attach(
