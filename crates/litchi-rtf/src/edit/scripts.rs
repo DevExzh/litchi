@@ -292,7 +292,8 @@ impl RunFormatPatch {
 
     pub(super) fn resolve_scripts(&mut self, f: &Formatting) {
         self.scripts.themes = 0;
-        if !self.scripts.is_empty() || self.associated() {
+        let restore = self.no_proof() == Some(false) && f.no_proof;
+        if restore || !self.scripts.is_empty() || self.associated() {
             self.scripts.active = f.character_type;
             // Word uses 1024 in the main slot while proofing is disabled.
             // Keep the sentinel and change the retained language instead.
@@ -300,6 +301,13 @@ impl RunFormatPatch {
                 (6, f.language, f.language_no_proof),
                 (7, f.east_asian_language, f.east_asian_language_no_proof),
             ] {
+                if restore
+                    && language == Some(LanguageId::UNDEFINED)
+                    && self.scripts.get(i).is_none()
+                    && let Some(saved) = copy
+                {
+                    self.scripts.set(i, saved.value());
+                }
                 if let Some(n) = self.scripts.get(i)
                     && self.scripts.get(i + 3).is_none()
                     && copy.is_some()

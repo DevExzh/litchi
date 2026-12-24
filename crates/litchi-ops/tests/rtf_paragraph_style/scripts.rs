@@ -294,6 +294,14 @@ fn retained_languages_survive_dump_and_equal_edits() {
             .unwrap()
             .contains(r"\langnp1036")
     );
+    let proof = next.set(R, props! {Key::wire("noproof")=>false}).unwrap();
+    let bytes = proof.to_bytes().unwrap();
+    let raw = std::str::from_utf8(&bytes).unwrap();
+    assert!(
+        raw.contains(r"\lang1036") && raw.contains(r"\langfe1041"),
+        "{raw}"
+    );
+    assert_eq!(value(&proof, R, "noproof"), "false");
 }
 
 #[test]

@@ -316,6 +316,7 @@ fn a_failed_font_splice_names_its_item_and_keeps_the_other_properties() {
     let src=br"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1\fcharset128 Mincho;}}\pard A{\dbch\f1 \'82\'a0}C\par}";
     let file = open_bytes(src.as_slice()).unwrap();
     let run = "/body/p[1]/r[2]";
+    check(src, run, ("kern", "22"), ("Font", "Arial"));
     check(src, run, ("italic", "true"), ("Font.EA", "Arial"));
     check(src, run, ("font.cs", "Arial"), ("Font.EA", "Arial"));
     let items = [

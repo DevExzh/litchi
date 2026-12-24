@@ -64,6 +64,9 @@ pub(super) fn key<'a>(props: &'a Props<'_>, active: u8) -> Option<&'a str> {
     let mut font = None;
     for (k, _) in props.iter() {
         let name = k.as_str();
+        if name.eq_ignore_ascii_case("font") {
+            return Some(name);
+        }
         let Some(i) = index(name) else {
             continue;
         };
