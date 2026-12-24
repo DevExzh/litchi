@@ -79,6 +79,60 @@ impl SharedStringBucket {
     }
 }
 
+impl crate::records::SharedStringSstScan {
+    /// Return the byte position in the scanned SST family and the offset
+    /// from the start of the individual SST or Continue record.
+    pub(crate) fn position(
+        &self,
+        entry: &crate::records::SharedStringEntryLocation,
+    ) -> Result<(usize, u16)> {
+        let i = self
+            .segments
+            .partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
+        let segment = &self.segments[i];
+        let within = entry.start - segment.logical_offset;
+        let offset =
+            u16::try_from(within + 4).map_err(|_| invalid("ExtSST record offset exceeds u16"))?;
+        Ok((segment.source_offset as usize + within, offset))
+    }
+}
+
+/// Collect only the bucket starts as the SST records are laid out. Both
+/// coordinates include the four-byte record header ([MS-XLS] 2.5.167).
+pub(crate) struct BucketBuilder {
+    unique: u32,
+    stride: usize,
+    buckets: Vec<SharedStringBucket>,
+}
+
+impl BucketBuilder {
+    pub(crate) fn new(unique: u32) -> Result<Self> {
+        let stride = strings_per_bucket(unique)?;
+        let count = required_bucket_count(unique, stride)?;
+        Ok(Self {
+            unique,
+            stride: usize::from(stride),
+            buckets: Vec::with_capacity(count),
+        })
+    }
+
+    pub(crate) fn next(&self) -> usize {
+        self.buckets.len() * self.stride
+    }
+
+    pub(crate) fn push(&mut self, position: usize, offset: u16) -> Result<()> {
+        let position =
+            u32::try_from(position).map_err(|_| invalid("ExtSST string position exceeds u32"))?;
+        self.buckets
+            .push(SharedStringBucket::try_new(position, offset)?);
+        Ok(())
+    }
+
+    pub(crate) fn finish(self) -> Result<SharedStringIndex> {
+        SharedStringIndex::try_new(self.unique, self.buckets)
+    }
+}
+
 /// Quick-lookup bucket index for a BIFF8 shared string table.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedStringIndex {
