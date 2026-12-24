@@ -1,4 +1,4 @@
-//! XLSX report settings for existing worksheet pivots.
+//! XLSX worksheet pivot creation and report settings.
 
 use super::{
     Code, Commit, Props, Result, SemanticLimits, Xlsx, authored, error, invalid, part_edit_options,
@@ -10,7 +10,8 @@ use crate::value::{
     ValueType::{self, Bool, Int, Text, Token},
 };
 use litchi_xlsx::pivot::{
-    Layout, PivotFieldRole, PivotValueFunction as Function, Report, Settings, SortType,
+    Create, Layout, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
+    fields::Subtotal,
 };
 
 static LAYOUT: Tokens = Tokens::new("layout", &["compact", "outline", "tabular", "classic"], &[]);
@@ -46,9 +47,17 @@ static TOTALS: Tokens = Tokens::new(
     ],
 );
 
+const fn add(name: &'static str, ty: ValueType, get: bool) -> PropSpec {
+    let mut spec = PropSpec::new(name, ty);
+    spec.access.get = get;
+    spec.access.add = true;
+    spec
+}
+
 const fn set(name: &'static str, ty: ValueType) -> PropSpec {
     let mut spec = PropSpec::new(name, ty);
     spec.access.set = true;
+    spec.access.add = true;
     spec
 }
 
@@ -66,22 +75,30 @@ pub(crate) static PROPS: &[PropSpec] = &[
     set("grandTotalCaption", Text),
     set("layout", Token(&LAYOUT)),
     set("subtotals", Token(&SUBTOTALS)),
-    set("blankRows", Bool),
+    {
+        let mut spec = set("blankRows", Bool);
+        spec.access.add = false;
+        spec
+    },
     set("grandTotals", Token(&TOTALS)),
     PropSpec::new("cacheId", Int),
     PropSpec::new("ref", Text),
     PropSpec::new("location", Text),
-    PropSpec::new("source", Text),
-    PropSpec::new("rows", Text),
-    PropSpec::new("cols", Text),
-    PropSpec::new("filters", Text),
-    PropSpec::new("values", Text),
+    add("source", Text, true),
+    add("rows", Text, true),
+    add("cols", Text, true),
+    add("filters", Text, true),
+    add("values", Text, true),
     PropSpec::new("fieldCount", Int),
     PropSpec::new("dataFieldCount", Int),
     PropSpec::new("refreshOnLoad", Bool),
     PropSpec::new("dataOnRows", Bool),
     PropSpec::new("dataCaption", Text),
-    set("repeatLabels", Bool),
+    {
+        let mut spec = set("repeatLabels", Bool);
+        spec.access.add = false;
+        spec
+    },
     PropSpec::new("axisAsDataField", Bool),
     PropSpec::new("sortByField", Text),
     PropSpec::new("collapsedFields", Text),
@@ -91,6 +108,9 @@ pub(crate) static PROPS: &[PropSpec] = &[
         spec.access.get = false;
         spec
     },
+    add("position", Text, false),
+    add("aggregate", Text, false),
+    add("showDrill", Bool, false),
 ];
 
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
@@ -211,6 +231,281 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
     })
 }
 
+static ALIASES: &[(&str, usize)] = &[
+    ("src", 17),
+    ("pos", 33),
+    ("row", 18),
+    ("rowField", 18),
+    ("rowFields", 18),
+    ("col", 19),
+    ("column", 19),
+    ("columns", 19),
+    ("colField", 19),
+    ("colFields", 19),
+    ("columnField", 19),
+    ("columnFields", 19),
+    ("filter", 20),
+    ("filterField", 20),
+    ("filterFields", 20),
+    ("value", 21),
+    ("valueField", 21),
+    ("valueFields", 21),
+    ("columnGrandTotals", 8),
+    ("bandedRows", 4),
+    ("showColumnStripes", 5),
+    ("bandedCols", 5),
+    ("bandedColumns", 5),
+    ("showColumnHeaders", 3),
+];
+
+fn index(key: &str, add: bool) -> Option<usize> {
+    if add
+        && let Some((_, i)) = ALIASES
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(key))
+    {
+        return Some(*i);
+    }
+    PROPS.iter().position(|p| {
+        (if add { p.access.add } else { p.access.set }) && p.name.eq_ignore_ascii_case(key)
+    })
+}
+
+fn function(text: &str, key: &'static str) -> Result<Subtotal> {
+    use Subtotal::*;
+    static FUNCTIONS: &[Subtotal] = &[
+        Sum, Count, CountNums, Min, Max, Product, Average, StdDev, StdDevP, Var, VarP,
+    ];
+    static NAMES: &[(&str, Subtotal)] = &[
+        ("avg", Average),
+        ("countNum", CountNums),
+        ("std", StdDev),
+        ("stdev", StdDev),
+        ("stdp", StdDevP),
+        ("stdevp", StdDevP),
+        ("variance", Var),
+    ];
+    let text = text.trim();
+    let same = |name: &str| name.eq_ignore_ascii_case(text);
+    (NAMES.iter().find(|(name, _)| same(name)).map(|(_, f)| *f))
+        .or_else(|| FUNCTIONS.iter().copied().find(|f| same(f.as_str())))
+        .ok_or_else(|| invalid(key, "unknown pivot aggregate"))
+}
+
+/// Split `Field:function:display` from the right, since a heading may hold
+/// colons. Anything unknown stays in the name, which then matches no heading.
+fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
+    static DISPLAYS: &[&str] = &[
+        "normal",
+        "percent",
+        "percentOfTotal",
+        "percentOfRow",
+        "percentOfCol",
+        "percentOfColumn",
+        "runningTotal",
+        "runTotal",
+    ];
+    let display = |part: &str| {
+        let part = part.trim().replace('_', "");
+        DISPLAYS.iter().position(|d| d.eq_ignore_ascii_case(&part))
+    };
+    let mut name = tuple;
+    let mut subtotal = None;
+    let mut unavailable = false;
+    // A display mode, then an aggregate, each of them optional.
+    if let Some((rest, last)) = name.rsplit_once(':') {
+        if let Some(mode) = display(last) {
+            unavailable = mode > 0;
+            name = rest;
+        } else if let Some((rest, mode)) = rest.rsplit_once(':') {
+            // A caption follows both or is marked by `name=`.
+            unavailable = display(mode).is_some()
+                && function(last, "values").is_err()
+                && (rest.rsplit(':').next()).is_some_and(|f| function(f, "values").is_ok());
+        }
+    }
+    unavailable |= tuple.split(':').skip(1).any(|part| {
+        (part.trim().get(..5)).is_some_and(|start| start.eq_ignore_ascii_case("name="))
+    });
+    if unavailable {
+        return Err(error(
+            Code::UnsupportedProperty,
+            "pivot display modes and custom captions are unavailable",
+        )
+        .with_property_wire("values"));
+    }
+    if let Some((rest, last)) = name.rsplit_once(':') {
+        subtotal = function(last, "values").ok();
+        if subtotal.is_some() || last.trim().is_empty() {
+            name = rest;
+        }
+    }
+    Ok((name, subtotal))
+}
+
+fn parse(props: &Props<'_>, add: bool) -> Result<Create> {
+    let mut request = Create::default();
+    let change = &mut request.settings;
+    let mut values = String::new();
+    let mut defaults = vec![Subtotal::Sum];
+    let mut seen = [false; PROPS.len()];
+    for (key, prop) in props.iter() {
+        let Some(i) = index(key.as_str(), add) else {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "unknown or read-only pivot property",
+            )
+            .with_property_wire(key.as_str()));
+        };
+        let spec = &PROPS[i];
+        if std::mem::replace(&mut seen[i], true) {
+            return Err(error(Code::InvalidArgument, "duplicate pivot property")
+                .with_property_wire(key.as_str()));
+        }
+        prop.with_coerced(spec.ty, |v| {
+            use Scalar::{Bool, Text, Token};
+            match (i, v) {
+                (0, Some(Text(v))) => change.name = Some(v.to_owned()),
+                (1, Some(Text(v))) => change.style.name = Some(v.to_owned()),
+                (2, Some(Bool(v))) => change.style.show_row_headers = Some(v),
+                (3, Some(Bool(v))) => change.style.show_col_headers = Some(v),
+                (4, Some(Bool(v))) => change.style.show_row_stripes = Some(v),
+                (5, Some(Bool(v))) => change.style.show_col_stripes = Some(v),
+                (6, Some(Bool(v))) => change.style.show_last_column = Some(v),
+                (7, Some(Bool(v))) => change.row_grand_totals = Some(v),
+                (8, Some(Bool(v))) => change.col_grand_totals = Some(v),
+                (9, Some(Text(v))) => change.grand_total_caption = Some(v.to_owned()),
+                (10, Some(Token(v))) => {
+                    change.layout = Some(match v {
+                        "classic" => Layout::Classic,
+                        "outline" => Layout::Outline,
+                        "tabular" => Layout::Tabular,
+                        _ => Layout::Compact,
+                    })
+                },
+                (11, Some(Token(v))) => change.subtotals = Some(v == "on"),
+                (12, Some(Bool(v))) => change.blank_rows = Some(v),
+                (13, Some(Token(v))) => {
+                    change.row_grand_totals = Some(matches!(v, "both" | "rows"));
+                    change.col_grand_totals = Some(matches!(v, "both" | "cols"));
+                },
+                (17, Some(Text(v))) => request.source = v.to_owned(),
+                (18..=20, Some(Text(v))) => {
+                    let axis = match i {
+                        18 => &mut request.rows,
+                        19 => &mut request.cols,
+                        _ => &mut request.filters,
+                    };
+                    // Blanks matter only where two headings differ in them.
+                    let names = v.split(',').filter(|name| !name.trim().is_empty());
+                    axis.extend(names.map(str::to_owned));
+                },
+                (21, Some(Text(v))) => values = v.to_owned(),
+                (33, Some(Text(v))) => {
+                    request.position = Some(
+                        litchi_sheet::Cell::from_a1(v.trim())
+                            .map_err(|_| invalid("position", "expected an A1 address"))?,
+                    )
+                },
+                (34, Some(Text(v))) => {
+                    defaults.clear();
+                    for name in v.split(',') {
+                        defaults.push(match name.trim() {
+                            "" => Subtotal::Sum,
+                            name => function(name, "aggregate")?,
+                        });
+                    }
+                },
+                (35, Some(Bool(v))) => request.show_drill = Some(v),
+                (27, Some(Bool(v))) => change.repeat_labels = Some(v),
+                (32, Some(Bool(v))) => change.default_subtotal = Some(v),
+                _ => return Err(invalid(spec.name, "the property cannot be cleared")),
+            }
+            Ok(())
+        })
+        .map_err(|e| e.with_property_wire(key.as_str()))?;
+    }
+    if seen[13] && (seen[7] || seen[8]) {
+        return Err(invalid(
+            "grandTotals",
+            "use grandTotals or the individual axis flags",
+        ));
+    }
+    if seen[11] && seen[32] {
+        return Err(invalid("subtotals", "use subtotals or defaultSubtotal"));
+    }
+
+    if add {
+        if !seen[17] {
+            return Err(super::missing("source", "a pivot needs a source"));
+        }
+        if !seen[21] {
+            return Err(super::missing("values", "a pivot needs a value field"));
+        }
+        // The aggregates line up with the values. The last one also covers
+        // the values after it, so that a single one is the default of all.
+        for (i, tuple) in values.split(',').enumerate() {
+            if tuple.trim().is_empty() {
+                continue;
+            }
+            let (name, subtotal) = measure(tuple)?;
+            let default = defaults[i.min(defaults.len() - 1)];
+            let subtotal = subtotal.unwrap_or(default);
+            request.values.push((name.to_owned(), subtotal));
+        }
+    }
+    Ok(request)
+}
+
+impl Xlsx {
+    pub(super) fn add_pivot(
+        &self,
+        sheet: usize,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Commit, super::Path<'static>)> {
+        let maximum = limits.max_snapshot_bytes();
+        let base = self.editor_for_write_with_snapshot_limit(maximum)?;
+        let (commit, i) = parse(props, true)
+            .and_then(|request| {
+                base.add_pivot(sheet, &request, part_edit_options(&base, maximum))
+                    .map_err(|e| {
+                        if let litchi_xlsx::Error::Refused(refusal) = &e {
+                            let code =
+                                if refusal.kind() == litchi_core::edit::RefusalKind::InvalidValue {
+                                    Code::InvalidValue
+                                } else {
+                                    Code::UnsupportedProperty
+                                };
+                            let key = refusal.operation();
+                            return error(code, refusal.reason()).with_property_wire(
+                                if index(key, true).is_some() {
+                                    key
+                                } else {
+                                    "source"
+                                },
+                            );
+                        }
+                        authored(e)
+                    })
+            })
+            .map_err(|e| {
+                if let Some(name) = e.property_wire()
+                    && let Some(i) = index(name, true)
+                    && let Some((key, _)) = props
+                        .iter()
+                        .find(|(k, _)| index(k.as_str(), true) == Some(i))
+                {
+                    return e.with_property_wire(key.as_str());
+                }
+                e
+            })?;
+        let bytes = commit.patch().retained_bytes();
+        let commit = self.publish_with_limit(base, commit.into_package(), true, bytes, maximum)?;
+        Ok((commit, super::feature_path(sheet, "pivottable", Some(i))))
+    }
+}
+
 impl Xlsx {
     pub(super) fn set_pivot(
         &self,
@@ -219,68 +514,7 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
-        let mut change = Settings::default();
-        let mut seen = [false; PROPS.len()];
-        for (key, prop) in props.iter() {
-            let (i, spec) = PROPS
-                .iter()
-                .enumerate()
-                .find(|(_, p)| p.access.set && p.name.eq_ignore_ascii_case(key.as_str()))
-                .ok_or_else(|| {
-                    error(
-                        Code::UnsupportedProperty,
-                        "unknown or read-only pivot property",
-                    )
-                    .with_property_wire(key.as_str())
-                })?;
-            if std::mem::replace(&mut seen[i], true) {
-                return Err(error(Code::InvalidArgument, "duplicate pivot property")
-                    .with_property_wire(spec.name));
-            }
-            prop.with_coerced(spec.ty, |v| {
-                use Scalar::{Bool, Text, Token};
-                match (i, v) {
-                    (0, Some(Text(v))) => change.name = Some(v.to_owned()),
-                    (1, Some(Text(v))) => change.style.name = Some(v.to_owned()),
-                    (2, Some(Bool(v))) => change.style.show_row_headers = Some(v),
-                    (3, Some(Bool(v))) => change.style.show_col_headers = Some(v),
-                    (4, Some(Bool(v))) => change.style.show_row_stripes = Some(v),
-                    (5, Some(Bool(v))) => change.style.show_col_stripes = Some(v),
-                    (6, Some(Bool(v))) => change.style.show_last_column = Some(v),
-                    (7, Some(Bool(v))) => change.row_grand_totals = Some(v),
-                    (8, Some(Bool(v))) => change.col_grand_totals = Some(v),
-                    (9, Some(Text(v))) => change.grand_total_caption = Some(v.to_owned()),
-                    (10, Some(Token(v))) => {
-                        change.layout = Some(match v {
-                            "classic" => Layout::Classic,
-                            "outline" => Layout::Outline,
-                            "tabular" => Layout::Tabular,
-                            _ => Layout::Compact,
-                        })
-                    },
-                    (11, Some(Token(v))) => change.subtotals = Some(v == "on"),
-                    (12, Some(Bool(v))) => change.blank_rows = Some(v),
-                    (13, Some(Token(v))) => {
-                        change.row_grand_totals = Some(matches!(v, "both" | "rows"));
-                        change.col_grand_totals = Some(matches!(v, "both" | "cols"));
-                    },
-                    (27, Some(Bool(v))) => change.repeat_labels = Some(v),
-                    (32, Some(Bool(v))) => change.default_subtotal = Some(v),
-                    _ => return Err(invalid(spec.name, "the property cannot be cleared")),
-                }
-                Ok(())
-            })
-            .map_err(|e| e.with_property_wire(spec.name))?;
-        }
-        if seen[13] && (seen[7] || seen[8]) {
-            return Err(invalid(
-                "grandTotals",
-                "use grandTotals or the individual axis flags",
-            ));
-        }
-        if seen[11] && seen[32] {
-            return Err(invalid("subtotals", "use subtotals or defaultSubtotal"));
-        }
+        let change = parse(props, false)?.settings;
         let maximum = limits.max_snapshot_bytes();
         let base = self.editor_for_write_with_snapshot_limit(maximum)?;
         let commit = base

@@ -1,6 +1,7 @@
 //! Layered binary codecs for Word stylesheets.
 
 mod parser;
+pub(super) use parser::parse_style;
 
 use crate::package::Error as PackageError;
 

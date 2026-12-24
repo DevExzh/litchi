@@ -1525,6 +1525,12 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "animation": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -2342,6 +2348,12 @@
           "/slide[N]/picture[N]"
         ]
       },
+      "children": [
+        {
+          "element": "animation",
+          "pathSegment": "animation"
+        }
+      ],
       "properties": {
         "name": {
           "type": "string",
@@ -6934,48 +6946,116 @@
       "parent": [
         "slide",
         "shape",
+        "picture",
         "chart"
       ],
       "elementAliases": [
         "animate"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
           "/slide[N]/animation[N]",
           "/slide[N]/shape[N]/animation[N]",
-          "/slide[N]/chart[N]/animation[N]"
+          "/slide[N]/chart[N]/animation[N]",
+          "/slide[N]/picture[N]/animation[N]"
         ]
       },
       "properties": {
         "effect": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "class": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "presetId": {
           "type": "int",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "trigger": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "duration": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "delay": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "repeat": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "restart": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoReverse": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "easein": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "easeout": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "path": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "motionPath": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "chartBuild": {
+          "type": "string",
+          "add": true,
+          "set": true,
           "get": true
         },
         "order": {
@@ -6985,18 +7065,6 @@
           "get": true
         },
         "shapeId": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "duration": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "delay": {
           "type": "int",
           "add": false,
           "set": false,

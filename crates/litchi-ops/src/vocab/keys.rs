@@ -45,6 +45,9 @@ pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 /// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
+/// `aggregate` (string): pivottable in xlsx.
+pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
+
 /// `alias` (string): sdt in docx.
 pub const ALIAS: PropKey<Text> = PropKey::new("alias");
 
@@ -65,6 +68,9 @@ pub const ANCHOR_TYPE: PropKey<Text> = PropKey::new("anchorType");
 
 /// `anchoredTo` (string): comment in doc, docx, ods, xls, xlsb, xlsx.
 pub const ANCHORED_TO: PropKey<Text> = PropKey::new("anchoredTo");
+
+/// `animation` (string): shape in pptx.
+pub const ANIMATION: PropKey<Text> = PropKey::new("animation");
 
 /// `application` (string, read only): metadata in odm, odt, oth.
 pub const APPLICATION: PropKey<Text> = PropKey::new("application");
@@ -92,6 +98,9 @@ pub const AUTO_HYPHENATION: PropKey<bool> = PropKey::new("autoHyphenation");
 
 /// `autoRedefine` (bool): style in doc, docx.
 pub const AUTO_REDEFINE: PropKey<bool> = PropKey::new("autoRedefine");
+
+/// `autoReverse` (bool): animation in pptx.
+pub const AUTO_REVERSE: PropKey<bool> = PropKey::new("autoReverse");
 
 /// `autoSpaceDE` (bool): document, paragraph, style in doc, docx.
 pub const AUTO_SPACE_DE: PropKey<bool> = PropKey::new("autoSpaceDE");
@@ -345,6 +354,9 @@ pub const CELLS: PropKey<i64> = PropKey::new("cells");
 /// `charSpacing` (length): heading, paragraph, run, style in doc, docx, odm, odt, oth, rtf.
 pub const CHAR_SPACING: PropKey<Length> = PropKey::new("charSpacing");
 
+/// `chartBuild` (string): animation in pptx.
+pub const CHART_BUILD: PropKey<Text> = PropKey::new("chartBuild");
+
 /// `chartFill` (string): chart in docx, pptx, xls, xlsb, xlsx.
 pub const CHART_FILL: PropKey<Text> = PropKey::new("chartFill");
 
@@ -549,7 +561,7 @@ pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 /// `defaultTabStop` (string): document in doc, docx.
 pub const DEFAULT_TAB_STOP: PropKey<Text> = PropKey::new("defaultTabStop");
 
-/// `delay` (int, read only): animation in ppt, pptx.
+/// `delay` (int): animation in ppt, pptx.
 pub const DELAY: PropKey<i64> = PropKey::new("delay");
 
 /// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in doc, docx, odg, odi, odm, odp, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
@@ -603,11 +615,17 @@ pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 /// `duplicateFrom` (int): slide in ppt.
 pub const DUPLICATE_FROM: PropKey<i64> = PropKey::new("duplicateFrom");
 
-/// `duration` (int, read only): animation in pptx.
+/// `duration` (int): animation in pptx.
 pub const DURATION: PropKey<i64> = PropKey::new("duration");
 
 /// `dxfId` (int): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
+
+/// `easein` (int): animation in pptx.
+pub const EASEIN: PropKey<i64> = PropKey::new("easein");
+
+/// `easeout` (int): animation in pptx.
+pub const EASEOUT: PropKey<i64> = PropKey::new("easeout");
 
 /// `ed` (string): permStart in docx.
 pub const ED: PropKey<Text> = PropKey::new("ed");
@@ -615,7 +633,7 @@ pub const ED: PropKey<Text> = PropKey::new("ed");
 /// `editable` (bool, read only): sdt in docx.
 pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 
-/// `effect` (string, read only): animation in ppt, pptx.
+/// `effect` (string): animation in ppt, pptx.
 pub const EFFECT: PropKey<Text> = PropKey::new("effect");
 
 /// `element` (string, read only): field in odm, odt, oth.
@@ -699,7 +717,7 @@ pub const FILL: PropKey<Color> = PropKey::new("fill");
 /// `fillBg` (color): cell, range in xls, xlsb, xlsx.
 pub const FILL_BG: PropKey<Color> = PropKey::new("fillBg");
 
-/// `filters` (string, read only): pivottable in xlsx.
+/// `filters` (string): pivottable in xlsx.
 pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
 /// `firstCol` (bool): table in docx, odp, pptx, xls, xlsb, xlsx.
@@ -1227,6 +1245,9 @@ pub const MITER_LIMIT: PropKey<f64> = PropKey::new("miterLimit");
 /// `modified` (string): document, metadata, presentation, workbook in doc, docx, odm, ods, odt, oth, ppt, pptx, xls, xlsb, xlsx.
 pub const MODIFIED: PropKey<Text> = PropKey::new("modified");
 
+/// `motionPath` (string): animation in pptx.
+pub const MOTION_PATH: PropKey<Text> = PropKey::new("motionPath");
+
 /// `mtef` (string): equation in doc, docx, ppt, pptx, xls, xlsx.
 pub const MTEF: PropKey<Text> = PropKey::new("mtef");
 
@@ -1386,6 +1407,9 @@ pub const PASSWORD: PropKey<Text> = PropKey::new("password");
 /// `passwordHash` (string, read only): sheet in xlsb, xlsx.
 pub const PASSWORD_HASH: PropKey<Text> = PropKey::new("passwordHash");
 
+/// `path` (string): animation in pptx.
+pub const PATH: PropKey<Text> = PropKey::new("path");
+
 /// `pattern` (string): placeholder, shape in ppt, pptx.
 pub const PATTERN: PropKey<Text> = PropKey::new("pattern");
 
@@ -1428,7 +1452,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, run in doc, docx, odc.
+/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1440,7 +1464,7 @@ pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
 /// `preset` (string): shape in keynote.
 pub const PRESET: PropKey<Text> = PropKey::new("preset");
 
-/// `presetId` (int, read only): animation in ppt, pptx.
+/// `presetId` (int): animation in ppt, pptx.
 pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
 /// `printArea` (string): sheet in ods, xls, xlsb, xlsx.
@@ -1533,6 +1557,9 @@ pub const REMOVE_PERSONAL_INFO: PropKey<bool> = PropKey::new("removePersonalInfo
 /// `removePersonalInformation` (bool): document in docx.
 pub const REMOVE_PERSONAL_INFORMATION: PropKey<bool> = PropKey::new("removePersonalInformation");
 
+/// `repeat` (string): animation in pptx.
+pub const REPEAT: PropKey<Text> = PropKey::new("repeat");
+
 /// `repeatLabels` (bool): pivottable in xlsx.
 pub const REPEAT_LABELS: PropKey<bool> = PropKey::new("repeatLabels");
 
@@ -1541,6 +1568,9 @@ pub const RESOLVED: PropKey<bool> = PropKey::new("resolved");
 
 /// `resourceCount` (int, read only): image in odi.
 pub const RESOURCE_COUNT: PropKey<i64> = PropKey::new("resourceCount");
+
+/// `restart` (string): animation in pptx.
+pub const RESTART: PropKey<Text> = PropKey::new("restart");
 
 /// `result` (int): formfield in docx.
 pub const RESULT: PropKey<i64> = PropKey::new("result");
@@ -1740,6 +1770,9 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
+/// `showDrill` (bool): pivottable in xlsx.
+pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
+
 /// `showDropDown` (bool): dataValidation in xlsx.
 pub const SHOW_DROP_DOWN: PropKey<bool> = PropKey::new("showDropDown");
 
@@ -1824,7 +1857,7 @@ pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 /// `sortHeader` (bool): range, sheet in xlsx.
 pub const SORT_HEADER: PropKey<bool> = PropKey::new("sortHeader");
 
-/// `source` (string, read only): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
+/// `source` (string): audio, chart, detectedtable, frame, media, ole, picture, pivottable, video in odi, odp, xls, xlsb, xlsx.
 pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
 /// `sourceName` (string, read only): pivottable in xls.
@@ -2010,7 +2043,7 @@ pub const TRANSPARENCY: PropKey<f64> = PropKey::new("transparency");
 /// `trendline` (string): chart in docx, pptx, xlsb, xlsx.
 pub const TRENDLINE: PropKey<Text> = PropKey::new("trendline");
 
-/// `trigger` (string, read only): animation in ppt, pptx.
+/// `trigger` (string): animation in ppt, pptx.
 pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 
 /// `trimEnd` (string, read only): audio, media, video in pptx.
@@ -2218,31 +2251,59 @@ pub mod anchor {
 pub mod animation {
     use super::*;
 
+    /// `autoReverse` (bool), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const AUTO_REVERSE: PropKey<bool> = PropKey::new("autoReverse");
+
     /// `buildId` (int, read only), scoped to the `animation` element.
     /// Declared by ppt.
     pub const BUILD_ID: PropKey<i64> = PropKey::new("buildId");
 
-    /// `class` (string, read only), scoped to the `animation` element.
+    /// `chartBuild` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const CHART_BUILD: PropKey<Text> = PropKey::new("chartBuild");
+
+    /// `class` (string), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const CLASS: PropKey<Text> = PropKey::new("class");
 
-    /// `delay` (int, read only), scoped to the `animation` element.
+    /// `delay` (int), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const DELAY: PropKey<i64> = PropKey::new("delay");
 
-    /// `duration` (int, read only), scoped to the `animation` element.
+    /// `direction` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const DIRECTION: PropKey<Text> = PropKey::new("direction");
+
+    /// `duration` (int), scoped to the `animation` element.
     /// Declared by pptx.
     pub const DURATION: PropKey<i64> = PropKey::new("duration");
 
-    /// `effect` (string, read only), scoped to the `animation` element.
+    /// `easein` (int), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const EASEIN: PropKey<i64> = PropKey::new("easein");
+
+    /// `easeout` (int), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const EASEOUT: PropKey<i64> = PropKey::new("easeout");
+
+    /// `effect` (string), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const EFFECT: PropKey<Text> = PropKey::new("effect");
+
+    /// `motionPath` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const MOTION_PATH: PropKey<Text> = PropKey::new("motionPath");
 
     /// `order` (int, read only), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const ORDER: PropKey<i64> = PropKey::new("order");
 
-    /// `presetId` (int, read only), scoped to the `animation` element.
+    /// `path` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const PATH: PropKey<Text> = PropKey::new("path");
+
+    /// `presetId` (int), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
@@ -2250,11 +2311,19 @@ pub mod animation {
     /// Declared by ppt.
     pub const RECORD_KIND: PropKey<Text> = PropKey::new("recordKind");
 
+    /// `repeat` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const REPEAT: PropKey<Text> = PropKey::new("repeat");
+
+    /// `restart` (string), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const RESTART: PropKey<Text> = PropKey::new("restart");
+
     /// `shapeId` (int, read only), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 
-    /// `trigger` (string, read only), scoped to the `animation` element.
+    /// `trigger` (string), scoped to the `animation` element.
     /// Declared by ppt, pptx.
     pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 }
@@ -8068,6 +8137,10 @@ pub mod picture {
 pub mod pivottable {
     use super::*;
 
+    /// `aggregate` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
+
     /// `axisAsDataField` (bool, read only), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const AXIS_AS_DATA_FIELD: PropKey<bool> = PropKey::new("axisAsDataField");
@@ -8104,7 +8177,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const COLLAPSED_FIELDS: PropKey<Text> = PropKey::new("collapsedFields");
 
-    /// `cols` (string, read only), scoped to the `pivottable` element.
+    /// `cols` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const COLS: PropKey<Text> = PropKey::new("cols");
 
@@ -8132,7 +8205,7 @@ pub mod pivottable {
     /// Declared by xls, xlsx.
     pub const FIELD_COUNT: PropKey<i64> = PropKey::new("fieldCount");
 
-    /// `filters` (string, read only), scoped to the `pivottable` element.
+    /// `filters` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const FILTERS: PropKey<Text> = PropKey::new("filters");
 
@@ -8156,6 +8229,10 @@ pub mod pivottable {
     /// Declared by xls, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `position` (string), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const POSITION: PropKey<Text> = PropKey::new("position");
+
     /// `ref` (string, read only), scoped to the `pivottable` element.
     /// Declared by xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
@@ -8172,7 +8249,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const ROW_GRAND_TOTALS: PropKey<bool> = PropKey::new("rowGrandTotals");
 
-    /// `rows` (string, read only), scoped to the `pivottable` element.
+    /// `rows` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const ROWS: PropKey<Text> = PropKey::new("rows");
 
@@ -8183,6 +8260,10 @@ pub mod pivottable {
     /// `showColStripes` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
+
+    /// `showDrill` (bool), scoped to the `pivottable` element.
+    /// Declared by xlsx.
+    pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
     /// `showLastColumn` (bool), scoped to the `pivottable` element.
     /// Declared by xlsx.
@@ -8200,7 +8281,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const SORT_BY_FIELD: PropKey<Text> = PropKey::new("sortByField");
 
-    /// `source` (string, read only), scoped to the `pivottable` element.
+    /// `source` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const SOURCE: PropKey<Text> = PropKey::new("source");
 
@@ -8224,7 +8305,7 @@ pub mod pivottable {
     /// Declared by xlsx.
     pub const SUBTOTALS: PropKey<tokens::pivottable::Subtotals> = PropKey::new("subtotals");
 
-    /// `values` (string, read only), scoped to the `pivottable` element.
+    /// `values` (string), scoped to the `pivottable` element.
     /// Declared by xlsx.
     pub const VALUES: PropKey<Text> = PropKey::new("values");
 }
@@ -9593,7 +9674,7 @@ pub mod run {
     pub const STRIKE: PropKey<tokens::run::Strike> = PropKey::new("strike");
 
     /// `style` (string), scoped to the `run` element.
-    /// Declared by odm, odp, odt, oth.
+    /// Declared by doc, odm, odp, odt, oth.
     pub const STYLE: PropKey<Text> = PropKey::new("style");
 
     /// `subscript` (bool), scoped to the `run` element.
@@ -10627,6 +10708,10 @@ pub mod shape {
     /// `anchor` (enum | string), scoped to the `shape` element.
     /// Declared by odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const ANCHOR: PropKey<tokens::shape::Anchor> = PropKey::new("anchor");
+
+    /// `animation` (string), scoped to the `shape` element.
+    /// Declared by pptx.
+    pub const ANIMATION: PropKey<Text> = PropKey::new("animation");
 
     /// `autoFit` (enum), scoped to the `shape` element.
     /// Declared by odp, ppt, pptx.
@@ -11863,7 +11948,7 @@ pub mod style {
     pub const LEFT_INDENT: PropKey<Length> = PropKey::new("leftIndent");
 
     /// `lineRule` (enum), scoped to the `style` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const LINE_RULE: PropKey<tokens::style::LineRule> = PropKey::new("lineRule");
 
     /// `lineSpacing` (string), scoped to the `style` element.
@@ -12059,7 +12144,7 @@ pub mod style {
     pub const BORDER_TOP: PropKey<Text> = PropKey::new("border.top");
 
     /// `font.ascii` (string), scoped to the `style` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const ASCII: PropKey<Text> = PropKey::new("font.ascii");
 
     /// `font.asciiTheme` (enum), scoped to the `style` element.
@@ -12079,7 +12164,7 @@ pub mod style {
     pub const EA_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.eaTheme");
 
     /// `font.hAnsi` (string), scoped to the `style` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const H_ANSI: PropKey<Text> = PropKey::new("font.hAnsi");
 
     /// `font.hAnsiTheme` (enum), scoped to the `style` element.
@@ -12087,11 +12172,11 @@ pub mod style {
     pub const H_ANSI_THEME: PropKey<tokens::style::ThemeFont> = PropKey::new("font.hAnsiTheme");
 
     /// `font.latin` (string), scoped to the `style` element.
-    /// Declared by odm, odt, oth, rtf.
+    /// Declared by doc, odm, odt, oth, rtf.
     pub const FONT_LATIN: PropKey<Text> = PropKey::new("font.latin");
 
     /// `lang.latin` (string), scoped to the `style` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const LATIN: PropKey<Text> = PropKey::new("lang.latin");
 
     /// `padding.bottom` (length), scoped to the `style` element.
