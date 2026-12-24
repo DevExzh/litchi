@@ -1293,6 +1293,7 @@ PropertyKey: TypeAlias = Literal[
     "placeholderText",
     "placeholderType",
     "plotFill",
+    "plotareafill",
     "plotborder",
     "plotvisonly",
     "pointCount",
