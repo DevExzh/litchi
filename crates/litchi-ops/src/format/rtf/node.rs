@@ -113,7 +113,7 @@ pub(crate) enum Item<'f> {
         value: &'f Annotation<'f>,
     },
     /// A main-story `HYPERLINK` field.
-    Hyperlink(&'f Field<'f>),
+    Hyperlink(usize, &'f Field<'f>),
     /// A main-story picture with its native index.
     Picture {
         index: usize,
@@ -349,7 +349,7 @@ impl<'f> Node<'f> {
             }),
             Item::Note { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::Comment { value, .. } => Some(Cow::Borrowed(value.text.as_ref())),
-            Item::Hyperlink(field) => Some(Cow::Borrowed(field.result.as_ref())),
+            Item::Hyperlink(_, field) => Some(Cow::Borrowed(field.result.as_ref())),
             Item::Field { value, .. } => Some(Cow::Borrowed(value.result.as_ref())),
             Item::Bookmark { value, .. } => Some(Cow::Borrowed(value.content.as_ref())),
             Item::ShapeTextBox { value, .. } | Item::Shape { value, .. } => {
@@ -466,7 +466,7 @@ impl<'f> Node<'f> {
             Item::Story { value, .. } => (spec::STORY_PROPS, Props::Story(value)),
             Item::Note { number, .. } => (spec::NOTE_PROPS, Props::Note(number)),
             Item::Comment { value, .. } => (spec::COMMENT_PROPS, Props::Comment(value)),
-            Item::Hyperlink(field) => (spec::HYPERLINK_PROPS, Props::Hyperlink(field)),
+            Item::Hyperlink(_, field) => (spec::HYPERLINK_PROPS, Props::Hyperlink(field)),
             Item::Picture { value, .. } => (spec::PICTURE_PROPS, Props::Picture(value)),
             Item::Style(style) => (
                 spec::STYLE_PROPS,

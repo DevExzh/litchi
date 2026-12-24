@@ -168,6 +168,39 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
     Ok(patch)
 }
 
+pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit::InlineObject> {
+    let patch = parse(props, limit)?;
+    let key = |index| {
+        props
+            .iter()
+            .find(|(k, _)| resolve(k.as_str()) == Some(index))
+            .map_or("src", |(k, _)| k.as_str())
+    };
+    let data = patch.data.as_deref().ok_or_else(|| {
+        Error::new(
+            Code::MissingProperty,
+            "an RTF picture needs a PNG or JPEG source",
+        )
+        .with_property_wire("src")
+        .with_format(FileFormat::Rtf)
+    })?;
+    let pixels = litchi_imgconv::frame::dimensions(data)
+        .filter(|_| !data.starts_with(b"GIF") && litchi_imgconv::frame::complete(data))
+        .ok_or_else(|| invalid().with_property_wire(key(9)))?;
+    if patch
+        .alt
+        .as_ref()
+        .is_some_and(|s| s.trim() != s || s.chars().any(char::is_control))
+    {
+        return Err(unsupported(
+            key(3),
+            "RTF alt text cannot contain controls or outer spaces",
+        ));
+    }
+    bound(LimitKind::StagedBytes, charge(&patch), limit)?;
+    litchi_rtf::edit::InlineObject::picture(patch, pixels).map_err(|e| picture_error(e, props))
+}
+
 fn charge(patch: &PicturePatch) -> usize {
     size_of::<PicturePatch>()
         .saturating_add(patch.alt.as_ref().map_or(0, String::len))

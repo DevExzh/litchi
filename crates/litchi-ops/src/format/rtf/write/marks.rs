@@ -27,6 +27,7 @@ pub(super) enum Target {
     Section(usize),
     Bookmark(usize),
     Field(usize),
+    Hyperlink(usize),
     Toc(usize),
     /// A tab stop: body paragraph and tab index.
     Tab(usize, usize),
@@ -38,6 +39,7 @@ impl Target {
         Some(match node.item {
             Item::Section { index, .. } => Self::Section(index),
             Item::Bookmark { index, .. } => Self::Bookmark(index),
+            Item::Hyperlink(index, _) => Self::Hyperlink(index),
             Item::Field { index, .. } if node.element_kind() == Kind::Toc => Self::Toc(index),
             Item::Field { index, .. } => Self::Field(index),
             Item::Tab { index, .. } => Self::Tab(node.paragraph_position()?.get(), index),
@@ -51,6 +53,7 @@ impl Target {
             Self::Bookmark(_) => 1,
             Self::Field(_) | Self::Toc(_) => 2,
             Self::Tab(..) => 3,
+            Self::Hyperlink(_) => 4,
         }
     }
 }
@@ -430,6 +433,10 @@ pub(super) fn set(
                 Ok(())
             })
         },
+        Some(Target::Hyperlink(_)) => Err(Error::new(
+            Code::UnsupportedCapability,
+            "set the instruction on the RTF field",
+        )),
         Some(Target::Field(_) | Target::Toc(_)) => {
             let mut plans = Vec::with_capacity(targets.len());
             for target in targets {
@@ -498,9 +505,27 @@ pub(super) fn remove(file: &Rtf, targets: &[Target], limits: &SemanticLimits) ->
             }
             Ok(())
         }),
+        Some(Target::Field(_) | Target::Hyperlink(_)) => {
+            let indices: Vec<_> = targets
+                .iter()
+                .filter_map(|t| match t {
+                    Target::Field(i) | Target::Hyperlink(i) => Some(*i),
+                    _ => None,
+                })
+                .collect();
+            if indices.len() != targets.len() {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "RTF field removal cannot include a table of contents path",
+                ));
+            }
+            let native = native_edit(file, limits)?
+                .commit_inline(litchi_rtf::edit::InlineChange::RemoveFields(&indices))?;
+            publish_format(file, native, limits)
+        },
         Some(_) => Err(Error::new(
             Code::UnsupportedCapability,
-            "RTF sections, fields and tables of contents cannot be removed; set their properties instead",
+            "RTF sections and tables of contents cannot be removed; set their properties instead",
         )
         .with_format(FileFormat::Rtf)),
         None => Err(Error::new(

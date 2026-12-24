@@ -18,6 +18,7 @@ pub(crate) struct Appends {
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
+    objects: Option<super::objects::Objects>,
 }
 
 fn paragraph(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
@@ -40,13 +41,19 @@ impl Appends {
         parent: &PathArg<'_>,
         node: &NewNode<'_>,
         first: usize,
+        replay: bool,
     ) -> Result<Option<Self>> {
-        if !paragraph(parent, node) || base.0.package.paragraph_count() != 0 {
+        let objects =
+            super::objects::target(parent, node).map(|_| super::objects::Objects::new(base));
+        if objects.is_none()
+            && (!replay || !paragraph(parent, node) || base.0.package.paragraph_count() != 0)
+        {
             return Ok(None);
         }
         base.admit_edit()?;
         Ok(Some(Self {
             first,
+            objects,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             paragraphs: Vec::new(),
@@ -63,6 +70,17 @@ impl Appends {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
+        if let Some(objects) = &mut self.objects {
+            let Some(p) = super::objects::target(parent, node).filter(|p| objects.ordered(*p))
+            else {
+                return Ok(None);
+            };
+            return match objects.push(p, node, limits) {
+                Ok(path) => Ok(Some(path)),
+                Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
+                Err(e) => Err(e),
+            };
+        }
         let path = if paragraph(parent, node) {
             let fields = super::paragraph_properties(node.props())?;
             let position = self.paragraphs.len();
@@ -108,6 +126,10 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        if let Some(objects) = self.objects {
+            let commit = objects.commit(&self.base, limits, Some(self.first))?;
+            return Ok((self.base, commit));
+        }
         let options = super::destination::native_options(limits)?;
         let native = self.tables.commit_body_with_appearance(
             &self.paragraphs,

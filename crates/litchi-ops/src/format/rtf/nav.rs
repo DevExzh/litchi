@@ -245,7 +245,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 Ok(found(index.and_then(|ordinal| {
                     let native = *indices.get(ordinal)?;
                     let item = if kind == Kind::Hyperlink {
-                        Item::Hyperlink(package.fields().get(native)?)
+                        Item::Hyperlink(native, package.fields().get(native)?)
                     } else {
                         Item::Picture {
                             index: native,

@@ -436,7 +436,14 @@ pub(super) fn remove_pictures(
     })?;
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
     let mut edit = file.0.package.edit_with_options(native_options(limits)?);
-    edit.remove_pictures(indices).map_err(Error::from)?;
+    if let Err(error) = edit.remove_pictures(indices) {
+        if indices.len() > litchi_rtf::edit::MAX_PICTURE_REMOVAL_OPERATIONS {
+            return Err(error.into());
+        }
+        let native = super::native_edit(file, limits)?
+            .commit_inline(litchi_rtf::edit::InlineChange::RemovePictures(indices))?;
+        return finish(file, native, limits);
+    }
     finish(file, edit.commit().map_err(Error::from)?, limits)
 }
 
