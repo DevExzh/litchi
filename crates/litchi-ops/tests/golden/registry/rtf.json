@@ -2749,6 +2749,48 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "id": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "hyperlink": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "expression": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "trueText": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "falseText": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -3335,7 +3377,7 @@
       "element": "picture",
       "context": "native-source-closure",
       "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF picture insertion",
+      "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
       "reason": "picture removal requires isolated body picture groups or complete Word compatibility pairs"
     },
     {
