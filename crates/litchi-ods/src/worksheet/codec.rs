@@ -510,10 +510,10 @@ impl OpenCell {
         self.end_text(local)
     }
 
-    fn append_text(&mut self, text: &BytesText<'_>) -> Result<()> {
+    fn append_text(&mut self, parent: Option<&Kind>, text: &BytesText<'_>) -> Result<()> {
         // Ignore XML indentation before decoding it. This only applies to
         // ordinary text events, never to an explicit reference or CDATA.
-        if !self.paragraph_open && text.iter().all(u8::is_ascii_whitespace) {
+        if parent == Some(&Kind::Cell) && text.iter().all(u8::is_ascii_whitespace) {
             return Ok(());
         }
         // Both worksheet readers take UTF-8 input. Only CR and CRLF
@@ -969,7 +969,7 @@ fn parse_impl(
             },
             Event::Text(text) => {
                 if let Some(cell) = current_cell.as_mut() {
-                    cell.append_text(&text)?;
+                    cell.append_text(stack.last(), &text)?;
                 }
             },
             Event::CData(text) => {
@@ -1971,7 +1971,7 @@ impl WorksheetHandler {
             },
             Event::Text(text) => {
                 if let Some(cell) = self.current_cell.as_mut() {
-                    cell.append_text(text)?;
+                    cell.append_text(self.stack.last(), text)?;
                 }
             },
             Event::CData(text) => {
@@ -2381,6 +2381,31 @@ mod attribute_error_order_tests {
         let sheets = parse(&xml).expect("an annotated cell parses");
         let cell = &sheets[0].rows[0].cells[0];
         assert_eq!(cell.text, "visible");
+    }
+
+    #[test]
+    fn only_indentation_directly_in_a_cell_is_dropped() {
+        let spans = "<text:span>Hello</text:span> <text:span>world</text:span>";
+        for block in [
+            format!("<text:h>{spans}</text:h>"),
+            format!(
+                "<text:list><text:list-item><text:p>{spans}</text:p></text:list-item></text:list>"
+            ),
+            format!(
+                "<text:list><text:list-item><text:h>{spans}</text:h></text:list-item></text:list>"
+            ),
+            format!("<text:p>{spans}</text:p>"),
+        ] {
+            let xml = document(&format!(
+                "<table:table-cell office:value-type=\"string\">\n  {block}\n</table:table-cell>"
+            ));
+            let sheets = parse(&xml).expect("the cell parses");
+            assert_eq!(sheets[0].rows[0].cells[0].text, "Hello world", "{block}");
+            let projected =
+                super::WorksheetHandler::project_lexical(&xml).expect("the cell projects");
+            let (sheets, ..) = projected.finish().expect("the projection finishes");
+            assert_eq!(sheets[0].rows[0].cells[0].text, "Hello world", "{block}");
+        }
     }
 
     #[test]
