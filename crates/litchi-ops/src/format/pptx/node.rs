@@ -373,6 +373,8 @@ pub(super) struct TreeItem {
     pub(super) kind: Kind,
     pub(super) handle: Handle,
     pub(super) ordinal: u32,
+    /// One-based among drawings, or zero for a direct lookup.
+    pub(super) order: u32,
     body: OnceLock<std::result::Result<Option<Arc<Body>>, Error>>,
     /// A chart frame's chart part or a SmartArt frame's data
     /// model, read on first use. One cell for both, since a
@@ -404,6 +406,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -422,6 +425,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -439,6 +443,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -456,6 +461,7 @@ impl TreeItem {
             kind,
             handle,
             ordinal,
+            order: 0,
             body: OnceLock::new(),
             frame: OnceLock::new(),
         }
@@ -1869,6 +1875,7 @@ struct TreeProps<'a> {
     /// The map from the element's transform coordinates to the slide's,
     /// read on first use.
     space: std::cell::OnceCell<GroupSpace>,
+    dumping: bool,
 }
 
 /// The inputs a [`TreeProps`] reads.
@@ -2013,6 +2020,7 @@ impl<'a> TreeProps<'a> {
             text,
             link: None,
             space: std::cell::OnceCell::new(),
+            dumping: false,
         })
     }
 
@@ -2101,23 +2109,23 @@ impl<'a> TreeProps<'a> {
             .map(Value::Bool)
     }
 
-    /// The 1-based stacking position among the shape tree's direct content
-    /// elements; only for direct children of the tree (OfficeCLI).
+    fn id(&self) -> Option<Value<'a>> {
+        self.tree.handle.view().id().map(|id| Value::Int(id.into()))
+    }
+
+    /// One-based among the direct drawings of the containing slide or group.
     fn zorder(&self) -> Option<Value<'a>> {
-        let handle = &self.tree.handle;
-        if handle.parent().is_some() {
+        if self.dumping {
             return None;
         }
-        let mut position = 0_i64;
-        for root in handle.scene().roots() {
-            if is_content(&root) {
-                position += 1;
-            }
-            if root.position() == handle.position() {
-                return Some(Value::Int(position));
-            }
+        if self.tree.order != 0 {
+            return Some(Value::Int(self.tree.order.into()));
         }
-        None
+        let handle = &self.tree.handle;
+        steps::siblings(handle)
+            .filter(is_content)
+            .position(|s| s.position() == handle.position())
+            .map(|i| count(i + 1))
     }
 
     fn shape(&self, key: ShapeKey) -> Option<Value<'a>> {
@@ -2126,7 +2134,8 @@ impl<'a> TreeProps<'a> {
             visual::drawing_keys!() => self.visual.shape_value(key),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
-            ShapeKey::PhIndex | ShapeKey::Id => None,
+            ShapeKey::PhIndex => None,
+            ShapeKey::Id => self.id(),
             ShapeKey::Alt => self.alt(),
             ShapeKey::IsTitle => Some(Value::Bool(tree.is_title())),
             ShapeKey::X => self.x(),
@@ -2169,7 +2178,7 @@ impl<'a> TreeProps<'a> {
     fn frame(&self, key: FrameKey) -> Option<Value<'a>> {
         match key {
             FrameKey::Name => Some(self.name()),
-            FrameKey::Id => None,
+            FrameKey::Id => self.id(),
             FrameKey::Alt => self.alt(),
             FrameKey::X => self.x(),
             FrameKey::Y => self.y(),
@@ -2209,9 +2218,9 @@ impl<'a> TreeProps<'a> {
     }
 }
 
-/// Whether a root element counts in OfficeCLI's z-order: a shape, picture,
+/// Whether an element counts in OfficeCLI's z-order: a shape, picture,
 /// graphic frame, group or connector.
-fn is_content(handle: &Handle) -> bool {
+pub(super) fn is_content(handle: &Handle) -> bool {
     matches!(
         handle.view(),
         Shape::Auto(_)
@@ -2270,7 +2279,7 @@ impl<'a> TableProps<'a> {
                         .join(","),
                 ))
             }),
-            TableKey::Id => None,
+            TableKey::Id => self.tree.id(),
             TableKey::Rows => Some(count(self.rows)),
             TableKey::Cols => Some(count(self.cols)),
             // The style GUID is native metadata. It is not a public
@@ -2434,7 +2443,12 @@ impl<'a> Props<'a> {
     pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         match &mut self.kind {
             PropKind::Slide(_, background) => background.prepare_dump(),
-            PropKind::Shape(props) => props.visual.prepare_dump(placeholder),
+            PropKind::Shape(props) => {
+                // The dump emits shapes in order. Avoid a scan of all preceding
+                // siblings for every shape and a redundant move on replay.
+                props.dumping = true;
+                props.visual.prepare_dump(placeholder)
+            },
             _ => false,
         }
     }

@@ -86,6 +86,12 @@ impl std::fmt::Display for LimitKind {
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum Error {
+    /// A drawing effect graph cannot be changed as a simple effect list.
+    #[error("drawing effects require a single effect list without an effect graph")]
+    UnsupportedEffect,
+    /// An unsupported direct drawing property and the reason it cannot be replaced.
+    #[error("{1}")]
+    ProtectedPaint(&'static str, &'static str),
     /// The supplied chart structure violates an OOXML invariant.
     #[error("invalid SpreadsheetML drawing structure: {0}")]
     Invalid(String),

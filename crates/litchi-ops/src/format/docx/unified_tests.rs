@@ -1196,6 +1196,10 @@ fn capabilities_match_live_paths_queries_and_views() {
             .into_file();
     }
     let objects = breadth::document(false);
+    let controlled = file
+        .add("/body/p[1]", crate::NewNode::wire("sdt"))
+        .expect("add an inline control beside the report's block control")
+        .into_file();
     let file_for = |name: &str| {
         if matches!(
             name,
@@ -1218,6 +1222,8 @@ fn capabilities_match_live_paths_queries_and_views() {
             &commented
         } else if matches!(name, "revision" | "shape" | "ole") {
             &objects
+        } else if name == "sdt" {
+            &controlled
         } else if name == "picture" {
             &pictured
         } else if name == "equation" {

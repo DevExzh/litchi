@@ -834,6 +834,7 @@ PropertyKey: TypeAlias = Literal[
     "freeze",
     "from",
     "fromIdx",
+    "fromSide",
     "gapWidth",
     "gapdepth",
     "geometry",
@@ -1638,6 +1639,7 @@ PropertyKey: TypeAlias = Literal[
     "titleSizePt",
     "to",
     "toIdx",
+    "toSide",
     "tooltip",
     "top",
     "topLinePunct",
@@ -2347,6 +2349,7 @@ ChartProps = TypedDict(
         "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
+        "zorder": int,
     },
     total=False,
 )
@@ -2470,6 +2473,7 @@ ConnectorProps = TypedDict(
         "flipV": bool,
         "from": str,
         "fromIdx": int,
+        "fromSide": Literal["bottom", "center", "left", "right", "top"],
         "headEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
         "height": Union[int, float, str, Length],
         "lineDash": Literal["dash", "dashDot", "dot", "lgDash", "lgDashDot", "lgDashDotDot", "longdash", "longdashdot", "solid", "sysDash", "sysDashDot", "sysDashDotDot", "sysDot"],
@@ -2482,6 +2486,7 @@ ConnectorProps = TypedDict(
         "tailEnd": Literal["arrow", "diamond", "none", "oval", "stealth", "triangle"],
         "to": str,
         "toIdx": int,
+        "toSide": Literal["bottom", "center", "left", "right", "top"],
         "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
@@ -3257,6 +3262,7 @@ PictureProps = TypedDict(
         "flipBoth": bool,
         "flipH": bool,
         "flipV": bool,
+        "glow": str,
         "hAlign": str,
         "hPosition": Union[int, float, str, Length],
         "hRelative": str,
@@ -3267,9 +3273,11 @@ PictureProps = TypedDict(
         "name": str,
         "opacity": Union[int, float],
         "path": str,
+        "reflection": str,
         "relativeHeight": int,
         "rotation": Union[int, float],
         "shadow": str,
+        "softEdge": str,
         "src": str,
         "srcRect": str,
         "title": str,
@@ -3281,6 +3289,7 @@ PictureProps = TypedDict(
         "wrap": str,
         "x": Union[bool, int, float, str, Length],
         "y": Union[bool, int, float, str, Length],
+        "zorder": int,
     },
     total=False,
 )
@@ -3443,7 +3452,28 @@ RunProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Run``."""
 
-SdtProps = TypedDict("SdtProps", {}, total=False)
+SdtProps = TypedDict(
+    "SdtProps",
+    {
+        "alias": str,
+        "checked": bool,
+        "comboBox.lastValue": str,
+        "date.calendar": str,
+        "date.fullDate": str,
+        "date.lid": str,
+        "date.storeMappedDataAs": str,
+        "dropDown.lastValue": str,
+        "format": str,
+        "items": str,
+        "lock": Literal["contentLocked", "sdtContentLocked", "sdtLocked", "unlocked"],
+        "placeholder": bool,
+        "placeholderText": str,
+        "tag": str,
+        "text": str,
+        "type": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Sdt``."""
 
 SectionProps = TypedDict(
@@ -3558,6 +3588,7 @@ ShapeProps = TypedDict(
         "geometry": str,
         "glow": str,
         "gradient": str,
+        "gradientFill": str,
         "h": Union[int, float, str, Length],
         "hAlign": str,
         "hRelative": str,
@@ -3565,6 +3596,7 @@ ShapeProps = TypedDict(
         "height": Union[bool, int, float, str, Length],
         "hidden": bool,
         "highlight": Union[str, RGBColor],
+        "hyperlink": str,
         "image": str,
         "indent": Union[int, float, str, Length],
         "innerShadow": str,
@@ -3902,6 +3934,7 @@ TableProps = TypedDict(
         "width": Union[int, float, str, Length],
         "x": Union[int, float, str, Length],
         "y": Union[int, float, str, Length],
+        "zorder": int,
     },
     total=False,
 )

@@ -17,6 +17,14 @@ mod biff_chart;
 pub(crate) mod cell_text;
 #[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
 pub(crate) mod chart;
+#[cfg(any(
+    feature = "pptx",
+    feature = "xlsx",
+    feature = "docx",
+    feature = "xlsb",
+    feature = "xls"
+))]
+mod chart_attr;
 #[cfg(feature = "doc")]
 pub mod doc;
 #[cfg(feature = "docx")]
@@ -64,9 +72,13 @@ mod picture_source;
 pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
-#[cfg(any(feature = "ppt", feature = "pptx"))]
+
+#[cfg(any(feature = "pptx", feature = "xlsx"))]
+mod paint;
+#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]
 #[path = "ppt/values.rs"]
 mod presentation_values;
+
 #[cfg(feature = "rtf")]
 pub mod rtf;
 #[cfg(any(

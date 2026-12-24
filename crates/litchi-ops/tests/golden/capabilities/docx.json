@@ -969,6 +969,10 @@
         {
           "element": "ptab",
           "pathSegment": "ptab"
+        },
+        {
+          "element": "sdt",
+          "pathSegment": "sdt"
         }
       ],
       "properties": {
@@ -3361,13 +3365,14 @@
       "parent": [
         "body",
         "cell",
-        "sdt"
+        "sdt",
+        "paragraph"
       ],
       "elementAliases": [
         "contentcontrol"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -3375,7 +3380,8 @@
       },
       "paths": {
         "positional": [
-          "/body/sdt[N]"
+          "/body/sdt[N]",
+          "/body/p[N]/sdt[M]"
         ]
       },
       "children": [
@@ -3399,7 +3405,7 @@
       "properties": {
         "type": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -3411,86 +3417,86 @@
             "contentLocked",
             "sdtContentLocked"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "alias": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tag": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "checked": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "format": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "items": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "placeholder": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "placeholderText": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.fullDate": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.calendar": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.lid": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "date.storeMappedDataAs": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "comboBox.lastValue": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "dropDown.lastValue": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "editable": {
@@ -3498,6 +3504,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

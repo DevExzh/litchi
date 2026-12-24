@@ -66,6 +66,11 @@ enum Source {
         comments: vec::IntoIter<litchi_docx::comment::Comment>,
         next: u32,
     },
+    Controls {
+        container: Blocks,
+        next: usize,
+        then: Box<Source>,
+    },
     /// A paragraph's inline equations, then its math paragraphs, then its
     /// OLE equation objects; its other children follow.
     Equations {
@@ -142,6 +147,14 @@ impl Source {
 impl<'f> Children<'f> {
     /// The children of `parent` whose kinds are in `kinds`.
     pub(super) fn of(parent: &Node<'f>, kinds: KindSet<Kind>) -> Result<Self> {
+        Self::for_query(parent, kinds, true)
+    }
+
+    pub(super) fn for_query(
+        parent: &Node<'f>,
+        kinds: KindSet<Kind>,
+        inline_controls: bool,
+    ) -> Result<Self> {
         let source = match &parent.value {
             Value::Document if kinds.contains(Kind::Body) => Source::Root,
             Value::Document if super::parts::Children::wants_root(kinds) => Source::Parts {
@@ -210,6 +223,18 @@ impl<'f> Children<'f> {
                     }
                 } else {
                     rest.map_or(Source::Done, Source::Links)
+                };
+                let then = if inline_controls
+                    && kinds.contains(Kind::Sdt)
+                    && let Some(container) = super::control::inline_controls(parent)?
+                {
+                    Source::Controls {
+                        container,
+                        next: 0,
+                        then: Box::new(then),
+                    }
+                } else {
+                    then
                 };
                 if kinds.contains(Kind::Equation) {
                     use super::equation::ParagraphMath;
@@ -364,6 +389,20 @@ impl<'f> Children<'f> {
                         Value::Comment(Arc::new(comment)),
                         self.address.with(Step::new(Kind::Comment, ordinal)),
                     )));
+                },
+                Source::Controls {
+                    container,
+                    next,
+                    then,
+                } => {
+                    if let Some(block) = container.nth(
+                        litchi_docx::BlockKind::ContentControl,
+                        litchi_core::Position::new(*next),
+                    ) {
+                        *next += 1;
+                        return Some(block_node(self.docx, Kind::Sdt, block, &self.address));
+                    }
+                    self.source = std::mem::replace(then.as_mut(), Source::Done);
                 },
                 Source::Blocks { container, next } => {
                     let block = container.get(litchi_core::Position::new(*next))?;

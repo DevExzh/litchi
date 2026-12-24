@@ -274,7 +274,7 @@ fn background_refuses_a_shared_shape_id_or_a_second_background_owner() {
             file.set(PATH, wire_entries(&["background=#123456"][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert!(file.to_bytes().unwrap() == bytes);
     }
@@ -542,7 +542,7 @@ fn reject_background(source: &[u8], position: usize) {
             file.set(path.as_str(), wire_entries(&[prop][..]))
                 .unwrap_err()
                 .code(),
-            Code::UnsupportedCapability
+            Code::UnsupportedProperty
         );
         assert!(file.to_bytes().unwrap() == source);
     }
@@ -886,4 +886,25 @@ fn a_broken_master_reference_does_not_create_a_theme_error() {
     let file = litchi_ops::open_bytes(bytes).unwrap();
     assert_eq!(file.get("/theme").unwrap_err().code(), Code::PathNotFound);
     assert_eq!(file.query("theme").unwrap().count(), 0);
+}
+
+#[test]
+fn repeated_identical_fill_dimensions_do_not_hide_the_inherited_slides_color() {
+    let bytes = patch_document(MASTERS, |doc| {
+        // Repeat fillRectRight in place of fillRectBottom in the local FOPT.
+        assert_eq!(&doc[9437..9439], &0x0193u16.to_le_bytes());
+        assert_eq!(&doc[9443..9445], &0x0194u16.to_le_bytes());
+        doc.copy_within(9437..9443, 9443);
+    });
+    let file = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(projected(&file, PATH), "#FFFFFF");
+    assert!(
+        file.get(PATH)
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .all(|v| v.key() != "background.alpha")
+    );
+    reject_background(&bytes, 0);
 }

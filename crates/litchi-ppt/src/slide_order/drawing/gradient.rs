@@ -297,6 +297,7 @@ impl Transaction {
                     &defaults,
                     false,
                     store.slot(slot),
+                    None,
                 )?);
                 Ok(())
             },

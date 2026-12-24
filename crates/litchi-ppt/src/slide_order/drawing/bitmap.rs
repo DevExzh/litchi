@@ -93,7 +93,50 @@ impl DrawingChange {
     }
 }
 
+/// Size and origin of the bitmap in a fill, in the order of [`PLACEMENT`].
+/// An absent value uses the default of the property.
+pub(super) type Placement = [Option<i32>; 7];
+
+const PLACEMENT: [Id; 7] = [
+    Id::FillWidth,
+    Id::FillHeight,
+    Id::FillDzType,
+    Id::FillOriginX,
+    Id::FillOriginY,
+    Id::FillShapeOriginX,
+    Id::FillShapeOriginY,
+];
+
+/// [MS-ODRAW] 2.3.7.28 to 2.3.7.31 measure both origins from the center.
+/// This aligns the top left of the tile to the top left of the page.
+pub(super) const TOP_LEFT: Placement = [
+    None,
+    None,
+    None,
+    Some(-32768),
+    Some(-32768),
+    Some(-32768),
+    Some(-32768),
+];
+
+pub(super) fn placement(props: &Props<'_>) -> Placement {
+    PLACEMENT.map(|id| props.get_int(id))
+}
+
 impl Fields<'_> {
+    /// Replace the size and origin of the bitmap, including those that
+    /// a hidden local fill left behind.
+    pub(super) fn place(&mut self, placement: Placement) -> Result<()> {
+        for (id, value) in PLACEMENT.into_iter().zip(placement) {
+            if let Some(value) = value {
+                self.set(id, value)?;
+            } else {
+                self.0.remove(&id.raw());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn drop_bitmap(&mut self) {
         self.drop_fill_fields(|id| matches!(id, 0x186..=0x18a | 0x195 | 0x198..=0x19b));
     }
