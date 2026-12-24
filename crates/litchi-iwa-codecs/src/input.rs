@@ -4,10 +4,20 @@
 use buffa::{DecodeError, encoding::WireType};
 
 /// Read a varint and report minimal encoding. On failure the cursor stays put.
+#[inline(always)]
 pub(crate) fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
+    let (&first, remaining) = source.split_first().ok_or(DecodeError::UnexpectedEof)?;
+    if first < 0x80 {
+        *source = remaining;
+        return Ok((u64::from(first), true));
+    }
+    take_multibyte_varint(source, first)
+}
+
+fn take_multibyte_varint(source: &mut &[u8], first: u8) -> Result<(u64, bool), DecodeError> {
     let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
+    let mut value = u64::from(first & 0x7f);
+    for index in 1..10usize {
         let byte = *original.get(index).ok_or(DecodeError::UnexpectedEof)?;
         if index == 9 && byte > 1 {
             return Err(DecodeError::VarintTooLong);
@@ -16,7 +26,7 @@ pub(crate) fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError
         if byte & 0x80 == 0 {
             *source = &original[index + 1..];
             // A zero final group is redundant on every multibyte varint.
-            return Ok((value, index == 0 || byte != 0));
+            return Ok((value, byte != 0));
         }
     }
     Err(DecodeError::VarintTooLong)
@@ -104,6 +114,8 @@ impl FieldError {
 }
 
 /// Decode a charged field. The caller handles group boundaries and depth limits.
+// Specialize the canonicality checks and keep the decoded field in the caller.
+#[inline(always)]
 pub(crate) fn parse_strict_field<'source>(
     source: &mut &'source [u8],
     encoded_tag: u64,
