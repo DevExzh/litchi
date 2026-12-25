@@ -297,8 +297,8 @@ impl<'a> Axis<'a> {
         if range[40] & 0x20 == 0 {
             return Some((stored, None));
         }
-        let real = [(MINIMUM, 1.0), (MAXIMUM, 10.0)].map(|(tag, n)| self.double(tag).unwrap_or(n));
-        // Excel ignores a chain that does not fit the stored exponents.
+        let real = [MINIMUM, MAXIMUM].map(|tag| self.double(tag).unwrap_or(f64::NAN));
+        // Excel ignores a chain that does not fit every stored exponent.
         let fits = |i: usize| stored[i].is_none_or(|n| ceiling(real[i]) == n);
         let valid = fits(0) && fits(1);
         let bounds = [0, 1].map(|i| {
@@ -495,17 +495,15 @@ fn scale(
         chain.extend_from_slice(&n.to_le_bytes());
     };
     let mut extended = base.is_some_and(|n| n != 10.0);
-    for (i, tag, default) in [(1, MAXIMUM, 10.0), (0, MINIMUM, 1.0)] {
+    for (i, tag) in [(1, MAXIMUM), (0, MINIMUM)] {
         let Some(mut n) = bounds[i] else { continue };
         if base.is_some() {
             if n <= 0.0 {
                 return Err(refusal("a logarithmic axis minimum must be greater than 0"));
             }
             // Excel drops the fraction of an exponent and takes other bounds
-            // from its extended chain, where a missing one has its default.
-            if n != default {
-                push(tag, n);
-            }
+            // from its extended chain, which then holds every explicit bound.
+            push(tag, n);
             extended |= exponent(n).is_err();
             n = ceiling(n);
         }
@@ -557,9 +555,10 @@ fn power(n: f64) -> f64 {
     }
 }
 
-/// The exponent of a bound, rounded up as Excel stores it.
+/// The exponent of a bound, rounded up as Excel stores it. Excel refuses to
+/// open files with a negative zero.
 fn ceiling(n: f64) -> f64 {
-    exponent(n).unwrap_or_else(|_| n.log10().ceil())
+    exponent(n).unwrap_or_else(|_| n.log10().ceil()) + 0.0
 }
 
 /// The whole exponent of a power of ten.

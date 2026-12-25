@@ -264,13 +264,18 @@ fn a_logarithmic_axis_keeps_bounds_between_powers_of_ten() {
         sample.chart().details.axes[1].bounds,
         [Some(0.01), Some(1000.0)]
     );
-    // Tokens with the default values 1 and 10 are not stored.
-    axis(&mut sample, 1, AxisChange::Bounds([Some(1.0), Some(500.0)]));
-    assert_eq!(sample.records()[end], chain(&[(0x55, 500.0)]));
-    axis(&mut sample, 1, AxisChange::Bounds([Some(2.0), Some(10.0)]));
-    assert_eq!(sample.records()[end], chain(&[(0x56, 2.0)]));
-    let settings = &sample.chart().details.axes[1];
-    assert_eq!(settings.bounds, [Some(2.0), Some(10.0)]);
+    // Excel ignores a chain without the token of an explicit bound, and does
+    // not open files with a negative zero.
+    for (bounds, exponents) in [([0.5, 10.0], [0_f64, 1.0]), ([1.0, 500.0], [0.0, 3.0])] {
+        let [min, max] = bounds;
+        axis(&mut sample, 1, AxisChange::Bounds(bounds.map(Some)));
+        let records = sample.records();
+        assert_eq!(records[end], chain(&[(0x55, max), (0x56, min)]));
+        assert_eq!(records[range].1[..8], exponents[0].to_le_bytes());
+        assert_eq!(records[range].1[8..16], exponents[1].to_le_bytes());
+        let settings = &sample.chart().details.axes[1];
+        assert_eq!(settings.bounds, bounds.map(Some));
+    }
     axis(&mut sample, 1, AxisChange::Bounds([Some(5.0), Some(7.0)]));
     axis(&mut sample, 1, AxisChange::Logarithmic(false));
     expected[range].1[..8].copy_from_slice(&5_f64.to_le_bytes());
