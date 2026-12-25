@@ -135,7 +135,7 @@ fn a_group_can_move_with_a_rotated_connector_attached() {
             ("to", "/slide[5]/group[1]/shape[2]".to_owned()),
             ("rotation", angle.to_owned()),
         ];
-        let file = source.apply(&add("/slide[5]", "connector", &link)).unwrap();
+        let file = source.apply(add("/slide[5]", "connector", &link)).unwrap();
         for request in [
             "x=1cm",
             "x=1.01cm",
