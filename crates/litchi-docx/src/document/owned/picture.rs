@@ -4,11 +4,14 @@
 //! change), and the picture a new run holding a drawing that references
 //! it, so one commit publishes both.
 
+mod svg;
+
 use litchi_core::Position;
 
 use super::super::transaction::{PictureMarkup, PictureRewrite};
 use super::super::{ElementPath, Error, Refusal, Result};
 use super::Edit;
+use super::graph::HyperlinkTarget;
 use crate::Package;
 use crate::drawing::FloatingPosition;
 use crate::format::ImageFormat;
@@ -24,6 +27,9 @@ const EMUS_PER_PIXEL: i64 = 9_525;
 const DEFAULT_EXTENT: i64 = 914_400;
 /// The largest accepted extent: 22 inches, Word's page-size limit.
 const MAX_EXTENT: i64 = 22 * 914_400;
+/// The bounds of a DrawingML coordinate (ECMA-376 §20.1.10.16).
+const MIN_COORDINATE: i64 = -27_273_042_329_600;
+const MAX_COORDINATE: i64 = 27_273_042_316_900;
 
 /// A picture to insert: the image bytes, an optional extent in EMUs, and
 /// its name and description (alternative text).
@@ -49,10 +55,17 @@ pub struct NewPicture {
     description: String,
     crop: [Option<i32>; 4],
     floating: Option<Box<FloatingPosition>>,
+    effect_extent: [i64; 4],
+    decorative: bool,
+    link: Option<HyperlinkTarget>,
+    fallback: Option<Vec<u8>>,
 }
 
 impl NewPicture {
-    /// A picture of `data` (PNG, JPEG, GIF, BMP, TIFF, EMF or WMF).
+    /// A picture of `data` (PNG, JPEG, GIF, BMP, TIFF, EMF, WMF or SVG).
+    ///
+    /// An SVG image is stored beside a raster one, which readers without SVG
+    /// support show: [`Self::with_fallback`], or a transparent pixel.
     #[must_use]
     pub fn new(data: Vec<u8>) -> Self {
         Self {
@@ -63,7 +76,46 @@ impl NewPicture {
             description: String::new(),
             crop: [None; 4],
             floating: None,
+            effect_extent: [0; 4],
+            decorative: false,
+            link: None,
+            fallback: None,
         }
+    }
+
+    /// Whether `data` is an SVG image.
+    #[must_use]
+    pub fn is_svg(data: &[u8]) -> bool {
+        svg::size(data).is_some()
+    }
+
+    /// The raster image that stands for an SVG one.
+    #[must_use]
+    pub fn with_fallback(mut self, data: Vec<u8>) -> Self {
+        self.fallback = Some(data);
+        self
+    }
+
+    /// Mark the picture as decorative, so that assistive technology skips it.
+    #[must_use]
+    pub const fn with_decorative(mut self, decorative: bool) -> Self {
+        self.decorative = decorative;
+        self
+    }
+
+    /// The target that a click on the picture opens.
+    #[must_use]
+    pub fn with_hyperlink(mut self, target: HyperlinkTarget) -> Self {
+        self.link = Some(target);
+        self
+    }
+
+    /// The space in EMUs that effects take beyond the left, top, right and
+    /// bottom edges.
+    #[must_use]
+    pub const fn with_effect_extent(mut self, edges: [i64; 4]) -> Self {
+        self.effect_extent = edges;
+        self
     }
 
     /// The extent in EMUs; either dimension may be left to the image.
@@ -153,7 +205,7 @@ impl Edit<Package> {
     /// # Errors
     ///
     /// Returns [`Refusal::InvalidPropertyValue`] for an unrecognized image,
-    /// an invalid crop, an unsupported placement or an extent outside 1 EMU
+    /// a fallback of an image that is not SVG, an invalid crop, an unsupported placement or an extent outside 1 EMU
     /// to 22 inches. Also returns the refusals of
     /// [`Self::insert_run_at`], or a resource-limit error.
     pub fn insert_picture_at(
@@ -167,8 +219,37 @@ impl Edit<Package> {
             reason: Refusal::InvalidPropertyValue,
         };
         validate_layout(&picture.crop, picture.floating.as_deref())?;
-        let format = ImageFormat::detect_from_bytes(&picture.data).ok_or_else(invalid)?;
-        let (width, height) = extent(picture, format);
+        if picture
+            .effect_extent
+            .iter()
+            .any(|edge| !(MIN_COORDINATE..=MAX_COORDINATE).contains(edge))
+        {
+            return Err(invalid());
+        }
+        // The image older readers show, and the SVG image it stands for.
+        let (raster, svg) = match (
+            ImageFormat::detect_from_bytes(&picture.data),
+            &picture.fallback,
+        ) {
+            (Some(_), None) => (picture.data.as_slice(), None),
+            (None, fallback) => (
+                fallback.as_deref().unwrap_or(svg::TRANSPARENT_PNG),
+                Some(svg::size(&picture.data).ok_or_else(invalid)?),
+            ),
+            (Some(_), Some(_)) => return Err(invalid()),
+        };
+        let format = ImageFormat::detect_from_bytes(raster).ok_or_else(invalid)?;
+        let natural = match (svg, &picture.fallback) {
+            (Some(Some(size)), _) => Some(size),
+            (Some(None), None) => None,
+            _ => pixel_size(raster, format).map(|(width, height)| {
+                (
+                    i64::from(width) * EMUS_PER_PIXEL,
+                    i64::from(height) * EMUS_PER_PIXEL,
+                )
+            }),
+        };
+        let (width, height) = extent(picture, natural);
         if !(1..=MAX_EXTENT).contains(&width) || !(1..=MAX_EXTENT).contains(&height) {
             return Err(invalid());
         }
@@ -188,8 +269,26 @@ impl Edit<Package> {
             "image",
             &format!(".{}", format.extension()),
             format.mime_type(),
-            picture.data.clone(),
+            raster.to_vec(),
         )?;
+        let svg = match svg {
+            Some(_) => Some(
+                self.add_related_part(
+                    relationship,
+                    "media/",
+                    "image",
+                    ".svg",
+                    "image/svg+xml",
+                    picture.data.clone(),
+                )?
+                .1,
+            ),
+            None => None,
+        };
+        let link = match &picture.link {
+            Some(target) => Some(self.stage_drawing_link(target)?),
+            None => None,
+        };
         let name = picture
             .name
             .clone()
@@ -204,6 +303,10 @@ impl Edit<Package> {
                 id,
                 name: &name,
                 description: &picture.description,
+                decorative: picture.decorative,
+                link: link.as_deref(),
+                svg: svg.as_deref(),
+                effect_extent: picture.effect_extent,
                 crop: picture.crop,
                 floating: picture.floating.as_deref(),
             },
@@ -230,6 +333,7 @@ pub struct PictureChange {
     name: Option<String>,
     description: Option<String>,
     image: Option<Vec<u8>>,
+    decorative: Option<bool>,
     crop: [Option<i32>; 4],
     floating: Option<Box<FloatingPosition>>,
 }
@@ -263,8 +367,16 @@ impl PictureChange {
         self
     }
 
+    /// Mark the picture as decorative, or remove the mark.
+    #[must_use]
+    pub const fn with_decorative(mut self, decorative: bool) -> Self {
+        self.decorative = Some(decorative);
+        self
+    }
+
     /// The new image (PNG, JPEG, GIF, BMP, TIFF, EMF or WMF), staged as a
-    /// new media part the picture then names.
+    /// new media part the picture then names. An SVG image of the picture is
+    /// no longer named.
     #[must_use]
     pub fn with_image(mut self, data: Vec<u8>) -> Self {
         self.image = Some(data);
@@ -295,6 +407,7 @@ impl PictureChange {
             && self.name.is_none()
             && self.description.is_none()
             && self.image.is_none()
+            && self.decorative.is_none()
             && matches!(self.crop, [None, None, None, None])
             && self.floating.is_none()
     }
@@ -381,18 +494,31 @@ impl Edit<Package> {
                     extent: change.extent,
                     name: change.name.as_deref(),
                     description: change.description.as_deref(),
-                    embed: None,
                     crop: change.crop,
                     floating: change.floating.as_deref(),
+                    ..PictureRewrite::default()
+                }),
+            )?;
+        }
+        if change.decorative.is_some() {
+            changed |= self.inner_mut()?.rewrite_picture_at(
+                paragraph,
+                picture,
+                Some(&PictureRewrite {
+                    decorative: change.decorative,
+                    ..PictureRewrite::default()
                 }),
             )?;
         }
         if let (Some(data), Some(format)) = (&change.image, format) {
-            // Probe the picture before the part is staged.
+            // This finds the picture before the part is staged.
             self.inner_mut()?.rewrite_picture_at(
                 paragraph,
                 picture,
-                Some(&PictureRewrite::default()),
+                Some(&PictureRewrite {
+                    remove_svg: true,
+                    ..PictureRewrite::default()
+                }),
             )?;
             let relationship = if self.is_strict()? {
                 STRICT_IMAGE_RELATIONSHIP
@@ -484,18 +610,17 @@ fn validate_layout(crop: &[Option<i32>; 4], position: Option<&FloatingPosition>)
 }
 
 /// The picture's extent in EMUs: the given dimensions, completed from the
-/// image's pixel size and aspect ratio.
-fn extent(picture: &NewPicture, format: ImageFormat) -> (i64, i64) {
-    let pixels = pixel_size(&picture.data, format)
-        .map(|(width, height)| (i64::from(width), i64::from(height)));
-    match (picture.width, picture.height, pixels) {
+/// image's own size and aspect ratio.
+fn extent(picture: &NewPicture, natural: Option<(i64, i64)>) -> (i64, i64) {
+    // The product of two extents may exceed 64 bits.
+    let scaled = |side: i64, other: i64, by: i64| {
+        i64::try_from(i128::from(side) * i128::from(other) / i128::from(by)).unwrap_or(i64::MAX)
+    };
+    match (picture.width, picture.height, natural) {
         (Some(width), Some(height), _) => (width, height),
-        (Some(width), None, Some((w, h))) if w > 0 => (width, width.saturating_mul(h) / w),
-        (None, Some(height), Some((w, h))) if h > 0 => (height.saturating_mul(w) / h, height),
-        (None, None, Some((w, h))) => (
-            w.saturating_mul(EMUS_PER_PIXEL),
-            h.saturating_mul(EMUS_PER_PIXEL),
-        ),
+        (Some(width), None, Some((w, h))) if w > 0 => (width, scaled(width, h, w)),
+        (None, Some(height), Some((w, h))) if h > 0 => (scaled(height, w, h), height),
+        (None, None, Some(size)) => size,
         (width, height, _) => (
             width.unwrap_or(DEFAULT_EXTENT),
             height.unwrap_or(DEFAULT_EXTENT),
@@ -644,12 +769,11 @@ mod tests {
         png.extend_from_slice(&200u32.to_be_bytes());
         png.extend_from_slice(&100u32.to_be_bytes());
         let picture = NewPicture::new(png.clone());
-        assert_eq!(
-            extent(&picture, ImageFormat::Png),
-            (200 * EMUS_PER_PIXEL, 100 * EMUS_PER_PIXEL)
-        );
+        let size = (200 * EMUS_PER_PIXEL, 100 * EMUS_PER_PIXEL);
+        assert_eq!(pixel_size(&png, ImageFormat::Png), Some((200, 100)));
+        assert_eq!(extent(&picture, Some(size)), size);
         let picture = NewPicture::new(png).with_size(Some(914_400), None);
-        assert_eq!(extent(&picture, ImageFormat::Png), (914_400, 457_200));
+        assert_eq!(extent(&picture, Some(size)), (914_400, 457_200));
         let gif = b"GIF89a\x10\x00\x20\x00".to_vec();
         assert_eq!(pixel_size(&gif, ImageFormat::Gif), Some((16, 32)));
         let jpeg = [
