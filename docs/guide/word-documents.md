@@ -528,7 +528,7 @@ separate edit before renaming a locked control.
 
 ## Headers, fields and notes in binary Word documents
 
-Add a `header` or `footer` at `/` for the first section or at `/section[N]`
+Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
 one of each. A section without its own shows that of the section before it.
 Adding a `first` header switches on `titlePage`, and an `even` one
@@ -546,7 +546,8 @@ litchi refresh report.doc
 ```
 
 You can also edit the paragraphs and runs inside, such as
-`/header[1]/p[1]/r[1]`, and add fields, links and line breaks to them.
+`/header[1]/p[1]/r[1]`, and add fields and line breaks to them. Links go
+into body paragraphs only.
 
 A `field` goes into a paragraph and takes `fieldType` with its operands, or
 the whole code in `instruction`, as in DOCX. It stores the given `text` as
