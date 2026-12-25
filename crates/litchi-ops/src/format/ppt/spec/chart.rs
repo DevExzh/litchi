@@ -1,12 +1,12 @@
 //! Properties of a slide chart and its series.
 
-use super::{Kind, LengthSpec, PropSpec, ShapeSetter, ValueType, length, raw, shape_write_entries};
+use super::{Kind, LengthSpec, PropSpec, ShapeSetter, ValueType, length, shape_write_entries};
 
 /// An embedded chart: a Microsoft Graph or Excel chart object
 /// shown by an OLE picture frame, read through its MS-OGRAPH chart. The
 /// frame keys are the picture's; `chartType` uses the PPTX chart names.
 pub(super) const CHART_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     length("x", LengthSpec::POSITION),
     length("y", LengthSpec::POSITION),

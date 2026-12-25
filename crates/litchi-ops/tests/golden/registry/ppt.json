@@ -711,7 +711,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -729,6 +729,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": true,
@@ -1326,6 +1332,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -1922,6 +1934,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -2545,6 +2563,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -2804,6 +2828,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -2928,7 +2958,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2950,13 +2980,15 @@
             "curvedConnector3"
           ],
           "valueAliases": {
+            "bentconnector2": "bentConnector3",
             "curve": "curvedConnector3",
             "curved": "curvedConnector3",
+            "curvedconnector2": "curvedConnector3",
             "elbow": "bentConnector3",
             "straight": "straightConnector1"
           },
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "startShape": {
@@ -3051,6 +3083,9 @@
         },
         "lineWidth": {
           "type": "length",
+          "aliases": [
+            "line.width"
+          ],
           "unit": "emu",
           "constraint": {
             "minEmu": 0,
@@ -3081,6 +3116,9 @@
         },
         "lineJoin": {
           "type": "enum",
+          "aliases": [
+            "line.join"
+          ],
           "values": [
             "bevel",
             "miter",
@@ -3120,6 +3158,10 @@
         },
         "miterLimit": {
           "type": "number",
+          "aliases": [
+            "miter.limit",
+            "line.miterlimit"
+          ],
           "constraint": {
             "min": 1.0,
             "max": 32767.99998474121
@@ -3159,6 +3201,72 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "to": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromIdx": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toIdx": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 4294967295
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "fromSide": {
+          "type": "enum",
+          "aliases": [
+            "startSide"
+          ],
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "toSide": {
+          "type": "enum",
+          "aliases": [
+            "endSide"
+          ],
+          "values": [
+            "top",
+            "left",
+            "bottom",
+            "right",
+            "center"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
