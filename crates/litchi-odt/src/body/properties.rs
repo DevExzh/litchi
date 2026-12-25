@@ -646,8 +646,7 @@ impl TabStopSpec {
     }
 
     fn push_xml(&self, out: &mut String, prefixes: &Prefixes) {
-        out.push('<');
-        prefixes.push_name(out, Ns::Style, "tab-stop");
+        prefixes.tag(out, "<", Ns::Style, "tab-stop", "");
         for (local, value) in [
             ("position", Some(self.position.to_string())),
             ("type", self.kind.map(|kind| kind.as_str().to_owned())),
@@ -772,9 +771,7 @@ impl ParagraphPropertyUpdate {
         for stop in stops {
             stop.push_xml(&mut out, prefixes);
         }
-        out.push_str("</");
-        prefixes.push_name(&mut out, Ns::Style, "tab-stops");
-        out.push('>');
+        prefixes.tag(&mut out, "</", Ns::Style, "tab-stops", ">");
         Some(out)
     }
 

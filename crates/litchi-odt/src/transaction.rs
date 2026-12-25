@@ -1538,12 +1538,13 @@ impl Edit {
         }))
     }
 
-    /// Applies paragraph and character formatting to a cell, including a staged text replacement.
-    /// Nested tables and text in notes or drawings retain their own formatting.
+    /// Applies paragraph and character formatting to a cell or note, including a staged text
+    /// replacement. A note keeps the formatting of its citation. Nested tables and text in
+    /// drawings or in the notes of a cell retain their own formatting.
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid properties, an invalid cell or overlapping edits.
+    /// Returns an error for invalid properties, an invalid cell or note, or overlapping edits.
     pub fn set_cell_text_format(
         &mut self,
         node: crate::body::NodeId,

@@ -1,6 +1,7 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
 pub(super) mod drawing;
 mod history;
+pub(super) mod marks;
 mod metadata;
 pub(super) use metadata::document_properties;
 
@@ -8,6 +9,9 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
+    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+        marks::remove(out);
+    }
     if out.format == FileFormat::Odt
         && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
     {

@@ -429,6 +429,15 @@ fn styled_value<'a>(
     };
     let style = leaf.effective()?;
     let properties = groups.text.get_or_insert_with(|| read_text(style));
+    script_value(properties, slot)
+}
+
+/// Character properties at `slot` of a run's value order, the script and
+/// effect properties included.
+pub(super) fn script_value(
+    properties: &TextProperties<'static>,
+    slot: usize,
+) -> Option<Value<'static>> {
     match slot {
         8 => properties.superscript().map(Value::Bool),
         9 => properties.subscript().map(Value::Bool),
@@ -533,7 +542,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             1 => text(leaf.attribute(Attribute::Href)),
             2 => text(leaf.attribute(Attribute::Title)),
             3 => text(leaf.attribute(Attribute::TargetFrame)),
-            _ => None,
+            _ => super::write::link::value(leaf, index),
         },
         Kind::List => match index {
             0 => text(leaf.style_name()),
@@ -605,7 +614,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             } else {
                 "footnote"
             })),
-            _ => None,
+            _ => super::write::story::note_value(leaf, index),
         },
         Kind::Comment => match index {
             0 => leaf.text().ok().map(Value::Text),

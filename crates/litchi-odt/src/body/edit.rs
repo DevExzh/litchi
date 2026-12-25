@@ -16,7 +16,7 @@ mod comment;
 pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
-mod link;
+pub(super) mod link;
 pub(super) mod named;
 mod note;
 mod numbering;
@@ -41,7 +41,6 @@ use super::{Attribute, AutomaticInsert, Body, Kind, Node, NodeId, Style};
 use crate::Document;
 use crate::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 use crate::metadata::Field as Metadata;
-use link::render_link;
 use litchi_odf_common::metadata::Publication;
 
 /// The largest number of cells one inserted table may create.
@@ -132,6 +131,8 @@ pub enum NewNode {
         /// The text.
         text: String,
     },
+    /// A hyperlink with attributes or formatting.
+    Link(Box<link::NewLink>),
     /// A point bookmark (`text:bookmark`).
     Bookmark {
         /// The bookmark name.
@@ -176,6 +177,15 @@ pub enum NewNode {
         /// The note text.
         text: String,
     },
+    /// A footnote or endnote with one formatted paragraph.
+    FormattedNote {
+        /// Whether the note goes to the end of the document.
+        endnote: bool,
+        /// The note text.
+        text: String,
+        /// Character and paragraph formatting.
+        properties: Box<(TextPropertyUpdate, ParagraphPropertyUpdate)>,
+    },
     /// An annotation (comment) with one paragraph.
     Annotation {
         /// The comment text.
@@ -193,15 +203,15 @@ impl NewNode {
             Self::Paragraph { .. } | Self::FormattedParagraph { .. } => Kind::Paragraph,
             Self::Heading { .. } => Kind::Heading,
             Self::Span { .. } | Self::StyledSpan { .. } => Kind::Span,
-            Self::Hyperlink { .. } => Kind::Hyperlink,
+            Self::Hyperlink { .. } | Self::Link(_) => Kind::Hyperlink,
             Self::Bookmark { .. } => Kind::Bookmark,
             Self::Table { .. } => Kind::Table,
             Self::Row | Self::StyledRow { .. } => Kind::Row,
             Self::List { .. } => Kind::List,
             Self::ListItem { .. } => Kind::ListItem,
             Self::Section { .. } => Kind::Section,
-            Self::Footnote { .. } => Kind::Footnote,
-            Self::Endnote { .. } => Kind::Endnote,
+            Self::Footnote { .. } | Self::FormattedNote { endnote: false, .. } => Kind::Footnote,
+            Self::Endnote { .. } | Self::FormattedNote { .. } => Kind::Endnote,
             Self::Annotation { .. } => Kind::Annotation,
         }
     }
@@ -325,9 +335,7 @@ pub(crate) struct BodyEdits {
 #[derive(Debug, Default)]
 struct Generated {
     tables: usize,
-    notes: usize,
-    footnotes: usize,
-    endnotes: usize,
+    notes: Option<Box<note::Notes>>,
 }
 
 /// Claimed source ranges by start offset. Claims of different nodes never
@@ -737,7 +745,7 @@ impl BodyEdits {
         new: &NewNode,
     ) -> Result<()> {
         let parent = node(body, location.parent)?;
-        if !admits(parent.kind(), new.kind()) {
+        if !parent.admits(new.kind()) {
             return Err(invalid(format!(
                 "ODT {:?} nodes cannot hold a new {:?}",
                 parent.kind(),
@@ -773,9 +781,16 @@ impl BodyEdits {
             edit.attributes.push((Ns::Text, "style-name", Some(name)));
         }
         self.styles.keys.clear();
-        std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        // A formatted note derives a paragraph style, which counts with those
+        // of the paragraphs.
+        let character = !matches!(run.kind(), Kind::Footnote | Kind::Endnote);
+        if character {
+            std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        }
         let result = self.insert(body, Location::new(parent, Placement::End), run);
-        std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        if character {
+            std::mem::swap(&mut self.styles.counter, &mut self.styles.run_counter);
+        }
         self.styles.keys.clear();
         result
     }
@@ -791,7 +806,8 @@ impl BodyEdits {
         check_detachable(target)?;
         let parent = node(body, location.parent)?;
         let same_parent = target.parent().map(Node::id) == Some(parent.id());
-        if !same_parent && !admits(parent.kind(), target.kind()) {
+        let fits = admits(parent.kind(), target.kind()) && parent.admits_content(target);
+        if !(same_parent || fits) {
             return Err(invalid(format!(
                 "ODT {:?} nodes cannot hold a moved {:?}",
                 parent.kind(),
@@ -839,11 +855,12 @@ impl BodyEdits {
                 "one ODT body node cannot swap with a node it contains",
             ));
         }
-        let fits =
-            |node: Node<'_>, kind: Kind| node.parent().is_some_and(|p| admits(p.kind(), kind));
-        if a.parent().map(Node::id) != b.parent().map(Node::id)
-            && !(fits(a, b.kind()) && fits(b, a.kind()))
-        {
+        let fits = |place: Node<'_>, node: Node<'_>| {
+            place
+                .parent()
+                .is_some_and(|p| admits(p.kind(), node.kind()) && p.admits_content(node))
+        };
+        if a.parent().map(Node::id) != b.parent().map(Node::id) && !(fits(a, b) && fits(b, a)) {
             return Err(invalid(format!(
                 "ODT {:?} and {:?} nodes cannot exchange places",
                 a.kind(),
@@ -962,7 +979,6 @@ impl BodyEdits {
 
     fn render(&mut self, body: Body<'_>, parent: Node<'_>, new: &NewNode) -> Result<String> {
         let prefixes = body.prefixes();
-        let t = prefixes.prefix(Ns::Text);
         let mut out = String::new();
         if !matches!(new, NewNode::FormattedParagraph { properties, .. } if properties.1.numbering.is_some())
         {
@@ -987,10 +1003,7 @@ impl BodyEdits {
                     },
                     _ => ("p", None),
                 };
-                out.push('<');
-                out.push_str(t);
-                out.push(':');
-                out.push_str(local);
+                prefixes.tag(&mut out, "<", Ns::Text, local, "");
                 if let Some(level) = level {
                     push_attribute(
                         &mut out,
@@ -1020,9 +1033,7 @@ impl BodyEdits {
                 };
                 xml::check_text(text, "run text")?;
                 properties.validate()?;
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":span");
+                prefixes.tag(&mut out, "<", Ns::Text, "span", "");
                 if properties.is_empty() {
                     if let Some(name) = base {
                         push_attribute(&mut out, prefixes, Ns::Text, "style-name", name);
@@ -1041,12 +1052,18 @@ impl BodyEdits {
                     xml::encode_text(out, prefixes, text);
                 });
             },
-            NewNode::Hyperlink { href, text } => render_link(&mut out, body, href, text)?,
+            NewNode::Hyperlink { href, text } => {
+                let link = link::NewLink {
+                    href: href.clone(),
+                    text: text.clone(),
+                    ..Default::default()
+                };
+                self.render_link(&mut out, body, &link)?;
+            },
+            NewNode::Link(link) => self.render_link(&mut out, body, link)?,
             NewNode::Bookmark { name } => {
                 validate_attribute(body, Attribute::Name, Some(name))?;
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":bookmark");
+                prefixes.tag(&mut out, "<", Ns::Text, "bookmark", "");
                 push_attribute(&mut out, prefixes, Ns::Text, "name", name);
                 out.push_str("/>");
             },
@@ -1059,16 +1076,11 @@ impl BodyEdits {
                         "an inserted ODT table holds 1 to {MAX_GENERATED_CELLS} cells"
                     )));
                 }
-                let ta = prefixes.prefix(Ns::Table);
                 let name = self.table_name(body);
-                out.push('<');
-                out.push_str(ta);
-                out.push_str(":table");
+                prefixes.tag(&mut out, "<", Ns::Table, "table", "");
                 push_attribute(&mut out, prefixes, Ns::Table, "name", &name);
                 out.push('>');
-                out.push('<');
-                out.push_str(ta);
-                out.push_str(":table-column");
+                prefixes.tag(&mut out, "<", Ns::Table, "table-column", "");
                 if *columns > 1 {
                     push_attribute(
                         &mut out,
@@ -1082,9 +1094,7 @@ impl BodyEdits {
                 for _ in 0..*rows {
                     render_row(&mut out, prefixes, *columns, None);
                 }
-                out.push_str("</");
-                out.push_str(ta);
-                out.push_str(":table>");
+                prefixes.tag(&mut out, "</", Ns::Table, "table", ">");
             },
             NewNode::Row | NewNode::StyledRow { .. } => {
                 let columns = table_columns(parent);
@@ -1107,16 +1117,12 @@ impl BodyEdits {
                         "an inserted ODT list holds 1 to {MAX_GENERATED_CELLS} items"
                     )));
                 }
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":list>");
+                prefixes.tag(&mut out, "<", Ns::Text, "list", ">");
                 for item in items {
                     xml::check_text(item, "list item text")?;
                     render_item(&mut out, prefixes, item);
                 }
-                out.push_str("</");
-                out.push_str(t);
-                out.push_str(":list>");
+                prefixes.tag(&mut out, "</", Ns::Text, "list", ">");
             },
             NewNode::ListItem { text } => {
                 xml::check_text(text, "list item text")?;
@@ -1124,18 +1130,20 @@ impl BodyEdits {
             },
             NewNode::Section { name } => {
                 validate_attribute(body, Attribute::Name, Some(name))?;
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":section");
+                prefixes.tag(&mut out, "<", Ns::Text, "section", "");
                 push_attribute(&mut out, prefixes, Ns::Text, "name", name);
-                out.push_str("><");
-                out.push_str(t);
-                out.push_str(":p/></");
-                out.push_str(t);
-                out.push_str(":section>");
+                prefixes.tag(&mut out, "><", Ns::Text, "p", "/>");
+                prefixes.tag(&mut out, "</", Ns::Text, "section", ">");
             },
-            NewNode::Footnote { text } => self.render_note(&mut out, body, false, text)?,
-            NewNode::Endnote { text } => self.render_note(&mut out, body, true, text)?,
+            NewNode::Footnote { text } => self.render_note(&mut out, body, false, text, None)?,
+            NewNode::Endnote { text } => self.render_note(&mut out, body, true, text, None)?,
+            NewNode::FormattedNote {
+                endnote,
+                text,
+                properties,
+            } => {
+                self.render_note(&mut out, body, *endnote, text, Some(properties))?;
+            },
             NewNode::Annotation { text, author } => {
                 comment::render(&mut out, prefixes, text, author.as_deref())?;
             },
@@ -1425,15 +1433,12 @@ fn close_element(
         out.truncate(mark);
         out.push_str("/>");
     } else {
-        out.push_str("</");
-        prefixes.push_name(out, ns, local);
-        out.push('>');
+        prefixes.tag(out, "</", ns, local, ">");
     }
 }
 
 fn render_paragraph(out: &mut String, prefixes: &Prefixes, style: Option<&str>, text: &str) {
-    out.push('<');
-    prefixes.push_name(out, Ns::Text, "p");
+    prefixes.tag(out, "<", Ns::Text, "p", "");
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
@@ -1451,8 +1456,7 @@ fn render_kept_paragraph(
     text: &str,
     kept: &[Kept],
 ) {
-    out.push('<');
-    prefixes.push_name(out, Ns::Text, "p");
+    prefixes.tag(out, "<", Ns::Text, "p", "");
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
@@ -1462,35 +1466,24 @@ fn render_kept_paragraph(
 }
 
 fn render_item(out: &mut String, prefixes: &Prefixes, text: &str) {
-    out.push('<');
-    prefixes.push_name(out, Ns::Text, "list-item");
-    out.push('>');
+    prefixes.tag(out, "<", Ns::Text, "list-item", ">");
     render_paragraph(out, prefixes, None, text);
-    out.push_str("</");
-    prefixes.push_name(out, Ns::Text, "list-item");
-    out.push('>');
+    prefixes.tag(out, "</", Ns::Text, "list-item", ">");
 }
 
 fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Option<&str>) {
-    out.push('<');
-    prefixes.push_name(out, Ns::Table, "table-row");
+    prefixes.tag(out, "<", Ns::Table, "table-row", "");
     if let Some(name) = style {
         push_attribute(out, prefixes, Ns::Table, "style-name", name);
     }
     out.push('>');
     for _ in 0..columns {
-        out.push('<');
-        prefixes.push_name(out, Ns::Table, "table-cell");
+        prefixes.tag(out, "<", Ns::Table, "table-cell", "");
         push_attribute(out, prefixes, Ns::Office, "value-type", "string");
-        out.push_str("><");
-        prefixes.push_name(out, Ns::Text, "p");
-        out.push_str("/></");
-        prefixes.push_name(out, Ns::Table, "table-cell");
-        out.push('>');
+        prefixes.tag(out, "><", Ns::Text, "p", "/>");
+        prefixes.tag(out, "</", Ns::Table, "table-cell", ">");
     }
-    out.push_str("</");
-    prefixes.push_name(out, Ns::Table, "table-row");
-    out.push('>');
+    prefixes.tag(out, "</", Ns::Table, "table-row", ">");
 }
 
 /// Rebuild a start tag with single spaces and double quotes, so a tag from
@@ -1733,9 +1726,7 @@ impl StyleAllocator {
                 }
                 out.push('>');
                 out.push_str(&key[start..]);
-                out.push_str("</");
-                prefixes.push_name(&mut out, Ns::Style, "style");
-                out.push('>');
+                prefixes.tag(&mut out, "</", Ns::Style, "style", ">");
                 out
             },
         };
@@ -1756,8 +1747,7 @@ fn push_property(
     local: &str,
     attributes: &[(Ns, &'static str, String)],
 ) {
-    out.push('<');
-    prefixes.push_name(out, Ns::Style, local);
+    prefixes.tag(out, "<", Ns::Style, local, "");
     for (ns, name, value) in attributes {
         push_attribute(out, prefixes, *ns, name, value);
     }
@@ -1776,16 +1766,13 @@ fn push_paragraph_properties(
         push_property(out, prefixes, "paragraph-properties", attributes);
         return;
     };
-    out.push('<');
-    prefixes.push_name(out, Ns::Style, "paragraph-properties");
+    prefixes.tag(out, "<", Ns::Style, "paragraph-properties", "");
     for (ns, name, value) in attributes {
         push_attribute(out, prefixes, *ns, name, value);
     }
     out.push('>');
     out.push_str(tabs);
-    out.push_str("</");
-    prefixes.push_name(out, Ns::Style, "paragraph-properties");
-    out.push('>');
+    prefixes.tag(out, "</", Ns::Style, "paragraph-properties", ">");
 }
 
 /// Copy an automatic style with changed properties, leaving the name
@@ -2320,9 +2307,7 @@ fn node_splices(
                 push_attribute(&mut wrapped, prefixes, Ns::Text, "style-name", style);
                 wrapped.push('>');
                 wrapped.push_str(&inner);
-                wrapped.push_str("</");
-                prefixes.push_name(&mut wrapped, Ns::Text, "span");
-                wrapped.push('>');
+                prefixes.tag(&mut wrapped, "</", Ns::Text, "span", ">");
                 wrapped
             },
             None if inner.contains('<') => {
@@ -2330,9 +2315,7 @@ fn node_splices(
                 prefixes.push_name(&mut wrapped, Ns::Text, "span");
                 wrapped.push('>');
                 wrapped.push_str(&inner);
-                wrapped.push_str("</");
-                prefixes.push_name(&mut wrapped, Ns::Text, "span");
-                wrapped.push('>');
+                prefixes.tag(&mut wrapped, "</", Ns::Text, "span", ">");
                 wrapped
             },
             None => inner,
@@ -2390,10 +2373,13 @@ fn node_splices(
     // A whole replacement: start tag, new content, end tag.
     let mut bytes = open_form(&tag);
     if let Some(text) = &edit.text {
-        if let Some(style) = &edit.cell_paragraph {
+        if kind == Kind::Cell
+            && let Some(style) = &edit.cell_paragraph
+        {
             render_kept_paragraph(&mut bytes, prefixes, Some(style), content, text, &edit.kept);
         } else {
-            whole_content(target, text, &edit.kept, &mut bytes)?;
+            let style = edit.cell_paragraph.as_deref();
+            whole_content(target, text, &edit.kept, style, &mut bytes)?;
         }
     } else if let Some(fragments) = expansion {
         for fragment in fragments {
@@ -2410,7 +2396,13 @@ fn node_splices(
 }
 
 /// The new content of an element whose text is replaced.
-fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) -> Result<()> {
+fn whole_content(
+    target: Node<'_>,
+    text: &str,
+    kept: &[Kept],
+    note_style: Option<&str>,
+    out: &mut String,
+) -> Result<()> {
     let body = target.body();
     let prefixes = body.prefixes();
     let content = body.content();
@@ -2437,14 +2429,11 @@ fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) 
                     out.push_str(&content[child]);
                 }
             }
-            out.push('<');
-            prefixes.push_name(out, Ns::Text, "note-body");
-            out.push('>');
+            prefixes.tag(out, "<", Ns::Text, "note-body", ">");
             let style = target.children().next().and_then(Node::style_name);
-            render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
-            out.push_str("</");
-            prefixes.push_name(out, Ns::Text, "note-body");
-            out.push('>');
+            let style = note_style.or(style.as_deref());
+            render_kept_paragraph(out, prefixes, style, content, text, kept);
+            prefixes.tag(out, "</", Ns::Text, "note-body", ">");
         },
         Kind::Annotation => {
             let range = target.content_range();

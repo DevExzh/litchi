@@ -1,12 +1,9 @@
 //! The paragraph and run shortcuts of a Writer header or footer.
-use super::super::{
-    parts::region_type,
-    props::{align, character},
-};
+use super::super::parts::region_type;
 use super::{
     Code, Coerced, Commit, Edit, Kind, LimitKind, Node, Odt, Path, Props, Result, SemanticLimits,
     bound, child_path, coerce, finish, formatting, paragraph, refusal, required, spec,
-    staging_error, text_of,
+    staging_error, story, text_of,
 };
 use crate::node::Value;
 use litchi_odt::body::{
@@ -42,45 +39,12 @@ pub(in crate::format::odt) fn value(region: Region<'_>, index: usize) -> Option<
     if index == 10 {
         return Some(Value::Token(field(region)?.0));
     }
-    let mut common = None;
-    for node in region.formatting_nodes()? {
-        let block = matches!(
-            node.kind(),
-            litchi_odt::body::Kind::Paragraph | litchi_odt::body::Kind::Heading
-        );
-        if !block && index < 5 {
-            continue;
-        }
-        // An enclosing paragraph supplies defaults to nested spans.
-        // Count its own value only where it also has unwrapped text.
-        if index >= 5
-            && node.children().next().is_some()
-            && node.children().all(|n| {
-                matches!(
-                    n.kind(),
-                    litchi_odt::body::Kind::Span | litchi_odt::body::Kind::Hyperlink
-                )
-            })
-        {
-            continue;
-        }
-        let v = std::iter::successors(Some(node), |n| n.parent()).find_map(|n| {
-            let style = n.formatting_style(&n.style_name()?)?;
-            let (p, t) = style.resolved_properties();
-            match index {
-                3 => align(p.align()),
-                4 => style
-                    .right_to_left()
-                    .map(|rtl| Value::Token(if rtl { "rtl" } else { "ltr" })),
-                _ => character(t, SLOTS[index] - 12),
-            }
-        })?;
-        if common.as_ref().is_some_and(|old| old != &v) {
-            return None;
-        }
-        common = Some(v);
-    }
-    common
+    let key = match index {
+        3 => story::Key::Align,
+        4 => story::Key::Direction,
+        _ => story::Key::Character(SLOTS[index] - 12),
+    };
+    story::common(&mut region.formatting_nodes()?, key)
 }
 
 pub(super) fn stage(
@@ -110,49 +74,44 @@ pub(super) fn stage(
         if names[i].replace(name).is_some() {
             return Err(unsupported(name));
         }
-        let input = coerce(v, spec.ty, spec.name).map_err(|e| {
-            if i == 3
-                && v.as_text().is_some_and(|v| {
-                    paragraph::matches_any(
-                        v,
-                        "distribute mediumKashida highKashida lowKashida thaiDistribute numTab",
-                    )
-                })
-            {
+        // Word has values that OpenDocument cannot store: they read as valid
+        // and fail when they are assigned.
+        let mut refused = i == 3 && story::word_only(spec.name, v);
+        let mut assign = || {
+            let input = coerce(v, spec.ty, spec.name)?;
+            refused = i == 8;
+            match (i, input) {
+                (0, v) => update.text = Some(required(text_of(v, "text")?, "text")?),
+                (1, Some(Coerced::Token(t))) => {
+                    update.kind = KINDS
+                        .iter()
+                        .copied()
+                        .find(|k| k.is_header() == header && region_type(*k) == t)
+                },
+                (4, Some(Coerced::Token(t))) => update.paragraph.right_to_left = Some(t == "rtl"),
+                (10, Some(Coerced::Token(t))) => {
+                    update.field = spec::FIELD_NAMES
+                        .iter()
+                        .position(|n| *n == t)
+                        .map(|i| REGION_FIELDS[i])
+                },
+                (3 | 5..=9, v) => {
+                    refused |= matches!(&v, Some(Coerced::Text(font)) if font.len() > 256);
+                    if refused && i == 9 {
+                        return Err(super::wrong(spec.name));
+                    }
+                    formatting::set(SLOTS[i], v, &mut update.character, &mut update.paragraph)?;
+                },
+                _ => return Err(super::wrong(spec.name)),
+            }
+            Ok(())
+        };
+        if let Err(error) = assign() {
+            return Err(if refused {
                 unsupported(name)
             } else {
-                e.with_property_wire(name)
-            }
-        })?;
-        match (i, input) {
-            (0, v) => update.text = Some(required(text_of(v, "text")?, "text")?),
-            (1, Some(Coerced::Token(t))) => {
-                update.kind = KINDS
-                    .iter()
-                    .copied()
-                    .find(|k| k.is_header() == header && region_type(*k) == t)
-            },
-            (4, Some(Coerced::Token(t))) => update.paragraph.right_to_left = Some(t == "rtl"),
-            (10, Some(Coerced::Token(t))) => {
-                update.field = spec::FIELD_NAMES
-                    .iter()
-                    .position(|n| *n == t)
-                    .map(|i| REGION_FIELDS[i])
-            },
-            (3 | 5..=9, v) => {
-                if i == 9 && matches!(&v,Some(Coerced::Text(font)) if font.len()>256) {
-                    return Err(unsupported(name));
-                }
-                formatting::set(SLOTS[i], v, &mut update.character, &mut update.paragraph)
-                    .map_err(|e| {
-                        if i == 8 {
-                            unsupported(name)
-                        } else {
-                            e.with_property_wire(name)
-                        }
-                    })?;
-            },
-            _ => return Err(super::wrong(spec.name).with_property_wire(name)),
+                error.with_property_wire(name)
+            });
         }
         if let Some(r) = source
             && i >= 3
@@ -201,17 +160,8 @@ pub(super) fn stage(
         }
         if same
             && update.text.is_none()
-            && r.formatting_nodes().is_some_and(|mut nodes| {
-                !nodes.any(|n| {
-                    n.style_name()
-                        .and_then(|name| n.formatting_style(&name))
-                        .is_some_and(|s| {
-                            s.resolved_properties()
-                                .1
-                                .has_conflicting_attributes(&update.character)
-                        })
-                })
-            })
+            && r.formatting_nodes()
+                .is_some_and(|mut nodes| !story::conflicts(&mut nodes, &update.character))
         {
             update.character = Default::default();
             update.paragraph = Default::default();

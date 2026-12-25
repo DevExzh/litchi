@@ -1,0 +1,597 @@
+//! Notes, hyperlinks and bookmarks between the runs of a paragraph.
+use super::{File, FileFormat, prop, regressions::document, reopen, text};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, ItemResult, Props,
+    batch::{Options, Unsupported},
+    create,
+};
+
+type Pairs<'a> = &'a [(&'a str, &'a str)];
+
+fn add<'a>(parent: &'a str, kind: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
+    let mut item = BatchItem::new("add");
+    item.kind = Some(kind.into());
+    item.parent = Some(parent.into());
+    item.props = Some(Props::from_wire(pairs.iter().copied()));
+    item
+}
+
+fn set<'a>(path: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(Props::from_wire(pairs.iter().copied()));
+    item
+}
+
+fn apply(file: &File, items: &[BatchItem<'_>]) -> File {
+    file.batch(items, BatchMode::Atomic).unwrap().file().clone()
+}
+
+/// The same items in one batch and one by one, which have to agree.
+fn both(file: &File, items: &[BatchItem<'_>]) -> File {
+    let mut single = file.clone();
+    for item in items {
+        single = apply(&single, std::slice::from_ref(item));
+    }
+    let batch = apply(file, items);
+    assert!(batch.to_bytes().unwrap() == single.to_bytes().unwrap());
+    reopen(&batch)
+}
+
+fn base() -> File {
+    let file = create(FileFormat::Odt).unwrap();
+    apply(
+        &file,
+        &[
+            add("/body", "p", &[]),
+            add("/body/p[1]", "r", &[("text", "one")]),
+            add("/body/p[1]", "r", &[("text", "two")]),
+            add("/body", "p", &[("text", "other")]),
+        ],
+    )
+}
+
+fn check(file: &File, path: &str, pairs: Pairs<'_>) {
+    for (key, value) in pairs {
+        let found = if *key == "text" {
+            Some(text(file, path))
+        } else {
+            prop(file, path, key)
+        };
+        assert_eq!(found.as_deref(), Some(*value), "{path} {key}");
+    }
+}
+
+/// Setting what `get` reports has to leave the bytes alone, in both orders.
+fn stable(file: &File, path: &str, pairs: Pairs<'_>) {
+    let bytes = file.to_bytes().unwrap();
+    let forward = file.set(path, Props::from_wire(pairs.iter().copied()));
+    let reverse = file.set(path, Props::from_wire(pairs.iter().rev().copied()));
+    for result in [forward, reverse] {
+        assert_eq!(result.unwrap().to_bytes().unwrap(), bytes, "{path}");
+    }
+}
+
+fn replayed(file: &File) -> (File, usize) {
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Odt).unwrap();
+    let copy = apply(&blank, dump.items());
+    assert_eq!(copy.dump().unwrap().items(), dump.items());
+    (reopen(&copy), dump.warnings().len())
+}
+
+const NOTE: Pairs<'_> = &[
+    ("font", "Noto Serif"),
+    ("size", "9.5pt"),
+    ("bold", "true"),
+    ("italic", "false"),
+    ("color", "#112233"),
+    ("direction", "rtl"),
+    ("align", "justify"),
+    ("font.cs", "Noto Naskh Arabic"),
+    ("font.ea", "Noto Serif CJK SC"),
+    ("bold.cs", "false"),
+    ("italic.cs", "true"),
+    ("size.cs", "12pt"),
+];
+
+#[test]
+fn notes_take_formatting_on_add_and_set() {
+    let base = base();
+    for kind in ["footnote", "endnote"] {
+        let mut pairs = vec![("text", "a note")];
+        pairs.extend_from_slice(NOTE);
+        let plain = both(&base, &[add("/body/p[1]", kind, &[("text", "a note")])]);
+        let path = format!("/body/p[1]/{kind}[1]");
+        let formatted = both(&base, &[add("/body/p[1]", kind, &pairs)]);
+        let edited = reopen(
+            &plain
+                .set(&*path, Props::from_wire(NOTE.iter().copied()))
+                .unwrap(),
+        );
+        for file in [&formatted, &edited] {
+            check(file, &path, &pairs);
+            check(file, &path, &[("citation", "1")]);
+            stable(file, &path, NOTE);
+            // The text around the note and the paragraph keep their looks.
+            for other in ["/body/p[1]", "/body/p[1]/r[1]", "/body/p[2]"] {
+                assert_eq!(prop(file, other, "bold"), None);
+                assert_eq!(prop(file, other, "align"), None);
+            }
+        }
+        let (copy, warnings) = replayed(&formatted);
+        check(&copy, &path, &pairs);
+        assert_eq!(warnings, 0);
+    }
+}
+
+#[test]
+fn a_specific_script_setting_wins_in_either_order() {
+    let file = both(&base(), &[add("/body/p[1]", "footnote", &[("text", "x")])]);
+    for pairs in [
+        [("font", "Arial"), ("font.latin", "Noto Sans")],
+        [("font.latin", "Noto Sans"), ("font", "Arial")],
+    ] {
+        let edited = file
+            .set("/body/p[1]/footnote[1]", Props::from_wire(pairs))
+            .unwrap();
+        check(&edited, "/body/p[1]/footnote[1]", &[("font", "Noto Sans")]);
+    }
+}
+
+#[test]
+fn note_text_and_formatting_change_together_and_in_sequence() {
+    let base = both(
+        &base(),
+        &[
+            add("/body/p[1]", "footnote", &[("text", "x"), ("bold", "true")]),
+            add("/body/p[1]", "endnote", &[("text", "y")]),
+        ],
+    );
+    let path = "/body/p[1]/footnote[1]";
+    let file = both(
+        &base,
+        &[
+            set(path, &[("text", "new"), ("italic", "true")]),
+            set(path, &[("bold", "false")]),
+            set(path, &[("bold", "true")]),
+            set("/body/p[1]/endnote[1]", &[("size", "8pt")]),
+        ],
+    );
+    check(
+        &file,
+        path,
+        &[
+            ("text", "new"),
+            ("italic", "true"),
+            ("bold", "true"),
+            ("citation", "1"),
+        ],
+    );
+    check(
+        &file,
+        "/body/p[1]/endnote[1]",
+        &[("size", "8pt"), ("text", "y")],
+    );
+}
+
+#[test]
+fn formatting_reaches_the_spans_of_a_note_and_reads_what_they_share() {
+    let file = document(
+        r#"<style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold" fo:font-size="8pt"/></style:style><style:style style:name="N" style:family="paragraph"><style:text-properties fo:font-size="8pt"/></style:style>"#,
+        r#"<text:p>a<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p text:style-name="N">plain <text:span text:style-name="B">bold</text:span></text:p><text:p text:style-name="N">two</text:p></text:note-body></text:note></text:p>"#,
+    );
+    let path = "/body/p[1]/footnote[1]";
+    assert_eq!(prop(&file, path, "bold"), None);
+    check(&file, path, &[("size", "8pt")]);
+    let after = reopen(
+        &file
+            .set(path, Props::from_wire([("bold", "false"), ("size", "9pt")]))
+            .unwrap(),
+    );
+    check(
+        &after,
+        path,
+        &[
+            ("bold", "false"),
+            ("size", "9pt"),
+            ("text", "plain bold\ntwo"),
+        ],
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.to_string().contains("one paragraph"))
+    );
+}
+
+#[test]
+fn notes_cannot_lie_inside_notes() {
+    let file = both(
+        &base(),
+        &[
+            add("/body/p[1]", "footnote", &[("text", "x")]),
+            add("/body/p[1]", "comment", &[("text", "y")]),
+        ],
+    );
+    for (parent, kind) in [
+        ("/body/p[1]/footnote[1]/p[1]", "footnote"),
+        ("/body/p[1]/footnote[1]/p[1]", "endnote"),
+        ("/body/p[1]/comment[1]/p[1]", "footnote"),
+        ("/body/p[1]/comment[1]/p[1]", "comment"),
+    ] {
+        let error = file
+            .batch(&[add(parent, kind, &[("text", "z")])], BatchMode::Atomic)
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedType, "{parent} {kind}");
+    }
+}
+
+const LINK: Pairs<'_> = &[
+    ("tooltip", "Tip & more"),
+    ("color", "#0055CC"),
+    ("font", "Noto Sans"),
+    ("size", "13pt"),
+    ("underline", "single"),
+    ("bold", "true"),
+    ("italic", "false"),
+];
+
+#[test]
+fn hyperlinks_take_targets_tooltips_and_formatting() {
+    let mut pairs = vec![("text", "a \"link\""), ("anchor", "place")];
+    pairs.extend_from_slice(LINK);
+    let file = both(
+        &base(),
+        &[
+            add("/body/p[1]", "hyperlink", &pairs),
+            add("/body/p[1]", "bookmark", &[("name", "place")]),
+            add(
+                "/body/p[1]",
+                "hyperlink",
+                &[("url", "https://e.org/"), ("text", "b")],
+            ),
+            add("/body/p[1]", "r", &[("text", "after")]),
+        ],
+    );
+    check(&file, "/body/p[1]/hyperlink[1]", &pairs);
+    check(&file, "/body/p[1]/hyperlink[1]", &[("url", "#place")]);
+    assert_eq!(prop(&file, "/body/p[1]/hyperlink[2]", "anchor"), None);
+    assert_eq!(prop(&file, "/body/p[1]/r[3]", "color"), None);
+    let (copy, warnings) = replayed(&file);
+    check(&copy, "/body/p[1]/hyperlink[1]", &pairs);
+    check(&copy, "/body/p[1]/bookmark[1]", &[("name", "place")]);
+    assert_eq!(warnings, 0);
+}
+
+#[test]
+fn hyperlinks_name_existing_character_styles() {
+    let file = both(
+        &base(),
+        &[
+            add(
+                "/styles",
+                "style",
+                &[
+                    ("id", "Link"),
+                    ("name", "My link"),
+                    ("type", "character"),
+                    ("color", "#008000"),
+                ],
+            ),
+            add(
+                "/body/p[1]",
+                "hyperlink",
+                &[("url", "#x"), ("text", "b"), ("rStyle", "My link")],
+            ),
+        ],
+    );
+    check(
+        &file,
+        "/body/p[1]/hyperlink[1]",
+        &[("rStyle", "Link"), ("color", "#008000")],
+    );
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.to_string().contains("character style"))
+            .count(),
+        1
+    );
+}
+
+fn refused(file: &File, item: BatchItem<'_>, code: Code, key: &str) {
+    let error = file.batch(&[item], BatchMode::Atomic).unwrap_err();
+    assert_eq!((error.code(), error.property_wire()), (code, Some(key)));
+}
+
+#[test]
+fn refusals_name_the_property_as_typed() {
+    let file = both(
+        &base(),
+        &[
+            add("/body/p[1]", "hyperlink", &[("url", "u"), ("text", "b")]),
+            add("/body/p[1]", "footnote", &[("text", "b")]),
+            add("/body/p[1]", "comment", &[("text", "b")]),
+        ],
+    );
+    let p = "/body/p[1]";
+    let unsupported = Code::UnsupportedProperty;
+    let invalid = Code::InvalidValue;
+    for (kind, pairs, code, key) in [
+        (
+            "hyperlink",
+            [("url", "u"), ("Underline", "wave")],
+            unsupported,
+            "Underline",
+        ),
+        (
+            "hyperlink",
+            [("url", "u"), ("underline", "curly")],
+            invalid,
+            "underline",
+        ),
+        (
+            "hyperlink",
+            [("url", "u"), ("Strike", "true")],
+            unsupported,
+            "Strike",
+        ),
+        (
+            "hyperlink",
+            [("url", "u"), ("size", "big")],
+            invalid,
+            "size",
+        ),
+        (
+            "hyperlink",
+            [("url", "u"), ("rStyle", "None")],
+            invalid,
+            "rStyle",
+        ),
+        (
+            "hyperlink",
+            [("url", "u"), ("anchor", "v")],
+            Code::InvalidArgument,
+            "anchor",
+        ),
+        (
+            "hyperlink",
+            [("text", "u"), ("bold", "true")],
+            Code::MissingProperty,
+            "url",
+        ),
+        (
+            "footnote",
+            [("text", "u"), ("Align", "distribute")],
+            unsupported,
+            "Align",
+        ),
+        (
+            "footnote",
+            [("text", "u"), ("align", "sideways")],
+            invalid,
+            "align",
+        ),
+        (
+            "endnote",
+            [("text", "u"), ("Strike", "true")],
+            unsupported,
+            "Strike",
+        ),
+        (
+            "endnote",
+            [("text", "u"), ("citation", "4")],
+            unsupported,
+            "citation",
+        ),
+    ] {
+        refused(&file, add(p, kind, &pairs), code, key);
+    }
+    for (path, pair, code) in [
+        ("/body/p[1]/hyperlink[1]", ("Bold", "true"), unsupported),
+        (
+            "/body/p[1]/footnote[1]",
+            ("Align", "distribute"),
+            unsupported,
+        ),
+    ] {
+        refused(&file, set(path, &[pair]), code, pair.0);
+    }
+}
+
+#[test]
+fn ignored_properties_leave_the_others_applied() {
+    let base = base();
+    let items = [
+        add(
+            "/body/p[1]",
+            "hyperlink",
+            &[("url", "u"), ("Underline", "wave"), ("bold", "true")],
+        ),
+        add(
+            "/body/p[1]",
+            "footnote",
+            &[("text", "n"), ("Align", "distribute"), ("bold", "true")],
+        ),
+    ];
+    let all: Vec<_> = [
+        vec![items.to_vec()],
+        items.iter().map(|i| vec![i.clone()]).collect(),
+    ]
+    .concat();
+    for (mode, items) in [BatchMode::Atomic, BatchMode::BestEffort]
+        .into_iter()
+        .flat_map(|mode| all.iter().map(move |items| (mode, items)))
+    {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = base.batch_with(items, &options).unwrap();
+        for (applied, item) in result.value().iter().zip(items) {
+            let ItemResult::Applied(applied) = applied else {
+                panic!("refused {:?}", item.kind)
+            };
+            let typed = match item.kind.as_deref() {
+                Some("hyperlink") => "Underline",
+                _ => "Align",
+            };
+            assert_eq!(applied.warnings.len(), 1);
+            assert_eq!(applied.warnings[0].property_wire(), Some(typed));
+        }
+        let file = reopen(result.file());
+        for (kind, key, value) in [("hyperlink", "bold", "true"), ("footnote", "bold", "true")] {
+            if items.len() == 2 || items[0].kind.as_deref() == Some(kind) {
+                check(&file, &format!("/body/p[1]/{kind}[1]"), &[(key, value)]);
+            }
+        }
+    }
+}
+
+#[test]
+fn thousands_of_marks_join_one_run_and_replay() {
+    let base = base();
+    let items: Vec<_> = (0..1500)
+        .map(|index| match index % 5 {
+            0 => add("/body/p[1]", "footnote", &[("text", "n"), ("bold", "true")]),
+            1 => add(
+                "/body/p[1]",
+                "hyperlink",
+                &[("anchor", "x"), ("text", "l"), ("italic", "true")],
+            ),
+            2 => add("/body/p[1]", "bookmark", &[("name", "b")]),
+            3 => add("/body/p[1]", "r", &[("text", "r"), ("size", "9pt")]),
+            _ => add(
+                "/body/p[2]",
+                "endnote",
+                &[("text", "e"), ("align", "center")],
+            ),
+        })
+        .collect();
+    let batch = apply(&base, &items);
+    let single = items
+        .chunks(100)
+        .fold(base.clone(), |file, items| apply(&file, items));
+    assert_eq!(contents(&batch), contents(&single));
+    assert_eq!(batch.query("footnote").unwrap().count(), 300);
+    let (copy, warnings) = replayed(&batch);
+    assert_eq!(warnings, 0);
+    assert_eq!(contents(&copy), contents(&batch));
+}
+
+#[test]
+fn edits_of_marks_reverse_exactly() {
+    let base = base();
+    let before = base.to_bytes().unwrap();
+    let items = [
+        add("/body/p[1]", "footnote", NOTE),
+        add(
+            "/body/p[1]",
+            "hyperlink",
+            &[("url", "u"), ("text", "l"), ("bold", "true")],
+        ),
+        set("/body/p[1]/footnote[1]", &[("bold", "false")]),
+    ];
+    let commit = base.batch(&items, BatchMode::Atomic).unwrap();
+    let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert!(undone.to_bytes().unwrap() == before);
+}
+
+/// Every node with its text and properties. Automatic style names depend on
+/// how edits are grouped, so the bytes of mixed batches may differ.
+fn contents(file: &File) -> Vec<String> {
+    let file = reopen(file);
+    let mut nodes = Vec::new();
+    for kind in [
+        "p",
+        "r",
+        "hyperlink",
+        "footnote",
+        "endnote",
+        "comment",
+        "bookmark",
+        "table",
+        "header",
+        "style",
+    ] {
+        for node in file.query(kind).unwrap() {
+            let path = node.unwrap().path().to_string();
+            let node = file.get(&*path).unwrap();
+            let props: Vec<_> = node
+                .view()
+                .format()
+                .unwrap()
+                .into_iter()
+                .map(|prop| format!("{}={prop}", prop.key()))
+                .filter(|prop| !prop.contains("litchi_"))
+                .collect();
+            nodes.push(format!(
+                "{path} {:?} {props:?}",
+                node.view().text().unwrap()
+            ));
+        }
+    }
+    nodes.push(prop(&file, "/", "title").unwrap_or_default());
+    nodes
+}
+
+#[test]
+fn an_edit_of_a_mark_survives_every_following_edit() {
+    let file = both(
+        &base(),
+        &[
+            add("/body/p[1]", "hyperlink", &[("url", "u"), ("text", "link")]),
+            add("/body/p[1]", "footnote", &[("text", "note")]),
+            add("/body/p[1]", "comment", &[("text", "remark")]),
+        ],
+    );
+    let p = "/body/p[1]";
+    let firsts = [
+        set("/body/p[1]/footnote[1]", &[("bold", "true")]),
+        set("/body/p[1]/footnote[1]", &[("text", "n2")]),
+        set("/body/p[1]/hyperlink[1]", &[("tooltip", "t")]),
+        add(p, "footnote", &[("text", "m"), ("italic", "true")]),
+        add(
+            p,
+            "hyperlink",
+            &[("anchor", "m"), ("bold", "true"), ("text", "m")],
+        ),
+        add(p, "comment", &[("text", "m"), ("author", "A")]),
+        add(p, "bookmark", &[("name", "m")]),
+    ];
+    let mut others = firsts.to_vec();
+    others.extend([
+        add(p, "r", &[("text", "x"), ("bold", "true")]),
+        add("/body", "p", &[("text", "x"), ("align", "center")]),
+        add("/body", "table", &[("rows", "1"), ("cols", "1")]),
+        add("/styles", "style", &[("id", "S"), ("name", "S")]),
+        add("/", "header", &[("text", "h"), ("bold", "true")]),
+        set("/", &[("title", "T")]),
+        set(p, &[("align", "right")]),
+        set("/body/p[1]/r[1]", &[("text", "y")]),
+        set("/body/p[1]/r[2]", &[("italic", "true")]),
+        set("/body/p[2]", &[("text", "z")]),
+        set("/body/p[1]/footnote[1]/p[1]", &[("align", "center")]),
+        set("/body/p[1]/footnote[1]/p[1]/r[1]", &[("bold", "false")]),
+    ]);
+    let mut remove = BatchItem::new("remove");
+    remove.path = Some("/body/p[2]".into());
+    others.push(remove);
+    for first in &firsts {
+        for other in &others {
+            for (index, items) in [[first, other], [other, first]].into_iter().enumerate() {
+                let batch = apply(&file, &items.map(Clone::clone));
+                let single = items
+                    .iter()
+                    .fold(file.clone(), |file, item| apply(&file, &[(*item).clone()]));
+                assert_eq!(
+                    contents(&batch),
+                    contents(&single),
+                    "{index} {:?} {:?}",
+                    first.props,
+                    other.props
+                );
+            }
+        }
+    }
+}

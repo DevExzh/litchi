@@ -229,6 +229,14 @@ impl Prefixes {
     }
 
     /// Write `ns:local` into `out`.
+    /// Append `before`, the qualified name and `after`, such as `</text:p>`.
+    #[inline(never)]
+    pub(crate) fn tag(&self, out: &mut String, before: &str, ns: Ns, local: &str, after: &str) {
+        out.push_str(before);
+        self.push_name(out, ns, local);
+        out.push_str(after);
+    }
+
     #[inline(never)]
     pub(crate) fn push_name(&self, out: &mut String, ns: Ns, local: &str) {
         out.push_str(self.prefix(ns));

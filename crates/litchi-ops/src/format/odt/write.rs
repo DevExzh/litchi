@@ -51,12 +51,14 @@ pub(super) mod edges;
 pub(crate) use edges::missing_border;
 pub(crate) mod find;
 mod formatting;
+pub(crate) mod link;
 pub(super) mod lists;
 mod metadata;
 mod page;
 mod paragraph;
 pub(crate) mod refresh;
 pub(crate) mod regions;
+pub(crate) mod story;
 mod styles;
 mod table;
 pub(super) mod tabs;
@@ -370,9 +372,17 @@ fn translate(
             )
             .with_property_wire(name.to_owned()));
         };
-        if !spec.access.set {
+        let new = node.is_none() && spec.access.add;
+        if !spec.access.set && !new {
             if paragraph.is_some() {
                 return Err(paragraph::unsupported(name));
+            }
+            if spec.access.add && kind == Kind::Hyperlink {
+                return Err(refusal(
+                    Code::UnsupportedProperty,
+                    "set this property on the runs of the ODT hyperlink",
+                )
+                .with_property_wire(name.to_owned()));
             }
             return Err(
                 refusal(Code::UnsupportedCapability, "the ODT property is read-only")
@@ -389,7 +399,13 @@ fn translate(
         if character.collect(kind, index, props, position)? {
             continue;
         }
-        let coerced = coerce(value, spec.ty, key)?;
+        let coerced = coerce(value, spec.ty, key).map_err(|error| {
+            if (story::is_note(kind) || kind == Kind::Hyperlink) && story::word_only(key, value) {
+                story::unsupported(supplied)
+            } else {
+                error
+            }
+        })?;
         if spec::table_key(kind, index).is_some() || (kind == Kind::Table && index >= 8) {
             staged
                 .table
@@ -409,12 +425,19 @@ fn translate(
         }
         match key {
             "text" => staged.text = Some(required(text_of(coerced, key)?, key)?),
-            "style" => {
+            "direction" => {
+                let direction = required(text_of(coerced, key)?, key)?;
+                staged.paragraph_properties.right_to_left = Some(direction == "rtl");
+            },
+            "style" | "rStyle" => {
                 let value = text_of(coerced, key)?;
+                // A hyperlink names a character style, as a run does.
+                let kind = if key == "rStyle" { Kind::Run } else { kind };
                 let value = if matches!(kind, Kind::Paragraph | Kind::Heading | Kind::Run) {
                     value
                         .map(|name| styles::application(body, &name, kind))
-                        .transpose()?
+                        .transpose()
+                        .map_err(|error| error.with_property_wire(key))?
                 } else {
                     value
                 };
@@ -442,65 +465,53 @@ fn translate(
                     .attributes
                     .push((Attribute::OutlineLevel, Some(level.to_string())));
             },
-            "url" => {
-                if staged.wire_name.replace(name.into()).is_some() {
+            _ => {
+                let attribute = match key {
+                    "url" => Attribute::Href,
+                    "name" => Attribute::Name,
+                    "anchor" => Attribute::AnchorType,
+                    "tooltip" => Attribute::Title,
+                    "tgtFrame" => Attribute::TargetFrame,
+                    "protected" => Attribute::Protected,
+                    "hidden" => Attribute::Display,
+                    "width" => Attribute::Width,
+                    "height" => Attribute::Height,
+                    "x" => Attribute::X,
+                    "y" => Attribute::Y,
+                    _ => {
+                        return Err(refusal(
+                            Code::UnsupportedCapability,
+                            "the ODT property has no writer",
+                        )
+                        .with_property_wire(key));
+                    },
+                };
+                if key == "url" && staged.wire_name.replace(name.into()).is_some() {
                     return Err(refusal(Code::InvalidArgument, "repeated hyperlink URL")
                         .with_property_wire(name));
                 }
-                staged.attributes.push((
-                    Attribute::Href,
-                    Some(required(text_of(coerced, key)?, key)?),
-                ));
-            },
-            "tooltip" => staged
-                .attributes
-                .push((Attribute::Title, text_of(coerced, key)?)),
-            "tgtFrame" => staged
-                .attributes
-                .push((Attribute::TargetFrame, text_of(coerced, key)?)),
-            "name" => staged.attributes.push((
-                Attribute::Name,
-                Some(required(text_of(coerced, key)?, key)?),
-            )),
-            "protected" => {
-                let value = bool_of(coerced, key)?;
-                staged
-                    .attributes
-                    .push((Attribute::Protected, Some(value.to_string())));
-            },
-            "hidden" => {
-                let value = bool_of(coerced, key)?;
-                staged
-                    .attributes
-                    .push((Attribute::Display, value.then(|| "none".to_owned())));
-            },
-            "width" => staged
-                .attributes
-                .push((Attribute::Width, Some(length_text_of(coerced, key)?))),
-            "height" => staged
-                .attributes
-                .push((Attribute::Height, Some(length_text_of(coerced, key)?))),
-            "x" => staged
-                .attributes
-                .push((Attribute::X, Some(length_text_of(coerced, key)?))),
-            "y" => staged
-                .attributes
-                .push((Attribute::Y, Some(length_text_of(coerced, key)?))),
-            "anchor" => staged.attributes.push((
-                Attribute::AnchorType,
-                Some(required(text_of(coerced, key)?, key)?),
-            )),
-            _ => {
-                return Err(refusal(
-                    Code::UnsupportedCapability,
-                    "the ODT property has no writer",
-                )
-                .with_property_wire(key));
+                let value = match attribute {
+                    Attribute::Title | Attribute::TargetFrame => text_of(coerced, key)?,
+                    Attribute::Protected => Some(bool_of(coerced, key)?.to_string()),
+                    Attribute::Display => bool_of(coerced, key)?.then(|| "none".to_owned()),
+                    Attribute::Width | Attribute::Height | Attribute::X | Attribute::Y => {
+                        Some(length_text_of(coerced, key)?)
+                    },
+                    _ => Some(required(text_of(coerced, key)?, key)?),
+                };
+                staged.attributes.push((attribute, value));
             },
         }
     }
     character.apply(props, &mut staged.text_properties)?;
-    staged.cell_text = kind == Kind::Cell
+    if story::is_note(kind)
+        && let Some(node) = node
+    {
+        staged.reads_paragraph =
+            !staged.text_properties.is_empty() || !staged.paragraph_properties.is_empty();
+        story::settle_note(node, props, &mut staged)?;
+    }
+    staged.cell_text = (kind == Kind::Cell || story::is_note(kind))
         && (!staged.text_properties.is_empty() || !staged.paragraph_properties.is_empty());
     Ok(staged)
 }
@@ -625,7 +636,7 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let prepared = if nodes.iter().any(|n| {
         matches!(
             n.element_kind(),
-            Kind::Heading | Kind::Paragraph | Kind::Run
+            Kind::Heading | Kind::Paragraph | Kind::Run | Kind::Footnote | Kind::Endnote
         )
     }) {
         paragraph::prepare(file, &props)?
@@ -1125,6 +1136,24 @@ fn admit_add(props: &Props<'_>, allowed: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse add properties the kind's table does not create.
+fn admit_kind(kind: Kind, props: &Props<'_>) -> Result<()> {
+    for (key, _) in props.iter() {
+        if !spec::SPEC.elements[kind as usize]
+            .props
+            .iter()
+            .any(|p| p.access.add && p.name.eq_ignore_ascii_case(key.as_str()))
+        {
+            return Err(refusal(
+                Code::UnsupportedProperty,
+                "the property is not accepted when adding this ODT element",
+            )
+            .with_property_wire(key.as_str().to_owned()));
+        }
+    }
+    Ok(())
+}
+
 /// The kind a unified add names.
 fn add_kind(name: &str) -> Option<Kind> {
     use crate::path::navigate::ElementKind;
@@ -1134,6 +1163,12 @@ fn add_kind(name: &str) -> Option<Kind> {
 
 fn missing(key: &'static str, message: &'static str) -> Error {
     refusal(Code::MissingProperty, message).with_property_wire(key)
+}
+
+fn without_text<'a>(props: &Props<'a>) -> Props<'a> {
+    let mut formatting = props.clone();
+    formatting.retain(&mut |key, _| !key.eq_ignore_ascii_case("text"));
+    formatting
 }
 
 /// Translate a unified new node into the leaf node.
@@ -1167,13 +1202,7 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
             }
         },
         Kind::Run => {
-            let mut formatting = Props::new();
-            for (key, value) in props.iter() {
-                if !key.as_str().eq_ignore_ascii_case("text") {
-                    formatting.push(key.clone(), value.clone());
-                }
-            }
-            let mut staged = translate(Kind::Run, &formatting, body, None)?;
+            let mut staged = translate(Kind::Run, &without_text(props), body, None)?;
             let properties = staged.text_properties;
             match staged.attributes.pop() {
                 Some((Attribute::StyleName, Some(style))) => LeafNew::StyledSpan {
@@ -1188,12 +1217,8 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
             }
         },
         Kind::Hyperlink => {
-            admit_add(props, &["text", "url"])?;
-            LeafNew::Hyperlink {
-                href: add_text(props, "url")?
-                    .ok_or_else(|| missing("url", "an ODT hyperlink needs a `url`"))?,
-                text: text()?,
-            }
+            admit_kind(kind, props)?;
+            link::new(translate(kind, &without_text(props), body, None)?, text()?)?
         },
         Kind::Bookmark => {
             admit_add(props, &["name"])?;
@@ -1244,13 +1269,14 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
                     .ok_or_else(|| missing("name", "an ODT section needs a `name`"))?,
             }
         },
-        Kind::Footnote => {
-            admit_add(props, &["text"])?;
-            LeafNew::Footnote { text: text()? }
-        },
-        Kind::Endnote => {
-            admit_add(props, &["text"])?;
-            LeafNew::Endnote { text: text()? }
+        Kind::Footnote | Kind::Endnote => {
+            admit_kind(kind, props)?;
+            let staged = translate(kind, &without_text(props), body, None)?;
+            LeafNew::FormattedNote {
+                endnote: kind == Kind::Endnote,
+                text: text()?,
+                properties: Box::new((staged.text_properties, staged.paragraph_properties)),
+            }
         },
         Kind::Comment => {
             admit_add(props, &["text", "author"])?;
@@ -1341,7 +1367,7 @@ pub(crate) fn add_with_limits<'p, 'n>(
         Some(Placement::Into(path, _)) => body_node(file, path)?,
         _ => body_node(file, &parent)?,
     };
-    if !litchi_odt::body::admits(leaf(&parent)?.kind(), leaf_child) {
+    if !leaf(&parent)?.admits(leaf_child) {
         return Err(refusal(
             Code::UnsupportedType,
             "the parent cannot hold this ODT element",
@@ -1392,7 +1418,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
     let (placement, ordinal) = placement_in(file, &parent, kind, node.placement(), None)?;
     bound(LimitKind::Operations, 1, limits.max_operations())?;
     let parent_id = parent.id().unwrap_or(NodeId::BODY);
-    let prepared = if direct || kind == Kind::Run {
+    let prepared = if direct || matches!(kind, Kind::Run | Kind::Hyperlink) || story::is_note(kind)
+    {
         paragraph::prepare(file, node.props())?
     } else {
         None

@@ -44,8 +44,8 @@ pub(crate) struct Run {
     first_index: Option<usize>,
     styles: Vec<bool>,
     added_styles: std::collections::HashSet<String>,
-    /// Number of children after sequential appends, by parent.
-    appended: BTreeMap<NodeId, usize>,
+    /// Number of children after sequential appends, by parent and kind.
+    appended: [BTreeMap<NodeId, usize>; 6],
     frames: BTreeMap<NodeId, usize>,
     formatting: Option<NodeId>,
     operations: usize,
@@ -58,6 +58,18 @@ pub(crate) struct Run {
     replaced: BTreeMap<usize, (usize, NodeId)>,
 }
 
+/// The counter of a kind that joins a run of appends.
+const fn slot(kind: Kind) -> usize {
+    match kind {
+        Kind::Paragraph => 0,
+        Kind::Run => 1,
+        Kind::Hyperlink => 2,
+        Kind::Footnote => 3,
+        Kind::Endnote => 4,
+        _ => 5,
+    }
+}
+
 impl Run {
     /// A run over the immutable handle `base`.
     pub(crate) fn new(base: &Odt, limits: &SemanticLimits) -> Result<Self> {
@@ -68,7 +80,7 @@ impl Run {
             first_index: None,
             styles: Vec::new(),
             added_styles: Default::default(),
-            appended: BTreeMap::new(),
+            appended: Default::default(),
             frames: BTreeMap::new(),
             formatting: None,
             operations: 0,
@@ -84,8 +96,16 @@ impl Run {
         self.first_index
     }
 
+    fn has_children(&self) -> bool {
+        self.appended.iter().any(|map| !map.is_empty())
+    }
+
+    fn appends_to(&self, parent: NodeId) -> bool {
+        self.appended.iter().any(|map| map.contains_key(&parent))
+    }
+
     pub(crate) fn has_appends(&self) -> bool {
-        !self.frames.is_empty() || !self.appended.is_empty() || !self.added_styles.is_empty()
+        !self.frames.is_empty() || self.has_children() || !self.added_styles.is_empty()
     }
 
     /// Only end insertions preserve the source ordinals. A later operation
@@ -117,8 +137,16 @@ impl Run {
         if !self.added_styles.is_empty() {
             return Ok(None);
         }
-        let Some(kind @ (Kind::Paragraph | Kind::Run | Kind::Picture | Kind::TextBox)) =
-            super::add_kind(node.kind_name())
+        let Some(
+            kind @ (Kind::Paragraph
+            | Kind::Run
+            | Kind::Picture
+            | Kind::TextBox
+            | Kind::Hyperlink
+            | Kind::Bookmark
+            | Kind::Footnote
+            | Kind::Endnote),
+        ) = super::add_kind(node.kind_name())
         else {
             return Ok(None);
         };
@@ -136,7 +164,7 @@ impl Run {
         }
         if matches!(kind, Kind::Picture | Kind::TextBox) {
             if target.kind() != LeafKind::Paragraph
-                || self.appended.contains_key(&NodeId::BODY)
+                || self.appends_to(NodeId::BODY)
                 || self.base.is_flat()
                 || self.formatting.is_some()
             {
@@ -189,9 +217,13 @@ impl Run {
         }
         match &new {
             LeafNew::Span { .. }
+            | LeafNew::Link(_)
+            | LeafNew::FormattedNote { .. }
+            | LeafNew::Bookmark { .. }
                 if !self.base.is_flat()
                     && target.kind() == LeafKind::Paragraph
-                    && !self.appended.contains_key(&NodeId::BODY) =>
+                    && target.admits(new.kind())
+                    && !self.appends_to(NodeId::BODY) =>
             {
                 self.edit
                     .append_body_run(id, &new)
@@ -200,7 +232,11 @@ impl Run {
             LeafNew::Paragraph { .. } | LeafNew::FormattedParagraph { .. }
                 if self.frames.is_empty()
                     && id == NodeId::BODY
-                    && self.appended.keys().all(|id| *id == NodeId::BODY) =>
+                    && self
+                        .appended
+                        .iter()
+                        .flat_map(BTreeMap::keys)
+                        .all(|id| *id == NodeId::BODY) =>
             {
                 self.edit
                     .insert(Location::new(id, LeafPlacement::End), &new)
@@ -212,7 +248,7 @@ impl Run {
         self.authored = total;
         self.operations += 1;
         self.first_index.get_or_insert(index);
-        let count = self.appended.entry(id).or_insert_with(|| {
+        let count = self.appended[slot(kind)].entry(id).or_insert_with(|| {
             target
                 .children()
                 .filter(|child| Kind::of(child.kind()) == Some(kind))
@@ -230,7 +266,7 @@ impl Run {
         node: &NewNode<'_>,
         index: usize,
     ) -> Result<Option<Path<'static>>> {
-        if !self.frames.is_empty() || !self.appended.is_empty() || !self.styles.is_empty() {
+        if !self.frames.is_empty() || self.has_children() || !self.styles.is_empty() {
             return Ok(None);
         }
         let body = self.base.body()?;
@@ -315,7 +351,7 @@ impl Run {
         let BodyPlan { id, range, staged } = plan;
         if plan.operations() == 0
             && (!self.styles.is_empty()
-                || self.touched.contains_key(&range.start)
+                || self.touched.range(range.clone()).next().is_some()
                 || self.formatting == Some(*id))
         {
             return true;
@@ -330,8 +366,8 @@ impl Run {
         }
         if self.has_appends() {
             return !self.frames.is_empty()
-                || self.appended.contains_key(&NodeId::BODY)
-                || self.appended.contains_key(id)
+                || self.appends_to(NodeId::BODY)
+                || self.appends_to(*id)
                 || staged.frame.is_some()
                 || staged.replaces_content()
                 || !staged.attributes.is_empty()

@@ -13,7 +13,9 @@ pub(super) fn add_text_props<'a>(
     if matches!(
         format,
         Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
-    ) && kind.eq_ignore_ascii_case("textbox")
+    ) && ["textbox", "footnote", "endnote", "hyperlink"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
     {
         return Ok(inline_text_props(props));
     }

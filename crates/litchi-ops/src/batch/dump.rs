@@ -393,6 +393,8 @@ struct Out {
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
+    marks: odt::marks::Marks,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -458,6 +460,8 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
+            #[cfg(feature = "odt")]
+            marks: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
@@ -1689,13 +1693,26 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
+    #[cfg(feature = "odt")]
+    let mut run_end = 0;
     for child in children(paragraph) {
         let child = child?;
         any = true;
+        #[cfg(feature = "odt")]
+        if child.kind() == ElementKind::Run
+            && let Some(leaf) = child.as_odt().and_then(|run| run.leaf())
+        {
+            run_end = leaf.content_range().end;
+        }
         match child.kind() {
             ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
-                let (add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
+                let (mut add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink && out.format == FileFormat::Odt {
+                    odt::marks::link(out, &child, &mut add, &doc.styles);
+                }
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
@@ -1721,6 +1738,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             #[cfg(feature = "odt")]
             ElementKind::Frame if out.format == FileFormat::Odt => {
                 odt::drawing::emit(out, &child, path)?
+            },
+            #[cfg(feature = "odt")]
+            kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
+                odt::marks::mark(out, &child, path, run_end)?;
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},

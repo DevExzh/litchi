@@ -8,6 +8,7 @@ use crate::body::{
     Parts, TextField,
     parts::{Region, RegionKind},
 };
+use std::ops::Range;
 
 /// One header or footer assignment, with an optional field on insertion.
 #[derive(Default, Debug)]
@@ -61,6 +62,15 @@ fn unavailable() -> Error {
     Error::Unsupported("cannot represent this header or footer on the selected master page".into())
 }
 
+#[inline(never)]
+fn splice(out: &mut Vec<Splice>, range: Range<usize>, bytes: String, start_tag: bool) {
+    out.push(Splice {
+        range,
+        bytes,
+        start_tag,
+    });
+}
+
 impl BodyEdits {
     pub(crate) fn edit_region(
         &mut self,
@@ -96,13 +106,7 @@ impl BodyEdits {
                 block.then_some(&update.paragraph),
             )
         };
-        let mut push = |range, bytes, start_tag| {
-            self.named_splices.push(Splice {
-                range,
-                bytes,
-                start_tag,
-            })
-        };
+        let splices = &mut self.named_splices;
         let old = index
             .map(|i| parts.regions().nth(i).ok_or_else(unavailable))
             .transpose()?;
@@ -130,7 +134,7 @@ impl BodyEdits {
                     {
                         return Err(unavailable());
                     }
-                    push(other.range(), String::new(), false);
+                    splice(splices, other.range(), String::new(), false);
                 }
                 primary |= other.kind().local_name() == role;
             }
@@ -185,13 +189,14 @@ impl BodyEdits {
             };
             let raw = &body.styles[tag.clone()];
             if raw.ends_with("/>") {
-                push(
+                splice(
+                    splices,
                     tag,
                     format!("{}{new}{}", open_form(&normalize_tag(raw)), end_tag(raw)),
                     false,
                 );
             } else {
-                push(at..at, new, false);
+                splice(splices, at..at, new, false);
             }
             return Ok(());
         };
@@ -244,14 +249,15 @@ impl BodyEdits {
                 paragraph.replace_range(..end, &rewritten);
             }
             if tag.ends_with("/>") {
-                push(
+                splice(
+                    splices,
                     span,
                     format!("{}{paragraph}</{s}:{name}>", open_form(&open)),
                     false,
                 );
                 return Ok(());
             }
-            push(content.clone(), paragraph, false);
+            splice(splices, content.clone(), paragraph, false);
         } else if formatted {
             for node in nodes {
                 let block = matches!(node.kind(), Kind::Paragraph | Kind::Heading);
@@ -260,7 +266,8 @@ impl BodyEdits {
                 }
                 let derived = style(styles, node.style_name().as_deref(), block)?;
                 let tag = node.start_tag();
-                push(
+                splice(
+                    splices,
                     super::start_tag_range(node),
                     rewrite_tag(tag, prefixes, &[(Ns::Text, "style-name", Some(derived))]),
                     !tag.ends_with("/>"),
@@ -268,9 +275,19 @@ impl BodyEdits {
             }
         }
         if renamed {
-            push(span.start..content.start, open, !tag.ends_with("/>"));
+            splice(
+                splices,
+                span.start..content.start,
+                open,
+                !tag.ends_with("/>"),
+            );
             if !tag.ends_with("/>") {
-                push(content.end..span.end, format!("</{s}:{name}>"), false);
+                splice(
+                    splices,
+                    content.end..span.end,
+                    format!("</{s}:{name}>"),
+                    false,
+                );
             }
         }
         Ok(())
