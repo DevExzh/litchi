@@ -561,6 +561,8 @@ pub struct ParagraphPropertyUpdate {
     /// The alignment; [`TextAlign::Left`] and [`TextAlign::Right`] are
     /// written as `start` and `end`.
     pub align: Option<TextAlign>,
+    /// Horizontal writing direction.
+    pub right_to_left: Option<bool>,
     /// Space above (not negative).
     pub space_before: Option<Length>,
     /// Space below (not negative).
@@ -693,6 +695,7 @@ impl ParagraphPropertyUpdate {
         }
         take!(
             align,
+            right_to_left,
             space_before,
             space_after,
             indent,
@@ -777,6 +780,14 @@ impl ParagraphPropertyUpdate {
 
     pub(crate) fn attributes(&self) -> Vec<(Ns, &'static str, String)> {
         let mut out = Vec::new();
+        if let Some(rtl) = self.right_to_left {
+            push_token(
+                &mut out,
+                Ns::Style,
+                "writing-mode",
+                if rtl { "rl-tb" } else { "lr-tb" },
+            );
+        }
         if let Some(align) = self.align {
             let value = match align {
                 TextAlign::Left => TextAlign::Start,

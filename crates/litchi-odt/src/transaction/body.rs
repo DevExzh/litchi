@@ -8,6 +8,20 @@ type BodyStage<'a> =
     dyn FnMut(&mut crate::body::BodyEdits, crate::body::Body<'_>) -> CoreResult<()> + 'a;
 
 impl Edit {
+    /// Format a master-page region by its index, or add one to the first
+    /// master page when the index is absent.
+    ///
+    /// # Errors
+    /// Returns an error if the region is missing, its variant is already
+    /// in use, or the assignment would replace uneditable content.
+    pub fn edit_region(
+        &mut self,
+        index: Option<usize>,
+        update: &crate::body::RegionUpdate,
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.edit_region(body, index, update))
+    }
+
     pub(crate) fn set_page_properties(
         &mut self,
         changes: &[(crate::page_layout::Property, String)],

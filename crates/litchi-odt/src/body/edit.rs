@@ -18,6 +18,7 @@ pub(super) mod named;
 mod numbering;
 mod page;
 mod paragraph;
+pub(super) mod regions;
 pub(super) mod ruby;
 pub(super) mod table;
 mod tabs;
@@ -311,6 +312,7 @@ pub(crate) struct BodyEdits {
     pub(crate) named_style: bool,
     /// The part index, built on the first region edit.
     parts: Option<Box<super::Parts>>,
+    region_styles: Option<Box<StyleAllocator>>,
 }
 
 /// Names and counters for generated tables, sections and notes.
@@ -1974,7 +1976,11 @@ fn clone_style(
                 } else if depth == 1
                     && prefixes.is(tag_name.as_bytes(), Ns::Style, "paragraph-properties")
                 {
-                    let rewritten = edges::rewrite(raw, prefixes, changes(paragraph));
+                    let mut attributes = changes(paragraph);
+                    if paragraph.iter().any(|(_, k, _)| *k == "writing-mode") {
+                        attributes.push((Ns::Style, "writing-mode-automatic", None));
+                    }
+                    let rewritten = edges::rewrite(raw, prefixes, attributes);
                     if empty && tabs_pending.is_some() {
                         // Grow the empty properties to hold the tab stops.
                         out.push_str(&open_form(&rewritten));
@@ -2045,6 +2051,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
     let body = document.body()?;
     let content = body.content();
     let mut edits = edits;
+    edits.publish_regions(body)?;
     let mut splices = std::mem::take(&mut edits.ruby_edits);
     let ruby_changed = !splices.is_empty();
     splices.append(&mut edits.flat_page);

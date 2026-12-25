@@ -152,6 +152,7 @@ struct ColumnData {
 /// Built once per document by its owner; see the module documentation.
 #[derive(Debug, Default)]
 pub struct Parts {
+    stories: std::sync::OnceLock<Option<Box<super::Tree>>>,
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
@@ -197,6 +198,16 @@ impl Parts {
     /// Returns an error when `content.xml` or `styles.xml` is not
     /// well-formed, or holds more entries than the index admits.
     pub fn build(body: Body<'_>) -> Result<Self> {
+        let mut parts = Self::master_pages(body)?;
+        scan_content(body.content, body.prefixes(), &mut parts)?;
+        Ok(parts)
+    }
+
+    /// Index the master pages without scanning any body content.
+    ///
+    /// # Errors
+    /// Returns an error if the styles part cannot be indexed.
+    pub fn master_pages(body: Body<'_>) -> Result<Self> {
         let mut parts = Self {
             style_prefixes: Prefixes::of_root(body.styles),
             ..Self::default()
@@ -205,7 +216,6 @@ impl Parts {
             let prefixes = parts.style_prefixes.clone();
             scan_styles(body.styles, &prefixes, &mut parts)?;
         }
-        scan_content(body.content, body.prefixes(), &mut parts)?;
         Ok(parts)
     }
 
@@ -1919,6 +1929,8 @@ pub fn formula_text(mathml: &str) -> Option<String> {
         _ => Some(tokens),
     }
 }
+
+mod regions;
 
 impl Region<'_> {
     /// The splice that replaces the region's content with one paragraph

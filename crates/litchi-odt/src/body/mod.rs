@@ -53,6 +53,7 @@ use std::ops::Range;
 use litchi_core::Result;
 
 pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
+pub use edit::regions::{FIELDS as REGION_FIELDS, RegionUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;
 pub(crate) use edit::{BodyEdits, apply as apply_body_edits};
