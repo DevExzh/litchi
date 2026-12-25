@@ -1,4 +1,4 @@
-//! Equal neighbouring rows around an edit.
+//! Equal neighbouring rows and cells around an edit.
 
 use super::{BatchItem, BatchMode, Must, content_xml, props, styled_inputs, text};
 use litchi_ops::{Key, PropValue, Props, open_bytes};
@@ -59,6 +59,33 @@ fn new_equal_formulas_stay_separate() {
             .must();
         let xml = content_xml(edited.file());
         assert!(!xml.contains("number-rows-repeated"), "{xml}");
+        assert_eq!(xml.matches("table:formula=").count(), 2, "{xml}");
+    }
+}
+
+#[test]
+fn equal_cells_with_formulas_stay_separate() {
+    let cell = r#"<table:table-cell office:value-type="float" office:value="2" table:formula="of:=[.$A$1]*2"><text:p>2</text:p></table:table-cell>"#;
+    for bytes in rows(&format!("<table:table-row>{cell}{cell}</table:table-row>")) {
+        let file = open_bytes(bytes).must();
+        let edited = file.set("/S/C2", props! { Key::wire("value") => 5 }).must();
+        let xml = content_xml(&edited);
+        assert!(!xml.contains("number-columns-repeated"), "{xml}");
+        assert_eq!(xml.matches("table:formula=").count(), 4, "{xml}");
+        assert_eq!(text(&edited, "/S/C2"), "5");
+    }
+}
+
+#[test]
+fn new_equal_formulas_in_a_row_stay_separate() {
+    for bytes in rows(PLAIN) {
+        let change = |path| change(path, props! { Key::wire("formula") => "=$A$1*2" });
+        let edited = open_bytes(bytes)
+            .must()
+            .batch(vec![change("/S/B2"), change("/S/C2")], BatchMode::Atomic)
+            .must();
+        let xml = content_xml(edited.file());
+        assert!(!xml.contains("number-columns-repeated"), "{xml}");
         assert_eq!(xml.matches("table:formula=").count(), 2, "{xml}");
     }
 }
