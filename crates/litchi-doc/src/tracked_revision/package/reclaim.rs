@@ -77,7 +77,10 @@ impl RevisionEditor {
             }
             end = page;
         }
-        let text = self.chpx.iter().map(|run| run.end).max().unwrap_or(0);
+        // A paragraph run can reach one unused unit past its text.
+        let characters_end = self.chpx.iter().map(|run| run.end).max();
+        let text = self.papx.iter().map(|run| run.end).max();
+        let text = text.max(characters_end).unwrap_or(0);
         if (end * PAGE) < text as usize {
             return Ok(Reclaimed(0));
         }

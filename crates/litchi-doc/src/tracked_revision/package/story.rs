@@ -334,9 +334,10 @@ impl RevisionEditor {
                 self.papx.push(run.clone());
                 work.papx.push(run);
             }
+            let run_end = self.end_appended_text();
             if let Some(mut run) = joined {
                 run.start = cursor;
-                run.end = cursor + rest * 2;
+                run.end = run_end;
                 self.papx.push(run.clone());
                 work.papx.push(run);
             }

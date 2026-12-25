@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
 - ODP and FODP users can rotate and mirror shapes and pictures and set the dash, arrowheads, caps, joins, color, width and opacity of their lines. `x`, `y`, `width` and `height` of a turned object describe the box before the turn, and dumps replay turned text boxes with their lines.
@@ -880,6 +881,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- New DOC files have default tab stops every half inch, so Word shows the gap after list numbers and at tabs. In a DOC created by an older version, set `defaultTabStop` to `36pt`.
+- Text, links, fields and pictures that Litchi puts into a DOC paragraph no longer end the paragraph in Word, also after find and replace. In documents with headers, notes, comments or text boxes, Word shows the last body paragraph with its own formatting. DOC files edited with an older version show extra paragraphs in Word; the next change of text or formatting with this version repairs them.
 - An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
 - Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.

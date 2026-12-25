@@ -1,6 +1,8 @@
 //! Rich text formatting on shapes, paragraphs, runs and table cells, staged
 //! through the native `set_text_properties` edits of both PPTX owners.
+pub(in crate::format::pptx) mod glyph;
 mod paragraph;
+pub(in crate::format::pptx) mod picture_fill;
 use super::{Commit, Editable, Pptx, Proof, allocation, bound, error, validate_text};
 use crate::format::pptx::Nav;
 use crate::format::pptx::node::Item;
@@ -10,7 +12,7 @@ use crate::format::pptx::spec::{
 use crate::registry::{Operation, Table};
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
-use crate::value::{Base, Scalar};
+use crate::value::{Base, Color, ColorContext, Scalar};
 use crate::{Code, Props, Result};
 use litchi_core::Position;
 use litchi_drawingml::geom::Preset;
@@ -19,9 +21,11 @@ use litchi_drawingml::text::{
     Alignment, Anchor, Autofit, Columns, Direction, Strike, TextPoint, Underline, Wrap,
 };
 use litchi_pptx::opened::{
-    CellFill, CellMargin, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
+    CellFill, CellMargin, CellStyle, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
 };
-use litchi_pptx::opened::{CharacterFormat, DrawingFormat, ParagraphFormat, TextFrameFormat};
+use litchi_pptx::opened::{
+    CharacterFormat, DrawingFormat, ParagraphFormat, ShapeStyle, TextFrameFormat,
+};
 pub(super) use paragraph::Tab;
 use paragraph::{line_spacing, list_style, tab_stops};
 use std::collections::HashSet;
@@ -33,6 +37,11 @@ pub(super) enum TextKind {
     Paragraph,
     Run,
     Cell,
+}
+
+/// Whether the markup of a shape or table fills something with an image.
+pub(super) fn holds_image(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"blipFill").is_some()
 }
 
 fn kind_of(name: &str) -> Option<TextKind> {
@@ -88,8 +97,11 @@ pub(in crate::format::pptx) struct TextValues {
     pub(super) include_paragraph_mark: bool,
     tabs: Option<Box<[Tab]>>,
     frame: TextFrameFormat,
-    drawing: DrawingFormat,
+    drawing: Option<Box<DrawingFormat>>,
     style: Option<Box<super::super::style::Assignments>>,
+    glyph: Option<Box<glyph::Glyph>>,
+    picture: Option<Box<picture_fill::Assignments>>,
+    cell_style: Option<Box<CellStyle>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -164,16 +176,25 @@ pub(super) const fn border_charge(count: usize) -> usize {
     )>())
 }
 
+// A batch keeps these for each target, thousands for a large table. Box what
+// few edits assign.
+const _: () = assert!(size_of::<TextValues>() <= 592);
+
 impl TextValues {
     pub(in crate::format::pptx) fn take_geometry(&mut self) -> Option<Preset> {
         self.geometry.take()
     }
 
     pub(in crate::format::pptx) fn is_empty(&self) -> bool {
-        self.shape_fill.is_none() && self.is_empty_except_shape_fill()
+        self.shape_fill.is_none() && !self.has_extended_format() && self.has_no_plain_format()
     }
 
-    pub(super) fn is_empty_except_shape_fill(&self) -> bool {
+    /// Whether every assignment is made in the shape's own properties.
+    pub(super) fn leaves_text(&self) -> bool {
+        !self.has_separate_text() && !self.has_paragraph_or_language() && self.has_no_plain_format()
+    }
+
+    fn has_no_plain_format(&self) -> bool {
         self.text.is_none()
             && self.bold.is_none()
             && self.italic.is_none()
@@ -181,7 +202,6 @@ impl TextValues {
             && self.color.is_none()
             && self.font.is_none()
             && self.latin.is_none()
-            && !self.has_extended_format()
             && self.align.is_none()
             && self.underline.is_none()
             && self.strike.is_none()
@@ -218,7 +238,15 @@ impl TextValues {
         format.east_asian = self.east_asian.as_ref().map(|v| v.as_deref());
         format.complex_script = self.complex_script.as_ref().map(|v| v.as_deref());
         format.language = self.language.as_ref().map(|v| v.as_deref());
+        if let Some(glyph) = &self.glyph {
+            format.glyphs = Some(glyph.format());
+        }
         format
+    }
+
+    fn leaves_drawing(&self) -> bool {
+        let drawing = self.drawing.as_deref();
+        drawing.is_none_or(|drawing| *drawing == DrawingFormat::default())
     }
 
     fn has_extended_format(&self) -> bool {
@@ -226,11 +254,16 @@ impl TextValues {
     }
 
     fn has_separate_format(&self) -> bool {
-        self.style.is_some()
+        self.style.is_some() || self.picture.is_some() || self.has_separate_text()
+    }
+
+    fn has_separate_text(&self) -> bool {
+        self.glyph.is_some()
+            || self.cell_style.is_some()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
-            || self.drawing != DrawingFormat::default()
+            || !self.leaves_drawing()
             || self.frame != TextFrameFormat::default()
             || self.east_asian.is_some()
             || self.complex_script.is_some()
@@ -248,15 +281,72 @@ impl TextValues {
         self.color.flatten().is_some()
     }
 
-    pub(super) fn has_shape_fill(&self) -> bool {
-        self.shape_fill.is_some()
+    /// Whether the edit needs the opened package, which owns the image
+    /// parts: it assigns a picture fill, or its fill replaces the one in
+    /// the shape `xml`.
+    pub(in crate::format::pptx) fn edits_images(&self, xml: &[u8]) -> bool {
+        self.edits_images_of(|| holds_image(xml))
+    }
+
+    /// [`Self::edits_images`], for a target that knows whether its markup
+    /// holds an image.
+    pub(super) fn edits_images_of(&self, holds_image: impl FnOnce() -> bool) -> bool {
+        let paints = self.fill.is_some()
+            || self.shape_fill.is_some()
+            || self.style.as_ref().is_some_and(|style| {
+                style.value.gradient.is_some() || style.value.pattern.is_some()
+            });
+        self.picture.is_some() || (paints && holds_image())
+    }
+
+    pub(super) fn assigns_cell_fill(&self) -> bool {
+        self.fill.is_some()
+    }
+
+    /// Whether the shape's own properties change, rather than its text.
+    pub(super) fn paints_shape(&self) -> bool {
+        self.shape_fill.is_some() || self.style.is_some() || self.picture.is_some()
+    }
+
+    /// Whether the change is only known once the edit is made: the reader's
+    /// model of the text does not tell it.
+    pub(super) fn changes_at_commit(&self) -> bool {
+        self.has_extended_format()
+    }
+
+    /// Whether the separate formats among these assignments can be made
+    /// along with other edits. An assignment that the present content of the
+    /// target may refuse goes alone, so that the refusal names its key.
+    fn joins_edits(&self) -> bool {
+        let mut frame = self.frame;
+        frame.warp = None;
+        let mut character = self.character;
+        character.baseline = None;
+        let three_d = |style: &ShapeStyle| {
+            let mut other = style.clone();
+            other.three_d = Default::default();
+            other == ShapeStyle::default() && style.three_d.lighting != Some(None)
+        };
+        self.adjustments.is_none()
+            && self.span == [None; 2]
+            && self.borders.is_empty()
+            && self.leaves_drawing()
+            && self.east_asian.is_none()
+            && self.complex_script.is_none()
+            && frame == TextFrameFormat::default()
+            && character == CharacterFormat::default()
+            && self
+                .style
+                .as_ref()
+                .is_none_or(|style| three_d(&style.value))
+            && self.picture.as_ref().is_none_or(|picture| picture.is_new())
     }
 
     /// Whether a coalesced formatting run can stage these assignments and
     /// leave cell properties and geometry on their dedicated routes.
     pub(in crate::format::pptx) fn coalescible(&self) -> bool {
         !self.is_empty()
-            && !self.has_separate_format()
+            && self.joins_edits()
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
@@ -265,10 +355,18 @@ impl TextValues {
 
     /// Whether a coalesced run can stage these table-cell assignments:
     /// [`Self::coalescible`]'s and the cell's fill, anchor and
-    /// insets, whose change the leaf reports.
+    /// insets, whose change the leaf reports. An opacity depends on the
+    /// fill the cell already has unless the same edit gives it a color.
     pub(in crate::format::pptx) fn cell_coalescible(&self) -> bool {
+        let colored = !matches!(self.fill, None | Some(None | Some(CellFill::None)));
         !self.is_empty()
             && self.span == [None; 2]
+            && self.picture.as_ref().is_none_or(|picture| picture.is_new())
+            && (colored
+                || !self
+                    .cell_style
+                    .as_ref()
+                    .is_some_and(|style| matches!(style.opacity, Some(Some(_)))))
             && self.shape_fill.is_none()
             && self.geometry.is_none()
     }
@@ -366,6 +464,8 @@ impl TextValues {
             .saturating_add(self.tabs.as_deref().map_or(0, size_of_val))
             .saturating_add(self.adjustments.as_ref().map_or(0, |a| a.bytes))
             .saturating_add(self.style.as_ref().map_or(0, |s| s.bytes))
+            .saturating_add(self.picture.as_ref().map_or(0, |p| p.charge()))
+            .saturating_add(self.glyph.as_ref().map_or(0, |g| g.charge()))
             .saturating_add(border_charge(self.borders.len()))
             .saturating_add(FORMAT_BYTES)
     }
@@ -376,8 +476,13 @@ impl TextValues {
             .with_kind_position()
             .with_character_format(self.character())
             .with_text_frame(self.frame)
-            .with_drawing_format(self.drawing)
             .with_paragraph_format(self.paragraph);
+        if let Some(drawing) = &self.drawing {
+            properties = properties.with_drawing_format(**drawing);
+        }
+        if let Some(style) = &self.cell_style {
+            properties = properties.with_cell_style(style);
+        }
         if self.include_paragraph_mark {
             properties = properties.with_empty_paragraph_mark();
         }
@@ -389,6 +494,9 @@ impl TextValues {
         }
         if let Some(style) = &self.style {
             properties = properties.with_shape_style(&style.value);
+        }
+        if let Some(picture) = &self.picture {
+            properties = properties.with_picture_fill(picture.value());
         }
         if let Some(text) = &self.text {
             properties = properties.with_text(text);
@@ -483,8 +591,18 @@ impl TextValues {
             TextSetter::AutoFit => self.frame.autofit.is_some(),
             TextSetter::FontScale => self.frame.font_scale.is_some(),
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
+            TextSetter::TextWarp => self.frame.warp.is_some(),
+            TextSetter::TextFill => self.glyph.as_ref().is_some_and(|g| g.has_fill()),
+            TextSetter::CellOpacity => self
+                .cell_style
+                .as_ref()
+                .is_some_and(|s| s.opacity.is_some()),
+            TextSetter::CellBevel => self.cell_style.as_ref().is_some_and(|s| s.bevel.is_some()),
+            TextSetter::Picture(part) => self.picture.as_ref().is_some_and(|p| p.has(part)),
+            TextSetter::TextOutline(part) => self.glyph.as_ref().is_some_and(|g| g.has(part)),
+            TextSetter::Script(_) => self.character.baseline.is_some(),
             TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
-            TextSetter::Drawing(key) => key.assigned(&self.drawing),
+            TextSetter::Drawing(key) => self.drawing.as_deref().is_some_and(|d| key.assigned(d)),
             TextSetter::Align => self.align.is_some(),
             TextSetter::Fill => self.fill.is_some(),
             TextSetter::Underline => self.underline.is_some(),
@@ -912,8 +1030,81 @@ impl TextValues {
                     _ => unreachable!("text frame registry type"),
                 });
             },
+            TextSetter::TextFill => {
+                let color = match value {
+                    Some(Scalar::Text(text)) => {
+                        if self.glyph.get_or_insert_default().stage_fill(text)? {
+                            return Ok(());
+                        }
+                        let color = Color::parse(text.trim(), ColorContext::Drawing)
+                            .map_err(|_| invalid_format())?;
+                        Some(Scalar::Color(color))
+                    },
+                    None => None,
+                    _ => unreachable!("text coercion"),
+                };
+                self.stage(TextSetter::Color, color, limits)?;
+            },
+            TextSetter::CellOpacity => {
+                let opacity = match value {
+                    None => None,
+                    Some(Scalar::Number(n)) if (0.0..=1.0).contains(&n) => {
+                        Some((n * 100_000.0).round() as u32)
+                    },
+                    Some(Scalar::Number(n)) if (2.0..=100.0).contains(&n) => {
+                        Some((n * 1000.0).round() as u32)
+                    },
+                    _ => {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "use an opacity from 0 to 1, or a percentage from 2 to 100",
+                        ));
+                    },
+                };
+                self.cell_style.get_or_insert_default().opacity = Some(opacity);
+            },
+            TextSetter::CellBevel => {
+                let text = match value {
+                    Some(Scalar::Text(text)) if !text.trim().eq_ignore_ascii_case("none") => {
+                        Some(text.trim())
+                    },
+                    _ => None,
+                };
+                let bevel = text.map(|text| {
+                    super::super::style::bevel(text).ok_or_else(|| {
+                        error(
+                            Code::InvalidValue,
+                            "use a bevel preset such as circle, or preset-widthPt-heightPt",
+                        )
+                    })
+                });
+                self.cell_style.get_or_insert_default().bevel = Some(bevel.transpose()?);
+            },
+            TextSetter::Picture(part) => {
+                self.picture
+                    .get_or_insert_default()
+                    .stage(part, value, limits)?;
+            },
+            TextSetter::TextOutline(part) => {
+                self.glyph
+                    .get_or_insert_default()
+                    .stage_outline(part, value)?;
+            },
+            TextSetter::Script(offset) => {
+                self.character.baseline = Some(match value {
+                    Some(Scalar::Bool(true)) => Some(offset),
+                    _ => None,
+                });
+            },
+            TextSetter::TextWarp => {
+                self.frame.warp = Some(match value {
+                    Some(Scalar::Text(v)) => super::super::style::text_warp(v.trim())?,
+                    None => None,
+                    _ => unreachable!("text frame registry type"),
+                });
+            },
             TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
-            TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
+            TextSetter::Drawing(key) => key.stage(self.drawing.get_or_insert_default(), value)?,
             TextSetter::ShapeFill if matches!(value, Some(Scalar::Text(text)) if super::paint::is_gradient(text)) =>
             {
                 self.style
@@ -1029,12 +1220,11 @@ pub(in crate::format::pptx) fn shape_fill(text: &str) -> Result<ShapeFill> {
     if text.trim().eq_ignore_ascii_case("none") {
         return Ok(ShapeFill::None);
     }
-    let color =
-        crate::value::Color::parse(text, crate::value::ColorContext::Drawing).map_err(|_| {
-            error(Code::InvalidValue, "a shape fill is `none` or a colour")
-                .with_property_wire("fill")
-                .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
-        })?;
+    let color = Color::parse(text, ColorContext::Drawing).map_err(|_| {
+        error(Code::InvalidValue, "a shape fill is `none` or a colour")
+            .with_property_wire("fill")
+            .with_suggestion("use none, a hex colour such as 1F4E79, or a colour name")
+    })?;
     let (color, alpha) = rgb(&color).map_err(|error| error.with_property_wire("fill"))?;
     Ok(match alpha {
         Some(a) => ShapeFill::Rgba(color, a),
@@ -1084,7 +1274,7 @@ fn font_size(points: f64) -> Result<u32> {
     Ok(hundredths as u32)
 }
 
-fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
+fn rgb(color: &Color) -> Result<(Rgb, Option<u8>)> {
     match color.base() {
         Base::Rgb(value) if color.transforms().is_empty() => Ok((
             Rgb([value.red(), value.green(), value.blue()]),
@@ -1100,7 +1290,7 @@ fn rgb(color: &crate::value::Color) -> Result<(Rgb, Option<u8>)> {
 
 /// A table cell fill colour: RGB, or a theme colour without
 /// transforms.
-pub(in crate::format::pptx) fn cell_fill(color: &crate::value::Color) -> Result<CellFill> {
+pub(in crate::format::pptx) fn cell_fill(color: &Color) -> Result<CellFill> {
     if let Base::Scheme(scheme) = color.base()
         && color.transforms().is_empty()
     {
@@ -1452,7 +1642,18 @@ impl Pptx {
                 let axis = match refusal.operation() {
                     "merge_table_rows" => 1,
                     "merge_table_columns" => 0,
-                    _ => return err,
+                    // A refused opacity, bevel or picture names its key.
+                    refused => {
+                        let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
+                            CELL_WRITE_TABLE
+                                .lookup(key)
+                                .is_some_and(|(_, entry)| entry.spec.name == refused)
+                        });
+                        return match key {
+                            Some(key) => err.with_property_wire(key),
+                            None => err,
+                        };
+                    },
                 };
                 // Report the caller's span key, including the neighbour-count spelling.
                 let axis = if values.span[axis].is_some() {
@@ -1482,6 +1683,42 @@ impl Pptx {
         self.commit_story_text_edits(groups, &[], limits)
     }
 
+    /// Whether one of the edits adds or removes an image part.
+    fn edits_images(&self, groups: &[(usize, Vec<TextAssignment<'_>>)]) -> Result<bool> {
+        for (slide, edits) in groups {
+            if edits.iter().any(TextAssignment::has_picture) {
+                return Ok(true);
+            }
+            if !edits.iter().any(TextAssignment::paints) {
+                continue;
+            }
+            let Some(scene) = self.slide_scene(*slide)? else {
+                continue;
+            };
+            let mut shapes: Vec<usize> = edits
+                .iter()
+                .filter(|edit| edit.paints())
+                .filter_map(|edit| match edit.target() {
+                    TextTarget::Shape { shape }
+                    | TextTarget::Cell { shape, .. }
+                    | TextTarget::CellMerge { shape, .. } => Some(shape.get()),
+                    _ => None,
+                })
+                .collect();
+            shapes.dedup();
+            for shape in shapes {
+                let Ok(Some(shape)) = scene.shape(Position::new(shape)) else {
+                    continue;
+                };
+                let xml = shape.view().xml().map_err(super::native_error)?;
+                if holds_image(xml) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Publish slide-grouped text edits and notes-page text edits through
     /// one native edit. Notes pages are edited on the eager package: a
     /// source-backed presentation with notes edits is materialized first,
@@ -1497,7 +1734,7 @@ impl Pptx {
         let native_limit = super::native_snapshot_budget(limits);
         let mut operations = 0;
         let materialized = match (&source, notes.is_empty()) {
-            (Editable::Source(package), false) => {
+            (Editable::Source(package), no_notes) if !no_notes || self.edits_images(groups)? => {
                 let bytes = package.to_bytes()?;
                 Some(super::super::eager_package_from_source(
                     bytes,

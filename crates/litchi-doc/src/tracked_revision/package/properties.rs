@@ -153,6 +153,7 @@ impl RevisionEditor {
             });
             cursor += length;
         }
+        let run_end = candidate.end_appended_text();
         insert_piece(&mut candidate.pieces, at, added, fc)?;
         candidate.shift_cp_tables(at, 0, added)?;
         candidate.main_ccp = candidate
@@ -168,7 +169,7 @@ impl RevisionEditor {
         }
         let covered = paragraph.map(|mut run| {
             run.start = fc;
-            run.end = cursor;
+            run.end = run_end;
             run
         });
         candidate.finish_append(appending, covered.into_iter().collect())?;

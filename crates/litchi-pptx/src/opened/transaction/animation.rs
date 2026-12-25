@@ -1,12 +1,15 @@
 //! Edit the main animation sequence on physical slide bytes.
 mod change;
 mod index;
+mod media;
 mod splice;
+mod tags;
 use super::Edit;
 use crate::animations::unsupported;
 use crate::animations::{self, Limits, Playback, Sequence};
 use crate::opened::xml;
 use crate::{Error, Result};
+pub use media::{MediaPlayback, MediaPlaybackChange};
 use std::collections::{BTreeSet, HashMap};
 
 fn read(xml: &[u8], limits: Limits) -> Result<(Vec<Playback>, String)> {
@@ -43,6 +46,7 @@ fn replace(
     old: &[Playback],
     next: &[Playback],
     limits: Limits,
+    media: bool,
 ) -> Result<Vec<u8>> {
     let start = crate::presentation::transition::timing_position(xml)?;
     if !xml[start..].starts_with(raw.as_bytes()) {
@@ -62,7 +66,7 @@ fn replace(
         animations::render(&added, limits.max_output_bytes)?.into_bytes()
     } else {
         index::Index::read(raw.as_bytes())
-            .and_then(|ix| ix.splice(old, kept, &added, &all, limits.max_output_bytes))
+            .and_then(|ix| ix.splice(old, kept, &added, &all, limits.max_output_bytes, media))
             .map_err(index::Issue::error)?
     };
     if xml.len() - raw.len() + replacement.len() > limits.max_output_bytes {
@@ -161,6 +165,17 @@ impl Edit {
         if old == effects {
             return Ok(false);
         }
+        self.refuse_protected()?;
+        let xml = replace(owner.blob(), &raw, &old, effects, limits, false)?;
+        crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
+        self.working
+            .get_part_mut(&selected.part_name)?
+            .set_blob(xml);
+        self.preserve_timing(&selected.part_name);
+        Ok(true)
+    }
+
+    fn refuse_protected(&self) -> Result<()> {
         let main = self
             .working
             .get_part(&self.source_ref()?.presentation_name)?;
@@ -176,13 +191,7 @@ impl Edit {
                 "the presentation is modification protected",
             ));
         }
-        let xml = replace(owner.blob(), &raw, &old, effects, limits)?;
-        crate::shape::Scene::read(&xml, self.semantic_limits().shape())?;
-        self.working
-            .get_part_mut(&selected.part_name)?
-            .set_blob(xml);
-        self.preserve_timing(&selected.part_name);
-        Ok(true)
+        Ok(())
     }
 
     // Call only after the final slide payload has passed a complete scene
@@ -205,14 +214,22 @@ pub(in crate::opened) fn remove(
         max_output_bytes: max.min(Limits::DEFAULT.max_output_bytes),
         ..Limits::DEFAULT
     };
+    // The player of a removed clip goes before the effects of the shapes.
+    let detached = media::detach(xml, candidate, ids, limits)?;
+    let (xml, candidate) = detached
+        .as_ref()
+        .map_or((xml, candidate), |(xml, candidate)| (xml, candidate));
     let (old, raw) = read(xml, limits)?;
     let mut next = old.clone();
     let len = next.len();
     next.retain(|e| !ids.contains(&e.timing.shape_id));
     if len == next.len() {
-        return Err(unsupported());
+        return match detached {
+            Some((_, candidate)) => Ok(candidate),
+            None => Err(unsupported()),
+        };
     }
-    replace(candidate, &raw, &old, &next, limits)
+    replace(candidate, &raw, &old, &next, limits, true)
 }
 
 pub(super) fn copy(
@@ -242,7 +259,7 @@ pub(super) fn copy(
             next.push(e);
         }
     }
-    *dest = replace(dest, &raw, &old, &next, limits)?;
+    *dest = replace(dest, &raw, &old, &next, limits, false)?;
     Ok(true)
 }
 

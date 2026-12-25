@@ -282,6 +282,8 @@ impl RevisionEditor {
             if run.grpprl != original.grpprl {
                 return Ok(false);
             }
+            // A run inside the paragraph keeps its end past the piece.
+            let limit = if end <= mark { run.end } else { limit };
             spans.push((start, begin, limit, slot));
             cp = end;
         }
