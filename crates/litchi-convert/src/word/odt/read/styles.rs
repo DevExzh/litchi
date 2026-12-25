@@ -91,6 +91,12 @@ pub(super) fn border(value: &str) -> Option<Border> {
         "outset" => BorderStyle::Outset,
         _ => return None,
     };
+    // ODF gives the width of the whole border, Word that of one line of it.
+    let width = if style == BorderStyle::Double {
+        width / 3
+    } else {
+        width
+    };
     Some(Border {
         style,
         width: u8::try_from((width.saturating_mul(8).saturating_add(6350)) / 12700).ok()?,

@@ -278,7 +278,12 @@ impl Rendering {
         } else {
             !self.binary && t.grid == [0, 0] && t.rows.len() == 1
         };
-        if !shape || t.props != super::super::cells::table().props {
+        // The short cell texts fit either column layout.
+        let props = TableProps {
+            fixed_layout: t.props.fixed_layout,
+            ..super::super::cells::table().props
+        };
+        if !shape || t.props != props {
             return false;
         }
         t.rows.iter().all(|row| {

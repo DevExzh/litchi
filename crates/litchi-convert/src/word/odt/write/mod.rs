@@ -183,6 +183,9 @@ struct Writer<'d, 'r, 'o> {
     changes: String,
     change_id: usize,
     list_id: usize,
+    /// The last list written for each instance. The next one in the same
+    /// story continues its numbers, also from one table cell to another.
+    lists: HashMap<(Story, usize), usize>,
     table_id: usize,
     toc_id: usize,
     paragraph_counts: HashMap<Story, usize>,
@@ -227,6 +230,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             changes: String::new(),
             change_id: 0,
             list_id: 0,
+            lists: HashMap::new(),
             table_id: 0,
             toc_id: 0,
             paragraph_counts: HashMap::new(),

@@ -5,6 +5,7 @@ use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::cascade::Cascade;
+use crate::word::loss::Ledger;
 use crate::word::{inline_props, model::*};
 use litchi_core::{FileFormat, RGBColor};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -116,6 +117,30 @@ impl Resources {
             self.color(color);
         }
     }
+    fn shading(&mut self, shading: Option<Shading>) {
+        let Some(shading) = shading else { return };
+        for color in [shading.color, shading.fill].into_iter().flatten() {
+            self.color(color);
+        }
+    }
+    fn borders(&mut self, borders: &TableBorders) {
+        for border in [
+            borders.top,
+            borders.left,
+            borders.bottom,
+            borders.right,
+            borders.inside_horizontal,
+            borders.inside_vertical,
+        ] {
+            if let Some(color) = border.and_then(|border| border.color) {
+                self.color(color);
+            }
+        }
+    }
+    fn table(&mut self, props: &TableProps) {
+        self.borders(&props.borders);
+        self.shading(props.shading);
+    }
     fn blocks(&mut self, blocks: &[Block]) {
         for b in blocks {
             match b {
@@ -138,24 +163,11 @@ impl Resources {
                     }
                 },
                 Block::Table(t) => {
+                    self.table(&t.props);
                     for row in &t.rows {
                         for c in &row.cells {
-                            for b in [
-                                c.props.borders.top,
-                                c.props.borders.left,
-                                c.props.borders.bottom,
-                                c.props.borders.right,
-                            ]
-                            .into_iter()
-                            .flatten()
-                            {
-                                if let Some(color) = b.color {
-                                    self.color(color);
-                                }
-                            }
-                            if let Some(col) = c.props.shading.and_then(background) {
-                                self.color(col);
-                            }
+                            self.borders(&c.props.borders);
+                            self.shading(c.props.shading);
                             self.blocks(&c.blocks);
                         }
                     }
@@ -179,6 +191,9 @@ impl Resources {
         for s in &d.styles {
             r.run(&s.run);
             r.paragraph(&s.paragraph);
+            if let Some(table) = &s.table {
+                r.table(table);
+            }
         }
         for l in &d.numbering.definitions {
             for level in &l.levels {
@@ -214,6 +229,7 @@ struct Writer<'a, 'r, 'o> {
     out: &'r mut LimitedOutput,
     res: Resources,
     cascade: Cascade<'a>,
+    lost: Ledger,
     fields: Vec<bool>,
     comments: HashSet<usize>,
     notes: BTreeSet<(bool, usize)>,
@@ -233,6 +249,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             out,
             res: Resources::collect(doc, extra),
             cascade: Cascade::new(doc),
+            lost: Ledger::default(),
             fields: Vec::new(),
             comments: HashSet::new(),
             notes: BTreeSet::new(),
@@ -469,6 +486,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         if self.comments.len() != doc.comments.len() {
             self.loss(Category::Comments)?;
         }
+        self.lost.report(self.rec)?;
         self.raw("}")
     }
 

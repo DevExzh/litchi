@@ -278,7 +278,8 @@ fn paragraph_border(border: PapBorder) -> Option<Border> {
     let style = match border.style {
         PapBorderStyle::None => return None,
         PapBorderStyle::Single => BorderStyle::Single,
-        PapBorderStyle::Thick => BorderStyle::Thick,
+        // The code for a thin line.
+        PapBorderStyle::Thick => BorderStyle::Hairline,
         PapBorderStyle::Double => BorderStyle::Double,
         PapBorderStyle::Dotted => BorderStyle::Dotted,
         PapBorderStyle::Dashed => BorderStyle::Dashed,
@@ -317,7 +318,8 @@ pub(super) fn table_border(border: TapBorder) -> Option<Border> {
     let style = match border.border_type {
         BorderType::None => return None,
         BorderType::Single => BorderStyle::Single,
-        BorderType::Thick => BorderStyle::Thick,
+        // The code for a thin line.
+        BorderType::Thick => BorderStyle::Hairline,
         BorderType::Double => BorderStyle::Double,
         BorderType::Dotted => BorderStyle::Dotted,
         BorderType::Dashed => BorderStyle::Dashed,

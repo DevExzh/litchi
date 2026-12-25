@@ -275,7 +275,6 @@ impl Writer<'_, '_, '_> {
 pub(super) struct Lists {
     instance: Option<usize>,
     items: Vec<&'static str>,
-    previous: HashMap<usize, usize>,
 }
 
 impl Lists {
@@ -296,6 +295,7 @@ impl Lists {
         &mut self,
         w: &mut Writer<'_, '_, '_>,
         out: &mut String,
+        story: Story,
         reference: Option<NumberingRef>,
         loc: Location,
     ) -> Result<()> {
@@ -333,7 +333,7 @@ impl Lists {
                     w.list_id += 1;
                     attr(out, "text:style-name", name);
                     attr(out, "xml:id", &format!("list{}", w.list_id));
-                    if let Some(id) = self.previous.insert(i, w.list_id) {
+                    if let Some(id) = w.lists.insert((story, i), w.list_id) {
                         attr(out, "text:continue-list", &format!("list{id}"));
                     }
                 }

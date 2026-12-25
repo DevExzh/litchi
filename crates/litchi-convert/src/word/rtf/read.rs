@@ -2,6 +2,7 @@
 //! before projecting paragraphs into Word blocks.
 
 use super::format::{Styles, rgb};
+use super::table_props;
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::{
@@ -1522,28 +1523,25 @@ fn table(
     let mut table = crate::word::cells::table();
     table.props.bidi_visual = t.direction() == Some(r::TextDirection::RightToLeft);
     for (idx, row) in t.rows().iter().enumerate() {
-        let g = row.geometry();
-        if *row.padding() != Default::default()
-            || *row.spacing() != Default::default()
-            || *row.cell_defaults() != Default::default()
-            || *row.positioning() != Default::default()
-            || *row.borders() != Default::default()
-            || row.shading() != Default::default()
-            || row.banding() != Default::default()
-            || row.autoformat_flags() != Default::default()
-            || row.revision() != Default::default()
-            || row.table_rsid().is_some()
-            || row.layout().keep_with_following
-            || row.layout().alignment.is_some()
-            || g.preferred_width().is_some()
-            || g.leading_invisible_width().is_some()
-            || g.trailing_invisible_width().is_some()
-            || g.indent().is_some()
-            || g.half_gap_twips().is_some_and(|v| v != 0)
-            || g.left_edge_twips().is_some_and(|v| v != 0)
-            || g.auto_fit()
-            || row.direction().is_some_and(|d| Some(d) != t.direction())
+        let style = table.props.style;
+        let props = table_props::row(row, source.raw());
+        if idx == 0 {
+            table.props = TableProps {
+                bidi_visual: table.props.bidi_visual,
+                cell_margins: table.props.cell_margins,
+                style,
+                ..props
+            };
+        } else if (TableProps {
+            bidi_visual: table.props.bidi_visual,
+            cell_margins: table.props.cell_margins,
+            style,
+            ..props
+        }) != table.props
         {
+            rec.degraded(Category::Tables, Location::Document, Reason::Approximated)?;
+        }
+        if table_props::has_unmapped(row, t.direction()) {
             unsupported(rec, Category::Tables)?;
         }
         budget.reserve(&mut table.rows, 1)?;
@@ -1565,19 +1563,14 @@ fn table(
         let mut previous = row.geometry().left_edge_twips().unwrap_or(0);
         for c in row.cells() {
             let shade = c.shading();
-            if *c.padding() != Default::default()
-                || *c.spacing() != Default::default()
+            if *c.spacing() != Default::default()
                 || c.preferred_width().is_some()
                 || c.revision().is_some()
                 || c.layout().hide_mark
-                || c.layout().text_flow.is_some()
                 || c.borders().upper_left_to_lower_right.is_some()
                 || c.borders().upper_right_to_lower_left.is_some()
-                || shade.amount.is_some()
                 || shade.raw_amount.is_some()
                 || shade.raw_nil
-                || shade.foreground_color.is_some()
-                || shade.pattern.is_some()
                 || shade.pattern_index.is_some()
             {
                 unsupported(rec, Category::Tables)?;
@@ -1604,27 +1597,8 @@ fn table(
                 continue;
             }
             let layout = c.layout();
-            let gap = g.half_gap_twips().map(i32::from);
-            let padding =
-                |edge: litchi_rtf::table::TableSideDistance,
-                 inherited: litchi_rtf::table::TableSideDistance| {
-                    let side = if edge.value.is_some() || edge.unit.is_some() {
-                        edge
-                    } else {
-                        inherited
-                    };
-                    match side.unit {
-                        Some(r::TableDistanceUnit::Null) => Some(0),
-                        _ => side.value.map(i32::from),
-                    }
-                };
             let props = CellProps {
-                margins: CellMargins {
-                    left: padding(c.padding().left, row.padding().left).or(gap),
-                    right: padding(c.padding().right, row.padding().right).or(gap),
-                    top: padding(c.padding().top, row.padding().top),
-                    bottom: padding(c.padding().bottom, row.padding().bottom),
-                },
+                margins: table_props::cell_margins(row, c),
                 width,
                 grid_span: 1,
                 vertical_merge: c.merge().vertical.map(|v| match v {
@@ -1636,41 +1610,11 @@ fn table(
                     r::TableCellVerticalAlignment::Center => CellVerticalAlign::Center,
                     r::TableCellVerticalAlignment::Bottom => CellVerticalAlign::Bottom,
                 }),
-                borders: TableBorders {
-                    top: c
-                        .borders()
-                        .top
-                        .as_ref()
-                        .and_then(|v| cell_border(v, source.raw())),
-                    bottom: c
-                        .borders()
-                        .bottom
-                        .as_ref()
-                        .and_then(|v| cell_border(v, source.raw())),
-                    left: c
-                        .borders()
-                        .left
-                        .as_ref()
-                        .and_then(|v| cell_border(v, source.raw())),
-                    right: c
-                        .borders()
-                        .right
-                        .as_ref()
-                        .and_then(|v| cell_border(v, source.raw())),
-                    ..Default::default()
-                },
-                shading: c
-                    .shading()
-                    .background_color
-                    .and_then(|v| rgb(source.raw(), v))
-                    .map(|fill| Shading {
-                        color: None,
-                        fill: Some(fill),
-                        pattern: ShadingPattern(0),
-                    }),
+                borders: table_props::cell_borders(row, c, source.raw()),
+                shading: table_props::cell_shading(c, source.raw()),
+                text_direction: layout.text_flow.and_then(table_props::text_direction),
                 fit_text: layout.fit_text,
                 no_wrap: layout.no_wrap,
-                ..Default::default()
             };
             let mut blocks = Vec::new();
             budget.reserve(&mut blocks, c.paragraphs().len().max(1))?;
@@ -1954,46 +1898,6 @@ fn section_props(
         *slot = Some(blocks);
     }
     Ok(())
-}
-
-fn cell_border(b: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
-    use r::BorderStyle as B;
-    let style = match b.style {
-        B::None => return None,
-        B::Single => BorderStyle::Single,
-        B::Double => BorderStyle::Double,
-        B::Dotted => BorderStyle::Dotted,
-        B::Dashed => BorderStyle::Dashed,
-        B::DashSmallGap => BorderStyle::DashSmallGap,
-        B::Thick => BorderStyle::Thick,
-        B::DotDash => BorderStyle::DotDash,
-        B::DotDotDash => BorderStyle::DotDotDash,
-        B::Triple => BorderStyle::Triple,
-        B::Hairline => BorderStyle::Hairline,
-        B::Wavy => BorderStyle::Wave,
-        B::WavyDouble => BorderStyle::DoubleWave,
-        B::Outset => BorderStyle::Outset,
-        B::Inset => BorderStyle::Inset,
-        B::ThinThickSmall => BorderStyle::ThinThickSmall,
-        B::ThickThinSmall => BorderStyle::ThickThinSmall,
-        B::ThinThickThinSmall => BorderStyle::ThinThickThinSmall,
-        B::ThinThickMedium => BorderStyle::ThinThickMedium,
-        B::ThickThinMedium => BorderStyle::ThickThinMedium,
-        B::ThinThickThinMedium => BorderStyle::ThinThickThinMedium,
-        B::ThinThickLarge => BorderStyle::ThinThickLarge,
-        B::ThickThinLarge => BorderStyle::ThickThinLarge,
-        B::ThinThickThinLarge => BorderStyle::ThinThickThinLarge,
-        B::Embossed => BorderStyle::ThreeDEmboss,
-        B::Engraved => BorderStyle::ThreeDEngrave,
-        B::Striped => BorderStyle::DashDotStroked,
-    };
-    Some(Border {
-        style,
-        width: ((b.width.max(0).saturating_mul(8) + 10) / 20).min(255) as u8,
-        space: (b.space.max(0) / 20).min(31) as u8,
-        color: rgb(raw, b.color_ref),
-        shadow: b.shadow,
-    })
 }
 
 fn info_time(

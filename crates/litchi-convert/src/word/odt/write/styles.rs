@@ -75,7 +75,9 @@ impl Writer<'_, '_, '_> {
         } else {
             format!(
                 "{}pt {line} {}",
-                f32::from(b.width.max(1)) / 8.0,
+                // ODF gives the width of the whole border: two lines and
+                // the gap between them.
+                f32::from(b.width.max(1)) / 8.0 * if line == "double" { 3.0 } else { 1.0 },
                 b.color.map_or_else(|| "#000000".into(), color)
             )
         };

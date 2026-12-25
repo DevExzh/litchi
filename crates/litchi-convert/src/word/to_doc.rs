@@ -31,6 +31,7 @@ use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
 use crate::word::cascade::Cascade;
+use crate::word::loss::Ledger;
 use crate::word::model::{
     Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
     LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
@@ -91,6 +92,7 @@ fn prepare(
         pictures: vec![None; model.images.len()],
         reported: Vec::new(),
         pending_equations: Vec::new(),
+        lost: Ledger::default(),
         comment_ranges: HashMap::new(),
     };
     if !resources.picture_titles.is_empty() {
@@ -147,6 +149,7 @@ fn prepare(
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
+    writer.lost.report(writer.recorder)?;
     // The converted document is authored by litchi, not the source
     // application.
     let mut metadata = litchi_core::Metadata {
@@ -370,6 +373,7 @@ struct Writer<'m, 'r, 'o> {
     pictures: Vec<Option<Option<DocPicture>>>,
     reported: Vec<(Category, Reason)>,
     pending_equations: Vec<PendingEquation>,
+    lost: Ledger,
     comment_ranges: HashMap<usize, (u32, u32)>,
 }
 
@@ -1436,13 +1440,6 @@ fn custom_property_value(
     }
 }
 
-/// The largest row property set kept with its cell borders; a row-end
-/// PAPX must fit one FKP page.
-const MAX_ROW_PROPERTY_BYTES: usize = 400;
-
-/// The widest table the DOC writer's row properties hold.
-const MAX_TABLE_COLUMNS: usize = 20;
-
 /// The most tab stops written per paragraph; a PAPX must fit one FKP page.
 const MAX_TABS: usize = 32;
 
@@ -1632,8 +1629,10 @@ const fn highlight(color: Highlight) -> HighlightColor {
 const fn border_type(style: BorderStyle) -> (BorderType, DocBorderStyle) {
     match style {
         BorderStyle::None => (BorderType::None, DocBorderStyle::None),
-        BorderStyle::Single | BorderStyle::Hairline => (BorderType::Single, DocBorderStyle::Single),
-        BorderStyle::Thick => (BorderType::Thick, DocBorderStyle::Thick),
+        // A thick line is a single line of a larger width.
+        BorderStyle::Single | BorderStyle::Thick => (BorderType::Single, DocBorderStyle::Single),
+        // DOC code 5, a thin line.
+        BorderStyle::Hairline => (BorderType::Thick, DocBorderStyle::Thick),
         BorderStyle::Double => (BorderType::Double, DocBorderStyle::Double),
         BorderStyle::Dotted => (BorderType::Dotted, DocBorderStyle::Dotted),
         BorderStyle::Dashed => (BorderType::Dashed, DocBorderStyle::Dashed),
@@ -1700,36 +1699,5 @@ fn paragraph_border(border: Border) -> DocBorder {
 
 /// The DOC shading pattern of an `ipat` code.
 fn pattern(code: u8) -> DocPattern {
-    const ORDER: [DocPattern; 26] = [
-        DocPattern::Auto,
-        DocPattern::Solid,
-        DocPattern::Percent5,
-        DocPattern::Percent10,
-        DocPattern::Percent20,
-        DocPattern::Percent25,
-        DocPattern::Percent30,
-        DocPattern::Percent40,
-        DocPattern::Percent50,
-        DocPattern::Percent60,
-        DocPattern::Percent70,
-        DocPattern::Percent75,
-        DocPattern::Percent80,
-        DocPattern::Percent90,
-        DocPattern::DarkHorizontal,
-        DocPattern::DarkVertical,
-        DocPattern::DarkReverseDiagonal,
-        DocPattern::DarkDiagonal,
-        DocPattern::DarkCross,
-        DocPattern::DarkDiagonalCross,
-        DocPattern::Horizontal,
-        DocPattern::Vertical,
-        DocPattern::ReverseDiagonal,
-        DocPattern::Diagonal,
-        DocPattern::Cross,
-        DocPattern::DiagonalCross,
-    ];
-    ORDER
-        .get(usize::from(code))
-        .copied()
-        .unwrap_or(DocPattern::Auto)
+    DocPattern::from_u8(code).unwrap_or(DocPattern::Auto)
 }

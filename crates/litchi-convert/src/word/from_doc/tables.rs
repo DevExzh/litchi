@@ -2,8 +2,8 @@
 
 use litchi_doc::Paragraph as DocParagraph;
 use litchi_doc::parts::tap::{
-    CellMergeStatus, TableJustification, TableProperties, TextDirection, VerticalAlignment,
-    VerticalMergeStatus, WidthType,
+    CellMergeStatus, TableJustification, TableProperties, TableWidth, TextDirection,
+    VerticalAlignment, VerticalMergeStatus, WidthType,
 };
 
 use super::stories::Context;
@@ -125,6 +125,8 @@ impl Reader<'_, '_, '_> {
                     && let Some(previous) = model_cells.last_mut()
                 {
                     previous.props.grid_span = previous.props.grid_span.saturating_add(span);
+                    previous.props.borders.right =
+                        cell_properties.borders.right.and_then(props::table_border);
                     if let (Some(width), Some(extra)) =
                         (previous.props.width, cell_width(properties, column))
                     {
@@ -236,7 +238,14 @@ impl Reader<'_, '_, '_> {
                 .cell_boundaries
                 .first()
                 .map(|left| i32::from(*left) + gap)
-                .filter(|indent| *indent != 0),
+                .filter(|indent| *indent != 0)
+                .or(match properties.preferred_indent {
+                    Some(TableWidth {
+                        value,
+                        width_type: WidthType::Twips,
+                    }) if value != 0 => Some(i32::from(value)),
+                    _ => None,
+                }),
             borders: TableBorders {
                 top: border(properties.border_top),
                 left: border(properties.border_left),
@@ -247,9 +256,9 @@ impl Reader<'_, '_, '_> {
             },
             cell_margins: CellMargins {
                 top: None,
-                left: Some(gap).filter(|gap| *gap > 0),
+                left: Some(gap.max(0)),
                 bottom: None,
-                right: Some(gap).filter(|gap| *gap > 0),
+                right: Some(gap.max(0)),
             },
             cell_spacing: properties
                 .cell_spacing
@@ -262,7 +271,7 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-fn width(width: litchi_doc::parts::tap::TableWidth) -> Option<Width> {
+fn width(width: TableWidth) -> Option<Width> {
     match width.width_type {
         WidthType::Auto => Some(Width::Auto),
         WidthType::Twips => Some(Width::Twips(i32::from(width.value))),

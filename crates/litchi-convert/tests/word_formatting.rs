@@ -4,9 +4,10 @@
 
 use litchi_convert::{FileFormat, Options, Report, convert};
 use litchi_docx::compose::{
-    self, Block, Document, Fonts, Inline, LevelAlignment, LevelSuffix, LevelText, ListDefinition,
-    ListInstance, ListKind, ListLevel, NumberFormat, NumberingRef, ParaProps, Paragraph, RunProps,
-    Style, StyleKind,
+    self, Block, Border, BorderStyle, Cell, CellMargins, CellProps, CellVerticalAlign, Document,
+    Fonts, Inline, LevelAlignment, LevelSuffix, LevelText, ListDefinition, ListInstance, ListKind,
+    ListLevel, NumberFormat, NumberingRef, ParaProps, Paragraph, Row, RunProps, Shading,
+    ShadingPattern, Style, StyleKind, Table, TableBorders, TableProps, VerticalMerge,
 };
 
 const FORMATS: [FileFormat; 4] = [
@@ -78,6 +79,28 @@ fn sources(document: &Document) -> [(FileFormat, Vec<u8>); 4] {
     })
 }
 
+fn style(name: &str, kind: StyleKind) -> Style {
+    Style {
+        id: name.into(),
+        name: name.into(),
+        kind,
+        based_on: None,
+        next: None,
+        linked: None,
+        builtin: None,
+        is_default: false,
+        hidden: false,
+        semi_hidden: false,
+        unhide_when_used: false,
+        quick_format: false,
+        locked: false,
+        priority: None,
+        run: RunProps::default(),
+        paragraph: ParaProps::default(),
+        table: None,
+    }
+}
+
 /// A two-level list, and a style with an indent of its own.
 fn list_document() -> Document {
     let level = |format, text, left, first| ListLevel {
@@ -128,26 +151,11 @@ fn list_document() -> Document {
     };
     let mut document = Document::default();
     document.styles.push(Style {
-        id: "Inset".into(),
-        name: "Inset".into(),
-        kind: StyleKind::Paragraph,
-        based_on: None,
-        next: None,
-        linked: None,
-        builtin: None,
-        is_default: false,
-        hidden: false,
-        semi_hidden: false,
-        unhide_when_used: false,
-        quick_format: false,
-        locked: false,
-        priority: None,
-        run: RunProps::default(),
         paragraph: ParaProps {
             indent_left: Some(720),
             ..ParaProps::default()
         },
-        table: None,
+        ..style("Inset", StyleKind::Paragraph)
     });
     document.numbering.definitions.push(ListDefinition {
         id: 7,
@@ -248,6 +256,231 @@ fn list_levels_place_and_format_their_paragraphs_in_every_format() {
                 Some("Symbol"),
                 "{from:?} to {to:?}"
             );
+        }
+    }
+}
+
+const fn line(style: BorderStyle, width: u8) -> Border {
+    Border {
+        style,
+        width,
+        space: 0,
+        color: Some(litchi_core::RGBColor::new(200, 30, 30)),
+        shadow: false,
+    }
+}
+
+/// Three rows whose borders and margins come from a table style and its
+/// parent. The first cell sets its own, and the last column is merged.
+fn table_document() -> Document {
+    let mut document = Document::default();
+    document.styles.push(Style {
+        table: Some(TableProps {
+            borders: TableBorders {
+                top: Some(line(BorderStyle::Double, 6)),
+                left: Some(line(BorderStyle::Single, 8)),
+                bottom: Some(line(BorderStyle::Single, 12)),
+                right: Some(line(BorderStyle::Dotted, 8)),
+                ..TableBorders::default()
+            },
+            cell_margins: CellMargins {
+                left: Some(140),
+                right: Some(160),
+                ..CellMargins::default()
+            },
+            ..TableProps::default()
+        }),
+        ..style("Framed", StyleKind::Table)
+    });
+    document.styles.push(Style {
+        based_on: Some(0),
+        table: Some(TableProps {
+            borders: TableBorders {
+                inside_horizontal: Some(line(BorderStyle::Dashed, 4)),
+                inside_vertical: Some(line(BorderStyle::Single, 4)),
+                ..TableBorders::default()
+            },
+            ..TableProps::default()
+        }),
+        ..style("Framed Grid", StyleKind::Table)
+    });
+    let rows = (0..3)
+        .map(|row| Row {
+            cells: (0..2)
+                .map(|column| {
+                    let mut props = CellProps {
+                        grid_span: 1,
+                        width: Some(2000),
+                        ..CellProps::default()
+                    };
+                    if column == 1 {
+                        props.vertical_merge = Some(if row == 0 {
+                            VerticalMerge::Restart
+                        } else {
+                            VerticalMerge::Continue
+                        });
+                    } else if row == 0 {
+                        props.borders.bottom = Some(line(BorderStyle::Single, 24));
+                        props.margins.left = Some(300);
+                        props.vertical_align = Some(CellVerticalAlign::Bottom);
+                        props.shading = Some(Shading {
+                            color: None,
+                            fill: Some(litchi_core::RGBColor::new(250, 240, 200)),
+                            pattern: ShadingPattern(0),
+                        });
+                    }
+                    Cell {
+                        props,
+                        blocks: vec![Block::Paragraph(paragraph("cell", ParaProps::default()))],
+                    }
+                })
+                .collect(),
+            ..Row::default()
+        })
+        .collect();
+    document.body = vec![
+        Block::Table(Table {
+            props: TableProps {
+                style: Some(1),
+                ..TableProps::default()
+            },
+            grid: vec![2000, 2000],
+            rows,
+        }),
+        Block::Paragraph(paragraph("end", ParaProps::default())),
+    ];
+    document
+}
+
+/// The lines around a cell: its own, or those of the table.
+fn lines(table: &Table, row: usize, column: usize) -> [Option<(BorderStyle, u8)>; 4] {
+    let (own, all) = (
+        table.rows[row].cells[column].props.borders,
+        table.props.borders,
+    );
+    let (last_row, last_column) = (row + 1 == table.rows.len(), column == 1);
+    let inherited = |edge, outer, inside| if edge { outer } else { inside };
+    [
+        own.top
+            .or(inherited(row == 0, all.top, all.inside_horizontal)),
+        own.left
+            .or(inherited(column == 0, all.left, all.inside_vertical)),
+        own.bottom
+            .or(inherited(last_row, all.bottom, all.inside_horizontal)),
+        own.right
+            .or(inherited(last_column, all.right, all.inside_vertical)),
+    ]
+    .map(|line| line.map(|line| (line.style, line.width)))
+}
+
+#[test]
+fn table_formatting_comes_from_the_style_the_table_and_the_cell_in_every_format() {
+    use BorderStyle::{Dashed, Dotted, Double, Single};
+    for (from, bytes) in sources(&table_document()) {
+        for to in FORMATS.into_iter().filter(|to| *to != from) {
+            let (document, _) = through(&bytes, to);
+            let Some(Block::Table(mut table)) = document.body.into_iter().next() else {
+                panic!("{from:?} to {to:?} lost the table");
+            };
+            // The styles come back as DOCX table styles only from DOCX.
+            if let Some(style) = table
+                .props
+                .style
+                .and_then(|style| document.styles[style].table.clone())
+                && table.props.borders.is_empty()
+            {
+                table.props.borders = style.borders;
+            }
+            let route = format!("{from:?} to {to:?}");
+            assert_eq!(
+                lines(&table, 0, 0),
+                [
+                    Some((Double, 6)),
+                    Some((Single, 8)),
+                    Some((Single, 24)),
+                    Some((Single, 4)),
+                ],
+                "{route}"
+            );
+            assert_eq!(
+                lines(&table, 2, 0),
+                [
+                    Some((Dashed, 4)),
+                    Some((Single, 8)),
+                    Some((Single, 12)),
+                    Some((Single, 4)),
+                ],
+                "{route}"
+            );
+            assert_eq!(lines(&table, 0, 1)[3], Some((Dotted, 8)), "{route}");
+            let margin = |row: usize| {
+                let own = table.rows[row].cells[0].props.margins;
+                let all = table.props.cell_margins;
+                (own.left.or(all.left), own.right.or(all.right))
+            };
+            assert_eq!(margin(0), (Some(300), Some(160)), "{route}");
+            assert_eq!(margin(1), (Some(140), Some(160)), "{route}");
+            let first = table.rows[0].cells[0].props;
+            assert_eq!(
+                first.vertical_align,
+                Some(CellVerticalAlign::Bottom),
+                "{route}"
+            );
+            assert_eq!(
+                first.shading.and_then(|shading| shading.fill),
+                Some(litchi_core::RGBColor::new(250, 240, 200)),
+                "{route}"
+            );
+            let merges: Vec<_> = table
+                .rows
+                .iter()
+                .map(|row| row.cells[1].props.vertical_merge)
+                .collect();
+            assert_eq!(
+                merges,
+                [
+                    Some(VerticalMerge::Restart),
+                    Some(VerticalMerge::Continue),
+                    Some(VerticalMerge::Continue),
+                ],
+                "{route}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_merged_cell_keeps_its_outer_lines_and_shading_in_every_format() {
+    let mut document = table_document();
+    let Block::Table(table) = &mut document.body[0] else {
+        unreachable!("the document starts with its table");
+    };
+    table.rows.truncate(2);
+    table.rows[1].cells[1].props.vertical_merge = None;
+    let row = &mut table.rows[0];
+    row.cells.truncate(1);
+    row.cells[0].props.grid_span = 2;
+    row.cells[0].props.width = Some(4000);
+    row.cells[0].props.borders.right = Some(line(BorderStyle::Double, 12));
+    for (from, bytes) in sources(&document) {
+        for to in FORMATS.into_iter().filter(|to| *to != from) {
+            let (document, _) = through(&bytes, to);
+            let Some(Block::Table(table)) = document.body.first() else {
+                panic!("{from:?} to {to:?} lost the table");
+            };
+            let [cell] = table.rows[0].cells.as_slice() else {
+                panic!("{from:?} to {to:?} split the merged cell");
+            };
+            assert_eq!(cell.props.grid_span, 2, "{from:?} to {to:?}");
+            assert_eq!(
+                cell.props
+                    .borders
+                    .right
+                    .map(|line| (line.style, line.width)),
+                Some((BorderStyle::Double, 12)),
+                "{from:?} to {to:?}"
+            );
+            assert!(cell.props.shading.is_some(), "{from:?} to {to:?}");
         }
     }
 }

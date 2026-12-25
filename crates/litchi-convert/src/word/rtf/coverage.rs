@@ -1294,9 +1294,39 @@ fn section_control(name: &str) -> bool {
     )
 }
 fn table_control(name: &str) -> bool {
+    // The four sides of a distance and of its unit.
+    let distance = |prefix| {
+        name.strip_prefix(prefix).is_some_and(|side: &str| {
+            matches!(
+                side.strip_prefix('f').unwrap_or(side),
+                "l" | "t" | "b" | "r"
+            )
+        })
+    };
     matches!(
         name,
         "cellx"
+            | "ts"
+            | "trql"
+            | "trqr"
+            | "trqc"
+            | "trgaph"
+            | "trleft"
+            | "trftsWidth"
+            | "trwWidth"
+            | "trautofit"
+            | "tblind"
+            | "tblindtype"
+            | "taprtl"
+            | "trcbpat"
+            | "trcfpat"
+            | "trshdng"
+            | "trbrdrt"
+            | "trbrdrl"
+            | "trbrdrb"
+            | "trbrdrr"
+            | "trbrdrh"
+            | "trbrdrv"
             | "trrh"
             | "trhdr"
             | "trkeep"
@@ -1307,21 +1337,33 @@ fn table_control(name: &str) -> bool {
             | "clvertalt"
             | "clvertalc"
             | "clvertalb"
-            | "clfittext"
-            | "clnowrap"
+            | "clFitText"
+            | "clNoWrap"
+            | "cltxlrtb"
+            | "cltxtbrl"
+            | "cltxbtlr"
+            | "cltxlrtbv"
+            | "cltxtbrlv"
             | "clcbpat"
+            | "clcfpat"
+            | "clshdng"
             | "clbrdrt"
             | "clbrdrl"
             | "clbrdrb"
             | "clbrdrr"
-            | "brdrw"
-            | "brdrcf"
-            | "brsp"
-            | "brdrs"
-            | "brdrdb"
-            | "brdrdot"
-            | "brdrdash"
-    )
+    ) || border_control(name)
+        || name.starts_with("clbg")
+        || distance("clpad")
+        || distance("trpadd")
+        || distance("trspd")
+}
+
+/// The style, line and colour of a border.
+fn border_control(name: &str) -> bool {
+    matches!(
+        name,
+        "brdrw" | "brdrcf" | "brsp" | "brdrsh" | "brdrnone" | "brdrnil"
+    ) || decoration::is_border_style(name)
 }
 
 #[cfg(test)]

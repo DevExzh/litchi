@@ -158,7 +158,7 @@ impl Writer<'_, '_, '_> {
         };
         *count += 1;
         let (outline, numbering) = self.outline_and_list(p);
-        flow.lists.paragraph(self, out, numbering, loc)?;
+        flow.lists.paragraph(self, out, story, numbering, loc)?;
         let tag = if outline.is_some() {
             "text:h"
         } else {

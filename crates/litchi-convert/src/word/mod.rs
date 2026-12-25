@@ -13,6 +13,7 @@ mod direction;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod equivalence;
 mod from_doc;
+mod loss;
 #[cfg(feature = "odt")]
 mod odt;
 #[cfg(any(feature = "odt", feature = "rtf"))]
@@ -21,6 +22,7 @@ mod retained;
 mod revision;
 #[cfg(feature = "rtf")]
 mod rtf;
+mod table_format;
 mod to_doc;
 #[cfg(any(feature = "odt", feature = "rtf"))]
 mod verified;

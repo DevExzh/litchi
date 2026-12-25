@@ -3,6 +3,7 @@
 use super::sections::Transition;
 use super::*;
 use crate::shared::odf::units::twips_to_cm;
+use crate::word::table_format::{self, Edges};
 
 fn span(cell: &Cell) -> usize {
     usize::from(cell.props.grid_span.max(1))
@@ -121,7 +122,8 @@ impl Writer<'_, '_, '_> {
         self.table_id += 1;
         let loc = Location::Table { index };
         let (a, p) = transition.attrs();
-        let props = self.table_properties(&t.props, p, loc)?;
+        let table = table_format::effective(self.doc, &t.props);
+        let props = self.table_properties(&table, p, loc)?;
         let style = self.optional_style("table", t.props.style, a, props);
         styled(out, "table:table", "table:style-name", &style);
         attr(out, "table:name", &format!("Table{}", index + 1));
@@ -233,13 +235,13 @@ impl Writer<'_, '_, '_> {
                     if height > 1 {
                         merged.insert((col, width), r + height - 1);
                     }
-                    let edges = [
-                        r == 0,
-                        col == 0,
-                        r + height == t.rows.len(),
-                        col + width == columns,
-                    ];
-                    let props = self.cell_properties(&t.props, &cell.props, edges, cell_loc)?;
+                    let edges = Edges {
+                        top: r == 0,
+                        left: col == 0,
+                        bottom: r + height == t.rows.len(),
+                        right: col + width == columns,
+                    };
+                    let props = self.cell_properties(&table, &cell.props, edges, cell_loc)?;
                     let style = self.optional_style("table-cell", None, String::new(), props);
                     styled(out, "table:table-cell", "table:style-name", &style);
                     if width > 1 {
@@ -275,72 +277,21 @@ impl Writer<'_, '_, '_> {
         &mut self,
         t: &TableProps,
         p: &CellProps,
-        edges: [bool; 4],
+        edges: Edges,
         loc: Location,
     ) -> Result<String> {
         let mut a = String::new();
         let cat = Category::Tables;
-        let inherited = t
-            .style
-            .and_then(|i| self.doc.styles.get(i))
-            .and_then(|s| s.table.as_ref());
-        let inherited_borders = inherited.map_or_else(TableBorders::default, |s| s.borders);
-        let h = t
-            .borders
-            .inside_horizontal
-            .or(inherited_borders.inside_horizontal);
-        let v = t
-            .borders
-            .inside_vertical
-            .or(inherited_borders.inside_vertical);
-        let defaults = inherited.map_or_else(CellMargins::default, |s| s.cell_margins);
+        let props = table_format::cell(t, p);
+        let borders = table_format::cell_borders(t, p, edges);
         let sides = [
-            (
-                "-top",
-                p.borders.top,
-                if edges[0] {
-                    t.borders.top.or(inherited_borders.top)
-                } else {
-                    h
-                },
-                p.margins.top.or(t.cell_margins.top).or(defaults.top),
-            ),
-            (
-                "-left",
-                p.borders.left,
-                if edges[1] {
-                    t.borders.left.or(inherited_borders.left)
-                } else {
-                    v
-                },
-                p.margins.left.or(t.cell_margins.left).or(defaults.left),
-            ),
-            (
-                "-bottom",
-                p.borders.bottom,
-                if edges[2] {
-                    t.borders.bottom.or(inherited_borders.bottom)
-                } else {
-                    h
-                },
-                p.margins
-                    .bottom
-                    .or(t.cell_margins.bottom)
-                    .or(defaults.bottom),
-            ),
-            (
-                "-right",
-                p.borders.right,
-                if edges[3] {
-                    t.borders.right.or(inherited_borders.right)
-                } else {
-                    v
-                },
-                p.margins.right.or(t.cell_margins.right).or(defaults.right),
-            ),
+            ("-top", borders.top, props.margins.top),
+            ("-left", borders.left, props.margins.left),
+            ("-bottom", borders.bottom, props.margins.bottom),
+            ("-right", borders.right, props.margins.right),
         ];
-        for (side, b, fallback, margin) in sides {
-            if let Some(mut b) = b.or(fallback) {
+        for (side, border, margin) in sides {
+            if let Some(mut b) = border {
                 if margin.is_some() && b.space > 0 {
                     b.space = 0;
                     self.loss(cat, loc)?;

@@ -1,0 +1,35 @@
+//! Formatting a word target does not hold, collected by property.
+
+use crate::error::Result;
+use crate::report::{Category, Location, Reason, Recorder};
+
+/// Counts the places where each property was lost. A property gives one
+/// finding for the whole document, however often it occurs.
+#[derive(Default)]
+pub(super) struct Ledger(Vec<(Category, &'static str, u32)>);
+
+impl Ledger {
+    /// Notes that one place lost `property`.
+    pub(super) fn note(&mut self, category: Category, property: &'static str) {
+        match self
+            .0
+            .iter_mut()
+            .find(|entry| entry.0 == category && entry.1 == property)
+        {
+            Some(entry) => entry.2 = entry.2.saturating_add(1),
+            None => self.0.push((category, property, 1)),
+        }
+    }
+
+    /// Reports what was noted.
+    pub(super) fn report(&mut self, recorder: &mut Recorder<'_>) -> Result<()> {
+        for (category, name, count) in std::mem::take(&mut self.0) {
+            recorder.degraded(
+                category,
+                Location::Document,
+                Reason::FormattingProperty { name, count },
+            )?;
+        }
+        Ok(())
+    }
+}
