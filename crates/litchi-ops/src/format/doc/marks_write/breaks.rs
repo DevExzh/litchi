@@ -20,8 +20,9 @@ fn break_kind<'p>(props: &'p Props<'_>, adding: bool) -> Result<Option<(BreakKin
     let mut kind: Option<(BreakKind, &str)> = None;
     for (name, value) in props.iter() {
         let name = name.as_str();
-        if !name.eq_ignore_ascii_case("breakType") && !(adding && name.eq_ignore_ascii_case("type"))
-        {
+        let known =
+            name.eq_ignore_ascii_case("breakType") || adding && name.eq_ignore_ascii_case("type");
+        if !known {
             return Err(unsupported_property(
                 name,
                 "a DOC break takes only its type, and `breakType` changes it",
