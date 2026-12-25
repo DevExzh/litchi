@@ -233,6 +233,13 @@ fn layout_hint(
         }
         hints
     };
+    // PowerPoint cannot print or export a title slide whose hints are an
+    // ordinary title and body, unless it has these placeholders.
+    let ordinary_title = title != Some(P::CenterTitle as u8);
+    let preferred = match preferred {
+        G::TitleSlide if ordinary_title => G::TitleBody,
+        preferred => preferred,
+    };
     let hints = sorted_hints(preferred);
     if preferred.accepts_slide_placeholders(&hints) && (preferred != G::Blank || hints == [0; 8]) {
         return (preferred, hints, false);
@@ -267,7 +274,9 @@ fn layout_hint(
         G::VerticalTwoRows,
     ] {
         let hints = sorted_hints(closest);
-        if closest.accepts_slide_placeholders(&hints) {
+        if closest.accepts_slide_placeholders(&hints)
+            && !(closest == G::TitleSlide && ordinary_title)
+        {
             return (closest, hints, true);
         }
     }

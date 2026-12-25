@@ -13,7 +13,9 @@ fn valid(geometry: u32, hints: &[u8]) -> bool {
     let end = hints.iter().rposition(|&v| v != 0).map_or(0, |i| i + 1);
     let slots = &hints[..end];
     match geometry {
-        0 => matches!(slots, [15, 16] | [13, 14]),
+        // The specification also allows [13, 14], but PowerPoint can then not
+        // print or export a slide without these placeholders.
+        0 => slots == [15, 16],
         1 => matches!(slots, [13, 14 | 18 | 19 | 20 | 21 | 23]),
         7 => slots == [13],
         8 => matches!(
@@ -66,6 +68,7 @@ fn layouts_order_slots_and_report_a_missing_title() {
         (LayoutRole::TitleAndContent, vec![P::Object, P::Title]),
         (LayoutRole::TwoContent, vec![P::Object, P::Body, P::Title]),
         (LayoutRole::TitleAndContent, vec![P::Body]),
+        (LayoutRole::Title, vec![P::Title, P::Body]),
     ];
     let mut master = Master::default();
     let mut slides = Vec::new();
@@ -114,6 +117,7 @@ fn layouts_order_slots_and_report_a_missing_title() {
             (1, [13, 19, 0, 0, 0, 0, 0, 0]),
             (8, [13, 19, 14, 0, 0, 0, 0, 0]),
             (16, [0; 8]),
+            (1, [13, 14, 0, 0, 0, 0, 0, 0]),
         ]
     );
     assert!(
