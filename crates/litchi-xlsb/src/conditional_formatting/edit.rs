@@ -42,11 +42,11 @@
 use litchi_opc::PackURI;
 use litchi_opc::constants::relationship_type;
 
-use super::{Formatting, RecordKind, write_conditional_formattings};
+use super::{Formatting, RecordKind};
 use crate::package::Package;
 use crate::package::error::{Error as PackageError, Result};
 use crate::part_edit::{Rank, SheetLayout, Staged, family, invalid, snapshot_options, splice};
-use crate::raw::{Encoder, Records, kind};
+use crate::raw::{Records, kind};
 
 family!("conditional-format");
 snapshot_options!("conditional-format");
@@ -593,13 +593,9 @@ impl Edit {
                 }
             }
         }
-        let mut out = Vec::new();
-        write_conditional_formattings(
-            &mut Encoder::new(&mut out, self.staged.raw_limits()),
-            std::slice::from_ref(&format),
-        )
-        .map_err(map_authoring_error)?;
-        Ok(out)
+        format
+            .to_bytes(self.staged.raw_limits())
+            .map_err(map_authoring_error)
     }
 
     fn splice(&mut self, sheet: usize, index: Option<usize>, mut encoded: Vec<u8>) -> Result<bool> {

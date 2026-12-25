@@ -319,10 +319,8 @@ fn add_validation(target: &mut litchi_xlsb::builder::Worksheet, out: dv::Validat
 }
 
 /// Whether the leaf writer takes the group.
-#[inline(never)]
 pub(super) fn writable(group: &cf::Formatting) -> bool {
-    let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
-    cf::write_conditional_formattings(&mut sink, std::slice::from_ref(group)).is_ok()
+    group.to_bytes(Limits::DEFAULT).is_ok()
 }
 
 pub(super) fn write(

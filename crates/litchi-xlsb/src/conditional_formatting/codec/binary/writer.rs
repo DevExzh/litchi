@@ -9,7 +9,7 @@
 
 use crate::conditional_formatting::model::*;
 use crate::formula::ParsedFormula;
-use crate::raw::{Encoder, kind};
+use crate::raw::{Encoder, Limits, kind};
 use std::collections::HashSet;
 use std::io::Write;
 
@@ -51,6 +51,20 @@ impl Formatting {
             }
         }
         Ok(())
+    }
+
+    /// The records of this collection alone.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a rule that BIFF12 cannot hold and for records over `limits`.
+    pub fn to_bytes(&self, limits: Limits) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        write_conditional_formattings(
+            &mut Encoder::new(&mut out, limits),
+            std::slice::from_ref(self),
+        )?;
+        Ok(out)
     }
 
     pub(crate) fn write_records<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
@@ -108,7 +122,7 @@ fn write_single_cond_formatting14<W: Write>(
 
 pub(crate) fn serialize_cond_formatting_header(
     formatting: &Formatting,
-    limits: crate::raw::Limits,
+    limits: Limits,
 ) -> Result<Vec<u8>> {
     let rule_count = u32::try_from(formatting.rules.len())
         .map_err(|_| invalid("BrtBeginConditionalFormatting", "too many rules"))?;
@@ -130,7 +144,7 @@ pub(crate) fn serialize_cond_formatting_header(
     Ok(payload)
 }
 
-pub(crate) fn serialize_cf_rule(rule: &Rule, limits: crate::raw::Limits) -> Result<Vec<u8>> {
+pub(crate) fn serialize_cf_rule(rule: &Rule, limits: Limits) -> Result<Vec<u8>> {
     validate_rule_metadata(rule)?;
     let parameter = effective_rule_parameter(rule)?;
     let formulas = effective_rule_formulas(rule)?;
@@ -462,7 +476,7 @@ fn write_color<W: Write>(writer: &mut Encoder<W>, record: Color, legacy_argb: u3
 fn write_nullable_wide_string(
     payload: &mut Vec<u8>,
     value: Option<&str>,
-    limits: crate::raw::Limits,
+    limits: Limits,
 ) -> Result<()> {
     let Some(value) = value else {
         payload.extend_from_slice(&u32::MAX.to_le_bytes());
