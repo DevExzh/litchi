@@ -263,6 +263,57 @@ across pieces. To change text and layout together, supply both in one
 a conflicting style selector, or competing layout controls such as
 automatic spacing on the side being changed.
 
+Use `listStyle=ordered` or `listStyle=bullet` when adding or setting an
+ordinary DOC body paragraph. A compatible preceding list continues
+automatically. Use `start=5` to start a separate sequence at five, or
+`listStyle=none` to take the paragraph out of its list. To continue an
+existing list after a break, read its one-based `numId` and set that ID
+on the next paragraph. `numLevel` (also `ilvl`) selects level 0 through 8
+of a multilevel list. Single-level lists accept only level 0.
+
+A paragraph added to a DOC takes over the layout and the list of the one
+before it. Supply `listStyle=none` to add it without a number. Setting a
+`start` that the list of the paragraph already has changes nothing.
+
+To add a numbering instance under `/numbering`, supply `abstractNumId`,
+the zero-based index of an existing definition. The new `num` takes the
+next one-based ID. It restarts at the definition’s first value unless you
+supply `continue=true`. Use `start` for a level-zero override or
+`startOverride.0` through `startOverride.8` for individual levels. Starts
+range from 0 through 32767. Setting `abstractNumId` on `/numbering/num[N]`
+changes the definition used by that instance.
+
+Instead of naming a definition, a new `num` can describe its own with
+the template keys below. The two ways cannot be combined.
+
+Add an `abstractNum` under `/numbering` for a new list definition. It has
+nine levels that show decimal numbers, letters and Roman numerals in turn.
+`format=bullet` gives bullets. The keys `format`, `text`, `start` and
+`indent` describe the first level, except that `format` applies to every
+level without a format of its own. `level0.*` through `level8.*` take the
+same keys and `hanging`, `justification`, `suff`, `font`, `size`, `color`,
+`bold` and `italic` for one level. `type` is `hybridMultilevel`,
+`multilevel` or `singleLevel`, and `name` sets a unique list name.
+
+Set the levels of any definition at
+`/numbering/abstractNum[N]/level[L]`, where `L` is one more than the
+`ilvl` of the level. In `lvlText`, `%1` through `%9` stand for the numbers
+of the levels, down to the level itself. A bullet is a single character.
+`lvlRestart` accepts the number of upper levels that restart the level, or
+0 to never restart it, and `isLgl` shows the numbers of upper levels in
+decimal. Indents are in twips. To add a `level` with its `ilvl` replaces
+the level of that number. A list with one level gains the others when you
+set another `type`, but a list with nine levels keeps them.
+
+DOC dumps recreate list definitions, instances and the lists of body
+paragraphs. A warning names the first part of the definitions that the dump
+leaves out, such as tab stops of a level or links to styles. Another one
+reports numbered paragraphs outside the body.
+
+Markdown exports show list numbers. They return `unsupported_element` for
+a number format that they cannot spell out, such as `ordinal` on text
+without a language.
+
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`
 keeps the paragraph nonbold even when the new style supplies bold.

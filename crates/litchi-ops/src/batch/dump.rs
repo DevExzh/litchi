@@ -279,6 +279,7 @@ impl File {
             File::Signed(signed) => signed.file(),
             file => file,
         } {
+            doc::lists::emit(&mut out, doc)?;
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
@@ -402,6 +403,8 @@ struct Out {
     omitted_odt: u8,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
+    #[cfg(feature = "xlsb")]
+    xlsb_charts: charts::Charts,
     #[cfg(any(feature = "ods", feature = "xls"))]
     omitted_cell_styles: bool,
     #[cfg(feature = "rtf")]
@@ -426,6 +429,8 @@ struct Out {
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
+    #[cfg(feature = "doc")]
+    doc_lists: doc::lists::Bindings,
     #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
@@ -470,6 +475,8 @@ impl Out {
             omitted_odt: 0,
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
+            #[cfg(feature = "xlsb")]
+            xlsb_charts: charts::Charts::default(),
             #[cfg(any(feature = "ods", feature = "xls"))]
             omitted_cell_styles: false,
             #[cfg(feature = "rtf")]
@@ -490,6 +497,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_lists: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -1583,7 +1592,12 @@ fn paragraph(
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
-        Node::Doc(p) => p.has_list_binding()?,
+        Node::Doc(p) => {
+            if let Some(binding) = p.list_binding()? {
+                out.doc_lists.record(path, binding);
+            }
+            false
+        },
         _ => node.view().format()?.any(|prop| {
             plain_docx = false;
             matches!(prop.key(), "numId" | "listStyle" | "start")
@@ -2135,6 +2149,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     if format == FileFormat::Xlsb {
         xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
+        std::mem::take(&mut out.xlsb_charts).emit(out);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {

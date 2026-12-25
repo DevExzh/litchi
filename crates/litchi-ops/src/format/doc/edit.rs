@@ -17,6 +17,8 @@
 
 mod assignment;
 pub(crate) mod decoration;
+pub(super) mod lists;
+pub(crate) mod numbering;
 mod run;
 pub(super) mod story;
 mod style;
@@ -366,6 +368,34 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
         .with_property_wire(key)
         .with_format(FileFormat::Doc)
+}
+
+/// Assign the properties of one item in a group. In warning mode drop each
+/// property the element refuses and assign the others, as the dispatcher does
+/// for a command of its own.
+fn skipping(
+    props: &Props<'_>,
+    skip: Option<crate::batch::DocSkip>,
+    adding: bool,
+    assign: &mut dyn FnMut(&Props<'_>) -> Result<bool>,
+) -> Result<(bool, Vec<Error>)> {
+    let mut warnings = Vec::new();
+    let mut rest = None;
+    loop {
+        let props = rest.as_ref().unwrap_or(props);
+        if !warnings.is_empty() && props.is_empty() && !adding {
+            return Ok((false, warnings));
+        }
+        let error = match assign(props) {
+            Ok(changed) => return Ok((changed, warnings)),
+            Err(error) => error,
+        };
+        let Some(next) = skip.and_then(|skip| skip(props, &error)) else {
+            return Err(error);
+        };
+        warnings.push(error);
+        rest = Some(next);
+    }
 }
 
 /// Resolve every stored index before deciding how to represent a font.
@@ -934,6 +964,9 @@ impl Doc {
             if let Some(commit) = self.set_equation(&target, &props, limits)? {
                 return Ok(commit);
             }
+            if let Some(list) = self.list_target(&target)? {
+                return Ok(self.write_list(list, &props, limits)?.0);
+            }
             if let Some(index) = self.style_target(&target)? {
                 return self.write_style(index, &props, limits);
             }
@@ -969,12 +1002,35 @@ impl Doc {
                 assignment.run_style_alias(self, &props, false)?;
             }
             let paragraph_style = assignment.resolve_styles(self)?;
+            let numbering = matches!(assignment.layout.first(), Some(ParagraphValue::List { .. }));
             let mut targets = resolve_targets(
                 self,
                 &target,
                 limits.max_expanded_targets(),
                 !assignment.formats.is_empty() && paragraph_style.is_none(),
-            )?;
+            )
+            .map_err(|e| {
+                if numbering
+                    && e.code() == Code::UnsupportedCapability
+                    && let Some(key) = lists::key(&props)
+                {
+                    return run::unsupported(
+                        key,
+                        "DOC list assignments require ordinary body paragraphs",
+                    );
+                }
+                e
+            })?;
+            if numbering {
+                if matches!(targets.first(), Some(Target::Run { .. })) {
+                    return Err(run::unsupported(
+                        lists::key(&props).unwrap_or("listStyle"),
+                        "DOC list assignments require ordinary body paragraphs",
+                    ));
+                }
+                // Continuation sees the preceding assignment of this selection.
+                targets.reverse();
+            }
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 decoration::check_keys(&props)?;
                 assignment.paragraph_overrides();
@@ -1266,6 +1322,9 @@ impl Doc {
             if let Some(added) = self.add_equation(&parent, &node, limits)? {
                 return Ok(added);
             }
+            if let Some(added) = self.add_list(&parent, &node, limits)? {
+                return Ok(added);
+            }
             if parent.element_kind() == super::spec::Kind::Styles
                 && node.kind_name().eq_ignore_ascii_case("style")
             {
@@ -1453,6 +1512,9 @@ impl Doc {
         }
         decoration::check_keys(props)?;
         let mut assignment = Assignment::parse(props, false)?;
+        if let Some(ParagraphValue::List { adding, .. }) = assignment.layout.first_mut() {
+            *adding = true;
+        }
         assignment.default_underline();
         assignment.paragraph_overrides();
         let style = assignment.resolve_styles(self)?;

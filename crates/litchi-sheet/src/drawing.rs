@@ -343,6 +343,12 @@ impl Node {
             {
                 None
             },
+            // The frame of an extended chart beside the ordinary ones.
+            Some("http://schemas.microsoft.com/office/drawing/2014/chartex")
+                if purpose != Purpose::Splice && local == "chart" =>
+            {
+                None
+            },
             // Unknown extension payloads are copied intact. Outside an
             // extension, a foreign name may shadow a projected local name.
             Some(_) if in_extension => None,

@@ -2,6 +2,7 @@
 
 mod batch;
 pub(super) mod decoration;
+mod lists;
 pub(crate) use batch::Layouts;
 
 use super::{MarkChange, papx_body_sprms, papx_body_without, papx_style};
@@ -13,8 +14,9 @@ use crate::parts::pap::{
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
-    SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_HUGE_PAPX, SPRM_P_JC,
-    SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000, SPRM_P_TABLE_PROPS, SPRM_P_WALL,
+    SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_HUGE_PAPX, SPRM_P_ISTD,
+    SPRM_P_ISTD_PERMUTE, SPRM_P_JC, SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000,
+    SPRM_P_TABLE_PROPS, SPRM_P_WALL,
 };
 use litchi_core::Position;
 
@@ -26,6 +28,17 @@ pub(super) const MAX_PAPX_BYTES: usize = 487;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParagraphValue {
+    /// One list assignment. An id selects an existing one-based LFO (zero
+    /// clears numbering). A kind continues a compatible preceding list.
+    /// A start creates an independent sequence. Levels are zero-based.
+    List {
+        id: Option<u16>,
+        level: Option<u8>,
+        bullet: Option<bool>,
+        start: Option<u16>,
+        /// Ignore layout copied from a neighbouring paragraph on insertion.
+        adding: bool,
+    },
     /// A Boolean paragraph setting, such as sprmPFWidowControl (0x2431).
     Flag(ParagraphFlag, bool),
     /// sprmPOutLvl (0x2640), levels 0 through 8 or 9 for body text.
@@ -101,7 +114,10 @@ impl ParagraphValue {
         self.compound()
             || matches!(
                 self,
-                Self::Border(..) | Self::SnapToGrid(_) | Self::AdjustRightIndent(_)
+                Self::List { .. }
+                    | Self::Border(..)
+                    | Self::SnapToGrid(_)
+                    | Self::AdjustRightIndent(_)
             )
     }
 
@@ -109,6 +125,10 @@ impl ParagraphValue {
     // distances on non-mirrored left-to-right paragraphs ([MS-DOC] 2.6.2).
     pub(in crate::body_text) fn opcodes(self) -> &'static [u16] {
         match self {
+            Self::List { .. } => &[
+                crate::sprm_operations::SPRM_P_ILVL,
+                crate::sprm_operations::SPRM_P_ILFO,
+            ],
             Self::Flag(flag, _) => flag.opcodes(),
             Self::OutlineLevel(_) => &[crate::sprm_operations::SPRM_P_OUT_LVL],
             Self::Fill(_) => &[
@@ -164,6 +184,15 @@ impl ParagraphValue {
         }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
+            Self::List {
+                id: Some(id @ 0..=2046),
+                level: Some(level @ 0..=8),
+                ..
+            } => {
+                output.push(level);
+                output.extend(crate::sprm_operations::SPRM_P_ILFO.to_le_bytes());
+                output.extend(id.to_le_bytes());
+            },
             Self::LineRule(rule) => {
                 let magnitude = line.filter(|&height| height != 0).unwrap_or(240).abs();
                 let (height, multiple) = match rule {
@@ -221,9 +250,19 @@ impl ParagraphValue {
         let logical = p.bi_directional || specified(ParagraphFlag::RightToLeft);
         let horizontal = !p.mirror_indents || specified(ParagraphFlag::MirrorIndents);
         let indent = horizontal
-            && p.list_format_override.unwrap_or(0) == 0
+            && (p.list_format_override.unwrap_or(0) == 0
+                || values.iter().any(|v| matches!(v, Self::List { .. })))
             && p.legacy_autonumbering.is_none();
         match self {
+            Self::List { id, level, .. } => {
+                let stored = p.list_format_override.unwrap_or(0);
+                if id == Some(0) {
+                    return Ok(matches!(stored, 0 | -2047));
+                }
+                Ok(!matches!(stored, 0 | -2047)
+                    && id.is_none_or(|i| i == stored.unsigned_abs())
+                    && level.is_none_or(|l| l == p.list_level.unwrap_or(0)))
+            },
             Self::SnapToGrid(v) => Ok(p.use_page_setup_settings == Some(v)),
             Self::AdjustRightIndent(v) => Ok(p.adjust_right_indent == Some(v)),
             Self::Border(side, line) => Ok(decoration::border_matches(p, side, line)),
@@ -316,6 +355,17 @@ impl ParagraphValue {
             },
         }
     }
+}
+
+/// Where a list assignment belongs in the settings of a paragraph. In Word's
+/// files it precedes the indents and tab stops, because a list replaces those
+/// that come before it ([MS-DOC] 2.6.2, sprmPIlfo). A style selector resets
+/// the list, so that the assignment follows it.
+fn list_position(layout: &[u8]) -> Result<usize> {
+    Ok(papx_body_sprms(layout)?
+        .iter()
+        .rfind(|sprm| matches!(sprm.opcode, SPRM_P_ISTD | SPRM_P_ISTD_PERMUTE))
+        .map_or(0, |sprm| sprm.offset + sprm.size))
 }
 
 impl Edit {
@@ -522,6 +572,7 @@ impl Edit {
         };
         encoded.clear();
         remove.clear();
+        let mut list = Vec::new();
         if values.iter().any(|v| v.compound()) {
             decoration::encode(
                 values,
@@ -550,7 +601,12 @@ impl Edit {
                 || (pin_alignment && matches!(value, ParagraphValue::Alignment(_)))
                 || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, properties).is_none())
             {
-                value.encode(&mut encoded, properties.line_spacing)?;
+                let output = if matches!(value, ParagraphValue::List { .. }) {
+                    &mut list
+                } else {
+                    &mut encoded
+                };
+                value.encode(output, properties.line_spacing)?;
                 remove.extend_from_slice(value.opcodes());
             }
         }
@@ -569,11 +625,15 @@ impl Edit {
                     }
                 }
                 // Leave space for the two-byte istd and all logical settings.
-                if 2 + layout.len() + encoded.len() > MAX_PAPX_BYTES {
+                if 2 + layout.len() + encoded.len() + list.len() > MAX_PAPX_BYTES {
                     layout.truncate(start);
                 }
             }
             layout.extend_from_slice(&encoded);
+            if !list.is_empty() {
+                let at = list_position(&layout)?;
+                layout.splice(at..at, list);
+            }
             let check = resolve(style, &layout)?;
             for &value in values {
                 if !value.holds(&check, values)? {
