@@ -1,0 +1,408 @@
+//! Read a stored report as the request that makes it, and refuse what a
+//! rewritten report would lose.
+
+use std::collections::HashMap;
+
+use super::{Existing, tree::Element};
+use crate::cell::{Value, View};
+use crate::error::{Error, Result, malformed};
+use crate::part_edit::Staged;
+use crate::pivot::cache::Item;
+use crate::pivot::create::keep::{Keep, Kept, Label, Measure};
+use crate::pivot::create::source::identity;
+use crate::pivot::fields::{Field, Subtotal};
+use crate::pivot::{AxisType, Create, Layout, PivotAxis, Report, Settings};
+use crate::sheet::key;
+use crate::{Address, Cell, Worksheet};
+use litchi_opc::PackURI;
+use litchi_opc::constants::content_type as ct;
+
+/// The attributes and children that a rewritten report has as well. An
+/// attribute can be listed with the one value that means nothing. A star
+/// allows all other attributes, which remain. Elements without a line hold
+/// what follows from the others, so that nobody has to look into them.
+static KNOWN: &[(&str, &str)] = &[
+    (
+        "pivotTableDefinition",
+        "* dataOnRows=0 dataPosition= gridDropZones=0 mergeItem=0 showDrill=1 showHeaders=1 \
+         showError=0 showMissing=1 missingCaption= showEmptyRow=0 showEmptyCol=0 \
+         subtotalHiddenItems=0 showMultipleLabel=1 pageWrap=0 pageOverThenDown=0 \
+         asteriskTotals=0 visualTotals=1 <location <pivotFields <rowFields <rowItems \
+         <colFields <colItems <pageFields <dataFields <pivotTableStyleInfo <extLst",
+    ),
+    ("location", "* colPageCount=1"),
+    ("pivotFields", "count <pivotField"),
+    (
+        "pivotField",
+        "name axis dataField compact outline subtotalTop showAll defaultSubtotal numFmtId \
+         includeNewItemsInFilter sortType=manual showDropDowns=1 dragToRow=1 dragToCol=1 \
+         dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter=0 \
+         multipleItemSelectionAllowed=0 insertBlankRow=0 insertPageBreak=0 hideNewItems=0 <items",
+    ),
+    ("items", "count <item"),
+    ("item", "x t m s h=0 sd=1"),
+    ("pageFields", "count <pageField"),
+    ("pageField", "fld hier"),
+    ("dataFields", "count <dataField"),
+    (
+        "dataField",
+        "name fld subtotal showDataAs=normal baseField baseItem numFmtId",
+    ),
+    ("extLst", "<ext"),
+    (
+        "pivotCacheDefinition",
+        "* <cacheSource <cacheFields <extLst",
+    ),
+    ("cacheSource", "type=worksheet <worksheetSource"),
+    ("worksheetSource", "ref name sheet"),
+    ("cacheFields", "count <cacheField"),
+    (
+        "cacheField",
+        "name numFmtId databaseField uniqueList sqlType hierarchy=0 level=0 <sharedItems",
+    ),
+];
+
+/// The first thing in an element that a rewritten report would lose.
+fn lost(element: &Element) -> Option<String> {
+    let (_, known) = KNOWN.iter().find(|(name, _)| **name == *element.name)?;
+    for (name, value) in &element.attrs {
+        let rule = known.split_ascii_whitespace().find_map(|rule| {
+            let rest = rule.strip_prefix(&**name)?;
+            (rest.is_empty() || rest.starts_with('=')).then_some(rest)
+        });
+        let value = match &**value {
+            "true" => "1",
+            "false" => "0",
+            value => value,
+        };
+        let fine = match rule {
+            Some(rule) => rule.is_empty() || rule[1..] == *value,
+            // A source with a relationship is in another workbook.
+            None if name.contains(':') => known.starts_with('*') || !name.ends_with(":id"),
+            None => known.starts_with('*') || &**name == "xmlns",
+        };
+        if !fine {
+            return Some(format!("{name}=\"{value}\" in {}", element.name));
+        }
+    }
+    element.children.iter().find_map(|child| {
+        let listed = |rule: &str| rule.strip_prefix('<') == Some(&*child.name);
+        if known.split_ascii_whitespace().any(listed) {
+            return lost(child);
+        }
+        Some(format!("the element {}", child.name))
+    })
+}
+
+#[cold]
+#[inline(never)]
+fn unavailable(what: impl Into<String>) -> Error {
+    Error::PivotContent(what.into())
+}
+
+fn layout(field: &Element) -> Layout {
+    match (field.flag("compact", true), field.flag("outline", true)) {
+        (_, false) => Layout::Tabular,
+        (true, true) => Layout::Compact,
+        (false, true) => Layout::Outline,
+    }
+}
+
+/// The layout of the fields on the axes, since the table holds that of new
+/// ones.
+fn layout_of(root: &Element, table: Option<Layout>) -> Layout {
+    let mut fields = root.list("pivotFields").iter();
+    let field = fields.find(|f| matches!(f.attr("axis"), Some("axisRow" | "axisCol")));
+    field.map_or(table.unwrap_or(Layout::Compact), layout)
+}
+
+/// The flags of a field and its members.
+fn field(element: &Element, members: &[Item], table: Layout) -> Result<Kept> {
+    let axis = element.attr("axis").map(AxisType::parse_str);
+    if matches!(axis, Some(AxisType::AxisRow | AxisType::AxisCol)) {
+        if layout(element) != table {
+            return Err(unavailable("fields of different layouts"));
+        }
+        if element.flag("showAll", true) {
+            return Err(unavailable("items without data"));
+        }
+        if axis == Some(AxisType::AxisRow)
+            && table != Layout::Tabular
+            && element.flag("defaultSubtotal", true)
+            && !element.flag("subtotalTop", true)
+        {
+            return Err(unavailable("subtotals below their groups"));
+        }
+    }
+    Ok(Kept {
+        field: Field {
+            name: element.text("name")?,
+            include_new_items_in_filter: (element.attr("includeNewItemsInFilter"))
+                .map(|_| element.flag("includeNewItemsInFilter", false)),
+            default_subtotal: element.flag("defaultSubtotal", true),
+            subtotal_top: element.flag("subtotalTop", true),
+            axis,
+            ..Field::default()
+        },
+        members: (element.list("items").iter())
+            // A missing item is one that the source no longer holds.
+            .filter(|item| !item.flag("m", false))
+            .filter_map(|item| members.get(item.number("x")? as usize))
+            .map(identity)
+            .collect(),
+    })
+}
+
+/// The members of a cache field.
+fn members(field: &Element) -> Result<Vec<Item>> {
+    (field.list("sharedItems").iter())
+        .map(|item| {
+            let text = item.text("v")?.unwrap_or_default();
+            Ok(match &*item.name {
+                "s" => Item::String(text),
+                "n" => Item::Number(text.parse().map_err(malformed)?),
+                "b" => Item::Boolean(item.flag("v", false)),
+                "d" => Item::DateTime(text),
+                "e" => Item::Error(text),
+                _ => Item::Missing,
+            })
+        })
+        .collect()
+}
+
+/// The saved cells of a report, addressed from its top left cell.
+struct Saved<'a> {
+    sheet: &'a Worksheet,
+    start: Address,
+}
+
+impl Saved<'_> {
+    fn at(&self, row: u32, column: u32) -> Option<Address> {
+        let start = self.start;
+        Address::at(start.row().get() + row, start.column().get() + column).ok()
+    }
+
+    #[inline(never)]
+    fn text(&self, row: u32, column: u32) -> Option<String> {
+        match self.sheet.cell(self.at(row, column)?).ok()? {
+            View::Stored(Cell::Value(Value::Text(text))) => Some(text.as_str().to_owned()),
+            _ => None,
+        }
+    }
+
+    /// The format of a cell and whether it has no number format.
+    #[inline(never)]
+    fn style(&self, row: u32, column: u32) -> Option<(u32, bool)> {
+        let style = self.sheet.style(self.at(row, column)?).ok()??;
+        let format = style.format().ok()?;
+        let number = crate::style::cell_format::raw::number_format_id(&format.number_format());
+        (style.raw() > 0).then_some((style.raw(), number == 0))
+    }
+}
+
+pub(super) struct Stored {
+    pub request: Create,
+    pub keep: Keep,
+    pub cache: PackURI,
+    /// What the user and the program that saved the cache decided about it.
+    pub refresh_on_load: bool,
+    pub versions: [u8; 3],
+}
+
+impl Existing {
+    /// Read the report with everything that shapes it. `before` is the
+    /// definition that the saved cells show, and `report` the present one.
+    pub(super) fn stored(
+        &self,
+        stage: &Staged,
+        target: &Worksheet,
+        before: &Element,
+        report: &Report,
+    ) -> Result<Stored> {
+        let root = &self.definition;
+        let part = stage.opc().get_part(&self.uri)?;
+        if !part.blob()[root.span.start..].starts_with(b"<pivotTableDefinition") {
+            return Err(unavailable("prefixed markup"));
+        }
+        let table = &report.table;
+        let mut headless = false;
+        let mut unknown = false;
+        for child in root.list("extLst").iter().flat_map(|ext| &ext.children) {
+            headless |= child.flag("hideValuesRow", false);
+            unknown |= !child.children.is_empty();
+        }
+        if unknown
+            || (table.data_layout.as_ref()).is_some_and(|(axis, at)| {
+                !matches!(axis, PivotAxis::Column) || *at < table.column_fields.len()
+            })
+            || self.pages.len() != table.filter_fields.len()
+        {
+            return Err(unavailable(
+                "extended content or an unusual place for its values or filters",
+            ));
+        }
+        let cache = (part.rels().iter())
+            .filter(|rel| !rel.is_external() && rel.reltype().ends_with("/pivotCacheDefinition"))
+            .find_map(|rel| rel.target_partname().ok())
+            .ok_or_else(|| unavailable("no cache"))?;
+        let part = stage.opc().get_part(&cache)?;
+        crate::source_limits::validate_xml_limits(part.blob(), stage.opc().read_limits())?;
+        let source = Element::parse(part.blob())?;
+        let columns = source.list("cacheFields");
+        let fields = root.list("pivotFields");
+        if let Some(what) = lost(root).or_else(|| lost(&source)) {
+            return Err(unavailable(what));
+        }
+        if part.content_type() != ct::SML_PIVOT_CACHE_DEFINITION
+            || fields.len() != columns.len()
+            || table.field_names.len() != columns.len()
+        {
+            return Err(unavailable("a cache with other fields"));
+        }
+
+        let layout = layout_of(root, report.settings.layout);
+        let names: Vec<_> = table.field_names.iter().map(|name| key(name)).collect();
+        let mut kept = HashMap::new();
+        for ((element, column), name) in fields.iter().zip(columns).zip(&names) {
+            kept.insert(name.clone(), field(element, &members(column)?, layout)?);
+        }
+
+        let saved = Saved {
+            sheet: target,
+            start: self.table.start(),
+        };
+        let location = before.child("location");
+        let count = |name| location.and_then(|l| l.number(name)).unwrap_or(1);
+        let (dy, dx) = (count("firstDataRow").max(1), count("firstDataCol"));
+        let height = self.table.rows();
+        let compact = layout_of(before, report.settings.layout) == Layout::Compact;
+        let (rows, cols) = (
+            !table.row_fields.is_empty(),
+            !table.column_fields.is_empty(),
+        );
+
+        let mut measures = Vec::new();
+        for (column, data) in (dx..).zip(root.list("dataFields")) {
+            let name = data.number("fld").and_then(|x| names.get(x as usize));
+            let subtotal = data.attr("subtotal").unwrap_or("sum");
+            let number_format = data.number("numFmtId").filter(|id| *id > 0);
+            measures.push(Measure {
+                field: name
+                    .ok_or_else(|| unavailable("an unknown measure"))?
+                    .clone(),
+                subtotal: Subtotal::parse_str(subtotal)
+                    .ok_or_else(|| unavailable("an unknown measure"))?,
+                caption: data.text("name")?,
+                number_format,
+                // The first formatted figure of the measure.
+                style: number_format
+                    .and_then(|_| {
+                        (dy..height)
+                            .find_map(|row| saved.style(row, column).filter(|(_, plain)| !plain))
+                    })
+                    .map(|(style, _)| style),
+            });
+        }
+
+        // Each level of the row labels has a format, such as its indentation.
+        let mut labels: Vec<Option<Label>> = Vec::new();
+        labels.resize_with(table.row_fields.len(), || None);
+        for (row, item) in (dy..).zip(before.list("rowItems")) {
+            if item.attr("t").is_some_and(|kind| kind != "data") {
+                continue;
+            }
+            let first = item.number("r").unwrap_or(0) as usize;
+            for level in first..first + item.children.len() {
+                if let Some(label @ None) = labels.get_mut(level) {
+                    let column = if compact { 0 } else { level as u32 };
+                    *label = saved.style(row, column).map(|(style, plain)| Label {
+                        style,
+                        field: key(&table.row_fields[level].field_name),
+                        plain,
+                    });
+                }
+            }
+        }
+
+        let filters = self.pages.len() as u32;
+        let page = Saved {
+            sheet: target,
+            start: self.start(),
+        };
+        let style = |saved: &Saved<'_>, row, column, shown: bool| {
+            saved
+                .style(row, column)
+                .filter(|_| shown)
+                .map(|(style, _)| style)
+        };
+        // Excel saves the captions in the language of the user.
+        let caption = |name, row, column, shown: bool| {
+            let stored = || root.text(name).ok().flatten();
+            saved.text(row, column).filter(|_| shown).or_else(stored)
+        };
+        let outer = table.row_fields.first().or(table.column_fields.first());
+        let mut settings = Settings {
+            layout: Some(layout),
+            ..report.settings.clone()
+        };
+        let total = caption(
+            "grandTotalCaption",
+            height - 1,
+            0,
+            rows && before.flag("rowGrandTotals", true),
+        );
+        settings.grand_total_caption = settings.grand_total_caption.or(total);
+        let keep = Keep {
+            subtotal: outer
+                .and_then(|outer| kept.get(&key(&outer.field_name)))
+                .map(|kept| kept.field.default_subtotal),
+            fields: kept,
+            measures,
+            row_caption: caption("rowHeaderCaption", dy - 1, 0, rows && compact),
+            col_caption: caption("colHeaderCaption", 0, dx, cols && compact),
+            data_caption: root.text("dataCaption")?,
+            all: page.text(0, 1).filter(|_| filters > 0),
+            headless,
+            heads: [
+                style(&saved, dy - 1, 0, rows),
+                style(
+                    &saved,
+                    0,
+                    dx,
+                    cols || (table.data_fields.len() > 1 && !headless),
+                ),
+                style(&page, 0, 0, filters > 0),
+                style(&page, 0, 1, filters > 0),
+            ],
+            labels,
+        };
+        let text = match (&table.source_name, &table.source_ref, &table.source_sheet) {
+            (Some(name), _, None) => name.clone(),
+            (Some(range), _, Some(sheet)) | (None, Some(range), Some(sheet)) => {
+                format!("'{}'!{range}", sheet.replace('\'', "''"))
+            },
+            _ => return Err(unavailable("an external source")),
+        };
+        Ok(Stored {
+            request: Create {
+                source: text,
+                settings,
+                ..Create::default()
+            },
+            keep,
+            cache,
+            refresh_on_load: source.flag("refreshOnLoad", false),
+            versions: [
+                "createdVersion",
+                "refreshedVersion",
+                "minRefreshableVersion",
+            ]
+            .map(|name| source.number(name).unwrap_or(0) as u8),
+        })
+    }
+
+    /// The top left cell of the report with its filters.
+    pub(super) fn start(&self) -> Address {
+        self.pages.first().unwrap_or(&self.table).start()
+    }
+}

@@ -57,6 +57,8 @@ debug_variants!(
         SheetName,
         Invalid,
         TableFormulaReference,
+        PivotOccupied,
+        PivotContent,
         Uri,
         Internal,
         DurablePatch,

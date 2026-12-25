@@ -1,5 +1,7 @@
 //! Change and remove the PivotTables of a worksheet with their saved results.
 
+mod read;
+mod rebuild;
 mod remove;
 mod tree;
 mod uses;
@@ -22,6 +24,7 @@ struct Existing {
     table: Rect,
     /// The name and the selection of each report filter above the table.
     pages: Vec<Rect>,
+    definition: Element,
 }
 
 impl Existing {
@@ -53,6 +56,7 @@ impl Existing {
             uri,
             table: area,
             pages,
+            definition,
         })
     }
 

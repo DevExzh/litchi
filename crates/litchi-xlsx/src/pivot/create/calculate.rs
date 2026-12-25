@@ -10,7 +10,8 @@ pub(super) struct Axis {
     groups: Vec<Group>,
     heads: Vec<usize>,
     totals: bool,
-    subtotals: bool,
+    // Whether each field but the last shows subtotals.
+    subtotals: Vec<bool>,
 }
 
 #[derive(Default)]
@@ -24,7 +25,7 @@ struct Group {
 }
 
 impl Axis {
-    pub(super) fn new(totals: bool, subtotals: bool) -> Self {
+    pub(super) fn new(totals: bool, subtotals: Vec<bool>) -> Self {
         Self {
             groups: vec![Group::default()],
             totals,
@@ -66,7 +67,7 @@ impl Axis {
         let mut parent = 0;
         for (i, &member) in key.iter().enumerate() {
             parent = self.edges[&(parent, member)];
-            if self.subtotals || i + 1 == key.len() {
+            if i + 1 == key.len() || self.subtotals[i] {
                 output.push(self.groups[parent].slot);
             }
         }
@@ -106,7 +107,7 @@ impl Axis {
             && (if id == 0 {
                 self.totals
             } else {
-                self.subtotals && !outline
+                !outline && self.subtotals[self.groups[id].path.len() - 1]
             })
         {
             order.push(id);
@@ -196,7 +197,7 @@ mod tests {
 
     #[test]
     fn grand_and_subtotals_use_observations_including_non_numeric_counts() {
-        let mut axis = Axis::new(true, true);
+        let mut axis = Axis::new(true, vec![true, false]);
         let mut ids = Vec::new();
         let records = [
             ([0, 0], Datum::Number(2.0)),

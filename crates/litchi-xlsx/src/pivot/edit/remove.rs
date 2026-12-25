@@ -273,7 +273,7 @@ fn without_reference(xml: &[u8], name: &[u8], id: &str) -> Result<Vec<u8>> {
 }
 
 /// The relationships that lead to a part of the package.
-fn links(rels: &litchi_opc::Relationships, uri: &PackURI) -> Vec<String> {
+pub(super) fn links(rels: &litchi_opc::Relationships, uri: &PackURI) -> Vec<String> {
     rels.iter()
         .filter(|rel| {
             !rel.is_external() && rel.target_partname().is_ok_and(|t| t.is_equivalent_to(uri))
