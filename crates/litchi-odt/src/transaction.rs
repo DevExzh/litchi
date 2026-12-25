@@ -1538,12 +1538,13 @@ impl Edit {
         }))
     }
 
-    /// Applies paragraph and character formatting to a cell, including a staged text replacement.
-    /// Nested tables and text in notes or drawings retain their own formatting.
+    /// Applies paragraph and character formatting to a cell or note, including a staged text
+    /// replacement. A note keeps the formatting of its citation. Nested tables and text in
+    /// drawings or in the notes of a cell retain their own formatting.
     ///
     /// # Errors
     ///
-    /// Returns an error for invalid properties, an invalid cell or overlapping edits.
+    /// Returns an error for invalid properties, an invalid cell or note, or overlapping edits.
     pub fn set_cell_text_format(
         &mut self,
         node: crate::body::NodeId,
@@ -1983,6 +1984,7 @@ impl Edit {
                 operation_index += count;
                 continue;
             }
+            let mut rewritten = None;
             let result = match operation {
                 Operation::Noop => OperationResult::Unit,
                 Operation::Document { .. } | Operation::ReplaceParagraphAt { .. } => {
@@ -2008,30 +2010,24 @@ impl Edit {
                     )));
                 },
                 Operation::InsertParagraph { index, text } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.insert_semantic_paragraph(*index, text)?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.insert_semantic_paragraph(*index, text)?;
+                        Ok(())
+                    })?;
                     OperationResult::Index(*index)
                 },
                 Operation::ReplaceParagraph { index, text } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.replace_semantic_paragraph(*index, text)?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.replace_semantic_paragraph(*index, text)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::RemoveParagraph { index } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_semantic_paragraph(*index)?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.remove_semantic_paragraph(*index)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::MovePlainParagraph { from, to } => {
@@ -2071,12 +2067,10 @@ impl Edit {
                     text,
                     style_name,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.append_semantic_run(*paragraph, text, style_name.as_deref())?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.append_semantic_run(*paragraph, text, style_name.as_deref())?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::AppendHyperlink {
@@ -2084,21 +2078,17 @@ impl Edit {
                     href,
                     text,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.append_semantic_hyperlink(*paragraph, href, text)?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.append_semantic_hyperlink(*paragraph, href, text)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::AppendLineBreak { index } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.append_line_break_at(Position::new(*index))?;
-                    document = Document::from_bytes_with_xml_limits(
-                        mutable.to_bytes_content_only()?,
-                        xml_limits,
-                    )?;
+                    document = rewrite(document, true, &mut |mutable| {
+                        mutable.append_line_break_at(Position::new(*index))?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::InsertNote {
@@ -2106,14 +2096,14 @@ impl Edit {
                     note,
                     fragment,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    if let Some(fragment) = fragment {
-                        mutable.insert_note_fragment(*paragraph, fragment)?;
-                    } else {
-                        mutable.insert_note(*paragraph, note)?;
-                    }
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        if let Some(fragment) = fragment {
+                            mutable.insert_note_fragment(*paragraph, fragment)?;
+                        } else {
+                            mutable.insert_note(*paragraph, note)?;
+                        }
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::ReplaceNote {
@@ -2121,84 +2111,84 @@ impl Edit {
                     note,
                     fragment,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    if let Some(fragment) = fragment {
-                        mutable.replace_note_fragment(*index, fragment)?;
-                    } else {
-                        mutable.replace_note(*index, note)?;
-                    }
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        if let Some(fragment) = fragment {
+                            mutable.replace_note_fragment(*index, fragment)?;
+                        } else {
+                            mutable.replace_note(*index, note)?;
+                        }
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::RemoveNote { index } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_note(*index)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.remove_note(*index)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::InsertRubyAnnotation {
                     paragraph,
                     annotation,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.insert_ruby_annotation(*paragraph, annotation)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.insert_ruby_annotation(*paragraph, annotation)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::ReplaceRubyAnnotation { index, annotation } => {
                     if document.ruby_annotations()?.annotations.get(*index) != Some(annotation) {
-                        let mut mutable = MutableDocument::from_document(document)?;
-                        mutable.replace_ruby_annotation(*index, annotation)?;
-                        document =
-                            Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                        document = rewrite(document, false, &mut |mutable| {
+                            mutable.replace_ruby_annotation(*index, annotation)?;
+                            Ok(())
+                        })?;
                     }
                     OperationResult::Unit
                 },
                 Operation::RemoveRubyAnnotation { index } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_ruby_annotation(*index)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.remove_ruby_annotation(*index)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::InsertDynamicTextField { paragraph, field } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.insert_dynamic_text_field(*paragraph, field)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.insert_dynamic_text_field(*paragraph, field)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::ReplaceDynamicTextField { index, field } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.replace_dynamic_text_field(*index, field)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.replace_dynamic_text_field(*index, field)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::RemoveDynamicTextField { index } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_dynamic_text_field(*index)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.remove_dynamic_text_field(*index)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::SetRubyStyle { style } => {
                     if document.ruby_styles()?.get(&style.name) != Some(style) {
-                        let mut mutable = MutableDocument::from_document(document)?;
-                        mutable.set_ruby_style(style)?;
-                        document =
-                            Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                        document = rewrite(document, false, &mut |mutable| {
+                            mutable.set_ruby_style(style)?;
+                            Ok(())
+                        })?;
                     }
                     OperationResult::Unit
                 },
                 Operation::RemoveRubyStyle { name } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_ruby_style(name)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.remove_ruby_style(name)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::SetTrackedChangePolicy {
@@ -2206,21 +2196,21 @@ impl Edit {
                     protection_key,
                     digest_algorithm,
                 } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.set_tracked_change_policy(
-                        *track_changes,
-                        protection_key.clone(),
-                        digest_algorithm.clone(),
-                    )?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.set_tracked_change_policy(
+                            *track_changes,
+                            protection_key.clone(),
+                            digest_algorithm.clone(),
+                        )?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::RemoveTrackedChange { id } => {
-                    let mut mutable = MutableDocument::from_document(document)?;
-                    mutable.remove_tracked_change(id)?;
-                    document =
-                        Document::from_bytes_with_xml_limits(mutable.to_bytes()?, xml_limits)?;
+                    document = rewrite(document, false, &mut |mutable| {
+                        mutable.remove_tracked_change(id)?;
+                        Ok(())
+                    })?;
                     OperationResult::Unit
                 },
                 Operation::AddRdfGraph {
@@ -2232,18 +2222,18 @@ impl Edit {
                         preferred_path.as_deref(),
                         triples,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Path(path)
                 },
                 Operation::ReplaceRdfGraph { path, triples } => {
                     let bytes =
                         crate::rdf::replace_graph(document.transaction_package(), path, triples)?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveRdfGraph { path } => {
                     let bytes = crate::rdf::remove_graph(document.transaction_package(), path)?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::SetProtection { policy } => {
@@ -2255,7 +2245,7 @@ impl Edit {
                             &mimetype,
                             policy,
                         )?;
-                        document.replace_transaction_bytes(bytes)?;
+                        rewritten = Some(bytes);
                     }
                     OperationResult::Unit
                 },
@@ -2271,7 +2261,7 @@ impl Edit {
                         .len();
                     let (bytes, _) =
                         crate::rdf::add_triple(document.transaction_package(), path, triple)?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::ReplaceRdfTriple {
@@ -2285,19 +2275,19 @@ impl Edit {
                         *index,
                         triple,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveRdfTriple { path, index } => {
                     let bytes =
                         crate::rdf::remove_triple(document.transaction_package(), path, *index)?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::MoveRdfTriple { path, from, to } => {
                     let bytes =
                         crate::rdf::move_triple(document.transaction_package(), path, *from, *to)?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::AddForm { group_index, form } => {
@@ -2310,7 +2300,7 @@ impl Edit {
                         None,
                         form,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddFormFragment {
@@ -2327,7 +2317,7 @@ impl Edit {
                         *parent_form,
                         fragment,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddNestedForm { parent_form, form } => {
@@ -2340,7 +2330,7 @@ impl Edit {
                         Some(*parent_form),
                         form,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddFormControl {
@@ -2354,7 +2344,7 @@ impl Edit {
                         *form_index,
                         control,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddFormControlFragment {
@@ -2368,7 +2358,7 @@ impl Edit {
                         *form_index,
                         fragment,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::ReplaceFormControl { index, control } => {
@@ -2379,7 +2369,7 @@ impl Edit {
                         *index,
                         control,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceFormControlFragment { index, fragment } => {
@@ -2390,7 +2380,7 @@ impl Edit {
                         *index,
                         fragment,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveFormControl { index } => {
@@ -2400,7 +2390,7 @@ impl Edit {
                         document.transaction_styles_xml(),
                         *index,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::MoveFormControl { from, to } => {
@@ -2411,7 +2401,7 @@ impl Edit {
                         *from,
                         *to,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceForm { index, form } => {
@@ -2422,7 +2412,7 @@ impl Edit {
                         *index,
                         form,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceFormFragment { index, fragment } => {
@@ -2433,7 +2423,7 @@ impl Edit {
                         *index,
                         fragment,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveForm { index } => {
@@ -2443,7 +2433,7 @@ impl Edit {
                         document.transaction_styles_xml(),
                         *index,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::MoveForm { from, to } => {
@@ -2454,7 +2444,7 @@ impl Edit {
                         *from,
                         *to,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::AddEmbeddedChart { definition } => {
@@ -2466,7 +2456,7 @@ impl Edit {
                         crate::package::charts::EmbeddedChartStorage::PackageSubdocument,
                         definition,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddEmbeddedChartWithStorage {
@@ -2481,7 +2471,7 @@ impl Edit {
                         *storage,
                         definition,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::AddEmbeddedChartContent { content, storage } => {
@@ -2493,7 +2483,7 @@ impl Edit {
                         *storage,
                         content,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::ReplaceEmbeddedChart { index, definition } => {
@@ -2504,7 +2494,7 @@ impl Edit {
                         *index,
                         definition,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceEmbeddedChartContent { index, content } => {
@@ -2515,7 +2505,7 @@ impl Edit {
                         *index,
                         content,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveEmbeddedChart { index } => {
@@ -2525,7 +2515,7 @@ impl Edit {
                         document.transaction_styles_xml(),
                         *index,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::AddEmbeddedResource { resource } => {
@@ -2536,7 +2526,7 @@ impl Edit {
                         crate::package::charts::EmbeddedChartHost::Text,
                         resource,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Index(index)
                 },
                 Operation::EmbeddedResourceBatch { changes } => {
@@ -2546,7 +2536,7 @@ impl Edit {
                         document.transaction_styles_xml(),
                         changes,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Indices(indices)
                 },
                 Operation::GarbageCollectEmbeddedResources { candidates } => {
@@ -2560,7 +2550,7 @@ impl Edit {
                         )));
                     }
                     let bytes = plan.apply_to_package(document.transaction_package())?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceEmbeddedObject { index, resource } => {
@@ -2572,7 +2562,7 @@ impl Edit {
                         crate::package::embedded::ResourceTarget::Object,
                         resource,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::ReplaceEmbeddedImage { index, resource } => {
@@ -2584,7 +2574,7 @@ impl Edit {
                         crate::package::embedded::ResourceTarget::Image,
                         resource,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveEmbeddedObject { index } => {
@@ -2595,7 +2585,7 @@ impl Edit {
                         *index,
                         crate::package::embedded::ResourceTarget::Object,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveEmbeddedImage { index } => {
@@ -2606,7 +2596,7 @@ impl Edit {
                         *index,
                         crate::package::embedded::ResourceTarget::Image,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::MoveEmbeddedObject { from, to } => {
@@ -2618,7 +2608,7 @@ impl Edit {
                         *to,
                         crate::package::embedded::ResourceTarget::Object,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::MoveEmbeddedImage { from, to } => {
@@ -2630,7 +2620,7 @@ impl Edit {
                         *to,
                         crate::package::embedded::ResourceTarget::Image,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::AddScriptResource { resource } => {
@@ -2639,7 +2629,7 @@ impl Edit {
                         document.transaction_content_xml(),
                         resource,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Path(path)
                 },
                 Operation::ReplaceScriptResource { path, resource } => {
@@ -2649,7 +2639,7 @@ impl Edit {
                         path,
                         resource,
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::RemoveScriptResource { path } => {
@@ -2659,13 +2649,16 @@ impl Edit {
                         path,
                         &document.transaction_xml_limits(),
                     )?;
-                    document.replace_transaction_bytes(bytes)?;
+                    rewritten = Some(bytes);
                     OperationResult::Unit
                 },
                 Operation::Annotation(operation) => {
                     apply_annotation_operation(&mut document, operation)?
                 },
             };
+            if let Some(bytes) = rewritten {
+                document.replace_transaction_bytes(bytes)?;
+            }
             // These verbs already publish checked XML splices. Producer
             // whitespace and partial tags in a maximal byte diff need not
             // pass a second compactness check on the entire source part.
@@ -2690,6 +2683,25 @@ fn is_document_operation(operation: &Operation) -> bool {
         operation,
         Operation::Document { .. } | Operation::ReplaceParagraphAt { .. }
     )
+}
+
+/// Edit the model of `document` and read the result back. `content_only`
+/// publishes the text without the resources the model keeps beside it.
+#[inline(never)]
+fn rewrite(
+    document: Document,
+    content_only: bool,
+    edit: &mut dyn FnMut(&mut MutableDocument) -> CoreResult<()>,
+) -> CoreResult<Document> {
+    let xml_limits = document.transaction_xml_limits();
+    let mut mutable = MutableDocument::from_document(document)?;
+    edit(&mut mutable)?;
+    let bytes = if content_only {
+        mutable.to_bytes_content_only()?
+    } else {
+        mutable.to_bytes()?
+    };
+    Document::from_bytes_with_xml_limits(bytes, xml_limits)
 }
 
 fn is_model_content_operation(operation: &Operation) -> bool {

@@ -3,6 +3,7 @@
 use super::{Kind, Node, Ns, xml};
 use quick_xml::Reader;
 use quick_xml::events::Event;
+use std::borrow::Cow;
 use std::ops::Range;
 
 #[derive(Debug)]
@@ -123,6 +124,19 @@ impl<'a> Node<'a> {
             let name = k.strip_suffix(":href")?;
             visible(self.body.content, scopes, active, name).then_some((name, v))
         })
+    }
+
+    /// The bookmark or other place in this document a hyperlink refers to:
+    /// its target without the leading `#`.
+    #[must_use]
+    pub fn link_anchor(self) -> Option<Cow<'a, str>> {
+        memchr::memchr(b'#', self.start_tag().as_bytes())?;
+        match xml::unescape(self.href()?.1) {
+            Cow::Borrowed(href) => href.strip_prefix('#').map(Cow::Borrowed),
+            Cow::Owned(href) => href
+                .strip_prefix('#')
+                .map(|name| Cow::Owned(name.to_owned())),
+        }
     }
 
     /// The actual XLink prefix for this hyperlink, or an in-scope prefix

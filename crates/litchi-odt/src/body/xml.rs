@@ -229,12 +229,26 @@ impl Prefixes {
     }
 
     /// Write `ns:local` into `out`.
+    /// Append `before`, the qualified name and `after`, such as `</text:p>`.
+    #[inline(never)]
+    pub(crate) fn tag(&self, out: &mut String, before: &str, ns: Ns, local: &str, after: &str) {
+        out.push_str(before);
+        self.push_name(out, ns, local);
+        out.push_str(after);
+    }
+
     #[inline(never)]
     pub(crate) fn push_name(&self, out: &mut String, ns: Ns, local: &str) {
         out.push_str(self.prefix(ns));
         out.push(':');
         out.push_str(local);
     }
+}
+
+/// `text` with the line breaks spelled `to`.
+#[inline(never)]
+pub(super) fn spell_breaks(text: &str, from: char, to: &str) -> String {
+    text.replace(from, to)
 }
 
 /// The offset just past the `>` closing the tag that starts at `start`.
@@ -291,7 +305,8 @@ pub(super) fn attribute<'a>(
 #[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
-    let offset = tag.find(name).map_or(tag.len(), |index| index + name.len());
+    // The name is a part of `tag`, so its position needs no search.
+    let offset = name.as_ptr() as usize - tag.as_ptr() as usize + name.len();
     Attributes {
         rest: &tag[offset..],
     }
