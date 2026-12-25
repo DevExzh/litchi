@@ -108,7 +108,7 @@ fn step_warning(edit: &Edit) -> Option<Error> {
             Error::new(
                 Code::UnsupportedCapability,
                 format!(
-                    "the filter left {rows} rows as they are: their formulas have no stored result"
+                    "the filter left {rows} rows as they are: their formulas have no stored result, and a ranking such as top does not count them"
                 ),
             )
             .with_suggestion(

@@ -262,6 +262,8 @@ the number of such rows.
   Use `blanks=true` or `nonBlanks=true` to test for empty cells.
 - `notEquals` and `doesNotContain` also show empty cells. Add a second
   condition to hide them: `["and","notEquals=Red","nonBlanks=true"]`.
+- Text matches such as `contains` do not find numbers. A formula with an
+  empty text as its result, such as `=""`, counts as blank.
 - Give dates as serial numbers: `criteria0.gte=45296` for 2024-01-05.
 
 Read back `criteria0`, `criteria1` and so on. A single condition uses
