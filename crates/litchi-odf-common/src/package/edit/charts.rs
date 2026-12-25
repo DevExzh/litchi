@@ -6,14 +6,13 @@ use super::{
 use crate::{
     constants::{ODF_CHART, ODF_CHART_TEMPLATE, ODF_MANIFEST},
     core::OwnedPackage,
-    namespace::{MANIFESTNS, XLINKNS},
+    namespace::{MANIFESTNS, XLINKNS, namespaced_attribute},
     package::resolve_package_path,
 };
 use litchi_core::{Error, Result};
 use quick_xml::{
-    NsReader, XmlVersion,
+    NsReader,
     events::{BytesStart, Event},
-    name::ResolveResult,
 };
 use soapberry_zip::RegeneratedEntry;
 use std::{collections::HashSet, ops::Range};
@@ -98,28 +97,6 @@ fn malformed() -> Error {
     Error::InvalidFormat("invalid XML while checking chart dependencies".into())
 }
 
-#[inline(never)]
-fn attribute(
-    reader: &NsReader<&[u8]>,
-    tag: &BytesStart<'_>,
-    ns: &str,
-    key: &[u8],
-) -> Result<Option<String>> {
-    for attr in tag.attributes() {
-        let attr = attr.map_err(|_| malformed())?;
-        if attr.key.local_name().as_ref() == key
-            && matches!(reader.resolver().resolve_attribute(attr.key).0, ResolveResult::Bound(uri) if uri.as_ref() == ns.as_bytes())
-        {
-            return Ok(Some(
-                attr.decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                    .map_err(|_| malformed())?
-                    .into_owned(),
-            ));
-        }
-    }
-    Ok(None)
-}
-
 /// Visit every start tag and return the extents of the elements it picks.
 #[inline(never)]
 fn elements(
@@ -202,7 +179,9 @@ pub fn remove_chart_parts(
         }
         let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
         elements(&package.get_file(part)?, &mut |reader, tag| {
-            let Some(href) = attribute(reader, tag, XLINKNS, b"href")? else {
+            let Some(href) =
+                namespaced_attribute(reader, tag, XLINKNS.as_bytes(), b"href", "ODF link")?
+            else {
                 return Ok(false);
             };
             let href = href.split(['#', '?']).next().unwrap_or_default();
@@ -229,9 +208,15 @@ pub fn remove_chart_parts(
     let mut from = 0;
     for entry in elements(&raw, &mut |reader, tag| {
         Ok(tag.local_name().as_ref() == b"file-entry"
-            && attribute(reader, tag, MANIFESTNS, b"full-path")?
-                .as_deref()
-                .is_some_and(remove))
+            && namespaced_attribute(
+                reader,
+                tag,
+                MANIFESTNS.as_bytes(),
+                b"full-path",
+                "ODF manifest",
+            )?
+            .as_deref()
+            .is_some_and(remove))
     })? {
         out.extend_from_slice(&raw[from..entry.start]);
         from = entry.end;
