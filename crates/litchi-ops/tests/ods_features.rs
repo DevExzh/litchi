@@ -966,3 +966,5 @@ mod sheet_references;
 
 #[path = "ods_features/definition_order.rs"]
 mod definition_order;
+#[path = "ods_features/excel_needs.rs"]
+mod excel_needs;
