@@ -95,9 +95,6 @@ impl CurrentUserBootstrap {
             .len()
             .checked_sub(HEADER_SIZE)
             .ok_or(CurrentUserBootstrapError::Invalid)?;
-        if declared_payload != actual_payload {
-            return Err(CurrentUserBootstrapError::Invalid);
-        }
         let fixed_size = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
         if fixed_size != 20 {
             return Err(CurrentUserBootstrapError::Invalid);
@@ -125,7 +122,13 @@ impl CurrentUserBootstrap {
         let release_end = release_start
             .checked_add(4)
             .ok_or(CurrentUserBootstrapError::Invalid)?;
-        if release_end > data.len() {
+        // PowerPoint does not count the Unicode name in the record length,
+        // counts four bytes too many when there is no name, and may fill the
+        // stream up with zeros.
+        if declared_payload < release_end - HEADER_SIZE
+            || declared_payload > actual_payload.saturating_add(4)
+            || release_end > data.len()
+        {
             return Err(CurrentUserBootstrapError::Invalid);
         }
         if !is_printable_ansi(&data[ansi_start..release_start]) {
@@ -140,17 +143,11 @@ impl CurrentUserBootstrap {
         if !matches!(release_version, 8 | 9) {
             return Err(CurrentUserBootstrapError::Invalid);
         }
-        let unicode_len = username_len
-            .checked_mul(2)
-            .ok_or(CurrentUserBootstrapError::Invalid)?;
-        let trailing = data
-            .len()
-            .checked_sub(release_end)
-            .ok_or(CurrentUserBootstrapError::Invalid)?;
-        if trailing != 0 && trailing != unicode_len {
-            return Err(CurrentUserBootstrapError::Invalid);
-        }
-        if trailing != 0 && !is_printable_utf16(&data[release_end..]) {
+        // The Unicode name is optional; anything else after the release
+        // version is padding.
+        if let Some(name) = data[release_end..].get(..username_len * 2)
+            && !is_printable_utf16(name)
+        {
             return Err(CurrentUserBootstrapError::Invalid);
         }
 
@@ -169,10 +166,10 @@ impl CurrentUserBootstrap {
     }
 }
 
+/// Whether a name in an unknown code page has no control character. The bytes
+/// 0x80 to 0x9F are letters or lead bytes in the Windows code pages.
 fn is_printable_ansi(bytes: &[u8]) -> bool {
-    bytes
-        .iter()
-        .all(|byte| !matches!(*byte, 0x00..=0x1F | 0x7F..=0x9F))
+    bytes.iter().all(|byte| !byte.is_ascii_control())
 }
 
 fn is_printable_utf16(bytes: &[u8]) -> bool {
