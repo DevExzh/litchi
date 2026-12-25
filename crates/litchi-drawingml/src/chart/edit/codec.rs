@@ -534,7 +534,14 @@ pub(crate) fn set_series_title(
     let tx = document.child(series, b"tx", NamespaceKind::Chart)?;
     match (tx, title) {
         (Some(tx), None) => remove_node(xml, &document, tx),
-        (Some(tx), Some(title)) => set_title_in_node(xml, &document, tx, title),
+        (Some(tx), Some(title)) => {
+            match (title, document.child(tx, b"strRef", NamespaceKind::Chart)?) {
+                (TitleText::Literal(value), Some(reference)) => {
+                    replace_series_reference(xml, &document, reference, &value.text)
+                },
+                _ => set_title_in_node(xml, &document, tx, title),
+            }
+        },
         (None, Some(title)) => {
             let prefix = document.prefix(series);
             let fragment = match title {
@@ -555,6 +562,28 @@ pub(crate) fn set_series_title(
         },
         (None, None) => Ok(xml.to_vec()),
     }
+}
+
+/// Put a typed name in the place of a series' reference to a cell, as Excel
+/// does. The name that the reference already shows changes nothing.
+fn replace_series_reference(
+    xml: &[u8],
+    document: &Document,
+    reference: usize,
+    name: &str,
+) -> Result<Vec<u8>> {
+    validation::validate_text(name, "title text")?;
+    let text = escape_xml(name);
+    let shown = document.descendants(reference, b"v", NamespaceKind::Chart);
+    if let Some(shown) = shown.first().map(|at| document.node(*at)) {
+        let end = shown.close_start.unwrap_or(shown.open_end);
+        if xml[shown.open_end..end] == *text.as_bytes() {
+            return Ok(xml.to_vec());
+        }
+    }
+    let node = document.node(reference);
+    let literal = element(&document.prefix(reference), "v", "", &text);
+    replace_range(xml, node.start..node.end, literal.as_bytes())
 }
 
 pub(crate) fn set_series_data_label_flag(

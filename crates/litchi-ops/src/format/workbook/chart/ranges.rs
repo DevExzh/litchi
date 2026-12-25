@@ -228,14 +228,15 @@ fn cache(
 }
 
 /// Read `Sheet!A1:E13`: series names in the first row, categories in the
-/// first column, values below; the chart refers to these cells.
+/// first column, values below; the chart refers to these cells. Each series
+/// name comes with the reference of its header cell, unless that is empty.
 pub(super) fn read_range(
     host: &dyn Host,
     range: &str,
     props: &mut AddProps,
     staged: &mut StageLedger,
     edits: &mut ChartEdit,
-) -> Result<Binding> {
+) -> Result<(Binding, Vec<(String, Option<String>)>)> {
     let format = host.format();
     let invalid = |message: &'static str| {
         error(Code::InvalidValue, message, format).with_property_wire("dataRange")
@@ -300,12 +301,21 @@ pub(super) fn read_range(
             )
     });
     let mut series = Vec::new();
+    let mut headers = Vec::new();
+    let quoted = litchi_core::selector::quoted_sheet_name(worksheet.name());
     for column in first_column + 1..=last_column {
         let (header, value) = cell(first_row, column, staged)?;
-        let name = header
-            .or_else(|| value.map(|value| value.to_string()))
-            .unwrap_or_else(|| format!("Series {}", column - first_column));
-        staged.add(name.len(), "dataRange")?;
+        let name = header.or_else(|| value.map(|value| value.to_string()));
+        let reference = name.is_some().then(|| {
+            let letters = litchi_drawingml::chart::authoring::column_name(column as usize);
+            format!("{quoted}!${letters}${}", first_row + 1)
+        });
+        let name = name.unwrap_or_else(|| format!("Series {}", column - first_column));
+        staged.add(
+            name.len() + reference.as_ref().map_or(0, String::len),
+            "dataRange",
+        )?;
+        headers.push((name.clone(), reference));
         let cache = column_cache(column, "dataRange", staged)?;
         let index = column - first_column - 1;
         staged.add(cache.points.len() * size_of::<f64>(), "dataRange")?;
@@ -332,11 +342,12 @@ pub(super) fn read_range(
     props.data = Some(series);
     let sheet_name = worksheet.name().to_owned();
     staged.add(sheet_name.len(), "dataRange")?;
-    Ok(Binding::Sheet {
+    let binding = Binding::Sheet {
         sheet: sheet_name,
         row: first_row as usize,
         column: first_column as usize,
-    })
+    };
+    Ok((binding, headers))
 }
 
 fn cell_number(value: &Stored) -> Option<f64> {
