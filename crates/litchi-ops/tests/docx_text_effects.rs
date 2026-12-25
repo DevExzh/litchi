@@ -621,11 +621,7 @@ fn an_effect_tells_readers_to_ignore_it_when_its_part_does_not() {
             ("/styles/Quiet", "word/styles.xml"),
         ] {
             let set = file.set(path, props(&[(key, first)])).unwrap();
-            let local = if key.starts_with("w14") {
-                &key[3..]
-            } else {
-                key
-            };
+            let local = key.strip_prefix("w14").unwrap_or(key);
             let count = |file: &File| {
                 let xml = part(file, name);
                 let effects: Vec<_> = xml.split(&format!("<w14:{local} ")).skip(1).collect();
