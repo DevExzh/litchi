@@ -52,6 +52,8 @@ use std::ops::Range;
 
 use litchi_core::Result;
 
+#[doc(hidden)]
+pub use edit::drawing::{FrameProperty, FrameStyle, FrameTarget, FrameUpdate};
 pub use edit::named::{NamedStyleEdit, NamedStyleUpdate};
 pub use edit::ruby::{Rubies, RubyUpdate};
 pub use edit::table::TableProperty;

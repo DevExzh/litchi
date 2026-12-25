@@ -25,7 +25,9 @@ pub(crate) use execute::{DocListChange, DocSkip, DocStyleChange};
 
 use crate::transaction::EditOptions;
 #[cfg(feature = "docx")]
-pub(crate) use execute::{has_text_controls, inline_text_props};
+pub(crate) use execute::has_text_controls;
+#[cfg(any(feature = "docx", feature = "odt"))]
+pub(crate) use execute::inline_text_props;
 
 /// Whether a batch stops and discards its candidate on failure or skips the
 /// failing item and continues. Execution is atomic unless explicitly changed.

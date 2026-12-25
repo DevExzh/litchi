@@ -93,13 +93,13 @@ fn unpreserved(source: &OwnedPackage, other: &str) -> Error {
     Error::Unsupported(reason.into())
 }
 
-fn malformed() -> Error {
-    Error::InvalidFormat("invalid XML while checking chart dependencies".into())
+pub(super) fn malformed() -> Error {
+    Error::InvalidFormat("invalid XML while checking the references of package members".into())
 }
 
 /// Visit every start tag and return the extents of the elements it picks.
 #[inline(never)]
-fn elements(
+pub(super) fn elements(
     xml: &[u8],
     pick: &mut dyn FnMut(&NsReader<&[u8]>, &BytesStart<'_>) -> Result<bool>,
 ) -> Result<Vec<Range<usize>>> {
@@ -197,7 +197,22 @@ pub fn remove_chart_parts(
     if objects.is_empty() && images.is_empty() {
         return Ok(source.as_bytes().to_vec());
     }
-    let remove = |p: &str| images.iter().any(|i| i == p) || owner(&objects, p).is_some();
+    drop_members(
+        source,
+        &|p| images.iter().any(|i| i == p) || owner(&objects, p).is_some(),
+        "cannot preserve package members while removing a chart",
+    )
+}
+
+/// Remove the members that `remove` picks together with their manifest entries.
+#[inline(never)]
+pub(super) fn drop_members(
+    source: &OwnedPackage,
+    remove: &dyn Fn(&str) -> bool,
+    unpreservable: &str,
+) -> Result<Vec<u8>> {
+    let package = source.package()?;
+    let files = package.files()?;
     let omitted: HashSet<_> = files
         .iter()
         .map(String::as_str)
@@ -222,12 +237,8 @@ pub fn remove_chart_parts(
         from = entry.end;
     }
     out.extend_from_slice(&raw[from..]);
-    preserve(source, ODF_MANIFEST, out, false, Vec::new(), Some(&omitted)).ok_or_else(|| {
-        unpreserved(
-            source,
-            "cannot preserve package members while removing a chart",
-        )
-    })
+    preserve(source, ODF_MANIFEST, out, false, Vec::new(), Some(&omitted))
+        .ok_or_else(|| unpreserved(source, unpreservable))
 }
 
 /// Replace the content of an existing embedded chart, preserving every

@@ -481,6 +481,21 @@ const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB
 const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
+// Both elements create their enclosing frame when added to a paragraph.
+const WRITER_PICTURE: Recipe = Recipe {
+    format: "odt",
+    element: "picture",
+    fixture: "unified-ops/acceptance-fixtures/parts.odt",
+    parent: "/body/p[1]",
+    props: &[("src", PNG)],
+    start: false,
+};
+const WRITER_BOX: Recipe = Recipe {
+    element: "textbox",
+    props: &[("text", "Frame")],
+    ..WRITER_PICTURE
+};
+
 const RECIPES: &[Recipe] = &[
     Recipe {
         format: "doc",
@@ -497,6 +512,28 @@ const RECIPES: &[Recipe] = &[
         parent: "/numbering",
         props: &[("abstractNumId", "0")],
         start: false,
+    },
+    WRITER_PICTURE,
+    WRITER_BOX,
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_BOX
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_BOX
     },
     // The web template already declares the generic "Litchi" name and
     // references both paragraph styles. Add an unused character style.
