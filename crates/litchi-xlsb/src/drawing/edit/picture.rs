@@ -115,14 +115,15 @@ impl Edit {
 }
 
 fn format_error(error: DrawingError) -> PackageError {
-    match error {
-        DrawingError::ProtectedPaint(key, reason) => PackageError::refused(
-            litchi_core::edit::RefusalKind::UnsupportedProperty,
-            key,
-            reason,
-        ),
-        DrawingError::UnsupportedEffect => unsupported_drawing(),
-        DrawingError::InvalidValue(reason) => PackageError::InvalidFormat(reason),
-        error => error.into(),
+    if let DrawingError::ProtectedPaint(key, reason) = error {
+        let kind = litchi_core::edit::RefusalKind::UnsupportedProperty;
+        return PackageError::refused(kind, key, reason);
     }
+    if let DrawingError::InvalidValue(reason) = error {
+        return PackageError::InvalidFormat(reason);
+    }
+    if matches!(error, DrawingError::UnsupportedEffect) {
+        return unsupported_drawing();
+    }
+    error.into()
 }
