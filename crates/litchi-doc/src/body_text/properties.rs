@@ -648,13 +648,12 @@ impl Edit {
         offset: u32,
         link: &HyperlinkInsert,
     ) -> Result<()> {
-        if super::has_structural_content(&link.instruction)
-            || super::has_structural_content(&link.text)
-        {
+        if super::has_structural_content(&link.instruction) {
             return Err(Error::Refused(
                 Refusal::ReplacementContainsStructuralContent,
             ));
         }
+        let display = super::stories::stored(&link.text)?;
         if super::keyword_of(&link.instruction).as_deref() != Some("HYPERLINK") {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
@@ -715,7 +714,7 @@ impl Edit {
         result.extend_from_slice(&[0x05, 0x63, 0xC1, 0x00]);
         let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
         let instruction = units(&format!(" {} ", link.instruction.trim()));
-        let text = units(&link.text);
+        let text = units(&display);
         let total = 3 + instruction.len() + text.len();
         self.ensure_replacement_capacity(total)?;
         self.ensure_operation_capacity()?;

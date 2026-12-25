@@ -336,3 +336,55 @@ fn notes_and_breaks_come_and_go() {
         }
     }
 }
+
+/// A field that gets its first result says that it has a separator, and an
+/// empty result leaves a field without one alone.
+#[test]
+fn a_first_result_adds_the_separator() {
+    let package = open("../../govdocs1/doc/168065.doc");
+    let start = package.document().fields().unwrap()[0].field.start_cp;
+    let mut edit = package.edit().unwrap();
+    edit.set_field(start, None, Some("")).unwrap();
+    assert_eq!(
+        bytes(&edit.commit().unwrap().into_package()),
+        bytes(&package)
+    );
+
+    let mut edit = package.edit().unwrap();
+    edit.set_field(start, None, Some("7")).unwrap();
+    let commit = edit.commit().unwrap();
+    undone(&commit, &package);
+    let next = commit.into_package();
+    let field = &next.document().fields().unwrap()[0];
+    assert_eq!(field.result.as_deref(), Some("7"));
+    assert!(field.field.has_separator && field.field.end_flags.has_separator);
+}
+
+/// The mark that ends a section stays its last character when text goes to
+/// the first position of the next one.
+#[test]
+fn a_section_begins_with_the_text_added_there() {
+    let bounds = |package: &Package| -> Vec<(u32, u32)> {
+        let doc = package.document();
+        doc.sections()
+            .iter()
+            .map(|s| (s.start_cp, s.end_cp))
+            .collect()
+    };
+    for name in ["watermark.doc", "../../govdocs1/doc/168065.doc"] {
+        let package = open(name);
+        let mut expected = bounds(&package);
+        let at = expected[1].0;
+        let mut edit = package.edit().unwrap();
+        edit.insert_field(at, &FieldInsert::new("PAGE", "1"), &[])
+            .unwrap();
+        let commit = edit.commit().unwrap();
+        undone(&commit, &package);
+        let added = "\u{13}PAGE\u{14}1\u{15}".len() as u32;
+        for (index, (start, end)) in expected.iter_mut().enumerate().skip(1) {
+            *start += if index > 1 { added } else { 0 };
+            *end += added;
+        }
+        assert_eq!(bounds(&commit.into_package()), expected, "{name}");
+    }
+}

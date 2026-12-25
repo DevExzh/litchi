@@ -12,7 +12,7 @@ use super::{
     align2, append_table_block, corrupted, delete_piece_range, insert_piece, parse_cp_table,
     put_fib_pair, put_u32, read_units,
 };
-use crate::sprm_operations::SPRM_C_F_SPEC;
+use crate::sprm_operations::{SPRM_C_F_DATA, SPRM_C_F_SPEC};
 use crate::tracked_revision::codec::papx_table_state;
 
 /// `PlcfHdd` ([MS-DOC] 2.8.22): the bounds of the header document's stories.
@@ -201,18 +201,20 @@ impl RevisionEditor {
     }
 
     /// Whether the text of `start..end` can be removed: it holds whole
-    /// fields and no drawing, note mark or edge of another range.
+    /// fields and no drawing, note mark, page number character or edge of
+    /// another range.
     pub(crate) fn story_range_is_free(&self, start: u32, end: u32) -> Result<bool> {
-        let mut depth = 0i32;
-        for unit in read_units(&self.word, &self.pieces, start, end)? {
+        let mut depth = 0u32;
+        for (cp, unit) in (start..end).zip(read_units(&self.word, &self.pieces, start, end)?) {
             match unit {
                 0x13 => depth += 1,
-                0x15 => depth -= 1,
+                0x15 if depth > 0 => depth -= 1,
+                // Word keeps the target of a link or page reference in a
+                // character of its field. It goes with the whole field.
+                0x01 if depth > 0 && self.is_field_data(cp)? => {},
                 0x01 | 0x02 | 0x05 | 0x08 => return Ok(false),
+                0x00 | 0x03 | 0x04 | 0x14 | 0x15 if depth == 0 => return Ok(false),
                 _ => {},
-            }
-            if depth < 0 {
-                return Ok(false);
             }
         }
         Ok(depth == 0
@@ -223,6 +225,14 @@ impl RevisionEditor {
                         .iter()
                         .any(|&cp| cp > start && cp < end)
             }))
+    }
+
+    /// Whether the 0x01 at `cp` holds field data and no picture
+    /// ([MS-DOC] 2.6.1, `sprmCFData`).
+    fn is_field_data(&self, cp: u32) -> Result<bool> {
+        Ok(self
+            .uniform_character_sprms(cp, cp + 1, &[SPRM_C_F_DATA])?
+            .is_some_and(|sprm| sprm.last() == Some(&1)))
     }
 
     /// Replace `start..end` (document CPs) of a story with `text`. `part` is
@@ -518,6 +528,16 @@ impl RevisionEditor {
             && let Some(record) = table.records.get_mut(i * 2 + 1)
         {
             *record = kind;
+        }
+    }
+
+    /// Record that the main-story field that ends at `cp` has a separator.
+    pub(crate) fn set_main_field_separated(&mut self, cp: u32) {
+        if let Some(table) = self.cp_tables.iter_mut().find(|t| t.index == PLCFFLD_MOM)
+            && let Ok(i) = table.cps.binary_search(&cp)
+            && let Some(flags) = table.records.get_mut(i * 2 + 1)
+        {
+            *flags |= 0x80;
         }
     }
 

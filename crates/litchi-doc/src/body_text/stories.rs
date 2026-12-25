@@ -643,11 +643,22 @@ impl Edit {
                 .iter()
                 .any(|&(cp, _)| from < cp && cp < to)
         };
+        let refusal = Error::Refused(Refusal::StructuralContent);
+        // A field without a separator already has an empty result.
+        let result = result.filter(|result| separator.is_some() || !result.is_empty());
         let mut changes = Vec::new();
         if let Some(result) = result {
             let (from, mark) = separator.map_or((end - 1, true), |cp| (cp, false));
             if nested(from, end) {
                 return Err(Error::Refused(Refusal::ComplexField));
+            }
+            if self
+                .editor
+                .decode_text_range(from + 1, end)
+                .map_err(Error::Invalid)?
+                .contains(['\u{7}', '\u{c}'])
+            {
+                return Err(refusal);
             }
             let cp = if from + 1 < end { from + 1 } else { start };
             let chpx = plain(
@@ -682,6 +693,9 @@ impl Edit {
             text.text(&stored(instruction)?, &chpx);
             changes.push(((start + 1, to), text));
         }
+        if changes.is_empty() {
+            return Ok(());
+        }
         let mut added = 0;
         for (_, text) in &changes {
             added += text.len().map_err(Error::Invalid)? as usize;
@@ -691,6 +705,9 @@ impl Edit {
         self.refuse_tracked(start, end + 1)?;
         let mut candidate = self.editor.clone();
         let mut work = Splices::default();
+        if separator.is_none() && result.is_some() {
+            candidate.set_main_field_separated(end);
+        }
         for (range, text) in changes {
             candidate
                 .splice_story(&mut work, StorySlot::Main, 0, range, &text)

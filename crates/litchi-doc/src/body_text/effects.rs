@@ -195,8 +195,12 @@ impl Effects {
                     // Importers can preserve earlier direct effects across
                     // a switch or ignore a second switch. An edit may remove
                     // a masked modifier, but must not leave these ambiguities.
-                    current.ambiguous |=
-                        baseline.ambiguous || switched || positions.iter().any(Option::is_some);
+                    // An effect that is off on both sides is off either way.
+                    let masked = (0..EFFECTS.len()).any(|index| {
+                        positions[index].is_some()
+                            && (current.flags[index] || baseline.flags[index])
+                    });
+                    current.ambiguous |= baseline.ambiguous || switched || masked;
                     switched = true;
                     current.flags = baseline.flags;
                 },

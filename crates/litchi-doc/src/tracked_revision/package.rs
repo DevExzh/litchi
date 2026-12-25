@@ -4036,14 +4036,21 @@ impl RevisionEditor {
                 )?;
                 continue;
             }
+            let terminal = table.cps.len().saturating_sub(1);
             for (index, cp) in table.cps.iter_mut().enumerate() {
+                // Text inserted at the first position of a later section
+                // belongs to that section: the bound stays after the mark
+                // that ends the section before it.
+                if table.index == PLCFSED && removed == 0 && index < terminal && *cp == start {
+                    continue;
+                }
                 // These PLCs describe intervals from the beginning of the
                 // story. Inserting text at CP zero keeps their origin.
                 if index == 0
                     && *cp == 0
                     && start == 0
                     && removed == 0
-                    && matches!(table.index, PLCFSED | 55 | 90 | 98 | 132 | PLCFTCH)
+                    && matches!(table.index, 55 | 90 | 98 | 132 | PLCFTCH)
                 {
                     continue;
                 }
