@@ -452,9 +452,8 @@ pub(crate) const FRAME_PROPS: &[PropSpec] = &[
     write("anchor", ValueType::Token(&ANCHOR)),
 ];
 
-pub(crate) const PICTURE_PROPS: &[PropSpec] = &[read("src", ValueType::Text)];
-
-pub(crate) const TEXT_BOX_PROPS: &[PropSpec] = &[write("text", ValueType::Text)];
+mod drawing;
+pub(crate) use drawing::{PICTURE_PROPS, TEXT_BOX_PROPS};
 
 pub(crate) const NOTE_PROPS: &[PropSpec] = &[
     create("text", ValueType::Text),
@@ -1267,6 +1266,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "listItem",
     "metadata",
     "p",
+    "picture",
     "r",
     "ruby",
     "section",
@@ -1289,11 +1289,13 @@ pub(crate) const ADDABLE: &[&str] = &[
     "list",
     "listItem",
     "p",
+    "picture",
     "r",
     "section",
     "style",
     "tab",
     "tbl",
+    "textbox",
     "tr",
 ];
 
@@ -1339,7 +1341,7 @@ const fn operation_gap(
 }
 
 /// The write operations the ODT adapter refuses, with their follow-ups.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 10] = [
     operation_gap(
         "remove",
         "cell",
@@ -1370,17 +1372,10 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
     ),
     operation_gap(
         "add",
-        "picture",
-        "image-resources",
-        "ODT drawing and media edits",
-        "adding an image needs a package media resource and a frame; frames and images are readable, settable (frame geometry) and removable",
-    ),
-    operation_gap(
-        "add",
         "frame",
         "drawing-resources",
         "ODT drawing and media edits",
-        "frames are created with their content (image or text box), which the body edits do not author yet",
+        "add a picture or text box to a paragraph to create its enclosing frame",
     ),
     operation_gap(
         "set",
@@ -1408,7 +1403,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "document",
         "flat-odf-input",
         "flat ODF package members",
-        "a single-XML .fodt is edited through the leaf's packaged projection and republished element by element; an edit that adds a package member (a picture, an embedded object) or changes a part's root has no flat form and is refused",
+        "a single-XML .fodt is edited through the leaf's packaged projection and republished element by element; an edit that adds a package member (an embedded object) or changes a part's root has no flat form and is refused",
     ),
     operation_gap(
         "create",
