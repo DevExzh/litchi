@@ -35,10 +35,23 @@ pub(super) struct Drawings {
     /// What a new drawing has without any assignment, by element and by
     /// whether it has text.
     plain: Vec<((&'static str, bool), Format)>,
+    tried: Vec<(Look, Fit)>,
     shapes: Vec<Item>,
     links: Vec<Command>,
     connectors: Vec<Item>,
 }
+
+/// A kind of drawing, whether it has text, what the source reports and what
+/// `add` gets. An ordinary place and an ordinary text are left out: they do
+/// not change what `add` accepts.
+type Look = ((&'static str, bool), Format, Props<'static>);
+
+/// The assignments that `add` accepts, unless it cannot make the drawing, and
+/// whether something of the source is lost.
+type Fit = (Option<Props<'static>>, bool);
+
+/// How many results of trials are kept.
+const TRIED: usize = 256;
 
 /// Whether `add` can make this kind of drawing.
 pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
@@ -54,6 +67,7 @@ impl Drawings {
         Ok(Self {
             deck: deck.add("/", NewNode::new(ElementKind::Slide))?.file,
             plain: Vec::new(),
+            tried: Vec::new(),
             shapes: Vec::new(),
             links: Vec::new(),
             connectors: Vec::new(),
@@ -140,7 +154,9 @@ impl Drawings {
                 losses.add(Loss::Links);
             }
             let format = format(node)?;
-            let Some(mut props) = self.fitted(kind, props, &format, losses)? else {
+            let Some(mut props) =
+                self.fitted(kind, props, &format, is_placed(node, *connector), losses)?
+            else {
                 losses.add(Loss::Shapes);
                 continue;
             };
@@ -200,6 +216,7 @@ impl Drawings {
         kind: &'static str,
         props: Props<'static>,
         source: &Format,
+        placed: bool,
         losses: &mut Losses,
     ) -> Result<Option<Props<'static>>> {
         let key = (kind, props.get(crate::Key::wire("text")).is_some());
@@ -215,37 +232,78 @@ impl Drawings {
         }
         let plain = self.plain.iter().find(|(k, _)| *k == key);
         let plain = plain.map_or(Format::new(), |(_, plain)| plain.clone());
-        let mut props = keep(props, &|key| {
-            matches!(key, "x" | "y" | "width" | "height" | "text")
-                || plain.get(key) != source.get(key)
+        let props = keep(props, &|key| {
+            is_place(key) || key == "text" || plain.get(key) != source.get(key)
         });
+        let text = props.get(crate::Key::wire("text"));
+        let ordinary = text.and_then(|text| text.as_text()).is_some_and(|text| {
+            text.len() <= 4096
+                && !text.starts_with('\n')
+                && !text.ends_with('\n')
+                && !text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\t' | '\u{b}'))
+        });
+        // A turned shape can change its size by a unit.
+        let placed = placed && source.get("rotation").is_none_or(|angle| angle == "0");
+        let mut look = (key, source.clone(), props.clone());
+        look.1.retain(|key, _| !(placed && is_place(key)));
+        look.2 = keep(look.2, &|key| {
+            !(placed && is_place(key) || ordinary && key == "text")
+        });
+        let known = self.tried.iter().find(|(tried, _)| *tried == look);
+        let (accepted, lost) = match known {
+            Some((_, (accepted, lost))) => (
+                accepted.as_ref().map(|accepted| {
+                    keep(props, &|key| accepted.get(crate::Key::wire(key)).is_some())
+                }),
+                *lost,
+            ),
+            None => {
+                let fit = self.fit(key, props, source, &plain);
+                if self.tried.len() < TRIED {
+                    self.tried.push((look, fit.clone()));
+                }
+                fit
+            },
+        };
+        if lost {
+            losses.add(Loss::Drawings);
+        }
+        Ok(accepted)
+    }
+
+    /// Tries a drawing, without the assignments that `add` refuses.
+    fn fit(
+        &self,
+        (kind, text): (&'static str, bool),
+        mut props: Props<'static>,
+        source: &Format,
+        plain: &Format,
+    ) -> Fit {
+        let mut lost = false;
         loop {
             match self.add(kind, &props) {
                 Ok(found) => {
                     let changed = |key: &str| found.get(key) != source.get(key);
                     // Another outline without a text would hide what is
                     // behind it.
-                    if kind == "shape" && !key.1 && changed("geometry") {
-                        return Ok(None);
+                    if kind == "shape" && !text && changed("geometry") {
+                        return (None, lost);
                     }
                     // A default that the source does not state is no loss.
-                    if source.keys().any(|key| changed(key) && !is_end(key))
+                    lost |= source.keys().any(|key| changed(key) && !is_end(key))
                         || found
                             .iter()
-                            .any(|(key, value)| changed(key) && plain.get(key) != Some(value))
-                    {
-                        losses.add(Loss::Drawings);
-                    }
-                    return Ok(Some(props));
+                            .any(|(key, value)| changed(key) && plain.get(key) != Some(value));
+                    return (Some(props), lost);
                 },
                 Err(error) => {
                     let refused = error.property_wire().map(str::to_owned);
                     let before = props.len();
                     props = keep(props, &|key| Some(key) != refused.as_deref());
                     if props.len() == before {
-                        return Ok(None);
+                        return (None, lost);
                     }
-                    losses.add(Loss::Drawings);
+                    lost = true;
                 },
             }
         }
@@ -359,6 +417,21 @@ fn ends(
             None => losses.add(Loss::Connections),
         }
     }
+}
+
+fn is_place(key: &str) -> bool {
+    matches!(key, "x" | "y" | "width" | "height")
+}
+
+/// Whether a drawing has a size, and a place that a new one can take.
+fn is_placed(node: &Node<'_>, connector: bool) -> bool {
+    let bounds = node.as_ppt().and_then(|node| node.anchor_bounds());
+    bounds.is_some_and(|(x, y, width, height)| {
+        let size = [width, height];
+        [x, y].iter().all(|at| (-16_000..=16_000).contains(at))
+            && size.iter().all(|side| (0..=16_000).contains(side))
+            && (size.iter().all(|&side| side > 0) || connector && size != [0; 2])
+    })
 }
 
 fn keep(props: Props<'static>, wanted: &dyn Fn(&str) -> bool) -> Props<'static> {
