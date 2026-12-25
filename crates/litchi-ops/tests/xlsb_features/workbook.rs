@@ -2,7 +2,7 @@
 
 use super::{prop, props, reopen, workbook};
 use litchi_core::FileFormat;
-use litchi_ops::{BatchMode, Code, File, Key, create, open_bytes};
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, create, open_bytes};
 
 fn excel() -> File {
     open_bytes(
@@ -190,5 +190,25 @@ fn settings_and_document_properties_share_a_command() {
         assert_eq!(done.value().warnings.len(), 1);
         assert_eq!(done.value().warnings[0].property_wire(), Some(absent.0));
         assert_eq!(prop(done.file(), "/", lock.0).as_deref(), Some("true"));
+    }
+}
+
+/// A locked structure takes no more sheets, so a dump locks last.
+#[test]
+fn a_locked_workbook_with_two_sheets_replays() {
+    for key in ["workbook.lockStructure", "workbook.lockWindows"] {
+        let file = workbook()
+            .edit(|tx| {
+                tx.add("/", NewNode::wire("sheet").prop(Key::wire("name"), "Two"))?;
+                tx.set("/Sheet1/A1", props! {Key::wire("value") => "x"})?;
+                tx.set("/", props! {Key::wire(key) => true})
+            })
+            .unwrap();
+        let replayed = create(FileFormat::Xlsb)
+            .unwrap()
+            .batch(file.file().dump().unwrap().items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(prop(replayed.file(), "/", key).as_deref(), Some("true"));
+        assert_eq!(replayed.file().query("sheet").unwrap().count(), 2);
     }
 }

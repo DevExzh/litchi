@@ -90,12 +90,6 @@ impl Workbook {
         crate::theme::read(&self.package, self.semantic_limits.theme_value())
     }
 
-    /// The colours, typefaces and names of a new workbook's theme.
-    #[must_use]
-    pub fn default_theme_fields() -> litchi_drawingml::theme::direct::Fields {
-        crate::theme::direct::default_fields()
-    }
-
     /// The colours, typefaces and names that the theme states directly;
     /// empty without a readable theme part.
     pub fn theme_fields(&self) -> Result<litchi_drawingml::theme::direct::Fields> {

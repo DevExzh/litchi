@@ -35,11 +35,6 @@ pub(crate) fn editable(package: &OpcPackage) -> Result<Option<PackURI>> {
         }))
 }
 
-/// The values the theme of a new workbook states.
-pub(crate) fn default_fields() -> Fields {
-    direct::read(crate::package::template::theme().as_bytes())
-}
-
 /// The values the theme states directly; empty without a readable theme.
 pub(crate) fn fields(package: &OpcPackage) -> Result<Fields> {
     let Ok(Some(name)) = target(package.main_document_part()?.rels()) else {

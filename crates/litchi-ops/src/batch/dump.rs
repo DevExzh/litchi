@@ -2136,9 +2136,10 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     bands.finish(out, sheets);
     #[cfg(feature = "xlsb")]
     if format == FileFormat::Xlsb {
-        xlsb_settings(out, root, workbook_start)?;
+        let locks = xlsb_settings(out, root, workbook_start)?;
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
+        out.set("/", locks);
     }
     #[cfg(feature = "xls")]
     if let File::Xls(book) = file {
@@ -2229,23 +2230,23 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
 }
 
 #[cfg(feature = "xlsb")]
-fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
+fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<Props<'static>> {
     use litchi_xlsb::calc::{Opts, Props as Calculation};
     let defaults = Calculation::default();
-    // A new workbook has the default theme: only other values are assigned.
-    let mut theme = None;
     let mut settings = Props::new();
+    // A locked structure takes no more sheets, so the locks come last.
+    let mut locks = Props::new();
     for prop in root.view().format()? {
         let key = prop.key();
         let Some((_, entry)) = crate::format::xlsb::WORKBOOK_TABLE.lookup(key) else {
             continue;
         };
         if key.starts_with("theme.") {
-            use crate::format::workbook::settings::{THEME_PROPS, theme_value};
-            let theme =
-                theme.get_or_insert_with(litchi_xlsb::workbook::Workbook::default_theme_fields);
-            let slot = THEME_PROPS.iter().position(|spec| spec.name == key);
-            if slot.and_then(|slot| theme_value(theme, slot)).as_ref() == Some(prop.value()) {
+            // A new workbook has the default theme.
+            let slot = crate::format::workbook::settings::THEME_PROPS
+                .iter()
+                .position(|spec| spec.name == key);
+            if slot.and_then(|slot| xlsb::THEME.get(slot)) == Some(&prop.to_string().as_str()) {
                 continue;
             }
         }
@@ -2276,7 +2277,11 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
             );
             continue;
         }
-        settings.push(crate::Key::wire(key), value);
+        match key {
+            "workbook.lockStructure" | "workbook.lockWindows" => &mut locks,
+            _ => &mut settings,
+        }
+        .push(crate::Key::wire(key), value);
     }
     if !settings.is_empty() {
         if out.items.len() >= crate::transaction::SemanticLimits::default().max_operations() {
@@ -2292,7 +2297,7 @@ fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
             out.items.insert(start, item);
         }
     }
-    Ok(())
+    Ok(locks)
 }
 
 fn sheet_hidden(child: &Node<'_>) -> Result<bool> {
@@ -2464,6 +2469,18 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         return Ok((kind, formula, props));
     }
     let (kind, formula) = cell_content(cell)?;
+    // The list of the sheet follows its cells, because a merge and content
+    // of a cell it covers cannot be one assignment.
+    #[cfg(feature = "xlsb")]
+    if matches!(cell, Node::Xlsb(_)) {
+        let props = out.props(
+            cell,
+            ElementKind::Cell,
+            Command::Set,
+            &[EXCLUDE, &["merge"]].concat(),
+        )?;
+        return Ok((kind, formula, props));
+    }
     let props = out.props(cell, ElementKind::Cell, Command::Set, EXCLUDE)?;
     Ok((kind, formula, props))
 }
