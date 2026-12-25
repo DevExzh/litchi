@@ -666,6 +666,8 @@ token_enum! {
         Bullet => "bullet",
         /// `ordered`
         Ordered => "ordered",
+        /// `none`
+        None => "none",
     }
 }
 token_enum! {

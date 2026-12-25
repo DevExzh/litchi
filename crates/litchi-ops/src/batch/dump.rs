@@ -279,6 +279,7 @@ impl File {
             File::Signed(signed) => signed.file(),
             file => file,
         } {
+            doc::lists::emit(&mut out, doc)?;
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
@@ -427,6 +428,8 @@ struct Out {
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
     #[cfg(feature = "doc")]
+    doc_lists: doc::lists::Bindings,
+    #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
@@ -490,6 +493,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_lists: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -1599,7 +1604,12 @@ fn paragraph(
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
-        Node::Doc(p) => p.has_list_binding()?,
+        Node::Doc(p) => {
+            if let Some(binding) = p.list_binding()? {
+                out.doc_lists.record(path, binding);
+            }
+            false
+        },
         _ => node.view().format()?.any(|prop| {
             plain_docx = false;
             matches!(prop.key(), "numId" | "listStyle" | "start")

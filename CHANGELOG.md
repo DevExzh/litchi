@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
+- DOC users can number paragraphs, restart and continue lists, add and change list definitions, levels and instances, and replay them from dumps. A paragraph added to a DOC no longer passes its layout on to the next one.
 - RTF users can add and remove inline PNG and JPEG pictures, hyperlinks, fields with cached results, and point bookmarks in body paragraphs.
 - ODS and FODS users can add and remove charts with the inputs of XLSX charts, from sheet ranges or literal values. Flat spreadsheets also support chart edits.
 - PPT users can add slides with a layout, title and body text, then dump and replay the slide size, slide names, layouts, backgrounds, and titles and bodies with their positions, names, visibility, hyperlinks and text formatting.

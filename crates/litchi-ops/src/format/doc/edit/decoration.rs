@@ -401,10 +401,23 @@ pub(in crate::format::doc) fn layout_error(
     props: &Props<'_>,
 ) -> Error {
     use litchi_doc::body_text::{Error::Refused, Refusal};
+    if let litchi_doc::package::edit::Error::Body(Refused(Refusal::ParagraphLayoutConflict {
+        control: "a single-level list",
+    })) = &err
+        && let Some(name) = super::lists::level_key(props)
+    {
+        return super::run::unsupported(name, "this DOC list has only level zero");
+    }
     if let litchi_doc::package::edit::Error::Body(Refused(
         reason @ (Refusal::TrackedText | Refusal::ParagraphLayoutDependency),
     )) = &err
     {
+        if let Some(key) = super::lists::key(props) {
+            return super::run::unsupported(
+                key,
+                "DOC list or level is unavailable on this paragraph",
+            );
+        }
         for (key, _) in props.iter() {
             if matches!(
                 property_index(key.as_str()),

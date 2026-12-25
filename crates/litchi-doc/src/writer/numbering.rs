@@ -52,7 +52,7 @@ impl ListLevel {
         self.to_bytes_with_metadata(None)
     }
 
-    fn to_bytes_with_metadata(
+    pub(crate) fn to_bytes_with_metadata(
         &self,
         metadata: Option<&ListLevelMetadata>,
     ) -> Result<Vec<u8>, WriteError> {

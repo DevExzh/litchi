@@ -1060,23 +1060,9 @@ pub(crate) static STYLE_TYPE: Tokens = Tokens::new(
 pub(crate) static STORY_TYPE: Tokens =
     Tokens::new("header type", &["default", "first", "even"], &[]);
 
-/// A level's `justification`: `ST_Jc` as levels use it.
-pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
-    "level justification",
-    &["left", "center", "right", "start", "end"],
-    &[],
-);
-
-/// A level's `suff`: `ST_LevelSuffix`.
-pub(crate) static LEVEL_SUFFIX: Tokens =
-    Tokens::new("level suffix", &["tab", "space", "nothing"], &[("none", 2)]);
-
-/// A definition's `type`: `ST_MultiLevelType`.
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
+pub(crate) use crate::format::word::numbering::{
+    LEVEL_JUSTIFICATION, LEVEL_SUFFIX, MULTI_LEVEL_TYPE,
+};
 
 /// A new story's field: OfficeCLI's `field` values.
 pub(crate) static STORY_FIELD: Tokens = Tokens::new(
@@ -1260,7 +1246,9 @@ macro_rules! seeded_registry {
             ],
             [],
         );
-        $vis const $name: &[crate::node::spec::PropSpec] = &$table.readable();
+        // The shared table of `level<N>.*` keys follows these.
+        $vis const $name: &[crate::node::spec::PropSpec] =
+            &$table.leading::<{ [$(stringify!($entry)),*].len() }>();
     };
 }
 
