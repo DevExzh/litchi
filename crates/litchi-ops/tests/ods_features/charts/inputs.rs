@@ -266,20 +266,15 @@ fn literal_domains_and_names_have_the_layout_calc_reads() {
         ("data", "A:1,2"),
         ("categories", "3,7"),
     ]);
-    assert!(
-        scatter.contains(".B2:&apos;local-table&apos;.B3\"/>"),
-        "{scatter}"
-    );
-    assert!(scatter.contains("values-cell-range-address=\"&apos;local-table&apos;.C2:"));
+    assert!(scatter.contains(".B2:'local-table'.B3\"/>"), "{scatter}");
+    assert!(scatter.contains("values-cell-range-address=\"'local-table'.C2:"));
     let bubble = xml(&[
         ("chartType", "bubble"),
         ("data", "A:1,2"),
         ("categories", "3,7"),
     ]);
-    assert!(bubble.contains("values-cell-range-address=\"&apos;local-table&apos;.D2:"));
-    assert!(
-        bubble.contains("<chart:domain table:cell-range-address=\"&apos;local-table&apos;.C2:")
-    );
+    assert!(bubble.contains("values-cell-range-address=\"'local-table'.D2:"));
+    assert!(bubble.contains("<chart:domain table:cell-range-address=\"'local-table'.C2:"));
     let named = xml(&[("series1.name", "A \"x\""), ("series1.values", "B2:B4")]);
     assert!(
         named.contains("label-string=\"&quot;A &quot;&quot;x&quot;&quot;&quot;\""),

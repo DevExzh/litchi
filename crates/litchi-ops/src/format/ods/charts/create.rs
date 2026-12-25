@@ -57,6 +57,12 @@ pub(in crate::format::ods) static PROPS: std::sync::LazyLock<Vec<PropSpec>> =
         p
     });
 
+/// Property keys do not depend on case.
+#[inline(never)]
+fn same(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+}
+
 /// A key ODF charts cannot hold. Warning mode skips it by its name.
 #[cold]
 fn unsupported(key: &str, reason: &'static str) -> Error {
@@ -140,9 +146,9 @@ pub(in crate::format::ods) fn frame(
                 _ => name,
             };
             let mut keys = props.iter().map(|(key, _)| key.as_str());
-            keys.clone().find(|key| *key == name).or_else(|| {
-                keys.find(|key| key.eq_ignore_ascii_case(name) || key.eq_ignore_ascii_case(alias))
-            })
+            keys.clone()
+                .find(|key| *key == name)
+                .or_else(|| keys.find(|key| same(key, name) || same(key, alias)))
         });
         match spelled {
             Some(key) if e.code() == Code::UnsupportedCapability => {
@@ -167,14 +173,14 @@ fn build(file: &Ods, sheet: u32, props: &Props<'_>, limits: &SemanticLimits) -> 
         let (settings, inputs) = PROPS.split_at(CHART.len());
         let Some(i) = inputs
             .iter()
-            .position(|p| p.name.eq_ignore_ascii_case(raw))
-            .or_else(|| raw.eq_ignore_ascii_case("type").then_some(0))
+            .position(|p| same(p.name, raw))
+            .or_else(|| same(raw, "type").then_some(0))
         else {
             if !settings
                 .iter()
                 .map(|p| p.name)
                 .chain(["htitle", "vtitle"])
-                .any(|name| name.eq_ignore_ascii_case(raw))
+                .any(|name| same(name, raw))
             {
                 return Err(unsupported(raw, "unknown ODF chart property"));
             }

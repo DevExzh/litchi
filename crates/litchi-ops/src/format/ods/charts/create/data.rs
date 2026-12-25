@@ -3,7 +3,7 @@ use super::{
     Code, Error, Frame, Kind, Ods, Result, SemanticLimits, Variant, invalid, parse_rect, shared,
     unsupported,
 };
-use litchi_core::xml::{escape_xml, is_xml_text};
+use litchi_core::xml::{AttributeEscapes, is_xml_text};
 use litchi_drawingml::chart::authoring::{Grouping, Series, Spec};
 use litchi_ods::advanced::sheet_features::{Rect, address};
 
@@ -21,7 +21,10 @@ fn put(out: &mut String, markup: &str, values: &[&str]) {
     let mut values = values.iter();
     for (i, part) in markup.split('^').enumerate() {
         if i > 0 {
-            out.push_str(&escape_xml(values.next().copied().unwrap_or_default()));
+            let value = values.next().copied().unwrap_or_default();
+            AttributeEscapes::WITH_GREATER_THAN
+                .decimal()
+                .write_string(out, value);
         }
         out.push_str(part);
     }
