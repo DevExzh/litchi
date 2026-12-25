@@ -3,6 +3,7 @@
 use super::*;
 use crate::word::cascade::{overlay_paragraph, overlay_run};
 use crate::word::direction;
+use crate::word::highlight;
 use litchi_core::RGBColor;
 
 #[derive(Default)]
@@ -657,7 +658,20 @@ impl<'a> Catalog<'a> {
                 (STYLENS, "use-window-font-color") if v == "true" && p.color.is_none() => {
                     p.color = Some(None)
                 },
-                (FONS, "background-color") => p.shading = shade(v),
+                (FONS, "background-color") => match rgb(v) {
+                    Some(color) => {
+                        p.highlight = highlight::named(color);
+                        if p.highlight.is_none() {
+                            p.shading = shade(v);
+                        }
+                    },
+                    None if v == "transparent" => p.highlight = Some(Highlight::None),
+                    None => {},
+                },
+                (STYLENS, "font-relief") => {
+                    p.emboss = Some(v == "embossed");
+                    p.imprint = Some(v == "engraved");
+                },
                 (STYLENS, "text-underline-style" | "text-underline-type") => {},
                 (STYLENS, "text-underline-color") => p.underline_color = rgb(v),
                 (STYLENS, "text-line-through-style") => p.strike = Some(v != "none"),

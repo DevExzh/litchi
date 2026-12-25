@@ -1,4 +1,5 @@
 use crate::word::direction;
+use crate::word::highlight;
 use crate::word::model::*;
 use litchi_core::RGBColor;
 use litchi_rtf::raw as r;
@@ -19,39 +20,11 @@ pub(in crate::word) fn language(id: u16, default: Option<u16>) -> u16 {
         .unwrap_or(id)
 }
 
-const HIGHLIGHTS: &[(Highlight, RGBColor)] = &[
-    (Highlight::Black, RGBColor::new(0, 0, 0)),
-    (Highlight::Blue, RGBColor::new(0, 0, 255)),
-    (Highlight::Cyan, RGBColor::new(0, 255, 255)),
-    (Highlight::Green, RGBColor::new(0, 255, 0)),
-    (Highlight::Magenta, RGBColor::new(255, 0, 255)),
-    (Highlight::Red, RGBColor::new(255, 0, 0)),
-    (Highlight::Yellow, RGBColor::new(255, 255, 0)),
-    (Highlight::White, RGBColor::new(255, 255, 255)),
-    (Highlight::DarkBlue, RGBColor::new(0, 0, 128)),
-    (Highlight::DarkCyan, RGBColor::new(0, 128, 128)),
-    (Highlight::DarkGreen, RGBColor::new(0, 128, 0)),
-    (Highlight::DarkMagenta, RGBColor::new(128, 0, 128)),
-    (Highlight::DarkRed, RGBColor::new(128, 0, 0)),
-    (Highlight::DarkYellow, RGBColor::new(128, 128, 0)),
-    (Highlight::DarkGray, RGBColor::new(128, 128, 128)),
-    (Highlight::LightGray, RGBColor::new(192, 192, 192)),
-];
-
-pub(super) fn highlight_color(value: Highlight) -> Option<RGBColor> {
-    HIGHLIGHTS
-        .iter()
-        .find_map(|&(kind, color)| (kind == value).then_some(color))
-}
-
 pub(super) fn highlight(raw: &r::Tree<'_>, id: u16) -> Option<Highlight> {
     if raw.color_table().is_automatic(id) || (id == 0 && raw.color_table().colors().is_empty()) {
         return Some(Highlight::None);
     }
-    let color = rgb(raw, id)?;
-    HIGHLIGHTS
-        .iter()
-        .find_map(|&(kind, rgb)| (color == rgb).then_some(kind))
+    highlight::named(rgb(raw, id)?)
 }
 
 pub(super) fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<RGBColor> {

@@ -1,10 +1,10 @@
 //! Emit the RTF resource tables before the stories that reference them.
 
-use super::format::highlight_color;
 use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::cascade::Cascade;
+use crate::word::highlight;
 use crate::word::loss::Ledger;
 use crate::word::{inline_props, model::*};
 use litchi_core::{FileFormat, RGBColor};
@@ -96,7 +96,7 @@ impl Resources {
             p.color.flatten(),
             p.underline_color,
             p.shading.and_then(background),
-            p.highlight.and_then(highlight_color),
+            p.highlight.and_then(highlight::color),
         ]
         .into_iter()
         .flatten()
@@ -727,7 +727,7 @@ impl Writer<'_, '_, '_> {
             put!(
                 self,
                 "\\highlight{}",
-                highlight_color(c).map_or(0, |c| self.res.color_id(c))
+                highlight::color(c).map_or(0, |c| self.res.color_id(c))
             );
         }
         if let Some(v) = p.underline {

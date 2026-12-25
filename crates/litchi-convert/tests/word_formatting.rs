@@ -497,6 +497,76 @@ fn run_props(document: &Document, text: &str) -> RunProps {
         .unwrap_or_else(|| panic!("the run {text} was lost"))
 }
 
+fn runs_document(runs: &[(&str, RunProps)]) -> Document {
+    Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: runs
+                .iter()
+                .map(|(text, props)| Inline::Text {
+                    text: (*text).to_owned(),
+                    props: props.clone(),
+                })
+                .collect(),
+            ..Paragraph::default()
+        })],
+        ..Document::default()
+    }
+}
+
+#[test]
+fn text_backgrounds_and_relief_keep_their_kind_in_every_format() {
+    let fill = litchi_core::RGBColor::new(250, 240, 200);
+    let runs = [
+        (
+            "marked",
+            RunProps {
+                highlight: Some(Highlight::Yellow),
+                ..RunProps::default()
+            },
+        ),
+        (
+            "shaded",
+            RunProps {
+                shading: Some(Shading {
+                    color: None,
+                    fill: Some(fill),
+                    pattern: ShadingPattern(0),
+                }),
+                ..RunProps::default()
+            },
+        ),
+        (
+            "raised",
+            RunProps {
+                emboss: Some(true),
+                ..RunProps::default()
+            },
+        ),
+        (
+            "sunken",
+            RunProps {
+                imprint: Some(true),
+                ..RunProps::default()
+            },
+        ),
+    ];
+    for (from, bytes) in sources(&runs_document(&runs)) {
+        for to in FORMATS.into_iter().filter(|to| *to != from) {
+            let route = format!("{from:?} to {to:?}");
+            let (document, _) = through(&bytes, to);
+            let marked = run_props(&document, "marked");
+            assert_eq!(marked.highlight, Some(Highlight::Yellow), "{route}");
+            assert_eq!(marked.shading.and_then(|value| value.fill), None, "{route}");
+            assert_eq!(run_props(&document, "raised").emboss, Some(true), "{route}");
+            assert_eq!(
+                run_props(&document, "sunken").imprint,
+                Some(true),
+                "{route}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_doc_run_does_not_switch_off_the_other_kind_of_strike_or_capitals() {
     for (text, on) in [

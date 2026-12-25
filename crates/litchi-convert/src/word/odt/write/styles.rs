@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::shared::odf::units::{half_points_to_pt, twips_to_pt};
+use crate::word::highlight;
 use litchi_core::RGBColor;
 
 pub(super) fn color(c: RGBColor) -> String {
@@ -225,27 +226,8 @@ impl Writer<'_, '_, '_> {
             .highlight
             .filter(|v| *v != Highlight::None || p.shading.is_none())
         {
-            use Highlight as H;
-            let c = match highlight {
-                H::None => "transparent",
-                H::Black => "#000000",
-                H::Blue => "#0000FF",
-                H::Cyan => "#00FFFF",
-                H::Green => "#00FF00",
-                H::Magenta => "#FF00FF",
-                H::Red => "#FF0000",
-                H::Yellow => "#FFFF00",
-                H::White => "#FFFFFF",
-                H::DarkBlue => "#000080",
-                H::DarkCyan => "#008080",
-                H::DarkGreen => "#008000",
-                H::DarkMagenta => "#800080",
-                H::DarkRed => "#800000",
-                H::DarkYellow => "#808000",
-                H::DarkGray => "#808080",
-                H::LightGray => "#C0C0C0",
-            };
-            attr(&mut a, "fo:background-color", c);
+            let c = highlight::color(highlight).map_or_else(|| "transparent".into(), color);
+            attr(&mut a, "fo:background-color", &c);
             if p.shading.is_some() {
                 self.loss(cat, loc)?;
             }

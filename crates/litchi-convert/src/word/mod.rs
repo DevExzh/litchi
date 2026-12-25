@@ -13,6 +13,8 @@ mod direction;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod equivalence;
 mod from_doc;
+#[cfg(any(feature = "rtf", feature = "odt"))]
+mod highlight;
 mod loss;
 #[cfg(feature = "odt")]
 mod odt;
