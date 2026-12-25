@@ -806,6 +806,7 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
+    let value = super::setters::text_effects::for_new_entry(entry.access, value).unwrap_or(value);
     entry
         .prepare(Operation::Add, value, |setter, value| {
             if setter.is_text() {

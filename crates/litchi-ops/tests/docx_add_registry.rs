@@ -52,6 +52,11 @@ const INITIAL_RUN_KEYS: &[&str] = &[
     "subscript",
     "position",
     "charSpacing",
+    "textOutline",
+    "textFill",
+    "w14shadow",
+    "w14glow",
+    "w14reflection",
     "rStyle",
 ];
 
@@ -66,6 +71,11 @@ const SETTABLE_RUN_KEYS: &[&str] = &[
     "underline",
     "strike",
     "highlight",
+    "textOutline",
+    "textFill",
+    "w14shadow",
+    "w14glow",
+    "w14reflection",
 ];
 
 fn package(document: &str) -> Vec<u8> {
@@ -203,6 +213,11 @@ fn sample_run_props(key: &'static str) -> Props<'static> {
         "em" => Props::new().with(litchi_ops::Key::wire(key), "dot"),
         "vertAlign" => Props::new().with(litchi_ops::Key::wire(key), "sub"),
         "bdr" => Props::new().with(litchi_ops::Key::wire(key), "single;8;667788"),
+        "textOutline" => Props::new().with(litchi_ops::Key::wire(key), "1pt;#FF0000"),
+        "textFill" => Props::new().with(litchi_ops::Key::wire(key), "#FF0000;#0000FF;90"),
+        "w14shadow" => Props::new().with(litchi_ops::Key::wire(key), "#000000;4;45;3;40"),
+        "w14glow" => Props::new().with(litchi_ops::Key::wire(key), "#4472C4;8;75"),
+        "w14reflection" => Props::new().with(litchi_ops::Key::wire(key), "half"),
         "fill" | "shading" => Props::new().with(litchi_ops::Key::wire(key), "#112233"),
         "rtl" | "snapToGrid" | "specVanish" => Props::new().with(litchi_ops::Key::wire(key), true),
         "font" | "font.latin" | "font.ascii" | "font.hAnsi" | "font.ea" | "font.cs" => {

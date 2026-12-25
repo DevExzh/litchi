@@ -2013,6 +2013,36 @@
           "set": false,
           "get": false
         },
+        "textOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "textFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "w14shadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "w14glow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "w14reflection": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
         "rStyle": {
           "type": "string",
           "add": true,
@@ -2438,6 +2468,36 @@
         },
         "snapToGrid": {
           "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14shadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14glow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14reflection": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": true
@@ -3340,6 +3400,36 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "textFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "w14shadow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "w14glow": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "w14reflection": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         },
         "text": {
           "type": "string",
@@ -5570,6 +5660,36 @@
           "get": true
         },
         "shading": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14shadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14glow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "w14reflection": {
           "type": "string",
           "add": true,
           "set": true,

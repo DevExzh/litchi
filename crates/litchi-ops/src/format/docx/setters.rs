@@ -7,6 +7,7 @@
 
 pub(crate) mod character;
 pub(super) mod table;
+pub(crate) mod text_effects;
 use character::Character;
 use litchi_docx::color::Theme;
 use litchi_docx::paragraph::{LineSpacingRule, RunUnderline, RunUnderlineColor};
@@ -937,7 +938,8 @@ impl Setter {
         matches!(
             self,
             Self::RunFontLatin | Self::ParagraphDirection | Self::ParagraphAlign
-        ) || (self.paragraph_run() && !matches!(self, Self::Character(_)))
+        ) || matches!(self, Self::Character(Character::Effect(_)))
+            || (self.paragraph_run() && !matches!(self, Self::Character(_)))
     }
 
     pub(super) fn apply_cell(

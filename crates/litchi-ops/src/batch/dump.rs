@@ -817,6 +817,20 @@ impl Out {
             };
             #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
+                if let Node::Docx(docx) = node
+                    && !docx.replays_effect(key)?
+                {
+                    self.warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            format!(
+                                "dump kept the values of {key} at {} without its less common attributes",
+                                node.positional_path()
+                            ),
+                        )
+                        .with_property_wire(key),
+                    );
+                }
                 // The table add already supplies automatic width.
                 if element == ElementKind::Table
                     && key == "width"

@@ -104,7 +104,7 @@ impl Docx {
         }
         // Admit the format properties as run properties, values included,
         // before reading.
-        let assignments = if spec.formats() {
+        let mut assignments = if spec.formats() {
             let assignments = admit_assignments(TargetKind::Run, spec.format())?;
             let mut failure = None;
             format_run(
@@ -120,6 +120,7 @@ impl Docx {
             super::Few::new()
         };
         let nodes = self.resolve_targets(target)?;
+        self.resolve_effects(&nodes, &mut assignments)?;
         let mut reach = reach(&nodes)?;
         // A source-backed document without the story parts the find reaches
         // keeps its source editor: only the main part's relationships are

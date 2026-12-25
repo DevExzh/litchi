@@ -117,6 +117,7 @@ impl Docx {
                 .ok_or_else(|| Error::new(Code::InternalError, "direct target is missing"))?;
             let mut planned = plan(target, props)?;
             if let Some(planned) = planned.as_mut() {
+                self.resolve_effects(&nodes, &mut planned.assignments)?;
                 self.resolve_style_names(&mut planned.assignments)?;
             }
             Ok(planned)

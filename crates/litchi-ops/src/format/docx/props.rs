@@ -38,6 +38,7 @@ use crate::node::{
 };
 use crate::path::navigate::{KindSet, Navigate};
 use crate::value::{Color, Length, Scheme};
+use litchi_docx::run_effects::EffectKind;
 
 /// The node's text: a paragraph's, run's, cell's, content control's or
 /// hyperlink's visible text; `None` for the root, the body, tables, rows and
@@ -592,7 +593,7 @@ const fn hex_color(value: HexColor) -> Color {
 /// theme, or the value with a `;themeColor=…;themeShade=…;themeTint=…`
 /// tail when a theme reference accompanies an explicit value or carries a
 /// transform.
-fn word_color<'a>(color: &direct::Color) -> NodeValue<'a> {
+pub(super) fn word_color<'a>(color: &direct::Color) -> NodeValue<'a> {
     let theme = color.theme.filter(|theme| *theme != Theme::None);
     let transformed = color.theme_shade.is_some() || color.theme_tint.is_some();
     match (theme, color.value) {
@@ -1042,6 +1043,11 @@ const R_EMPHASIS: usize = index_of(RUN_PROPS, "em");
 const R_BORDER: usize = index_of(RUN_PROPS, "bdr");
 const R_SPEC_VANISH: usize = index_of(RUN_PROPS, "specVanish");
 const R_SNAP_TO_GRID: usize = index_of(RUN_PROPS, "snapToGrid");
+const R_TEXT_OUTLINE: usize = index_of(RUN_PROPS, "textOutline");
+const R_TEXT_FILL: usize = index_of(RUN_PROPS, "textFill");
+const R_W14_SHADOW: usize = index_of(RUN_PROPS, "w14shadow");
+const R_W14_GLOW: usize = index_of(RUN_PROPS, "w14glow");
+const R_W14_REFLECTION: usize = index_of(RUN_PROPS, "w14reflection");
 
 pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>> {
     let fonts = props.fonts.as_ref();
@@ -1134,6 +1140,11 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_BORDER => Character::Border.read(props),
         R_SPEC_VANISH => Character::SpecialVanish.read(props),
         R_SNAP_TO_GRID => Character::Grid.read(props),
+        R_TEXT_OUTLINE => Character::Effect(EffectKind::TextOutline).read(props),
+        R_TEXT_FILL => Character::Effect(EffectKind::TextFill).read(props),
+        R_W14_SHADOW => Character::Effect(EffectKind::Shadow).read(props),
+        R_W14_GLOW => Character::Effect(EffectKind::Glow).read(props),
+        R_W14_REFLECTION => Character::Effect(EffectKind::Reflection).read(props),
         _ => None,
     }
 }

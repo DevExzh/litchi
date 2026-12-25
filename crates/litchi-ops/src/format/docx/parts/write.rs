@@ -466,10 +466,41 @@ impl Docx {
             &mut assignments,
             entry.kind().unwrap_or(StyleType::Paragraph),
             Operation::Set,
+            entry.based_on(),
             || catalog.paragraph_properties(entry).map_err(Error::from),
             || catalog.run_properties(entry).map_err(Error::from),
         )?;
         eager.set_style(&id, &change).map_err(Error::from)?;
+        Ok(())
+    }
+
+    /// Tell each `none` of a text effect whether the style inherits it.
+    fn resolve_style_effects(
+        &self,
+        assignments: &mut [Assignment<'_, '_>],
+        operation: Operation,
+        parent: Option<&str>,
+    ) -> Result<()> {
+        use super::super::setters::{Setter, character::Character, text_effects};
+        for index in 0..assignments.len() {
+            let crate::registry::Access::SetAndAdd(PartSetter::Run(Setter::Character(
+                Character::Effect(kind),
+            ))) = assignments[index].entry.access
+            else {
+                continue;
+            };
+            if matches!(operation, Operation::Add) {
+                if let Some(value) = text_effects::for_new(kind, assignments[index].value) {
+                    assignments[index].value = value;
+                }
+            } else if text_effects::switches_off(assignments[index].value)
+                && let Some(styles) =
+                    super::super::write::inherited_effects::Styles::load(self, kind)?
+                && styles.below(parent)
+            {
+                assignments[index].value = &text_effects::OFF;
+            }
+        }
         Ok(())
     }
 
@@ -479,6 +510,7 @@ impl Docx {
         assignments: &mut [Assignment<'_, '_>],
         kind: StyleType,
         operation: Operation,
+        parent: Option<&str>,
         current_paragraph: impl FnOnce() -> Result<direct::Paragraph>,
         current_run: impl FnOnce() -> Result<direct::Run>,
     ) -> Result<StyleChange> {
@@ -496,6 +528,7 @@ impl Docx {
                 }
             }
         }
+        self.resolve_style_effects(assignments, operation, parent)?;
         let mut change = StyleChange::default();
         for assignment in assignments
             .iter()
@@ -863,6 +896,7 @@ impl Docx {
             &mut others,
             kind,
             Operation::Add,
+            None,
             || Ok(direct::Paragraph::default()),
             || Ok(direct::Run::default()),
         )?;

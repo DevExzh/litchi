@@ -302,6 +302,11 @@ fn ordinary_reports_hide_native_selection_fields() {
                             | "subscript"
                             | "position"
                             | "charSpacing"
+                            | "textOutline"
+                            | "textFill"
+                            | "w14shadow"
+                            | "w14glow"
+                            | "w14reflection"
                             | "rStyle"
                     );
                 if paragraph_initial_run {
@@ -318,6 +323,11 @@ fn ordinary_reports_hide_native_selection_fields() {
                                 | "strike"
                                 | "highlight"
                                 | "color"
+                                | "textOutline"
+                                | "textFill"
+                                | "w14shadow"
+                                | "w14glow"
+                                | "w14reflection"
                         ),
                         "{}",
                         property.name()
@@ -373,7 +383,16 @@ fn ordinary_reports_hide_native_selection_fields() {
                 let name = property.name();
                 assert_eq!(
                     property.get(),
-                    !matches!(name, "text" | "fitText"),
+                    !matches!(
+                        name,
+                        "text"
+                            | "fitText"
+                            | "textOutline"
+                            | "textFill"
+                            | "w14shadow"
+                            | "w14glow"
+                            | "w14reflection"
+                    ),
                     "{name}"
                 );
                 assert!(property.set(), "{name}");

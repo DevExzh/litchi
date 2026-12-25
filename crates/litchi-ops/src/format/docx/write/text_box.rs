@@ -105,6 +105,7 @@ impl Docx {
             .map(|p| admit_assignments(TargetKind::Paragraph, p))
             .transpose()?;
         if let Some(items) = &mut assignments {
+            self.resolve_effects(nodes, items)?;
             self.resolve_style_names(items)?;
             if let Some(a) = items
                 .iter()
