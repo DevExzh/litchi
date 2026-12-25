@@ -5,6 +5,23 @@ use crate::{Code, Error, Result};
 
 pub(in crate::format) mod tokens;
 
+/// The fields a new header or footer can end with.
+pub(crate) static STORY_FIELD: crate::value::Tokens = crate::value::Tokens::new(
+    "story field",
+    &[
+        "page", "numpages", "date", "author", "title", "time", "filename",
+    ],
+    &[("pagenum", 0), ("pagenumber", 0)],
+);
+
+/// The instruction of a [`STORY_FIELD`].
+pub(in crate::format) fn story_instruction(name: &str) -> String {
+    match name {
+        "date" => " DATE \\@ \"yyyy-MM-dd\" ".to_owned(),
+        other => format!(" {} ", other.to_ascii_uppercase()),
+    }
+}
+
 /// The properties a typed field takes besides its type.
 #[derive(Default)]
 pub(in crate::format) struct Operands<'a> {

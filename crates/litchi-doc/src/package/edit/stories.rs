@@ -75,6 +75,36 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Add a paragraph before or after the paragraph `beside` (text and
+    /// mark) of a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for another story, for a place after the mark
+    /// that ends a header, and for values that cannot be encoded.
+    pub fn insert_story_paragraph(
+        &mut self,
+        beside: CpRange,
+        after: bool,
+        content: &StoryParagraph<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_story_paragraph((beside.start(), beside.end()), after, content)
+            .map_err(Error::from)
+    }
+
+    /// Remove whole paragraphs of a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for the only paragraph of the story, and for
+    /// paragraphs with tracked text or an anchored note or drawing.
+    pub fn remove_story_paragraphs(&mut self, range: CpRange) -> Result<()> {
+        self.inner_mut()?
+            .remove_story_paragraphs(range.start(), range.end())
+            .map_err(Error::from)
+    }
+
     /// Stage one direct character property on text of a header, a footer or
     /// a note, paragraph marks and field characters included.
     ///
@@ -89,7 +119,8 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     }
 
     /// Set direct formatting of the paragraph whose text and mark `range`
-    /// covers, in any story that this editor can change.
+    /// covers, in any story that this editor can change. A new style
+    /// removes the previous direct formatting first.
     ///
     /// # Errors
     ///
@@ -98,10 +129,11 @@ impl<S: DeferredOpenState> Edit<'_, S> {
     pub fn set_story_layout(
         &mut self,
         range: CpRange,
+        style: Option<u16>,
         values: &[body_text::ParagraphValue],
     ) -> Result<()> {
         self.inner_mut()?
-            .set_story_layout(range.start(), range.end().saturating_sub(1), values)
+            .set_story_layout(range.start(), range.end().saturating_sub(1), style, values)
             .map_err(Error::from)
     }
 

@@ -325,8 +325,25 @@ pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("type", ValueType::Token(&STORY_TYPE), Access::READ),
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("type", ValueType::Token(&STORY_TYPE), READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
+    prop(
+        "size",
+        ValueType::Length(LengthSpec::FONT_SIZE),
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ADD_ONLY),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD_ONLY),
+    prop(
+        "field",
+        ValueType::Token(&crate::format::field_code::STORY_FIELD),
+        ADD_ONLY,
+    ),
 ];
 
 /// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
@@ -1141,6 +1158,8 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "header",
+    "footer",
     "abstractNum",
     "level",
     "num",
@@ -1163,6 +1182,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "header",
+    "footer",
     "abstractNum",
     "level",
     "num",
@@ -1176,6 +1197,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "header",
+    "footer",
     "style",
     "p",
     "r",

@@ -9,7 +9,7 @@ use super::{
     run::unsupported,
 };
 use crate::{Code, Error};
-use litchi_doc::body_text::{CharacterValue as V, ScriptFont, Story};
+use litchi_doc::body_text::{ScriptFont, Story};
 
 fn runs<'a>(node: &'a Node<'_>, key: &str) -> Result<impl Iterator<Item = &'a litchi_doc::Run>> {
     let paragraphs = match node.item() {
@@ -31,24 +31,6 @@ fn runs<'a>(node: &'a Node<'_>, key: &str) -> Result<impl Iterator<Item = &'a li
         .iter()
         .flat_map(|p| p.iter_runs())
         .filter(|r| r.text().ok() != Some("\u{2}")))
-}
-
-fn native(f: &Format) -> Option<V<'_>> {
-    Some(match f {
-        Format::Bold(b) => V::Bold(*b),
-        Format::Italic(b) => V::Italic(*b),
-        Format::Size(n) => V::Size(*n),
-        Format::Font(name) => V::Font(name),
-        Format::ScriptFont(slot, name) => V::ScriptFont(*slot, name),
-        Format::ComplexSize(n) => V::ComplexSize(*n),
-        Format::ComplexBold(b) => V::ComplexBold(*b),
-        Format::ComplexItalic(b) => V::ComplexItalic(*b),
-        Format::Color(rgb) => V::Color(*rgb),
-        Format::Underline(style) => V::Underline(*style),
-        Format::Effect(effect, on) => V::Effect(*effect, *on),
-        Format::Highlight(color) => V::Highlight(*color),
-        _ => return None,
-    })
 }
 
 pub(in crate::format::doc) fn set(
@@ -111,17 +93,16 @@ pub(in crate::format::doc) fn set(
         count += 1;
         for (key, f) in &requested {
             if !f.matches_saved(doc.reader()?, r)? {
-                let v = native(f)
-                    .ok_or_else(|| unsupported(key, "unsupported DOC character property"))?;
-                edit.stage_story_character(story, r, v).map_err(|e| {
-                    let error = Error::from(e);
-                    match error.code() {
-                        Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected => {
-                            unsupported(key, error.message())
-                        },
-                        _ => error.with_property_wire(*key),
-                    }
-                })?;
+                edit.stage_story_character(story, r, f.value(false))
+                    .map_err(|e| {
+                        let error = Error::from(e);
+                        match error.code() {
+                            Code::UnsupportedCapability
+                            | Code::NotFound
+                            | Code::DocumentProtected => unsupported(key, error.message()),
+                            _ => error.with_property_wire(*key),
+                        }
+                    })?;
             }
         }
     }

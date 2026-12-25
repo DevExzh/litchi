@@ -7,6 +7,7 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+pub(super) mod field;
 pub(crate) mod section;
 pub(super) mod table;
 
@@ -264,32 +265,35 @@ pub(super) fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -
 /// Whether the last step of `path` may name a hyperlink, bookmark, tab stop
 /// or section.
 fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
-    path.path().last().is_some_and(|step| {
-        [
-            "tbl",
-            "tr",
-            "tc",
-            "table",
-            "row",
-            "cell",
-            "footnote",
-            "endnote",
-            "hyperlink",
-            "link",
-            "bookmark",
-            "tab",
-            "section",
-            "revision",
-            "picture",
-            "img",
-            "image",
-        ]
-        .iter()
-        .any(|name| step.name().eq_ignore_ascii_case(name))
-    })
+    super::edit::story_text::names(path)
+        || path.path().last().is_some_and(|step| {
+            [
+                "tbl",
+                "tr",
+                "tc",
+                "table",
+                "row",
+                "cell",
+                "footnote",
+                "header",
+                "footer",
+                "endnote",
+                "hyperlink",
+                "link",
+                "bookmark",
+                "tab",
+                "section",
+                "revision",
+                "picture",
+                "img",
+                "image",
+            ]
+            .iter()
+            .any(|name| step.name().eq_ignore_ascii_case(name))
+        })
 }
 
-fn top_path(kind: &str, index: usize) -> Path<'static> {
+pub(super) fn top_path(kind: &str, index: usize) -> Path<'static> {
     Path::from_steps([Step::new(kind.to_owned()).with(Predicate::Index(Position::new(index)))])
 }
 
@@ -313,6 +317,12 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if matches!(kind, Kind::Header | Kind::Footer) {
+            return super::edit::headers::set(&node, props, limits).map(Some);
+        }
+        if super::edit::story_text::holds(&node) {
+            return super::edit::story_text::set(&node, props, limits).map(Some);
+        }
         if let Some(commit) = super::edit::story::set(&node, path, props, limits)? {
             return Ok(Some(commit));
         }
@@ -766,7 +776,13 @@ impl Doc {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        if super::edit::story_text::holds(&node) {
+            return super::edit::story_text::remove(&node, limits).map(Some);
+        }
         let mut edit = match node.element_kind() {
+            Kind::Header | Kind::Footer => {
+                return super::edit::headers::remove(&node, limits).map(Some);
+            },
             Kind::Hyperlink | Kind::Bookmark | Kind::Tab => self.native_edit(limits)?,
             _ => return Ok(None),
         };

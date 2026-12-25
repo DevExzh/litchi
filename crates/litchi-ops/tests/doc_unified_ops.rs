@@ -504,7 +504,7 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         let element = capabilities.element_named(kind).unwrap();
         assert!(element.operations().get && element.operations().set);
     }
-    for element in ["header", "footer", "comment"] {
+    for element in ["comment"] {
         let element = capabilities
             .element_named(element)
             .expect("DOC read element");

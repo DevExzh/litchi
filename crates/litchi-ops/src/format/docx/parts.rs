@@ -1064,13 +1064,7 @@ pub(crate) use crate::format::word::numbering::{
 };
 
 /// A new story's field: OfficeCLI's `field` values.
-pub(crate) static STORY_FIELD: Tokens = Tokens::new(
-    "story field",
-    &[
-        "page", "numpages", "date", "author", "title", "time", "filename",
-    ],
-    &[("pagenum", 0), ("pagenumber", 0)],
-);
+pub(crate) use crate::format::field_code::STORY_FIELD;
 
 const fn meta(
     name: &'static str,

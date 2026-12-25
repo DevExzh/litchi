@@ -458,6 +458,11 @@ impl<'f> Node<'f> {
             .then(|| Position::new(steps.positions[1]))
     }
 
+    /// The kind of the first step of the node's path.
+    pub(crate) fn top_kind(&self) -> Option<Kind> {
+        (self.steps.len() > 0).then_some(self.steps.kinds[0])
+    }
+
     /// The node's own position among its kind's siblings.
     pub(crate) fn own_position(&self) -> Option<Position> {
         let len = self.steps.len();
@@ -516,7 +521,9 @@ impl<'f> Node<'f> {
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
             Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width, doc)),
             Item::Story { story, number } => match story.as_ref() {
-                Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
+                Story::HeaderFooter(story) => {
+                    (spec::STORY_PROPS, NodeProps::HeaderFooter(story, doc))
+                },
                 Story::Note(note) => (spec::NOTE_PROPS, NodeProps::Note(*number, note, doc)),
                 Story::Comment(comment) => {
                     (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
@@ -676,7 +683,7 @@ pub(crate) enum NodeProps<'a> {
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
     Cell(&'a litchi_doc::Cell, Option<i32>, &'a Doc),
-    HeaderFooter(&'a litchi_doc::HeaderFooter),
+    HeaderFooter(&'a litchi_doc::HeaderFooter, &'a Doc),
     Note(usize, &'a litchi_doc::Footnote, &'a Doc),
     Comment {
         comment: &'a litchi_doc::Comment,
@@ -809,8 +816,18 @@ impl<'a> NodeProps<'a> {
                 ),
                 _ => table::cell_value(cell, grid_width, index),
             },
-            Self::HeaderFooter(story) => match index {
+            Self::HeaderFooter(story, doc) => match index {
                 1 => Some(Value::Token(story_type(story.header_footer_type))),
+                2..=6 => run::uniform(
+                    super::edit::story_text::content(&story.paragraphs, true),
+                    doc,
+                    index - 2,
+                ),
+                7 => story.paragraphs.first().map(|paragraph| {
+                    Value::Token(spec::alignment_name(
+                        paragraph.properties().alignment_in_text_direction(),
+                    ))
+                }),
                 _ => None,
             },
             Self::Note(number, note, doc) => match index {

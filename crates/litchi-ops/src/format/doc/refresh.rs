@@ -140,7 +140,7 @@ pub(crate) fn refresh(
 
 /// The main story's words and non-space characters, field instructions
 /// left out.
-fn story_counts(file: &Doc) -> (usize, usize) {
+pub(super) fn story_counts(file: &Doc) -> (usize, usize) {
     let nav = Nav::new(file);
     let mut counts = (0, 0);
     let Ok(root) = nav.root() else {

@@ -380,6 +380,10 @@ impl Edit {
             if start <= cp && cp < end {
                 let cps = self.editor.story_bounds(slot).map_err(Error::Invalid)?;
                 let part = cps.partition_point(|&bound| bound <= cp - start);
+                // The last mark of a header or footer only ends its story.
+                if slot == StorySlot::Header && cps.get(part) == Some(&(cp - start + 1)) {
+                    return Err(Error::Refused(Refusal::StructuralContent));
+                }
                 return Ok((slot, part.saturating_sub(1)));
             }
         }
@@ -388,6 +392,16 @@ impl Edit {
 
     fn splice(&mut self, range: (u32, u32), text: &StoryText) -> Result<()> {
         let (slot, part) = self.story_at(range.0)?;
+        self.splice_part(slot, part, range, text)
+    }
+
+    fn splice_part(
+        &mut self,
+        slot: StorySlot,
+        part: usize,
+        range: (u32, u32),
+        text: &StoryText,
+    ) -> Result<()> {
         let added = text.len().map_err(Error::Invalid)? as usize;
         self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
@@ -432,6 +446,43 @@ impl Edit {
         let mut content = StoryText::default();
         content.text(&stored(text)?, &chpx);
         self.splice((start, end), &content)
+    }
+
+    /// Add a paragraph before or after the paragraph `beside` of a note, a
+    /// header or a footer.
+    pub(crate) fn insert_story_paragraph(
+        &mut self,
+        beside: (u32, u32),
+        after: bool,
+        content: &StoryParagraph<'_>,
+    ) -> Result<()> {
+        let (slot, part) = self.story_at(beside.0)?;
+        if slot == StorySlot::Main {
+            return Err(Error::Refused(Refusal::TargetNotFound));
+        }
+        let mut text = StoryText::default();
+        self.story_paragraph(content, &mut text)?;
+        let at = if after { beside.1 } else { beside.0 };
+        self.splice_part(slot, part, (at, at), &text)
+    }
+
+    /// Remove the whole paragraphs `start..end` of a note, a header or a
+    /// footer, which keeps at least one.
+    pub(crate) fn remove_story_paragraphs(&mut self, start: u32, end: u32) -> Result<()> {
+        let (slot, part) = self.story_at(start)?;
+        let cps = self.editor.story_bounds(slot).map_err(Error::Invalid)?;
+        let (origin, _) = self
+            .editor
+            .story_range(slot as usize)
+            .map_err(Error::Invalid)?;
+        let (Some(from), Some(to)) = (cps.get(part), cps.get(part + 1)) else {
+            return Err(Error::Refused(Refusal::TargetNotFound));
+        };
+        let to = origin + to - u32::from(slot == StorySlot::Header);
+        if end > to || start == origin + from && end == to {
+            return Err(Error::Refused(Refusal::StructuralContent));
+        }
+        self.splice_part(slot, part, (start, end), &StoryText::default())
     }
 
     /// Stage one direct character property on text of a header, a footer or
@@ -492,21 +543,23 @@ impl Edit {
     }
 
     /// Set direct paragraph formatting of a paragraph of a header, a footer
-    /// or a note, from its first character to its mark.
+    /// or a note, from its first character to its mark. A style replaces
+    /// the direct formatting first.
     pub(crate) fn set_story_layout(
         &mut self,
         start: u32,
         mark: u32,
+        style: Option<u16>,
         values: &[ParagraphValue],
     ) -> Result<()> {
         let dependency = Error::Refused(Refusal::ParagraphLayoutDependency);
-        self.story_at(start)?;
+        self.story_at(mark)?;
         if super::text_revision_intersects(&self.editor, start, mark + 1)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
         let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
         let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
-        let after = Self::updated_layout(&before, None, values, &sheet)?;
+        let after = Self::updated_layout(&before, style, values, &sheet)?;
         if after == before {
             return Ok(());
         }

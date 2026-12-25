@@ -45,7 +45,7 @@ pub mod docx;
     feature = "xlsx"
 ))]
 mod equation;
-#[cfg(any(feature = "docx", feature = "rtf"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod forms;

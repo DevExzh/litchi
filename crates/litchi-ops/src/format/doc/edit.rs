@@ -17,10 +17,12 @@
 
 mod assignment;
 pub(crate) mod decoration;
+pub(super) mod headers;
 pub(super) mod lists;
 pub(crate) mod numbering;
 mod run;
 pub(super) mod story;
+pub(super) mod story_text;
 mod style;
 pub(super) use run::color;
 use run::{Format, fill};
@@ -1329,6 +1331,12 @@ impl Doc {
                 && node.kind_name().eq_ignore_ascii_case("style")
             {
                 return self.add_style(&node, limits);
+            }
+            if let Some(added) = self.add_header(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_story_text(&parent, &node, limits)? {
+                return Ok(added);
             }
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);
