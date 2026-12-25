@@ -21,15 +21,13 @@ pub(super) fn conflict() -> Error {
 /// A duplicate, notes insertion or table resize still requires a consistent
 /// source drawing directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Check {
+enum Check<'a> {
     All,
     Inserting,
     Published,
-    /// Reserve every other live page's IDs before checking this one.
-    Shape {
-        persist: u32,
-        drawing: u32,
-    },
+    /// Reserve every other live page's IDs before checking these slides,
+    /// each given by its persist ID and its drawing ID.
+    Shapes(&'a [(u32, u32)]),
 }
 
 fn cluster_conflict() -> Error {
@@ -50,7 +48,7 @@ struct Inventory {
 }
 
 impl Inventory {
-    fn new(group: DrawingGroup, remaining: usize, check: Check) -> Result<Self> {
+    fn new(group: DrawingGroup, remaining: usize, check: Check<'_>) -> Result<Self> {
         if check == Check::All
             && (group.spid_max > MAX_SPID
                 || group
@@ -130,7 +128,11 @@ impl Inventory {
         self.page(persist, record, expected, true)
     }
 
-    fn read(snapshot: &Snapshot, staged: &BTreeMap<u32, Vec<u8>>, check: Check) -> Result<Self> {
+    fn read(
+        snapshot: &Snapshot,
+        staged: &BTreeMap<u32, Vec<u8>>,
+        check: Check<'_>,
+    ) -> Result<Self> {
         let doc = &snapshot.document;
         let group = if staged.is_empty() || check == Check::Published {
             drawing_group(doc.bytes())?
@@ -185,7 +187,7 @@ impl Inventory {
         for slide in doc.slides() {
             let id = slide.persist_id();
             if (check == Check::Published && staged.contains_key(&id))
-                || matches!(check, Check::Shape { persist, .. } if persist == id)
+                || matches!(check, Check::Shapes(slides) if slides.iter().any(|s| s.0 == id))
             {
                 if !published.insert(id) {
                     return Err(conflict());
@@ -213,7 +215,11 @@ impl Inventory {
             };
             found.claim(persist, page, &[T::Slide])?;
         }
-        if let Check::Shape { persist, drawing } = check {
+        let slides = match check {
+            Check::Shapes(slides) => slides,
+            _ => &[],
+        };
+        for &(persist, drawing) in slides {
             if !published.contains(&persist) || found.drawings.contains(&drawing) {
                 return Err(shape_error(
                     "the selected slide has no unique drawing ID. Convert to PPTX before adding a shape",
@@ -296,12 +302,15 @@ pub(in crate::slide_order) fn validate_shape(
     persist: u32,
     drawing: u32,
 ) -> Result<()> {
-    Inventory::read(
-        snapshot,
-        &BTreeMap::new(),
-        Check::Shape { persist, drawing },
-    )
-    .map(drop)
+    validate_shapes(snapshot, &[(persist, drawing)])
+}
+
+/// Check the drawings of several slides, given by persist and drawing ID.
+pub(in crate::slide_order) fn validate_shapes(
+    snapshot: &Snapshot,
+    slides: &[(u32, u32)],
+) -> Result<()> {
+    Inventory::read(snapshot, &BTreeMap::new(), Check::Shapes(slides)).map(drop)
 }
 
 /// Identifiers for consecutive new slides, after one look at the drawings

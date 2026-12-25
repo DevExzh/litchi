@@ -10,6 +10,21 @@ pub(crate) struct Defaults<'a> {
 }
 
 impl<'a> Defaults<'a> {
+    /// The defaults of the shapes on a slide, or of the slide of another
+    /// presentation that will take them.
+    pub(super) fn for_shape(
+        model: &'a Option<(super::OpenedProjection, super::Position)>,
+        presentation: &'a Presentation,
+        slide: &Slide<'_>,
+    ) -> Self {
+        if let Some((super::OpenedProjection(model), position)) = model
+            && let Ok(Some(slide)) = model.slide_at(position.get())
+        {
+            return Self::for_slide(model, &slide);
+        }
+        Self::for_slide(presentation, slide)
+    }
+
     pub(crate) fn for_slide(presentation: &'a Presentation, slide: &Slide<'_>) -> Self {
         let mut masters = Vec::new();
         if let Some(info) = slide.record().extract_slide_info()

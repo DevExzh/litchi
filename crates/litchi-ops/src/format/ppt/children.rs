@@ -751,6 +751,11 @@ impl<'f> Iterator for Children<'f> {
 
 impl<'f> std::iter::FusedIterator for Children<'f> {}
 
+/// Whether paths call this drawing a connector.
+pub(crate) fn is_connector(shape: &ShapeEnum<'_>) -> bool {
+    physical_kind(shape) == Some(Kind::Connector)
+}
+
 /// Classify one native shape into the physical navigation kind.
 pub(crate) fn physical_kind(shape: &ShapeEnum<'_>) -> Option<Kind> {
     Some(match shape {
