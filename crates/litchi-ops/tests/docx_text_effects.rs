@@ -342,3 +342,30 @@ fn wrong_and_repeated_effects_change_nothing() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("textfill"));
 }
+
+#[test]
+fn headers_footers_and_notes_report_their_effects() {
+    let mut file = sample();
+    for (parent, kind) in [
+        ("/", "header"),
+        ("/", "footer"),
+        ("/body/p[1]", "footnote"),
+        ("/body/p[1]", "endnote"),
+    ] {
+        file = add(&file, parent, kind, &[("text", "part")]);
+    }
+    for part in [
+        "/header[1]",
+        "/footer[1]",
+        "/footnotes/footnote[1]",
+        "/endnotes/endnote[1]",
+    ] {
+        let run = format!("{part}/p[1]/r[1]");
+        for (key, _, second) in VALUES {
+            let set = file.set(&run, props(&[(key, second)])).unwrap();
+            let read = value(&set, &run, key).expect(key);
+            let again = set.set(&run, props(&[(key, &read)])).unwrap();
+            assert_eq!(set.digest(), again.digest(), "{run} {key}");
+        }
+    }
+}
