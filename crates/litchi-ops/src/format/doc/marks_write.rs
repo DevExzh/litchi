@@ -7,6 +7,9 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+mod breaks;
+pub(crate) mod contents;
+pub(super) mod field;
 pub(crate) mod section;
 pub(super) mod table;
 
@@ -264,32 +267,41 @@ pub(super) fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -
 /// Whether the last step of `path` may name a hyperlink, bookmark, tab stop
 /// or section.
 fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
-    path.path().last().is_some_and(|step| {
-        [
-            "tbl",
-            "tr",
-            "tc",
-            "table",
-            "row",
-            "cell",
-            "footnote",
-            "endnote",
-            "hyperlink",
-            "link",
-            "bookmark",
-            "tab",
-            "section",
-            "revision",
-            "picture",
-            "img",
-            "image",
-        ]
-        .iter()
-        .any(|name| step.name().eq_ignore_ascii_case(name))
-    })
+    super::edit::story_text::names(path)
+        || path.path().last().is_some_and(|step| {
+            [
+                "tbl",
+                "tr",
+                "tc",
+                "table",
+                "row",
+                "cell",
+                "footnote",
+                "header",
+                "footer",
+                "endnote",
+                "hyperlink",
+                "link",
+                "field",
+                "toc",
+                "break",
+                "br",
+                "pagebreak",
+                "endnote",
+                "bookmark",
+                "tab",
+                "section",
+                "revision",
+                "picture",
+                "img",
+                "image",
+            ]
+            .iter()
+            .any(|name| step.name().eq_ignore_ascii_case(name))
+        })
 }
 
-fn top_path(kind: &str, index: usize) -> Path<'static> {
+pub(super) fn top_path(kind: &str, index: usize) -> Path<'static> {
     Path::from_steps([Step::new(kind.to_owned()).with(Predicate::Index(Position::new(index)))])
 }
 
@@ -313,6 +325,12 @@ impl Doc {
         let nav = Nav::new(self);
         let node = crate::path::resolve::get(&nav, path)?;
         let kind = node.element_kind();
+        if matches!(kind, Kind::Header | Kind::Footer) {
+            return super::edit::headers::set(&node, props, limits).map(Some);
+        }
+        if super::edit::story_text::holds(&node) {
+            return super::edit::story_text::set(&node, props, limits).map(Some);
+        }
         if let Some(commit) = super::edit::story::set(&node, path, props, limits)? {
             return Ok(Some(commit));
         }
@@ -327,6 +345,9 @@ impl Doc {
                 | Kind::Section
                 | Kind::Revision
                 | Kind::Picture
+                | Kind::Field
+                | Kind::Toc
+                | Kind::Break
         ) {
             return Ok(None);
         }
@@ -338,6 +359,15 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if kind == Kind::Field {
+            return field::set(&node, props, limits).map(Some);
+        }
+        if kind == Kind::Break {
+            return breaks::set(&node, props, limits).map(Some);
+        }
+        if kind == Kind::Toc {
+            return contents::set(&node, props, limits).map(Some);
+        }
         if kind == Kind::Section {
             let section = node.own_position().unwrap_or(Position::new(0));
             let key = props.iter().next().map_or("", |(k, _)| k.as_str());
@@ -493,6 +523,15 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if let Some(added) = self.add_break(parent, node, limits)? {
+            return Ok(Some(added));
+        }
+        if let Some(added) = self.add_toc(parent, node, limits)? {
+            return Ok(Some(added));
+        }
+        if let Some(added) = self.add_field(parent, node, limits)? {
+            return Ok(Some(added));
+        }
         let kind = if kind.eq_ignore_ascii_case("hyperlink") || kind.eq_ignore_ascii_case("link") {
             Kind::Hyperlink
         } else if kind.eq_ignore_ascii_case("bookmark") {
@@ -527,17 +566,25 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         let (mut url, mut anchor, mut tooltip, mut display) = (None, None, None, None);
+        let mut look = Props::new();
         for (key, value) in props.iter() {
             match key.as_str() {
                 "url" | "href" | "link" => url = Some(text(value, "url")?),
                 "anchor" | "bookmark" => anchor = Some(text(value, "anchor")?),
                 "tooltip" => tooltip = Some(text(value, "tooltip")?),
                 "text" => display = Some(text(value, "text")?),
+                other
+                    if super::spec::HYPERLINK_PROPS
+                        .iter()
+                        .any(|spec| spec.access.add && spec.name.eq_ignore_ascii_case(other)) =>
+                {
+                    look.push(key.clone(), value.reborrow());
+                },
                 other => {
-                    return Err(unsupported(
-                        "DOC hyperlink additions accept `url`, `anchor`, `tooltip` and `text`",
-                    )
-                    .with_property_wire(other.to_owned()));
+                    return Err(super::edit::unsupported_property(
+                        other,
+                        "DOC hyperlink additions do not have this property",
+                    ));
                 },
             }
         }
@@ -611,7 +658,11 @@ impl Doc {
             .filter(|link| link.field.field.start_cp < at)
             .count();
         let mut edit = self.native_edit(limits)?;
-        edit.insert_hyperlink(position, offset, &HyperlinkInsert { instruction, text })?;
+        if look.is_empty() {
+            edit.insert_hyperlink(position, offset, &HyperlinkInsert { instruction, text })?;
+        } else {
+            field::insert_link(self, &mut edit, at, &instruction, &text, &look)?;
+        }
         Ok((
             self.publish(edit, 1, limits)?,
             paragraph_child_path(position.get(), "hyperlink", index),
@@ -766,13 +817,30 @@ impl Doc {
             return Ok(None);
         }
         let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        if super::edit::story_text::holds(&node) {
+            return super::edit::story_text::remove(&node, limits).map(Some);
+        }
         let mut edit = match node.element_kind() {
-            Kind::Hyperlink | Kind::Bookmark | Kind::Tab => self.native_edit(limits)?,
+            Kind::Header | Kind::Footer => {
+                return super::edit::headers::remove(&node, limits).map(Some);
+            },
+            Kind::Footnote | Kind::Endnote => {
+                return super::edit::notes::remove(&node, limits).map(Some);
+            },
+            Kind::Hyperlink
+            | Kind::Bookmark
+            | Kind::Tab
+            | Kind::Break
+            | Kind::Field
+            | Kind::Toc => self.native_edit(limits)?,
             _ => return Ok(None),
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
+            Item::Field(field) => edit.remove_field(field.field.start_cp)?,
+            Item::Break(_, at) => edit.remove_break(*at)?,
+            Item::Toc(field) => edit.remove_contents(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,
             Item::Tab(stop) => {
                 let Some(paragraph) = node.body_paragraph_of() else {
