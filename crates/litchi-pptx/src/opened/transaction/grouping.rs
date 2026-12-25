@@ -23,6 +23,19 @@ fn refused(message: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedTarget, "group_drawings", message)
 }
 
+/// The native IDs of `shapes`.
+fn ids<'a>(shapes: &mut dyn Iterator<Item = Shape<'a>>) -> Vec<Option<u32>> {
+    shapes.map(|shape| shape.id()).collect()
+}
+
+/// The position of the one drawing with a native ID.
+fn position(scene: &Scene<'_>, id: u32) -> Option<usize> {
+    let ids = ids(&mut scene.iter());
+    let mut found = (0..ids.len()).filter(|&at| ids[at] == Some(id));
+    let at = found.next()?;
+    found.next().is_none().then_some(at)
+}
+
 /// Source ranges of the drawings at `positions`.
 fn ranges(scene: &Scene<'_>, xml: &[u8], positions: &[usize]) -> Result<Vec<Range<usize>>> {
     if scene.is_rewritten() {
@@ -97,12 +110,9 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = Scene::read(xml, limits)?;
-        let positions: Vec<usize> = members
-            .iter()
-            .map(|at| at.get())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let mut positions: Vec<usize> = members.iter().map(|at| at.get()).collect();
+        positions.sort_unstable();
+        positions.dedup();
         if positions.len() < 2 {
             return Err(refused("a group needs at least two different drawings"));
         }
@@ -123,7 +133,7 @@ impl Edit {
             }
         }
         self.refuse_commented(&selected.part_name, &shapes)?;
-        let bounds = crate::opened::group_bounds::around(shapes.iter().copied())
+        let bounds = crate::opened::group_bounds::around(&mut shapes.iter().copied())
             .ok_or_else(|| refused("a member of the group has no position and size of its own"))?;
         let id = shape_id_floor(&scene, xml)?
             .checked_add(1)
@@ -147,25 +157,21 @@ impl Edit {
             },
         )?;
         let published = Scene::read(&next, limits)?;
-        let group = published.iter().find_map(|shape| match shape {
-            Shape::Group(group) if shape.id() == Some(id) => Some(group),
-            _ => None,
-        });
-        let expected = shapes.iter().map(|shape| shape.id());
-        let Some(group) = group.filter(|group| {
-            published.len() == scene.len() + 1
-                && group.shapes().map(|shape| shape.id()).eq(expected)
-        }) else {
+        let at = position(&published, id).filter(|_| published.len() == scene.len() + 1);
+        let grouped = match at.map(|at| published.shape(at)).transpose()? {
+            Some(Shape::Group(group)) => ids(&mut group.shapes()),
+            _ => Vec::new(),
+        };
+        let Some(at) = at.filter(|_| grouped == ids(&mut shapes.iter().copied())) else {
             return Err(invalid(
                 "markup compatibility changes the members of a group",
             ));
         };
-        let position = Position::new(group.common().index());
         self.working
             .get_part_mut(&selected.part_name)?
             .set_blob(next);
         self.preserve_timing(&selected.part_name);
-        Ok((id, position))
+        Ok((id, Position::new(at)))
     }
 
     /// Set the position and size of the drawing with a native ID: `x`, `y`,
@@ -181,12 +187,7 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = Scene::read(xml, limits)?;
-        let find = |scene: &Scene<'_>| {
-            let mut found = scene.iter().filter(|shape| shape.id() == Some(id));
-            let index = found.next()?.common().index();
-            found.next().is_none().then_some(index)
-        };
-        let at = find(&scene).ok_or_else(|| refused("no drawing has the ID alone"))?;
+        let at = position(&scene, id).ok_or_else(|| refused("no drawing has the ID alone"))?;
         let shape = scene.shape(at)?;
         let bounds = shape
             .bounds()
@@ -247,11 +248,9 @@ impl Edit {
             )?;
         }
         let published = Scene::read(&next, limits)?;
-        let kept = scene
-            .iter()
-            .filter(|other| other.common().index() != group.get())
-            .map(|other| other.id());
-        if !published.iter().map(|shape| shape.id()).eq(kept) {
+        let mut kept = ids(&mut scene.iter());
+        kept.remove(group.get());
+        if ids(&mut published.iter()) != kept {
             return Err(invalid(
                 "markup compatibility changes the members of the group",
             ));

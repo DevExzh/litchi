@@ -179,32 +179,6 @@ fn boxed(
     splices.apply(xfrm)
 }
 
-/// A drawing with another position and size, in every branch of its
-/// alternate content.
-pub(in crate::opened) fn reframed(element: &[u8], to: [i64; 4]) -> Result<Vec<u8>> {
-    let node = root(element)?;
-    let kids = children(element, &node)?;
-    let mut splices = Splices::new();
-    let inner = match node.local(element) {
-        b"AlternateContent" => {
-            for branch in &kids {
-                for kid in children(element, branch)? {
-                    splices.replace(kid.span.clone(), reframed(&element[kid.span], to)?);
-                }
-            }
-            return splices.apply(element);
-        },
-        b"graphicFrame" => kids,
-        _ => children(element, part(element, &kids, b"spPr")?)?,
-    };
-    let xfrm = child(element, &inner, b"xfrm").ok_or_else(unplaced)?;
-    splices.replace(
-        xfrm.span.clone(),
-        boxed(&element[xfrm.span.clone()], to, &[])?,
-    );
-    splices.apply(element)
-}
-
 /// What replaces the group fill of a member.
 enum Fill {
     /// The group is itself painted with the fill of its parent.
@@ -217,8 +191,24 @@ fn part<'n>(xml: &[u8], kids: &'n [Node], name: &[u8]) -> Result<&'n Node> {
     child(xml, kids, name).ok_or_else(|| invalid("a grouped drawing has no properties"))
 }
 
-/// One member as it is outside the group.
-fn placed(element: &[u8], placement: Option<&Placement>, fill: &Fill) -> Result<Vec<u8>> {
+/// Where a drawing goes.
+enum Place {
+    /// It stays where it is.
+    Same,
+    /// It leaves this group.
+    Out(Placement),
+    /// It takes this position and size.
+    At([i64; 4]),
+}
+
+/// A drawing with another position and size, in every branch of its
+/// alternate content.
+pub(in crate::opened) fn reframed(element: &[u8], to: [i64; 4]) -> Result<Vec<u8>> {
+    placed(element, &Place::At(to), &Fill::Inherited)
+}
+
+/// A drawing in its new place, with a fill of its own for that of the group.
+fn placed(element: &[u8], place: &Place, fill: &Fill) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
     let mut splices = Splices::new();
@@ -227,37 +217,33 @@ fn placed(element: &[u8], placement: Option<&Placement>, fill: &Fill) -> Result<
         b"AlternateContent" => {
             for branch in &kids {
                 for kid in children(element, branch)? {
-                    splices.replace(
-                        kid.span.clone(),
-                        placed(&element[kid.span], placement, fill)?,
-                    );
+                    splices.replace(kid.span.clone(), placed(&element[kid.span], place, fill)?);
                 }
             }
             return splices.apply(element);
         },
         b"graphicFrame" => {
-            let Some(placement) = placement else {
-                return Ok(element.to_vec());
-            };
-            if placement.rotation != 0 || placement.flip_h || placement.flip_v {
-                return Err(refused(
-                    RefusalKind::UnsupportedContent,
-                    "a table, chart or diagram cannot take over the rotation or flip of the group",
-                ));
-            }
-            if placement.scale != (1., 1.)
-                && memchr::memmem::find(element, b"drawingml/2006/table").is_some()
-            {
-                return Err(refused(
-                    RefusalKind::UnsupportedContent,
-                    "a table cannot take over the scale of the group",
-                ));
+            if let Place::Out(group) = place {
+                if group.rotation != 0 || group.flip_h || group.flip_v {
+                    return Err(refused(
+                        RefusalKind::UnsupportedContent,
+                        "a table, chart or diagram cannot take over the rotation or flip of the group",
+                    ));
+                }
+                if group.scale != (1., 1.)
+                    && memchr::memmem::find(element, b"drawingml/2006/table").is_some()
+                {
+                    return Err(refused(
+                        RefusalKind::UnsupportedContent,
+                        "a table cannot take over the scale of the group",
+                    ));
+                }
             }
             &node
         },
         b"grpSp" => part(element, &kids, b"grpSpPr")?,
         b"sp" | b"pic" | b"cxnSp" => part(element, &kids, b"spPr")?,
-        _ if placement.is_none() => return Ok(element.to_vec()),
+        _ if matches!(place, Place::Same) => return Ok(element.to_vec()),
         _ => {
             return Err(refused(
                 RefusalKind::UnsupportedContent,
@@ -266,12 +252,18 @@ fn placed(element: &[u8], placement: Option<&Placement>, fill: &Fill) -> Result<
         },
     };
     let inner = children(element, holder)?;
-    if let Some(placement) = placement {
-        let xfrm = child(element, &inner, b"xfrm").ok_or_else(unplaced)?;
-        splices.replace(
-            xfrm.span.clone(),
-            placement.apply(&element[xfrm.span.clone()])?,
-        );
+    if !matches!(place, Place::Same) {
+        let span = child(element, &inner, b"xfrm")
+            .ok_or_else(unplaced)?
+            .span
+            .clone();
+        let xfrm = &element[span.clone()];
+        let xfrm = match place {
+            Place::Out(group) => group.apply(xfrm)?,
+            Place::At(to) => boxed(xfrm, *to, &[])?,
+            Place::Same => return Ok(element.to_vec()),
+        };
+        splices.replace(span, xfrm);
     }
     if let Some(old) = child(element, &inner, b"grpFill") {
         match fill {
@@ -299,12 +291,13 @@ pub(in crate::opened) fn dissolve(xml: &[u8], span: Range<usize>) -> Result<Vec<
     let kids = children(group, &node)?;
     let properties = part(group, &kids, b"grpSpPr")?;
     let own = children(group, properties)?;
-    let placement = match child(group, &own, b"xfrm") {
+    let place = match child(group, &own, b"xfrm") {
         Some(xfrm) => Placement::of(&codec::read(
             &group[xfrm.span.clone()],
             &codec::Limits::DEFAULT,
-        )?)?,
-        None => None,
+        )?)?
+        .map_or(Place::Same, Place::Out),
+        None => Place::Same,
     };
     let wrapper = &group[..node.open_end];
     let fill = match own.iter().find(|kid| sppr_rank(kid.local(group)) == 2) {
@@ -321,10 +314,7 @@ pub(in crate::opened) fn dissolve(xml: &[u8], span: Range<usize>) -> Result<Vec<
     for kid in &kids {
         let bytes = match kid.local(group) {
             b"nvGrpSpPr" | b"grpSpPr" | b"extLst" => Vec::new(),
-            _ => inherit_declarations(
-                wrapper,
-                placed(&group[kid.span.clone()], placement.as_ref(), &fill)?,
-            )?,
+            _ => inherit_declarations(wrapper, placed(&group[kid.span.clone()], &place, &fill)?)?,
         };
         splices.replace(
             span.start + kid.span.start..span.start + kid.span.end,
