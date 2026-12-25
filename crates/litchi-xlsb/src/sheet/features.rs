@@ -34,7 +34,8 @@ bitflags::bitflags! {
         const TAB_COLOR = 1 << 7;
         /// Sheet protection.
         const PROTECTION = 1 << 8;
-        /// Report the presence of page settings and protection without decoding them.
+        /// Report the presence of page settings, protection and the other
+        /// kinds of [`Features::content`] without decoding them.
         const SETUP_PRESENCE = 1 << 9;
     }
 }
@@ -71,12 +72,36 @@ pub struct Features {
     pub linked_bars: Vec<(u32, crate::conditional_formatting::Bar14)>,
     /// Page settings or protection, when requested with [`FeatureSet::SETUP_PRESENCE`].
     pub has_setup: bool,
+    /// The kinds of content the sheet stores, when requested with
+    /// [`FeatureSet::SETUP_PRESENCE`]. Shapes are not told from other
+    /// drawings, and the pane and view flags need [`FeatureSet::VIEW`].
+    pub content: litchi_sheet::content::Content,
     /// Manual page breaks.
     pub page_breaks: PageBreaks,
     /// Typed page and print settings.
     pub page_setup: Option<PageSetup>,
     /// Signed starting page number when the worksheet overrides automatic numbering.
     pub starting_page_number: Option<i32>,
+}
+
+/// Record what a unit after the cell table says about the kinds of content.
+fn note_content(kind: crate::raw::Kind, content: &mut litchi_sheet::content::Content) {
+    use crate::raw::kind;
+    let flag = match kind {
+        kind::BEGIN_RW_BRK | kind::BEGIN_COL_BRK => &mut content.breaks,
+        kind::MARGINS | kind::PAGE_SETUP | kind::PRINT_OPTIONS | kind::BEGIN_HEADER_FOOTER => {
+            &mut content.page
+        },
+        kind::SHEET_PROTECTION | kind::SHEET_PROTECTION_ISO => &mut content.protection,
+        kind::H_LINK => &mut content.hyperlinks,
+        kind::BEGIN_MERGE_CELLS => &mut content.merges,
+        kind::BEGIN_D_VALS | kind::BEGIN_D_VALS14 => &mut content.validation,
+        kind::BEGIN_COND_FORMATTING | kind::BEGIN_COND_FORMATTING14 => {
+            &mut content.conditional_formatting
+        },
+        _ => return,
+    };
+    *flag = true;
 }
 
 /// Read the `select`ed features of a worksheet stream at complete-catalog
@@ -201,24 +226,34 @@ pub(crate) fn read(
     } else {
         None
     };
-    let has_setup = presence
-        && (fit == Some(true)
-            || layout()?.units.iter().any(|unit| {
-                use crate::raw::kind;
-                matches!(
-                    unit.kind,
-                    kind::BEGIN_RW_BRK
-                        | kind::BEGIN_COL_BRK
-                        | kind::MARGINS
-                        | kind::PAGE_SETUP
-                        | kind::SHEET_PROTECTION
-                        | kind::SHEET_PROTECTION_ISO
-                        | kind::PRINT_OPTIONS
-                        | kind::BEGIN_HEADER_FOOTER
-                )
-            }));
+    let mut content = litchi_sheet::content::Content::default();
+    if presence {
+        for unit in &layout()?.units {
+            note_content(unit.kind, &mut content);
+            // Office 2010 rules and validations are in an extension block.
+            if unit.kind == crate::raw::kind::FRT_BEGIN {
+                for record in crate::raw::Records::new(&bytes[unit.span.clone()], raw_limits) {
+                    note_content(record?.kind(), &mut content);
+                }
+            }
+        }
+        content.page |= fit == Some(true);
+        let related = |kind| relationships.iter().any(|rel| rel.reltype() == kind);
+        use litchi_opc::constants::relationship_type as rt;
+        content.notes = related(rt::COMMENTS) || related(rt::STRICT_COMMENTS);
+        content.threads = related(rt::THREADED_COMMENTS);
+        if let Some(view) = &view {
+            content.panes = view.pane.is_some();
+            content.view = !view.display.grid_lines
+                || !view.display.row_column_headers
+                || view.display.right_to_left
+                || view.zoom.current != litchi_sheet::view::Scale::DEFAULT;
+        }
+    }
+    let has_setup = content.page || content.breaks || content.protection;
     Ok(Features {
         has_setup,
+        content,
         tolerance,
         view,
         tab_color,

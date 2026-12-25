@@ -10,6 +10,8 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{PackURI, Part, Relationships};
 
 use super::{Worksheet, WorksheetKind};
+
+pub(super) mod content;
 use crate::error::{Result, invalid};
 
 /// One worksheet table together with its physical relationship identity.
@@ -176,6 +178,15 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// The kinds of content this worksheet stores besides its cells, from
+    /// its tags and relationships alone.
+    ///
+    /// # Errors
+    /// Returns an error for a sheet without a cell grid.
+    pub fn content(&self) -> Result<litchi_sheet::content::Content> {
+        Ok(content::probe(xml(self)?, relationships(self)?))
+    }
+
     /// Whether this worksheet has a pivot relationship, without reading any report.
     pub fn has_pivot_tables(&self) -> Result<bool> {
         Ok(has_pivot_tables(relationships(self)?))

@@ -13,6 +13,19 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
+    /// The kinds of content the sheet stores besides its cells.
+    pub(crate) fn dump_content_kinds(&self) -> Option<litchi_sheet::content::Content> {
+        use super::{Item, SheetHandle};
+        match self.item() {
+            Item::Sheet(sheet) if sheet.handle.is_grid() => match &sheet.handle {
+                SheetHandle::Source { sheet } => sheet.content(),
+                SheetHandle::Eager { sheet, .. } => sheet.content(),
+            }
+            .ok(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn dump_omissions(&self) -> (bool, bool) {
         use super::{GridInner, Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {
@@ -95,8 +108,14 @@ impl super::Node<'_> {
     }
 
     pub(crate) fn dump_omits_print_titles(&self) -> bool {
+        self.dump_names()
+            .any(|name| name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
+    }
+
+    /// The defined names of the workbook, built-in ones included.
+    pub(crate) fn dump_names(&self) -> impl Iterator<Item = &str> {
         super::defined_names(self.file())
             .iter()
-            .any(|entry| entry.name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
+            .map(|entry| entry.name.as_ref())
     }
 }
