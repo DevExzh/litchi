@@ -12,10 +12,13 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+mod comment;
 pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
+mod link;
 pub(super) mod named;
+mod note;
 mod numbering;
 mod page;
 mod paragraph;
@@ -38,6 +41,7 @@ use super::{Attribute, AutomaticInsert, Body, Kind, Node, NodeId, Style};
 use crate::Document;
 use crate::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
 use crate::metadata::Field as Metadata;
+use link::render_link;
 use litchi_odf_common::metadata::Publication;
 
 /// The largest number of cells one inserted table may create.
@@ -1037,19 +1041,7 @@ impl BodyEdits {
                     xml::encode_text(out, prefixes, text);
                 });
             },
-            NewNode::Hyperlink { href, text } => {
-                validate_attribute(body, Attribute::Href, Some(href))?;
-                xml::check_text(text, "hyperlink text")?;
-                require_bound(prefixes, Ns::Xlink)?;
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":a");
-                push_attribute(&mut out, prefixes, Ns::Xlink, "type", "simple");
-                push_attribute(&mut out, prefixes, Ns::Xlink, "href", href);
-                close_element(&mut out, prefixes, Ns::Text, "a", |out| {
-                    xml::encode_text(out, prefixes, text);
-                });
-            },
+            NewNode::Hyperlink { href, text } => render_link(&mut out, body, href, text)?,
             NewNode::Bookmark { name } => {
                 validate_attribute(body, Attribute::Name, Some(name))?;
                 out.push('<');
@@ -1142,59 +1134,10 @@ impl BodyEdits {
                 out.push_str(t);
                 out.push_str(":section>");
             },
-            NewNode::Footnote { text } | NewNode::Endnote { text } => {
-                xml::check_text(text, "note text")?;
-                let endnote = matches!(new, NewNode::Endnote { .. });
-                let (class, prefix) = if endnote {
-                    ("endnote", "edn")
-                } else {
-                    ("footnote", "ftn")
-                };
-                let citation = self.note_citation(body, endnote);
-                let id = self.note_id(body, prefix);
-                out.push('<');
-                out.push_str(t);
-                out.push_str(":note");
-                push_attribute(&mut out, prefixes, Ns::Text, "id", &id);
-                push_attribute(&mut out, prefixes, Ns::Text, "note-class", class);
-                out.push_str("><");
-                out.push_str(t);
-                out.push_str(":note-citation>");
-                out.push_str(&citation.to_string());
-                out.push_str("</");
-                out.push_str(t);
-                out.push_str(":note-citation><");
-                out.push_str(t);
-                out.push_str(":note-body>");
-                render_paragraph(&mut out, prefixes, None, text);
-                out.push_str("</");
-                out.push_str(t);
-                out.push_str(":note-body></");
-                out.push_str(t);
-                out.push_str(":note>");
-            },
+            NewNode::Footnote { text } => self.render_note(&mut out, body, false, text)?,
+            NewNode::Endnote { text } => self.render_note(&mut out, body, true, text)?,
             NewNode::Annotation { text, author } => {
-                xml::check_text(text, "comment text")?;
-                let o = prefixes.prefix(Ns::Office);
-                out.push('<');
-                out.push_str(o);
-                out.push_str(":annotation>");
-                if let Some(author) = author {
-                    xml::check_text(author, "comment author")?;
-                    require_bound(prefixes, Ns::Dc)?;
-                    let dc = prefixes.prefix(Ns::Dc);
-                    out.push('<');
-                    out.push_str(dc);
-                    out.push_str(":creator>");
-                    xml::escape_into(&mut out, author);
-                    out.push_str("</");
-                    out.push_str(dc);
-                    out.push_str(":creator>");
-                }
-                render_paragraph(&mut out, prefixes, None, text);
-                out.push_str("</");
-                out.push_str(o);
-                out.push_str(":annotation>");
+                comment::render(&mut out, prefixes, text, author.as_deref())?;
             },
         }
         Ok(out)
@@ -1214,38 +1157,6 @@ impl BodyEdits {
             let name = format!("Table{}", existing.len() + self.generated.tables);
             if !existing.contains(&name) {
                 return name;
-            }
-        }
-    }
-
-    fn note_citation(&mut self, body: Body<'_>, endnote: bool) -> usize {
-        let kind = if endnote {
-            Kind::Endnote
-        } else {
-            Kind::Footnote
-        };
-        let existing = body.nodes().filter(|node| node.kind() == kind).count();
-        let staged = if endnote {
-            self.generated.endnotes += 1;
-            self.generated.endnotes
-        } else {
-            self.generated.footnotes += 1;
-            self.generated.footnotes
-        };
-        existing + staged
-    }
-
-    fn note_id(&mut self, body: Body<'_>, prefix: &str) -> String {
-        let existing: HashSet<String> = body
-            .nodes()
-            .filter(|node| matches!(node.kind(), Kind::Footnote | Kind::Endnote))
-            .filter_map(|node| node.raw_attribute(Ns::Text, "id").map(|id| id.into_owned()))
-            .collect();
-        loop {
-            self.generated.notes += 1;
-            let id = format!("{prefix}{}", existing.len() + self.generated.notes);
-            if !existing.contains(&id) {
-                return id;
             }
         }
     }
