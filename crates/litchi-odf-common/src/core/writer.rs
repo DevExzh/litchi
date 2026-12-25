@@ -5,7 +5,7 @@
 //!
 //! Uses soapberry-zip for high-performance ZIP writing.
 
-use super::manifest_version::source_manifest_version;
+use super::manifest_version::{repaired, source_manifest_version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use litchi_core::metadata::WallTime;
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -1850,6 +1850,11 @@ impl<W: Write> PackageWriter<W> {
         }
 
         let bytes = source.get_file(MANIFEST_PATH)?;
+        if let Some(version) = source_manifest_version(&bytes)?
+            && repaired(source, version.clone()) != version
+        {
+            return Ok(());
+        }
         let byte_count = u64::try_from(bytes.len()).map_err(|error| {
             Error::InvalidFormat(format!("ODF source manifest is too large: {error}"))
         })?;
@@ -1921,7 +1926,7 @@ impl<W: Write> PackageWriter<W> {
             .or_else(|_| source.get_file("manifest.xml"))?;
         if let Some(version) = source_manifest_version(&bytes)? {
             Self::validate_manifest_version(&version)?;
-            self.manifest_version = Some(version);
+            self.manifest_version = Some(repaired(source, version));
         } else if !self.follows_content_version {
             self.manifest_version = None;
         }

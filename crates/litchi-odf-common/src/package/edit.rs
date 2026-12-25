@@ -11,7 +11,7 @@ use std::{
 use crate::constants;
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, PackageWriter, XmlSourcePart, XmlSplicePublication,
-    is_signature_owner_path,
+    is_signature_owner_path, repaired_manifest,
 };
 use litchi_core::{Error, Result};
 use soapberry_zip::{
@@ -319,7 +319,12 @@ fn preserve(
     verify_payloads: bool,
     additions: Vec<RegeneratedEntry>,
 ) -> Option<Vec<u8>> {
-    let mut replacement = Some(replacement);
+    let edits_manifest = member == constants::ODF_MANIFEST;
+    let mut manifest = repaired_manifest(source, edits_manifest.then_some(replacement.as_slice()));
+    let mut replacement = Some(match &mut manifest {
+        Some(manifest) if edits_manifest => std::mem::take(manifest),
+        _ => replacement,
+    });
     let package = source.package().ok()?;
     let files = package.files().ok()?;
     if package.manifest().entries.keys().any(|path| {
@@ -379,10 +384,18 @@ fn preserve(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
-        if name == member {
+        let content = if name == member {
             if replaced || record.is_dir() {
                 return None;
             }
+            replaced = true;
+            replacement.take()
+        } else if name == constants::ODF_MANIFEST {
+            manifest.take()
+        } else {
+            None
+        };
+        if let Some(content) = content {
             let compression = match record.compression_method() {
                 CompressionMethod::Store => CompressionMethod::Store,
                 CompressionMethod::Deflate => CompressionMethod::Deflate,
@@ -390,10 +403,8 @@ fn preserve(
             };
             plan.push(PreservationAction::Regenerate {
                 id: preserved.id(),
-                entry: RegeneratedEntry::new(name, replacement.take()?)
-                    .compression_method(compression),
+                entry: RegeneratedEntry::new(name, content).compression_method(compression),
             });
-            replaced = true;
         } else {
             plan.push(PreservationAction::Copy(preserved.id()));
         }
