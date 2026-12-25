@@ -154,6 +154,12 @@ pub(super) fn ends(source: &Source<'_>, package: &Package) -> Option<Vec<usize>>
     Some(ends)
 }
 
+/// The number of pictures in the body.
+#[inline(never)]
+pub(super) fn count(package: &Package) -> usize {
+    package.inline_pictures_from(0, 0).count()
+}
+
 pub(super) fn remove(
     source: &Source<'_>,
     package: &Package,

@@ -252,9 +252,7 @@ impl Edit {
         match change {
             InlineChange::Insert(places, items) => verify(&package, &next, places, &items)?,
             InlineChange::RemovePictures(indices) => {
-                if next.inline_pictures_from(0, 0).count() + indices.len()
-                    != package.inline_pictures_from(0, 0).count()
-                {
+                if picture::count(&next) + indices.len() != picture::count(&package) {
                     return Err(refused());
                 }
             },

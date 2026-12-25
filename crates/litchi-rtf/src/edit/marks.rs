@@ -429,7 +429,7 @@ impl<'s> Source<'s> {
     }
 
     /// The groups whose first control word is `word`, in source order.
-    fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + Clone + 'a {
+    fn groups_named<'a>(&'a self, word: &'a [u8]) -> impl Iterator<Item = &'a Group> + 'a {
         self.groups.iter().filter(move |group| group.word == word)
     }
 
@@ -601,10 +601,11 @@ fn field_group<'a>(
 }
 
 /// The `\bkmkstart` groups that name a bookmark, in source order.
-fn bookmark_starts<'a>(source: &'a Source<'_>) -> impl Iterator<Item = &'a Group> + Clone {
+fn bookmark_starts<'a>(source: &'a Source<'_>) -> Vec<&'a Group> {
     source
         .groups_named(b"bkmkstart")
         .filter(|group| !source.payload(group).is_empty())
+        .collect()
 }
 
 /// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
@@ -622,9 +623,9 @@ fn bookmark_groups<'a>(
     let missing = Error::unsupported_source(
         "the RTF bookmark's \\bkmkstart group is not found in the source",
     );
-    let mut starts = bookmark_starts(source);
-    let start = if starts.clone().count() == bookmarks.len() {
-        starts.nth(bookmark)
+    let starts = bookmark_starts(source);
+    let start = if starts.len() == bookmarks.len() {
+        starts.get(bookmark).copied()
     } else {
         let occurrence = bookmarks
             .iter()
@@ -632,6 +633,7 @@ fn bookmark_groups<'a>(
             .filter(|held| held.name == name.as_str())
             .count();
         starts
+            .into_iter()
             .filter(|group| source.group_text(group).trim() == name)
             .nth(occurrence)
     }

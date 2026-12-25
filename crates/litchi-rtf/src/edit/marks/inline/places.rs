@@ -64,8 +64,7 @@ impl InlinePlaces {
                 fields.get_or_insert_default().push(group.range.end);
             }
         }
-        let marks = super::super::bookmark_starts(&source).map(|group| group.range.end);
-        let marks: Vec<_> = marks.collect();
+        let marks = super::super::bookmark_starts(&source);
         let held = package.model().bookmarks().bookmarks().len();
         Ok(Self {
             paragraphs,
@@ -73,7 +72,8 @@ impl InlinePlaces {
                 picture::ends(&source, package),
                 links,
                 fields,
-                Some(marks).filter(|marks| marks.len() == held),
+                (marks.len() == held)
+                    .then(|| marks.into_iter().map(|group| group.range.end).collect()),
             ],
         })
     }
