@@ -48,6 +48,24 @@ pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
     }
 }
 
+/// `props` with those of `base` that they do not set.
+#[inline(never)]
+pub(super) fn run_over(base: &RunProps, props: &RunProps) -> RunProps {
+    let mut effective = base.clone();
+    overlay_run(&mut effective, props);
+    effective.style = props.style;
+    effective
+}
+
+/// `props` with those of `base` that they do not set.
+#[inline(never)]
+pub(super) fn paragraph_over(base: &ParaProps, props: &ParaProps) -> ParaProps {
+    let mut effective = base.clone();
+    overlay_paragraph(&mut effective, props);
+    effective.style = props.style;
+    effective
+}
+
 /// Resolves the properties of the paragraphs and runs of one document.
 pub(super) struct Cascade<'m> {
     model: &'m Document,

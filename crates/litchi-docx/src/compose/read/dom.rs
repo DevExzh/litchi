@@ -102,6 +102,16 @@ impl<'a> Node<'a> {
         self.child(name).and_then(|node| node.attr("val"))
     }
 
+    /// The elements, texts and attribute bytes below this element.
+    pub(super) fn size(self) -> usize {
+        let range = self.descendants();
+        let elements = range.len();
+        range
+            .map(|index| Self { index, ..self })
+            .flat_map(Self::attributes)
+            .fold(elements, |size, (_, value)| size + value.len())
+    }
+
     pub(super) fn has_text(self) -> bool {
         self.tree.entries[self.descendants()]
             .iter()

@@ -139,6 +139,8 @@ fn read_document(
         comments: HashMap::new(),
         paragraphs: HashMap::new(),
         reported: Vec::new(),
+        conditional_styles: Vec::new(),
+        conditional_tables: 0,
         #[cfg(feature = "equation")]
         equation_limits,
     };
@@ -174,6 +176,15 @@ fn read_document(
         reader.read_comments(comments)?;
     }
     reader.read_body(&main)?;
+    if reader.conditional_tables > 0 {
+        let cause = Cause::Property {
+            name: "table style row and column formatting",
+            count: reader.conditional_tables,
+        };
+        reader
+            .recorder
+            .dropped(Aspect::Tables, Place::Document, cause)?;
+    }
     #[cfg(feature = "vba-inspection")]
     if let Ok(Some(project)) = package.vba()
         && let Ok(part) = opc.get_part(project.project_part_name())
@@ -189,6 +200,27 @@ fn read_document(
             .dropped(Aspect::Macros, Place::Document, Cause::NotSupported)?;
     }
     Ok((reader.model, recorder.notices))
+}
+
+/// The most elements and attribute bytes read again for lists that share the
+/// levels of another definition.
+const MAX_LIST_COPIES: usize = 16 << 20;
+
+/// Whether `definition` may be read once more under the remaining `copies`.
+fn copy_of(definition: Node<'_>, copies: &mut usize) -> bool {
+    if *copies == 0 {
+        return false;
+    }
+    match copies.checked_sub(definition.size()) {
+        Some(rest) => {
+            *copies = rest;
+            true
+        },
+        None => {
+            *copies = 0;
+            false
+        },
+    }
 }
 
 struct Reader<'p, 'r> {
@@ -208,6 +240,10 @@ struct Reader<'p, 'r> {
     equation_limits: EquationLimits,
     /// (category, reason) pairs already reported once per document.
     reported: Vec<(Aspect, Cause)>,
+    /// The table styles that format some rows or columns apart.
+    conditional_styles: Vec<usize>,
+    /// The tables of such a style.
+    conditional_tables: u32,
 }
 
 /// The story a walk belongs to, and the relationships of its part.
@@ -344,6 +380,9 @@ impl<'p> Reader<'p, '_> {
                     .and_then(|other| self.ids.styles.get(other).copied())
                     .filter(|other| *other != index)
             };
+            if style.child("tblStylePr").is_some() {
+                self.conditional_styles.push(index);
+            }
             let mut paragraph = props::paragraph(style.child("pPr"), &self.ids);
             paragraph.style = None;
             let mut run = props::run(style.child("rPr"), &self.ids);
@@ -398,83 +437,131 @@ impl<'p> Reader<'p, '_> {
             .collect();
     }
 
+    /// Adds the list that an `abstractNum` defines, with the levels of its own
+    /// that `instance` states. A list without levels takes those of the list
+    /// style that it refers to.
+    fn add_list(
+        &mut self,
+        root: Node<'_>,
+        definition: Node<'_>,
+        instance: Option<Node<'_>>,
+        id: u32,
+        copies: &mut usize,
+    ) -> usize {
+        let own = |ilvl: usize| {
+            instance?
+                .children_named("lvlOverride")
+                .find(|level| level.attr("ilvl").and_then(|v| v.parse().ok()) == Some(ilvl))?
+                .child("lvl")
+        };
+        let hex = |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
+        let source = definition
+            .child_val("numStyleLink")
+            .and_then(|style| {
+                root.children_named("abstractNum")
+                    .find(|source| source.child_val("styleLink") == Some(style))
+            })
+            .filter(|source| definition.child("lvl").is_none() && copy_of(*source, copies))
+            .unwrap_or(definition);
+        let list = ListDefinition {
+            id: hex(definition.child_val("nsid"))
+                .filter(|_| instance.is_none())
+                .unwrap_or(id),
+            template: hex(definition.child_val("tmpl")),
+            kind: match source.child_val("multiLevelType") {
+                Some("singleLevel") => ListKind::Single,
+                Some("hybridMultilevel") => ListKind::HybridMulti,
+                _ => ListKind::Multi,
+            },
+            levels: source
+                .children_named("lvl")
+                .take(9)
+                .enumerate()
+                .map(|(ilvl, level)| self.list_level(own(ilvl).unwrap_or(level)))
+                .collect(),
+            name: definition
+                .child_val("name")
+                .filter(|_| instance.is_none())
+                .map(str::to_owned),
+        };
+        self.model.numbering.definitions.push(list);
+        self.model.numbering.definitions.len() - 1
+    }
+
+    fn list_level(&self, level: Node<'_>) -> ListLevel {
+        let format = level
+            .child_val("numFmt")
+            .and_then(vocab::parse_number_format)
+            .unwrap_or(NumberFormat::DECIMAL);
+        let mut paragraph = props::paragraph(level.child("pPr"), &self.ids);
+        paragraph.style = None;
+        paragraph.numbering = None;
+        let mut run = props::run(level.child("rPr"), &self.ids);
+        run.style = None;
+        ListLevel {
+            start: level
+                .child_val("start")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(1),
+            format,
+            text: level_text(level.child_val("lvlText").unwrap_or("")),
+            alignment: match level.child_val("lvlJc") {
+                Some("center") => LevelAlignment::Center,
+                Some("right" | "end") => LevelAlignment::Right,
+                _ => LevelAlignment::Left,
+            },
+            suffix: match level.child_val("suff") {
+                Some("space") => LevelSuffix::Space,
+                Some("nothing") => LevelSuffix::Nothing,
+                _ => LevelSuffix::Tab,
+            },
+            restart_after: level
+                .child_val("lvlRestart")
+                .and_then(|value| value.parse().ok()),
+            legal: level.child("isLgl").is_some(),
+            style: level
+                .child_val("pStyle")
+                .and_then(|id| self.ids.styles.get(id).copied()),
+            paragraph,
+            run,
+        }
+    }
+
     fn read_numbering(&mut self, part: &str) {
         let Some(tree) = self.part_tree(part) else {
             return;
         };
         let root = tree.root();
         let mut abstracts: HashMap<String, usize> = HashMap::new();
+        let mut sources = Vec::new();
+        let mut copies = MAX_LIST_COPIES;
         for definition in root.children_named("abstractNum") {
             let Some(id) = definition.attr("abstractNumId") else {
                 continue;
             };
-            let mut levels = Vec::new();
-            for level in definition.children_named("lvl").take(9) {
-                let format = level
-                    .child_val("numFmt")
-                    .and_then(vocab::parse_number_format)
-                    .unwrap_or(NumberFormat::DECIMAL);
-                let mut paragraph = props::paragraph(level.child("pPr"), &self.ids);
-                paragraph.style = None;
-                paragraph.numbering = None;
-                let mut run = props::run(level.child("rPr"), &self.ids);
-                run.style = None;
-                levels.push(ListLevel {
-                    start: level
-                        .child_val("start")
-                        .and_then(|value| value.parse().ok())
-                        .unwrap_or(1),
-                    format,
-                    text: level_text(level.child_val("lvlText").unwrap_or("")),
-                    alignment: match level.child_val("lvlJc") {
-                        Some("center") => LevelAlignment::Center,
-                        Some("right" | "end") => LevelAlignment::Right,
-                        _ => LevelAlignment::Left,
-                    },
-                    suffix: match level.child_val("suff") {
-                        Some("space") => LevelSuffix::Space,
-                        Some("nothing") => LevelSuffix::Nothing,
-                        _ => LevelSuffix::Tab,
-                    },
-                    restart_after: level
-                        .child_val("lvlRestart")
-                        .and_then(|value| value.parse().ok()),
-                    legal: level.child("isLgl").is_some(),
-                    style: level
-                        .child_val("pStyle")
-                        .and_then(|id| self.ids.styles.get(id).copied()),
-                    paragraph,
-                    run,
-                });
-            }
-            let hex =
-                |value: Option<&str>| value.and_then(|value| u32::from_str_radix(value, 16).ok());
             let index = self.model.numbering.definitions.len();
-            let list_id = hex(definition.child_val("nsid"))
-                .unwrap_or_else(|| 0x1000_0000 + u32::try_from(index).unwrap_or(0));
-            self.model.numbering.definitions.push(ListDefinition {
-                id: list_id,
-                template: hex(definition.child_val("tmpl")),
-                kind: match definition.child_val("multiLevelType") {
-                    Some("singleLevel") => ListKind::Single,
-                    Some("hybridMultilevel") => ListKind::HybridMulti,
-                    _ => ListKind::Multi,
-                },
-                levels,
-                name: definition.child_val("name").map(str::to_owned),
-            });
+            let list_id = 0x1000_0000 + u32::try_from(index).unwrap_or(0);
+            self.add_list(root, definition, None, list_id, &mut copies);
             abstracts.insert(id.to_owned(), index);
+            sources.push(definition);
         }
         for instance in root.children_named("num") {
             let Some(id) = instance.attr("numId").and_then(|id| id.parse::<u32>().ok()) else {
                 continue;
             };
-            let Some(&definition) = instance
+            let Some(&(mut definition)) = instance
                 .child_val("abstractNumId")
                 .and_then(|abstract_id| abstracts.get(abstract_id))
             else {
                 continue;
             };
+            // A list with levels of its own gets a definition of its own.
+            let source = sources[definition];
+            let own = |level: Node<'_>| level.child("lvl").is_some();
+            if instance.children_named("lvlOverride").any(own) && copy_of(source, &mut copies) {
+                let list_id = 0x2000_0000_u32.wrapping_add(id);
+                definition = self.add_list(root, source, Some(instance), list_id, &mut copies);
+            }
             let start_overrides = instance
                 .children_named("lvlOverride")
                 .filter_map(|level| {
@@ -735,8 +822,28 @@ impl<'p> Reader<'p, '_> {
         })
     }
 
+    /// Whether a table style or one of its parents formats rows or columns
+    /// apart.
+    fn conditional(&self, mut style: Option<usize>) -> bool {
+        for _ in 0..64 {
+            let Some(index) = style else { break };
+            if self.conditional_styles.contains(&index) {
+                return true;
+            }
+            style = self
+                .model
+                .styles
+                .get(index)
+                .and_then(|style| style.based_on);
+        }
+        false
+    }
+
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
+        if !self.conditional_styles.is_empty() && self.conditional(props.style) {
+            self.conditional_tables = self.conditional_tables.saturating_add(1);
+        }
         let grid = node
             .child("tblGrid")
             .map(|grid| {

@@ -22,7 +22,7 @@ docx	doc	word-embedded-fonts	16896	0088027bce378ee2
 docx	doc	word-embedded-fonts-subset	16896	4c16992f37fadc9c
 docx	doc	word-encrypted	error	the source is encrypted and requires a password or decryption support
 docx	doc	word-glossary	16896	7273e19af3d75286
-docx	doc	word-layout-extensions	20992	cba79b104de8977d
+docx	doc	word-layout-extensions	20992	691fe51f455cbe4d
 docx	doc	word-legacy-form	16896	c1a1637a5ae513c4
 docx	doc	word-legacy-form-unprotected	16896	2cd10f55e5e4f4a8
 docx	doc	word-mailmerge-fields	20992	cfddfa86420395d3
@@ -30,7 +30,7 @@ docx	doc	word-mailmerge-source	21504	1deaf1d737ea98f5
 docx	doc	word-master-document	16896	72a0717465bc5654
 docx	doc	word-math-navigation	38912	8904a856096f5013
 docx	doc	word-review-controls	21504	e7bcced9e04ac324
-docx	doc	word-tables-layout	26112	b4210109062141a8
+docx	doc	word-tables-layout	26112	74828aedeeafdc8c
 docx	doc	word-text-structure	25088	569a3799ce081ccf
 docx	doc	word-tracked-moves	16896	802b01cab0888cf9
 docx	doc	word-vector-diagram	29184	64ef3894fbc72c52
