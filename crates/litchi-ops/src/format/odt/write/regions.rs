@@ -29,6 +29,12 @@ fn unsupported(name: &str) -> crate::Error {
     .with_property_wire(name)
 }
 
+/// Whether the markup of `region` contains `name`.
+#[inline(never)]
+fn holds(region: Region<'_>, name: &str) -> bool {
+    region.xml().contains(name)
+}
+
 fn field(region: Region<'_>) -> Option<(&'static str, String)> {
     let field = region.trailing_field()?;
     let i = REGION_FIELDS.iter().position(|n| *n == field.name())?;
@@ -134,7 +140,7 @@ pub(super) fn stage(
         if let Some(key) = names[3..10].iter().flatten().next()
             && [":change-", ":tracked-changes", ":table", ":list>"]
                 .iter()
-                .any(|name| r.xml().contains(name))
+                .any(|name| holds(r, name))
         {
             return Err(unsupported(key));
         }
@@ -258,7 +264,7 @@ impl Node<'_> {
             {
                 text.truncate(text.len() - result.len());
                 props.push(crate::Key::wire("field"), token);
-            } else if region.xml().contains(":page-") {
+            } else if holds(region, ":page-") {
                 omitted = true;
             }
             props.push(crate::Key::wire("text"), text);

@@ -521,7 +521,6 @@ fn contents(file: &File) -> Vec<String> {
                 .view()
                 .format()
                 .unwrap()
-                .into_iter()
                 .map(|prop| format!("{}={prop}", prop.key()))
                 .filter(|prop| !prop.contains("litchi_"))
                 .collect();

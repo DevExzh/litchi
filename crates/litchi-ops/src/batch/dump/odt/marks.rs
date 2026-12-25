@@ -1,7 +1,6 @@
 //! Notes and other marks that sit between the runs of a paragraph.
 use super::super::{Command, ElementKind, Node, Out, Props, Result};
 use crate::format::odt::write::{link, story};
-use litchi_core::FileFormat;
 use litchi_odt::body::Attribute;
 
 const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
@@ -15,10 +14,7 @@ pub(in crate::batch::dump) struct Marks {
 fn warn(out: &mut Out, bit: u8, message: &'static str) {
     if out.marks.warned & bit == 0 {
         out.marks.warned |= bit;
-        out.warnings.push(
-            crate::Error::new(crate::Code::UnsupportedProperty, message)
-                .with_format(FileFormat::Odt),
-        );
+        super::metadata::warn(out, message, None);
     }
 }
 

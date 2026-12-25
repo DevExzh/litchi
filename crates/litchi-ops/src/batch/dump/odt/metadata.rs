@@ -4,6 +4,15 @@
 use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, PropValue, Result};
 use crate::transaction::SemanticLimits;
 
+#[inline(never)]
+pub(super) fn warn(out: &mut Out, message: &'static str, property: Option<&'static str>) {
+    let mut error = Error::new(Code::UnsupportedProperty, message).with_format(FileFormat::Odt);
+    if let Some(name) = property {
+        error = error.with_property_wire(name);
+    }
+    out.warnings.push(error);
+}
+
 pub(in crate::batch::dump) fn document_properties(
     out: &mut Out,
     root: &Node<'_>,
@@ -15,7 +24,11 @@ pub(in crate::batch::dump) fn document_properties(
     let xml = odt.metadata_xml()?.unwrap_or_default();
     let (page, skipped) = odt.page_dump()?;
     if skipped {
-        out.warnings.push(Error::new(Code::UnsupportedProperty, "dump skipped additional ODT page layouts, explicit column widths or unsupported page values").with_property_wire("pageLayout").with_format(FileFormat::Odt));
+        warn(
+            out,
+            "dump skipped additional ODT page layouts, explicit column widths or unsupported page values",
+            Some("pageLayout"),
+        );
     }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
@@ -42,20 +55,13 @@ pub(in crate::batch::dump) fn document_properties(
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))
             {
                 warning = Some("dump skipped ODT keywords containing an empty entry");
-                props = props
-                    .into_iter()
-                    .filter(|(key, _)| key.as_str() != "keywords")
-                    .collect();
+                props.retain(&mut |key, _| key != "keywords");
             }
             out.set("/", props);
         }
     }
     if let Some(message) = warning {
-        out.warnings.push(
-            Error::new(Code::UnsupportedProperty, message)
-                .with_property_wire("metadata")
-                .with_format(FileFormat::Odt),
-        );
+        warn(out, message, Some("metadata"));
     }
     let before = out.items.len();
     let mut omitted = odt.dump_regions(&mut |header, props| {
@@ -78,7 +84,11 @@ pub(in crate::batch::dump) fn document_properties(
         omitted = true;
     }
     if omitted {
-        out.warnings.push(Error::new(Code::UnsupportedProperty,"dump skipped header or footer content that cannot be replayed on the first master page").with_format(FileFormat::Odt));
+        warn(
+            out,
+            "dump skipped header or footer content that cannot be replayed on the first master page",
+            None,
+        );
     }
     Ok(())
 }
