@@ -140,7 +140,7 @@ With `--unsupported warn` on `set`, `add` or `batch`, the other properties
 are applied, each skipped property is reported as a warning, and the run
 exits 9.
 
-For DOCX, XLSX and PPTX charts, a setting the chart type ignores can
+For DOCX, XLSX, XLSB and PPTX charts, a setting the chart type ignores can
 produce a warning even without `--unsupported warn`. This applies to
 `marker`, `showMarkers`, `markerSize`, `lineWidth`, `smooth` and
 `scatterStyle`. Those warnings alone keep exit 0 by default. Turning off

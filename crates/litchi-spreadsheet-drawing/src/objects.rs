@@ -235,6 +235,27 @@ pub enum Placement {
 }
 
 impl Placement {
+    /// This placement with the marker offsets of `current`, when both have
+    /// the same kind of anchor. A caller that names cells only moves an
+    /// object by whole cells.
+    #[must_use]
+    pub fn with_offsets_of(mut self, current: Option<Self>) -> Self {
+        let keep = |marker: &mut Marker, old: Marker| {
+            (marker.col_offset, marker.row_offset) = (old.col_offset, old.row_offset);
+        };
+        match (&mut self, current) {
+            (Self::OneCell { from, .. }, Some(Self::OneCell { from: old, .. })) => {
+                keep(from, old);
+            },
+            (Self::TwoCell { from, to }, Some(Self::TwoCell { from: a, to: b })) => {
+                keep(from, a);
+                keep(to, b);
+            },
+            _ => {},
+        }
+        self
+    }
+
     /// Check that the markers lie in the worksheet, offsets are not negative,
     /// a two-cell anchor is not descending and extents are positive.
     ///
@@ -1522,6 +1543,12 @@ pub struct ChartFrame {
     pub name: Option<String>,
     /// The chart part.
     pub target: PackURI,
+    /// The relationship the frame names.
+    pub relationship_id: String,
+    /// The byte span of the frame's anchor element in the drawing part.
+    pub span: Range<usize>,
+    /// Whether the part is an extended (`cx:chartSpace`) chart.
+    pub extended: bool,
 }
 
 /// The chart frames of a drawing part, in drawing order.
@@ -1534,28 +1561,69 @@ pub fn chart_frames(
     relationships: &Relationships,
     limits: &Limits,
 ) -> Result<Vec<ChartFrame>> {
+    let mut frames = every_chart_frame(xml, relationships, limits)?;
+    frames.retain(|frame| !frame.extended);
+    Ok(frames)
+}
+
+/// The frames of ordinary and extended charts, in drawing order. Office
+/// wraps the frame of an extended chart in a compatibility block.
+///
+/// # Errors
+///
+/// Returns [`Error::Invalid`] for malformed markup or an exceeded limit.
+pub fn every_chart_frame(
+    xml: &[u8],
+    relationships: &Relationships,
+    limits: &Limits,
+) -> Result<Vec<ChartFrame>> {
     let limits = limits.validate()?;
     let (elements, _, _) = scan::<u32>(xml, limits)?;
     Ok(elements
         .into_iter()
-        .filter(|element| element.kind == ElementKind::Frame)
+        .filter(|element| matches!(element.kind, ElementKind::Frame | ElementKind::Other))
         .filter_map(|element| {
-            let target = relationship_ids(&xml[element.span.clone()])
+            let (relationship_id, target, extended) = relationship_ids(&xml[element.span.clone()])
                 .into_iter()
                 .find_map(|id| {
                     let relationship = relationships.get(&id)?;
-                    (!relationship.is_external()
-                        && matches!(relationship.reltype(), rt::CHART | rt::STRICT_CHART))
-                    .then(|| relationship.target_partname().ok())
-                    .flatten()
+                    let extended = relationship.reltype()
+                        == litchi_drawingml::chart::chartex::RELATIONSHIP_TYPE;
+                    let ordinary = element.kind == ElementKind::Frame
+                        && matches!(relationship.reltype(), rt::CHART | rt::STRICT_CHART);
+                    if relationship.is_external() || !(ordinary || extended) {
+                        return None;
+                    }
+                    let target = relationship.target_partname().ok()?;
+                    Some((id, target, extended))
                 })?;
             Some(ChartFrame {
                 placement: element.placement,
                 name: element.name,
                 target,
+                relationship_id,
+                span: element.span,
+                extended,
             })
         })
         .collect())
+}
+
+/// Whether a drawing part is a root element without content.
+#[must_use]
+pub fn is_empty(xml: &[u8]) -> bool {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    reader.config_mut().trim_text(true);
+    let mut open = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Decl(_)) => {},
+            Ok(Event::Start(_)) if !open => open = true,
+            Ok(Event::Empty(_)) if !open => return true,
+            Ok(Event::End(_)) => return open,
+            _ => return false,
+        }
+    }
 }
 
 /// How many top-level objects of `kind` a drawing part holds.

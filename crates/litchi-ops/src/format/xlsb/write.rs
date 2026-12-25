@@ -562,6 +562,12 @@ pub(crate) fn add_with_limits<'p, 'n>(
     if node.kind_name().eq_ignore_ascii_case("cell") {
         return add_cell(&parent, &node, limits);
     }
+    if crate::format::chart::series_kind(node.kind_name()) {
+        return file.add_series(&parent, &node, limits);
+    }
+    if node.kind_name().eq_ignore_ascii_case("chart") {
+        return file.add_chart(&parent, &node, limits);
+    }
     if matches!(parent.element(), Kind::Sheet | Kind::Cell | Kind::Range)
         && let Some((kind, implied)) =
             super::feature_write::feature_kind(node.kind_name(), node.props())
@@ -798,6 +804,9 @@ pub(crate) fn remove_with_limits(
     // prove a real identity patch for signed no-op removals (for example an
     // unstored cell or an identity sheet selector).
     file.admit_edit_for_write()?;
+    if let Some(commit) = file.try_remove_chart(&target, limits)? {
+        return Ok(commit);
+    }
     if let Some(commit) = file.try_remove_feature(&target, limits)? {
         return Ok(commit);
     }

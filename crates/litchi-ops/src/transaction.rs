@@ -326,6 +326,9 @@ enum RunState {
     DataBars(Box<crate::format::xlsx::data_bars::Run>, bool),
     #[cfg(feature = "xlsb")]
     XlsbCells(crate::format::xlsb::write::coalesce::Run),
+    /// New charts, staged in one drawing transaction.
+    #[cfg(feature = "xlsb")]
+    XlsbCharts(Box<crate::format::xlsb::ChartRun>),
     #[cfg(feature = "xls")]
     XlsCells(crate::format::xls::write::coalesce::Run),
     #[cfg(feature = "xlsb")]
@@ -479,6 +482,14 @@ impl RunState {
                 run.commit()
                     .and_then(|(base, commit)| wrap_xlsb(&base, commit, ())),
             ),
+            #[cfg(feature = "xlsb")]
+            Self::XlsbCharts(run) => {
+                let first = run.first;
+                match run.commit().map_err(|error| (error, Some(first)))? {
+                    Some((base, commit)) => published(Some(first), wrap_xlsb(&base, commit, ())),
+                    None => Ok(None),
+                }
+            },
             #[cfg(feature = "xls")]
             Self::XlsCells(run) => {
                 let first = run.first_index();
@@ -1504,6 +1515,12 @@ impl Edit {
             self.operations += 1;
             return Ok(Some(path));
         }
+        #[cfg(feature = "xlsb")]
+        if matches!(self.current, File::Xlsb(_)) {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            return self.append_xlsb_chart(&parent, &node, _item);
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(handle) = &self.current {
             use crate::format::rtf::write::append::Appends;
@@ -1634,6 +1651,10 @@ impl Edit {
         }
         #[cfg(feature = "xlsx")]
         if matches!(self.current, File::Xlsx(_)) {
+            return true;
+        }
+        #[cfg(feature = "xlsb")]
+        if matches!(self.current, File::Xlsb(_)) {
             return true;
         }
         #[cfg(feature = "rtf")]
