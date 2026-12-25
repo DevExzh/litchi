@@ -1025,7 +1025,7 @@ fn declare_formula_prefix(xml: &str, spans: &[Span], edits: &mut Vec<RowEdit>) {
         && edits
             .iter()
             .any(|edit| edit.replacement.contains(" table:formula=\"of:"))
-        && !xml[..body.start].contains("xmlns:of=")
+        && !xml[spans[0].start..spans[0].tag_end].contains("xmlns:of=")
     {
         edits.push(RowEdit {
             start: body.start,

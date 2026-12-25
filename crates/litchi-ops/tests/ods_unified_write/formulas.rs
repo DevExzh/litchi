@@ -66,14 +66,83 @@ fn a_formula_in_a_flat_document_declares_its_prefix() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/odf/ods/rich-text-hyperlinks.fods");
     let source = std::fs::read_to_string(path).unwrap();
-    let file = litchi_ops::open_bytes(source.into_bytes()).must();
-    let edited = file
-        .set("/sheet[1]/B9", props! {Key::wire("formula") => "[.A1]*2"})
-        .must();
-    let again = edited
-        .set("/sheet[1]/B8", props! {Key::wire("formula") => "[.A1]*3"})
-        .must();
-    let saved = String::from_utf8(again.to_bytes().must()).unwrap();
-    assert!(saved.contains(r#"table:formula="of:=[.A1]*2""#));
-    assert_eq!(saved.matches(PREFIX).count(), 1, "{saved}");
+    // A declaration on an element before the body does not reach the cells.
+    let scripts = format!("<office:scripts{PREFIX}/><office:body>");
+    for (text, declared) in [
+        (source.clone(), 1),
+        (source.replacen("<office:body>", &scripts, 1), 2),
+    ] {
+        let file = litchi_ops::open_bytes(text.into_bytes()).must();
+        let edited = file
+            .set("/sheet[1]/B9", props! {Key::wire("formula") => "[.A1]*2"})
+            .must();
+        let again = edited
+            .set("/sheet[1]/B8", props! {Key::wire("formula") => "[.A1]*3"})
+            .must();
+        let saved = String::from_utf8(again.to_bytes().must()).unwrap();
+        assert!(saved.contains(r#"table:formula="of:=[.A1]*2""#));
+        assert_eq!(saved.matches(PREFIX).count(), declared, "{saved}");
+    }
+}
+
+#[test]
+fn an_exclamation_mark_after_a_named_range_is_an_intersection() {
+    let add = |kind: &'static str, props: &[(&'static str, &'static str)]| {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/".into());
+        item.kind = Some(kind.into());
+        item.props = Some(Props::from_wire(props.iter().copied()));
+        item
+    };
+    let set = |path: &'static str, formula: &'static str| {
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(Props::from_wire([("formula", formula)]));
+        item
+    };
+    let items = [
+        add(
+            "namedrange",
+            &[("name", "RowTwo"), ("ref", "Sheet1!$A$2:$C$2")],
+        ),
+        add(
+            "namedrange",
+            &[("name", "ColB"), ("ref", "Sheet1!$B$1:$B$3")],
+        ),
+        set("/Sheet1/D1", "RowTwo!ColB"),
+        set("/Sheet1/D2", "SUM(RowTwo![.B1:.B3])"),
+        // No sheet has this name yet.
+        set("/Sheet1/D3", "B2!A1:C3"),
+        add("sheet", &[("name", "B2")]),
+        set("/Sheet1/D4", "b2!A1:C3"),
+        set("/Sheet1/D5", "$B2!$A$1"),
+        // For a sheet and a named range of one name, LibreOffice takes the
+        // named range, unless the sheet name is quoted.
+        add("sheet", &[("name", "rowtwo")]),
+        set("/Sheet1/D6", "RowTwo!B1:B3"),
+        set("/Sheet1/D7", "'RowTwo'!B1:B3"),
+        set("/Sheet1/D8", "Other!B1"),
+    ];
+    let new = litchi_ops::create(FileFormat::Ods).must();
+    let batch = new.batch(&items, BatchMode::Atomic).must();
+    let mut single = new;
+    for item in &items {
+        single = single.apply(item).must().into_file();
+    }
+    for file in [batch.file(), &single] {
+        let saved = content_xml(file).replace("&apos;", "'");
+        for stored in [
+            "RowTwo!ColB",
+            "SUM(RowTwo![.B1:.B3])",
+            "B2!A1:C3",
+            "[$b2.A1:.C3]",
+            "[$B2.$A$1]",
+            "RowTwo!B1:B3",
+            "[$'RowTwo'.B1:.B3]",
+            "Other!B1",
+        ] {
+            let stored = format!("table:formula=\"of:={stored}\"");
+            assert_eq!(saved.matches(&stored).count(), 1, "{stored} in {saved}");
+        }
+    }
 }

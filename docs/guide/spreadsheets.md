@@ -17,7 +17,8 @@ A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
 properties. ODS formulas use the OpenFormula syntax, with `;` between
 arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`. A reference written as
-`Sheet2!B1` is converted.
+`Sheet2!B1` is converted if the workbook has that sheet and no named range of
+the same name; otherwise `!` is the intersection of two ranges.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};

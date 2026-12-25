@@ -1,17 +1,20 @@
 //! The formula text of a cell as ODF stores it.
 
+use super::Ods;
 use crate::error::{Code, Result};
+use crate::path::vocabulary::Case::Caseless;
 
 /// The stored OpenFormula token of an authored formula: `of:=` is added to
 /// a bare expression or one with a leading `=`; a namespaced token
 /// (`of:=…`, `oooc:=…`) is kept as written. A reference such as
 /// `Sheet1!A2:B3`, which OpenFormula does not have, becomes
-/// `[$Sheet1.A2:.B3]`.
+/// `[$Sheet1.A2:.B3]`. Without a sheet name before it, which `is_sheet`
+/// tells, `!` is the intersection of OpenFormula and stays.
 ///
 /// # Errors
 ///
 /// Refuses `!` after a sheet name when no cell or range of cells follows.
-pub(super) fn token(text: &str) -> Result<String> {
+pub(super) fn token(text: &str, is_sheet: &dyn Fn(&str) -> bool) -> Result<String> {
     let namespaced = text.split_once(":=").is_some_and(|(prefix, _)| {
         !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
     });
@@ -22,11 +25,29 @@ pub(super) fn token(text: &str) -> Result<String> {
     let mut out = String::with_capacity(text.len() + 4);
     out.push_str("of:=");
     if text.contains('!') {
-        sheet_references(&mut out, text)?;
+        sheet_references(&mut out, text, is_sheet)?;
     } else {
         out.push_str(text);
     }
     Ok(out)
+}
+
+/// Whether an unquoted `word` before `!` in a formula on the sheet at
+/// position `on` names a sheet. A named range of the same name comes first,
+/// as in LibreOffice, which then calculates the intersection.
+pub(super) fn is_sheet(file: &Ods, on: Option<u32>, word: &str) -> bool {
+    let Ok(sheets) = file.worksheets() else {
+        return false;
+    };
+    let on = on.and_then(|on| sheets.get(on as usize));
+    sheets.iter().any(|s| Caseless.matches(&s.name, word))
+        && !file.definitions().is_ok_and(|names| {
+            names.iter().any(|definition| {
+                let scope = definition.scope().sheet_name();
+                Caseless.matches(definition.name(), word)
+                    && scope.is_none_or(|scope| on.is_some_and(|on| on.name == scope))
+            })
+        })
 }
 
 /// Whether a byte can be part of an unquoted name. Letters beyond ASCII can.
@@ -48,24 +69,36 @@ fn is_cell(text: &str) -> bool {
 }
 
 #[cold]
-fn sheet_references(out: &mut String, text: &str) -> Result<()> {
+fn sheet_references(out: &mut String, text: &str, is_sheet: &dyn Fn(&str) -> bool) -> Result<()> {
     let mut rest = text;
-    while let Some(&c) = rest.as_bytes().first() {
+    while !rest.is_empty() {
+        // `$Sheet1!A2` names the sheet as `Sheet1!A2` does. After a column,
+        // the sign belongs to the row.
+        let word = rest.strip_prefix('$').unwrap_or(rest);
+        let word = match word.bytes().next() {
+            Some(c) if (is_name(c) || c == b'\'') && !out.bytes().last().is_some_and(is_name) => {
+                word
+            },
+            _ => rest,
+        };
+        let c = word.as_bytes()[0];
         // Strings and bracketed references stay; a quoted sheet name or a
         // word can be the start of a reference.
         let end = match c {
-            b'"' | b'\'' => closing(rest, c, true),
-            b'[' => closing(rest, b']', false),
-            b'#' => (1 + run(&rest[1..], b"/") + 1).min(rest.len()),
-            c if is_name(c) => run(rest, b""),
+            b'"' | b'\'' => closing(word, c, true),
+            b'[' => closing(word, b']', false),
+            b'#' => (1 + run(&word[1..], b"/") + 1).min(word.len()),
+            c if is_name(c) => run(word, b""),
             _ => 1,
         };
-        let (word, after) = rest.split_at(end);
-        // The end of a range before `!` is an intersection.
-        let sheet = (c == b'\'' || is_name(c)) && !out.ends_with(':');
-        rest = after;
-        let Some(area) = after.strip_prefix('!').filter(|_| sheet) else {
-            out.push_str(word);
+        let (word, after) = word.split_at(end);
+        // The end of a cell or range before `!` is an intersection.
+        let area = after
+            .strip_prefix('!')
+            .filter(|_| !out.ends_with([':', '$']) && (c == b'\'' || is_name(c) && is_sheet(word)));
+        let Some(area) = area else {
+            out.push_str(&rest[..rest.len() - after.len()]);
+            rest = after;
             continue;
         };
         let (area, after) = area.split_at(run(area, b"$:"));
@@ -109,6 +142,8 @@ mod tests {
 
     #[test]
     fn an_authored_formula_becomes_open_formula() {
+        let is_sheet =
+            |word: &str| ["Sheet1", "Q.1", "Q1", "2", "ColB", "Übersicht"].contains(&word);
         for (text, stored) in [
             ("SUM([.A1:.A2])", "of:=SUM([.A1:.A2])"),
             ("=[.A1]*2", "of:=[.A1]*2"),
@@ -124,12 +159,23 @@ mod tests {
             ("[.A1:.B2]![.B1:.C2]", "of:=[.A1:.B2]![.B1:.C2]"),
             ("A1:B2!B1:C2", "of:=A1:B2!B1:C2"),
             ("Q1!A1", "of:=[$Q1.A1]"),
+            ("$Sheet1!A2", "of:=[$Sheet1.A2]"),
+            ("SUM($Sheet1!$A$2:B3)", "of:=SUM([$Sheet1.$A$2:.B3])"),
+            ("$'My Sheet'!A2", "of:=[$'My Sheet'.A2]"),
+            // An intersection, not a sheet.
+            ("RowTwo!ColB", "of:=RowTwo!ColB"),
+            ("RowTwo!ColB!A1", "of:=RowTwo![$ColB.A1]"),
+            ("SUM(RowTwo![.B1:.B3])", "of:=SUM(RowTwo![.B1:.B3])"),
+            ("RowTwo!B1:B3", "of:=RowTwo!B1:B3"),
+            ("$RowTwo!B1:B3", "of:=$RowTwo!B1:B3"),
+            ("B2!A1:C3", "of:=B2!A1:C3"),
+            ("$B$2!A1:C3+B$2!A1", "of:=$B$2!A1:C3+B$2!A1"),
             ("Übersicht!A1", "of:=[$Übersicht.A1]"),
         ] {
-            assert_eq!(token(text).unwrap(), stored, "{text}");
+            assert_eq!(token(text, &is_sheet).unwrap(), stored, "{text}");
         }
         for text in ["Sheet1!Total", "Sheet1!A:A", "Sheet1!", "'a'!F1("] {
-            let error = token(text).unwrap_err();
+            let error = token(text, &is_sheet).unwrap_err();
             assert_eq!(error.code(), Code::UnsupportedProperty, "{text}");
         }
     }

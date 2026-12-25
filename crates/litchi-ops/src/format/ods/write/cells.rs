@@ -146,8 +146,13 @@ impl CellExtras {
 
 impl CellAssignments {
     /// Admit `props` through the cell registry (and the merge registry for
-    /// ranges).
-    pub(super) fn admit(props: &Props<'_>, ranges: bool) -> Result<Self> {
+    /// ranges). A formula is for the sheet at position `on` of `file`.
+    pub(super) fn admit(
+        props: &Props<'_>,
+        ranges: bool,
+        file: &Ods,
+        on: Option<u32>,
+    ) -> Result<Self> {
         let mut out = Self::default();
         if props.is_empty() {
             return Err(refusal(
@@ -227,7 +232,11 @@ impl CellAssignments {
                         },
                         CellSetter::Formula => {
                             out.formula = Some(match scalar {
-                                Some(Scalar::Text(text)) => Some(super::formula::token(text)?),
+                                Some(Scalar::Text(text)) => {
+                                    Some(super::formula::token(text, &|word| {
+                                        super::formula::is_sheet(file, on, word)
+                                    })?)
+                                },
                                 None => None,
                                 Some(_) => {
                                     return Err(refusal(
@@ -596,7 +605,11 @@ pub(super) fn set_cells(
     let ranges = targets
         .iter()
         .any(|target| matches!(target, Target::Range { .. }));
-    let mut assignments = CellAssignments::admit(props, ranges)?;
+    let on = targets.first().and_then(|target| match *target {
+        Target::Cell { sheet, .. } | Target::Range { sheet, .. } => Some(sheet),
+        _ => None,
+    });
+    let mut assignments = CellAssignments::admit(props, ranges, file, on)?;
     if let Some(style) = assignments.style.as_ref().and_then(Option::as_deref) {
         validate_style(file, style)?;
     }
