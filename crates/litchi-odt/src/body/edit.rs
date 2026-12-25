@@ -17,6 +17,7 @@ pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
 pub(super) mod link;
+mod list_ids;
 pub(super) mod named;
 mod note;
 mod numbering;
@@ -835,7 +836,6 @@ impl BodyEdits {
             self.claims.pop(start);
             return Err(error);
         }
-        self.move_anchor(target)?;
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
     }
@@ -878,8 +878,6 @@ impl BodyEdits {
         self.check_claim(body, right, &rb, Claim::Whole)?;
         self.claims.push(left.0, ra.clone(), Claim::Whole);
         self.claims.push(right.0, rb.clone(), Claim::Whole);
-        self.move_anchor(a)?;
-        self.move_anchor(b)?;
         self.edit_mut(left).replacement = Some(Replacement::Bytes(rb));
         self.edit_mut(right).replacement = Some(Replacement::Bytes(ra));
         Ok(())
@@ -2037,6 +2035,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
         splices.push(splice);
     }
     splices.retain(|splice| content[splice.range.clone()] != splice.bytes);
+    list_ids::link(body, &mut splices);
     // Insertions at one offset were merged; distinct splices must not overlap.
     named::sort_splices(&mut splices);
     for pair in splices.windows(2) {

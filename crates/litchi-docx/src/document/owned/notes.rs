@@ -15,9 +15,10 @@ use litchi_core::Position;
 
 use super::super::{ElementPath, Error, Refusal, Result};
 use super::Edit;
+use super::known_styles::{self, Known};
 use super::stories::text_run;
 use crate::Package;
-use crate::part_scan::{self, Tree, qualified};
+use crate::part_scan::{self, Tree, escape, qualified};
 
 const WORD_NAMESPACE: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const STRICT_WORD_NAMESPACE: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -63,17 +64,10 @@ impl NoteKind {
         }
     }
 
-    const fn text_style(self) -> &'static str {
+    const fn styles(self) -> &'static [Known; 2] {
         match self {
-            Self::Footnote => "FootnoteText",
-            Self::Endnote => "EndnoteText",
-        }
-    }
-
-    const fn reference_style(self) -> &'static str {
-        match self {
-            Self::Footnote => "FootnoteReference",
-            Self::Endnote => "EndnoteReference",
+            Self::Footnote => &known_styles::FOOTNOTE,
+            Self::Endnote => &known_styles::ENDNOTE,
         }
     }
 
@@ -129,7 +123,8 @@ impl Edit<Package> {
     /// before its direct run `at` (after its last child for `None`), and
     /// return the note's identifier. The note and its reference are written
     /// as OfficeCLI writes them: a `FootnoteText` paragraph that starts with
-    /// a superscript reference mark, and a `FootnoteReference` run.
+    /// a superscript reference mark, and a `FootnoteReference` run. Both
+    /// styles are added when the document lacks them.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -184,7 +179,8 @@ impl Edit<Package> {
             })?;
         let root = tree.root().map_err(Error::Document)?;
         let prefix = root.prefix.to_vec();
-        let markup = note_markup(&prefix, kind, id, &note.text)?;
+        let [text_style, mark_style] = self.known_styles(kind.styles())?;
+        let markup = note_markup(&prefix, kind, id, &text_style, &note.text)?;
         let updated = if root.empty {
             let mut replacement = current[root.start..root.tag_end - 2].to_vec();
             replacement.push(b'>');
@@ -204,7 +200,7 @@ impl Edit<Package> {
                 rpr = q("rPr"),
                 rstyle = q("rStyle"),
                 val = q("val"),
-                style = kind.reference_style(),
+                style = escape(&mark_style),
                 reference = q(kind.reference()),
                 id_attribute = q("id"),
             )
@@ -381,7 +377,7 @@ fn empty_part(kind: NoteKind, strict: bool) -> String {
 }
 
 /// The markup of note `id`.
-fn note_markup(prefix: &[u8], kind: NoteKind, id: u32, text: &str) -> Result<Vec<u8>> {
+fn note_markup(prefix: &[u8], kind: NoteKind, id: u32, style: &str, text: &str) -> Result<Vec<u8>> {
     let q = |local: &str| qualified(prefix, local);
     let mut xml = format!(
         r#"<{note} {id_attribute}="{id}"><{p}><{ppr}><{pstyle} {val}="{style}"/></{ppr}><{r}><{rpr}><{valign} {val}="superscript"/></{rpr}><{mark}/></{r}>"#,
@@ -391,7 +387,7 @@ fn note_markup(prefix: &[u8], kind: NoteKind, id: u32, text: &str) -> Result<Vec
         ppr = q("pPr"),
         pstyle = q("pStyle"),
         val = q("val"),
-        style = kind.text_style(),
+        style = escape(style),
         r = q("r"),
         rpr = q("rPr"),
         valign = q("vertAlign"),

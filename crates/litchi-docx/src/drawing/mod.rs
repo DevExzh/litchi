@@ -10,6 +10,7 @@ mod codec;
 mod model;
 pub(crate) mod placement;
 pub use placement::{AxisPosition, FloatingPosition};
+pub(crate) use placement::{BOTTOM_HEIGHT, HEIGHT_STEP};
 pub mod source;
 mod validation;
 

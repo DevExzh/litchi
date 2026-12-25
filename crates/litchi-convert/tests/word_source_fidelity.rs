@@ -1696,6 +1696,12 @@ fn strict_rtf_text_requires_matching_readback() {
             assert!(result.is_ok(), "{input} {target:?} {:?}", result.err());
         }
     }
+    // A new DOC has the default tab distance of RTF, half an inch.
+    loss(
+        br"{\rtf1\ansi\deftab1440 First\tab Last}",
+        F::Doc,
+        Category::ParagraphFormatting,
+    );
 }
 
 #[test]
