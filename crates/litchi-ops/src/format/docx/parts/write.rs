@@ -1247,6 +1247,10 @@ impl Docx {
                     PartSetter::Level(LevelKey::Start) => start = int_of(value),
                     PartSetter::Level(LevelKey::Justification) => justification = text_of(value),
                     PartSetter::Level(LevelKey::Suffix) => suffix = text_of(value),
+                    // Left to right is a level's default.
+                    PartSetter::Level(LevelKey::Direction) => {
+                        paragraph.bidi = (text_of(value).as_deref() == Some("rtl")).then_some(true);
+                    },
                     PartSetter::Level(key @ (LevelKey::Indent | LevelKey::Hanging)) => {
                         set_indentation(&mut paragraph, key, int_of(value));
                     },

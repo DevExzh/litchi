@@ -792,10 +792,10 @@ crate::registry::registry! {
     }
 }
 
-// A run break: `breakType` on get, `type` seeds a new one.
+// A run break: its `breakType`; `type` also seeds a new one.
 crate::registry::registry! {
     pub(crate) BREAK_PROPS, BREAK_REGISTRY: MarkSetter {
-    read("breakType", ValueType::Token(&BREAK_TYPE)),
+    rsa("breakType", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType, Constraint::None),
     add_only("type", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType),
     }
 }

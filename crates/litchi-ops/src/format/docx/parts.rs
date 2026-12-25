@@ -86,7 +86,7 @@ impl Story {
     }
 }
 
-fn source_or<T>(
+pub(super) fn source_or<T>(
     docx: &Docx,
     eager: impl FnOnce(&litchi_docx::Package) -> litchi_docx::Result<T>,
     source: impl FnOnce(&litchi_docx::source_backed::Package) -> litchi_docx::Result<T>,
@@ -1009,6 +1009,7 @@ pub(crate) enum LevelKey {
     Suffix,
     Restart,
     Legal,
+    Direction,
 }
 
 /// The abstract definition keys.
@@ -1445,6 +1446,7 @@ crate::registry::registry! {
     run("color", "color", S::RunColor),
     run("bold", "bold", S::RunBold),
     run("italic", "italic", S::RunItalic),
+    add_only("direction", ValueType::Token(&super::spec::DIRECTION), PartSetter::Level(LevelKey::Direction), Constraint::None),
     }
 }
 
