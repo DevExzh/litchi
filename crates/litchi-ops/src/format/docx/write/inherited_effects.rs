@@ -165,16 +165,20 @@ impl Docx {
 
 impl Node<'_> {
     /// Whether a new run or style with the reported text effect stores the
-    /// same effect. Other properties always do.
-    pub(crate) fn replays_effect(&self, key: &str) -> Result<bool> {
+    /// same effect. Other properties always do. `read` keeps the formatting
+    /// of the element for its next property.
+    pub(crate) fn replays_effect(
+        &self,
+        key: &str,
+        read: &mut Option<litchi_docx::properties::TextEffects>,
+    ) -> Result<bool> {
         let Some((_, kind)) = text_effects::KEYS.iter().find(|(name, _)| *name == key) else {
             return Ok(true);
         };
-        let run = match self.run_formatting()? {
-            Some(run) => run,
-            None => return Ok(true),
-        };
-        Ok(text_effects::replays(&run.text_effects, *kind))
+        if read.is_none() {
+            *read = self.run_formatting()?.map(|run| run.text_effects);
+        }
+        Ok((read.as_ref()).is_none_or(|effects| text_effects::replays(effects, *kind)))
     }
 
     fn run_formatting(&self) -> Result<Option<litchi_docx::properties::Run>> {

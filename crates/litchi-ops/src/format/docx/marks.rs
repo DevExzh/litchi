@@ -202,7 +202,13 @@ fn breaks(paragraph: &Value) -> Result<Vec<(RunBreakType, usize)>> {
 
 impl Node<'_> {
     /// The type of each break of a paragraph, `None` for a line break.
+    /// Empty when no break states a type.
     pub(crate) fn break_types(&self) -> Result<Vec<Option<&'static str>>> {
+        if let Value::Paragraph { paragraph, .. } = &self.value
+            && !litchi_docx::document::raw::may_state_break_types(paragraph)
+        {
+            return Ok(Vec::new());
+        }
         let types = breaks(&self.value)?.into_iter();
         Ok(types
             .map(|(kind, _)| match kind {

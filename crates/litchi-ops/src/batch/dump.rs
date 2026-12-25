@@ -572,6 +572,8 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
+        #[cfg(feature = "docx")]
+        let mut effects = None;
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && matches!(element, ElementKind::Cell | ElementKind::Sheet)
@@ -824,7 +826,7 @@ impl Out {
             #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
                 if let Node::Docx(docx) = node
-                    && !docx.replays_effect(key)?
+                    && !docx.replays_effect(key, &mut effects)?
                 {
                     self.warnings.push(
                         Error::new(
