@@ -34,14 +34,15 @@ fn merges_newest_incremental_mapping_over_prior_edit() {
 }
 
 #[test]
-fn editor_publishes_native_incremental_directory_and_retains_prior_chain() {
+fn editor_publishes_a_complete_directory_that_starts_a_new_chain() {
     let source = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/poi/test-data/slideshow/45543.ppt"),
     )
     .unwrap();
     let mut editor = Editor::open_records(source, crate::SourceLimits::default()).unwrap();
-    let previous_edit_offset = editor.current_edit_offset;
+    let previous_edit_offset = rewrite::u32_at(&editor.current_user, 16).unwrap();
+    let live_ids = editor.persist_ids();
     let document_persist_id = editor.document_persist_id;
     let replacement = editor.persisted_record(document_persist_id).unwrap();
     editor
@@ -62,7 +63,8 @@ fn editor_publishes_native_incremental_directory_and_retains_prior_chain() {
     assert_eq!(rewrite::type_of(latest_edit).unwrap(), 4085);
     assert_eq!(
         rewrite::u32_at(&latest_edit[8..], 8).unwrap(),
-        previous_edit_offset
+        0,
+        "a complete directory must not link to a directory that names the same offsets"
     );
     let latest_directory_offset = rewrite::u32_at(&latest_edit[8..], 12).unwrap();
     let latest_directory = rewrite::slice(&document, latest_directory_offset as usize).unwrap();
@@ -79,6 +81,11 @@ fn editor_publishes_native_incremental_directory_and_retains_prior_chain() {
     let (latest_mapping, latest_document_id) =
         mapping::read(&document, latest_edit_offset).unwrap();
     assert_eq!(latest_document_id, document_persist_id);
+    assert_eq!(
+        latest_mapping.keys().copied().collect::<Vec<_>>(),
+        live_ids,
+        "the new chain must name every live object"
+    );
     assert!(
         latest_mapping[&document_persist_id] > prior_mapping[&document_persist_id],
         "latest directory must resolve the appended replacement"

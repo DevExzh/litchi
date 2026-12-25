@@ -258,7 +258,8 @@ fn current_edit_offset(bytes: &[u8]) -> u32 {
 }
 
 fn cyclic_signed_deck() -> Vec<u8> {
-    let source = Package::from_bytes(&generated_deck()).expect("open editable source deck");
+    let deck = generated_deck();
+    let source = Package::from_bytes(&deck).expect("open editable source deck");
     let mut edit = source.edit().expect("start editable source edit");
     edit.set_shape_text(Target::new(Position::new(1), Position::new(0)), "BETA")
         .expect("stage same-length text edit");
@@ -275,6 +276,10 @@ fn cyclic_signed_deck() -> Vec<u8> {
         "text edit must create two UserEditAtoms"
     );
     let live = current_edit_offset(&bytes);
+    // An edit starts a new chain: link it to the older edit, then close the
+    // circle.
+    let link = user_edits[1] + 8 + 8;
+    bytes[link..link + 4].copy_from_slice(&current_edit_offset(&deck).to_le_bytes());
     let older_payload = user_edits[0] + 8;
     bytes[older_payload + 8..older_payload + 12].copy_from_slice(&live.to_le_bytes());
     signed_cfb(&bytes, false)

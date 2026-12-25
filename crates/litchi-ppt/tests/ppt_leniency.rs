@@ -1125,16 +1125,22 @@ impl EditedDeck {
         use litchi_ppt::package::edit::{Position, Target};
 
         let deck = Deck::new(2);
+        let older_offset = deck.current_edit_offset();
         let mut edit = litchi_ppt::Package::from_bytes(&deck.bytes)
             .unwrap()
             .edit()
             .unwrap();
         edit.set_shape_text(Target::new(Position::new(1), Position::new(0)), "edited")
             .unwrap();
-        let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+        let mut bytes = edit.commit().unwrap().package().to_bytes().unwrap();
         let directories = record_headers(&bytes, 0x1772);
         let user_edits = record_headers(&bytes, 0x0FF5);
         assert_eq!((directories.len(), user_edits.len()), (2, 2));
+        // An edit starts a new chain. Link it to the older one, as an
+        // incremental save of PowerPoint does.
+        let link = user_edits[1] + 8 + 8;
+        assert_eq!(bytes[link..link + 4], [0; 4]);
+        bytes[link..link + 4].copy_from_slice(&older_offset.to_le_bytes());
         let edited = Self {
             deck: Deck {
                 bytes,

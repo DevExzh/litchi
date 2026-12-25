@@ -1,4 +1,12 @@
 //! Emits one append-only PPT `UserEdit` transaction.
+//!
+//! The appended edit is complete in itself: its persist directory names every
+//! live object, and it links to no earlier edit. `PowerPoint` refuses a file
+//! whose chain of edits names one object offset in two persist directories,
+//! which a complete directory that still links to its predecessor always does.
+//! Starting a new chain also leaves the directories of a file with that fault
+//! behind, and drops an object that the edit removes, which a chain cannot
+//! express. The earlier edits stay in the stream as unreferenced bytes.
 
 use super::super::{EditState, Editor, Result, SourceDirectory, mapping, rewrite};
 use crate::package::Error;
@@ -100,9 +108,7 @@ pub(crate) fn finish(mut editor: Editor) -> Result<Vec<u8>> {
         .next_back()
         .copied()
         .unwrap_or(editor.document_persist_id);
-    let mut edit =
-        UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
-    edit.offset_last_edit = editor.current_edit_offset;
+    let edit = UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
     append_checked(
         &mut appended,
         &edit.generate_record(),
@@ -554,9 +560,8 @@ mod candidate_finish_tests {
             .next_back()
             .copied()
             .unwrap_or(editor.document_persist_id);
-        let mut edit =
+        let edit =
             UserEditAtom::new_minimal(persist_dir_offset, editor.document_persist_id, max_id, 0);
-        edit.offset_last_edit = editor.current_edit_offset;
         append_checked(
             &mut appended,
             &edit.generate_record(),
