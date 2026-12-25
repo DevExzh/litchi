@@ -1609,6 +1609,23 @@ pub fn every_chart_frame(
         .collect())
 }
 
+/// Whether a drawing part is a root element without content.
+#[must_use]
+pub fn is_empty(xml: &[u8]) -> bool {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    reader.config_mut().trim_text(true);
+    let mut open = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Decl(_)) => {},
+            Ok(Event::Start(_)) if !open => open = true,
+            Ok(Event::Empty(_)) if !open => return true,
+            Ok(Event::End(_)) => return open,
+            _ => return false,
+        }
+    }
+}
+
 /// How many top-level objects of `kind` a drawing part holds.
 ///
 /// # Errors

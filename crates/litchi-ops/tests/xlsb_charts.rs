@@ -10,6 +10,8 @@ use litchi_ops::{Code, File, Key, NewNode, Props, create, open_bytes, props};
 
 #[path = "xlsb_charts/dump.rs"]
 mod dump;
+#[path = "xlsb_charts/layout.rs"]
+mod layout;
 #[path = "xlsb_charts/package.rs"]
 mod package;
 
