@@ -100,7 +100,7 @@ fn what_notes_do_not_take_is_named_and_can_be_skipped() {
     assert_eq!(saved.value().warnings[0].property_wire(), Some("Bevel"));
     assert_eq!(value(saved.file(), &run, "lang").as_deref(), Some("fr-FR"));
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let saved = file.batch_with([&item], &warn.clone().mode(mode)).unwrap();
+        let saved = file.batch_with([&item], &warn.mode(mode)).unwrap();
         let ItemResult::Applied(applied) = &saved.value()[0] else {
             panic!("the language is supported");
         };

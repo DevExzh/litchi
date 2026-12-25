@@ -301,7 +301,7 @@ fn refused_settings_are_skipped_by_their_spelling() {
     assert_eq!(saved.value().warnings[0].property_wire(), Some("TRIMSTART"));
     assert_eq!(value(saved.file(), VIDEO, "volume").as_deref(), Some("20"));
     for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-        let saved = old.batch_with([&item], &warn.clone().mode(mode)).unwrap();
+        let saved = old.batch_with([&item], &warn.mode(mode)).unwrap();
         let ItemResult::Applied(applied) = &saved.value()[0] else {
             panic!("the volume is supported");
         };

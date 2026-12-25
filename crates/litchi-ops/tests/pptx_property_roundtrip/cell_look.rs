@@ -167,7 +167,7 @@ fn refused_cell_keys_are_skipped_by_their_spelling() {
             litchi_ops::BatchMode::Atomic,
             litchi_ops::BatchMode::BestEffort,
         ] {
-            let saved = file.batch_with(&items, &warn.clone().mode(mode)).unwrap();
+            let saved = file.batch_with(&items, &warn.mode(mode)).unwrap();
             assert!(
                 saved
                     .value()
