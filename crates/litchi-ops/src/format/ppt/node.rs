@@ -1246,6 +1246,12 @@ pub(crate) fn length(master: i32) -> Value<'static> {
     Value::Length(Length::from_emu(i64::from(master) * 3175 / 2))
 }
 
+/// The text of a value, as `get` shows it. One shared copy.
+#[inline(never)]
+pub(crate) fn shown(value: Value<'static>) -> String {
+    value.to_string()
+}
+
 pub(crate) fn count(value: usize) -> Value<'static> {
     Value::Int(i64::try_from(value).unwrap_or(i64::MAX))
 }

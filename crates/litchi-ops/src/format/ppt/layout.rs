@@ -3,7 +3,8 @@
 //! their SL_ prefix.
 use litchi_ppt::writer::spec::SlideLayoutType as Layout;
 
-pub(super) const fn names(layout: Layout) -> (&'static str, &'static str) {
+#[inline(never)]
+pub(crate) const fn names(layout: Layout) -> (&'static str, &'static str) {
     match layout {
         Layout::TitleSlide => ("Title Slide", "titleSlide"),
         Layout::TitleBody => ("Title and Content", "titleBody"),
@@ -22,26 +23,47 @@ pub(super) const fn names(layout: Layout) -> (&'static str, &'static str) {
     }
 }
 
+/// The layouts that a slide can take.
+const ALL: [Layout; 13] = [
+    Layout::TitleSlide,
+    Layout::TitleBody,
+    Layout::TitleOnly,
+    Layout::TwoColumns,
+    Layout::TwoRows,
+    Layout::ColumnTwoRows,
+    Layout::TwoRowsColumn,
+    Layout::TwoColumnsRow,
+    Layout::FourObjects,
+    Layout::BigObject,
+    Layout::Blank,
+    Layout::VerticalTitleBody,
+    Layout::VerticalTwoRows,
+];
+
+/// What to use instead of an unknown layout name.
+pub(super) fn suggestion() -> String {
+    format!(
+        "available layouts are {}",
+        ALL.map(|l| names(l).0).join(", ")
+    )
+}
+
 pub(super) fn parse(value: &str) -> Option<Layout> {
-    [
-        Layout::TitleSlide,
-        Layout::TitleBody,
-        Layout::TitleOnly,
-        Layout::TwoColumns,
-        Layout::TwoRows,
-        Layout::ColumnTwoRows,
-        Layout::TwoRowsColumn,
-        Layout::TwoColumnsRow,
-        Layout::FourObjects,
-        Layout::BigObject,
-        Layout::Blank,
-        Layout::VerticalTitleBody,
-        Layout::VerticalTwoRows,
-    ]
-    .into_iter()
-    .find(|&layout| {
+    if value.eq_ignore_ascii_case("title") {
+        return Some(Layout::TitleSlide);
+    }
+    if value.eq_ignore_ascii_case("obj") || value.eq_ignore_ascii_case("tx") {
+        return Some(Layout::TitleBody);
+    }
+    if value.eq_ignore_ascii_case("twoObj") || value.eq_ignore_ascii_case("twoColTx") {
+        return Some(Layout::TwoColumns);
+    }
+    let number = value.parse::<u32>().ok();
+    ALL.into_iter().find(|&layout| {
         let (name, kind) = names(layout);
-        value.eq_ignore_ascii_case(name) || value.eq_ignore_ascii_case(kind)
+        number == Some(layout as u32)
+            || value.eq_ignore_ascii_case(name)
+            || value.eq_ignore_ascii_case(kind)
     })
 }
 

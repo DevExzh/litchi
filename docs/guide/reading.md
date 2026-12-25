@@ -277,7 +277,7 @@ verbs (`set`, `add`, `remove`, `move_to`, `swap`, transactions, batches,
 | Refresh | DOC, DOCX, ODT, OTH, ODM, PPTX, ODP, XLS, XLSX, XLSB |
 | CSV/TSV import | XLS, XLSX, XLSB, ODS |
 | Formula evaluation | XLS, XLSX, XLSB |
-| Dump as a batch | DOC, DOCX, RTF, ODT, PPTX, XLS, XLSX, XLSB, ODS |
+| Dump as a batch | DOC, DOCX, RTF, ODT, PPT, PPTX, XLS, XLSX, XLSB, ODS |
 | Raw part reads | DOCX, PPTX, XLSX, XLSB, packaged OpenDocument |
 | Raw part writes (`raw_set`, `add_part`) | DOCX, PPTX, XLSX, XLSB |
 | Package validation | every format except Pages, Keynote and Numbers |

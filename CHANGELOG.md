@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT users can add slides with a layout, title and body text, then dump and replay the slide size, slide names, layouts, backgrounds, and titles and bodies with their positions, names, visibility, hyperlinks and text formatting.
 - XLS users can read, set, clear and replay the criteria of worksheet filters, which show and hide rows, set `autoFilter` on a sheet, and format cell ranges faster on large sheets.
 - XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
 - DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.

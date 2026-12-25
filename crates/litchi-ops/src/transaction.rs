@@ -25,6 +25,8 @@ mod merge;
 #[cfg(feature = "ods")]
 mod ods;
 mod options;
+#[cfg(feature = "ppt")]
+mod ppt;
 #[cfg(feature = "pptx")]
 mod pptx;
 mod refresh;

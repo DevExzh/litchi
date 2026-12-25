@@ -3009,8 +3009,8 @@ fn dump_and_raw_layer_verbs() {
             "/slide[1]",
         ],
     );
-    // PPT has no dump plan: unsupported_capability.
-    expect(5, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
+    let ppt = expect(0, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
+    assert_eq!(ppt.json()[1]["props"]["title"], "Title of the first slide");
 }
 
 #[test]
