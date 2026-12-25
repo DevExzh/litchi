@@ -191,22 +191,24 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
     })
 }
 
-fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
+fn scale(
+    axis: Option<&chart::Axis>,
+    settings: Option<&chart::AxisSettings>,
+) -> [Option<Value<'static>>; 4] {
     let Some(s) = axis.and_then(|a| a.scale.as_ref()) else {
         return [const { None }; 4];
     };
     let field = |mask: u16, value| {
         if s.flags & mask == 0 {
-            // The bounds of a logarithmic axis are stored as exponents.
-            let bound = mask < 4 && s.flags & 0x20 != 0;
-            Value::number(if bound { 10_f64.powf(value) } else { value })
+            Value::number(value)
         } else {
             None
         }
     };
+    let [min, max] = settings.map(|s| s.bounds).unwrap_or_default();
     [
-        field(1, s.minimum),
-        field(2, s.maximum),
+        min.and_then(Value::number),
+        max.and_then(Value::number),
         field(4, s.major),
         field(8, s.minor),
     ]
@@ -223,8 +225,14 @@ fn chart(
     let entry = rows.entry();
     let c = &entry.chart;
     let formats = details.axes.iter().any(|a| a.number_format.is_some());
-    let reader = formats.then(|| file.owner().reader_ref().ok()).flatten();
-    let formats = reader.map(|reader| reader.formatting());
+    let source = file.owner().source_workbook().filter(|_| formats);
+    // A chart does not need the cells of a workbook that is still a source.
+    let source = source.map(|book| book.formatting().ok());
+    let formats = match &source {
+        Some(shared) => shared.as_deref(),
+        None if formats => file.owner().reader_ref().ok().map(|r| r.formatting()),
+        None => None,
+    };
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
         (chart::Kind::Line, _) => Some("line"),
@@ -286,7 +294,7 @@ fn chart(
             },
             AxisKind::Series => "series",
         };
-        let [min, max, major, minor] = scale(Some(axis));
+        let [min, max, major, minor] = scale(Some(axis), details.axes.get(i));
         let caption = title(axis.kind);
         let mut values = vec![
             Some(super::text(role)),
@@ -309,7 +317,10 @@ fn chart(
         }
         children.push(child);
     }
-    let [min, max, major, minor] = scale(value.map(|(_, a)| a));
+    let [min, max, major, minor] = scale(
+        value.map(|(_, a)| a),
+        value.and_then(|(i, _)| details.axes.get(i)),
+    );
     let grid = |kind| {
         value.map(|(_, a)| {
             super::text(if a.has_visible_line(kind) {

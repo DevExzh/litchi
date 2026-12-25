@@ -127,6 +127,7 @@ use crate::format::biff_chart::{self, AxisKey};
 use crate::registry::Operation;
 use crate::value::{Base, Color, ColorContext, Scalar, Scheme, Tokens};
 use crate::{Code, Error, Props, Result};
+use litchi_core::edit::RefusalKind;
 use litchi_xls::chart::{AxisKind, FrameFill, Location, PlotChange, ValueAxisChange};
 use litchi_xls::sheet_features::edit::{Edit, Error as Leaf};
 
@@ -184,7 +185,9 @@ fn invalid() -> Error {
 #[inline(never)]
 fn refused(error: Leaf) -> Error {
     match error {
-        Leaf::Refused(r) => fail(Code::UnsupportedProperty, r.reason()),
+        Leaf::Refused(r) if r.kind() != RefusalKind::InvalidValue => {
+            fail(Code::UnsupportedProperty, r.reason())
+        },
         _ => native(error),
     }
 }
@@ -331,6 +334,8 @@ pub(in super::super) fn set(
 ) -> Result<()> {
     let mut target = Target { edit, location };
     let mut scale = ValueAxisChange::default();
+    // The callers' names of the bounds and intervals.
+    let mut names = [None; 4];
     let mut seen = 0u128;
     let mut pending = Vec::new();
     let mut crossing = false;
@@ -395,6 +400,14 @@ pub(in super::super) fn set(
                     let edit = &mut *target.edit;
                     edit.set_chart_property(location, property)
                         .map_err(native)?;
+                } else {
+                    let i = match setter {
+                        ChartKey::Minimum => 0,
+                        ChartKey::Maximum => 1,
+                        ChartKey::Major => 2,
+                        _ => 3,
+                    };
+                    names[i] = Some(name);
                 }
                 Ok(())
             })
@@ -404,7 +417,19 @@ pub(in super::super) fn set(
     flush(&mut target, &pending, 0, selected)?;
     if scale != ValueAxisChange::default() {
         let edit = &mut *target.edit;
-        edit.set_chart_value_axis(location, scale).map_err(native)?;
+        if let Err(error) = edit.set_chart_value_axis(location, scale) {
+            // Name the lower bound only when it is refused on its own.
+            let alone = ValueAxisChange {
+                minimum: scale.minimum,
+                ..ValueAxisChange::default()
+            };
+            let [first, rest @ ..] = names;
+            let rest = rest.into_iter().flatten().next();
+            let first = first
+                .filter(|_| rest.is_none() || edit.set_chart_value_axis(location, alone).is_err());
+            let name = first.or(rest).unwrap_or_default();
+            return Err(named(refused(error), name));
+        }
     }
     flush(&mut target, &pending, 1, selected)?;
     flush(&mut target, &pending, 2, selected)?;

@@ -9,7 +9,7 @@ use litchi_xls::chart::{LineChange, LineDash, LineStyle};
 pub(super) enum Place {
     /// Gridlines and axis lines, which also take `true` and `none`.
     Axis,
-    /// The border of the chart or its plot area.
+    /// The border of the chart or its plot area, which also takes `none`.
     Border,
 }
 
@@ -60,6 +60,8 @@ pub(super) fn parse(source: &str, place: Place) -> Result<LineChange> {
             "false" | "none" | "hide" => return Ok(LineChange::None),
             _ => (),
         }
+    } else if source == "none" {
+        return Ok(LineChange::None);
     }
     let (color_text, width, name) = match *parts(&source, ':').as_slice() {
         [color] => (color, None, "solid"),

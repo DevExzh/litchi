@@ -368,3 +368,116 @@ fn a_removed_legend_can_be_added_on_any_side() {
         assert_eq!(gone.to_bytes().unwrap(), none.to_bytes().unwrap());
     }
 }
+
+#[test]
+fn logarithmic_bounds_read_back_as_set() {
+    let file = families();
+    let path = "/sheet[1]/chart[1]";
+    let log = file.set(path, setting("logBase", "10")).unwrap();
+    for value in [
+        "0.0001", "0.001", "0.3", "0.7", "1", "2", "3", "5", "7", "9", "10", "15", "20", "50",
+        "99.5", "100", "500", "750", "1000", "123456",
+    ] {
+        for props in [
+            setting("axisMin", value),
+            setting("axisMax", value),
+            setting("axisMin", value).with(Key::wire("logBase"), "10"),
+        ] {
+            let key = props.iter().next().unwrap().0.as_str().to_owned();
+            let edited = log.set(path, props.clone()).unwrap();
+            let bytes = edited.to_bytes().unwrap();
+            let edited = open_bytes(bytes.clone()).unwrap();
+            assert_eq!(property(&edited, path, &key).as_deref(), Some(value));
+            let again = edited.set(path, props).unwrap();
+            assert_eq!(again.to_bytes().unwrap(), bytes, "{key}={value}");
+            let linear = edited.set(path, setting("logBase", "linear")).unwrap();
+            assert_eq!(property(&linear, path, &key).as_deref(), Some(value));
+            assert_eq!(property(&linear, path, "logBase"), None);
+        }
+    }
+    let both = setting("axisMin", "2").with(Key::wire("axisMax"), "500");
+    let edited = file
+        .set(path, both.with(Key::wire("logBase"), "10"))
+        .unwrap();
+    for axis in [path, "/sheet[1]/chart[1]/axis[2]"] {
+        assert_eq!(property(&edited, axis, "axisMin").as_deref(), Some("2"));
+        assert_eq!(property(&edited, axis, "axisMax").as_deref(), Some("500"));
+    }
+}
+
+#[test]
+fn refused_logarithmic_bounds_name_their_own_key() {
+    let classic = classic("ole/xls/SimpleChart.xls");
+    let path = "/sheet[1]/chart[1]";
+    let log = classic.set(path, setting("logBase", "10")).unwrap();
+    for (min, max, key) in [
+        ("1", "500", "AxisMax"),
+        ("2", "1000", "axisMin"),
+        ("2", "500", "axisMin"),
+    ] {
+        let props = Props::new()
+            .with(Key::wire("AxisMax"), max)
+            .with(Key::wire("axisMin"), min);
+        let error = log.set(path, props).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{min}..{max}");
+        assert_eq!(error.property_wire(), Some(key), "{min}..{max}");
+    }
+    let error = log.set(path, setting("axisMin", "-1")).unwrap_err();
+    assert_eq!(error.property_wire(), Some("axisMin"));
+    let error = log
+        .set(
+            path,
+            setting("axisMin", "10").with(Key::wire("axisMax"), "1"),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+}
+
+#[test]
+fn a_border_can_be_removed() {
+    for (file, sheet) in [(families(), 1), (classic("ole/xls/SimpleChart.xls"), 1)] {
+        let path = format!("/sheet[{sheet}]/chart[1]");
+        for key in ["chartborder", "plotborder"] {
+            let none = file.set(&path, setting(key, "none")).unwrap();
+            let bytes = none.to_bytes().unwrap();
+            let again = none.set(&path, setting(key, " None ")).unwrap();
+            assert_eq!(again.to_bytes().unwrap(), bytes, "{key}");
+            let red = none.set(&path, setting(key, "FF0000:1")).unwrap();
+            assert_ne!(red.to_bytes().unwrap(), bytes, "{key}");
+            let gone = red.set(&path, setting(key, "none")).unwrap();
+            assert_ne!(gone.to_bytes().unwrap(), red.to_bytes().unwrap(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn a_hidden_axis_takes_no_line() {
+    let file = families();
+    let path = "/sheet[1]/chart[1]";
+    let hidden = file.set(path, setting("catAxisVisible", "false")).unwrap();
+    let same = hidden.set(path, setting("catAxisLine", "none")).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), hidden.to_bytes().unwrap());
+    let error = hidden
+        .set(path, setting("catAxisLine", "FF0000"))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("catAxisLine"));
+    assert!(error.to_string().contains("hidden axis"));
+}
+
+#[test]
+fn axis_formats_are_read_without_the_cells() {
+    let path = "/sheet[1]/chart[1]/axis[2]";
+    let file = families().set(path, setting("format", "0.00%")).unwrap();
+    let mut bytes = file.to_bytes().unwrap();
+    // A string cell renamed to a longer number cell fails every full parse.
+    let cell = |w: &[u8]| w[..4] == [0xfd, 0, 10, 0] && w[5] == 0 && w[7] == 0 && w[12..] == [0; 2];
+    let at = bytes.windows(14).position(cell).unwrap();
+    bytes[at..at + 2].copy_from_slice(&[3, 2]);
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("cells.xls");
+    std::fs::write(&source, bytes).unwrap();
+    let file = crate::open(source).unwrap();
+    assert!(file.get("/sheet[1]/A1").is_err());
+    assert_eq!(property(&file, path, "format").as_deref(), Some("0.00%"));
+}

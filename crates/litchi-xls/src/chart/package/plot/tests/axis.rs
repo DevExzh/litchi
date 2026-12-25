@@ -1,4 +1,4 @@
-use super::{FAMILIES, Records, Sample, assert_records, index};
+use super::{FAMILIES, Records, Sample, assert_records, index, plot_replacement};
 use crate::chart::{AxisChange, AxisCrossing, PlotChange};
 
 const TICK: u16 = 0x101e;
@@ -210,4 +210,166 @@ fn a_label_interval_replaces_the_automatic_one() {
     expected[range].1[2] = 1;
     expected[labels].1[4] = 100;
     assert_records(&sample, &expected);
+}
+
+/// The chain that Excel saves for a logarithmic axis: the maximum, the minimum
+/// and the base, when they are needed.
+fn chain(values: &[(u8, f64)]) -> (u16, Vec<u8>) {
+    let mut data = vec![0x9e, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    data.extend([4 + 16 * values.len() as u8, 0, 0, 0, 0, 0, 1, 0]);
+    for &(tag, value) in values {
+        data.extend([3, 0, tag, 0, 0, 0, 0, 0]);
+        data.extend(value.to_le_bytes());
+    }
+    data.extend([0; 4]);
+    (0x089e, data)
+}
+
+fn refused(sample: &Sample, change: AxisChange) -> String {
+    let change = PlotChange::Axis(1, change);
+    plot_replacement(&sample.package, &sample.stream, &sample.location, change)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn a_logarithmic_axis_keeps_bounds_between_powers_of_ten() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let mut expected = sample.records();
+    let range = after(&expected, 1, 0x101f);
+    let end = after(&expected, 1, 0x0853);
+    axis(&mut sample, 1, AxisChange::Bounds([Some(2.0), Some(500.0)]));
+    axis(&mut sample, 1, AxisChange::Logarithmic(true));
+    // The rounded exponents enclose the bounds for readers without the chain.
+    expected[range].1[..8].copy_from_slice(&0_f64.to_le_bytes());
+    expected[range].1[8..16].copy_from_slice(&3_f64.to_le_bytes());
+    expected[range].1[40] = 0x3c;
+    expected.insert(end, chain(&[(0x55, 500.0), (0x56, 2.0)]));
+    assert_records(&sample, &expected);
+    let settings = &sample.chart().details.axes[1];
+    assert_eq!(settings.bounds, [Some(2.0), Some(500.0)]);
+    assert_eq!(settings.log_base, Some(10.0));
+    let before = sample.stream.clone();
+    axis(&mut sample, 1, AxisChange::Bounds([Some(2.0), None]));
+    assert_eq!(sample.stream, before);
+
+    axis(&mut sample, 1, AxisChange::Bounds([None, Some(0.1 * 1e4)]));
+    expected[end] = chain(&[(0x56, 2.0)]);
+    assert_records(&sample, &expected);
+    axis(&mut sample, 1, AxisChange::Bounds([Some(0.01), None]));
+    expected.remove(end);
+    expected[range].1[..8].copy_from_slice(&(-2_f64).to_le_bytes());
+    assert_records(&sample, &expected);
+    assert_eq!(
+        sample.chart().details.axes[1].bounds,
+        [Some(0.01), Some(1000.0)]
+    );
+    axis(&mut sample, 1, AxisChange::Bounds([Some(5.0), Some(7.0)]));
+    axis(&mut sample, 1, AxisChange::Logarithmic(false));
+    expected[range].1[..8].copy_from_slice(&5_f64.to_le_bytes());
+    expected[range].1[8..16].copy_from_slice(&7_f64.to_le_bytes());
+    expected[range].1[40] = 0x1c;
+    assert_records(&sample, &expected);
+}
+
+#[test]
+fn other_bases_and_their_bounds_come_from_excels_chain() {
+    // Excel stores base 2 from 4 to 64 as the exponents 1 and 2 with this chain.
+    let mut sample = Sample::open(FAMILIES, 1);
+    let mut expected = sample.records();
+    let range = after(&expected, 1, 0x101f);
+    let end = after(&expected, 1, 0x0853);
+    let at = sample.ranges()[range].body_start;
+    sample.stream[at..at + 8].copy_from_slice(&1_f64.to_le_bytes());
+    sample.stream[at + 8..at + 16].copy_from_slice(&2_f64.to_le_bytes());
+    sample.stream[at + 40] = 0x3c;
+    let at = sample.ranges()[end].start;
+    let mut bytes = Vec::from([0x9e, 8, 72, 0]);
+    bytes.extend(chain(&[(0x55, 64.0), (0x56, 4.0), (0, 2.0)]).1);
+    sample.replace(at..at, &bytes);
+    let settings = &sample.chart().details.axes[1];
+    assert_eq!(settings.bounds, [Some(4.0), Some(64.0)]);
+    assert_eq!(settings.log_base, Some(2.0));
+
+    axis(&mut sample, 1, AxisChange::Bounds([None, Some(100.0)]));
+    expected[range].1[..8].copy_from_slice(&0_f64.to_le_bytes());
+    expected[range].1[8..16].copy_from_slice(&2_f64.to_le_bytes());
+    expected[range].1[40] = 0x3c;
+    expected.insert(end, chain(&[(0x56, 4.0), (0, 2.0)]));
+    assert_records(&sample, &expected);
+    axis(&mut sample, 1, AxisChange::Logarithmic(true));
+    expected[end] = chain(&[(0x56, 4.0)]);
+    assert_records(&sample, &expected);
+    axis(&mut sample, 1, AxisChange::Logarithmic(false));
+    let settings = &sample.chart().details.axes[1];
+    assert_eq!(settings.bounds, [Some(4.0), Some(100.0)]);
+    assert_eq!(settings.log_base, None);
+}
+
+#[test]
+fn logarithmic_axes_refuse_what_excel_cannot_show() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let three = AxisChange::Crossing(AxisCrossing::At(3.0));
+    axis(&mut sample, 1, three);
+    assert!(refused(&sample, AxisChange::Logarithmic(true)).contains("power of ten"));
+    axis(&mut sample, 1, AxisChange::Crossing(AxisCrossing::At(0.1)));
+    axis(&mut sample, 1, AxisChange::Logarithmic(true));
+    assert_eq!(
+        sample.chart().details.axes[1].crossing,
+        Some(AxisCrossing::At(0.1))
+    );
+    assert!(refused(&sample, three).contains("power of ten"));
+    let bounds = AxisChange::Bounds([Some(0.0), None]);
+    assert!(refused(&sample, bounds).contains("greater than 0"));
+    let bounds = AxisChange::Bounds([Some(50.0), Some(50.0)]);
+    assert!(refused(&sample, bounds).contains("less than its maximum"));
+
+    // A chart without extended records has no place for the chain.
+    let mut classic = Sample::open("ole/xls/SimpleChart.xls", 1);
+    axis(
+        &mut classic,
+        1,
+        AxisChange::Bounds([Some(10.0), Some(500.0)]),
+    );
+    assert!(refused(&classic, AxisChange::Logarithmic(true)).contains("powers of ten"));
+    axis(&mut classic, 1, AxisChange::Bounds([None, Some(100.0)]));
+    axis(&mut classic, 1, AxisChange::Logarithmic(true));
+    assert_eq!(
+        classic.chart().details.axes[1].bounds,
+        [Some(10.0), Some(100.0)]
+    );
+}
+
+#[test]
+fn an_angle_updates_a_text_stream_that_only_holds_a_checksum() {
+    let mut sample = Sample::open("ole/xls/WithChart.xls", 2);
+    let mut expected = sample.records();
+    let tick = after(&expected, 0, TICK);
+    let text = after(&expected, 0, TEXT);
+    assert_eq!(expected[text].1.len(), 20);
+    let turned = litchi_core::mso_crc32::compute(&[45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    axis(&mut sample, 0, AxisChange::Rotation(-45));
+    let settings = &sample.chart().details.axes[0];
+    assert_eq!(settings.rotation, Some(-45.0));
+    let old = expected[tick].1[28];
+    expected[tick].1[24] &= !0x3c;
+    expected[tick].1[28] = 45;
+    assert_eq!(old, 0);
+    let checksum = u32::from_le_bytes(expected[text].1[12..16].try_into().unwrap()) ^ turned;
+    expected[text].1[12..16].copy_from_slice(&checksum.to_le_bytes());
+    assert_records(&sample, &expected);
+}
+
+#[test]
+fn a_label_interval_ends_the_automatic_choice() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let labels = after(&sample.records(), 0, 0x0856);
+    let at = sample.ranges()[labels].body_start;
+    sample.stream[at + 8] |= 1;
+    for n in [1, 3] {
+        axis(&mut sample, 0, AxisChange::LabelInterval(n));
+        assert_eq!(sample.records()[labels].1[8] & 1, 0);
+        let settings = &sample.chart().details.axes[0];
+        assert_eq!(settings.label_interval, Some(n));
+    }
 }

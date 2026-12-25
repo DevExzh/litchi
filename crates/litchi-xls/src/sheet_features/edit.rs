@@ -394,14 +394,26 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Refuses ambiguous or logarithmic axes, invalid bounds, nonpositive
-    /// intervals and embedded charts without a visible host.
+    /// Refuses ambiguous axes, intervals of a logarithmic axis, invalid
+    /// bounds, nonpositive intervals and embedded charts without a visible
+    /// host.
     pub fn set_chart_value_axis(
         &mut self,
         location: &crate::chart::Location,
         change: crate::chart::ValueAxisChange,
     ) -> Result<()> {
-        self.ensure_ready()?;
+        use crate::chart::{AxisChange, AxisKind, PlotChange};
+        let (chart, details) = self.chart(location)?;
+        let mut axes = chart.axes.iter().zip(&details.axes).enumerate();
+        let value = axes.find(|(_, (axis, _))| axis.kind == AxisKind::ValueOrVertical);
+        if let Some((i, (_, settings))) = value
+            && settings.log_base.is_some()
+            && change.major_unit.or(change.minor_unit).is_none()
+            && !axes.any(|(_, (axis, _))| axis.kind == AxisKind::ValueOrVertical)
+        {
+            let bounds = AxisChange::Bounds([change.minimum, change.maximum]);
+            return self.set_chart_plot(location, PlotChange::Axis(i, bounds));
+        }
         let (at, bytes) = crate::chart::scale_replacement(&self.stream, location, change)?;
         if let crate::chart::Location::Embedded {
             sheet_index,

@@ -165,8 +165,6 @@ impl Axes {
         match key {
             _ if self.selected.is_some() => i == self.selected,
             AxisKey::Major | AxisKey::Minor | AxisKey::Labels => axis.visible && !series,
-            // Excel shows an axis again when it has a line.
-            AxisKey::Line | AxisKey::CatLine | AxisKey::ValLine if !axis.visible => false,
             AxisKey::Visible | AxisKey::Rotation | AxisKey::Line => {
                 i == self.category || i == self.value
             },
@@ -387,7 +385,16 @@ pub(super) fn apply(
         },
         AxisKey::Line | AxisKey::CatLine | AxisKey::ValLine => {
             let line = line::parse(source, Place::Axis)?;
-            for axis in found(axes.of(key, &chart, &details))? {
+            // Excel shows an axis again when it has a line.
+            let mut found = found(axes.of(key, &chart, &details))?;
+            found.retain(|&axis| details.axes[axis].visible);
+            if found.is_empty() && line != LineChange::None {
+                return Err(fail(
+                    Code::UnsupportedProperty,
+                    "a hidden axis has no line; show the axis first",
+                ));
+            }
+            for axis in found {
                 target.plot(PlotChange::Line(LineTarget::Axis(axis), line))?;
             }
             return Ok(());

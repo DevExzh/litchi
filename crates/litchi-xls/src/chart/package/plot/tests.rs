@@ -282,3 +282,23 @@ fn excel_group_and_point_fields() {
 }
 
 mod blanks;
+
+#[test]
+fn a_new_legend_is_placed_and_sized_automatically() {
+    for (side, x, y, flags) in [
+        (0, 1000_u32, 3700_u32, 15),
+        (1, 3200, 0, 31),
+        (2, 1000, 0, 15),
+        (3, 3200, 1400, 31),
+        (4, 0, 1400, 31),
+    ] {
+        let mut sample = Sample::open(FAMILIES, 1);
+        sample.set(PlotChange::Legend(5));
+        sample.set(PlotChange::Legend(side));
+        let records = sample.records();
+        let legend = &records[index(&records, LEGEND)].1;
+        assert_eq!(legend[..4], x.to_le_bytes());
+        assert_eq!(legend[4..8], y.to_le_bytes());
+        assert_eq!(legend[16..], [side, 1, flags, 0]);
+    }
+}
