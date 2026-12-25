@@ -79,6 +79,21 @@ impl Assignments {
         fill
     }
 
+    /// A picture that is removed cannot be placed or cropped as well.
+    fn check_removal(&self) -> Result<()> {
+        if matches!(self.image, Some(Image::Remove))
+            && [self.fill_rect, self.source_rect]
+                .iter()
+                .any(|rect| matches!(rect, Some(Some(_))))
+        {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "a picture fill cannot be removed and placed at once",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn stage(
         &mut self,
         part: Part,
@@ -111,7 +126,7 @@ impl Assignments {
                 }
                 Image::Set(bytes.into())
             });
-            return Ok(());
+            return self.check_removal();
         }
         let rect = if clears {
             None
@@ -128,6 +143,6 @@ impl Assignments {
         } else {
             self.source_rect = Some(rect);
         }
-        Ok(())
+        self.check_removal()
     }
 }

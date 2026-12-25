@@ -253,3 +253,21 @@ fn a_dump_warns_about_the_picture_it_leaves_out() {
     let filled = set(&file, SHAPE, &picture).unwrap();
     assert_eq!(warnings(&filled), warnings(&plain) + 1);
 }
+
+#[test]
+fn a_removed_picture_is_not_placed_as_well() {
+    for file in owners(&fixture(SHAPES)) {
+        let file = set(&file, SHAPE, &[("image", FIRST)]).unwrap();
+        for part in ["fillRect", "srcRect"] {
+            for (props, named) in [
+                ([("image", "none"), (part, "9,0,0,0")], part),
+                ([(part, "9,0,0,0"), ("image", "none")], "image"),
+            ] {
+                let error = set(&file, SHAPE, &props).unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some(named));
+            }
+            set(&file, SHAPE, &[("image", "none"), (part, "none")]).unwrap();
+        }
+    }
+}
