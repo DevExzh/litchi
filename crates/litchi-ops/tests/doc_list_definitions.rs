@@ -413,3 +413,46 @@ fn a_paragraph_list_stays_apart_from_the_list_of_its_style() {
     assert_eq!(labels(&none), ["3.", "", "4.", "30."]);
     assert_eq!(labels(&replayed(&none)), labels(&none));
 }
+
+#[test]
+fn a_dump_keeps_the_lists_in_use_when_not_all_fit() {
+    let mut commands = Vec::new();
+    for (key, value) in [("format", "upperRoman"), ("level1.text", "%2)")] {
+        for _ in 0..2045 {
+            let mut item = BatchItem::new("add");
+            item.parent = Some("/numbering".into());
+            item.kind = Some("abstractNum".into());
+            item.props = Some(Props::from_wire([
+                (key, value),
+                ("level2.text", "%3)"),
+                ("level3.text", "%4)"),
+            ]));
+            commands.push(item);
+        }
+    }
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/numbering".into());
+    item.kind = Some("num".into());
+    item.props = Some(Props::from_wire([("abstractNumId", "7")]));
+    commands.push(item);
+    let file = blank().batch(&commands, BatchMode::Atomic).unwrap();
+    let file = (file.file())
+        .set(
+            "/body/p[1]",
+            Props::from_wire([("numId", "1"), ("text", "A")]),
+        )
+        .unwrap();
+    assert_eq!(labels(&file), ["I."]);
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.property_wire() == Some("abstractNum"))
+    );
+    let replay = blank().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(labels(replay.file()), ["I."]);
+    assert_eq!(
+        prop(replay.file(), "/numbering", "abstractNumCount").as_deref(),
+        Some("1")
+    );
+}

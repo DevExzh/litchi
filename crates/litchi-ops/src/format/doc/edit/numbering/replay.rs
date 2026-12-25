@@ -22,6 +22,8 @@ pub(crate) struct Lists {
     /// The first key that the commands do not reproduce, after its element:
     /// a number of an instance, or a definition and perhaps its level.
     pub(crate) lost: Option<(Element, &'static str)>,
+    /// The number of commands after which no more are tried.
+    room: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -49,6 +51,9 @@ impl Lists {
             Target::AddInstance => (None, ElementKind::Num),
             _ => (None, ElementKind::AbstractNum),
         };
+        if self.items.len() > self.room {
+            return Ok(());
+        }
         while let Err(error) = assign(group, target, &props, &SemanticLimits::default()) {
             let Some(spec) = (target.keys().iter())
                 .find(|spec| Some(spec.name) == error.property_wire() && spec.name != "ilvl")
@@ -67,12 +72,16 @@ impl Lists {
     }
 }
 
-/// The lists of `doc`, or only those with an instance in `used`.
-pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>) -> Result<Option<Lists>> {
+/// The lists of `doc`, or only those with an instance in `used`. They are
+/// incomplete if there are more than `room` commands.
+pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>, room: usize) -> Result<Option<Lists>> {
     let Some(tables) = doc.parsed().list_tables() else {
         return Ok(None);
     };
-    let mut lists = Lists::default();
+    let mut lists = Lists {
+        room,
+        ..Default::default()
+    };
     let skipped = |number: u32| used.is_some_and(|used| !used.contains(&number));
     // Each command is tried on a new document, so that the ones returned
     // hold nothing it refuses.
@@ -89,10 +98,17 @@ pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>) -> Result<Option<Lists>> {
             lists.lose(element, "abstractNum");
             continue;
         }
-        let bullet = structure.level(0).is_some_and(ListLevel::is_bullet);
+        // One format for all levels, unless the template says the same.
+        let [first, others @ ..] = &*structure.levels else {
+            continue;
+        };
+        let format = first.number_format;
+        let shared = first.is_bullet()
+            || !others.is_empty() && others.iter().all(|level| level.number_format == format);
+        let format = shared.then(|| parts::number_format(format));
         let mut props = Props::new();
-        if bullet {
-            props.push(Key::wire("format"), "bullet");
+        if let Some(format) = format {
+            props.push(Key::wire("format"), format);
         }
         for (at, key) in [(1, "type"), (2, "name")] {
             if let Some(value) = parts::abstract_num_value(doc, index, at)
@@ -109,7 +125,7 @@ pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>) -> Result<Option<Lists>> {
             lists.lose(element, "styleLink");
         }
         for level in &structure.levels {
-            if let Some(props) = level_props(doc, tables, index, level, bullet, &mut lists) {
+            if let Some(props) = level_props(doc, tables, index, level, format, &mut lists) {
                 let element = Element::Level(index, level.level);
                 lists.add(&mut group, element, Target::AddLevel(new), props)?;
             }
@@ -152,7 +168,7 @@ fn level_props(
     tables: &ListTables,
     definition: usize,
     level: &ListLevel,
-    bullet: bool,
+    shared: Option<&'static str>,
     lists: &mut Lists,
 ) -> Option<Props<'static>> {
     let metadata = tables.metadata().level(definition, level.level)?;
@@ -171,13 +187,12 @@ fn level_props(
     }
     lists.fonts.extend(fonts);
     let plain = format!("%{}.", depth + 1);
-    let (format, text) = match (bullet, depth % 3) {
-        (true, 0) => ("bullet", "•"),
-        (true, 1) => ("bullet", "◦"),
-        (true, _) => ("bullet", "▪"),
-        (false, 0) => ("decimal", &*plain),
-        (false, 1) => ("lowerLetter", &*plain),
-        (false, _) => ("lowerRoman", &*plain),
+    let step = usize::from(level.level % 3);
+    let format = shared.unwrap_or(["decimal", "lowerLetter", "lowerRoman"][step]);
+    let text = if format == "bullet" {
+        ["•", "◦", "▪"][step]
+    } else {
+        &*plain
     };
     let same = |key: &str, value: &PropValue<'_>| {
         let number = |expected: i64| *value == PropValue::Int(expected);

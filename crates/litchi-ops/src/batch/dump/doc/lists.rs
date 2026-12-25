@@ -31,12 +31,12 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
     let mut left = (limits.max_operations()).saturating_sub(out.items.len() + items.len());
     // Leave room for the settings.
     left = left.saturating_sub(2);
-    let mut lists = replay::lists(source, None)?;
+    let mut lists = replay::lists(source, None, left)?;
     if lists.as_ref().is_some_and(|lists| lists.items.len() > left) {
         let mut used: Vec<_> = items.iter().map(|(_, number, _)| *number).collect();
         used.sort_unstable();
         used.dedup();
-        lists = replay::lists(source, Some(&used))?;
+        lists = replay::lists(source, Some(&used), left)?;
     }
     let Some(lists) = lists else {
         return Ok(());
