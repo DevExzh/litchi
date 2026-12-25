@@ -349,15 +349,18 @@ pub(super) fn style_warning<'a>(
         )
     {
         let key = _error.property_wire()?;
-        if crate::format::pptx::write::style_warning(_item, key) {
+        if crate::format::pptx::write::style_warning(
+            _item,
+            key,
+            _error.code() == Code::InvalidValue,
+        ) {
             return _item
                 .props
                 .as_ref()?
                 .iter()
                 .map(|(k, _)| k.as_str())
                 .find(|k| {
-                    k.eq_ignore_ascii_case(key)
-                        || (key == "lineGradient" && k.eq_ignore_ascii_case("line.gradient"))
+                    k.eq_ignore_ascii_case(key) || crate::format::pptx::write::names_style(k, key)
                 });
         }
     }
