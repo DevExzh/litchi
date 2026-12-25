@@ -79,27 +79,29 @@ pub(crate) fn repaired_manifest(source: &OwnedPackage, edited: Option<&[u8]>) ->
         Some(manifest) => manifest.to_vec(),
         None => source.get_file(crate::constants::ODF_MANIFEST).ok()?,
     };
-    let mut at = memchr::memmem::find(&manifest, WRONG)?;
+    let mut from = position(&manifest, WRONG)?;
     let version = repaired(source, "1.3".to_owned());
     if version == "1.3" {
         return None;
     }
-    loop {
-        let end = at + WRONG.len();
-        manifest[end - 1 - version.len()..end - 1].copy_from_slice(version.as_bytes());
-        match memchr::memmem::find(&manifest[end..], WRONG) {
-            Some(next) => at = end + next,
-            None => return Some(manifest),
-        }
+    while let Some(at) = position(&manifest[from..], WRONG) {
+        from += at + WRONG.len();
+        manifest[from - 1 - version.len()..from - 1].copy_from_slice(version.as_bytes());
     }
+    Some(manifest)
 }
 
 /// Whether the document element, which holds the first such attribute of a
 /// document that litchi rewrote, states version 1.2.
 fn states_1_2(document: &[u8]) -> bool {
     const VERSION: &[u8] = b"office:version=\"";
-    memchr::memmem::find(document, VERSION)
+    position(document, VERSION)
         .is_some_and(|at| document[at + VERSION.len()..].starts_with(b"1.2\""))
+}
+
+#[inline(never)]
+fn position(bytes: &[u8], text: &[u8]) -> Option<usize> {
+    bytes.windows(text.len()).position(|part| part == text)
 }
 
 fn is_known(version: &str) -> bool {

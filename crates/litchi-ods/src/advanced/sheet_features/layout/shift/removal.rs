@@ -103,40 +103,36 @@ impl Grid<'_> {
     /// Whether the code of Basic modules names the sheet. The names of
     /// libraries and procedures are other names.
     fn in_code(&self, xml: &str) -> bool {
+        const DATA: &str = "<![CDATA[";
+        // The text without the tags and without a procedure of that name.
+        let mut code = String::with_capacity(xml.len());
         let mut rest = xml;
+        let mut procedure = false;
         while !rest.is_empty() {
-            let (code, tag) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
-            let named = code.lines().any(|line| {
-                let mut words = line.split_ascii_whitespace();
-                let procedure = words.any(|word| {
-                    word.eq_ignore_ascii_case("sub") || word.eq_ignore_ascii_case("function")
-                });
-                let name = words.next().filter(|_| procedure).unwrap_or_default();
+            let (text, tag) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
+            for word in text.split_inclusive([' ', '\t', '\r', '\n']) {
+                let name = word.trim_end();
                 let end = name.find('(').unwrap_or(name.len());
-                let at = line.find(name).filter(|_| name[..end] == *self.sheet);
-                let (before, after) = match at {
-                    Some(at) => (&line[..at], &line[at + end..]),
-                    None => (line, ""),
-                };
-                self.mentioned(before) || self.mentioned(after)
-            });
-            if named {
-                return true;
+                let own = procedure && name[..end] == *self.sheet;
+                code += &word[if own { end } else { 0 }..];
+                if !name.is_empty() {
+                    procedure = ["sub", "function"]
+                        .iter()
+                        .any(|keyword| name.eq_ignore_ascii_case(keyword));
+                }
             }
-            const DATA: &str = "<![CDATA[";
-            let end = if tag.starts_with(DATA) {
-                Some(DATA.len())
-            } else {
-                tag.find('>').map(|at| at + 1)
+            let end = match tag.find('>') {
+                _ if tag.starts_with(DATA) => DATA.len(),
+                Some(end) => end + 1,
+                None => tag.len(),
             };
-            let end = end.unwrap_or(tag.len());
             // The code of a sheet can be a module with the name of the sheet.
-            if tag[..end].contains(":module ") && self.mentioned(&tag[..end]) {
-                return true;
+            if tag[..end].contains(":module ") {
+                code += &tag[..end];
             }
             rest = &tag[end..];
         }
-        false
+        self.mentioned(&code)
     }
 
     /// Follow the references outside the removed sheet, or tell which one

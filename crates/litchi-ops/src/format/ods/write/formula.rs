@@ -42,6 +42,11 @@ fn run(text: &str, others: &[u8]) -> usize {
         .unwrap_or(text.len())
 }
 
+#[inline(never)]
+fn is_cell(text: &str) -> bool {
+    litchi_sheet::Cell::from_a1(&text.replace('$', "")).is_ok()
+}
+
 #[cold]
 fn sheet_references(out: &mut String, text: &str) -> Result<()> {
     let mut rest = text;
@@ -64,16 +69,8 @@ fn sheet_references(out: &mut String, text: &str) -> Result<()> {
             continue;
         };
         let (area, after) = area.split_at(run(area, b"$:"));
-        let (first, last) = match area.split_once(':') {
-            Some((first, last)) => (first, last),
-            None => (area, ""),
-        };
-        let mut cells = [first, last]
-            .into_iter()
-            .take(if area.contains(':') { 2 } else { 1 });
-        if after.starts_with('(')
-            || !cells.all(|cell| litchi_sheet::Cell::from_a1(&cell.replace('$', "")).is_ok())
-        {
+        let (first, last) = area.split_once(':').unwrap_or((area, area));
+        if after.starts_with('(') || !is_cell(first) || !is_cell(last) {
             return Err(super::refusal(
                 Code::UnsupportedProperty,
                 "write a reference to another sheet as [$Sheet1.A2] or [$Sheet1.A2:.B3]",
@@ -81,10 +78,9 @@ fn sheet_references(out: &mut String, text: &str) -> Result<()> {
         }
         let plain = c == b'\'' || !c.is_ascii_digit() && c != b'_' && !word.contains('.');
         let quote = if plain { "" } else { "'" };
-        let corner = if last.is_empty() { "" } else { ":." };
-        for part in ["[$", quote, word, quote, ".", first, corner, last, "]"] {
-            out.push_str(part);
-        }
+        // `A2:B3` becomes `.A2:.B3`.
+        let area = area.replace(':', ":.");
+        out.push_str(&["[$", quote, word, quote, ".", &area, "]"].concat());
         rest = after;
     }
     Ok(())

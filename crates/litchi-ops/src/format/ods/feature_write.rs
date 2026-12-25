@@ -1843,10 +1843,15 @@ fn set_cf(
     let name = sheet_name(file, sheet)?;
     let mut format = state.format(&name, ranges)?;
     // A rule the request leaves alone keeps its spelling and its base cell.
+    let markup = |format: &cf::Format| {
+        let mut markup = String::new();
+        cf::write_conditional_formats(&mut markup, std::slice::from_ref(format)).ok()?;
+        Some(markup)
+    };
     let kept = *ranges == held
         && CfState::of(current)
-            .and_then(|before| before.format(&name, ranges).ok())
-            .is_some_and(|before| before == format);
+            .and_then(|before| markup(&before.format(&name, ranges).ok()?))
+            .is_some_and(|before| markup(&format) == Some(before));
     if kept {
         format = current.format.clone();
     }

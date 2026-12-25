@@ -299,38 +299,38 @@ impl Docx {
 
     /// The first watermark, and whether another header has a different one.
     pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
-        let Some((mark, index, part)) = find(self, 0)? else {
+        let mut first: Option<(WatermarkShape, _)> = None;
+        let (mut next, mut others) = (0, false);
+        while !others && let Some((mut mark, index, part)) = find(self, next)? {
+            next = index + 1;
+            // Each header names its own relationship to the picture.
+            let picture = match (mark.image_id.take(), self.owner()) {
+                (None, _) => None,
+                (Some(id), owner) => {
+                    // Every dump has the owning package by now.
+                    let package = match owner {
+                        DocxOwner::Eager(package) => package.clone(),
+                        DocxOwner::Source(package) => self.promoted(package)?,
+                    };
+                    Some(package.related_part_payload(Some(part), &id)?)
+                },
+            };
+            match &first {
+                None => first = Some((mark, picture)),
+                Some((held, held_picture)) => others = mark != *held || picture != *held_picture,
+            }
+        }
+        let Some((mark, picture)) = first else {
             return Ok(None);
         };
-        let package = match (&mark.image_id, self.owner()) {
-            (None, _) => None,
-            // Every dump has the owning package by now.
-            (_, DocxOwner::Eager(package)) => Some(package.clone()),
-            (_, DocxOwner::Source(package)) => Some(self.promoted(package)?),
-        };
-        // Each header names its own relationship to the picture.
-        let picture = |part: &str, id: &Option<String>| match (&package, id) {
-            (Some(package), Some(id)) => package.related_part_payload(Some(part), id),
-            _ => Ok(None),
-        };
-        let bytes = picture(part, &mark.image_id)?;
-        let mut others = false;
-        let mut next = index + 1;
-        while !others && let Some((mut other, index, part)) = find(self, next)? {
-            others = picture(part, &other.image_id)? != bytes;
-            if other.image_id.is_some() {
-                other.image_id.clone_from(&mark.image_id);
-            }
-            others |= other != mark;
-            next = index + 1;
-        }
+        let is_picture = picture.is_some();
         let mut props = Props::new();
         for (i, spec) in PROPS.iter().enumerate() {
             if let Some(v) = value(&mark, i) {
                 props.push(Key::wire(spec.name), v.to_string())
             }
         }
-        if mark.image_id.is_some() {
+        if let Some(bytes) = picture {
             let bytes = bytes.ok_or_else(unsupported)?;
             use base64::Engine as _;
             if bytes.len() > 1024 * 1024 {
@@ -340,7 +340,7 @@ impl Docx {
             base64::engine::general_purpose::STANDARD.encode_string(bytes.as_slice(), &mut uri);
             props.push(Key::wire("image"), uri);
         }
-        prepare(&props, Operation::Add, mark.image_id.is_some())?;
+        prepare(&props, Operation::Add, is_picture)?;
         Ok(Some((props, others)))
     }
 }

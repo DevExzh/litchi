@@ -11,8 +11,8 @@ pub(crate) fn rule_cell(first_cells: impl IntoIterator<Item = (u32, u32)>) -> St
 
 /// [`rule_cell`] of ranges in A1 notation.
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-pub(crate) fn rule_cell_of<'a>(ranges: impl IntoIterator<Item = &'a str>) -> String {
-    rule_cell(ranges.into_iter().filter_map(|range| {
+pub(crate) fn rule_cell_of(ranges: &mut dyn Iterator<Item = &str>) -> String {
+    rule_cell(ranges.filter_map(|range| {
         let range = litchi_sheet::formula::text::parse_range(range)?;
         Some((range.0, range.1))
     }))

@@ -2066,7 +2066,7 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<String>> {
 
 /// The cell generated formulas name.
 fn first_cell(ranges: &[String]) -> String {
-    crate::format::workbook::rule_cell::rule_cell_of(ranges.iter().map(String::as_str))
+    crate::format::workbook::rule_cell::rule_cell_of(&mut ranges.iter().map(String::as_str))
 }
 
 fn quoted(text: &str) -> String {

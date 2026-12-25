@@ -233,17 +233,25 @@ pub(crate) fn renamed(
     base: &Workbook,
     position: usize,
     uri: &PackURI,
-    names: &[String],
+    names: &[(String, Option<crate::TotalsRowFunction>)],
 ) -> Result<Option<Vec<u8>>> {
     let mut headings = Headings::default();
     let tables = headings.on(base, position);
     let Some(n) = tables
         .iter()
-        .position(|h| h.uri == *uri && h.names.len() == names.len() && h.names != names)
+        .position(|h| h.uri == *uri && h.names.len() == names.len())
     else {
         return Ok(None);
     };
-    for (i, name) in names.iter().enumerate() {
+    if tables[n]
+        .names
+        .iter()
+        .zip(names)
+        .all(|(old, (new, _))| old == new)
+    {
+        return Ok(None);
+    }
+    for (i, (name, _)) in names.iter().enumerate() {
         tables[n].rename(i, checked(name)?);
     }
     for i in 0..names.len() {
