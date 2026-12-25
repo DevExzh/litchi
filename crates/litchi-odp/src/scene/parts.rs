@@ -11,6 +11,8 @@
 mod click;
 mod connector;
 pub use connector::ConnectorRouting;
+mod mirror;
+pub(crate) use mirror::shape_geometry;
 mod picture;
 pub(crate) use click::wrapper_ranges;
 pub use click::{Click, shape_click};
@@ -680,6 +682,7 @@ impl super::Prefixes {
             "draw" => &self.draw,
             "svg" => &self.svg,
             "fo" => &self.fo,
+            "style" => &self.style,
             _ => return None,
         };
         Some((prefix.as_deref()?, local))
