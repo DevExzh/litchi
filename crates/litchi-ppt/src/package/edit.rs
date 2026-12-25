@@ -920,16 +920,16 @@ impl Edit {
         self.stage(1, |inner| inner.set_text_style(target, cell, range, style))
     }
 
-    /// The position of a typeface in the font list of the presentation, for
+    /// The positions of typefaces in the font list of the presentation, for
     /// [`TextStyle::font`](crate::text_edit::TextStyle::font). The list gains
-    /// the typeface if it is absent.
+    /// those that are absent.
     ///
     /// # Errors
     ///
     /// Refuses a name that is empty or longer than 31 UTF-16 units, a full or
     /// absent font list and changes to a signed presentation.
-    pub fn add_font(&mut self, name: &str) -> Result<u16> {
-        self.stage(1, |inner| inner.add_font(name))
+    pub fn add_fonts(&mut self, names: &[&str]) -> Result<Vec<u16>> {
+        self.stage(1, |inner| inner.add_fonts(names))
     }
 
     /// Change the presentation numbering, direction or existing print and

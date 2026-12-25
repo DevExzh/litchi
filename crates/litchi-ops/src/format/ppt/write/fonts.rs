@@ -53,9 +53,10 @@ impl NewFonts {
 
     /// Add the typefaces before the text that uses them.
     pub(super) fn stage(&self, edit: &mut edit::Edit) -> std::result::Result<(), edit::Error> {
-        for name in &self.0 {
-            edit.add_font(name)?;
+        if self.0.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let names: Vec<_> = self.0.iter().map(String::as_str).collect();
+        edit.add_fonts(&names).map(drop)
     }
 }
