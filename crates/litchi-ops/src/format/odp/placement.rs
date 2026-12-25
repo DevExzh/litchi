@@ -19,6 +19,8 @@ use litchi_odf_common::drawing::{
 use litchi_odp::scene::{Attribute, Change, FrameContent, Object, ObjectKind, ObjectRef};
 use std::f64::consts::{PI, TAU};
 
+const NO_MIRROR: &str = "ODF mirrors only pictures and custom shapes with a geometry; use one of these or leave the flip out";
+
 /// The keys after the graphic properties of shapes and pictures.
 pub(super) static KEYS: [&str; 3] = ["rotation", "flipH", "flipV"];
 
@@ -194,7 +196,7 @@ impl Request {
     /// The transform of a new text box, whose box is known.
     pub(super) fn of_new(&self, geometry: &[String; 4]) -> Result<Option<String>> {
         if let Some(i) = self.flip.iter().position(|f| *f == Some(true)) {
-            return Err(self.refuse(i + 1, "ODF cannot mirror a text box"));
+            return Err(self.refuse(i + 1, NO_MIRROR));
         }
         let angle = self.rotation.unwrap_or_default();
         Ok((angle != 0.0).then(|| transform(sizes(geometry), angle, false)))
@@ -285,7 +287,7 @@ pub(super) fn plan(
     let request = request.unwrap_or(&blank);
     for (i, flip) in request.flip.iter().enumerate() {
         if mirrors.is_none() && *flip == Some(true) {
-            return Err(request.refuse(i + 1, "ODF mirrors only pictures and custom shapes"));
+            return Err(request.refuse(i + 1, NO_MIRROR));
         }
     }
     // The first requested change of this call, for a refusal.
@@ -300,7 +302,14 @@ pub(super) fn plan(
         return first.map_or(Ok(()), |i| {
             Err(request.refuse(
                 i,
-                "the object has no size or has a transform besides a turn",
+                if object
+                    .transform()
+                    .is_some_and(|raw| Motion::parse(raw, emu).is_none())
+                {
+                    "the object is skewed, scaled or placed by a matrix; undo that in Impress before turning or mirroring it"
+                } else {
+                    "the file states no width and height for the object; save it in Impress to add them"
+                },
             ))
         });
     };

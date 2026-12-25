@@ -101,6 +101,80 @@ fn turned_shapes_move_resize_and_mirror_about_their_own_box() {
     }
 }
 
+/// A box of 8 by 3 cm at 5 and 4 cm that LibreOffice saved after a turn by
+/// 135 degrees. The skew is what its arithmetic left over.
+#[test]
+fn turns_with_the_rounding_noise_of_libreoffice_are_turns() {
+    let place = r#"svg:width="8cm" svg:height="3cm" d:transform="skewX (6.37524820311468E-017) rotate (-2.35619449019235) translate (12.889cm 3.732cm)""#;
+    let shape = format!(
+        r#"<d:custom-shape {place}><text:p>A</text:p><d:enhanced-geometry d:type="rectangle"/></d:custom-shape>"#
+    );
+    let text = format!("<d:frame {place}><d:text-box><text:p>A</text:p></d:text-box></d:frame>");
+    let picture = format!(r#"<d:frame {place}><d:image xlink:href="Pictures/a.png"/></d:frame>"#);
+    for (source, path, mirrors) in [
+        (shape, SHAPE, true),
+        (text, SHAPE, false),
+        (picture, PICTURE, true),
+    ] {
+        for file in presentations(&with(&source)) {
+            let expect = |file: &File, changed: &[(&str, &str)]| {
+                for (key, value) in [
+                    ("x", "5cm"),
+                    ("y", "4cm"),
+                    ("width", "8cm"),
+                    ("height", "3cm"),
+                    ("rotation", "135"),
+                ] {
+                    let new = changed.iter().find(|(k, _)| *k == key);
+                    check(file, path, key, new.map_or(value, |(_, v)| v));
+                }
+            };
+            expect(&file, &[]);
+            for change in [("x", "6cm"), ("width", "10cm"), ("rotation", "10")] {
+                let next = file.apply(set(path, &[change])).unwrap();
+                expect(next.file(), &[change]);
+            }
+            // The corner of a box moved by 1 cm moves by as much.
+            let next = file.apply(set(path, &[("x", "6cm")])).unwrap();
+            let raw = xml(next.file());
+            assert!(raw.contains("translate (13.889"), "{raw}");
+            if mirrors {
+                let next = file.apply(set(path, &[("flipH", "true")])).unwrap();
+                expect(next.file(), &[]);
+                check(next.file(), path, "flipH", "true");
+            }
+            if path == SHAPE {
+                let dump = file.dump().unwrap();
+                let turned = |item: &BatchItem<'_>| {
+                    let props = item.props.iter().flat_map(|p| p.iter());
+                    props.into_iter().any(|(k, _)| k.as_str() == "rotation")
+                };
+                assert!(dump.items().iter().any(turned));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_skew_stays_as_it_is() {
+    let skewed = TURNED.replace("rotate (", "skewX (0.2) rotate (");
+    let bare = r#"<d:custom-shape svg:x="1cm" svg:y="1cm" svg:width="4cm" svg:height="2cm"/>"#;
+    let unsized_shape = r#"<d:custom-shape><d:enhanced-geometry/></d:custom-shape>"#;
+    for (source, key, value, reason) in [
+        (skewed.as_str(), "rotation", "10", "skewed"),
+        (skewed.as_str(), "flipH", "true", "skewed"),
+        (unsized_shape, "rotation", "10", "no width"),
+        (bare, "flipV", "true", "with a geometry"),
+    ] {
+        for file in presentations(&with(source)) {
+            assert!(!has(&file, SHAPE, "rotation"));
+            let error = file.apply(set(SHAPE, &[(key, value)])).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert!(error.to_string().contains(reason), "{error}");
+        }
+    }
+}
+
 #[test]
 fn pictures_store_the_mirror_and_half_turn_impress_reads() {
     for file in presentations(FLAT) {

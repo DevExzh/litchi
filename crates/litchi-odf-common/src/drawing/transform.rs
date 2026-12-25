@@ -1,5 +1,13 @@
 //! Turns and moves in `draw:transform`.
 
+/// Skews in radians and scales off one by less than this are rounding noise.
+///
+/// LibreOffice splits a matrix into a skew, a turn and a move and writes what
+/// is left of the skew, about 1e-16. A millionth moves the far end of a drawing
+/// of three metres by three micrometres, less than the hundredth of a
+/// millimetre in which LibreOffice keeps positions.
+pub const NOISE: f64 = 1e-6;
+
 /// The turn about the origin and the move that a transform list amounts to.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
@@ -10,8 +18,8 @@ pub struct Motion {
 }
 
 impl Motion {
-    /// Read a list of rotations and translations. A list that skews, scales
-    /// or uses a matrix is no such motion. LibreOffice writes a rotation as
+    /// Read a list of rotations and translations. A list that uses a matrix or
+    /// skews or scales by more than [`NOISE`] is no such motion. LibreOffice writes a rotation as
     /// counterclockwise radians without a unit.
     #[must_use]
     pub fn parse(transform: &str, length: fn(&str) -> Option<f64>) -> Option<Self> {
@@ -38,7 +46,13 @@ impl Motion {
                     motion.offset[0] += length(first)?;
                     motion.offset[1] += arguments.next().map_or(Some(0.0), length)?;
                 },
-                "skewX" | "skewY" if radians(first)? == 0.0 => {},
+                "skewX" | "skewY" if radians(first)?.abs() < NOISE => {},
+                "scale" => {
+                    let one = |s: &str| s.parse().is_ok_and(|v: f64| (v - 1.0).abs() < NOISE);
+                    if !one(first) || !arguments.next().is_none_or(one) {
+                        return None;
+                    }
+                },
                 _ => return None,
             }
             if arguments.next().is_some() {
@@ -85,8 +99,31 @@ mod tests {
         let motion = read("translate(3cm,4cm), rotate(-90deg)").unwrap();
         assert!((motion.offset[0] + 4.0).abs() < 1e-12 && (motion.offset[1] - 3.0).abs() < 1e-12);
         assert!(read("skewX (0) translate (1cm)").is_some());
+        // As LibreOffice writes it, and the same noise in a scale and a turn.
+        let motion = |s| {
+            let Motion { clockwise, offset } = read(s).unwrap();
+            [clockwise, offset[0], offset[1]]
+        };
+        assert_eq!(
+            motion("skewX (6.37524820311468E-017) rotate (-2.35619449019235) translate (3cm 4cm)"),
+            [2.35619449019235, 3.0, 4.0]
+        );
+        for noise in [
+            "skewX (-8.2E-017) skewY (-0)",
+            "scale (0.9999999)",
+            "scale (1 1.0000001) rotate (-0)",
+        ] {
+            let text = format!("{noise} translate (3cm 4cm)");
+            let [clockwise, ..] = motion(&text);
+            assert_eq!(clockwise, 0.0, "{noise}");
+        }
         for other in [
             "skewX (0.1)",
+            "skewX (0.00001)",
+            "scale (1.0001)",
+            "scale (1 -1)",
+            "scale (-0)",
+            "scale (1 1 1)",
             "scale (2)",
             "rotate (x)",
             "translate (1cm 2cm 3cm)",
