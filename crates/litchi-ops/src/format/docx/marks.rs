@@ -200,6 +200,19 @@ fn breaks(paragraph: &Value) -> Result<Vec<(RunBreakType, usize)>> {
     Ok(found)
 }
 
+impl Node<'_> {
+    /// The type of each break of a paragraph, `None` for a line break.
+    pub(crate) fn break_types(&self) -> Result<Vec<Option<&'static str>>> {
+        let types = breaks(&self.value)?.into_iter();
+        Ok(types
+            .map(|(kind, _)| match kind {
+                RunBreakType::TextWrapping => None,
+                kind => Some(break_token(kind)),
+            })
+            .collect())
+    }
+}
+
 fn pick(len: usize, select: &Select<'_>) -> Option<Option<usize>> {
     Some(match *select {
         Select::None => (len > 0).then_some(0),

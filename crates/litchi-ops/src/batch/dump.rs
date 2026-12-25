@@ -382,6 +382,8 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
+    #[cfg(feature = "docx")]
+    docx_breaks: docx::Breaks,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     omitted_rtf_pictures: bool,
@@ -447,6 +449,8 @@ impl Out {
             format,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
+            #[cfg(feature = "docx")]
+            docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             omitted_rtf_pictures: false,
@@ -1738,6 +1742,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "docx")]
+    docx::Breaks::note(out, paragraph, path, &rebuilt)?;
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.

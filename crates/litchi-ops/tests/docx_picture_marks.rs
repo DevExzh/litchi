@@ -4,7 +4,7 @@
 #![cfg(feature = "docx")]
 
 use litchi_core::FileFormat;
-use litchi_ops::{Code, File, Key, NewNode, Props};
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props};
 
 /// A 4x2 PNG.
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
@@ -259,4 +259,21 @@ fn a_new_level_runs_right_to_left() {
     let error = try_add(&file, levels, "level", &both).unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
     assert_eq!(error.property_wire(), Some("direction"));
+}
+
+#[test]
+fn a_dump_keeps_the_types_of_breaks() {
+    let mut file = sample();
+    for kind in ["line", "page", "column"] {
+        file = add(&file, "/body/p[1]", "break", &[("breakType", kind)]);
+    }
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty());
+    let blank = litchi_ops::create(FileFormat::Docx).unwrap();
+    let replayed = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (index, kind) in ["textWrapping", "page", "column"].into_iter().enumerate() {
+        let path = format!("/body/p[1]/break[{}]", index + 1);
+        let read = value(replayed.file(), &path, "breakType");
+        assert_eq!(read.as_deref(), Some(kind));
+    }
 }
