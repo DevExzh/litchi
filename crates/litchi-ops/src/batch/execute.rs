@@ -499,7 +499,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    group.apply(edit, options, index, &mut results)?;
+                    group.apply(edit, options, index, results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
