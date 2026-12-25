@@ -302,26 +302,23 @@ impl Docx {
         let Some((mark, index, part)) = find(self, 0)? else {
             return Ok(None);
         };
-        // Each header names its own relationship to the picture.
-        let picture = |part: &str, id: &str| {
+        let package = match (&mark.image_id, self.owner()) {
+            (None, _) => None,
             // Every dump has the owning package by now.
-            let package = match self.owner() {
-                DocxOwner::Eager(package) => package.clone(),
-                DocxOwner::Source(package) => self.promoted(package)?,
-            };
-            Ok::<_, Error>(package.related_part_payload(Some(part), id)?)
+            (_, DocxOwner::Eager(package)) => Some(package.clone()),
+            (_, DocxOwner::Source(package)) => Some(self.promoted(package)?),
         };
-        let bytes = match &mark.image_id {
-            Some(id) => picture(part, id)?,
-            None => None,
+        // Each header names its own relationship to the picture.
+        let picture = |part: &str, id: &Option<String>| match (&package, id) {
+            (Some(package), Some(id)) => package.related_part_payload(Some(part), id),
+            _ => Ok(None),
         };
+        let bytes = picture(part, &mark.image_id)?;
         let mut others = false;
         let mut next = index + 1;
         while !others && let Some((mut other, index, part)) = find(self, next)? {
-            if mark.image_id.is_some()
-                && let Some(id) = &other.image_id
-            {
-                others = picture(part, id)? != bytes;
+            others = picture(part, &other.image_id)? != bytes;
+            if other.image_id.is_some() {
                 other.image_id.clone_from(&mark.image_id);
             }
             others |= other != mark;

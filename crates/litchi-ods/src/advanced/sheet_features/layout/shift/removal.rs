@@ -113,11 +113,12 @@ impl Grid<'_> {
                 });
                 let name = words.next().filter(|_| procedure).unwrap_or_default();
                 let end = name.find('(').unwrap_or(name.len());
-                let mut line = std::borrow::Cow::Borrowed(line);
-                if name[..end] == *self.sheet {
-                    line = line.replacen(self.sheet, "", 1).into();
-                }
-                self.mentioned(&line)
+                let at = line.find(name).filter(|_| name[..end] == *self.sheet);
+                let (before, after) = match at {
+                    Some(at) => (&line[..at], &line[at + end..]),
+                    None => (line, ""),
+                };
+                self.mentioned(before) || self.mentioned(after)
             });
             if named {
                 return true;

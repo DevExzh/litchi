@@ -1833,29 +1833,26 @@ fn set_cf(
         }
         merge_style(&mut style, &request.style);
     }
-    let ranges = match &request.ranges {
-        Some(ranges) => ranges.clone(),
-        None => current
-            .format
-            .target_range_addresses
-            .iter()
-            .filter_map(|range| sf::parse_address(range).map(|(_, rect)| rect))
-            .collect(),
-    };
+    let held: Vec<Rect> = current
+        .format
+        .target_range_addresses
+        .iter()
+        .filter_map(|range| sf::parse_address(range).map(|(_, rect)| rect))
+        .collect();
+    let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let mut format = state.format(&name, &ranges)?;
+    let mut format = state.format(&name, ranges)?;
     // A rule the request leaves alone keeps its spelling and its base cell.
-    if request.ranges.is_none()
-        && let Some(before) = CfState::of(current)
-        && before
-            .format(&name, &ranges)
-            .is_ok_and(|before| before == format)
-    {
-        format.rules.clone_from(&current.format.rules);
+    let kept = *ranges == held
+        && CfState::of(current)
+            .and_then(|before| before.format(&name, ranges).ok())
+            .is_some_and(|before| before == format);
+    if kept {
+        format = current.format.clone();
     }
     let index = feature.index as usize;
     publish(file, limits, |edit| {
-        if format == current.format && style == current.style {
+        if kept && style == current.style {
             return Ok(());
         }
         edit.set_sheet_format(&name, index, &format, &style)

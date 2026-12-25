@@ -1142,13 +1142,11 @@ impl crate::Worksheet {
                     Source::Future(r) => [r.formula1_tokens(), r.formula2_tokens()],
                 };
                 let (row, column) = corner(ranges);
-                let origins = std::iter::once((row.into(), column.into()))
-                    .chain(
-                        ranges
-                            .iter()
-                            .map(|v| (v.last_row().into(), v.last_column().into())),
-                    )
-                    .collect::<Vec<_>>();
+                let mut origins = Vec::with_capacity(ranges.len() + 1);
+                origins.push((row.into(), column.into()));
+                for range in ranges.iter() {
+                    origins.push((range.last_row().into(), range.last_column().into()));
+                }
                 if crate::formula_expr::rule_needs_separate_origins(&operands, &origins, ctx) {
                     split_ranges.insert(canonical(ranges));
                 }
@@ -1441,12 +1439,13 @@ struct FormulaOrigin<'a> {
 
 /// The cell a conditional format's relative references count from: the
 /// smallest row and column over all its ranges.
+#[inline(never)]
 fn corner(ranges: &[crate::ConditionalFormatRange]) -> (u16, u8) {
-    ranges
+    let cells = ranges
         .iter()
-        .map(|range| (range.first_row(), range.first_column()))
-        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
-        .unwrap_or_default()
+        .map(|range| (range.first_row().into(), range.first_column().into()));
+    let (row, column) = litchi_sheet::formula::rule_origin(cells).unwrap_or_default();
+    (row as u16, column as u8)
 }
 
 impl<'a> FormulaOrigin<'a> {

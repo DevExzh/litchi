@@ -7,9 +7,14 @@
 use super::{Cell, Error, Result, SemanticLimits, part_edit_options, unsupported, xlsx};
 use litchi_xlsx::Cell as Stored;
 
+#[inline(never)]
+fn stored(grid: &xlsx::Worksheet, at: Cell) -> Result<Option<&Stored>> {
+    Ok(grid.cell(at)?.stored())
+}
+
 /// The text a header cell shows; empty for a cell without content.
 pub(super) fn shown(grid: &xlsx::Worksheet, at: Cell, date_1904: bool) -> Result<String> {
-    let Some(cell) = grid.cell(at)?.stored() else {
+    let Some(cell) = stored(grid, at)? else {
         return Ok(String::new());
     };
     let format = grid.style(at)?.map(|s| s.format()).transpose()?;
@@ -43,7 +48,7 @@ pub(in crate::format::xlsx) fn follow(
         let at =
             Cell::at(start.row().get(), start.column().get() + offset).map_err(|_| missing())?;
         let text = shown(&grid, at, date_1904)?;
-        let formula = match grid.cell(at)?.stored() {
+        let formula = match stored(&grid, at)? {
             Some(Stored::Formula(formula)) => Some(formula.cached().is_some()),
             _ => None,
         };
@@ -91,7 +96,7 @@ pub(in crate::format::xlsx) fn follow(
     let mut write = false;
     for (at, name) in cells.into_iter().zip(names) {
         // Rich text that already matches keeps its runs.
-        if !matches!(grid.cell(at)?.stored(),
+        if !matches!(stored(&grid, at)?,
             Some(Stored::Value(xlsx::Value::Text(text))) if *text.as_str() == name)
         {
             target.set(at, xlsx::Content::from(name.as_str()))?;

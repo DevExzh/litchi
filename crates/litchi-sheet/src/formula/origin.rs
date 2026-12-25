@@ -7,9 +7,16 @@ use super::{Expr, MAX_COLUMN, MAX_ROW, Target};
 /// its areas. Excel uses this corner of the enclosing box even when no area
 /// holds it.
 pub fn rule_origin(first_cells: impl IntoIterator<Item = (u32, u32)>) -> Option<(u32, u32)> {
-    first_cells
-        .into_iter()
-        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+    corner(&mut first_cells.into_iter())
+}
+
+// One compiled loop for every caller.
+fn corner(cells: &mut dyn Iterator<Item = (u32, u32)>) -> Option<(u32, u32)> {
+    let mut corner = cells.next()?;
+    for (row, column) in cells {
+        corner = (corner.0.min(row), corner.1.min(column));
+    }
+    Some(corner)
 }
 
 /// Restate a rule's formula for another origin: relative references move

@@ -29,71 +29,80 @@ pub(super) fn token(text: &str) -> Result<String> {
     Ok(out)
 }
 
-fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '.')
+/// Whether a byte can be part of an unquoted name. Letters beyond ASCII can.
+fn is_name(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.') || !b.is_ascii()
+}
+
+/// The length of the start of `text` that holds only names and `others`.
+fn run(text: &str, others: &[u8]) -> usize {
+    let mut bytes = text.bytes();
+    bytes
+        .position(|b| !is_name(b) && !others.contains(&b))
+        .unwrap_or(text.len())
 }
 
 #[cold]
 fn sheet_references(out: &mut String, text: &str) -> Result<()> {
     let mut rest = text;
-    while let Some(c) = rest.chars().next() {
+    while let Some(&c) = rest.as_bytes().first() {
         // Strings and bracketed references stay; a quoted sheet name or a
         // word can be the start of a reference.
         let end = match c {
-            '"' | '\'' => quoted(rest, c),
-            '[' => rest.find(']').map_or(rest.len(), |i| i + 1),
-            '#' => rest.find(['!', '?', '/']).map_or(rest.len(), |i| i + 1),
-            c if is_name(c) => rest.find(|c| !is_name(c)).unwrap_or(rest.len()),
-            c => c.len_utf8(),
+            b'"' | b'\'' => closing(rest, c, true),
+            b'[' => closing(rest, b']', false),
+            b'#' => (1 + run(&rest[1..], b"/") + 1).min(rest.len()),
+            c if is_name(c) => run(rest, b""),
+            _ => 1,
         };
         let (word, after) = rest.split_at(end);
         // The end of a range before `!` is an intersection.
-        let sheet = (c == '\'' || is_name(c)) && !out.ends_with(':');
+        let sheet = (c == b'\'' || is_name(c)) && !out.ends_with(':');
         rest = after;
         let Some(area) = after.strip_prefix('!').filter(|_| sheet) else {
             out.push_str(word);
             continue;
         };
-        let end = area
-            .find(|c: char| !(is_name(c) || matches!(c, '$' | ':')))
-            .unwrap_or(area.len());
-        let (area, after) = area.split_at(end);
-        let mut corners = area.splitn(2, ':');
-        let first = corners.next().unwrap_or_default();
-        let last = corners.next();
-        let cell = |text: &str| litchi_sheet::Cell::from_a1(&text.replace('$', "")).is_ok();
-        if after.starts_with('(') || !cell(first) || last.is_some_and(|last| !cell(last)) {
+        let (area, after) = area.split_at(run(area, b"$:"));
+        let (first, last) = match area.split_once(':') {
+            Some((first, last)) => (first, last),
+            None => (area, ""),
+        };
+        let mut cells = [first, last]
+            .into_iter()
+            .take(if area.contains(':') { 2 } else { 1 });
+        if after.starts_with('(')
+            || !cells.all(|cell| litchi_sheet::Cell::from_a1(&cell.replace('$', "")).is_ok())
+        {
             return Err(super::refusal(
                 Code::UnsupportedProperty,
                 "write a reference to another sheet as [$Sheet1.A2] or [$Sheet1.A2:.B3]",
             ));
         }
-        let plain =
-            c == '\'' || c.is_alphabetic() && word.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let plain = c == b'\'' || !c.is_ascii_digit() && c != b'_' && !word.contains('.');
         let quote = if plain { "" } else { "'" };
-        out.push_str("[$");
-        for part in [quote, word, quote, ".", first] {
+        let corner = if last.is_empty() { "" } else { ":." };
+        for part in ["[$", quote, word, quote, ".", first, corner, last, "]"] {
             out.push_str(part);
         }
-        if let Some(last) = last {
-            out.push_str(":.");
-            out.push_str(last);
-        }
-        out.push(']');
         rest = after;
     }
     Ok(())
 }
 
-/// The end of a string or a quoted name; a doubled quote stands for one.
-fn quoted(text: &str, quote: char) -> usize {
-    let mut from = 1;
-    while let Some(i) = text[from..].find(quote) {
-        from += i + 1;
-        if !text[from..].starts_with(quote) {
-            return from;
+/// The length of a string, quoted name or bracketed reference at the start
+/// of `text`; a doubled quote stands for one.
+fn closing(text: &str, mark: u8, doubled: bool) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = 1;
+    while at < bytes.len() {
+        if bytes[at] == mark {
+            at += 1;
+            if !doubled || bytes.get(at) != Some(&mark) {
+                return at;
+            }
         }
-        from += 1;
+        at += 1;
     }
     text.len()
 }
