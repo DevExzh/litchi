@@ -24,7 +24,7 @@ impl Edit {
             let spent = if extends { 0 } else { self.snapshot_bytes };
             let budget = self.limits.max_snapshot_bytes().saturating_sub(spent);
             let run = Run::new(handle, self.limits.with_snapshot_budget(budget), first)?;
-            self.begin(RunState::DataBars(Box::new(run), extends));
+            self.begin(RunState::DataBars(Box::new(run), extends))?;
         }
         match &mut self.pending {
             RunState::DataBars(run, _) => Ok(run),

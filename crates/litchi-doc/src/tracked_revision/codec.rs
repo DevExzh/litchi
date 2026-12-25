@@ -732,8 +732,14 @@ pub(super) fn papx_storage_size(len: usize) -> Result<usize> {
 pub(super) fn build_papx_page(runs: &[PapxRun]) -> Result<Vec<u8>> {
     let mut page = vec![0u8; 512];
     let n = runs.len();
+    let mut previous = u32::MAX;
     for (i, run) in runs.iter().enumerate() {
-        page[i * 4..i * 4 + 4].copy_from_slice(&run.start.to_le_bytes());
+        // A run ends right after its paragraph mark. LibreOffice gives the
+        // properties of a longer run to the next paragraph as well, so a gap
+        // in the text storage belongs to the run after it.
+        let start = run.start.min(previous);
+        page[i * 4..i * 4 + 4].copy_from_slice(&start.to_le_bytes());
+        previous = run.end;
     }
     page[n * 4..n * 4 + 4].copy_from_slice(&runs[n - 1].end.to_le_bytes());
     page[511] = u8::try_from(n).map_err(|_| corrupted("too many PAPX entries"))?;

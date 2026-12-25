@@ -4058,10 +4058,26 @@ fn validate_sheet_removal_positions(
     Ok((remaining, removed))
 }
 
+/// The drawing part that `relationship` names, when it shows nothing and
+/// refers to nothing: what stays after the last object of a sheet is removed.
+fn empty_drawing(
+    package: &litchi_opc::OpcPackage,
+    relationship: &litchi_opc::rel::Relationship,
+) -> Result<Option<PackURI>> {
+    if relationship.reltype() != litchi_opc::constants::relationship_type::DRAWING {
+        return Ok(None);
+    }
+    let drawing = package.get_part(&canonical_sheet_removal_target(package, relationship)?)?;
+    let empty = drawing.rels().iter().next().is_none()
+        && litchi_spreadsheet_drawing::objects::is_empty(drawing.blob());
+    Ok(empty.then(|| drawing.partname().clone()))
+}
+
 /// Resolve the physical parts a tab removal is allowed to delete.
 ///
-/// A sheet root is a modeled owner.  The only modeled internal child is its
-/// exclusive worksheet binary-index part.  Every other internal outgoing edge
+/// A sheet root is a modeled owner.  The modeled internal children are its
+/// exclusive worksheet binary-index part and a drawing part without objects.
+/// Every other internal outgoing edge
 /// would lose content unless a format-specific cascade or detach operation is
 /// available, so it is refused before any candidate package is mutated.
 fn modeled_sheet_removal_parts(
@@ -4132,6 +4148,10 @@ fn modeled_sheet_removal_parts(
                 }
                 index_relationship = Some(relationship);
             } else if relationship.target_mode() == litchi_opc::TargetMode::Internal {
+                if let Some(drawing) = empty_drawing(package, relationship)? {
+                    modeled.insert(drawing);
+                    continue;
+                }
                 return Err(Error::refused(
                     litchi_core::edit::RefusalKind::UnsupportedContent,
                     "edit",
@@ -4230,8 +4250,13 @@ fn modeled_sheet_removal_parts(
                 selected_rel_ids
                     .iter()
                     .any(|selected_id| selected_id == relationship.r_id())
-            } else if target_is_index && source_is_root {
-                relationship.reltype() == crate::binary_index::BINARY_INDEX_RELATIONSHIP
+            } else if source_is_root && !target_is_root {
+                let expected = if target_is_index {
+                    crate::binary_index::BINARY_INDEX_RELATIONSHIP
+                } else {
+                    litchi_opc::constants::relationship_type::DRAWING
+                };
+                relationship.reltype() == expected
             } else {
                 false
             };

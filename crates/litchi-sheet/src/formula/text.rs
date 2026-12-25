@@ -786,33 +786,7 @@ pub fn number(value: f64) -> String {
 /// Whether a sheet name must be quoted in a reference prefix.
 #[must_use]
 pub fn needs_quotes(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return true;
-    };
-    if first.is_ascii_digit() || !(first.is_alphabetic() || first == '_') {
-        return true;
-    }
-    if name
-        .chars()
-        .any(|c| !(c.is_alphanumeric() || c == '_' || c == '.'))
-    {
-        return true;
-    }
-    // A name that reads as a cell reference or an R1C1 reference.
-    let mut probe = Parser {
-        chars: name.chars().collect(),
-        position: 0,
-        depth: 0,
-        height: 0,
-    };
-    if matches!(probe.cell_part(), Some(Part::Cell(_))) && probe.position == probe.chars.len() {
-        return true;
-    }
-    let upper = name.to_ascii_uppercase();
-    upper.starts_with('R') && upper[1..].chars().all(|c| c.is_ascii_digit() || c == 'C')
-        || upper == "TRUE"
-        || upper == "FALSE"
+    litchi_core::selector::sheet_name_needs_quotes(name)
 }
 
 fn quote_into(out: &mut String, text: &str) {

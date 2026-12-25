@@ -1,4 +1,4 @@
-//! Worksheet pictures and shapes of an XLSB package: read, add, move and
+//! Worksheet pictures, shapes and charts of an XLSB package: read, add, move and
 //! remove.
 //!
 //! An XLSB worksheet's Drawings part is the same SpreadsheetML drawing XML
@@ -12,7 +12,9 @@
 //! `xdr:pic`; [`Edit::add_shape`] stages an `xdr:sp` with a preset geometry,
 //! fill, outline and text; [`Edit::set`] changes the placement, names,
 //! rotation and flips of an element in place; and [`Edit::remove`] deletes
-//! an element's anchor with the parts only it refers to. The drawing part
+//! an element's anchor with the parts only it refers to.
+//! [`Edit::add_chart`], [`Edit::replace_chart`], [`Edit::move_chart`] and
+//! [`Edit::remove_chart`] do the same for charts. The drawing part
 //! (and the worksheet's `BrtDrawing`) is created with the first object.
 //! [`Edit::commit`] returns a [`Commit`] with the new package, the
 //! reversible [`Patch`] and the [`Diagnostics`];
@@ -55,11 +57,13 @@ use crate::part_edit::{
 };
 use crate::raw::{Encoder, kind};
 
+mod chart;
 mod picture;
 
 family!("drawing");
 snapshot_options!("drawing");
 
+pub use chart::MAX_CHARTS;
 pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
@@ -207,7 +211,8 @@ pub(crate) fn source_elements(
 }
 
 /// A chart a worksheet drawing hosts: its frame's placement and name, and
-/// the chart part's DrawingML (`c:chartSpace`) markup.
+/// the chart part's markup (`c:chartSpace`, or `cx:chartSpace` for an
+/// extended chart).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ChartPart {
@@ -228,7 +233,7 @@ pub(crate) fn eager_charts(package: &OpcPackage, worksheet: &PackURI) -> Result<
     let part = package.get_part(&drawing)?;
     let mut charts = Vec::new();
     let limits = Limits::from_source_limits(package.read_limits());
-    for frame in objects::chart_frames(part.blob(), part.rels(), &limits)? {
+    for frame in objects::every_chart_frame(part.blob(), part.rels(), &limits)? {
         charts.push(ChartPart {
             placement: frame.placement,
             name: frame.name,
@@ -246,7 +251,7 @@ pub(crate) fn eager_has_charts(package: &OpcPackage, worksheet: &PackURI) -> Res
     };
     let part = package.get_part(&drawing)?;
     let limits = Limits::from_source_limits(package.read_limits());
-    Ok(!objects::chart_frames(part.blob(), part.rels(), &limits)?.is_empty())
+    Ok(!objects::every_chart_frame(part.blob(), part.rels(), &limits)?.is_empty())
 }
 
 /// Whether a worksheet part's drawing in a source-backed package hosts a
@@ -278,7 +283,11 @@ fn source_frames(
         ));
     }
     let data = part.data()?;
-    Ok(objects::chart_frames(data.as_bytes(), part.rels(), limits)?)
+    Ok(objects::every_chart_frame(
+        data.as_bytes(),
+        part.rels(),
+        limits,
+    )?)
 }
 
 /// The charts of a worksheet part's drawing in a source-backed package.
@@ -323,6 +332,7 @@ impl Package {
         Ok(Edit {
             staged: Staged::of_package(self)?,
             options,
+            appended: None,
         })
     }
 
@@ -344,6 +354,7 @@ impl Package {
 pub struct Edit {
     staged: Staged,
     options: EditOptions,
+    appended: Option<chart::Appended>,
 }
 
 impl Edit {

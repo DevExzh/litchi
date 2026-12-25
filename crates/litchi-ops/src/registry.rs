@@ -389,9 +389,14 @@ impl<S: Copy + 'static, const N: usize, const A: usize> Table<S, N, A> {
     }
 
     pub(crate) const fn readable(&self) -> [PropSpec; N] {
-        let mut props = [PropSpec::new("", ValueType::Text); N];
+        self.leading()
+    }
+
+    /// The first `M` entries of [`Self::readable`].
+    pub(crate) const fn leading<const M: usize>(&self) -> [PropSpec; M] {
+        let mut props = [PropSpec::new("", ValueType::Text); M];
         let mut i = 0;
-        while i < N {
+        while i < M {
             props[i] = self.entries[i].readable();
             i += 1;
         }
