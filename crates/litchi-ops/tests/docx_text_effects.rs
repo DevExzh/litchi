@@ -462,6 +462,7 @@ fn finds_stories_and_text_boxes_use_the_new_style_for_none() {
     let mut file = styled();
     file = add(&file, "/", "header", &[("text", "part")]);
     file = add(&file, "/body/p[1]", "footnote", &[("text", "note")]);
+    file = add(&file, "/body", "textbox", &[("text", "box")]);
     for (key, ..) in VALUES {
         for pair in [
             [("rStyle", "LoudChar"), (key, "none")],
@@ -473,7 +474,7 @@ fn finds_stories_and_text_boxes_use_the_new_style_for_none() {
             let run = "/body/p[1]/r[2]";
             assert_eq!(value(&found, run, key).as_deref(), covered(key), "{key}");
         }
-        for part in ["/header[1]", "/footnotes/footnote[1]"] {
+        for part in ["/header[1]", "/footnotes/footnote[1]", "/body/textbox[1]"] {
             let paragraph = format!("{part}/p[1]");
             let run = format!("{paragraph}/r[1]");
             for pair in [
@@ -482,6 +483,9 @@ fn finds_stories_and_text_boxes_use_the_new_style_for_none() {
             ] {
                 let off = file.set(&paragraph, props(&pair)).unwrap();
                 assert_eq!(value(&off, &run, key).as_deref(), covered(key), "{key}");
+            }
+            if part.contains("textbox") {
+                continue;
             }
             for pair in [
                 [("rStyle", "LoudChar"), (key, "none")],
