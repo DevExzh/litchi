@@ -52,7 +52,7 @@ impl CharacterEffect {
         }
     }
 
-    pub(super) const fn opcodes(self) -> &'static [u16] {
+    pub(crate) const fn opcodes(self) -> &'static [u16] {
         match self {
             Self::Strike => &[op::SPRM_C_F_STRIKE],
             Self::DoubleStrike => &[op::SPRM_C_F_D_STRIKE],

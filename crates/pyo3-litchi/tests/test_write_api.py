@@ -504,8 +504,9 @@ class PptxVerbTests(WriteAssertions):
 
     def test_slides(self) -> None:
         self.assertEqual((str(self.first), str(self.second)), ("/slide[1]", "/slide[2]"))
-        error = raised(lambda: L.create(F.Pptx).add("/", K.Slide))
-        self.assertError(error, L.PropertyError, E.MissingProperty)
+        # A slide needs no layout name.
+        _, blank = L.create(F.Pptx).add("/", K.Slide)
+        self.assertEqual(str(blank), "/slide[1]")
         names = self.slide_names(self.file)
         self.assertEqual(self.slide_names(self.file.move("/slide[2]", index=0)), names[::-1])
         self.assertEqual(self.slide_names(self.file.swap("/slide[1]", "/slide[2]")), names[::-1])

@@ -335,6 +335,8 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
         })
         && key != name.as_str()
+        // A repeated chart key already names the later assignment exactly.
+        && !props.iter().any(|(k, _)| k.as_str() == key)
     {
         return err.with_property_wire(name.as_str());
     }
@@ -371,7 +373,7 @@ fn canonical(kind: Kind, key: &str) -> &str {
         Kind::Hyperlink => lookup!(HYPERLINK_WRITE_TABLE),
         Kind::Chart => lookup!(CHART_WRITE_TABLE),
         Kind::Presentation => lookup!(SETTINGS),
-        Kind::Theme => lookup!(THEME_WRITE_TABLE),
+        Kind::Theme => THEME_WRITE_TABLE.name(key),
         Kind::Equation => lookup!(EQUATION_WRITE_TABLE),
         Kind::Slide => SLIDE_WRITE_TABLE.name(key),
         Kind::Audio | Kind::Video | Kind::Media => lookup!(MEDIA_WRITE_TABLE),
@@ -479,6 +481,12 @@ impl Request {
                 .iter()
                 .any(|field: &Field<'_>| field.key.eq_ignore_ascii_case(key))
             {
+                if kind == Kind::Chart {
+                    return Err(crate::format::chart::Assigned::duplicate(
+                        key,
+                        name.as_str(),
+                    ));
+                }
                 return Err(error(
                     Code::InvalidArgument,
                     "a property was assigned more than once",
@@ -571,7 +579,7 @@ impl Request {
                     ) {
                         return Err(error(
                             Code::UnsupportedProperty,
-                            "the element has no such property",
+                            "set this cell property separately from replacement text",
                         )
                         .with_property_wire(name.to_owned()));
                     }

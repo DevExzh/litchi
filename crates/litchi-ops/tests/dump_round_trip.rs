@@ -333,7 +333,8 @@ fn workbook_dumps_leave_out_the_formatted_display() {
 /// Formats without a dump plan refuse with a typed error naming the format.
 #[test]
 fn unplanned_formats_refuse() {
-    for format in [FileFormat::Odp, FileFormat::Ppt, FileFormat::Odg] {
+    {
+        let format = FileFormat::Odg;
         let error = litchi_ops::create(format).unwrap().dump().unwrap_err();
         assert_eq!(
             error.code(),

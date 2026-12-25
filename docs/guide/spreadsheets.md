@@ -115,6 +115,41 @@ to rename it. If you supply both, use the same name. Litchi checks formulas
 for both the old and new names. A matching sheet name or text inside a
 formula string can also prevent a rename.
 
+## Sorting XLSX rows
+
+Set `sort=B desc,C` on `/Sheet1/A1:D50` to order the rows by column B
+from highest to lowest, then by column C from lowest to highest. Add
+`sortHeader=true` to keep the first row in place. A sheet path uses the
+stored cells' extent and assumes a header when the sheet has an auto-filter.
+A range includes its first row by default. For a table, select its entire
+data range, excluding the header and totals.
+
+Hidden rows, including rows excluded by a filter, keep their positions.
+Visible rows with equal keys retain their original order. Numbers and dates
+sort together. Text comparisons ignore case and compare base letters before
+accents. Punctuation and locale-specific ordering can differ from Excel.
+Blanks come last in either direction. If a formula used as a key has no
+cached result, recalculate and save the workbook before sorting.
+
+Values, styles, cached results, notes, comment threads, hyperlinks and
+validation rules follow their cells. Relative references in moved formulas
+adjust to the new location. Row heights move only when the selection covers
+all stored cells in those rows. Cell-bound pictures, shapes and charts that
+fit in one row follow it. The command warns once if a drawing spans rows or
+its anchor cannot move safely.
+
+A sort is refused if it would tear apart a validation rule whose formula has
+relative references, because the cell that the formula counts from would
+no longer be certain. Merged cells and shared or array formulas in the
+selection are refused too.
+
+Formulas outside the selection, fixed-position drawings, conditional formats,
+sparklines, protected ranges, ignored errors and cell watches keep their
+addresses.
+The saved `sort` value reads back as `B:desc,C:asc`. Reapply it to sort
+again after editing the data. Set `sort=none` or pass an empty `sort`
+value to clear the saved setting without rearranging the rows.
+
 ## XLSX column widths
 
 Set `autofit=true` on a column such as `/Sheet1/col[B]` to estimate its width
@@ -196,6 +231,44 @@ Choose either a fixed `width` or `autofit=true` in one edit.
 Set `numberformat` on a column to change its default Excel format code.
 Existing cells keep their individual formats.
 
+## XLS worksheet filters
+
+Set `autoFilter` on a worksheet to an A1 range such as `B2:D50`. Use
+`true` for the used range and `false` or `none` to remove the filter.
+The first row contains the headings. Resize a range with active criteria
+on its `autofilter` node to keep the conditions on their column offsets.
+
+To filter the data, add an `autofilter` with `range=B2:D50`, or set
+criteria on `/Sheet1/autofilter`. Column offsets start at zero, so
+`criteria0.contains=West` and `criteria2.gte=50` keep rows where column
+B contains West and column D is at least 50. A filter uses stored cell
+values, including the stored results of formulas. A row that depends on a
+formula without a stored result stays as it is, and the command warns with
+the number of such rows.
+
+- Compare with `equals`, `notEquals`, `gt`, `gte`, `lt` or `lte`.
+- Match text with `contains`, `doesNotContain`, `beginsWith` or `endsWith`.
+- Use `between=10,20` for an inclusive interval or `notBetween=10,20`
+  for values outside it. Two separate comparisons on one column match
+  if either holds.
+- Use `top`, `bottom`, `topPercent` or `bottomPercent` for numeric rankings.
+  Use `blanks=true` or `nonBlanks=true` to test for empty cells.
+- `notEquals` and `doesNotContain` also show empty cells. Add a second
+  condition to hide them: `["and","notEquals=Red","nonBlanks=true"]`.
+- Give dates as serial numbers: `criteria0.gte=45296` for 2024-01-05.
+
+Read back `criteria0`, `criteria1` and so on. A single condition uses
+`operator=value`, with Excel wildcards for text matches. Two conditions
+use a JSON string such as `["and","gte=10","lte=20"]`. You can pass
+either form back to the same key. An empty value such as `criteria0=`
+clears the condition of one column. Extended filters such as color and
+icon filters are read-only.
+
+Changing a condition or the range applies the filter to every row of the
+range. Setting what the filter already holds changes nothing. Use
+`reapply=true` to apply the filter again after cell edits, and
+`reapply=false` to change a condition without showing or hiding rows.
+
 ## XLS merged cells
 
 Set `merge` to `true` on a range such as `/Sheet1/A1:C2`. The top-left
@@ -217,6 +290,8 @@ cell or a range of stored cells can combine `font.name`, `font.size`,
 `font.color`, `font.bold`, `font.italic`, `strike`, `underline` and
 `numberformat` with alignment, fill, border and protection settings.
 Set `quotePrefix` to `true` to mark prefixed text without changing the stored value.
+A range with cells that are not stored accepts `fill` and
+`alignment.horizontal`, which create blank cells, but no font or number format.
 Include the top-left cell when formatting a merged region.
 Use `null` to clear an underline or restore the General number format.
 
@@ -363,7 +438,7 @@ one character at a time. A sheet rename rewrites print titles like any
 other defined name. Layout edits refuse shared parts and conditional or
 duplicate targets.
 
-## XLSX shape and picture effects
+## XLSX and XLSB shape and picture effects
 
 Use these properties when adding or editing a shape or picture, for example
 at `/Sheet1/shape[1]` or `/Sheet1/picture[1]`. Reads report direct effects.
@@ -405,7 +480,7 @@ later classic additions and removals on that sheet are refused. A dump replays
 supported linked bars in priority order and warns once per sheet about skipped
 bars.
 
-## XLS and XLSX pictures
+## XLS, XLSX and XLSB pictures
 
 When adding a worksheet picture or editing a path such as `/Sheet1/picture[1]`,
 use `crop` (alias `srcRect`) with one percentage for all edges, two for vertical
@@ -423,18 +498,18 @@ accept up to 2,048 UTF-16 units. Clearing a link also removes its tooltip.
 
 Reads return numeric crop percentages. Setting `crop=0` removes the crop
 in XLS unless the picture needs to override a workbook default. A picture
-without a crop returns no crop properties in XLS. XLSX reports `0,0,0,0`
-after clearing. Only XLSX supports `opacity` (a fraction from 0 to 1 or a
+without a crop returns no crop properties in XLS. XLSX and XLSB report `0,0,0,0`
+after clearing. Both support `opacity` (a fraction from 0 to 1 or a
 percentage such as `75%`) and `decorative` (whether assistive technology
-should skip the image). XLSX reads return opacity as a fraction.
+should skip the image). Both report opacity as a fraction.
 
 An XLS dump replays embedded PNG and JPEG pictures within the replay limits.
 If several pictures share an image, the first add embeds it. Later adds use a
 `cid:` reference to that image in the workbook. Keep those adds in order.
 The add command uses whole cells for position and size. The dump warns once
 per sheet when it omits pictures, offsets within cells, unsupported links or
-other formatting. An XLSX dump skips pictures and warns once per sheet whose
-drawing references images, including fills and fallbacks.
+other formatting. XLSX and XLSB dumps skip pictures and warn once per sheet
+whose drawing references images, including fills and fallbacks.
 
 ## XLSX and XLSB sparklines
 

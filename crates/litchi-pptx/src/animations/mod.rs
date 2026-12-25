@@ -20,6 +20,8 @@ mod package;
 mod tests;
 
 pub use codec::MAX_TIMING_MILLISECONDS;
+pub use codec::playback::Playback;
+pub(crate) use codec::playback::{NAVIGATION, builds, groups, render, unsupported};
 pub use model::{
     CommonTimeNode, ConditionEvent, ConditionTarget, DiagramBuild, DiagramBuildType, Direction,
     Duration, Effect, EffectInstance, EventFilter, Fill, GraphicBuild, GraphicBuildMode,
@@ -89,10 +91,16 @@ const fn cap_u64(value: u64) -> usize {
     }
 }
 
+// The timing grammar has many distinct diagnostics. Share their construction
+// across the structural and playback readers.
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn limit(kind: crate::error::CodecLimitKind, observed: usize, maximum: usize) -> Error {
     Error::Limit {
         kind: crate::error::LimitKind::Codec(kind),

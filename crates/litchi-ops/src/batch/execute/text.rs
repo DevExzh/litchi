@@ -17,6 +17,18 @@ pub(super) fn add_text_props<'a>(
     {
         return Ok(inline_text_props(props));
     }
+    if format == Some(FileFormat::Ppt) && kind.eq_ignore_ascii_case("slide") {
+        // Native slide insertion converts paragraph marks and retains soft breaks.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Odp)
+        && ["shape", "textbox", "connector", "connection", "line"]
+            .iter()
+            .any(|k| kind.eq_ignore_ascii_case(k))
+    {
+        // The ODP drawing writer accepts one paragraph per line.
+        return Ok(inline_text_props(props));
+    }
     if format == Some(FileFormat::Pptx)
         && ["shape", "textbox", "notes", "placeholder", "ph"]
             .iter()
@@ -32,6 +44,11 @@ pub(super) fn add_text_props<'a>(
         .any(|name| kind.eq_ignore_ascii_case(name))
     {
         return Ok(std::borrow::Cow::Borrowed(props));
+    }
+    if format == Some(FileFormat::Rtf)
+        && (kind.eq_ignore_ascii_case("cell") || kind.eq_ignore_ascii_case("tc"))
+    {
+        return Ok(inline_text_props(props));
     }
     if !kind.eq_ignore_ascii_case("r") && !kind.eq_ignore_ascii_case("run") {
         if !kind.eq_ignore_ascii_case("p") && !kind.eq_ignore_ascii_case("paragraph") {

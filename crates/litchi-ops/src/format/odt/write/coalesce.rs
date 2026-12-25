@@ -321,7 +321,9 @@ impl Run {
             return true;
         }
         // An equal-value check must see the previous set on this paragraph.
-        if (staged.reads_paragraph || staged.frame.is_some())
+        if (staged.reads_paragraph
+            || staged.frame.is_some()
+            || staged.text_properties.effects.double_strike == Some(false))
             && (self.touched.contains_key(&range.start) || self.changed_parent(*id))
         {
             return true;

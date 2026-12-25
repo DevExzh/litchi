@@ -182,6 +182,35 @@ pub(super) static PRESETS: &[(SlideSizeType, i32, i32)] = &[
 ];
 
 impl Ppt {
+    /// The properties that give a new deck this slide size, if it differs.
+    pub(crate) fn replay_size(&self) -> Result<Option<Props<'static>>> {
+        let Some(atom) = self.reader()?.document_atom().ok().flatten() else {
+            return Ok(None);
+        };
+        let (width, height) = (atom.slide_size.width, atom.slide_size.height);
+        let preset = PRESETS
+            .iter()
+            .position(|&preset| preset == (atom.slide_size_type, width, height));
+        let mut props = Props::new();
+        match preset {
+            Some(0) => return Ok(None),
+            Some(index) => props.push(
+                crate::Key::wire("slideSize"),
+                super::spec::SLIDE_SIZE.values()[index],
+            ),
+            None if (width, height) == (PRESETS[0].1, PRESETS[0].2) => return Ok(None),
+            None => {
+                for (key, value) in [("slideWidth", width), ("slideHeight", height)] {
+                    props.push(
+                        crate::Key::wire(key),
+                        super::node::shown(super::node::length(value)),
+                    );
+                }
+            },
+        }
+        Ok(Some(props))
+    }
+
     /// The presentation node, theme path and theme query share one projection.
     pub(super) fn theme(&self) -> Result<Option<&std::sync::Arc<litchi_ppt::theme::Theme>>> {
         let reader = self.reader()?;

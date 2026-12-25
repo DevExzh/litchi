@@ -29,307 +29,34 @@ pub(crate) mod insertion;
 
 use accounting::RetainedAccounting;
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::Arc;
 
-use litchi_opc::{BlobPart, OpcPackage, PackURI, Part, Relationships, TargetMode};
+pub(crate) use litchi_opc::patch::is_referenced;
+use litchi_opc::patch::{
+    PartChange as Delta, PartState as State, PatchError, PublicationPolicy, RelationshipState,
+    optional_part,
+};
+use litchi_opc::{BlobPart, OpcPackage, PackURI};
 use sha2::{Digest as _, Sha256};
 
 use crate::Workbook;
 use crate::package::Package;
 use crate::package::error::{Error, Result};
-use crate::raw::{Kind, Records, kind};
 
-// Compare resolved OPC targets, never the relative spelling on the wire.
-// Include package relationships as well as relationships from other parts.
-fn internal_links(package: &OpcPackage) -> impl Iterator<Item = &litchi_opc::Relationship> {
-    package
-        .rels()
-        .iter()
-        .chain(package.iter_parts().flat_map(|owner| owner.rels().iter()))
-        .filter(|link| !link.is_external())
-}
-
-pub(crate) fn is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.inbound(target).any()
-}
-
-// Ownership uses OPC equivalence. Separately, Calc may show an empty
-// frame or omit the object when a directory name changes case or the
-// relationship includes a literal current-directory component.
-fn renderable_link(
-    package: &OpcPackage,
-    link: &litchi_opc::Relationship,
-    target: &PackURI,
-) -> bool {
-    use litchi_opc::constants::relationship_type as rt;
-    if !matches!(
-        link.reltype(),
-        rt::DRAWING
-            | rt::STRICT_DRAWING
-            | rt::CHART
-            | rt::STRICT_CHART
-            | rt::COMMENTS
-            | rt::STRICT_COMMENTS
-    ) {
-        return true;
-    }
-    if link.target_path().split('/').any(|segment| segment == ".") {
-        return false;
-    }
-    let Some(stored) = package.part_metadata(target) else {
-        return false;
-    };
-    // Calc also requires the exact filename of the binary comments stream.
-    if matches!(link.reltype(), rt::COMMENTS | rt::STRICT_COMMENTS) {
-        return stored.partname().as_str() == target.as_str();
-    }
-    stored.partname().base_uri() == target.base_uri()
-}
-
-/// Existing chart edits operate on the uniquely resolved OPC member. The
-/// additional appearance setters also require a link Calc can render.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LinkPolicy {
-    Exclusive,
-    Renderable,
-}
-
-/// Count incoming links from every owner, even for unloaded worksheets.
-pub(crate) fn exclusively_owned<const N: usize>(
-    package: &OpcPackage,
-    targets: [&PackURI; N],
-    policy: LinkPolicy,
-) -> Result<bool> {
-    let mut seen = [false; N];
-    for link in internal_links(package) {
-        let target = link.target_partname()?;
-        for (index, expected) in targets.iter().enumerate() {
-            if target.is_equivalent_to(expected)
-                && (std::mem::replace(&mut seen[index], true)
-                    || (policy == LinkPolicy::Renderable
-                        && !renderable_link(package, link, &target)))
-            {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(seen.into_iter().all(|found| found))
-}
+mod ownership;
+mod projection;
+mod staged;
+mod worksheet;
+pub(crate) use ownership::{LinkPolicy, exclusively_owned};
+pub(crate) use staged::{Staged, feature_pass, worksheet_uri};
+pub(crate) use worksheet::{Rank, SheetLayout, Unit, record_with_limits, splice};
 
 #[cold]
 pub(crate) fn invalid(message: &'static str) -> Error {
     Error::InvalidFormat(message)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Relationship {
-    id: String,
-    kind: String,
-    target: String,
-    external: bool,
-}
-
-fn relationships(graph: &Relationships) -> Vec<Relationship> {
-    let mut states: Vec<_> = graph
-        .iter()
-        .map(|relationship| Relationship {
-            id: relationship.r_id().to_owned(),
-            kind: relationship.reltype().to_owned(),
-            target: relationship.target_ref().to_owned(),
-            external: relationship.is_external(),
-        })
-        .collect();
-    states.sort_unstable_by(|left, right| left.id.cmp(&right.id));
-    states
-}
-
-fn add_relationships(graph: &mut Relationships, states: &[Relationship]) -> Result<()> {
-    for relationship in states {
-        graph.try_add_relationship(
-            relationship.kind.clone(),
-            relationship.target.clone(),
-            relationship.id.clone(),
-            if relationship.external {
-                TargetMode::External
-            } else {
-                TargetMode::Internal
-            },
-        )?;
-    }
-    Ok(())
-}
-
-/// Whether two relationship collections hold the same relationships, without
-/// allocating.
-fn relationships_equal(left: &Relationships, right: &Relationships) -> bool {
-    left.len() == right.len()
-        && left.iter().all(|relationship| {
-            right.get(relationship.r_id()).is_some_and(|candidate| {
-                candidate.reltype() == relationship.reltype()
-                    && candidate.target_ref() == relationship.target_ref()
-                    && candidate.is_external() == relationship.is_external()
-            })
-        })
-}
-
-/// Whether a typed relationship graph has the captured entries, without
-/// allocating a temporary sorted vector during patch replay.
-fn relationships_match(graph: &Relationships, states: &[Relationship]) -> bool {
-    graph.len() == states.len()
-        && states.iter().all(|state| {
-            graph.get(&state.id).is_some_and(|candidate| {
-                candidate.reltype() == state.kind
-                    && candidate.target_ref() == state.target
-                    && candidate.is_external() == state.external
-            })
-        })
-}
-
-/// One relationship owner's exact semantic and publication state.
-///
-/// OPC relationship members are not ordinary parts: their XML spelling lives
-/// beside the typed edge graph. Keep both views in a patch so a raw edit that
-/// changes only whitespace, attribute order, or another admitted lexical
-/// detail remains an observable, reversible edit.
-/// The admitted source member, or `None` for a deterministic authored
-/// relationship graph. Keeping this as an optional Arc preserves the compact
-/// payload-only state layout while deferring canonical serialization.
 type RelationshipXml = Option<Arc<Vec<u8>>>;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RelationshipState {
-    entries: Vec<Relationship>,
-    xml: RelationshipXml,
-    member_present: bool,
-}
-
-impl RelationshipState {
-    fn read(package: &OpcPackage, owner: &PackURI, graph: &Relationships) -> Result<Self> {
-        let (xml, member_present) =
-            if let Some((xml, member_present)) = package.retained_relationships_xml(owner)? {
-                (Some(xml), member_present)
-            } else if owner.as_str() != "/" && graph.is_empty() {
-                (None, false)
-            } else {
-                (None, owner.as_str() == "/" || !graph.is_empty())
-            };
-        Ok(Self {
-            entries: relationships(graph),
-            xml,
-            member_present,
-        })
-    }
-
-    fn matches(
-        &self,
-        package: &OpcPackage,
-        owner: &PackURI,
-        graph: &Relationships,
-    ) -> Result<bool> {
-        if !relationships_match(graph, &self.entries) {
-            return Ok(false);
-        }
-        let current = package.retained_relationships_xml(owner)?;
-        let member_present = current.as_ref().map_or_else(
-            || owner.as_str() == "/" || !graph.is_empty(),
-            |(_, member_present)| *member_present,
-        );
-        if self.member_present != member_present {
-            return Ok(false);
-        }
-        if !self.member_present {
-            return Ok(true);
-        }
-        if let Some((bytes, _)) = current {
-            return match &self.xml {
-                Some(expected) => Ok(expected.as_slice() == bytes.as_slice()),
-                None => {
-                    let authored =
-                        package.authored_relationships_xml(owner, package.read_limits())?;
-                    Ok(authored.as_slice() == bytes.as_slice())
-                },
-            };
-        }
-        match &self.xml {
-            Some(expected) => {
-                let authored = package.authored_relationships_xml(owner, package.read_limits())?;
-                Ok(expected.as_slice() == authored.as_slice())
-            },
-            None => Ok(true),
-        }
-    }
-}
-
-/// One part's exact state: its content type, payload and relationships.
-#[derive(Debug, Clone)]
-struct State {
-    content_type: String,
-    blob: Arc<Vec<u8>>,
-    relationships: RelationshipState,
-}
-
-impl PartialEq for State {
-    fn eq(&self, other: &Self) -> bool {
-        self.content_type == other.content_type
-            && (Arc::ptr_eq(&self.blob, &other.blob) || self.blob == other.blob)
-            && self.relationships == other.relationships
-    }
-}
-
-impl Eq for State {}
-
-impl State {
-    fn read(package: &OpcPackage, part: &dyn Part) -> Result<Self> {
-        Ok(Self {
-            content_type: part.content_type().to_owned(),
-            blob: part.blob_arc(),
-            relationships: RelationshipState::read(package, part.partname(), part.rels())?,
-        })
-    }
-
-    fn of(package: &OpcPackage, name: &PackURI) -> Result<Option<Self>> {
-        match package.get_part(name) {
-            Ok(part) => Ok(Some(Self::read(package, part)?)),
-            Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    /// Whether `part` holds exactly this state, without copying its payload.
-    fn matches(&self, package: &OpcPackage, part: &dyn Part) -> Result<bool> {
-        Ok(self.content_type == part.content_type()
-            && {
-                let blob = part.blob();
-                std::ptr::eq(self.blob.as_slice(), blob) || self.blob.as_slice() == blob
-            }
-            && self
-                .relationships
-                .matches(package, part.partname(), part.rels())?)
-    }
-
-    fn to_part(&self, name: PackURI) -> Result<BlobPart> {
-        let mut part =
-            BlobPart::new_shared(name, self.content_type.clone(), Arc::clone(&self.blob));
-        add_relationships(part.rels_mut(), &self.relationships.entries)?;
-        Ok(part)
-    }
-}
-
-fn optional_part<'a>(package: &'a OpcPackage, name: &PackURI) -> Result<Option<&'a dyn Part>> {
-    match package.get_part(name) {
-        Ok(part) => Ok(Some(part)),
-        Err(litchi_opc::OpcError::PartNotFound(_)) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Delta {
-    name: PackURI,
-    before: Option<State>,
-    after: Option<State>,
-}
 
 /// A compact retained content-types image for one side of a patch.
 ///
@@ -463,20 +190,6 @@ struct Manifests {
     relationships: Vec<RelationshipImage>,
 }
 
-impl Delta {
-    /// Whether only the payload changes: the part exists on both sides with
-    /// the same content type and relationships.
-    fn payload_only(&self) -> bool {
-        match (&self.before, &self.after) {
-            (Some(before), Some(after)) => {
-                before.content_type == after.content_type
-                    && before.relationships == after.relationships
-            },
-            _ => false,
-        }
-    }
-}
-
 impl Manifests {
     /// Whether a patch of `deltas` changes any manifest view.
     fn needed(deltas: &[Delta], root: bool, content_types_changed: bool) -> bool {
@@ -496,10 +209,10 @@ impl Manifests {
             } else {
                 delta.before.as_ref()
             };
-            if let Some(state) = state.filter(|state| state.relationships.member_present) {
+            if let Some(state) = state.filter(|state| state.relationships.member_present()) {
                 relationships.push(RelationshipImage {
                     owner: delta.name.clone(),
-                    bytes: state.relationships.xml.clone(),
+                    bytes: state.relationships.xml().cloned(),
                     member_present: true,
                 });
             }
@@ -509,8 +222,8 @@ impl Manifests {
             let owner = PackURI::new("/")?;
             relationships.push(RelationshipImage {
                 owner,
-                bytes: state.xml.clone(),
-                member_present: state.member_present,
+                bytes: state.xml().cloned(),
+                member_present: state.member_present(),
             });
         }
         Ok(Self {
@@ -680,8 +393,8 @@ impl PartPatch {
         let mut accounting = RetainedAccounting::default();
         for delta in &self.deltas {
             accounting.add_str(delta.name.as_str());
-            let xml_changed = delta.before.as_ref().map(|s| &s.relationships.xml)
-                != delta.after.as_ref().map(|s| &s.relationships.xml);
+            let xml_changed = delta.before.as_ref().map(|s| s.relationships.xml())
+                != delta.after.as_ref().map(|s| s.relationships.xml());
             if let Some(state) = &delta.before {
                 accounting.add_state(state, xml_changed);
             }
@@ -737,7 +450,7 @@ impl PartPatch {
             let relationship_changed = match (before_metadata, after_metadata) {
                 (Some(left), Some(right)) => {
                     left.content_type() != right.content_type()
-                        || !relationships_equal(left.rels(), right.rels())
+                        || !left.rels().same_entries(right.rels())
                         || lexical_changed
                 },
                 _ => true,
@@ -746,11 +459,11 @@ impl PartPatch {
                 let before_member = before_metadata
                     .map(|metadata| RelationshipState::read(before, name, metadata.rels()))
                     .transpose()?
-                    .is_some_and(|state| state.member_present);
+                    .is_some_and(|state| state.member_present());
                 let after_member = after_metadata
                     .map(|metadata| RelationshipState::read(after, name, metadata.rels()))
                     .transpose()?
-                    .is_some_and(|state| state.member_present);
+                    .is_some_and(|state| state.member_present());
                 if before_member {
                     accounting.add_str(name.as_str());
                 }
@@ -762,8 +475,10 @@ impl PartPatch {
 
         // Root relationships and the content-types image are manifest proof,
         // not part payloads.  They are metadata-only to inspect, so account
-        // them before any State::of call can inflate a source member.
-        if let Some((root_before, root_after)) = Self::root(before, after)? {
+        // them before any State::read call can inflate a source member.
+        if let Some((root_before, root_after)) =
+            RelationshipState::root(before, after, PublicationPolicy::Deferred)?
+        {
             accounting.add_relationship_state(&root_before, true);
             accounting.add_relationship_state(&root_after, true);
             accounting.add_str("/");
@@ -831,64 +546,13 @@ impl PartPatch {
 
     pub(crate) fn inverse(&self) -> Self {
         Self {
-            deltas: self
-                .deltas
-                .iter()
-                .map(|delta| Delta {
-                    name: delta.name.clone(),
-                    before: delta.after.clone(),
-                    after: delta.before.clone(),
-                })
-                .collect(),
+            deltas: self.deltas.iter().map(Delta::inverse).collect(),
             root: self
                 .root
                 .as_ref()
                 .map(|(before, after)| (after.clone(), before.clone())),
             manifests: self.manifests.as_ref().map(LazyManifests::inverse),
         }
-    }
-
-    /// Whether the patch leaves the workbook projection's dependency closure
-    /// unchanged.
-    ///
-    /// A raw edit may add, remove, or rewrite an OPC part that is not reachable
-    /// from any package relationship.  Such a change still needs the normal
-    /// patch-state, manifest, signature, and source-limit checks, but it cannot
-    /// alter the typed workbook.  Keeping the projection lazy for that narrow
-    /// case avoids parsing the same workbook graph twice when a caller only
-    /// needs to publish an opaque part.  The recipient's before graph is the
-    /// only graph that needs to be walked. With no root delta, every
-    /// relationship owner that can differ after apply is already in
-    /// `self.deltas`: an unchanged reachable owner cannot acquire a new edge
-    /// to a changed part. Therefore proving the changed set unreachable before
-    /// apply also proves it unreachable afterward, while still catching a
-    /// recipient's unrelated relationship to a part that was inert in the
-    /// recorded base.
-    ///
-    /// A malformed or dangling relationship is treated conservatively as
-    /// requiring a reparse.  The full workbook/OPC validation remains the
-    /// authority for that case.
-    pub(crate) fn projection_unchanged(&self, before: &OpcPackage) -> bool {
-        // A root relationship edit can select a different workbook or expose
-        // a previously unreachable dependency.  Keep the existing full
-        // validation path even when the lexical relationship bytes happen to
-        // describe the same typed edges.
-        if self.root.is_some() {
-            return false;
-        }
-
-        let mut changed = BTreeSet::new();
-        for delta in &self.deltas {
-            changed.insert(delta.name.as_str().to_ascii_lowercase());
-        }
-        // A manifest-only patch changes source publication bytes, not the
-        // already typed part graph.  The replacement is still restored and
-        // bounded by `apply_graph`; no workbook dependency was changed.
-        if changed.is_empty() {
-            return true;
-        }
-
-        closure_is_disjoint(before, &changed)
     }
 
     /// Attach the manifest views of both sides to a changed patch.
@@ -989,23 +653,6 @@ impl PartPatch {
                 })
     }
 
-    fn root(
-        before: &OpcPackage,
-        after: &OpcPackage,
-    ) -> Result<Option<(RelationshipState, RelationshipState)>> {
-        let owner = PackURI::new("/")?;
-        if relationships_equal(before.rels(), after.rels())
-            && before.same_retained_relationships(after, &owner)?
-        {
-            Ok(None)
-        } else {
-            Ok(Some((
-                RelationshipState::read(before, &owner, before.rels())?,
-                RelationshipState::read(after, &owner, after.rels())?,
-            )))
-        }
-    }
-
     /// Capture the parts named in `names` that differ between `before` and
     /// `after`, and the package-level relationships when they differ.
     fn capture(
@@ -1024,8 +671,12 @@ impl PartPatch {
         Self::enforce_retained_limit(retained, max_snapshot_bytes)?;
         let mut deltas = Vec::new();
         for name in names {
-            let before = State::of(before, &name)?;
-            let after = State::of(after, &name)?;
+            let before = optional_part(before, &name)?
+                .map(|part| State::read(before, part, PublicationPolicy::Deferred))
+                .transpose()?;
+            let after = optional_part(after, &name)?
+                .map(|part| State::read(after, part, PublicationPolicy::Deferred))
+                .transpose()?;
             if before != after {
                 deltas.push(Delta {
                     name,
@@ -1037,7 +688,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;
@@ -1078,7 +729,7 @@ impl PartPatch {
                     continue;
                 }
                 if let Some(other) = after.part_metadata(name)
-                    && relationships_equal(metadata.rels(), other.rels())
+                    && metadata.rels().same_entries(other.rels())
                     && !before.same_retained_relationships(after, name)?
                 {
                     changed_names.push(name.clone());
@@ -1112,8 +763,12 @@ impl PartPatch {
         };
 
         for name in changed_names {
-            let before_state = State::of(before, &name)?;
-            let after_state = State::of(after, &name)?;
+            let before_state = optional_part(before, &name)?
+                .map(|part| State::read(before, part, PublicationPolicy::Deferred))
+                .transpose()?;
+            let after_state = optional_part(after, &name)?
+                .map(|part| State::read(after, part, PublicationPolicy::Deferred))
+                .transpose()?;
             push(Delta {
                 name,
                 before: before_state,
@@ -1124,7 +779,7 @@ impl PartPatch {
         let content_types_changed = Self::content_types_changed(before, after, &deltas);
         let patch = Self {
             deltas,
-            root: Self::root(before, after)?,
+            root: RelationshipState::root(before, after, PublicationPolicy::Deferred)?,
             manifests: None,
         }
         .with_manifests(before, after, content_types_changed)?;
@@ -1164,25 +819,19 @@ impl PartPatch {
     /// not the patch's before state; `source` is unchanged.
     pub(crate) fn apply_graph(&self, source: &OpcPackage) -> Result<OpcPackage> {
         if let Some((before, _)) = &self.root {
-            let owner = PackURI::new("/")?;
-            if !before.matches(source, &owner, source.rels())? {
+            if !before.matches_root(source)? {
                 return Err(Error::PatchConflict {
                     part: "/_rels/.rels",
                 });
             }
         }
         for delta in &self.deltas {
-            let current = optional_part(source, &delta.name)?;
-            let matches = match (&delta.before, current) {
-                (None, None) => true,
-                (Some(state), Some(part)) => state.matches(source, part)?,
-                _ => false,
-            };
-            if !matches {
-                return Err(Error::PatchConflict {
+            delta.check(source).map_err(|error| match error {
+                PatchError::Conflict => Error::PatchConflict {
                     part: "a changed part",
-                });
-            }
+                },
+                PatchError::Opc(error) => Error::from(error),
+            })?;
         }
         crate::signature_policy::ensure_unsigned(source)?;
         if let Some(manifests) = &self.manifests {
@@ -1198,28 +847,10 @@ impl PartPatch {
         }
         let mut target = source.clone();
         for delta in &self.deltas {
-            if delta.payload_only()
-                && let Some(after) = &delta.after
-            {
-                // Keep the part's own relationship and content-type views.
-                target
-                    .get_part_mut(&delta.name)?
-                    .set_blob_shared(Arc::clone(&after.blob));
-                continue;
-            }
-            if delta.before.is_some() {
-                target.remove_part(&delta.name);
-            }
-            if let Some(after) = &delta.after {
-                target.add_part(Box::new(after.to_part(delta.name.clone())?));
-            }
+            delta.apply_to(&mut target)?;
         }
         if let Some((before, after)) = &self.root {
-            let graph = target.rels_mut();
-            for relationship in &before.entries {
-                graph.remove(&relationship.id);
-            }
-            add_relationships(graph, &after.entries)?;
+            before.apply_root(after, &mut target)?;
         }
         if let Some(manifests) = &self.manifests {
             let (before, after) = manifests.get();
@@ -1227,702 +858,6 @@ impl PartPatch {
         }
         Ok(target)
     }
-}
-
-/// Prove that no part in `changed` is reachable from the package's
-/// relationships.
-///
-/// This is deliberately metadata-only: relationship closure is enough for the
-/// projection dependency proof and avoids decoding opaque payloads while a
-/// patch is being published.  Returning `false` means that the graph cannot
-/// be proved safe to leave unparsed, either because a changed part is reachable
-/// or because a malformed/dangling relationship prevents a complete proof.
-/// The walk stops as soon as a changed part is found, which keeps the common
-/// closure-affecting edit on the existing full-reparse path without paying for
-/// the rest of the graph.
-fn closure_is_disjoint(package: &OpcPackage, changed: &BTreeSet<String>) -> bool {
-    let mut reachable = BTreeSet::new();
-    let mut queue = Vec::new();
-    for relationship in package.rels().iter() {
-        if relationship.is_external() {
-            continue;
-        }
-        let Ok(target) = relationship.target_partname() else {
-            return false;
-        };
-        let key = target.as_str().to_ascii_lowercase();
-        if changed.contains(&key) {
-            return false;
-        }
-        if reachable.insert(key) {
-            queue.push(target);
-        }
-    }
-
-    while let Some(name) = queue.pop() {
-        if changed.contains(&name.as_str().to_ascii_lowercase()) {
-            return false;
-        }
-        let Some(part) = package.part_metadata(&name) else {
-            // The source reader tolerates a dangling relationship and records
-            // the repair.  A changed candidate must still go through the full
-            // reparse so that the retained tolerance policy remains correct.
-            return false;
-        };
-        for relationship in part.rels().iter() {
-            if relationship.is_external() {
-                continue;
-            }
-            let Ok(target) = relationship.target_partname() else {
-                return false;
-            };
-            let key = target.as_str().to_ascii_lowercase();
-            if reachable.insert(key) {
-                queue.push(target);
-            }
-        }
-    }
-    true
-}
-
-/// How a changed commit publishes its staged graph.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Publication {
-    /// Validate the staged graph as a complete workbook and keep the new
-    /// projection (every part the workbook projection reads).
-    Reparse,
-    /// Publish without validating the workbook graph again: the change
-    /// touches only parts the projection never reads.
-    Unparsed,
-}
-
-/// A staged part-level edit of one [`Package`].
-///
-/// Starting one clones only the package owner (a reference-count increment);
-/// the workbook projection is borrowed from that owner on the first operation
-/// that needs it, and the OPC graph is copied on the first change only.
-#[derive(Debug, Clone)]
-pub(crate) struct Staged {
-    source: Package,
-    staged: Option<OpcPackage>,
-    touched: BTreeSet<String>,
-    /// Whether a whole-graph operation ran, so the commit compares every
-    /// part instead of the touched ones.
-    all: bool,
-    publication: Publication,
-}
-
-impl Staged {
-    /// Start staging over `package` without materializing its projection.
-    pub(crate) fn of_package(package: &Package) -> Result<Self> {
-        Ok(Self {
-            source: package.clone(),
-            staged: None,
-            touched: BTreeSet::new(),
-            all: false,
-            publication: Publication::Reparse,
-        })
-    }
-
-    /// Start staging a change that touches only parts the workbook
-    /// projection never reads; the commit publishes without a reparse.
-    pub(crate) fn unparsed(package: &Package) -> Result<Self> {
-        let mut staged = Self::of_package(package)?;
-        staged.publication = Publication::Unparsed;
-        Ok(staged)
-    }
-
-    /// The source workbook projection, materialized only when needed.
-    pub(crate) fn workbook(&self) -> Result<Arc<Workbook>> {
-        self.source.projection()
-    }
-
-    /// The raw BIFF12 policy retained by the package being edited.
-    pub(crate) fn raw_limits(&self) -> crate::raw::Limits {
-        self.source.raw_limits_value()
-    }
-
-    /// The staged OPC graph.
-    pub(crate) fn opc(&self) -> &OpcPackage {
-        self.staged
-            .as_ref()
-            .unwrap_or_else(|| self.source.opc_package())
-    }
-
-    fn detach(&mut self) -> &mut OpcPackage {
-        let source = &self.source;
-        self.staged
-            .get_or_insert_with(|| source.opc_package().clone())
-    }
-
-    /// The staged OPC graph for a change: refuses a signed package first.
-    /// The caller records every part it changes with [`Self::touch`].
-    pub(crate) fn opc_mut(&mut self) -> Result<&mut OpcPackage> {
-        crate::signature_policy::ensure_unsigned(self.opc())?;
-        Ok(self.detach())
-    }
-
-    pub(crate) fn touch(&mut self, name: &PackURI) {
-        // Record the physical member name for patch replay, even when a
-        // relationship uses different case or the member was just removed.
-        let stored = self
-            .opc()
-            .part_metadata(name)
-            .or_else(|| self.source.opc_package().part_metadata(name))
-            .map_or(name, |part| part.partname())
-            .as_str()
-            .to_owned();
-        self.touched.insert(stored);
-    }
-
-    /// Run one whole-graph operation on a copy of the staged graph; the copy
-    /// replaces the staged graph only when the operation succeeds, so an
-    /// error leaves the staging as it was. The commit compares every part.
-    /// The operation itself refuses a changing operation on a signed graph.
-    pub(crate) fn update<T>(
-        &mut self,
-        operation: impl FnOnce(&mut OpcPackage) -> Result<T>,
-    ) -> Result<T> {
-        let mut candidate = self.opc().clone();
-        let value = operation(&mut candidate)?;
-        self.staged = Some(candidate);
-        self.all = true;
-        Ok(value)
-    }
-
-    /// Discard every staged change.
-    pub(crate) fn reset(&mut self) {
-        self.staged = None;
-        self.touched.clear();
-        self.all = false;
-    }
-
-    pub(crate) fn worksheet(&self, sheet: usize) -> Result<PackURI> {
-        let workbook = self.workbook()?;
-        worksheet_uri(&workbook, sheet)
-    }
-
-    pub(crate) fn blob(&self, name: &PackURI) -> Result<&[u8]> {
-        Ok(self.opc().get_part(name)?.blob())
-    }
-
-    pub(crate) fn replace_blob(&mut self, name: &PackURI, bytes: Vec<u8>) -> Result<bool> {
-        if self.opc().get_part(name)?.blob() == bytes.as_slice() {
-            return Ok(false);
-        }
-        self.opc_mut()?.get_part_mut(name)?.set_blob(bytes);
-        self.touch(name);
-        Ok(true)
-    }
-
-    pub(crate) fn replace_worksheet(&mut self, name: &PackURI, bytes: Vec<u8>) -> Result<bool> {
-        let original = self.opc().get_part(name)?.blob_arc();
-        if original.as_slice() == bytes.as_slice() {
-            return Ok(false);
-        }
-        let index = crate::worksheet_index::find_index_target(self.opc(), name)?;
-        let package = self.opc_mut()?;
-        crate::worksheet_index::maintain(package, name, &original, &bytes)?;
-        package.get_part_mut(name)?.set_blob(bytes);
-        self.touch(name);
-        if let Some(index) = index {
-            self.touch(&index);
-        }
-        Ok(true)
-    }
-
-    pub(crate) fn add_part(&mut self, part: BlobPart) -> Result<()> {
-        let name = part.partname().clone();
-        self.opc_mut()?.add_part(Box::new(part));
-        self.touch(&name);
-        Ok(())
-    }
-
-    pub(crate) fn remove_part(&mut self, name: &PackURI) -> Result<bool> {
-        let Ok(part) = self.opc().get_part(name) else {
-            return Ok(false);
-        };
-        let stored = part.partname().clone();
-        let removed = self.opc_mut()?.remove_part(&stored);
-        if removed {
-            self.touch(name);
-        }
-        Ok(removed)
-    }
-
-    pub(crate) fn free_name(&self, prefix: &str, suffix: &str) -> Result<PackURI> {
-        for index in 1_u32..=1_000_000 {
-            let candidate = PackURI::new(format!("{prefix}{index}{suffix}"))?;
-            if self.opc().get_part(&candidate).is_err() {
-                return Ok(candidate);
-            }
-        }
-        Err(invalid("no free part name is left"))
-    }
-
-    /// Capture the patch and publish the staged package; an unchanged
-    /// staging returns the source package. A changed staging of a signed
-    /// package is refused with [`Error::Signed`].
-    pub(crate) fn commit(self) -> Result<(Package, PartPatch)> {
-        self.commit_with_snapshot_limit(None)
-    }
-
-    /// Capture and publish with an exact native retained-payload ceiling.
-    pub(crate) fn commit_with_snapshot_limit(
-        self,
-        max_snapshot_bytes: Option<usize>,
-    ) -> Result<(Package, PartPatch)> {
-        let Some(staged) = self.staged else {
-            return Ok((self.source, PartPatch::default()));
-        };
-        let staged = Arc::new(staged);
-        let patch = if self.all {
-            PartPatch::capture_all(self.source.opc_shared(), &staged, max_snapshot_bytes)?
-        } else {
-            PartPatch::capture(
-                self.source.opc_shared(),
-                &staged,
-                &self.touched,
-                max_snapshot_bytes,
-            )?
-        };
-        if patch.is_noop() {
-            return Ok((self.source, patch));
-        }
-        crate::signature_policy::ensure_unsigned(&staged)?;
-        let package = match self.publication {
-            Publication::Reparse if patch.projection_unchanged(self.source.opc_package()) => {
-                Workbook::validate_edit_candidate(&staged)?;
-                self.source.with_unparsed(staged)
-            },
-            Publication::Reparse => self.source.reparse_candidate_retaining_projection(staged)?,
-            Publication::Unparsed => self.source.with_unparsed(staged),
-        };
-        Ok((package, patch))
-    }
-}
-
-pub(crate) fn worksheet_uri(workbook: &Workbook, sheet: usize) -> Result<PackURI> {
-    let worksheet = workbook
-        .worksheet_for_catalog_position(sheet)
-        .ok_or_else(|| {
-            if sheet < workbook.sheets().len() {
-                Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedTarget,
-                    "edit",
-                    "worksheet features belong to worksheets",
-                )
-            } else {
-                Error::WorksheetNotFound(Some(sheet))
-            }
-        })?;
-    workbook.worksheet_uri(worksheet)
-}
-
-/// The semantic worksheet features one feature pass decodes: everything
-/// the full worksheet reader decodes after the cell table, without decoding
-/// the cells.
-pub(crate) struct FeaturePass {
-    pub(crate) validations: Vec<crate::package::data_validation::Validation>,
-    pub(crate) formats: Vec<crate::conditional_formatting::Formatting>,
-}
-
-/// Run the full reader's feature decoding over a worksheet stream, with the
-/// formula context of complete-catalog position `sheet`.
-pub(crate) fn feature_pass(
-    bytes: &[u8],
-    context: &crate::package::formula::Context,
-    sheet: usize,
-    raw_limits: crate::raw::Limits,
-    leniency: crate::leniency::Leniency,
-) -> Result<FeaturePass> {
-    let context = context.for_sheet(sheet);
-    let stream = crate::package::records::Stream::new(std::io::Cursor::new(bytes), raw_limits);
-    let mut reader = crate::package::cells_reader::CellsReader::new(
-        stream,
-        &[],
-        &context,
-        usize::MAX,
-        raw_limits,
-        leniency,
-    )?;
-    reader.skip_to_features()?;
-    Ok(FeaturePass {
-        validations: reader.data_validations,
-        formats: reader.conditional_formattings,
-    })
-}
-
-impl Staged {
-    /// The feature pass of the staged worksheet `name` at catalog position
-    /// `sheet`.
-    pub(crate) fn feature_pass(&self, name: &PackURI, sheet: usize) -> Result<FeaturePass> {
-        let workbook = self.workbook()?;
-        feature_pass(
-            self.blob(name)?,
-            &workbook.formula_context,
-            sheet,
-            workbook.raw_limits_value(),
-            workbook.leniency(),
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Worksheet stream layout
-
-/// The stream rank of a worksheet record after the cell table, in
-/// [MS-XLSB] section 2.1.7.62 order. Authored units are inserted before the
-/// first top-level unit of a higher rank.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Rank {
-    SheetCalcProp,
-    SheetProtectionIso,
-    SheetProtection,
-    RangeProtectionIso,
-    RangeProtection,
-    ScenarioManager,
-    AutoFilter,
-    SortState,
-    DataConsolidation,
-    UserSheetViews,
-    MergeCells,
-    PhoneticInfo,
-    ConditionalFormatting,
-    DataValidations,
-    Hyperlink,
-    PrintOptions,
-    Margins,
-    PageSetup,
-    HeaderFooter,
-    RowBreaks,
-    ColumnBreaks,
-    BigName,
-    CellWatches,
-    IgnoredErrors,
-    SmartTags,
-    Drawing,
-    LegacyDrawing,
-    LegacyDrawingHeaderFooter,
-    BackgroundPicture,
-    OleObjects,
-    ActiveXControls,
-    WebPublishItems,
-    ListParts,
-    FutureRecords,
-}
-
-/// The collections (begin and end kinds) and single records the layout
-/// knows, with their stream rank; `None` ranks an alternate-content block.
-const BLOCKS: &[(Kind, Kind, Option<Rank>)] = &[
-    (
-        kind::BEGIN_SCEN_MAN,
-        kind::END_SCEN_MAN,
-        Some(Rank::ScenarioManager),
-    ),
-    (
-        kind::BEGIN_A_FILTER,
-        kind::END_A_FILTER,
-        Some(Rank::AutoFilter),
-    ),
-    (
-        kind::BEGIN_SORT_STATE,
-        kind::END_SORT_STATE,
-        Some(Rank::SortState),
-    ),
-    (
-        kind::BEGIN_D_CON,
-        kind::END_D_CON,
-        Some(Rank::DataConsolidation),
-    ),
-    (
-        kind::BEGIN_USER_SH_VIEWS,
-        kind::END_USER_SH_VIEWS,
-        Some(Rank::UserSheetViews),
-    ),
-    (
-        kind::BEGIN_MERGE_CELLS,
-        kind::END_MERGE_CELLS,
-        Some(Rank::MergeCells),
-    ),
-    (
-        kind::BEGIN_COND_FORMATTING,
-        kind::END_COND_FORMATTING,
-        Some(Rank::ConditionalFormatting),
-    ),
-    (
-        kind::BEGIN_D_VALS,
-        kind::END_D_VALS,
-        Some(Rank::DataValidations),
-    ),
-    (
-        kind::BEGIN_HEADER_FOOTER,
-        kind::END_HEADER_FOOTER,
-        Some(Rank::HeaderFooter),
-    ),
-    (kind::BEGIN_RW_BRK, kind::END_RW_BRK, Some(Rank::RowBreaks)),
-    (
-        kind::BEGIN_COL_BRK,
-        kind::END_COL_BRK,
-        Some(Rank::ColumnBreaks),
-    ),
-    (
-        kind::BEGIN_CELL_WATCHES,
-        kind::END_CELL_WATCHES,
-        Some(Rank::CellWatches),
-    ),
-    (
-        kind::BEGIN_CELL_IGNORE_ECS,
-        kind::END_CELL_IGNORE_ECS,
-        Some(Rank::IgnoredErrors),
-    ),
-    (
-        kind::BEGIN_SMART_TAGS,
-        kind::END_SMART_TAGS,
-        Some(Rank::SmartTags),
-    ),
-    (
-        kind::BEGIN_OLE_OBJECTS,
-        kind::END_OLE_OBJECTS,
-        Some(Rank::OleObjects),
-    ),
-    (
-        kind::BEGIN_ACTIVE_X_CONTROLS,
-        kind::END_ACTIVE_X_CONTROLS,
-        Some(Rank::ActiveXControls),
-    ),
-    (
-        kind::BEGIN_WEB_PUB_ITEMS,
-        kind::END_WEB_PUB_ITEMS,
-        Some(Rank::WebPublishItems),
-    ),
-    (
-        kind::BEGIN_LIST_PARTS,
-        kind::END_LIST_PARTS,
-        Some(Rank::ListParts),
-    ),
-    (kind::FRT_BEGIN, kind::FRT_END, Some(Rank::FutureRecords)),
-    (kind::AC_BEGIN, kind::AC_END, None),
-];
-
-const SINGLES: &[(Kind, Rank)] = &[
-    (kind::SHEET_CALC_PROP, Rank::SheetCalcProp),
-    (kind::SHEET_PROTECTION_ISO, Rank::SheetProtectionIso),
-    (kind::SHEET_PROTECTION, Rank::SheetProtection),
-    (kind::RANGE_PROTECTION_ISO, Rank::RangeProtectionIso),
-    (kind::RANGE_PROTECTION, Rank::RangeProtection),
-    (kind::PHONETIC_INFO, Rank::PhoneticInfo),
-    (kind::H_LINK, Rank::Hyperlink),
-    (kind::PRINT_OPTIONS, Rank::PrintOptions),
-    (kind::MARGINS, Rank::Margins),
-    (kind::PAGE_SETUP, Rank::PageSetup),
-    (kind::BIG_NAME, Rank::BigName),
-    (kind::DRAWING, Rank::Drawing),
-    (kind::LEGACY_DRAWING, Rank::LegacyDrawing),
-    (kind::LEGACY_DRAWING_HF, Rank::LegacyDrawingHeaderFooter),
-    (kind::BK_HIM, Rank::BackgroundPicture),
-];
-
-/// One top-level unit after the cell table: a single record, or a begin/end
-/// collection with every record it nests.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Unit {
-    /// The kind of the unit's first record.
-    pub(crate) kind: Kind,
-    /// The unit's stream rank, when the layout knows its kind.
-    pub(crate) rank: Option<Rank>,
-    /// The unit's byte span.
-    pub(crate) span: Range<usize>,
-}
-
-/// The top-level record units of a worksheet stream after its cell table.
-#[derive(Debug, Clone)]
-pub(crate) struct SheetLayout {
-    pub(crate) units: Vec<Unit>,
-    /// The offset of `BrtEndSheet`.
-    pub(crate) end_sheet: usize,
-}
-
-impl SheetLayout {
-    /// Prove one post-cell-table boundary without allocating a complete unit
-    /// index. Unknown unwrapped records keep the result conservative.
-    pub(crate) fn is_top_level_boundary(
-        data: &[u8],
-        limits: crate::raw::Limits,
-        wanted: usize,
-    ) -> Result<bool> {
-        let mut after_cells = false;
-        let mut known = true;
-        let mut stack = [kind::END_SHEET; 64];
-        let mut depth = 0usize;
-        for record in Records::new(data, limits) {
-            let record = record?;
-            if record.offset() == wanted {
-                return Ok(after_cells && known && depth == 0);
-            }
-            if record.offset() > wanted {
-                return Ok(false);
-            }
-            let current = record.kind();
-            if !after_cells {
-                after_cells = current == kind::END_SHEET_DATA;
-                continue;
-            }
-            if depth > 0 && stack[depth - 1] == current {
-                depth -= 1;
-            } else if let Some((_, end, _)) = BLOCKS.iter().find(|(begin, _, _)| *begin == current)
-            {
-                if depth == stack.len() {
-                    return Err(invalid("worksheet collection nesting exceeds 64"));
-                }
-                stack[depth] = *end;
-                depth += 1;
-            } else if BLOCKS.iter().any(|(_, end, _)| *end == current) {
-                return Err(invalid(
-                    "worksheet record closes a collection it did not open",
-                ));
-            } else if depth == 0 && !SINGLES.iter().any(|(single, _)| *single == current) {
-                known = false;
-            }
-        }
-        Ok(false)
-    }
-
-    /// Scan a worksheet stream under the owning workbook's raw policy.
-    pub(crate) fn scan_with_limits(data: &[u8], limits: crate::raw::Limits) -> Result<Self> {
-        let mut records = Records::new(data, limits);
-        let mut after_cells = false;
-        let mut units = Vec::new();
-        let mut stack: Vec<Kind> = Vec::new();
-        let mut open: Option<(Kind, Option<Rank>, usize)> = None;
-        while let Some(record) = records.next() {
-            let record = record?;
-            let start = record.offset();
-            let end = records.offset();
-            let kind = record.kind();
-            if !after_cells {
-                if kind == kind::END_SHEET_DATA {
-                    after_cells = true;
-                }
-                continue;
-            }
-            if let Some(top) = stack.last().copied() {
-                if kind == top {
-                    stack.pop();
-                    if stack.is_empty()
-                        && let Some((first, rank, begin)) = open.take()
-                    {
-                        units.push(Unit {
-                            kind: first,
-                            rank,
-                            span: begin..end,
-                        });
-                    }
-                } else if let Some((_, close, _)) =
-                    BLOCKS.iter().find(|(begin, _, _)| *begin == kind)
-                {
-                    stack.push(*close);
-                } else if BLOCKS.iter().any(|(_, close, _)| *close == kind) {
-                    return Err(invalid(
-                        "worksheet record closes a collection it did not open",
-                    ));
-                }
-                continue;
-            }
-            if kind == kind::END_SHEET {
-                return Ok(Self {
-                    units,
-                    end_sheet: start,
-                });
-            }
-            if let Some((_, close, rank)) = BLOCKS.iter().find(|(begin, _, _)| *begin == kind) {
-                stack.push(*close);
-                open = Some((kind, *rank, start));
-                continue;
-            }
-            if BLOCKS.iter().any(|(_, close, _)| *close == kind) {
-                return Err(invalid(
-                    "worksheet record closes a collection it did not open",
-                ));
-            }
-            let rank = SINGLES
-                .iter()
-                .find(|(single, _)| *single == kind)
-                .map(|(_, rank)| *rank);
-            units.push(Unit {
-                kind,
-                rank,
-                span: start..end,
-            });
-        }
-        if !after_cells {
-            return Err(invalid("worksheet stream has no cell table"));
-        }
-        Err(invalid("worksheet stream has no BrtEndSheet"))
-    }
-
-    /// Does an alternate branch hide a record required for this edit?
-    pub(crate) fn alternate_contains(
-        &self,
-        data: &[u8],
-        limits: crate::raw::Limits,
-        wanted: Kind,
-    ) -> Result<bool> {
-        for unit in self
-            .units_of(kind::AC_BEGIN)
-            .chain(self.units_of(kind::FRT_BEGIN))
-        {
-            for record in Records::new(&data[unit.span.clone()], limits) {
-                if record?.kind() == wanted {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
-
-    /// The units whose first record is `kind`, in stream order.
-    pub(crate) fn units_of(&self, kind: Kind) -> impl Iterator<Item = &Unit> + '_ {
-        self.units.iter().filter(move |unit| unit.kind == kind)
-    }
-
-    /// In [MS-XLSB] 2.1.7.62 an ACUID belongs to the following hyperlink
-    /// or, immediately before BrtEndSheet, to the sheet itself.
-    pub(crate) fn insertion(&self, rank: Rank) -> usize {
-        let mut previous = None;
-        for unit in &self.units {
-            if unit.rank.is_some_and(|other| other > rank) {
-                if unit.kind == kind::H_LINK
-                    && let Some(start) = previous
-                {
-                    return start;
-                }
-                return unit.span.start;
-            }
-            previous = (unit.kind == kind::AC_BEGIN).then_some(unit.span.start);
-        }
-        previous.unwrap_or(self.end_sheet)
-    }
-}
-
-/// Replace `span` of `data` with `replacement`.
-pub(crate) fn splice(data: &[u8], span: Range<usize>, replacement: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() - span.len() + replacement.len());
-    out.extend_from_slice(&data[..span.start]);
-    out.extend_from_slice(replacement);
-    out.extend_from_slice(&data[span.end..]);
-    out
-}
-
-/// Encode one record under an owning workbook's raw policy.
-pub(crate) fn record_with_limits(
-    kind: Kind,
-    payload: &[u8],
-    limits: crate::raw::Limits,
-) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(payload.len() + 6);
-    crate::raw::Encoder::new(&mut out, limits).write_record(kind, payload)?;
-    Ok(out)
 }
 
 /// The `Patch`, `Commit` and `Diagnostics` types of one family, and its
@@ -1934,207 +869,11 @@ macro_rules! family {
         crate::part_edit::family!($what, shared_error);
     };
     ($what:literal, shared_error) => {
-        #[doc = concat!("The exact, reversible part-level change of a ", $what, " edit.")]
-        #[derive(Debug, Clone, Default, PartialEq, Eq)]
-        pub struct Patch(pub(crate) crate::part_edit::PartPatch);
-
-        impl Patch {
-            /// Whether the patch changes nothing.
-            #[must_use]
-            pub fn is_noop(&self) -> bool {
-                self.0.is_noop()
-            }
-
-            /// The reverse patch.
-            #[must_use]
-            pub fn inverse(&self) -> Self {
-                Self(self.0.inverse())
-            }
-
-            /// The payload bytes the patch retains (every before and after
-            /// part image).
-            #[must_use]
-            pub fn retained_bytes(&self) -> usize {
-                self.0.retained_bytes()
-            }
-        }
-
-        #[doc = concat!("What a committed ", $what, " edit changed.")]
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub struct Diagnostics {
-            parts: usize,
-        }
-
-        impl Diagnostics {
-            /// Whether the edit changed the package.
-            #[must_use]
-            pub const fn changed(&self) -> bool {
-                self.parts > 0
-            }
-
-            /// The number of package parts the edit added, changed or
-            /// removed.
-            #[must_use]
-            pub const fn parts(&self) -> usize {
-                self.parts
-            }
-        }
-
-        #[doc = concat!("The result of a ", $what, " edit's `commit`.")]
-        #[derive(Debug)]
-        pub struct Commit {
-            package: crate::Package,
-            patch: Patch,
-            diagnostics: Diagnostics,
-        }
-
-        impl Commit {
-            pub(crate) fn new(
-                (package, patch): (crate::Package, crate::part_edit::PartPatch),
-            ) -> Self {
-                let diagnostics = Diagnostics {
-                    parts: patch.parts(),
-                };
-                Self {
-                    package,
-                    patch: Patch(patch),
-                    diagnostics,
-                }
-            }
-
-            /// The package after the edit.
-            #[must_use]
-            pub const fn package(&self) -> &crate::Package {
-                &self.package
-            }
-
-            /// Consume the commit into the package after the edit.
-            #[must_use]
-            pub fn into_package(self) -> crate::Package {
-                self.package
-            }
-
-            /// The exact, reversible patch.
-            #[must_use]
-            pub const fn patch(&self) -> &Patch {
-                &self.patch
-            }
-
-            /// What the edit changed.
-            #[must_use]
-            pub const fn diagnostics(&self) -> &Diagnostics {
-                &self.diagnostics
-            }
-
-            /// Consume the commit into the package and the patch.
-            #[must_use]
-            pub fn into_parts(self) -> (crate::Package, Patch) {
-                (self.package, self.patch)
-            }
-        }
+        litchi_opc::graph_family!($what, crate::part_edit::PartPatch, crate::Package);
     };
 }
 
 pub(crate) use family;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn stream(records: &[(Kind, &[u8])]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut encoder = crate::raw::Encoder::new(&mut out, crate::raw::Limits::DEFAULT);
-        for (kind, payload) in records {
-            encoder.write_record(*kind, payload).unwrap();
-        }
-        out
-    }
-
-    #[test]
-    fn layout_splits_units_and_ranks_insertions() {
-        let data = stream(&[
-            (kind::BEGIN_SHEET, &[]),
-            (kind::BEGIN_SHEET_DATA, &[]),
-            (kind::ROW_HDR, &[0; 17]),
-            (kind::END_SHEET_DATA, &[]),
-            (kind::SHEET_PROTECTION, &[0; 66]),
-            (kind::BEGIN_A_FILTER, &[0; 16]),
-            (kind::BEGIN_FILTER_COLUMN, &[0; 6]),
-            (kind::END_FILTER_COLUMN, &[]),
-            (kind::END_A_FILTER, &[]),
-            (kind::MARGINS, &[0; 48]),
-            (kind::FRT_BEGIN, &[0; 4]),
-            (kind::FRT_END, &[]),
-            (kind::END_SHEET, &[]),
-        ]);
-        let layout = SheetLayout::scan_with_limits(&data, crate::raw::Limits::DEFAULT).unwrap();
-        let kinds: Vec<_> = layout.units.iter().map(|unit| unit.kind).collect();
-        assert_eq!(
-            kinds,
-            [
-                kind::SHEET_PROTECTION,
-                kind::BEGIN_A_FILTER,
-                kind::MARGINS,
-                kind::FRT_BEGIN
-            ]
-        );
-        let margins = &layout.units[2];
-        assert_eq!(layout.insertion(Rank::Hyperlink), margins.span.start);
-        assert_eq!(
-            layout.insertion(Rank::RowBreaks),
-            layout.units[3].span.start
-        );
-        assert_eq!(
-            layout.insertion(Rank::AutoFilter),
-            layout.units[2].span.start
-        );
-        assert_eq!(
-            layout.insertion(Rank::SheetCalcProp),
-            layout.units[0].span.start
-        );
-    }
-
-    #[test]
-    fn layout_refuses_unbalanced_collections() {
-        let data = stream(&[
-            (kind::BEGIN_SHEET, &[]),
-            (kind::BEGIN_SHEET_DATA, &[]),
-            (kind::END_SHEET_DATA, &[]),
-            (kind::END_D_VALS, &[]),
-            (kind::END_SHEET, &[]),
-        ]);
-        assert!(SheetLayout::scan_with_limits(&data, crate::raw::Limits::DEFAULT).is_err());
-    }
-
-    #[test]
-    fn staged_constructor_and_drop_do_not_materialize_cold_projection() {
-        let cold = Package::from(Package::new().unwrap().into_opc());
-        assert!(!cold.projection_cached());
-        let staged = Staged::of_package(&cold).unwrap();
-        drop(staged);
-        assert!(!cold.projection_cached());
-    }
-
-    #[test]
-    fn package_edit_constructors_and_drop_do_not_materialize_cold_projection() {
-        let cold = Package::from(Package::new().unwrap().into_opc());
-        assert!(!cold.projection_cached());
-
-        drop(cold.edit_calculation_chain().unwrap());
-        drop(cold.edit_volatile_dependencies().unwrap());
-        drop(cold.edit_data_model().unwrap());
-        drop(cold.edit_xml_maps().unwrap());
-        drop(cold.edit_connections().unwrap());
-        drop(cold.edit_shared_workbook().unwrap());
-        drop(cold.edit_theme().unwrap());
-        drop(cold.edit_custom_data().unwrap());
-        drop(cold.edit_threaded_comments().unwrap());
-        drop(cold.edit_task_panes().unwrap());
-        drop(cold.edit_cell_values("missing").unwrap());
-
-        assert!(!cold.projection_cached());
-    }
-}
 
 /// The `EditOptions` of a family whose only configuration is its finite
 /// semantic policy: `limits(L)` selects it and `limits_value()` reads it;

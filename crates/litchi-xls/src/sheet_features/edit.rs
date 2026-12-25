@@ -37,6 +37,8 @@ pub use objects::{
 mod appearance;
 pub use appearance::{CellAppearance, ColumnFormat, FontChange, RichCell, RunEdit};
 mod choices;
+mod filter;
+pub use filter::FilterColumn;
 mod links;
 mod merges;
 pub use merges::{MergeChange, MergeIndex};
@@ -280,6 +282,8 @@ impl Commit {
 pub struct Edit {
     base: Package,
     source: Option<Arc<[u8]>>,
+    // A repair alone must never turn an unchanged transaction into a write.
+    repaired: Option<Vec<u8>>,
     stream: Vec<u8>,
     operations: usize,
     /// Embedded-object storages published with the Workbook stream, by
@@ -310,6 +314,7 @@ impl Edit {
         Ok(Self {
             base: base.clone(),
             source: None,
+            repaired: None,
             stream: Vec::new(),
             operations: 0,
             storages: Vec::new(),
@@ -327,7 +332,8 @@ impl Edit {
         }
         let source = self.base.workbook_stream()?;
         Globals::parse(&source)?;
-        let stream = source.to_vec();
+        self.repaired = stream::repair_legacy_index(&source);
+        let stream = self.repaired.as_deref().unwrap_or(&source).to_vec();
         self.source = Some(source);
         self.stream = stream;
         Ok(())
@@ -441,6 +447,20 @@ impl Edit {
         self.ensure_ready()?;
         let replacement = crate::chart::replacement(&self.stream, location, property)?;
         self.apply_chart_change(location, replacement)
+    }
+
+    /// Change one plot option of an existing embedded chart or chart sheet.
+    ///
+    /// # Errors
+    /// Refuses incompatible charts, protected objects and unsupported extended styles.
+    pub fn set_chart_plot(
+        &mut self,
+        location: &crate::chart::Location,
+        change: crate::chart::PlotChange,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let patch = crate::chart::plot_replacement(&self.base, &self.stream, location, change)?;
+        self.apply_chart_change(location, patch)
     }
 
     /// Change one zero-based series in an existing embedded chart or chart sheet.
@@ -1031,6 +1051,11 @@ impl Edit {
         if current == Some(area.map(Some).unwrap_or(None)) && area.is_some() {
             return Ok(());
         }
+        if let Some(Some(old)) = current
+            && layout.find(FILTER_MODE).is_some()
+        {
+            filter::clear_rows(&mut self.stream, &layout, old);
+        }
         // Drop the existing filter records and drop-down objects.
         if current.is_some() {
             self.remove_dropdowns(sheet)?;
@@ -1199,7 +1224,9 @@ impl Edit {
         if current_stream.as_ref() != source.as_ref() {
             return Err(Error::PatchConflict);
         }
-        if this.stream.as_slice() == &*source && this.storages.is_empty() {
+        if this.stream.as_slice() == this.repaired.as_deref().unwrap_or(&source)
+            && this.storages.is_empty()
+        {
             let bytes: Arc<[u8]> = Arc::from(this.base.to_bytes()?);
             return Ok(Commit {
                 package: this.base,

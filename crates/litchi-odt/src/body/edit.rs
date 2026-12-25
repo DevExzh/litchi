@@ -1938,10 +1938,14 @@ fn clone_style(
         match event {
             Event::Start(_) | Event::Empty(_) => {
                 let empty = matches!(event, Event::Empty(_));
-                let raw = prefixes
-                    .tags
-                    .get(style.data().start as usize + start)
-                    .unwrap_or(raw);
+                let raw = if xml::tag_name_local(xml::tag_name(raw).as_bytes()) == b"tab-stop" {
+                    raw
+                } else {
+                    prefixes
+                        .tags
+                        .get(style.data().start as usize + start)
+                        .unwrap_or(raw)
+                };
                 let tag_name = xml::tag_name(raw);
                 if paragraph_children == Some(depth)
                     && tabs_pending.is_some()
