@@ -629,7 +629,12 @@ fn scan(
                     }
                     let (out, _) = shift.ranges(input, selection)?;
                     if out.is_empty() {
-                        return Err("deleted range owns worksheet metadata");
+                        return Err(if name.starts_with("sort") {
+                            "the deleted range holds the key of the stored sort order; \
+                             set sort=none on the worksheet first"
+                        } else {
+                            "deleted range owns worksheet metadata"
+                        });
                     }
                     edits.replace(xml, range, out);
                 }

@@ -448,6 +448,44 @@ the header. Without a header it measures the distance to the body text.
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.
 
+### Headers and footers
+
+Add a `header` or `footer` under `/` on the first master page. Use
+`type=default` for all pages, `type=even` for left pages or `type=first`
+for the first page. Writer needs a default region for the other variants
+to appear. Adding a variant first creates an empty default if needed.
+
+Read or set `text`, `type`, `align`, `direction` (`ltr` or `rtl`), `font`,
+`size`, `bold`, `italic` and `color` on paths such as `/header[1]` or
+`/footer[@type=even]`. When adding a region, use `field` to append a live
+`page`, `numpages`, `date`, `author`, `title`, `time` or `filename` field
+after the text. In the text of a new region, a line feed starts a new
+paragraph and U+000B breaks the line. Replacing text that contains a field
+is refused. You can still change its formatting. A dump replays the
+paragraphs of the visible regions of the first master page with uniform
+formatting, and a single trailing field if the region has one paragraph. It
+warns about everything else, such as lists, tables, links and mixed
+formatting.
+
+### Notes and links
+
+Add a `footnote`, `endnote` or `hyperlink` under a paragraph such as
+`/body/p[1]`. The new element follows the existing content of the paragraph.
+
+- **Notes:** besides `text`, set `font`, `size`, `bold`, `italic`, `color`,
+  `underline` (`single` or `none`), `align` and `direction`. `font.latin`,
+  `font.ea`, `font.cs`, `bold.cs`, `italic.cs` and `size.cs` override the
+  general setting for one script. The note number keeps its own formatting.
+  A note inside a note or comment is refused.
+- **Links:** give `url`, or `anchor` for a bookmark in the same document.
+  `tooltip`, `rStyle`, `color`, `font`, `size`, `underline` (`single` or
+  `none`), `bold` and `italic` are optional. To change the formatting of an
+  existing link, set it on the runs of the link.
+
+A dump keeps one paragraph per note with the formatting that all its text
+shares, and warns when a note or link has more. A note or link with more
+than 1 MiB of text is left out with a warning.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`

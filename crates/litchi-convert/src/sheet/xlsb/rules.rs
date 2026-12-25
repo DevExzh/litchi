@@ -1,5 +1,6 @@
-//! Classic worksheet rules use the same name ordinals as cells, with the
-//! first range supplying the origin for relative cell references.
+//! Classic worksheet rules use the same name ordinals as cells. Relative
+//! references count from the first range of a validation and from the corner
+//! of the box around all ranges of a conditional format.
 use super::write::compile_names;
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
@@ -187,9 +188,10 @@ pub(super) fn read(
 fn validation_binary<'a>(
     v: &'a Validation,
     choices: &mut HashMap<&'a str, ParsedFormula>,
-    compile: impl Fn(&Expr, Range) -> Option<ParsedFormula>,
+    compile: impl Fn(&Expr, (u32, u32)) -> Option<ParsedFormula>,
 ) -> Option<dv::Validation> {
-    let first = *v.ranges.first()?;
+    let first = v.ranges.first()?;
+    let first = (first.first_row, first.first_column);
     let mut out = dv::Validation::new(
         v.kind as u8,
         v.ranges
@@ -306,12 +308,12 @@ pub(super) fn write(
     ),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let compile = |f: &Expr, base: Range| {
+    let compile = |f: &Expr, base: (u32, u32)| {
         compile_names(
             context,
             &super::write::xlsb_text(f),
             sheet as u32,
-            Some((base.first_row, base.first_column)),
+            Some(base),
         )
         .filter(|(_, refs)| !refs.iter().any(|i| unavailable.contains(i)))
         .map(|(p, _)| p)
@@ -336,7 +338,9 @@ pub(super) fn write(
     for (index, v) in source.conditional_formats.iter().enumerate() {
         let location = Location::SheetObject { sheet, index };
         let parsed = (|| {
-            let base = *v.ranges.first()?;
+            let base = litchi_sheet::formula::rule_origin(
+                v.ranges.iter().map(|r| (r.first_row, r.first_column)),
+            )?;
             let priority = storage
                 .and_then(|s| {
                     s.priorities
