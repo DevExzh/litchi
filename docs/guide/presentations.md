@@ -176,6 +176,41 @@ Moving or resizing a target updates the attached end. Set `from=none` or
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection
 rule and leaves the line in place.
 
+## Shape and picture outlines in ODP and FODP
+
+Use `line` (also accepted as `lineColor`) for an RGB color or `none`.
+For example, add a shape with `width=6cm`, `height=2cm`, `line=#2468AC`,
+`lineWidth=2pt` and `lineDash=dashDot`. The same properties work on
+existing shapes and pictures. Set `lineOpacity` from 0 to 1,
+`lineCap` to `flat`, `round` or `square`, and `lineJoin` to `round`,
+`bevel` or `miter`.
+
+`lineDash` accepts `solid`, `dot`, `dash`, `lgDash`, `dashDot`,
+`lgDashDot`, `lgDashDotDot`, `sysDash`, `sysDot`, `sysDashDot`
+and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
+`stealth`, `diamond`, `oval`, `arrow` or `none`. Impress displays markers
+on open paths. It stores the settings on closed shapes and picture
+frames without drawing arrowheads.
+
+As in PPTX, a new line color is opaque unless you also set `lineOpacity` or
+give the color an alpha. Arrowheads are three times as wide as the line and
+follow a new `lineWidth`. An arrowhead size chosen in Impress stays.
+
+Named dashes and markers need an `office:styles` section. A document
+without it can still use `lineDash=solid` or clear a marker with `none`.
+
+## Rotation and mirroring in ODP and FODP
+
+Set `rotation` in degrees clockwise on a shape or picture. `x`, `y`,
+`width` and `height` describe the box before the turn, which keeps its center,
+as in PowerPoint. A turned object can be moved and resized with the same four
+properties. `rotation=0` removes the turn.
+
+`flipH=true` and `flipV=true` mirror pictures and custom shapes. ODF has no
+mirror for text boxes, rectangles and other basic shapes, so `true` is refused
+as unsupported there. An object that is skewed or has no fixed size keeps
+its transform, and a new rotation is refused.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or

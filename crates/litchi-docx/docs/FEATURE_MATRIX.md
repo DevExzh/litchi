@@ -19,7 +19,10 @@
 | Core, extended, and custom properties | ✅ | ✅ | ✅ |
 | Embedded OLE and package objects | ✅ | ✅ | ✅ |
 | Embedded fonts | ✅ | ✅ | ✅ |
+| Types of page, column and line breaks | ✅ | ✅ | ✅ |
 | Images, charts, and DrawingML/VML relationships | ✅ | ✅ | ✅ |
+| Picture click links and decorative marks | ✅ | ✅ | ✅ |
+| SVG pictures with a raster fallback | ✅ | ✅ | ✅ |
 | Main-story source SVG picture inventory | 🟡 | ✅ | ❌ |
 | Digital signatures | ✅ | ✅ | ✅ |
 | Password encryption | ✅ | ✅ | ✅ |

@@ -3933,17 +3933,18 @@ impl Edit {
         }
         drop((authored_text, base_scan_admission));
         debug_assert_eq!(planned_operations.len(), final_count);
+        // Admitted until the operations are applied.
+        let _admissions = (
+            input_admission,
+            input_capacity_admission,
+            text_scan_admission,
+        );
         self.reconstruct_managed_paragraph_operations(
             planned_operations,
             operation_admission,
             operation_string_admission,
             "replace_paragraph_text",
             (source, identity),
-            (
-                input_admission,
-                input_capacity_admission,
-                text_scan_admission,
-            ),
         )
     }
 
@@ -3954,7 +3955,6 @@ impl Edit {
         operation_string_admission: Option<Arc<StringAdmission>>,
         operation: &'static str,
         (source, identity): (SourceXmlPart, Arc<SourceIdentity>),
-        _temporary_admissions: impl Sized,
     ) -> Result<&mut Self> {
         let context = self.base.managed_context().ok_or({
             Error::Document(crate::Error::internal(
@@ -4693,13 +4693,14 @@ impl Edit {
         drop(decision_by_operation);
         debug_assert_eq!(planned_operations.len(), final_count);
 
+        // Admitted until the operations are applied.
+        let _admissions = input_admissions;
         self.reconstruct_managed_paragraph_operations(
             planned_operations,
             operation_admission,
             operation_string_admission,
             "replace_body_paragraph_texts",
             (source, identity),
-            input_admissions,
         )
     }
 

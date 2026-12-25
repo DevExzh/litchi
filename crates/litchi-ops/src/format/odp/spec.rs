@@ -654,7 +654,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             SHAPE_IDS,
             &["/slide[N]/shape[N]"],
             super::registry::SHAPE_CAPABILITY_PROPS
-                .split_at(SHAPE_PROPS.len())
+                .split_at(super::registry::SHAPE_CAPABILITY_PROPS.len() - 1)
                 .0,
         ),
         element(
@@ -666,7 +666,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             SHAPE_IDS,
             &["/slide[N]/placeholder[N]", "/slide[N]/placeholder[TYPE]"],
             super::registry::SHAPE_CAPABILITY_PROPS
-                .split_at(SHAPE_PROPS.len())
+                .split_at(super::registry::SHAPE_CAPABILITY_PROPS.len() - 1)
                 .0,
         ),
         element(

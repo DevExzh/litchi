@@ -5,6 +5,7 @@ pub mod gradient;
 pub mod hatch;
 pub mod marker;
 pub mod opacity;
+pub mod outline;
 pub mod stroke_dash;
 
 pub(crate) fn write_attribute(output: &mut String, name: &str, value: &str) {

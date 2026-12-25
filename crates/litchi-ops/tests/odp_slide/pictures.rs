@@ -3,7 +3,7 @@ use super::{FIRST, FLAT, check, presentations, xml};
 use litchi_ops::{Key, NewNode, props};
 
 const PATH: &str = "/slide[1]/picture[1]";
-const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGN8pyTIAANMDEgAhQMAKz4BJ0yd+LAAAAAASUVORK5CYII=";
+pub(super) const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAFElEQVR4nGN8pyTIAANMDEgAhQMAKz4BJ0yd+LAAAAAASUVORK5CYII=";
 const GIF: &str =
     "data:image/gif;base64,R0lGODdhBAADAIEAAO4iEQAAAAAAAAAAACwAAAAABAADAAAICAABCBxIUGBAADs=";
 

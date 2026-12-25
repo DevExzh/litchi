@@ -602,7 +602,9 @@
             "square"
           ],
           "valueAliases": {
-            "butt": "flat"
+            "butt": "flat",
+            "rnd": "round",
+            "sq": "square"
           },
           "add": true,
           "set": true,
@@ -610,6 +612,57 @@
         },
         "lineJoin": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
           "add": true,
           "set": true,
           "get": true
@@ -669,6 +722,28 @@
         },
         "margin": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true
@@ -1012,7 +1087,9 @@
             "square"
           ],
           "valueAliases": {
-            "butt": "flat"
+            "butt": "flat",
+            "rnd": "round",
+            "sq": "square"
           },
           "add": false,
           "set": true,
@@ -1020,6 +1097,57 @@
         },
         "lineJoin": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
           "add": false,
           "set": true,
           "get": true
@@ -1079,6 +1207,28 @@
         },
         "margin": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
           "add": false,
           "set": true,
           "get": true
@@ -1229,6 +1379,124 @@
         },
         "cropBottom": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "constraint": {
+            "min": 0.0,
+            "max": 1.0
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineCap": {
+          "type": "enum",
+          "values": [
+            "flat",
+            "round",
+            "square"
+          ],
+          "valueAliases": {
+            "butt": "flat",
+            "rnd": "round",
+            "sq": "square"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineJoin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "valueAliases": {
+            "longdash": "lgDash",
+            "longdashdot": "lgDashDot"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true

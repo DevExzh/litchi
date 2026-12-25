@@ -476,7 +476,7 @@ pub struct Object {
 /// The final effective translation, retaining the other transforms verbatim
 /// (ODF 1.3 Part 3 §19.228).
 fn translation(transform: &str) -> Option<(&str, [&str; 2], &str)> {
-    use litchi_odf_common::value::Angle;
+    use litchi_odf_common::{drawing::transform::NOISE, value::Angle};
 
     let (before, tail) = transform.rsplit_once("translate")?;
     let params = tail.trim_start().strip_prefix('(')?;
@@ -487,7 +487,7 @@ fn translation(transform: &str) -> Option<(&str, [&str; 2], &str)> {
         let (name, args) = operation.split_once('(')?;
         let (angle, tail) = args.split_once(')')?;
         if !matches!(name.trim_end(), "rotate" | "skewX" | "skewY")
-            || angle.trim().parse::<Angle>().ok()?.value() != 0.0
+            || angle.trim().parse::<Angle>().ok()?.value().abs() >= NOISE
         {
             return None;
         }
@@ -596,7 +596,7 @@ impl Object {
         self.height.as_deref()
     }
 
-    /// Lengths of a single `translate` followed only by zero rotations or skews.
+    /// Lengths of a single `translate` followed only by negligible rotations or skews.
     #[must_use]
     pub fn translation(&self) -> Option<[&str; 2]> {
         translation(self.transform()?).map(|(_, xy, _)| xy)
