@@ -156,33 +156,28 @@ fn docx_commands_do_not_drop_the_ones_before() {
     check(seeded(FileFormat::Docx, TEXT), TEXT_COMMANDS);
 }
 
-/// The 65th removal starts a new native edit. It counts the pictures that
-/// are left, not the ones of the document the first edit started from.
+/// One native edit takes 64 removals. The next one is planned on the document
+/// that these leave, so that every command removes the picture it names.
 #[test]
 fn rtf_picture_removals_go_on_after_a_full_edit() {
-    let pictures: String = (0..70)
-        .map(|n| {
-            format!(
-                r"{{\pict\pngblip\picwgoal{}\pichgoal1440 00}}",
-                100 + 20 * n
-            )
+    let paragraph = r"\pard x{\pict\pngblip\picwgoal1440\pichgoal1440 00}\par ";
+    let input = format!(r"{{\rtf1\ansi {}}}", paragraph.repeat(150));
+    let file = open_bytes(input.into_bytes()).unwrap();
+    let removals: Vec<_> = (1..=140)
+        .flat_map(|n| {
+            items(&format!(
+                r#"[{{"command":"remove","path":"/body/p[{n}]/picture[1]"}}]"#
+            ))
         })
         .collect();
-    let input = format!(r"{{\rtf1\ansi\pard A{pictures}\par}}");
-    let file = open_bytes(input.into_bytes()).unwrap();
-    let removal = r#"[{"command":"remove","path":"/body/p[1]/picture[1]"}]"#;
-    let removals: Vec<_> = (0..67).flat_map(|_| items(removal)).collect();
-    let done = file.batch(removals, BatchMode::Atomic).unwrap();
-    let widths = |file: &File| -> Vec<String> {
-        let pictures = file.query("picture").unwrap();
-        let width = |node: litchi_ops::node::Node<'_>| {
-            let mut format = node.view().format().unwrap();
-            let width = format.find(|prop| prop.key() == "width").unwrap();
-            width.value().to_string()
-        };
-        pictures.map(|node| width(node.unwrap())).collect()
-    };
-    let left = widths(&done.into_file());
-    assert_eq!(left.len(), 3);
-    assert_eq!(left, widths(&file)[67..]);
+    let done = file.batch(removals, BatchMode::Atomic).unwrap().into_file();
+    let left: Vec<_> = done
+        .query("picture")
+        .unwrap()
+        .map(|node| node.unwrap().path().to_string())
+        .collect();
+    let named: Vec<_> = (141..=150)
+        .map(|n| format!("/body/p[{n}]/picture[1]"))
+        .collect();
+    assert_eq!(left, named);
 }
