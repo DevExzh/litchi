@@ -285,9 +285,10 @@ impl Patch {
 /// Kind  --failed isolated command (Edit::rollback_to)-->                 Idle
 /// ```
 ///
-/// A run never turns into a run of another kind directly: the kinds that
-/// share a file format (RTF sets and picture removals, XLSB cell values and
-/// sheet states) publish the other one first.
+/// A run never turns into a run of another kind directly: where a file format
+/// has several kinds, a command publishes every run it cannot extend
+/// (`Edit::publish_unless`) before it is planned, and `Edit::begin` fails the
+/// transaction rather than replace a run.
 #[derive(Default)]
 #[allow(
     clippy::large_enum_variant,
@@ -1460,7 +1461,7 @@ impl Edit {
                 let mut run = crate::format::ods::write::coalesce::Run::new(handle, &self.limits)?;
                 let path = run.chart(&parent, &node, _item);
                 if matches!(path, Ok(Some(_))) {
-                    self.begin(RunState::OdsCells(run));
+                    self.begin(RunState::OdsCells(run))?;
                 }
                 path
             };
@@ -1481,7 +1482,7 @@ impl Edit {
                 let mut run = crate::format::odp::write::coalesce::Run::new(handle);
                 let path = run.append(&parent, &node, &self.limits, _item, self.odp_replay);
                 if path.is_some() {
-                    self.begin(RunState::Odp(run));
+                    self.begin(RunState::Odp(run))?;
                 }
                 path
             };
@@ -1512,7 +1513,7 @@ impl Edit {
             if matches!(self.pending, RunState::Idle)
                 && let Some(run) = Appends::start(&handle, &parent, &node, _item, self.rtf_replay)?
             {
-                self.begin(RunState::RtfAppends(Box::new(run)));
+                self.begin(RunState::RtfAppends(Box::new(run)))?;
             }
             if let RunState::RtfAppends(run) = &mut self.pending
                 && let Some(path) = run.push(&parent, &node, &self.limits)?
@@ -1568,7 +1569,7 @@ impl Edit {
                 self.doc_replay,
             )?;
             let path = run.push(&node)?;
-            self.begin(RunState::DocAppends(run));
+            self.begin(RunState::DocAppends(run))?;
             self.operations += 1;
             return Ok(path);
         }
@@ -1605,7 +1606,7 @@ impl Edit {
             let mut run = crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
             let path = run.append(parent, node, index)?;
             if path.is_some() {
-                self.begin(RunState::Odt(run));
+                self.begin(RunState::Odt(run))?;
             }
             path
         };
@@ -1822,9 +1823,7 @@ impl Edit {
         }
         #[cfg(feature = "xlsb")]
         if let File::Xlsb(_) = &self.current {
-            if matches!(self.pending, RunState::XlsbSheets(_)) {
-                self.flush_pending()?;
-            }
+            self.publish_unless(|run| matches!(run, RunState::XlsbCells(_)))?;
             let planned = match &self.pending {
                 RunState::XlsbCells(run) => run.remove_plan(target, &self.limits),
                 _ => {
@@ -1863,7 +1862,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = run.stage(plan, index);
-                    self.begin(RunState::XlsbCells(run));
+                    self.begin(RunState::XlsbCells(run))?;
                     staged?
                 },
             };
@@ -1924,7 +1923,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = (run.first_index().is_some(), run.stage(plan, index));
-                    self.begin(RunState::XlsCells(run));
+                    self.begin(RunState::XlsCells(run))?;
                     staged
                 },
             };
@@ -1946,8 +1945,8 @@ impl Edit {
             return Ok(Some(changed));
         }
         #[cfg(feature = "rtf")]
-        if let File::Rtf(handle) = &self.current {
-            return self.coalesce_rtf_picture_removal(&handle.clone(), target, index);
+        if matches!(self.current, File::Rtf(_)) {
+            return self.coalesce_rtf_picture_removal(target, index);
         }
         let _ = (target, index);
         Ok(None)
@@ -1960,17 +1959,15 @@ impl Edit {
     #[cfg(feature = "rtf")]
     fn coalesce_rtf_picture_removal(
         &mut self,
-        handle: &crate::format::rtf::Rtf,
         target: &crate::TargetArg<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
         use crate::format::rtf::write::removal::PictureRun;
-        if matches!(self.pending, RunState::Rtf(_) | RunState::RtfAppends(_)) {
-            self.flush_pending()?;
-        }
-        if matches!(&self.pending, RunState::RtfPictures(run) if run.is_full()) {
-            self.flush_pending()?;
-        }
+        self.publish_unless(|run| matches!(run, RunState::RtfPictures(run) if !run.is_full()))?;
+        // The published additions and removals renumber the pictures.
+        let File::Rtf(handle) = &self.current else {
+            return Err(pending());
+        };
         let planned = match &self.pending {
             RunState::RtfPictures(run) => run.plan(target),
             _ => PictureRun::new(handle).plan(target),
@@ -1989,7 +1986,7 @@ impl Edit {
                 };
                 let mut run = PictureRun::new(current);
                 run.stage(picture, index);
-                self.begin(RunState::RtfPictures(run));
+                self.begin(RunState::RtfPictures(run))?;
             },
         }
         self.operations += 1;
@@ -2435,7 +2432,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = stage(&mut run);
-                    self.begin(RunState::Doc(run));
+                    self.begin(RunState::Doc(run))?;
                     staged
                 },
             };
@@ -2453,11 +2450,8 @@ impl Edit {
             return Ok(Some(changed));
         }
         #[cfg(feature = "docx")]
-        if matches!(
-            self.pending,
-            RunState::DocxAppends(_) | RunState::DocxCell(_) | RunState::DocxReorder(_)
-        ) {
-            self.flush_pending()?;
+        if matches!(self.current, File::Docx(_)) {
+            self.publish_unless(|run| matches!(run, RunState::DocxFormatting(_)))?;
         }
         #[cfg(feature = "docx")]
         if let File::Docx(handle) = &self.current {
@@ -2530,7 +2524,7 @@ impl Edit {
                                 .saturating_sub(self.snapshot_bytes),
                         )?;
                     let staged = stage(&mut run);
-                    self.begin(RunState::DocxFormatting(run));
+                    self.begin(RunState::DocxFormatting(run))?;
                     staged
                 },
             };
@@ -2547,16 +2541,10 @@ impl Edit {
             self.operations += 1;
             return Ok(Some(changed));
         }
-        // A set closes pending picture removals.
-        #[cfg(feature = "rtf")]
-        if matches!(
-            self.pending,
-            RunState::RtfPictures(_) | RunState::RtfAppends(_)
-        ) {
-            self.flush_pending()?;
-        }
         #[cfg(feature = "rtf")]
         if matches!(self.current, File::Rtf(_)) {
+            // A set closes pending picture removals and additions.
+            self.publish_unless(|run| matches!(run, RunState::Rtf(_)))?;
             use crate::format::rtf::write::coalesce;
             if _props.is_empty() || !coalesce::direct_candidate(_target, _props)? {
                 self.flush_pending()?;
@@ -2604,7 +2592,7 @@ impl Edit {
             let Some(changed) = run.push(_target, _props, _index)? else {
                 return Ok(None);
             };
-            self.begin(RunState::Rtf(run));
+            self.begin(RunState::Rtf(run))?;
             self.operations += 1;
             return Ok(Some(changed));
         }
@@ -2641,7 +2629,7 @@ impl Edit {
                     };
                     let mut run = crate::format::iwork::pages::Run::new(handle, &self.limits);
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::Pages(run));
+                    self.begin(RunState::Pages(run))?;
                     staged?
                 },
             };
@@ -2696,7 +2684,7 @@ impl Edit {
                 _ => {
                     let mut run = crate::format::iwork::keynote::Run::new(&handle, &self.limits);
                     let staged = run.stage_set(node, _props, _index);
-                    self.begin(RunState::Keynote(run));
+                    self.begin(RunState::Keynote(run))?;
                     staged?;
                 },
             }
@@ -2747,7 +2735,7 @@ impl Edit {
                     let mut run =
                         crate::format::odt::write::coalesce::Run::new(handle, &self.limits)?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::Odt(run));
+                    self.begin(RunState::Odt(run))?;
                     staged
                 },
             };
@@ -2764,12 +2752,10 @@ impl Edit {
         #[cfg(feature = "xlsb")]
         if let File::Xlsb(_) = &self.current {
             let sheet_shape = crate::format::xlsb::write::sheet_state_shape(_target, _props);
-            if sheet_shape && matches!(self.pending, RunState::XlsbCells(_)) {
-                // Sheet resolution must see the candidate after a pending
-                // cell run; the two native owners cannot share a transaction.
-                self.flush_pending()?;
-            }
             if sheet_shape {
+                // Sheet resolution must see the candidate after a pending run
+                // of cells or charts: these native owners share no transaction.
+                self.publish_unless(|run| matches!(run, RunState::XlsbSheets(_)))?;
                 let mut planned = {
                     let File::Xlsb(handle) = &self.current else {
                         return Err(pending());
@@ -2858,7 +2844,7 @@ impl Edit {
                                 .saturating_sub(self.snapshot_bytes),
                         )?;
                         let staged = (run.first_index().is_some(), run.stage(plan, _index));
-                        self.begin(RunState::XlsbSheets(run));
+                        self.begin(RunState::XlsbSheets(run))?;
                         staged
                     },
                 };
@@ -2875,11 +2861,9 @@ impl Edit {
                 return Ok(Some(changed));
             }
 
-            if matches!(self.pending, RunState::XlsbSheets(_)) {
-                // A cell plan must resolve against the package published by
-                // the sheet run, never against its stale pre-edit snapshot.
-                self.flush_pending()?;
-            }
+            // A cell plan must resolve against the package published by a run
+            // of sheets or charts, never against its stale pre-edit snapshot.
+            self.publish_unless(|run| matches!(run, RunState::XlsbCells(_)))?;
             let planned = match &self.pending {
                 RunState::XlsbCells(run) => run.cell_plan(_target, _props, &self.limits),
                 _ => {
@@ -2926,7 +2910,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::XlsbCells(run));
+                    self.begin(RunState::XlsbCells(run))?;
                     staged?
                 },
             };
@@ -2991,7 +2975,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = (run.first_index().is_some(), run.stage(plan, _index));
-                    self.begin(RunState::XlsCells(run));
+                    self.begin(RunState::XlsCells(run))?;
                     staged
                 },
             };
@@ -3054,7 +3038,7 @@ impl Edit {
                     let mut run =
                         crate::format::iwork::numbers::coalesce::Run::new(handle, &self.limits)?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::NumbersCells(run));
+                    self.begin(RunState::NumbersCells(run))?;
                     staged?
                 },
             };
@@ -3110,7 +3094,7 @@ impl Edit {
                     let mut run =
                         crate::format::ods::write::coalesce::Run::new(handle, &self.limits)?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::OdsCells(run));
+                    self.begin(RunState::OdsCells(run))?;
                     staged?
                 },
             };
@@ -3184,7 +3168,7 @@ impl Edit {
                         promoted_source,
                     )?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::XlsxCells(run));
+                    self.begin(RunState::XlsxCells(run))?;
                     staged
                 },
             }
@@ -3242,7 +3226,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::PptxShapes(run));
+                    self.begin(RunState::PptxShapes(run))?;
                     staged?
                 },
             };
@@ -3299,7 +3283,7 @@ impl Edit {
                             .saturating_sub(self.snapshot_bytes),
                     )?;
                     let staged = run.stage(plan, _index);
-                    self.begin(RunState::PptShapes(run));
+                    self.begin(RunState::PptShapes(run))?;
                     staged?
                 },
             };
@@ -3358,7 +3342,7 @@ impl Edit {
                     };
                     let mut run = crate::format::odp::write::coalesce::Run::new(handle);
                     run.stage(plan, _index);
-                    self.begin(RunState::Odp(run));
+                    self.begin(RunState::Odp(run))?;
                 },
             }
             self.operations += 1;
@@ -3408,7 +3392,7 @@ impl Edit {
                     };
                     let mut run = crate::format::odf_tree::coalesce::Run::new(handle);
                     run.stage(node, _props, _index);
-                    self.begin(RunState::OdfTree(run));
+                    self.begin(RunState::OdfTree(run))?;
                 },
             }
             self.operations += 1;
@@ -3418,7 +3402,8 @@ impl Edit {
     }
 
     /// `Idle --> Kind(run)`: hold a new run. The caller has published any
-    /// run of another kind, so nothing staged is dropped here.
+    /// run of another kind. If it has not, the transaction fails: the staged
+    /// work must not be dropped, and the new run was planned without it.
     #[cfg(any(
         feature = "doc",
         feature = "docx",
@@ -3436,12 +3421,33 @@ impl Edit {
         feature = "pages",
         feature = "keynote"
     ))]
-    fn begin(&mut self, run: RunState) {
-        debug_assert!(
-            matches!(self.pending, RunState::Idle),
-            "a pending run was replaced before it was published"
-        );
+    fn begin(&mut self, run: RunState) -> Result<()> {
+        self.check_published()?;
         self.pending = run;
+        Ok(())
+    }
+
+    /// Fail the transaction if a run is still pending.
+    fn check_published(&mut self) -> Result<()> {
+        if matches!(self.pending, RunState::Idle) {
+            return Ok(());
+        }
+        let error = crate::Error::new(
+            Code::InternalError,
+            "staged commands were not published before the next edit",
+        );
+        Err(self.poison(error, self.operations))
+    }
+
+    /// Publish the pending run unless `joins` accepts it. A command names the
+    /// runs it can extend, so that a run of any other kind is published
+    /// before the command is planned.
+    #[cfg(any(feature = "docx", feature = "rtf", feature = "xlsb"))]
+    fn publish_unless(&mut self, joins: fn(&RunState) -> bool) -> Result<()> {
+        if joins(&self.pending) {
+            return Ok(());
+        }
+        self.flush_pending()
     }
 
     /// `Kind(run) --> Idle`: publish the pending run as one step of the
@@ -3487,6 +3493,7 @@ impl Edit {
 
     /// Charge and append the step of a published run.
     fn admit_published(&mut self, step: Step, reported: Vec<(usize, bool)>) -> Result<()> {
+        self.check_published()?;
         let bytes = self.snapshot_bytes.saturating_add(step.snapshot_bytes);
         if bytes > self.limits.max_snapshot_bytes() {
             return Err(Error::Limit {
@@ -3732,7 +3739,7 @@ impl Edit {
             };
             let changed = run.stage(position, to)?;
             if changed.is_some() {
-                self.begin(RunState::DocxReorder(run));
+                self.begin(RunState::DocxReorder(run))?;
             }
             changed
         };
@@ -3855,7 +3862,7 @@ impl Edit {
                     return Ok(None);
                 };
                 let path = cell.push(run);
-                self.begin(RunState::DocxCell(Box::new(cell)));
+                self.begin(RunState::DocxCell(Box::new(cell)))?;
                 self.operations += 1;
                 return Ok(Some(path));
             }
@@ -3889,7 +3896,7 @@ impl Edit {
             if let Some(mut run) = Run::new(handle, budget, index)?
                 && let Some(path) = run.push(&item, index)?
             {
-                self.begin(RunState::DocxAppends(run));
+                self.begin(RunState::DocxAppends(run))?;
                 self.operations += 1;
                 return Ok(Some(path));
             }
@@ -3935,7 +3942,7 @@ impl Edit {
                     let mut run = crate::format::iwork::keynote::Run::new(&handle, &self.limits);
                     let staged = run.stage_add(&parent, &node, index);
                     if matches!(staged, Ok(Some(_))) {
-                        self.begin(RunState::Keynote(run));
+                        self.begin(RunState::Keynote(run))?;
                     }
                     staged
                 },
@@ -4757,6 +4764,32 @@ mod tests {
             commit.file().to_bytes().unwrap(),
             source.to_bytes().unwrap()
         );
+    }
+
+    /// Starting a run over a pending one is a fault of this module. It must
+    /// fail the transaction, not drop the staged commands.
+    #[cfg(feature = "rtf")]
+    #[test]
+    fn a_pending_run_is_never_replaced() {
+        use super::RunState;
+        use crate::format::rtf::write::removal::PictureRun;
+        let source = crate::open_bytes(br"{\rtf1\ansi\pard A\par}".to_vec()).unwrap();
+        let File::Rtf(rtf) = &source else {
+            unreachable!("an RTF document")
+        };
+        let mut seen = None;
+        let error = source
+            .edit(|edit| {
+                edit.begin(RunState::RtfPictures(PictureRun::new(rtf)))?;
+                seen = edit
+                    .begin(RunState::RtfPictures(PictureRun::new(rtf)))
+                    .err();
+                // Even a caller that ignores the error cannot commit.
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(seen.map(|error| error.code()), Some(Code::InternalError));
+        assert_eq!(error.code(), Code::InternalError);
     }
 
     #[cfg(feature = "rtf")]
