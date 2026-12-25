@@ -17,6 +17,7 @@ mod equation;
 mod equation_object;
 mod fields;
 mod graph;
+mod known_styles;
 mod notes;
 mod numbering;
 mod orphans;

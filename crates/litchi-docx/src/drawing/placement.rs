@@ -3,6 +3,12 @@
 use litchi_ooxml_common::xml::attributes::first_wins;
 use quick_xml::events::BytesStart;
 
+/// The stacking position Word counts from. It moves objects with the positions
+/// 0 and 1 up to this one, above objects with greater positions.
+pub(crate) const BOTTOM_HEIGHT: u32 = 251_658_240;
+/// The distance Word keeps between two new objects.
+pub(crate) const HEIGHT_STEP: u32 = 1024;
+
 /// A floating drawing's position on one axis.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AxisPosition {
