@@ -13,6 +13,7 @@ mod cells;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
+mod formula;
 pub(crate) mod import;
 mod insert;
 
@@ -1622,7 +1623,7 @@ fn swap_targets(
 
 #[cfg(test)]
 mod tests {
-    use super::{cells::formula_token, leaf, odf_leaf, range_address};
+    use super::{leaf, odf_leaf, range_address};
     use crate::error::{Code, Source};
 
     #[test]
@@ -1658,14 +1659,6 @@ mod tests {
         );
         assert_eq!(refusal.code(), Code::UnsupportedCapability);
         assert!(matches!(refusal.leaf(), Source::Core(_)));
-    }
-
-    #[test]
-    fn formulas_gain_the_openformula_namespace() {
-        assert_eq!(formula_token("SUM([.A1:.A2])"), "of:=SUM([.A1:.A2])");
-        assert_eq!(formula_token("=[.A1]*2"), "of:=[.A1]*2");
-        assert_eq!(formula_token("of:=[.A1]"), "of:=[.A1]");
-        assert_eq!(formula_token("oooc:=[.A1]"), "oooc:=[.A1]");
     }
 
     #[test]

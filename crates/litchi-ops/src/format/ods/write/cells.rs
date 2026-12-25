@@ -227,7 +227,7 @@ impl CellAssignments {
                         },
                         CellSetter::Formula => {
                             out.formula = Some(match scalar {
-                                Some(Scalar::Text(text)) => Some(formula_token(text)),
+                                Some(Scalar::Text(text)) => Some(super::formula::token(text)?),
                                 None => None,
                                 Some(_) => {
                                     return Err(refusal(
@@ -265,7 +265,11 @@ impl CellAssignments {
                     }
                     Ok(())
                 })
-                .map_err(|error| error.with_format(FileFormat::Ods))?;
+                .map_err(|error| {
+                    error
+                        .with_format(FileFormat::Ods)
+                        .with_property_wire(name.to_owned())
+                })?;
         }
         if out.clear && out.extras.as_ref().is_some_and(|e| e.edits_link()) {
             return Err(refusal(
@@ -408,20 +412,6 @@ fn cell_value(scalar: Scalar<'_>) -> Result<(CellValue, String)> {
             .with_property_wire("value"));
         },
     })
-}
-
-/// The stored OpenFormula token of an authored formula: `of:=` is added to
-/// a bare expression or one with a leading `=`; a namespaced token
-/// (`of:=…`, `oooc:=…`) is kept as written.
-pub(super) fn formula_token(text: &str) -> String {
-    let namespaced = text.split_once(":=").is_some_and(|(prefix, _)| {
-        !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
-    });
-    if namespaced {
-        text.to_owned()
-    } else {
-        format!("of:={}", text.strip_prefix('=').unwrap_or(text))
-    }
 }
 
 /// Every logical coordinate of the cell and range targets, per sheet.

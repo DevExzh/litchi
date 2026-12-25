@@ -230,6 +230,7 @@ fn replace_tables_bounded(xml: &str, sheets: &[Sheet], max_output_bytes: usize) 
         }
     }
 
+    declare_formula_prefix(xml, &spans, &mut edits);
     let updated = apply_edits_bounded(xml, edits, max_output_bytes)?;
     crate::authoring::validate_content_xml(&updated)?;
     codec::parse(&updated)?;
@@ -999,9 +1000,32 @@ fn changed_row_edits(
         });
     }
 
+    declare_formula_prefix(xml, spans, &mut edits);
+
     // `owned_layout` is `Some` exactly when this call ran the scan; cached
     // calls return `None`, matching the established retention contract.
     Ok((Some(edits), owned_layout))
+}
+
+/// Declare the prefix of new `of:=` formulas on the document element. Without
+/// it, LibreOffice reads such a formula as an error.
+fn declare_formula_prefix(xml: &str, spans: &[Span], edits: &mut Vec<RowEdit>) {
+    let Some(root) = spans.first() else { return };
+    let tag = &xml[root.start..root.tag_end];
+    let name = tag
+        .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
+        .unwrap_or(tag.len());
+    if !tag.contains("xmlns:of=")
+        && edits
+            .iter()
+            .any(|edit| edit.replacement.contains(" table:formula=\"of:"))
+    {
+        edits.push(RowEdit {
+            start: root.start + name,
+            end: root.start + name,
+            replacement: r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#.to_owned(),
+        });
+    }
 }
 
 pub(crate) fn validate_owned_link_delta(source: &[Sheet], candidate: &[Sheet]) -> Result<()> {
