@@ -57,7 +57,7 @@ pub const ALLOW_BLANK: PropKey<bool> = PropKey::new("allowBlank");
 /// `alpha` (int, read only): series in docx, pptx, xlsb, xlsx.
 pub const ALPHA: PropKey<i64> = PropKey::new("alpha");
 
-/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+/// `alt` (string): audio, chart, connector, group, media, ole, picture, placeholder, shape, smartart, table, textbox, video in doc, docx, odg, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const ALT: PropKey<Text> = PropKey::new("alt");
 
 /// `anchorMode` (string): picture in ods, xls, xlsb, xlsx.
@@ -177,7 +177,7 @@ pub const BDR: PropKey<Text> = PropKey::new("bdr");
 /// `behindDoc` (bool, read only): shape in doc, docx, rtf.
 pub const BEHIND_DOC: PropKey<bool> = PropKey::new("behindDoc");
 
-/// `behindText` (bool): picture, shape in docx.
+/// `behindText` (bool): picture, shape, textbox in docx, odm, odt, oth.
 pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
 /// `bidi` (bool): style in docx.
@@ -858,10 +858,10 @@ pub const GRIDLINES: PropKey<Text> = PropKey::new("gridlines");
 /// `gutterAtTop` (bool): document in docx.
 pub const GUTTER_AT_TOP: PropKey<bool> = PropKey::new("gutterAtTop");
 
-/// `hAlign` (string): picture, shape, textbox in docx.
+/// `hAlign` (string): picture, shape, textbox in docx, odm, odt, oth.
 pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
-/// `hPosition` (length): picture, shape in docx.
+/// `hPosition` (length): picture, shape, textbox in docx, odm, odt, oth.
 pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
 /// `hanging` (int): level in doc, docx, odm, odt, oth.
@@ -1551,7 +1551,7 @@ pub const REFRESH_ON_LOAD: PropKey<bool> = PropKey::new("refreshOnLoad");
 /// `relId` (string, read only): ole, picture in docx.
 pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
-/// `relativeHeight` (int): picture, shape in docx.
+/// `relativeHeight` (int): picture, shape, textbox in docx, odm, odt, oth.
 pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
 /// `removeDateAndTime` (bool): document in docx.
@@ -2088,7 +2088,7 @@ pub const UPDOWNBARS: PropKey<Text> = PropKey::new("updownbars");
 /// `url` (string): hyperlink in doc, docx, odm, ods, odt, oth, rtf, xls, xlsb, xlsx.
 pub const URL: PropKey<Text> = PropKey::new("url");
 
-/// `vPosition` (length): picture, shape in docx.
+/// `vPosition` (length): picture, shape, textbox in docx, odm, odt, oth.
 pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
 /// `valAxisLine` (string): chart in docx, pptx, xlsb, xlsx.
@@ -7982,11 +7982,11 @@ pub mod picture {
     use super::*;
 
     /// `alt` (string), scoped to the `picture` element.
-    /// Declared by doc, docx, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
 
     /// `anchor` (bool | string), scoped to the `picture` element.
-    /// Declared by docx, ods, xls, xlsb, xlsx.
+    /// Declared by docx, odm, ods, odt, oth, xls, xlsb, xlsx.
     pub const ANCHOR: PropKey<Text> = PropKey::new("anchor");
 
     /// `anchorMode` (string), scoped to the `picture` element.
@@ -7994,7 +7994,7 @@ pub mod picture {
     pub const ANCHOR_MODE: PropKey<Text> = PropKey::new("anchorMode");
 
     /// `behindText` (bool), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
     /// `brightness` (int | number), scoped to the `picture` element.
@@ -8082,19 +8082,19 @@ pub mod picture {
     pub const GLOW: PropKey<Text> = PropKey::new("glow");
 
     /// `hAlign` (string), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
     /// `hPosition` (length), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
 
     /// `hRelative` (string), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const H_RELATIVE: PropKey<Text> = PropKey::new("hRelative");
 
     /// `height` (length | scalar), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `hidden` (bool), scoped to the `picture` element.
@@ -8134,7 +8134,7 @@ pub mod picture {
     pub const REL_ID: PropKey<Text> = PropKey::new("relId");
 
     /// `relativeHeight` (int), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
     /// `rotation` (number), scoped to the `picture` element.
@@ -8174,23 +8174,23 @@ pub mod picture {
     pub const TYPE: PropKey<tokens::picture::Type> = PropKey::new("type");
 
     /// `vAlign` (string), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const V_ALIGN: PropKey<Text> = PropKey::new("vAlign");
 
     /// `vPosition` (length), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
 
     /// `vRelative` (string), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const V_RELATIVE: PropKey<Text> = PropKey::new("vRelative");
 
     /// `width` (length | scalar), scoped to the `picture` element.
-    /// Declared by doc, docx, keynote, odp, ods, ppt, pptx, rtf, xls, xlsb, xlsx.
+    /// Declared by doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `wrap` (string), scoped to the `picture` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const WRAP: PropKey<Text> = PropKey::new("wrap");
 
     /// `x` (length | scalar), scoped to the `picture` element.
@@ -12762,12 +12762,20 @@ pub mod textbox {
     use super::*;
 
     /// `alt` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const ALT: PropKey<Text> = PropKey::new("alt");
+
+    /// `anchor` (bool), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
 
     /// `autoFit` (bool), scoped to the `textbox` element.
     /// Declared by docx.
     pub const AUTO_FIT: PropKey<bool> = PropKey::new("autoFit");
+
+    /// `behindText` (bool), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const BEHIND_TEXT: PropKey<bool> = PropKey::new("behindText");
 
     /// `fill` (color), scoped to the `textbox` element.
     /// Declared by docx.
@@ -12778,15 +12786,19 @@ pub mod textbox {
     pub const GEOMETRY: PropKey<Text> = PropKey::new("geometry");
 
     /// `hAlign` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const H_ALIGN: PropKey<Text> = PropKey::new("hAlign");
 
+    /// `hPosition` (length), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const H_POSITION: PropKey<Length> = PropKey::new("hPosition");
+
     /// `hRelative` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const H_RELATIVE: PropKey<Text> = PropKey::new("hRelative");
 
     /// `height` (length), scoped to the `textbox` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
 
     /// `line` (string), scoped to the `textbox` element.
@@ -12796,6 +12808,10 @@ pub mod textbox {
     /// `name` (string, read only), scoped to the `textbox` element.
     /// Declared by docx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
+
+    /// `relativeHeight` (int), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
     /// `rotation` (number), scoped to the `textbox` element.
     /// Declared by docx.
@@ -12818,19 +12834,23 @@ pub mod textbox {
     pub const TEXT_DIRECTION: PropKey<Text> = PropKey::new("textDirection");
 
     /// `vAlign` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const V_ALIGN: PropKey<Text> = PropKey::new("vAlign");
 
+    /// `vPosition` (length), scoped to the `textbox` element.
+    /// Declared by odm, odt, oth.
+    pub const V_POSITION: PropKey<Length> = PropKey::new("vPosition");
+
     /// `vRelative` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const V_RELATIVE: PropKey<Text> = PropKey::new("vRelative");
 
     /// `width` (length), scoped to the `textbox` element.
-    /// Declared by doc, docx, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `wrap` (string), scoped to the `textbox` element.
-    /// Declared by docx.
+    /// Declared by docx, odm, odt, oth.
     pub const WRAP: PropKey<Text> = PropKey::new("wrap");
 
     /// `anchor.x` (length), scoped to the `textbox` element.
@@ -13886,6 +13906,12 @@ pub mod odm {
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
     }
+    pub mod picture {
+        use super::super::*;
+        /// `anchor` in `odm`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odm`'s `row` element.
@@ -14156,6 +14182,12 @@ pub mod odt {
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
     }
+    pub mod picture {
+        use super::super::*;
+        /// `anchor` in `odt`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
+    }
     pub mod row {
         use super::super::*;
         /// `height.exact` in `odt`'s `row` element.
@@ -14260,6 +14292,12 @@ pub mod oth {
         /// `underline` in `oth`'s `paragraph` element.
         /// Declared by the format-qualified schema domain.
         pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
+    }
+    pub mod picture {
+        use super::super::*;
+        /// `anchor` in `oth`'s `picture` element.
+        /// Declared by the format-qualified schema domain.
+        pub const ANCHOR: PropKey<bool> = PropKey::new("anchor");
     }
     pub mod row {
         use super::super::*;

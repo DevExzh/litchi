@@ -6,4 +6,6 @@
 
 mod model;
 
-pub use model::{Format, Part, allocate_picture_path, validate_payload};
+pub use model::{
+    Format, Part, allocate_picture_path, allocate_picture_path_from, validate_payload,
+};

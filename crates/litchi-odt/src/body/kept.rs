@@ -19,7 +19,8 @@
 //!   is **refused**: keeping it would add its text
 //!   to the new text, and replacing it would lose the element.
 //! - In a block container (a cell, list item, text box, note or
-//!   annotation) the new text becomes one paragraph. A block child other
+//!   annotation) the new text becomes one paragraph, or one per line in a
+//!   text box. A block child other
 //!   than a paragraph or heading (a table, a list, a section) is refused;
 //!   bookmarks, change marks and soft page breaks at block level are kept
 //!   like inline elements.

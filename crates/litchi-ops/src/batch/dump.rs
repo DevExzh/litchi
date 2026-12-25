@@ -393,6 +393,8 @@ struct Out {
     #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
     #[cfg(feature = "odt")]
+    frames: odt::drawing::Frames,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -458,6 +460,8 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
             docx_breaks: docx::Breaks::default(),
+            #[cfg(feature = "odt")]
+            frames: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
@@ -1105,6 +1109,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     if format == FileFormat::Odt {
+        odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
     }
     Ok(())
@@ -1716,7 +1721,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 #[cfg(feature = "odt")]
                 if kind == ElementKind::Hyperlink
                     && out.format == FileFormat::Odt
-                    && odt::plain_link(out, path, &add, &text)
+                    && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
                     continue;
@@ -1730,6 +1735,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     runs += 1;
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::Frame if out.format == FileFormat::Odt => {
+                odt::drawing::emit(out, &child, path)?
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
