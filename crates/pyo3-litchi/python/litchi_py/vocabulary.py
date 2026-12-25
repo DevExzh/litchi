@@ -3422,7 +3422,7 @@ LevelProps = TypedDict(
     {
         "bold": bool,
         "color": Union[str, RGBColor],
-        "direction": Literal["ltr", "rtl"],
+        "direction": Literal["0", "1", "false", "left-to-right", "lefttoright", "ltr", "right-to-left", "righttoleft", "rtl", "true"],
         "font": str,
         "format": str,
         "hanging": int,
