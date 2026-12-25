@@ -164,7 +164,7 @@ struct Edit {
     replacement: String,
 }
 
-fn groups(definitions: &[Definition]) -> HashMap<Scope, Vec<&Definition>> {
+pub(crate) fn groups(definitions: &[Definition]) -> HashMap<Scope, Vec<&Definition>> {
     let mut groups = HashMap::new();
     for definition in definitions {
         groups

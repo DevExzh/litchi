@@ -3204,6 +3204,9 @@ impl Edit {
             return Ok(());
         }
         let content = crate::codec::names::order::repair(self.package.content_xml())?;
+        if content == self.package.content_xml() {
+            return Ok(());
+        }
         let package = self.package.replace_content_xml(&content)?;
         self.stage_spliced_family(
             "named-definition.order",

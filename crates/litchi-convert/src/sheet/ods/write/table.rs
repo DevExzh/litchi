@@ -19,7 +19,7 @@ pub(super) fn write_table(
     rec: &mut Recorder<'_>,
     mut send: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    let columns = columns(sheet, model.styles, model.runs);
+    let columns = columns(&model, sheet);
     let mut out = opening(&model, sheet, &columns);
     send(&out)?;
     let mut next = rows(&model, sheet, &columns);
@@ -116,14 +116,14 @@ pub(super) fn rows<'a>(
     if let Some((next, _)) = previous {
         bounds.insert(next);
     }
-    let row_style_width = row_style_width(sheet, styled_rows + preceding_rows.len(), model.runs);
+    let row_style_width = row_style_width(model, sheet, styled_rows + preceding_rows.len());
     let mut runs = model.runs;
     let mut expanded = Vec::new();
     let mut starts = starts.into_iter().peekable();
     let mut active = BTreeMap::<u32, Range>::new();
     let mut ends = BTreeSet::new();
     let mut bounds = bounds.into_iter().peekable();
-    let mut cells = sheet.cells.as_slice();
+    let mut cells = model.cells;
     let mut row = 0;
     move |out, rec| {
         while let Some(&(end, col)) = ends.first() {
@@ -134,7 +134,7 @@ pub(super) fn rows<'a>(
             ends.pop_first();
         }
         while let Some(r) = starts.next_if(|r| r.first_row == row) {
-            if covered_value(&sheet.cells, &r)
+            if covered_value(model.cells, &r)
                 || r.first_column > r.last_column
                 || r.first_row > r.last_row
                 || active
@@ -156,7 +156,7 @@ pub(super) fn rows<'a>(
         while bounds.next_if(|v| *v <= row).is_some() {}
         let count = cells.partition_point(|c| c.row == row);
         let (this_row, rest) = cells.split_at(count);
-        let start = sheet.cells.len() - cells.len();
+        let start = model.cells.len() - cells.len();
         let (this_runs, remaining) =
             runs.split_at(runs.partition_point(|(i, _)| *i < start + count));
         runs = remaining;
@@ -180,7 +180,7 @@ pub(super) fn rows<'a>(
                 while end < stop && cells.first().is_some_and(|c| c.row == end) {
                     let n = cells.partition_point(|c| c.row == end);
                     let (candidate, rest) = cells.split_at(n);
-                    let offset = sheet.cells.len() - cells.len();
+                    let offset = model.cells.len() - cells.len();
                     let (candidate_runs, remaining) =
                         runs.split_at(runs.partition_point(|(i, _)| *i < offset + n));
                     if !candidate.iter().all(plain)
@@ -301,7 +301,7 @@ struct ColumnSpan {
     xf: u32,
 }
 
-pub(super) fn columns(sheet: &Sheet, styles: &Styles, runs: &[(usize, u32)]) -> Columns {
+pub(super) fn columns(model: &Cells<'_>, sheet: &Sheet) -> Columns {
     let default = |end| ColumnSpan {
         end,
         width: sheet.default_column_width,
@@ -327,11 +327,11 @@ pub(super) fn columns(sheet: &Sheet, styles: &Styles, runs: &[(usize, u32)]) -> 
             });
         }
     }
-    let plain = styles.cell(0).0;
+    let plain = model.styles.cell(0).0;
     let styled_end = spans
         .iter()
         .rfind(|col| {
-            let style = styles.cell(col.xf).0;
+            let style = model.styles.cell(col.xf).0;
             !style.is_empty() && style != plain
         })
         .map_or(0, |col| col.end);
@@ -343,7 +343,7 @@ pub(super) fn columns(sheet: &Sheet, styles: &Styles, runs: &[(usize, u32)]) -> 
     {
         litchi_sheet::COLUMNS
     } else {
-        stored_columns(sheet, runs)
+        stored_columns(model, sheet)
     };
     if extent > pos {
         spans.push(default(extent));
@@ -351,13 +351,13 @@ pub(super) fn columns(sheet: &Sheet, styles: &Styles, runs: &[(usize, u32)]) -> 
     Columns { spans, styled_end }
 }
 
-fn stored_columns(sheet: &Sheet, runs: &[(usize, u32)]) -> u32 {
-    sheet
+fn stored_columns(model: &Cells<'_>, sheet: &Sheet) -> u32 {
+    model
         .cells
         .iter()
         .map(|c| c.column)
         .chain(sheet.merges.iter().map(|r| r.last_column))
-        .chain(runs.iter().map(|&(_, last)| last))
+        .chain(model.runs.iter().map(|&(_, last)| last))
         .max()
         .unwrap_or(0)
         .saturating_add(1)
@@ -365,14 +365,14 @@ fn stored_columns(sheet: &Sheet, runs: &[(usize, u32)]) -> u32 {
 
 /// The ODS reader charges styled blank repeats as logical cells. Reserve
 /// stored cells, merge spans and their covered cells before extending rows.
-fn row_style_width(sheet: &Sheet, styled_rows: usize, runs: &[(usize, u32)]) -> u32 {
+fn row_style_width(model: &Cells<'_>, sheet: &Sheet, styled_rows: usize) -> u32 {
     if styled_rows == 0 {
         return 0;
     }
     let limit = litchi_ods::StreamingLimits::default().max_cells() as u64;
-    let mut remaining = limit.saturating_sub(sheet.cells.len() as u64);
-    for &(index, last) in runs {
-        remaining = remaining.saturating_sub(u64::from(last - sheet.cells[index].column));
+    let mut remaining = limit.saturating_sub(model.cells.len() as u64);
+    for &(index, last) in model.runs {
+        remaining = remaining.saturating_sub(u64::from(last - model.cells[index].column));
     }
     for range in &sheet.merges {
         let rows = u64::from(range.last_row.saturating_sub(range.first_row)) + 1;
@@ -380,7 +380,7 @@ fn row_style_width(sheet: &Sheet, styled_rows: usize, runs: &[(usize, u32)]) -> 
         remaining = remaining.saturating_sub(rows.saturating_mul(cols).saturating_mul(2));
     }
     let width = (remaining / styled_rows as u64).min(u64::from(litchi_sheet::COLUMNS)) as u32;
-    if width < litchi_sheet::COLUMNS && width < stored_columns(sheet, runs) {
+    if width < litchi_sheet::COLUMNS && width < stored_columns(model, sheet) {
         // Some rows can already exceed this share. Keep their original extents.
         return 0;
     }

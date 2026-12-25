@@ -70,24 +70,24 @@ impl Place {
 }
 
 /// Whether definitions stand before a table, column, row or another element
-/// that belongs before them. Reads only the tag behind each container.
+/// that belongs before them. Reads only the tag behind each container, so
+/// that text in an unusual place can be taken for one.
 pub(crate) fn has_early(xml: &str) -> bool {
     let mut rest = xml;
-    while let Some((before, after)) = rest.split_once(":named-expressions>") {
-        rest = after;
-        let closes = before
-            .rfind('<')
-            .is_some_and(|tag| before[tag..].starts_with("</"));
-        let next = after.trim_start().strip_prefix('<');
-        if closes && let Some(tag) = next.filter(|tag| !tag.starts_with('/')) {
-            let name = tag
-                .split(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
-                .next()
-                .unwrap_or_default();
-            let (prefix, local) = name.split_once(':').unwrap_or(("", name));
-            if kind(prefix == "table", prefix == "office", local.as_bytes()) == Kind::Before {
-                return true;
-            }
+    while let Some(at) = rest.find(":named-expressions>") {
+        rest = rest[at + ":named-expressions>".len()..].trim_start();
+        let Some(tag) = rest.strip_prefix('<') else {
+            continue;
+        };
+        let end = tag
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))
+            .unwrap_or(tag.len());
+        let (prefix, local) = tag[..end].split_once(':').unwrap_or_default();
+        // The start tag of a container without attributes is found, too.
+        if !local.starts_with("named-")
+            && kind(prefix == "table", prefix == "office", local.as_bytes()) == Kind::Before
+        {
+            return true;
         }
     }
     false
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn text_about_definitions_is_no_container() {
-        assert!(!has_early("x:named-expressions><table:table>"));
+        assert!(!has_early("x:named-expressions></text:p><table:table>"));
         assert!(!has_early(
             "<table:named-expressions><table:named-range/></table:named-expressions></office:spreadsheet>"
         ));

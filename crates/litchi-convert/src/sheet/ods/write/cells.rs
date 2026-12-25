@@ -18,6 +18,8 @@ pub(super) struct Cells<'a> {
     pub iso_dates: &'a std::collections::HashSet<u32>,
     pub styles: &'a Styles,
     pub sheet: usize,
+    /// The stored cells, with one for every note.
+    pub cells: &'a [Cell],
     pub runs: &'a [(usize, u32)],
     pub storage: Option<&'a SheetStorage>,
     pub notes: Notes<'a>,

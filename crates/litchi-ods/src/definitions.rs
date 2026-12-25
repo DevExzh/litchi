@@ -392,10 +392,5 @@ fn bounds(position: usize, length: usize) -> Error {
 /// each scope. The document stores the definitions of a sheet before the
 /// global ones.
 fn same_by_scope(left: &[Definition], right: &[Definition]) -> bool {
-    let sorted = |definitions: &[Definition]| {
-        let mut sorted = definitions.to_vec();
-        sorted.sort_by(|a, b| a.scope().sheet_name().cmp(&b.scope().sheet_name()));
-        sorted
-    };
-    left == right || sorted(left) == sorted(right)
+    left == right || crate::codec::names::groups(left) == crate::codec::names::groups(right)
 }

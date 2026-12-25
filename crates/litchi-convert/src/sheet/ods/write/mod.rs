@@ -150,18 +150,18 @@ fn content(
         && book.names.is_empty()
     {
         let notes = notes::Notes::new(sheet);
-        let (sheet, runs) = notes.grid(sheet, blanks(0));
-        let sheet = &*sheet;
+        let (cells, runs) = notes.grid(sheet, blanks(0));
         let model = cells::Cells {
             book,
             iso_dates,
             styles,
             sheet: 0,
+            cells: &cells,
             storage: storage.first(),
             runs: &runs,
             notes,
         };
-        let columns = table::columns(sheet, styles, model.runs);
+        let columns = table::columns(&model, sheet);
         prefix.push_str(&calculation);
         prefix.push_str(&table::opening(&model, sheet, &columns));
         prefix.push_str("<table:table-rows>");
@@ -189,17 +189,18 @@ fn content(
             send(sink, &xml)?;
         } else if let Some((index, sheet)) = tables.next() {
             let notes = notes::Notes::new(sheet);
-            let (sheet, runs) = notes.grid(sheet, blanks(index));
+            let (cells, runs) = notes.grid(sheet, blanks(index));
             let model = cells::Cells {
                 book,
                 iso_dates,
                 styles,
                 sheet: index,
+                cells: &cells,
                 storage: storage.get(index),
                 runs: &runs,
                 notes,
             };
-            table::write_table(model, &sheet, rec, |xml| send(sink, xml))?;
+            table::write_table(model, sheet, rec, |xml| send(sink, xml))?;
         } else if !names.is_empty() {
             send(sink, &names)?;
             names.clear();
