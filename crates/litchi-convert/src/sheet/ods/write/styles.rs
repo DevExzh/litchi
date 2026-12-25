@@ -51,6 +51,7 @@ impl Styles {
             fonts: HashMap::new(),
             cells: HashMap::new(),
         };
+        let mut faces = HashSet::new();
         for id in used {
             let Some(xf) = book.styles.cell_xfs.get(id as usize) else {
                 rec.degraded(
@@ -105,6 +106,9 @@ impl Styles {
             let key = (data, properties);
             let name = cell_styles.name(&key, &mut names).to_owned();
             result.cells.insert(id, (name, kind));
+            if let Some(font) = book.styles.fonts.get(xf.font as usize) {
+                face(&mut result.faces, &mut faces, font);
+            }
         }
         for ((data, properties), name) in cell_styles.iter() {
             let _ = write!(
@@ -113,21 +117,11 @@ impl Styles {
             );
         }
         rec.converted(Category::CellStyles, cell_styles.len() as u64);
-        let mut faces = HashSet::new();
         for string in &book.strings {
             for run in &string.runs {
                 if let Some(font) = book.styles.fonts.get(run.font as usize) {
                     result.fonts.entry(run.font).or_insert_with(|| {
-                        if !font.name.is_empty() && faces.insert(font.name.clone()) {
-                            if result.faces.is_empty() {
-                                result.faces.push_str("<office:font-face-decls>");
-                            }
-                            let name = escaped(&font.name);
-                            let _ = write!(
-                                result.faces,
-                                r#"<style:font-face style:name="{name}" svg:font-family="{name}"/>"#
-                            );
-                        }
+                        face(&mut result.faces, &mut faces, font);
                         text_styles
                             .name(&text_properties(book, font, true), &mut names)
                             .to_owned()
@@ -212,19 +206,33 @@ fn color(book: &Workbook, c: Color) -> Option<String> {
     Some(litchi_odf_common::value::format_color(rgb))
 }
 
+/// Declare the typeface of a font once.
+fn face(out: &mut String, known: &mut HashSet<String>, font: &Font) {
+    if font.name.is_empty() || known.contains(&font.name) {
+        return;
+    }
+    known.insert(font.name.clone());
+    if out.is_empty() {
+        out.push_str("<office:font-face-decls>");
+    }
+    let name = escaped(&font.name);
+    let _ = write!(
+        out,
+        r#"<style:font-face style:name="{name}" svg:font-family="{name}"/>"#
+    );
+}
+
 #[inline(never)]
 fn text_properties(book: &Workbook, font: &Font, run: bool) -> String {
     let family = escaped(&font.name);
     let size = twips_to_pt(i64::from(font.height));
     let mut s = String::from("<style:text-properties");
-    // Calc resolves span typefaces through content.xml's face declarations.
+    // Calc resolves span typefaces through content.xml's face declarations,
+    // and Excel reads no other name of a typeface.
     use litchi_ods::advanced::sheet_features::runs::Property as P;
     for (key, value) in [
         (P::Family, Some(family.as_str())),
-        (
-            P::FontName,
-            (run && !family.is_empty()).then_some(family.as_str()),
-        ),
+        (P::FontName, (!family.is_empty()).then_some(family.as_str())),
         (P::Size, Some(size.as_str())),
         (P::Weight, font.bold.then_some("bold")),
         (P::Slant, font.italic.then_some("italic")),
@@ -437,7 +445,8 @@ fn rich_fonts_share_a_face_and_apply_to_all_scripts() {
         });
     }
     let styles = Styles::new(&book, &mut Recorder::new(&crate::Options::new())).unwrap();
-    assert_eq!(styles.faces.matches("<style:font-face ").count(), 1);
+    let face = r#"<style:font-face style:name="A &amp; B""#;
+    assert_eq!(styles.faces.matches(face).count(), 1);
     assert!(styles.faces.contains(r#"svg:font-family="A &amp; B""#));
     assert!(styles.xml.contains(r#"style:font-name="A &amp; B""#));
     for script in ["asian", "complex"] {
@@ -454,4 +463,34 @@ fn rich_fonts_share_a_face_and_apply_to_all_scripts() {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn excel_finds_the_font_of_a_cell() {
+    let mut book = Workbook::default();
+    book.styles.fonts.push(Font {
+        name: "Georgia".into(),
+        ..Font::default()
+    });
+    book.styles.cell_xfs.push(Xf {
+        font: book.styles.fonts.len() as u32 - 1,
+        ..Xf::default()
+    });
+    let mut sheet = Sheet::default();
+    sheet.columns.push(ColumnInfo {
+        xf: Some(book.styles.cell_xfs.len() as u32 - 1),
+        first: 0,
+        last: 0,
+        width: None,
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+    });
+    book.sheets.push(sheet);
+    let new =
+        |book: &Workbook| Styles::new(book, &mut Recorder::new(&crate::Options::new())).unwrap();
+    let styles = new(&book);
+    assert!(styles.faces.contains(r#"style:name="Georgia""#));
+    assert!(styles.xml.contains(r#"style:font-name="Georgia""#));
 }

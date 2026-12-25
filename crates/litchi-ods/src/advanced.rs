@@ -5693,6 +5693,9 @@ fn write_text_attributes(
     }
     output.push_str("<style:text-properties");
     push_optional_attribute(output, "fo:color", value.color.as_deref());
+    // Excel reads only the name of a font, LibreOffice only the family when
+    // the name is not declared.
+    push_optional_attribute(output, "style:font-name", value.font_family.as_deref());
     push_optional_attribute(output, "fo:font-family", value.font_family.as_deref());
     if let Some(size) = value.font_size_pt {
         write!(output, " fo:font-size=\"{size}pt\"")
