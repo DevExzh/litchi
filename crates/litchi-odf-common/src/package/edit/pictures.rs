@@ -52,6 +52,14 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
         ));
         additions.push(RegeneratedEntry::new(path, bytes));
     }
+    append_manifest(source, entries, additions)
+}
+
+pub(super) fn append_manifest(
+    source: &OwnedPackage,
+    entries: String,
+    additions: Vec<RegeneratedEntry>,
+) -> Result<Vec<u8>> {
     let part = XmlSourcePart::load(source, ODF_MANIFEST)?;
     let raw = part.bytes();
     let xml = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
@@ -75,7 +83,9 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
     let mut publication = XmlSplicePublication::new(part);
     publication.replace(proof, AuthoredXmlFragment::markup(entries.into_bytes())?)?;
     let (_, manifest, _) = publication.assemble()?;
-    preserve(source, ODF_MANIFEST, manifest, false, additions).ok_or_else(|| {
-        Error::Unsupported("cannot preserve package members while adding pictures".into())
+    preserve(source, ODF_MANIFEST, manifest, false, additions, None).ok_or_else(|| {
+        Error::Unsupported(
+            "cannot preserve package members while appending manifest entries".into(),
+        )
     })
 }

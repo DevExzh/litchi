@@ -4,6 +4,7 @@
 
 use super::{Change, Grid, Origin, Result, Span, Splice, database::replace, invalid, put, sf};
 use crate::advanced::{OFFICE, TABLE, children, escape_xml, invalid_error, resolved_attribute};
+use litchi_odf_common::{core::OwnedPackage, package::edit};
 use sf::{address_cell, attribute, is_element, tag_parts};
 
 const CHART: &str = "urn:oasis:names:tc:opendocument:xmlns:chart:1.0";
@@ -56,16 +57,42 @@ impl Grid<'_> {
             let Ok(xml) = std::str::from_utf8(&bytes) else {
                 continue;
             };
-            let found = if macros {
-                self.mentioned(xml).then(|| "a macro".to_owned())
-            } else if xml.contains(CHART) {
-                self.leftovers(xml, &sf::scan(xml)?, false, &mut Vec::new())?
-            } else {
-                None
-            };
-            self.allow(found.map(|what| format!("{what} in '{path}'")))?;
+            if !macros {
+                self.check_chart(xml, &format!("'{path}'"))?;
+            } else if self.mentioned(xml) {
+                self.allow(Some(format!("a macro in '{path}'")))?;
+            }
         }
         Ok(())
+    }
+
+    /// Refuse the removal if a chart beside the sheet reads its cells.
+    pub(in crate::advanced) fn check_chart(&self, xml: &str, place: &str) -> Result<()> {
+        if !xml.contains(CHART) {
+            return Ok(());
+        }
+        let found = self.leftovers(xml, &sf::scan(xml)?, false, &mut Vec::new())?;
+        self.allow(found.map(|what| format!("{what} in {place}")))
+    }
+
+    /// Drop the chart objects that only the removed sheet showed. An object
+    /// without a frame would stop later edits of rows, columns and sheets.
+    pub(in crate::advanced) fn drop_charts(&self, bytes: Vec<u8>) -> Result<Vec<u8>> {
+        let package = self.package.package().package()?;
+        let charts: Vec<_> = sf::charts::objects(self.xml, self.spans, self.table)?
+            .into_iter()
+            .filter(|(object, _)| edit::is_chart(package.manifest(), object))
+            .map(|(object, preview)| (format!("{object}/content.xml"), preview))
+            .collect();
+        if charts.is_empty() {
+            return Ok(bytes);
+        }
+        let source = OwnedPackage::from_bytes(bytes)?;
+        match edit::remove_chart_parts(&source, &charts) {
+            // The sheet can go even where its objects have to stay.
+            Err(litchi_core::Error::Unsupported(_)) => Ok(source.as_bytes().to_vec()),
+            result => result,
+        }
     }
 
     /// Refuse the removal if something still names the sheet.

@@ -1,9 +1,9 @@
 //! Edit field operands without resetting unrelated switches or cached results.
 
-use super::tokens::{Token, decoded, named, quoted, words};
-use super::{
-    Code, Error, MarkValues, Props, Result, canonical, error, field_word, spaced, typed_field,
-};
+use super::{Code, Error, MarkValues, Props, Result, canonical, error};
+use crate::format::field_code::tokens::{Token, decoded, named, quoted, unclosed, words};
+use crate::format::field_code::{Operands, dated as date, field_word, spaced, typed};
+use litchi_core::FileFormat;
 
 static NAMED: &[&str] = &[
     "MERGEFIELD",
@@ -70,18 +70,22 @@ pub(super) fn instruction_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
     })
 }
 
-fn date(word: &str) -> bool {
-    matches!(
-        word,
-        "DATE" | "TIME" | "CREATEDATE" | "PRINTDATE" | "SAVEDATE"
-    )
-}
-
 fn reference(word: &str) -> bool {
     matches!(word, "REF" | "PAGEREF" | "NOTEREF")
 }
 
 impl MarkValues {
+    fn operands(&self) -> Operands<'_> {
+        Operands {
+            name: self.id.as_deref().or(self.field_name.as_deref()),
+            format: self.format.as_deref(),
+            hyperlink: self.hyperlink == Some(true),
+            expression: self.expression.as_deref(),
+            true_text: self.true_text.as_deref(),
+            false_text: self.false_text.as_deref(),
+        }
+    }
+
     pub(super) fn code(
         &self,
         props: &Props<'_>,
@@ -159,7 +163,8 @@ impl MarkValues {
         {
             return Ok((self.patch(props, existing, word)?, None));
         }
-        let (mut code, cached) = typed_field(self, target).map_err(|err| {
+        let (mut code, cached) = typed(target, &self.operands()).map_err(|err| {
+            let err = err.with_format(FileFormat::Docx);
             // A change of type may require operands that the caller did
             // not supply, or an instruction outside the typed shortcuts.
             if old.is_some()
@@ -174,12 +179,6 @@ impl MarkValues {
                 err
             }
         })?;
-        if let Some(format) = &self.format
-            && !format.is_empty()
-            && !date(word)
-        {
-            code.push_str(&format!("\\# {} ", quoted(format)));
-        }
         // General formatting switches apply across field types.
         let mut tokens = words(existing);
         while let Some((_, t)) = tokens.next() {
@@ -234,7 +233,7 @@ impl MarkValues {
                 }
             }
             if !found && enabled {
-                if super::tokens::unclosed(&tokens) {
+                if unclosed(&tokens) {
                     return Err(unsupported(props, "hyperlink"));
                 }
                 edits.suffix.push_str(" \\h");
@@ -261,7 +260,7 @@ impl MarkValues {
                 }
             }
             if !found && !format.is_empty() {
-                if super::tokens::unclosed(&tokens) {
+                if unclosed(&tokens) {
                     return Err(unsupported(props, "format"));
                 }
                 edits.suffix.push_str(&format!(
@@ -310,7 +309,7 @@ impl MarkValues {
                         edits.replace(token, quoted(text));
                     }
                 } else {
-                    if super::tokens::unclosed(args) {
+                    if unclosed(args) {
                         return Err(unsupported(
                             props,
                             if i == 4 { "trueText" } else { "falseText" },

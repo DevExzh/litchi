@@ -2,7 +2,7 @@
 //! source splicing, and paragraph moves across section breaks.
 
 use litchi_core::Position;
-use litchi_rtf::edit::{Error, SectionValue};
+use litchi_rtf::edit::{Error, InlineChange, InlineObject, InlinePlaces, SectionValue};
 use litchi_rtf::{Package, PageOrientation, SectionBreakType, TabAlignment, TabLeader, TabStop};
 
 const PARTS: &[u8] = include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/parts.rtf");
@@ -90,6 +90,45 @@ fn an_inserted_bookmark_reads_back_at_its_paragraph() {
     let mut edit = source.edit();
     assert!(edit.insert_bookmark(1, "Intro").is_err(), "duplicate name");
     assert!(edit.insert_bookmark(1, "a{b").is_err(), "brace in name");
+}
+
+#[test]
+fn an_inline_insert_refuses_a_bookmark_name_in_use() {
+    let source =
+        Package::from_bytes(br"{\rtf1\ansi\pard One\par {\*\bkmkstart a}{\*\bkmkend a}Two\par}")
+            .unwrap();
+    let places = InlinePlaces::new(&source).unwrap();
+    let insert = |names: [&str; 2]| {
+        let items = names.into_iter().enumerate();
+        let items = items.map(|(p, name)| {
+            let object = InlineObject::bookmark(name.to_owned()).unwrap();
+            (places.end(p).unwrap(), object)
+        });
+        let change = InlineChange::Insert(&places, items.collect());
+        source.edit().commit_inline(change)
+    };
+    let expected = source.edit().insert_bookmark(0, "a").err().unwrap();
+    // The name of a bookmark of the file, and one that occurs twice.
+    for names in [["n", "a"], ["n", "n"]] {
+        let Err(Error::Update { index: 1, source }) = insert(names) else {
+            panic!("{names:?} was not refused at its second name");
+        };
+        assert_eq!(source.to_string(), expected.to_string());
+    }
+    let after = insert(["n", "m"]).unwrap().into_package();
+    assert_eq!(after.raw().bookmarks().bookmarks().len(), 3);
+}
+
+#[test]
+fn an_inline_insert_refuses_the_places_of_another_document() {
+    let other = Package::from_bytes(br"{\rtf1\ansi\pard O\par}").unwrap();
+    let places = InlinePlaces::new(&other).unwrap();
+    let source = Package::from_bytes(br"{\rtf1\ansi\pard One\par}").unwrap();
+    let object = InlineObject::bookmark("n".to_owned()).unwrap();
+    let items = vec![(places.end(0).unwrap(), object)];
+    let change = InlineChange::Insert(&places, items);
+    let error = source.edit().commit_inline(change).err().unwrap();
+    assert!(error.to_string().contains("another document"), "{error}");
 }
 
 #[test]

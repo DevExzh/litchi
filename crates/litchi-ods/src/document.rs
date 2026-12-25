@@ -1956,9 +1956,26 @@ impl Edit {
     ///
     /// Returns an error for a missing/ambiguous sheet or provenance splice failure.
     pub fn remove_sheet(&mut self, sheet: &str) -> FamilyResult<()> {
+        self.remove_sheet_beside(sheet, &[])
+    }
+
+    /// Remove one worksheet of a flat document's projection, which does not
+    /// show the charts on the other sheets. Each chart is its place and its
+    /// content, see [`crate::flat::Workbook::charts_beside`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::remove_sheet`], also if one of these
+    /// charts still refers to the sheet.
+    pub fn remove_sheet_beside(
+        &mut self,
+        sheet: &str,
+        charts: &[(String, String)],
+    ) -> FamilyResult<()> {
         let bytes = crate::advanced::remove_sheet(
             &self.candidate,
             sheet,
+            charts,
             self.before.limits.package_bytes,
         )?;
         self.stage_structure("sheet.remove", sheet, bytes)
@@ -4444,11 +4461,7 @@ fn enforce_security_policy(
         {
             return Ok(());
         }
-        return Err(CoreError::Refused(litchi_core::edit::Refusal::new(
-            litchi_core::edit::RefusalKind::Protected,
-            "ODS worksheet",
-            "protected ODS documents only allow clearing a keyless sheet's protection separately",
-        )));
+        return Err(crate::protection::refusal());
     }
     Ok(())
 }
@@ -4520,8 +4533,9 @@ fn validate_authored_parts(
     }
     // An unchanged manifest is the producer's (LibreOffice indents it); only
     // a manifest this edit authored must be compact.
-    if raw_identical_members(source, target)
-        .is_some_and(|paths| paths.contains("META-INF/manifest.xml"))
+    if provenance_spliced.contains("META-INF/manifest.xml")
+        || raw_identical_members(source, target)
+            .is_some_and(|paths| paths.contains("META-INF/manifest.xml"))
     {
         return Ok(());
     }

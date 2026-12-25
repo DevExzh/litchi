@@ -696,6 +696,8 @@ impl Error {
     /// format detection recognized, or is `None` when no Office format was
     /// recognized.
     #[must_use]
+    #[cold]
+    #[inline(never)]
     pub fn unsupported_format(detected: Option<FileFormat>) -> Self {
         let message: Cow<'static, str> = match detected {
             Some(format) => {
