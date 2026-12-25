@@ -175,9 +175,8 @@ pub(super) fn without_merges(xml: &[u8], sheet: &Worksheet, areas: &[Rect]) -> R
 fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
     // Only pivot formats carry this attribute in a worksheet.
     let marked = |xml: &[u8]| {
-        [&b" pivot=\"1\""[..], b" pivot=\"true\"", b" pivot='1'"]
-            .iter()
-            .any(|text| memchr::memmem::find(xml, text).is_some())
+        memchr::memmem::find_iter(xml, b"pivot")
+            .any(|at| xml[at + 5..].trim_ascii_start().starts_with(b"="))
     };
     if !marked(&xml) {
         return Ok(xml);
@@ -188,9 +187,9 @@ fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
     for child in &layout.children {
         let span = mark + child.span.start..mark + child.span.end;
         let body = &xml[span.clone()];
-        if child.name == b"extLst" && marked(body) {
+        if child.name == b"extLst" && marked(body) && extended(body, areas)? {
             return Err(refused(
-                "an extended conditional format belongs to a pivot table; remove the format first",
+                "an extended conditional format belongs to this pivot table; remove the format first",
             ));
         }
         if child.name != b"conditionalFormatting" {
@@ -210,6 +209,31 @@ fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
         xml.drain(span);
     }
     Ok(xml)
+}
+
+/// Whether an extension list has a pivot format for a cell of the report.
+fn extended(xml: &[u8], areas: &[Rect]) -> Result<bool> {
+    let mut found = false;
+    Element::parse(xml)?.walk(&mut |format| {
+        if &*format.name != "conditionalFormatting" || !format.flag("pivot", false) {
+            return;
+        }
+        // A range that cannot be read could cover any report.
+        let text = format
+            .child("sqref")
+            .map(|ranges| String::from_utf8_lossy(&xml[ranges.span.clone()]));
+        let mut ranges = text
+            .as_deref()
+            .and_then(|text| text.split(['<', '>']).nth(2))
+            .unwrap_or_default()
+            .split_whitespace()
+            .peekable();
+        found |= ranges.peek().is_none()
+            || ranges.any(|range| {
+                Rect::from_a1(range).map_or(true, |r| areas.iter().any(|area| overlaps(*area, r)))
+            });
+    });
+    Ok(found)
 }
 
 /// Remove the elements `name` whose relationship is `id`.
@@ -308,20 +332,35 @@ pub(super) fn drop_cache(stage: &mut Staged, uri: &PackURI) -> Result<()> {
     let links = links(main.rels(), uri);
     if let Some(id) = links.first() {
         let xml = main.blob();
-        let named = format!("\"{id}\"");
+        let root = Element::parse(xml)?;
+        let names = |entry: &Element| {
+            let mut attrs = entry.attrs.iter();
+            attrs.any(|(key, value)| key.ends_with(":id") && **value == **id)
+        };
         // The extension list of the workbook names the caches that only
         // slicers and timelines read.
-        if links.len() > 1
-            || memchr::memmem::find_iter(xml, named.as_bytes()).count() != 1
-            || filtered(package, xml, id, cache.blob())
-        {
+        let mut named = 0;
+        root.walk(&mut |element| named += usize::from(names(element)));
+        let list = root.child("pivotCaches");
+        let entry = list.and_then(|list| list.children.iter().find(|entry| names(entry)));
+        let (Some(list), Some(entry), 1, 1) = (list, entry, links.len(), named) else {
+            return Ok(());
+        };
+        if filtered(package, entry.number("cacheId"), cache.blob()) {
             return Ok(());
         }
         let others = litchi_opc::Exclude::Owners(&[&owner]);
         if package.inbound(uri).excluding(others).any() {
             return Ok(());
         }
-        let xml = without_entry(xml, id)?;
+        // An empty list goes as well.
+        let span = if list.children.len() == 1 {
+            &list.span
+        } else {
+            &entry.span
+        };
+        let mut xml = xml.to_vec();
+        xml.drain(span.clone());
         stage.replace_blob(&owner, xml)?;
         stage.opc_mut()?.get_part_mut(&owner)?.rels_mut().remove(id);
         stage.touch(&owner);
@@ -337,25 +376,17 @@ pub(super) fn drop_cache(stage: &mut Staged, uri: &PackURI) -> Result<()> {
 }
 
 /// Whether a slicer or timeline without a report reads the cache.
-fn filtered(package: &OpcPackage, book: &[u8], id: &str, cache: &[u8]) -> bool {
-    let mut numbers = HashSet::new();
-    if let Ok(root) = Element::parse(book) {
-        numbers.extend(
-            root.list("pivotCaches")
-                .iter()
-                .filter(|entry| entry.attrs.iter().any(|(_, value)| **value == *id))
-                .filter_map(|entry| entry.number("cacheId")),
-        );
-    }
-    // Slicers use a second number, stored in the extension of the cache.
-    if let Some(at) = memchr::memmem::rfind(cache, b"pivotCacheId=\"") {
-        let digits = cache[at + 14..]
-            .iter()
-            .take_while(|b| b.is_ascii_digit())
-            .fold(0u32, |n, b| {
-                n.wrapping_mul(10).wrapping_add(u32::from(b - b'0'))
-            });
-        numbers.insert(digits);
+fn filtered(package: &OpcPackage, number: Option<u32>, cache: &[u8]) -> bool {
+    let mut numbers: HashSet<_> = number.into_iter().collect();
+    // Slicers use a second number, stored in the extension of the cache. The
+    // rest of the cache can be large.
+    for at in memchr::memmem::find_iter(cache, b"pivotCacheId") {
+        let start = memchr::memrchr(b'<', &cache[..at]).unwrap_or(at);
+        match Element::parse(&cache[start..]) {
+            Ok(element) => numbers.extend(element.number("pivotCacheId")),
+            // An unreadable number could be that of any slicer.
+            Err(_) => return true,
+        }
     }
     package
         .iter_parts()
@@ -382,29 +413,4 @@ fn filtered(package: &OpcPackage, book: &[u8], id: &str, cache: &[u8]) -> bool {
             });
             found
         })
-}
-
-/// Remove a cache from the list of the workbook, and an empty list as well.
-fn without_entry(xml: &[u8], id: &str) -> Result<Vec<u8>> {
-    let root = Element::parse(xml)?;
-    let Some(list) = root.child("pivotCaches") else {
-        return Ok(xml.to_vec());
-    };
-    let names = |entry: &&Element| {
-        entry
-            .attrs
-            .iter()
-            .any(|(key, value)| key.ends_with(":id") && **value == *id)
-    };
-    let Some(entry) = list.children.iter().find(names) else {
-        return Ok(xml.to_vec());
-    };
-    let span = if list.children.len() == 1 {
-        &list.span
-    } else {
-        &entry.span
-    };
-    let mut out = xml.to_vec();
-    out.drain(span.clone());
-    Ok(out)
 }
