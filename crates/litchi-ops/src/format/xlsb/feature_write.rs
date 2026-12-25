@@ -415,10 +415,22 @@ impl Xlsb {
         limits: &SemanticLimits,
         change: &mut dyn FnMut(&mut E) -> Result<()>,
     ) -> Result<Commit> {
+        self.edit_staged(limits, &mut |base, maximum| {
+            let mut edit = E::open(base, maximum)?;
+            change(&mut edit)?;
+            edit.finish().map_err(native)
+        })
+    }
+
+    /// The part of [`Self::edit_feature`] that every feature family shares.
+    fn edit_staged(
+        &self,
+        limits: &SemanticLimits,
+        change: &mut dyn FnMut(&xlsb::Package, usize) -> Result<Staged>,
+    ) -> Result<Commit> {
+        let maximum = limits.max_snapshot_bytes();
         let editor = self.editor_for_write()?;
-        let mut edit = E::open(&editor, limits.max_snapshot_bytes())?;
-        change(&mut edit)?;
-        self.publish(edit, 1, limits.max_snapshot_bytes())
+        self.publish_staged(change(&editor, maximum), 1, maximum)
     }
 
     /// Commit and publish one leaf feature edit: the new package (or this
