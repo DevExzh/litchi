@@ -562,6 +562,14 @@ impl Row {
                 .zip(&other.cells)
                 .all(|(left, right)| left.repeat() == right.repeat() && left.equivalent_run(right))
     }
+
+    /// Whether `other` can become part of this row's repeat count.
+    ///
+    /// LibreOffice reads the formulas of a repeated row only for its first
+    /// row, so equal rows with formulas stay separate.
+    pub(crate) fn joins(&self, other: &Self) -> bool {
+        self.equivalent_run(other) && self.cells.iter().all(|cell| cell.formula.is_none())
+    }
 }
 
 impl Default for Row {
@@ -1019,7 +1027,7 @@ fn compact_rows(rows: &mut Vec<Row>) -> Result<()> {
     let mut compacted: Vec<Row> = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
         if let Some(previous) = compacted.last_mut()
-            && previous.equivalent_run(&row)
+            && previous.joins(&row)
         {
             let repeat = previous
                 .repeat()

@@ -1787,6 +1787,9 @@ fn explicitly_disabled_diagonal_does_not_take_the_default_direction() {
     }
 }
 
+#[path = "ods_unified_write/equal_rows.rs"]
+mod equal_rows;
+
 #[path = "ods_unified_write/links_and_merges.rs"]
 mod links_and_merges;
 
