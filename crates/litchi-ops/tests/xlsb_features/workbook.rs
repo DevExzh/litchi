@@ -157,3 +157,38 @@ fn a_property_without_a_place_is_refused_by_name() {
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("Theme.color.accent1"));
 }
+
+#[test]
+fn settings_and_document_properties_share_a_command() {
+    use litchi_ops::Props;
+    use litchi_ops::batch::{BatchItem, Options, Unsupported};
+    let file = workbook();
+    let source = file.to_bytes().unwrap();
+    let lock = ("workbook.lockStructure", "true");
+    for pairs in [[lock, ("title", "Plan")], [("title", "Plan"), lock]] {
+        let edit = file
+            .edit(|tx| tx.set("/", Props::from_wire(pairs)))
+            .unwrap();
+        let read = reopen(edit.file(), false);
+        assert_eq!(prop(&read, "/", "title").as_deref(), Some("Plan"));
+        assert_eq!(prop(&read, "/", lock.0).as_deref(), Some("true"));
+        let undone = edit.patch().inverse().apply(edit.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), source);
+    }
+    // A key without a place in XLSB is the one that is named and skipped.
+    let absent = ("workbook.DateCompatibility", "true");
+    for pairs in [[lock, absent], [absent, lock]] {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/".into());
+        item.props = Some(Props::from_wire(pairs));
+        assert_eq!(
+            file.apply(&item).unwrap_err().property_wire(),
+            Some(absent.0)
+        );
+        let options = Options::new().unsupported(Unsupported::Warn);
+        let done = file.apply_with(&item, &options).unwrap();
+        assert_eq!(done.value().warnings.len(), 1);
+        assert_eq!(done.value().warnings[0].property_wire(), Some(absent.0));
+        assert_eq!(prop(done.file(), "/", lock.0).as_deref(), Some("true"));
+    }
+}

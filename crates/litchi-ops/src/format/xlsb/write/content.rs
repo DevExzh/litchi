@@ -6,6 +6,7 @@ use crate::error::{Code, Error, Result};
 use crate::format::workbook::cell_type::{self as rules, CellType};
 use crate::format::workbook::runs::{RUN_WRITE_TABLE, parse_json};
 use crate::props::Props;
+use crate::registry::Operation;
 use crate::transaction::SemanticLimits;
 use litchi_core::FileFormat;
 use litchi_xlsb::cell_values::CellError;
@@ -13,7 +14,8 @@ use litchi_xlsb::cell_values::CellError;
 /// The `runs` value as rich text.
 pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeScalar> {
     let mut runs = Vec::new();
-    parse_json(text, "runs", FileFormat::Xlsb, &mut |props| {
+    let mut unsupported = None;
+    let parsed = parse_json(text, "runs", FileFormat::Xlsb, &mut |props| {
         let mut text = None;
         let mut font = Props::new();
         for (key, value) in props.iter() {
@@ -21,7 +23,21 @@ pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeSc
                 .resolve(key.as_str())
                 .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             if entry.spec.name != "text" {
+                let entry = *entry;
+                entry.prepare(Operation::Set, value, |_, _| Ok(()))?;
+                // XLSB cannot hold every value of the shared run keys.
+                let mut one = Props::new();
                 // The cell font has the same names.
+                one.push(crate::Key::wire(entry.spec.name), value.reborrow());
+                if let Err(error) = admit_cell_properties(&one, limits) {
+                    unsupported = Some(format!(
+                        "the cell text was not set, because XLSB cannot store `{}` of run {}: {}",
+                        entry.spec.name,
+                        runs.len() + 1,
+                        error.message()
+                    ));
+                    return Err(error);
+                }
                 font.push(crate::Key::wire(entry.spec.name), value.reborrow());
             } else if text.replace(value.as_text()).is_some() {
                 return Err(super::cell::duplicate_cell_property("text"));
@@ -37,7 +53,13 @@ pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeSc
         };
         runs.push((text.to_owned(), format));
         Ok(())
-    })?;
+    });
+    if let Some(message) = unsupported {
+        return Err(Error::new(Code::UnsupportedProperty, message)
+            .with_property_wire("runs")
+            .with_format(FileFormat::Xlsb));
+    }
+    parsed?;
     let joined: String = runs.iter().map(|(text, _)| text.as_str()).collect();
     validate_cell_text(&joined).map_err(|error| error.with_property_wire("runs"))?;
     Ok(NativeScalar::Rich(runs))
@@ -177,4 +199,17 @@ fn number(text: &str) -> Option<f64> {
         return Some(0.0);
     }
     number.is_normal().then_some(number)
+}
+
+/// Name a refused `type` or `runs` as the caller spelled it.
+pub(super) fn spelled(error: Error, props: &Props<'_>) -> Error {
+    let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
+        ["type", "runs"]
+            .iter()
+            .any(|name| error.property_wire() == Some(name) && key.eq_ignore_ascii_case(name))
+    });
+    match key {
+        Some(key) => error.with_property_wire(key.to_owned()),
+        None => error,
+    }
 }

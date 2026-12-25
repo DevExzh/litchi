@@ -12,12 +12,28 @@ impl Xlsb {
         use super::super::spec::{BookSetting, WORKBOOK_TABLE};
         use xlsb::calc::{Delta, Mode};
         if !target.path().is_some_and(|path| path.path().is_root())
-            || props.is_empty()
             || !props
                 .iter()
-                .all(|(key, _)| WORKBOOK_TABLE.lookup(key.as_str()).is_some())
+                .any(|(key, _)| WORKBOOK_TABLE.lookup(key.as_str()).is_some())
         {
             return Ok(None);
+        }
+        // Document properties live in other parts. An unknown key is refused
+        // there under its own name.
+        let (mut settings, mut rest) = (Props::new(), Props::new());
+        for (key, value) in props.iter() {
+            let part = match WORKBOOK_TABLE.lookup(key.as_str()) {
+                Some(_) => &mut settings,
+                None => &mut rest,
+            };
+            part.push(key.reborrow(), value.reborrow());
+        }
+        if !rest.is_empty() {
+            let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
+            let Some(last) = middle.try_set_workbook(target, &settings, limits)? else {
+                return Ok(None);
+            };
+            return self.combine(prior, last, limits).map(Some);
         }
         crate::format::xlsb::write::check_layout_limits(0, limits)?;
         let base = self.editor_for_write()?;

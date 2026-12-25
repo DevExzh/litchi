@@ -124,7 +124,8 @@ impl Xlsb {
             }) {
                 return Ok(None);
             }
-            let assignments = admit_cell_properties(props, limits)?;
+            let assignments = admit_cell_properties(props, limits)
+                .map_err(|error| super::content::spelled(error, props))?;
             if assignments.formula.is_some() || assignments.retype.is_some() {
                 return Ok(None);
             }

@@ -282,3 +282,34 @@ fn content_goes_back_and_forth_in_one_batch() {
         Some("Error")
     );
 }
+
+#[test]
+fn a_run_value_that_xlsb_lacks_leaves_the_other_keys() {
+    let file = workbook();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (runs, part) in [
+        (
+            r#"[{"text":"a"},{"text":"b","underline":"double"}]"#,
+            "run 2",
+        ),
+        (r#"[{"text":"b","color":"accent1"}]"#, "`color`"),
+    ] {
+        for pairs in [
+            [("RuNs", runs), ("bold", "true")],
+            [("bold", "true"), ("RuNs", runs)],
+        ] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(A1.into());
+            item.props = Some(Props::from_wire(pairs));
+            assert_eq!(
+                file.apply(&item).unwrap_err().code(),
+                Code::UnsupportedProperty
+            );
+            let done = file.apply_with(&item, &options).unwrap();
+            let warning = &done.value().warnings[0];
+            assert_eq!(warning.property_wire(), Some("RuNs"));
+            assert!(warning.message().contains(part), "{}", warning.message());
+            assert_eq!(prop(done.file(), A1, "font.bold").as_deref(), Some("true"));
+        }
+    }
+}

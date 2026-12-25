@@ -521,7 +521,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
         {
             return Ok(commit);
         }
-        if let Some(commit) = set_cells_with_limits(file, &target, &props, limits)? {
+        if let Some(commit) = set_cells_with_limits(file, &target, &props, limits)
+            .map_err(|error| content::spelled(error, &props))?
+        {
             return Ok(commit);
         }
         set_sheet_with_limits(file, target, &props, limits)
