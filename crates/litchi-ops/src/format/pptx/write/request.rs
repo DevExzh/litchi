@@ -579,7 +579,7 @@ impl Request {
                     ) {
                         return Err(error(
                             Code::UnsupportedProperty,
-                            "the element has no such property",
+                            "set this cell property separately from replacement text",
                         )
                         .with_property_wire(name.to_owned()));
                     }

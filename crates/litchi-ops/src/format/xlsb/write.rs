@@ -1522,13 +1522,17 @@ fn apply_cell_assignments(
 fn caller_value_error(error: litchi_xlsb::package::PackageError, property: &'static str) -> Error {
     match error {
         litchi_xlsb::package::PackageError::InvalidFormula(_)
-        | litchi_xlsb::package::PackageError::InvalidCellReference(_)
-        | litchi_xlsb::package::PackageError::InvalidFormat(_) => Error::new(
+        | litchi_xlsb::package::PackageError::InvalidCellReference(_) => Error::new(
             Code::InvalidValue,
             format!("the XLSB {property} value is not valid"),
         )
         .with_format(FileFormat::Xlsb)
         .with_property_wire(property),
+        litchi_xlsb::package::PackageError::InvalidFormat(reason) => {
+            Error::new(Code::InvalidValue, reason)
+                .with_format(FileFormat::Xlsb)
+                .with_property_wire(property)
+        },
         error => native_error(error).with_property_wire(property),
     }
 }

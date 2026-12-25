@@ -377,7 +377,7 @@ impl<'a> Root<'a> {
             else {
                 return Err(refused(name, "unknown or read-only DOC document property"));
             };
-            if repeated(&mut first[index], name, v)? {
+            if repeated(&mut first[index], name, v, spec.ty)? {
                 continue;
             }
             if index >= 18 {

@@ -2836,13 +2836,28 @@ impl DvState {
             .ok_or_else(|| invalid("ref", "a validation needs a target range"))?;
         let list = self.kind == 3;
         let source = source.filter(|(old, _)| old.kind == self.kind);
+        let keep = |rule: &litchi_xls::DataValidationRule,
+                    formula: Option<&litchi_xls::DataValidationFormula>| {
+            let Some(formula) = formula else {
+                return Ok(Vec::new());
+            };
+            let first = &rule.ranges()[0];
+            formula
+                .tokens_at(
+                    (first.first_row(), first.first_column()),
+                    (origin.first_row, origin.first_column as u8),
+                )
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedProperty,
+                        "cannot move this validation without changing its formula",
+                    )
+                    .with_property_wire("ref")
+                })
+        };
         let (formula1, string_list) =
             if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[0]) {
-                (
-                    rule.formula1()
-                        .map_or_else(Vec::new, |f| f.tokens().to_vec()),
-                    rule.explicit_list(),
-                )
+                (keep(rule, rule.formula1())?, rule.explicit_list())
             } else {
                 match &self.formula1 {
                     Some(formula) => validation_formula("formula1", formula, list, origin)?,
@@ -2851,8 +2866,7 @@ impl DvState {
                 }
             };
         let formula2 = if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[1]) {
-            rule.formula2()
-                .map_or_else(Vec::new, |f| f.tokens().to_vec())
+            keep(rule, rule.formula2())?
         } else {
             match &self.formula2 {
                 Some(formula) if !matches!(self.kind, 3 | 7) => {
@@ -2985,7 +2999,18 @@ impl Xls {
             .data_validations()
             .get(index)
             .ok_or_else(|| error(Code::PathNotFound, "the validation is missing"))?;
-        let spec = state.leaf(Some((current, rule)))?;
+        let spec = state.leaf(Some((current, rule))).map_err(|e| {
+            if e.code() == Code::UnsupportedProperty
+                && let Some((key, _)) = props.iter().find(|(key, _)| {
+                    features::VALIDATION_TABLE
+                        .lookup(key.as_str())
+                        .is_some_and(|(i, _)| i == 0)
+                })
+            {
+                return e.with_property_wire(key.as_str());
+            }
+            e
+        })?;
         let (commit, ()) = publish!(self, limits, |edit| edit
             .set_validation(sheet, index, &spec)
             .map_err(native)?);
