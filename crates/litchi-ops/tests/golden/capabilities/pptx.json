@@ -6562,20 +6562,38 @@
         "x": {
           "type": "length",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "y": {
           "type": "length",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "size": {
           "type": "font-size",
           "add": true,
           "set": false,
           "get": false
+        },
+        "height": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "length"
+        },
+        "id": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "int"
+        },
+        "width": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "length"
         }
       },
       "predicates": {

@@ -225,7 +225,7 @@ impl Request {
                 )
                 .with_property_wire(key.to_owned()));
             }
-            if key == "id" && super::super::stacking::supported(kind) {
+            if key == "id" && (kind == Kind::Equation || super::super::stacking::supported(kind)) {
                 return Err(error(
                     Code::UnsupportedProperty,
                     "drawing IDs are allocated automatically",
@@ -457,7 +457,7 @@ impl Request {
                 // Geometry is reserved by the slide owner. A supplied ProgID
                 // is emitted in its canonical spelling, independently of case.
                 match field.key {
-                    "x" | "y" | "size" => {},
+                    "x" | "y" | "width" | "height" | "size" => {},
                     "progId" => self.add(
                         Owner::Frame,
                         super::super::equations::MATHTYPE_PROG_ID.len(),

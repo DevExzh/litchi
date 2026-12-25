@@ -346,13 +346,16 @@ fn capabilities_report_equation_writes() {
         .property(litchi_ops::Key::wire("latex"))
         .expect("latex");
     assert!(latex.get() && latex.set() && latex.add());
-    for key in ["x", "y", "size"] {
+    for key in ["x", "y", "width", "height"] {
         let property = equation.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(
-            property.add() && !property.set() && !property.get(),
-            "{key}"
-        );
+        assert!(property.add() && property.set() && property.get(), "{key}");
     }
+    let size = equation
+        .property(litchi_ops::Key::wire("size"))
+        .expect("size");
+    assert!(size.add() && !size.set() && !size.get());
+    let id = equation.property(litchi_ops::Key::wire("id")).expect("id");
+    assert!(!id.add() && !id.set() && id.get());
 }
 
 #[cfg(feature = "equation")]
@@ -391,4 +394,115 @@ fn an_equation_is_added_to_a_shapes_text_and_edited_there() {
         assert!(read.get("/slide[1]/equation[1]").is_err());
         assert!(read.get("/slide[1]/shape[2]").is_ok());
     }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_reads_and_takes_the_place_of_its_text_box() {
+    let frame = |file: &File, path: &str| {
+        ["id", "x", "y", "width", "height"].map(|key| prop(file, path, key).unwrap_or_default())
+    };
+    for file in owners(HANDOUT) {
+        let added = file
+            .add(
+                "/slide[1]",
+                props_node(&[
+                    ("formula", "x^2"),
+                    ("x", "1in"),
+                    ("y", "2in"),
+                    ("width", "3in"),
+                    ("height", "1in"),
+                ]),
+            )
+            .unwrap()
+            .file;
+        let path = "/slide[1]/equation[1]";
+        let [id, rest @ ..] = frame(&added, path);
+        assert!(id.parse::<u32>().is_ok(), "{id}");
+        assert_eq!(rest, ["2.54cm", "5.08cm", "7.62cm", "2.54cm"]);
+        let before = added.to_bytes().unwrap();
+        // Both the text box and its picture move, with the content.
+        let moved = added
+            .set(
+                path,
+                props! {
+                    litchi_ops::Key::wire("formula") => "y",
+                    litchi_ops::Key::wire("x") => "4in",
+                    litchi_ops::Key::wire("height") => "2in",
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            frame(&moved, path),
+            [id.as_str(), "10.16cm", "5.08cm", "7.62cm", "5.08cm"]
+        );
+        assert_eq!(prop(&moved, path, "latex").as_deref(), Some("y"));
+        // What it reads changes nothing.
+        let same = added
+            .set(path, props! { litchi_ops::Key::wire("x") => "2.54cm" })
+            .unwrap();
+        assert_eq!(same.to_bytes().unwrap(), before);
+        let error = added
+            .set(path, props! { litchi_ops::Key::wire("id") => "9" })
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("id"));
+        // A placeholder has no place of its own.
+        let error = file
+            .set(
+                "/slide[2]/equation[1]",
+                props! { litchi_ops::Key::wire("y") => "1in" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("y"));
+    }
+}
+
+#[cfg(feature = "equation")]
+#[test]
+fn an_equation_enters_and_leaves_a_group_with_its_picture() {
+    for file in owners(HANDOUT) {
+        let mut deck = file
+            .add(
+                "/slide[1]",
+                props_node(&[("latex", "x^2"), ("x", "1in"), ("y", "2in")]),
+            )
+            .unwrap()
+            .file;
+        deck = deck
+            .add("/slide[1]", props_node(&[("latex", "y"), ("x", "5in")]))
+            .unwrap()
+            .file;
+        let before = deck.to_bytes().unwrap();
+        let grouped = deck
+            .add(
+                "/slide[1]",
+                NewNode::wire("group")
+                    .prop(litchi_ops::Key::wire("shapes"), "1,2")
+                    .prop(litchi_ops::Key::wire("name"), "Both"),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(
+            prop(&grouped, "/slide[1]/equation[2]", "x").as_deref(),
+            Some("12.7cm")
+        );
+        let back = grouped
+            .set(
+                "/slide[1]/group[1]",
+                props! { litchi_ops::Key::wire("ungroup") => "true" },
+            )
+            .unwrap();
+        assert_eq!(back.to_bytes().unwrap(), before);
+    }
+}
+
+#[cfg(feature = "equation")]
+fn props_node(props: &[(&'static str, &'static str)]) -> NewNode<'static> {
+    props
+        .iter()
+        .fold(NewNode::wire("equation"), |node, &(key, value)| {
+            node.prop(litchi_ops::Key::wire(key), value)
+        })
 }

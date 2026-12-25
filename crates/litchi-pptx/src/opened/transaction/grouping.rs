@@ -11,7 +11,7 @@ use litchi_core::edit::RefusalKind;
 use litchi_opc::PackURI;
 use quick_xml::events::Event;
 
-use super::super::text_format::grouping::{Wrapper, dissolve, enclose};
+use super::super::text_format::grouping::{Wrapper, dissolve, enclose, reframed};
 use super::{
     Edit, conformance_namespaces, invalid, remove_unreferenced_dependencies, shape_id_floor,
     shape_relationship_ids,
@@ -166,6 +166,55 @@ impl Edit {
             .set_blob(next);
         self.preserve_timing(&selected.part_name);
         Ok((id, position))
+    }
+
+    /// Set the position and size of the drawing with a native ID: `x`, `y`,
+    /// width and height in the coordinates of its parent, or `None` to keep
+    /// one. Every branch of its alternate content takes them, as for the
+    /// text box and the picture of an equation.
+    ///
+    /// # Errors
+    /// Refuses a drawing that is not on the slide and one that takes its
+    /// position from a layout.
+    pub fn place_drawing(&mut self, slide: usize, id: u32, axes: [Option<i64>; 4]) -> Result<bool> {
+        let selected = self.resolve_slide(slide.into())?;
+        let xml = self.working.get_part(&selected.part_name)?.blob();
+        let limits = self.semantic_limits().shape();
+        let scene = Scene::read(xml, limits)?;
+        let find = |scene: &Scene<'_>| {
+            let mut found = scene.iter().filter(|shape| shape.id() == Some(id));
+            let index = found.next()?.common().index();
+            found.next().is_none().then_some(index)
+        };
+        let at = find(&scene).ok_or_else(|| refused("no drawing has the ID alone"))?;
+        let shape = scene.shape(at)?;
+        let bounds = shape
+            .bounds()
+            .ok_or_else(|| refused("the drawing has no position and size of its own"))?;
+        let old = [bounds.x(), bounds.y(), bounds.width(), bounds.height()];
+        let to: [i64; 4] = std::array::from_fn(|i| axes[i].unwrap_or(old[i]));
+        let span = ranges(&scene, xml, &[at])?.remove(0);
+        let element = reframed(&xml[span.clone()], to)?;
+        if element == xml[span.clone()] {
+            return Ok(false);
+        }
+        let mut next = Vec::with_capacity(xml.len() + element.len() - span.len());
+        next.extend_from_slice(&xml[..span.start]);
+        next.extend_from_slice(&element);
+        next.extend_from_slice(&xml[span.end..]);
+        let published = Scene::read(&next, limits)?;
+        if published
+            .shape(at)?
+            .bounds()
+            .is_none_or(|b| [b.x(), b.y(), b.width(), b.height()] != to)
+        {
+            return Err(invalid("the drawing does not take the new position"));
+        }
+        self.working
+            .get_part_mut(&selected.part_name)?
+            .set_blob(next);
+        self.preserve_timing(&selected.part_name);
+        Ok(true)
     }
 
     /// Replace a group by its members, which take its place in the stacking

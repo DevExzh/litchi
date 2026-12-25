@@ -179,6 +179,32 @@ fn boxed(
     splices.apply(xfrm)
 }
 
+/// A drawing with another position and size, in every branch of its
+/// alternate content.
+pub(in crate::opened) fn reframed(element: &[u8], to: [i64; 4]) -> Result<Vec<u8>> {
+    let node = root(element)?;
+    let kids = children(element, &node)?;
+    let mut splices = Splices::new();
+    let inner = match node.local(element) {
+        b"AlternateContent" => {
+            for branch in &kids {
+                for kid in children(element, branch)? {
+                    splices.replace(kid.span.clone(), reframed(&element[kid.span], to)?);
+                }
+            }
+            return splices.apply(element);
+        },
+        b"graphicFrame" => kids,
+        _ => children(element, part(element, &kids, b"spPr")?)?,
+    };
+    let xfrm = child(element, &inner, b"xfrm").ok_or_else(unplaced)?;
+    splices.replace(
+        xfrm.span.clone(),
+        boxed(&element[xfrm.span.clone()], to, &[])?,
+    );
+    splices.apply(element)
+}
+
 /// What replaces the group fill of a member.
 enum Fill {
     /// The group is itself painted with the fill of its parent.

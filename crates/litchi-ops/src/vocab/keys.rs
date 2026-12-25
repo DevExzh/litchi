@@ -933,7 +933,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, field, footnote, group, permEnd, permStart, picture, placeholder, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
+/// `id` (int | string): bookmark, bookmarkEnd, chart, comment, connector, endnote, equation, field, footnote, group, permEnd, permStart, picture, placeholder, revision, section, shape, style, table in doc, docx, odm, odt, oth, ppt, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `ilvl` (int): paragraph in doc.
@@ -5290,9 +5290,13 @@ pub mod equation {
     /// Declared by docx, ppt, pptx, xlsx.
     pub const ERROR: PropKey<Text> = PropKey::new("error");
 
-    /// `height` (length, read only), scoped to the `equation` element.
-    /// Declared by odm, odp, odt, oth, ppt.
+    /// `height` (length), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const HEIGHT: PropKey<Length> = PropKey::new("height");
+
+    /// `id` (int, read only), scoped to the `equation` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `latex` (string), scoped to the `equation` element.
     /// Declared by doc, docx, odm, odp, odt, oth, ppt, pptx, xls, xlsx.
@@ -5322,8 +5326,8 @@ pub mod equation {
     /// Declared by ppt, pptx, xlsx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
-    /// `width` (length, read only), scoped to the `equation` element.
-    /// Declared by odm, odp, odt, oth, ppt.
+    /// `width` (length), scoped to the `equation` element.
+    /// Declared by odm, odp, odt, oth, ppt, pptx.
     pub const WIDTH: PropKey<Length> = PropKey::new("width");
 
     /// `x` (length), scoped to the `equation` element.
