@@ -882,6 +882,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel opens XLSX files with a pivot table whose source column holds both dates and numbers. Files that earlier versions wrote with such a column did not open.
+- XLSX pivot tables show the same results as Excel after a refresh when the source has logical values, errors or text among its numbers.
 - Microsoft Word shows the numbers and bullets of ODT lists that `listStyle` makes. Editing a list in a file from an earlier version repairs that file.
 - Microsoft Word shows double strikethrough in RTF files, superscript note marks and the text defaults of new DOCX files, and new DOCX shapes, text boxes and pictures above the earlier ones. ODT tables without column widths fill the text width in DOCX, and new ODT links are blue and underlined.
 - New DOC files have default tab stops every half inch, so Word shows the gap after list numbers and at tabs. In a DOC created by an older version, set `defaultTabStop` to `36pt`.

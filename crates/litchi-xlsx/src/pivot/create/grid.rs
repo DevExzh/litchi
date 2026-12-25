@@ -8,7 +8,12 @@ use super::source::shown;
 use super::view::{View, items};
 use super::{Create, Source, bad, unsupported};
 use crate::cell::{Content, ErrorValue, Number, Value};
-use crate::pivot::{Layout, cache::Item, fields::AxisField, styles::Location};
+use crate::pivot::{
+    Layout,
+    cache::Item,
+    fields::{AxisField, Subtotal},
+    styles::Location,
+};
 use crate::raw::worksheet::edit::Action;
 use crate::{Address, Rect, Result};
 
@@ -34,7 +39,8 @@ fn key(row: &[Item], fields: &[AxisField], ranks: &[Vec<u32>], out: &mut Vec<u32
 }
 
 /// The label of an axis member. A date keeps the number and the style of its
-/// source cell, so that it is displayed the same way.
+/// source cell, so that it is displayed the same way. Logical values and
+/// errors are text in Excel's labels too.
 fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32>)> {
     let field = field as usize;
     if let Some(Some((serial, style))) = source.serials[field].get(index) {
@@ -44,9 +50,7 @@ fn label(source: &Source, field: u32, index: usize) -> Result<(Value, Option<u32
     let value = match &source.cache.cache_fields[field].shared_items[index] {
         Item::Missing => Value::text("(blank)"),
         Item::Number(n) => Value::Number(Number::new(n.to_string())?),
-        Item::Boolean(b) => Value::Bool(*b),
         Item::DateTime(d) => Value::date(d.clone())?,
-        Item::Error(e) => Value::Error(ErrorValue::parse(e)),
         item => Value::text(item.as_string()),
     };
     Ok((value, None))
@@ -223,12 +227,7 @@ impl Grid {
                     Item::Number(n) => Datum::Number(*n),
                     Item::DateTime(_) => match source.numbers[field].get(line) {
                         Some(n) if !n.is_nan() => Datum::Number(*n),
-                        _ if matches!(
-                            data.subtotal,
-                            crate::pivot::fields::Subtotal::Count
-                                | crate::pivot::fields::Subtotal::CountNums
-                        ) =>
-                        {
+                        _ if matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums) => {
                             Datum::Number(0.0)
                         },
                         _ => {
@@ -241,9 +240,42 @@ impl Grid {
                     Item::Error(e) => Datum::Error(e),
                     _ => Datum::Other,
                 };
+                let place = r.last().zip(c.last()).map_or(0, |(i, j)| i * stride + j);
                 for &i in &r {
                     for &j in &c {
-                        summaries[i * stride + j * measures + m].add(value);
+                        summaries[i * stride + j * measures + m].add(place, value);
+                    }
+                }
+            }
+        }
+        // Excel's totals show errors, unless the report counts and no more.
+        let counts = view
+            .data
+            .iter()
+            .all(|data| matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums));
+        // Beside one of these functions Excel leaves rows without numbers out
+        // of the totals where a row total meets a column total.
+        let sparse = view.data.iter().any(|data| {
+            matches!(
+                data.subtotal,
+                Subtotal::Min | Subtotal::Max | Subtotal::Product
+            )
+        });
+        for (i, &row) in row_ids.iter().enumerate() {
+            if !sparse || rows.path(row).len() < nr {
+                continue;
+            }
+            rows.contributors(rows.path(row), &mut r);
+            for (j, &col) in col_ids.iter().enumerate() {
+                if cols.path(col).len() == nc {
+                    continue;
+                }
+                for at in j * measures..(j + 1) * measures {
+                    let Some(count) = summaries[i * stride + at].wordy() else {
+                        continue;
+                    };
+                    for &total in r.iter().filter(|&&total| total != i) {
+                        summaries[total * stride + at].leave_out(count);
                     }
                 }
             }
@@ -368,10 +400,11 @@ impl Grid {
                 }
             }
             previous = group;
-            for j in 0..col_ids.len() {
+            for (j, &col) in col_ids.iter().enumerate() {
+                let total = !counts && (group.len() < nr || cols.path(col).len() < nc);
                 for (m, data) in view.data.iter().enumerate() {
                     let summary = &summaries[i * stride + j * measures + m];
-                    let value = match summary.result(data.subtotal.as_str()) {
+                    let value = match summary.result(data.subtotal.as_str(), total) {
                         Datum::Number(n) => Value::Number(Number::new(n.to_string())?),
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
                         _ => continue,

@@ -203,3 +203,65 @@ fn messages_name_the_field() {
         );
     }
 }
+
+/// The grand totals of a report with Region on the rows and Channel on the
+/// columns, of the values 3, `other` and `other`.
+fn corner(other: &str, values: &str) -> Vec<String> {
+    let mut commands =
+        String::from(r#"[{"command":"add","parent":"/","type":"sheet","props":{"name":"Report"}}"#);
+    for (at, value) in [
+        ("A1", r#""Region""#),
+        ("B1", r#""Channel""#),
+        ("C1", r#""Value""#),
+        ("A2", r#""N""#),
+        ("B2", r#""x""#),
+        ("C2", "3"),
+        ("A3", r#""S""#),
+        ("B3", r#""x""#),
+        ("C3", other),
+        ("A4", r#""S""#),
+        ("B4", r#""y""#),
+        ("C4", other),
+    ] {
+        commands.push_str(&format!(
+            r#",{{"command":"set","path":"/Sheet1/{at}","props":{{"value":{value}}}}}"#
+        ));
+    }
+    commands.push_str(&format!(
+        r#",{{"command":"add","parent":"/Report","type":"pivottable","props":{{"source":"Sheet1!A1:C4","rows":"Region","cols":"Channel","values":"{values}","position":"A1"}}}}]"#
+    ));
+    let file = run(&litchi_ops::create(FileFormat::Xlsx).unwrap(), &commands);
+    let (row, area) = if values.contains(',') {
+        (6, "F6:G6")
+    } else {
+        (5, "D5:D5")
+    };
+    assert_eq!(cells(&file, &format!("A{row}:A{row}")), [["Grand Total"]]);
+    cells(&file, area).concat()
+}
+
+#[test]
+fn totals_of_text_and_errors_are_those_of_excel() {
+    let text = r#""text""#;
+    assert_eq!(corner(text, "Value:count"), ["3"]);
+    assert_eq!(corner(text, "Value:count,Value:sum"), ["3", "3"]);
+    // Beside a minimum, maximum or product only rows with numbers are counted.
+    assert_eq!(corner(text, "Value:count,Value:max"), ["1", "3"]);
+    assert_eq!(corner(text, "Region:sum,Value:max"), ["", "3"]);
+    let error = r##""#N/A","type":"error""##;
+    assert_eq!(corner(error, "Value:count,Value:countNums"), ["3", "1"]);
+    assert_eq!(corner(error, "Value:count,Value:sum"), ["#N/A", "#N/A"]);
+}
+
+#[test]
+fn labels_of_logical_values_are_text() {
+    let file = run(
+        &source(&["true"]),
+        &add("Value:count", 2).replace(r#""rows":"Region""#, r#""rows":"Value""#),
+    );
+    assert_eq!(cells(&file, "A2:A2"), [["TRUE"]]);
+    assert_eq!(
+        prop(&file, "/Report/A2", "type").as_deref(),
+        Some("SharedString")
+    );
+}

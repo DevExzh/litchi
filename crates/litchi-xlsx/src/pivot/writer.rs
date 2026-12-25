@@ -846,7 +846,7 @@ fn write_shared_items(xml: &mut PivotXml, field: &CacheField) -> SheetResult<()>
         ("containsString", types.text, true),
         (
             "containsNonDate",
-            types.text || types.number || !types.date,
+            types.text || types.number || !(types.date || types.blank),
             true,
         ),
         ("containsSemiMixedTypes", types.text || types.blank, true),

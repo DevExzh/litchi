@@ -145,6 +145,7 @@ fn main() -> litchi::Result<()> {
 
 Each list replaces the old one, and an empty text removes the row, column or
 filter fields. `aggregate` alone changes the functions of the present values.
+Together with new `rows` or `cols`, `subtotals` applies to all of these fields.
 If the report would grow over a cell that is in use, the change is refused and
 the message names the cell. Cell formats that you applied by hand are reset.
 
