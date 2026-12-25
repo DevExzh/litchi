@@ -164,6 +164,8 @@ pub(crate) enum CellText<'a> {
         run: &'a mut dyn FnMut(&mut Run),
         strict: bool,
         allow_equations: bool,
+        /// The part that holds the paragraphs.
+        part: &'a [u8],
     },
 }
 
@@ -322,10 +324,10 @@ fn paragraphs(
                 let current = crate::properties::parse_run(bytes, &inner)?;
                 match &mut mode {
                     CellText::Read { run, .. } => run(&current),
-                    CellText::Write { run, .. } => {
+                    CellText::Write { run, part, .. } => {
                         let mut target = current.clone();
                         run(&mut target);
-                        if let Some(bytes) = splice_run(bytes, &current, &target, &inner)? {
+                        if let Some(bytes) = splice_run(bytes, &current, &target, &inner, part)? {
                             staged = bounded_add(staged, bytes.len())?;
                             runs.push(Edit {
                                 start: r.start - p.start,
@@ -356,6 +358,7 @@ fn paragraphs(
                 paragraph,
                 run,
                 strict,
+                part,
                 ..
             } => {
                 let mut target = current.clone();
@@ -368,7 +371,7 @@ fn paragraphs(
                 }
                 paragraph(&mut target);
                 if let Some(bytes) =
-                    splice_paragraph(bytes, &current, &target, *strict, &scope)?.or(edited)
+                    splice_paragraph(bytes, &current, &target, *strict, &scope, part)?.or(edited)
                 {
                     staged = bounded_add(staged, bytes.len())?;
                     edits.push(Edit {

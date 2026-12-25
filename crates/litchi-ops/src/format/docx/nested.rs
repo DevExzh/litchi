@@ -43,7 +43,8 @@ impl Docx {
             (NewKind::Paragraph, Kind::Body | Kind::Cell | Kind::Sdt) => {
                 let container = container_path(parent)?;
                 let anchor = block_anchor(self, parent, &container, placement, None)?;
-                let (paragraph, list) = new_paragraph_with_list(node.props())?;
+                let (paragraph, list) =
+                    new_paragraph_with_list(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
                 // A new list definition is a new part.
                 let editor = if list.is_some() {
@@ -293,7 +294,7 @@ impl Docx {
                     },
                 };
                 let ordinal = at.unwrap_or(locations.len()).min(locations.len());
-                let run = new_run(node.props())?;
+                let run = new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
                 self.owner().check_source()?;
                 let mut edit = WorkEdit::from(editor)?;
                 edit.insert_run_at(&owner, direct, &run)?;

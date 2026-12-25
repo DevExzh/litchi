@@ -20,6 +20,7 @@ fn points(length: Length) -> litchi_odf_common::value::Length {
 /// Resolve the element-specific entry before coercion so add and set share
 /// the same property handling for all drawing targets.
 pub(super) fn admit(
+    file: &super::Odp,
     target: Option<&Node<'_>>,
     kind: Kind,
     props: &Props<'_>,
@@ -37,6 +38,7 @@ pub(super) fn admit(
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
+    let mut outline = super::super::graphic::outline::Edit::default();
     let mut clear_time = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
@@ -230,31 +232,71 @@ pub(super) fn admit(
                             values.link = Some(s.to_owned());
                         }
                     },
-                    Setter::Graphic(key) => {
+                    Setter::Graphic(attr) => {
+                        use litchi_odf_common::drawing::GraphicAttribute as Attr;
                         let before = values.graphic.len();
-                        super::super::graphic::stage(
-                            &mut values.graphic,
-                            target,
-                            key,
-                            value.expect("graphic properties cannot be cleared"),
-                        )
-                        .map_err(|error| {
-                            if error.code() == Code::InvalidValue
-                                && kind == Kind::Connector
-                                && let Some(Scalar::Text(color)) = value
-                                && crate::value::Color::parse(
-                                    color,
-                                    crate::value::ColorContext::Drawing,
-                                )
-                                .is_ok()
-                            {
-                                return Error::new(
-                                    Code::UnsupportedProperty,
-                                    "ODP connector strokes require opaque RGB",
-                                );
-                            }
-                            error
-                        })?;
+                        let line = kind != Kind::Connector
+                            && matches!(
+                                attr,
+                                Attr::Stroke
+                                    | Attr::StrokeWidth
+                                    | Attr::StrokeOpacity
+                                    | Attr::StrokeLineCap
+                                    | Attr::StrokeLineJoin
+                                    | Attr::StrokeDash
+                                    | Attr::MarkerStart
+                                    | Attr::MarkerEnd
+                            );
+                        let equal = if line && let Some(node) = target {
+                            values.reads_style = true;
+                            agrees(&mut current, node, index, value)?
+                        } else {
+                            false
+                        };
+                        if line {
+                            outline.record(key, attr, value, equal);
+                        }
+                        if equal {
+                            return Ok(());
+                        }
+                        if matches!(attr, Attr::StrokeDash | Attr::MarkerStart | Attr::MarkerEnd) {
+                            outline.stage(file, attr, value, &mut values.graphic)?;
+                        } else {
+                            super::super::graphic::stage(
+                                &mut values.graphic,
+                                target,
+                                attr,
+                                value.expect("graphic properties cannot be cleared"),
+                                line,
+                            )
+                            .map_err(|error| {
+                                if error.code() == Code::InvalidValue
+                                    && kind == Kind::Connector
+                                    && let Some(Scalar::Text(color)) = value
+                                    && crate::value::Color::parse(
+                                        color,
+                                        crate::value::ColorContext::Drawing,
+                                    )
+                                    .is_ok()
+                                {
+                                    return Error::new(
+                                        Code::UnsupportedProperty,
+                                        "ODP connector strokes require opaque RGB",
+                                    );
+                                }
+                                error
+                            })?;
+                        }
+                        if line
+                            && !file.scene()?.can_write_outline(
+                                file.content_xml()?,
+                                target.and_then(Node::object),
+                                &values.graphic[before..],
+                            )
+                        {
+                            return Err(style_refusal());
+                        }
+                        let key = attr;
                         if let Some(node) = target
                             && let Some(object) = node.object()
                         {
@@ -263,7 +305,6 @@ pub(super) fn admit(
                                 node.file().automatic_styles()?,
                                 object,
                             );
-                            use litchi_odf_common::drawing::GraphicAttribute as Attr;
                             if matches!(key, Attr::Fill | Attr::Opacity)
                                 && !node.scene().can_sync_paint(
                                     node.file().content_xml()?,
@@ -293,6 +334,14 @@ pub(super) fn admit(
                                 }
                             }
                         }
+                    },
+                    Setter::Placement(index) => {
+                        let value = value.expect("placement cannot be cleared");
+                        values.placement.get_or_insert_default().stage(
+                            usize::from(index),
+                            key,
+                            value,
+                        );
                     },
                     Setter::ZIndex => {
                         let Some(Scalar::Int(index)) = value else {
@@ -420,7 +469,8 @@ pub(super) fn admit(
                         Code::UnsupportedProperty,
                         "ODP cannot fix the number of bends in this connector preset",
                     )
-                } else if entry.spec.name == "opacity" && percentage(value) {
+                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value)
+                {
                     Error::new(
                         Code::UnsupportedProperty,
                         "ODP opacity requires a fraction from zero to one",
@@ -473,6 +523,7 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    outline.finish(target, &mut values.graphic)?;
     if let Some(key) = crop_key {
         let before = values.graphic.len();
         crop.apply(target, &mut values.graphic)

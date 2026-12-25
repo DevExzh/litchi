@@ -249,8 +249,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             // Styles, numbering, headers, footers and notes.
             "style" | "abstractNum" | "num" | "level" | "header" | "footer" | "footnote"
             | "endnote" => (true, true, true),
-            "tab" | "ptab" | "permStart" => (true, true, true),
-            "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
+            "tab" | "break" | "ptab" | "permStart" => (true, true, true),
+            "bookmarkEnd" | "permEnd" => (false, true, true),
             "bookmark" | "formfield" | "field" | "toc" | "watermark" => (true, true, true),
             _ => (false, false, false),
         };
@@ -302,6 +302,11 @@ fn ordinary_reports_hide_native_selection_fields() {
                             | "subscript"
                             | "position"
                             | "charSpacing"
+                            | "textOutline"
+                            | "textFill"
+                            | "w14shadow"
+                            | "w14glow"
+                            | "w14reflection"
                             | "rStyle"
                     );
                 if paragraph_initial_run {
@@ -318,6 +323,11 @@ fn ordinary_reports_hide_native_selection_fields() {
                                 | "strike"
                                 | "highlight"
                                 | "color"
+                                | "textOutline"
+                                | "textFill"
+                                | "w14shadow"
+                                | "w14glow"
+                                | "w14reflection"
                         ),
                         "{}",
                         property.name()
@@ -373,7 +383,16 @@ fn ordinary_reports_hide_native_selection_fields() {
                 let name = property.name();
                 assert_eq!(
                     property.get(),
-                    !matches!(name, "text" | "fitText"),
+                    !matches!(
+                        name,
+                        "text"
+                            | "fitText"
+                            | "textOutline"
+                            | "textFill"
+                            | "w14shadow"
+                            | "w14glow"
+                            | "w14reflection"
+                    ),
                     "{name}"
                 );
                 assert!(property.set(), "{name}");
@@ -418,10 +437,26 @@ fn ordinary_reports_hide_native_selection_fields() {
             } else if element.name() == "picture" {
                 let name = property.name();
                 let add = !matches!(name, "relId" | "floating" | "anchor.x" | "anchor.y");
-                let set = add && !matches!(name, "anchor" | "hAlign" | "vAlign" | "relativeHeight");
+                let set = add
+                    && !matches!(
+                        name,
+                        "anchor"
+                            | "hAlign"
+                            | "vAlign"
+                            | "relativeHeight"
+                            | "link"
+                            | "effectExtent"
+                            | "fallback"
+                    );
                 let get = !matches!(
                     name,
-                    "src" | "cropLeft" | "cropTop" | "cropRight" | "cropBottom"
+                    "src"
+                        | "cropLeft"
+                        | "cropTop"
+                        | "cropRight"
+                        | "cropBottom"
+                        | "effectExtent"
+                        | "fallback"
                 );
                 assert_eq!(
                     (property.add(), property.set(), property.get()),

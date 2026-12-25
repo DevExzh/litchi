@@ -416,8 +416,15 @@ impl Catalog {
             let current = self.paragraph_properties(entry)?;
             if !properties::same_paragraph(&current, target) {
                 let before = self.wrapped(entry, b"pPr", "p")?;
-                let bytes =
-                    respliced_paragraph(&prefix, before, &current, target, self.strict, &bindings)?;
+                let bytes = respliced_paragraph(
+                    &prefix,
+                    before,
+                    &current,
+                    target,
+                    self.strict,
+                    &bindings,
+                    self.xml(),
+                )?;
                 set("pPr", bytes);
             }
         }
@@ -425,7 +432,8 @@ impl Catalog {
             let current = self.run_properties(entry)?;
             if !properties::same_run(&current, target) {
                 let before = self.wrapped(entry, b"rPr", "r")?;
-                let bytes = respliced_run(&prefix, before, &current, target, &bindings)?;
+                let bytes =
+                    respliced_run(&prefix, before, &current, target, &bindings, self.xml())?;
                 set("rPr", bytes);
             }
         }

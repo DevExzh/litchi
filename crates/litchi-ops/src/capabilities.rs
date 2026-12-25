@@ -3309,6 +3309,7 @@ impl Element {
                             || matches!(
                                 self.data().canonical,
                                 "tab"
+                                    | "break"
                                     | "bookmark"
                                     | "permStart"
                                     | "ptab"
