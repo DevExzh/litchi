@@ -64,6 +64,8 @@ pub enum Kind {
     Section,
     /// A paragraph tab stop (`/body/p[N]/tab[M]`).
     Tab,
+    /// A manual page, column or line break (`/body/p[N]/break[M]`).
+    Break,
     /// A main-story text box (`/body/textbox[N]`).
     TextBox,
     /// A main-story floating shape anchor (`/body/shape[N]`).
@@ -114,6 +116,7 @@ impl Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -163,6 +166,7 @@ impl ElementKind for Kind {
             "toc" | "tableofcontents" => Some(Self::Toc),
             "section" => Some(Self::Section),
             "tab" => Some(Self::Tab),
+            "break" | "br" | "pagebreak" => Some(Self::Break),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
             "picture" | "img" | "image" => Some(Self::Picture),
@@ -200,6 +204,7 @@ impl ElementKind for Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -325,31 +330,29 @@ pub(crate) use table::{CELL_PROPS, ROW_PROPS, TABLE_PROPS};
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
 pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("type", ValueType::Token(&STORY_TYPE), Access::READ),
-];
-
-/// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
-pub(crate) static NOTE_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("number", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
-    prop("font.latin", ValueType::Text, SET_ONLY),
-    prop("font.ea", ValueType::Text, SET_ONLY),
-    prop("font.cs", ValueType::Text, SET_ONLY),
-    prop("bold.cs", ValueType::Bool, SET_ONLY),
-    prop("italic.cs", ValueType::Bool, SET_ONLY),
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("type", ValueType::Token(&STORY_TYPE), READ_SET_ADD),
+    prop("font", ValueType::Text, READ_SET_ADD),
     prop(
-        "size.cs",
+        "size",
         ValueType::Length(LengthSpec::FONT_SIZE),
-        SET_ONLY,
+        READ_SET_ADD,
+    ),
+    prop("bold", ValueType::Bool, READ_SET_ADD),
+    prop("italic", ValueType::Bool, READ_SET_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_SET_ADD),
+    prop("align", ValueType::Token(&ALIGNMENT), READ_SET_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), SET_ADD_ONLY),
+    prop("direction", ValueType::Token(&DIRECTION), SET_ADD_ONLY),
+    prop(
+        "field",
+        ValueType::Token(&crate::format::field_code::STORY_FIELD),
+        ADD_ONLY,
     ),
 ];
+
+mod note;
+pub(crate) use note::{NOTE_PROPS, NOTE_TEXT};
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
@@ -492,14 +495,14 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("anchor", ValueType::Text, READ_ADD),
     prop("tooltip", ValueType::Text, READ_ADD),
     read("tgtFrame", ValueType::Text),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("underline", ValueType::Token(&UNDERLINE)),
+    prop("font", ValueType::Text, READ_ADD),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_ADD),
+    prop("bold", ValueType::Bool, READ_ADD),
+    prop("italic", ValueType::Bool, READ_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), READ_ADD),
     read("strike", ValueType::Bool),
-    read("rStyle", ValueType::Text),
+    prop("rStyle", ValueType::Text, READ_ADD),
     prop("text", ValueType::Text, READ_SET_ADD),
 ];
 
@@ -524,20 +527,8 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, ADD_ONLY),
 ];
 
-/// A field: its type, instruction, lock and whether it has a result.
-pub(crate) const FIELD_PROPS: &[PropSpec] = &[
-    read("fieldType", ValueType::Text),
-    read("instruction", ValueType::Text),
-    read("fldLock", ValueType::Bool),
-    read("evaluated", ValueType::Bool),
-];
-
-/// A table of contents, from its `TOC` field's switches.
-pub(crate) const TOC_PROPS: &[PropSpec] = &[
-    read("levels", ValueType::Text),
-    read("hyperlinks", ValueType::Bool),
-    read("pageNumbers", ValueType::Bool),
-];
+mod field;
+pub(crate) use field::{BREAK_PROPS, BREAK_TYPE, FIELD_PROPS, TOC_PROPS};
 
 mod section;
 pub(crate) use section::SECTION_PROPS;
@@ -629,6 +620,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Run,
         Kind::Hyperlink,
         Kind::Tab,
+        Kind::Break,
         Kind::Equation,
         Kind::Picture,
     ],
@@ -995,6 +987,17 @@ const TAB: ElementSpec<Kind> = element(
     TAB_PROPS,
 );
 
+const BREAK: ElementSpec<Kind> = element(
+    Kind::Break,
+    "break",
+    &["br", "break", "pagebreak"],
+    &[Kind::Paragraph],
+    &[],
+    &[],
+    &["/body/p[N]/break[M]"],
+    BREAK_PROPS,
+);
+
 const TEXT_BOX: ElementSpec<Kind> = element(
     Kind::TextBox,
     "textbox",
@@ -1047,6 +1050,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         TOC,
         SECTION,
         TAB,
+        BREAK,
         TEXT_BOX,
         SHAPE,
         EQUATION,
@@ -1141,12 +1145,16 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
     "abstractNum",
     "level",
     "num",
     "style",
-    "footnote",
-    "endnote",
     "document",
     "tbl",
     "tr",
@@ -1160,9 +1168,16 @@ pub(crate) const SETTABLE: &[&str] = &[
     "tab",
     "section",
     "equation",
+    "break",
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
     "abstractNum",
     "level",
     "num",
@@ -1173,9 +1188,16 @@ pub(crate) const ADDABLE: &[&str] = &[
     "bookmark",
     "tab",
     "equation",
+    "break",
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "footnote",
+    "endnote",
+    "toc",
+    "field",
+    "header",
+    "footer",
     "style",
     "p",
     "r",
@@ -1183,6 +1205,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "bookmark",
     "tab",
     "equation",
+    "break",
 ];
 
 /// A gap for an OfficeCLI Word element the table has no kind for:
@@ -1228,4 +1251,4 @@ pub(crate) const fn alignment_name(
 }
 
 mod run;
-pub(crate) use run::{underline_name, underline_style};
+pub(crate) use run::{run_effect_key, underline_name, underline_style};

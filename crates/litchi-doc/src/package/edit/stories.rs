@@ -1,0 +1,279 @@
+//! Headers, footers and fields.
+
+use super::{DeferredOpenState, Edit, Error, Result, body_text};
+use crate::CpRange;
+use crate::parts::headers::HeaderFooterType;
+use body_text::{CharacterValue, FieldInsert, StoryParagraph};
+use litchi_core::Position;
+
+#[allow(private_bounds)]
+impl<S: DeferredOpenState> Edit<'_, S> {
+    /// Give a section a header or footer of its own. A first-page or
+    /// even-page one also turns on different first pages in the section, or
+    /// different odd and even pages in the document. Undo restores the exact
+    /// package snapshot, as for every edit here.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when the section does not exist or already
+    /// has one of that kind, and for values that cannot be encoded.
+    pub fn add_header_footer(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+        content: &StoryParagraph<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .add_header_footer(section, kind, content)
+            .map_err(Error::from)
+    }
+
+    /// Remove a section's own header or footer. The section then shows the
+    /// one of the section before it, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when the section has none of its own, or
+    /// when it holds a drawing or tracked text.
+    pub fn remove_header_footer(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .remove_header_footer(section, kind)
+            .map_err(Error::from)
+    }
+
+    /// Show a section's own header or footer on the pages of another kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when the section has none of its own, or has
+    /// one of the new kind already.
+    pub fn set_header_footer_kind(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+        to: HeaderFooterType,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_header_footer_kind(section, kind, to)
+            .map_err(Error::from)
+    }
+
+    /// Replace text inside one paragraph of the main story, a note, a
+    /// header or a footer, given by its document character positions.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for another story, tracked text, part of a
+    /// field, and text that anchors a note, a drawing or another range.
+    pub fn replace_story_text(&mut self, range: CpRange, text: &str) -> Result<()> {
+        self.inner_mut()?
+            .replace_story_text(range.start(), range.end(), text)
+            .map_err(Error::from)
+    }
+
+    /// Add a paragraph before or after the paragraph `beside` (text and
+    /// mark) of a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for another story, for a place after the mark
+    /// that ends a header, and for values that cannot be encoded.
+    pub fn insert_story_paragraph(
+        &mut self,
+        beside: CpRange,
+        after: bool,
+        content: &StoryParagraph<'_>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_story_paragraph((beside.start(), beside.end()), after, content)
+            .map_err(Error::from)
+    }
+
+    /// Remove whole paragraphs of a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for the only paragraph of the story, and for
+    /// paragraphs with tracked text or an anchored note or drawing.
+    pub fn remove_story_paragraphs(&mut self, range: CpRange) -> Result<()> {
+        self.inner_mut()?
+            .remove_story_paragraphs(range.start(), range.end())
+            .map_err(Error::from)
+    }
+
+    /// Stage one direct character property on text of a header, a footer or
+    /// a note, paragraph marks and field characters included.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for another story, tracked text, stored text
+    /// that other characters share, and a value that cannot be encoded.
+    pub fn format_story_text(&mut self, range: CpRange, value: CharacterValue<'_>) -> Result<()> {
+        self.inner_mut()?
+            .format_story_text(range.start(), range.end(), value)
+            .map_err(Error::from)
+    }
+
+    /// Set direct formatting of the paragraph whose text and mark `range`
+    /// covers, in any story that this editor can change. A new style
+    /// removes the previous direct formatting first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for tracked text and for formatting that the
+    /// paragraph shares with other text or cannot store.
+    pub fn set_story_layout(
+        &mut self,
+        range: CpRange,
+        style: Option<u16>,
+        values: &[body_text::ParagraphValue],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_story_layout(range.start(), range.end().saturating_sub(1), style, values)
+            .map_err(Error::from)
+    }
+
+    /// Insert a field before a character of the main story, a note, a
+    /// header or a footer. It continues the formatting there, with `values`
+    /// on top.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal inside another field, beside tracked text,
+    /// and for an empty instruction.
+    pub fn insert_field(
+        &mut self,
+        at: u32,
+        field: &FieldInsert,
+        values: &[CharacterValue<'_>],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .insert_field(at, field, values)
+            .map_err(Error::from)
+    }
+
+    /// Change the instruction, the result or both of the main-story field
+    /// whose begin mark is at CP `start`. The new text has the formatting of
+    /// the old one.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no field begins there, when the changed
+    /// part holds another field, and for tracked or structural text.
+    pub fn set_field(
+        &mut self,
+        start: u32,
+        instruction: Option<&str>,
+        result: Option<&str>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_field(start, instruction, result)
+            .map_err(Error::from)
+    }
+
+    /// The document character positions of the text of an ordinary body
+    /// paragraph, with the changes staged so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when the body has no such paragraph.
+    pub fn body_paragraph_range(&mut self, position: Position) -> Result<CpRange> {
+        let (start, end) = self.inner_mut()?.body_paragraph_range(position)?;
+        Ok(CpRange { start, end })
+    }
+
+    /// Replace the entries of the main-story table of contents whose field
+    /// begins at the document character position `start`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no field begins there, when the table is
+    /// in a table cell or crosses a section, and when its result holds
+    /// tracked text or the end of another range.
+    pub fn set_contents(&mut self, start: u32, contents: &body_text::Contents<'_>) -> Result<()> {
+        self.inner_mut()?
+            .set_contents(start, contents)
+            .map_err(Error::from)
+    }
+
+    /// Remove the paragraphs of the main-story table of contents whose field
+    /// begins at the document character position `start`, and its title: a
+    /// paragraph above it in the style `TOC Heading`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`set_contents`](Self::set_contents).
+    pub fn remove_contents(&mut self, start: u32) -> Result<()> {
+        self.inner_mut()?
+            .remove_contents(start)
+            .map_err(Error::from)
+    }
+
+    /// Insert a manual break before the document character position `at` of
+    /// the main story, a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for a page or column break outside the body
+    /// text and in a table.
+    pub fn insert_break(&mut self, at: u32, kind: body_text::BreakKind) -> Result<()> {
+        self.inner_mut()?
+            .insert_break(at, kind)
+            .map_err(Error::from)
+    }
+
+    /// Change the kind of the manual break at the document character position
+    /// `at`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no manual break is there, and as for
+    /// [`insert_break`](Self::insert_break).
+    pub fn set_break(&mut self, at: u32, kind: body_text::BreakKind) -> Result<()> {
+        self.inner_mut()?.set_break(at, kind).map_err(Error::from)
+    }
+
+    /// Remove the manual break at the document character position `at`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no manual break is there.
+    pub fn remove_break(&mut self, at: u32) -> Result<()> {
+        self.inner_mut()?.remove_break(at).map_err(Error::from)
+    }
+
+    /// Insert a footnote or an endnote, whose reference goes before the
+    /// document character position `at` of the main story. Returns its place
+    /// among the notes of its kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal inside a field, at tracked text and for
+    /// values that cannot be encoded.
+    pub fn insert_note(
+        &mut self,
+        at: u32,
+        endnote: bool,
+        content: &StoryParagraph<'_>,
+    ) -> Result<usize> {
+        self.inner_mut()?
+            .insert_note(at, endnote, content)
+            .map_err(Error::from)
+    }
+
+    /// Remove a footnote or an endnote with its reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when there is no such note, or when it holds
+    /// tracked text or the end of another range.
+    pub fn remove_note(&mut self, index: Position, endnote: bool) -> Result<()> {
+        self.inner_mut()?
+            .remove_note(index.get(), endnote)
+            .map_err(Error::from)
+    }
+}
