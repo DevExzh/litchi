@@ -108,6 +108,29 @@ pub(super) fn border(value: &str) -> Option<Border> {
     })
 }
 
+/// The distance of a border from the text, in points.
+pub(super) fn padding(n: Element<'_>, side: &str) -> u8 {
+    n.attribute((FONS, format!("padding{side}").as_str()))
+        .or_else(|| n.attribute((FONS, "padding")))
+        .or_else(|| n.attribute((LOEXTNS, "padding")))
+        .and_then(twips)
+        .map_or(0, |v| ((v + 10) / 20).clamp(0, 31) as u8)
+}
+
+/// The offset in half-points of a `style:text-position` that moves text but
+/// keeps its size, where the style itself gives the font size.
+fn raised(position: &str, style: Element<'_>) -> Option<i16> {
+    let (offset, scale) = position.trim().split_once(char::is_whitespace)?;
+    let percent: i64 = offset.strip_suffix('%')?.parse().ok()?;
+    if scale.trim() != "100%" || percent == 0 || percent.abs() > 100 {
+        return None;
+    }
+    let size = parse_length(style.attribute((FONS, "font-size"))?)?
+        .half_points()?
+        .value;
+    i16::try_from((percent * size + 50 * percent.signum()) / 100).ok()
+}
+
 fn alignment_name(n: Element<'_>) -> Option<&str> {
     child(n, STYLENS, "paragraph-properties")?.attribute((FONS, "text-align"))
 }
@@ -572,6 +595,30 @@ impl<'a> Catalog<'a> {
                 },
             });
         }
+        let words = n.attribute((STYLENS, "text-underline-mode")) == Some("skip-white-space");
+        let bold = n.attribute((STYLENS, "text-underline-width")) == Some("bold");
+        if (words || bold)
+            && let Some(plain) = p.underline
+        {
+            p.underline = Some(match (plain, bold) {
+                (Underline::Single, _) if words => Underline::Words,
+                (Underline::Single, true) => Underline::Thick,
+                (Underline::Dotted, true) => Underline::DottedHeavy,
+                (Underline::Dash, true) => Underline::DashedHeavy,
+                (Underline::DotDash, true) => Underline::DashDotHeavy,
+                (Underline::DotDotDash, true) => Underline::DashDotDotHeavy,
+                (Underline::Wave, true) => Underline::WavyHeavy,
+                (Underline::DashLong, true) => Underline::DashLongHeavy,
+                _ => plain,
+            });
+            if bold && words || p.underline == Some(plain) && plain != Underline::None {
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
+        }
         for a in n.properties() {
             let v = a.value();
             // Only style:font-name references an identifier. A literal
@@ -674,6 +721,31 @@ impl<'a> Catalog<'a> {
                     p.imprint = Some(v == "engraved");
                 },
                 (STYLENS, "text-underline-style" | "text-underline-type") => {},
+                (STYLENS, "text-underline-width") if matches!(v, "auto" | "bold") => {},
+                (STYLENS, "text-underline-mode")
+                    if matches!(v, "continuous" | "skip-white-space") => {},
+                (STYLENS, "text-emphasize")
+                    if matches!(
+                        v,
+                        "none" | "dot above" | "accent above" | "circle above" | "dot below"
+                    ) =>
+                {
+                    p.emphasis = Some(match v {
+                        "dot above" => Emphasis::Dot,
+                        "accent above" => Emphasis::Comma,
+                        "circle above" => Emphasis::Circle,
+                        "dot below" => Emphasis::UnderDot,
+                        _ => Emphasis::None,
+                    })
+                },
+                (FONS | LOEXTNS, "border") => {
+                    p.border = border(v).map(|line| Border {
+                        space: padding(n, ""),
+                        ..line
+                    })
+                },
+                (FONS | LOEXTNS, "padding") => {},
+                (LOEXTNS, "shadow") if v == "none" => {},
                 (STYLENS, "text-underline-color") => p.underline_color = rgb(v),
                 (STYLENS, "text-line-through-style") => p.strike = Some(v != "none"),
                 (STYLENS, "text-line-through-type") => p.double_strike = Some(v == "double"),
@@ -713,6 +785,7 @@ impl<'a> Catalog<'a> {
                         )?;
                     }
                 },
+                (STYLENS, "text-position") if raised(v, n).is_some() => p.position = raised(v, n),
                 (STYLENS, "text-position") => {
                     p.vertical = Some(match v.split_whitespace().next() {
                         Some("super") => VerticalAlign::Superscript,

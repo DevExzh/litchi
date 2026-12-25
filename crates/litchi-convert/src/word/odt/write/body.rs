@@ -231,8 +231,8 @@ impl Writer<'_, '_, '_> {
         loc: Location,
     ) -> Result<()> {
         let (a, props) = transition.attrs();
-        let mut children = self.para_properties(&p.props, props, loc)?;
-        children.push_str(&self.run_properties(&p.mark, loc)?);
+        let mut children = self.para_properties(&p.props, props);
+        children.push_str(&self.run_properties(&p.mark));
         if p.mark.style.is_some() || p.mark.revision.is_some() {
             self.loss(Category::ParagraphFormatting, loc)?;
         }
@@ -419,7 +419,7 @@ impl Writer<'_, '_, '_> {
             | Inline::FieldEnd(_) => return Ok(()),
         }
         if let Some(p) = props {
-            let properties = self.run_properties(p, loc)?;
+            let properties = self.run_properties(p);
             let style = self.optional_style("text", p.style, String::new(), properties);
             if !style.is_empty() && !xml.is_empty() {
                 if scalar {

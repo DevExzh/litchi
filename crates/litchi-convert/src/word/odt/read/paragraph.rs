@@ -1,6 +1,6 @@
 //! Paragraph properties of a style.
 
-use super::styles::{border, rounded_u16, shade};
+use super::styles::{border, padding, rounded_u16, shade};
 use super::*;
 
 pub(super) fn paragraph_props(
@@ -114,6 +114,24 @@ pub(super) fn paragraph_props(
             (FONS, "orphans" | "widows") => {},
             (FONS, "background-color") => p.shading = shade(v),
             (STYLENS, "writing-mode") => p.bidi = Some(v == "rl-tb"),
+            (STYLENS, "contextual-spacing") => p.contextual_spacing = Some(v == "true"),
+            (STYLENS, "line-break") => p.kinsoku = Some(v == "strict"),
+            (STYLENS, "punctuation-wrap") => p.overflow_punctuation = Some(v == "hanging"),
+            (STYLENS, "text-autospace") => {
+                p.auto_space_east_asian_latin = Some(v != "none");
+                p.auto_space_east_asian_numbers = Some(v != "none");
+            },
+            (STYLENS, "page-number")
+                if v == "auto"
+                    || n.raw.parent_element().is_some_and(|style| {
+                        style
+                            .attribute((STYLENS, "master-page-name"))
+                            .is_some_and(|name| !name.is_empty())
+                    }) => {},
+            (
+                FONS,
+                "padding" | "padding-left" | "padding-right" | "padding-top" | "padding-bottom",
+            ) => {},
             (TEXTNS, "number-lines") => p.suppress_line_numbers = Some(v == "false"),
             (FONS, "border") => {},
             (FONS, "border-left") => p.borders.left = border(v),
@@ -125,6 +143,16 @@ pub(super) fn paragraph_props(
                 Location::Document,
                 Reason::NotYetSupported,
             )?,
+        }
+    }
+    for (side, line) in [
+        ("-top", &mut p.borders.top),
+        ("-left", &mut p.borders.left),
+        ("-bottom", &mut p.borders.bottom),
+        ("-right", &mut p.borders.right),
+    ] {
+        if let Some(line) = line.as_mut().filter(|line| line.style != BorderStyle::None) {
+            line.space = padding(n, side);
         }
     }
     for c in n.children().filter(Element::is_element) {

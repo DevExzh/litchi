@@ -5,6 +5,7 @@ mod body;
 mod coverage;
 mod drawings;
 mod fidelity;
+mod formatting;
 mod layout;
 mod levels;
 mod paragraph;
@@ -203,6 +204,15 @@ pub(in crate::word) fn read_model(
     }
 }
 
+/// Where a section starts in the body.
+#[derive(Clone, Copy)]
+struct SectionStarting<'a> {
+    at: usize,
+    master: Option<Element<'a>>,
+    region: Option<Element<'a>>,
+    first_page: Option<u32>,
+}
+
 struct Reader<'a, 'r, 'o> {
     target: FileFormat,
     doc: Document,
@@ -233,9 +243,10 @@ struct Reader<'a, 'r, 'o> {
     nested_note_refs: Vec<Inline>,
     image_ids: HashMap<(&'a str, Option<&'a str>), usize>,
     first_master: Option<&'a str>,
+    line_numbering: Option<LineNumbering>,
     masters: Vec<Element<'a>>,
     layouts: HashMap<&'a str, Element<'a>>,
-    section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
+    section_starts: Vec<SectionStarting<'a>>,
     budget: Budget,
     spaces: usize,
     grid_columns: usize,
@@ -332,6 +343,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             nested_note_refs: Vec::new(),
             image_ids: HashMap::new(),
             first_master: None,
+            line_numbering: None,
             masters: Vec::new(),
             layouts: HashMap::new(),
             section_starts: Vec::new(),
@@ -439,9 +451,10 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
                                 )?;
                             },
                             (TEXTNS, "outline-style") => self.outline = Some(definition),
-                            (TEXTNS, "notes-configuration" | "linenumbering-configuration") => {
-                                self.loss(Category::Numbering)?
+                            (TEXTNS, "linenumbering-configuration") => {
+                                self.line_numbering = formatting::line_numbering(definition);
                             },
+                            (TEXTNS, "notes-configuration") => self.loss(Category::Numbering)?,
                             _ => self.loss(Category::Styles)?,
                         }
                     }

@@ -17,6 +17,7 @@ use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::shared::odf::names::{AutoStyles, Names};
 use crate::shared::odf::package::{self, Kind, StylesXml};
 use crate::shared::odf::xml::{escaped, push_escaped};
+use crate::word::loss::Ledger;
 use crate::word::model::*;
 use litchi_core::FileFormat;
 
@@ -47,6 +48,7 @@ fn package_bytes(
     let mut body = String::new();
     w.main_story(&mut body)?;
     w.check_references()?;
+    w.lost.report(w.rec)?;
     w.prepend_changes(&mut body, doc.settings.track_revisions);
     if extra.latent_styles.is_some() {
         w.rec.degraded(
@@ -186,6 +188,8 @@ struct Writer<'d, 'r, 'o> {
     /// The last list written for each instance. The next one in the same
     /// story continues its numbers, also from one table cell to another.
     lists: HashMap<(Story, usize), usize>,
+    /// Formatting ODF does not hold.
+    lost: Ledger,
     table_id: usize,
     toc_id: usize,
     paragraph_counts: HashMap<Story, usize>,
@@ -231,6 +235,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             change_id: 0,
             list_id: 0,
             lists: HashMap::new(),
+            lost: Ledger::default(),
             table_id: 0,
             toc_id: 0,
             paragraph_counts: HashMap::new(),
@@ -358,6 +363,17 @@ fn attr(out: &mut String, name: &str, value: &str) {
     let _ = write!(out, " {name}=\"");
     push_escaped(out, value);
     out.push('"');
+}
+
+// The callers of these need not make or drop the string themselves.
+#[inline(never)]
+fn attr_string(out: &mut String, name: &str, value: String) {
+    attr(out, name, &value);
+}
+
+#[inline(never)]
+fn attr_format(out: &mut String, name: &str, value: std::fmt::Arguments<'_>) {
+    attr(out, name, &value.to_string());
 }
 
 /// A whitespace-only scalar is significant character data. References preserve

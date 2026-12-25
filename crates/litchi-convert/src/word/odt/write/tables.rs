@@ -61,18 +61,15 @@ fn empty_columns(out: &mut String, count: usize) {
 }
 
 impl Writer<'_, '_, '_> {
-    pub(super) fn table_properties(
-        &mut self,
-        p: &TableProps,
-        mut a: String,
-        loc: Location,
-    ) -> Result<String> {
+    pub(super) fn table_properties(&mut self, p: &TableProps, mut a: String) -> String {
         match p.width {
-            Some(Width::Twips(v)) if v > 0 => attr(&mut a, "style:width", &twips_to_cm(v.into())),
-            Some(Width::Percent(v)) if v > 0 => attr(
+            Some(Width::Twips(v)) if v > 0 => {
+                attr_string(&mut a, "style:width", twips_to_cm(v.into()))
+            },
+            Some(Width::Percent(v)) if v > 0 => attr_format(
                 &mut a,
                 "style:rel-width",
-                &format!("{}%", f64::from(v) / 50.0),
+                format_args!("{}%", f64::from(v) / 50.0),
             ),
             _ => {},
         }
@@ -88,13 +85,13 @@ impl Writer<'_, '_, '_> {
             },
         );
         if let Some(v) = p.indent {
-            attr(&mut a, "fo:margin-left", &twips_to_cm(v.into()));
+            attr_string(&mut a, "fo:margin-left", twips_to_cm(v.into()));
         }
         if p.bidi_visual {
             attr(&mut a, "style:writing-mode", "rl-tb");
         }
         if let Some(s) = p.shading {
-            self.shading(&mut a, s, loc, Category::Tables)?;
+            self.shading(&mut a, s, Category::Tables);
         }
         attr(
             &mut a,
@@ -105,10 +102,14 @@ impl Writer<'_, '_, '_> {
                 "collapsing"
             },
         );
-        if p.cell_spacing.unwrap_or(0) > 0 {
-            self.loss(Category::Tables, loc)?;
-        }
-        Ok(element("style:table-properties", &a, ""))
+        self.lost.note_all(
+            Category::Tables,
+            &[
+                (p.cell_spacing.unwrap_or(0) > 0, "table cell spacing"),
+                (p.fixed_layout, "fixed table layout"),
+            ],
+        );
+        element("style:table-properties", &a, "")
     }
 
     pub(super) fn table(
@@ -120,13 +121,12 @@ impl Writer<'_, '_, '_> {
     ) -> Result<()> {
         let index = self.table_id;
         self.table_id += 1;
-        let loc = Location::Table { index };
         let (a, p) = transition.attrs();
         let table = table_format::effective(self.doc, &t.props);
-        let props = self.table_properties(&table, p, loc)?;
+        let props = self.table_properties(&table, p);
         let style = self.optional_style("table", t.props.style, a, props);
         styled(out, "table:table", "table:style-name", &style);
-        attr(out, "table:name", &format!("Table{}", index + 1));
+        attr_format(out, "table:name", format_args!("Table{}", index + 1));
         out.push('>');
         let columns = t
             .rows
@@ -182,13 +182,13 @@ impl Writer<'_, '_, '_> {
                     RowHeight::Exact(v) => ("style:row-height", v),
                     RowHeight::AtLeast(v) => ("style:min-row-height", v),
                 };
-                attr(&mut a, key, &twips_to_cm(v.into()));
+                attr_string(&mut a, key, twips_to_cm(v.into()));
             }
             if row.props.cant_split {
                 attr(&mut a, "fo:keep-together", "always");
             }
             if row.props.header && r >= header_rows {
-                self.loss(Category::Tables, loc)?;
+                self.lost.note(Category::Tables, "heading row");
             }
             let style = self.optional_style(
                 "table-row",
@@ -212,7 +212,7 @@ impl Writer<'_, '_, '_> {
                         .map(|(_, w)| i64::from(*w))
                         .sum();
                     if i64::from(preferred) != actual {
-                        self.loss(Category::Tables, cell_loc)?;
+                        self.lost.note(Category::Tables, "cell width");
                     }
                 }
                 if cell.props.vertical_merge == Some(VerticalMerge::Continue)
@@ -241,7 +241,7 @@ impl Writer<'_, '_, '_> {
                         bottom: r + height == t.rows.len(),
                         right: col + width == columns,
                     };
-                    let props = self.cell_properties(&table, &cell.props, edges, cell_loc)?;
+                    let props = self.cell_properties(&table, &cell.props, edges);
                     let style = self.optional_style("table-cell", None, String::new(), props);
                     styled(out, "table:table-cell", "table:style-name", &style);
                     if width > 1 {
@@ -273,13 +273,7 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    fn cell_properties(
-        &mut self,
-        t: &TableProps,
-        p: &CellProps,
-        edges: Edges,
-        loc: Location,
-    ) -> Result<String> {
+    fn cell_properties(&mut self, t: &TableProps, p: &CellProps, edges: Edges) -> String {
         let mut a = String::new();
         let cat = Category::Tables;
         let props = table_format::cell(t, p);
@@ -294,16 +288,16 @@ impl Writer<'_, '_, '_> {
             if let Some(mut b) = border {
                 if margin.is_some() && b.space > 0 {
                     b.space = 0;
-                    self.loss(cat, loc)?;
+                    self.lost.note(cat, "cell borders");
                 }
-                self.border(&mut a, side, b, loc, cat)?;
+                self.border(&mut a, side, b, cat);
             }
             if let Some(v) = margin {
-                attr(&mut a, &format!("fo:padding{side}"), &twips_to_cm(v.into()));
+                attr_string(&mut a, &format!("fo:padding{side}"), twips_to_cm(v.into()));
             }
         }
         if let Some(s) = p.shading {
-            self.shading(&mut a, s, loc, cat)?;
+            self.shading(&mut a, s, cat);
         }
         if let Some(v) = p.vertical_align {
             attr(
@@ -330,15 +324,15 @@ impl Writer<'_, '_, '_> {
                     CellTextDirection::LeftToRightTopToBottom => "lr-tb",
                     CellTextDirection::TopToBottomRightToLeft => "tb-rl",
                     _ => {
-                        self.loss(cat, loc)?;
+                        self.lost.note(cat, "cell text direction");
                         "tb-lr"
                     },
                 },
             );
         }
         if p.borders.inside_horizontal.is_some() || p.borders.inside_vertical.is_some() {
-            self.loss(cat, loc)?;
+            self.lost.note(cat, "cell borders");
         }
-        Ok(properties("style:table-cell-properties", &a, ""))
+        properties("style:table-cell-properties", &a, "")
     }
 }

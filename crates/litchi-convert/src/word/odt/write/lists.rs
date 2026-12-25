@@ -143,7 +143,7 @@ impl Writer<'_, '_, '_> {
         // inside a level choose the font of a bullet only.
         let mut labels = Vec::new();
         for level in &def.levels {
-            let properties = self.run_properties(&level.run, loc)?;
+            let properties = self.run_properties(&level.run);
             let mut label = String::new();
             if !properties.is_empty() {
                 label = self.names.automatic("Label");
@@ -201,10 +201,10 @@ impl Writer<'_, '_, '_> {
             let mut align = String::new();
             let left = twips_to_pt(p.indent_left.unwrap_or_default().into());
             attr(&mut align, "fo:margin-left", &left);
-            attr(
+            attr_string(
                 &mut align,
                 "fo:text-indent",
-                &twips_to_pt(p.indent_first_line.unwrap_or_default().into()),
+                twips_to_pt(p.indent_first_line.unwrap_or_default().into()),
             );
             attr(
                 &mut align,
@@ -216,10 +216,10 @@ impl Writer<'_, '_, '_> {
                 },
             );
             if level.suffix == LevelSuffix::Tab {
-                attr(
+                attr_string(
                     &mut align,
                     "text:list-tab-stop-position",
-                    &twips_to_pt(
+                    twips_to_pt(
                         p.tabs
                             .first()
                             .map_or(p.indent_left.unwrap_or_default(), |t| t.position)
@@ -332,9 +332,9 @@ impl Lists {
                 if self.items.is_empty() {
                     w.list_id += 1;
                     attr(out, "text:style-name", name);
-                    attr(out, "xml:id", &format!("list{}", w.list_id));
+                    attr_format(out, "xml:id", format_args!("list{}", w.list_id));
                     if let Some(id) = w.lists.insert((story, i), w.list_id) {
-                        attr(out, "text:continue-list", &format!("list{id}"));
+                        attr_format(out, "text:continue-list", format_args!("list{id}"));
                     }
                 }
                 let item = if self.items.len() + 1 == depth {

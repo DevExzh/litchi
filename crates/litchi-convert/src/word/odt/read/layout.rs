@@ -657,11 +657,16 @@ impl<'a> Reader<'a, '_, '_> {
                 .find(|m| m.attribute((STYLENS, "name")) == Some(s))
         });
         if let Some(m) = master {
-            self.section_start(
+            let first_page = self
+                .styles
+                .node(n, "paragraph", name)
+                .and_then(formatting::first_page_number);
+            self.section_start(SectionStarting {
                 at,
-                Some(m),
-                n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
-            )?;
+                master: Some(m),
+                region: n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
+                first_page,
+            })?;
         }
         Ok(())
     }
@@ -670,40 +675,53 @@ impl<'a> Reader<'a, '_, '_> {
         let master = self
             .section_starts
             .last()
-            .and_then(|v| v.1)
+            .and_then(|v| v.master)
             .or_else(|| self.masters.first().copied());
-        self.section_start(at, master, region)
+        self.section_start(SectionStarting {
+            at,
+            master,
+            region,
+            first_page: None,
+        })
     }
 
-    fn section_start(
-        &mut self,
-        at: usize,
-        master: Option<Element<'a>>,
-        region: Option<Element<'a>>,
-    ) -> Result<()> {
+    fn section_start(&mut self, start: SectionStarting<'a>) -> Result<()> {
         if let Some(last) = self.section_starts.last_mut()
-            && last.0 == at
+            && last.at == start.at
         {
-            *last = (at, master, region);
+            let first_page = start.first_page.or(last.first_page);
+            *last = SectionStarting {
+                first_page,
+                ..start
+            };
         } else {
             self.budget.reserve(&mut self.section_starts, 1)?;
-            self.section_starts.push((at, master, region));
+            self.section_starts.push(start);
         }
         Ok(())
     }
 
     pub(super) fn sections(&mut self) -> Result<()> {
         let mut starts = std::mem::take(&mut self.section_starts);
-        if !self.doc.body.is_empty() && starts.last().is_some_and(|v| v.0 == self.doc.body.len()) {
+        if !self.doc.body.is_empty() && starts.last().is_some_and(|v| v.at == self.doc.body.len()) {
             starts.pop();
         }
-        if starts.first().is_none_or(|v| v.0 > 0) {
+        if starts.first().is_none_or(|v| v.at > 0) {
             self.budget.reserve(&mut starts, 1)?;
-            starts.insert(0, (0, self.masters.first().copied(), None));
+            starts.insert(
+                0,
+                SectionStarting {
+                    at: 0,
+                    master: self.masters.first().copied(),
+                    region: None,
+                    first_page: None,
+                },
+            );
         }
-        for (i, (_, master, region)) in starts.iter().copied().enumerate() {
+        for (i, start) in starts.iter().enumerate() {
+            let SectionStarting { master, region, .. } = *start;
             let mut s = Section {
-                end: starts.get(i + 1).map_or(self.doc.body.len(), |v| v.0),
+                end: starts.get(i + 1).map_or(self.doc.body.len(), |v| v.at),
                 // Writer's default page style uses two centimetre margins.
                 props: SectionProps {
                     page_width: 12240,
@@ -714,6 +732,8 @@ impl<'a> Reader<'a, '_, '_> {
                     margin_right: 1134,
                     header_distance: 0,
                     footer_distance: 0,
+                    page_number_start: start.first_page,
+                    line_numbering: self.line_numbering,
                     ..Default::default()
                 },
                 headers: Default::default(),
@@ -782,6 +802,7 @@ impl<'a> Reader<'a, '_, '_> {
                 props.right_to_left = p.attribute((STYLENS, "writing-mode")) == Some("rl-tb");
                 props.page_number_format =
                     p.attribute((STYLENS, "num-format")).and_then(number_format);
+                formatting::grid(p, props);
                 if let Some(c) = child(p, STYLENS, "columns") {
                     props.columns = self.columns(c)?;
                 }
@@ -796,7 +817,7 @@ impl<'a> Reader<'a, '_, '_> {
             {
                 s.props.columns = self.columns(c)?;
             }
-            if i > 0 && starts[i - 1].1 == master {
+            if i > 0 && starts[i - 1].master == master && start.first_page.is_none() {
                 s.props.start = SectionStart::Continuous;
             }
             for n in master
@@ -898,16 +919,7 @@ impl<'a> Reader<'a, '_, '_> {
         t.consume();
         let mut table = crate::word::cells::table();
         if let Some(style) = self.table_style(t, "table") {
-            table.props.width = style
-                .attribute((STYLENS, "width"))
-                .and_then(twips)
-                .map(Width::Twips);
-            table.props.alignment = match style.attribute((TABLENS, "align")) {
-                Some("left") => Some(TableAlignment::Left),
-                Some("right") => Some(TableAlignment::Right),
-                Some("center") => Some(TableAlignment::Center),
-                _ => None,
-            };
+            formatting::table(style, &mut table.props);
         }
         let mut vertical = HashMap::<usize, (usize, u16)>::new();
         for n in t.descendants().filter(|n| {
@@ -942,6 +954,8 @@ impl<'a> Reader<'a, '_, '_> {
                         .ancestors()
                         .any(|v| v.has_tag_name((TABLENS, "table-header-rows")));
                     if let Some(s) = self.table_style(n, "table-row") {
+                        row.props.cant_split =
+                            s.attribute((FONS, "keep-together")) == Some("always");
                         row.props.height = s
                             .attribute((STYLENS, "row-height"))
                             .and_then(twips)
@@ -1003,7 +1017,7 @@ impl<'a> Reader<'a, '_, '_> {
                                     .and_then(|v| v.iter().try_fold(0i32, |a, b| a.checked_add(*b)))
                                     .filter(|v| *v > 0);
                                 if let Some(p) = self.table_style(c, "table-cell") {
-                                    cell_style(p, &mut cell.props);
+                                    formatting::cell(p, &mut cell.props);
                                 }
                                 if cell.blocks.is_empty() {
                                     self.budget.reserve(&mut cell.blocks, 1)?;
@@ -1064,31 +1078,4 @@ fn repeat(n: Element<'_>, name: &str) -> Result<usize> {
         .check_usize(SemanticLimitKind::Units, value)
         .map_err(read_error)?;
     Ok(value.max(1))
-}
-
-fn cell_style(p: Element<'_>, c: &mut CellProps) {
-    c.shading = p
-        .attribute((FONS, "background-color"))
-        .and_then(styles::shade);
-    c.vertical_align = match p.attribute((STYLENS, "vertical-align")) {
-        Some("middle") => Some(CellVerticalAlign::Center),
-        Some("top") => Some(CellVerticalAlign::Top),
-        Some("bottom") => Some(CellVerticalAlign::Bottom),
-        _ => None,
-    };
-    for (side, edge, margin) in [
-        ("top", &mut c.borders.top, &mut c.margins.top),
-        ("bottom", &mut c.borders.bottom, &mut c.margins.bottom),
-        ("left", &mut c.borders.left, &mut c.margins.left),
-        ("right", &mut c.borders.right, &mut c.margins.right),
-    ] {
-        *edge = p
-            .attribute((FONS, format!("border-{side}").as_str()))
-            .or_else(|| p.attribute((FONS, "border")))
-            .and_then(styles::border);
-        *margin = p
-            .attribute((FONS, format!("padding-{side}").as_str()))
-            .or_else(|| p.attribute((FONS, "padding")))
-            .and_then(twips);
-    }
 }
