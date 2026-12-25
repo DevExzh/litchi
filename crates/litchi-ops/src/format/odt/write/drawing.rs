@@ -306,7 +306,7 @@ fn prepare(
                     &s
                 };
                 let (k, map) = MAPPINGS[i - 5];
-                let Some(&(wire, raw)) = map.iter().find(|(wire, _)| wire.eq_ignore_ascii_case(s))
+                let Some(&(_, raw)) = map.iter().find(|(wire, _)| wire.eq_ignore_ascii_case(s))
                 else {
                     if super::paragraph::matches_any(
                         s,
@@ -328,7 +328,7 @@ fn prepare(
                 if i == 5 {
                     wrap = Some(raw);
                 }
-                if !matches!(old, Some(Value::Text(ref s)) if s == wire) {
+                if style.get(k).as_deref() != Some(raw) {
                     assign(&mut result, k, raw.into());
                 }
             },

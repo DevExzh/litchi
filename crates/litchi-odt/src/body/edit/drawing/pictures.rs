@@ -1,6 +1,6 @@
 //! Stage frame image sources and publish only the affected package members.
 use super::{
-    BodyEdits, Claim, Kind, Node, Ns, Result, direct_children, invalid, start_tag_range, xml,
+    BodyEdits, Claim, Kind, Node, Ns, Result, direct_children, invalid, start_tag_range, tag, xml,
 };
 use crate::body::Attribute;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -150,10 +150,13 @@ impl BodyEdits {
             if child.is_some() {
                 return Err(invalid("expected inline picture data"));
             }
-            return Ok(format!(
-                "<{draw}:image><{office}:binary-data>{}</{office}:binary-data></{draw}:image>",
-                STANDARD.encode(bytes)
-            ));
+            let mut out = String::new();
+            tag(&mut out, "<", draw, "image><");
+            tag(&mut out, "", office, "binary-data>");
+            STANDARD.encode_string(bytes, &mut out);
+            tag(&mut out, "</", office, "binary-data>");
+            tag(&mut out, "</", draw, "image>");
+            return Ok(out);
         }
         let media = self.pictures.get_or_insert_with(Box::default);
         let archive = source.package()?;

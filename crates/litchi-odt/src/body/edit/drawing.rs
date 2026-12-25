@@ -136,6 +136,14 @@ impl<'a> Node<'a> {
     }
 }
 
+/// Append `lead`, the qualified name and whatever `local` ends the tag with.
+#[inline(never)]
+fn tag(out: &mut String, lead: &str, prefix: &str, local: &str) {
+    for part in [lead, prefix, ":", local] {
+        out.push_str(part);
+    }
+}
+
 /// Markers keep their character offsets across paragraph boundaries. Any
 /// markers beyond the new text are clamped by the last paragraph's encoder.
 pub(super) fn paragraphs(
@@ -236,9 +244,9 @@ impl BodyEdits {
         let mut desc = String::new();
         if let Some(alt) = &update.alt {
             xml::check_text(alt, "alternative text")?;
-            desc.push_str(&format!("<{svg}:desc>"));
+            tag(&mut desc, "<", svg, "desc>");
             xml::escape_into(&mut desc, alt);
-            desc.push_str(&format!("</{svg}:desc>"));
+            tag(&mut desc, "</", svg, "desc>");
         }
         let image = if let Some(path) = update.existing {
             Some(self.reuse_picture(source, body, &path)?)
@@ -258,10 +266,11 @@ impl BodyEdits {
                     let old = &body.content()[range.clone()];
                     let open = xml::tag_end(old.as_bytes(), 0)
                         .ok_or_else(|| invalid("invalid frame description"))?;
-                    let name = xml::tag_name(old);
                     let mut replacement = super::open_form(&old[..open]);
                     xml::escape_into(&mut replacement, alt);
-                    replacement.push_str(&format!("</{name}>"));
+                    replacement.push_str("</");
+                    replacement.push_str(xml::tag_name(old));
+                    replacement.push('>');
                     self.fields.push((range, replacement));
                 } else {
                     let at = frame.content_range().end;
@@ -278,10 +287,14 @@ impl BodyEdits {
         if !super::admits(parent.kind(), Kind::Frame) {
             return Err(invalid("a frame requires a paragraph"));
         }
-        let mut out = format!("<{draw}:frame");
+        let mut out = String::new();
+        tag(&mut out, "<", draw, "frame");
         for ns in [Ns::Draw, Ns::Svg, Ns::Xlink] {
             if !p.is_bound(ns) {
-                out.push_str(&format!(" xmlns:{}=\"{}\"", p.prefix(ns), ns.uri()));
+                tag(&mut out, " ", "xmlns", p.prefix(ns));
+                out.push_str("=\"");
+                out.push_str(ns.uri());
+                out.push('"');
             }
         }
         for (ns, local, value) in &attrs {
@@ -295,14 +308,14 @@ impl BodyEdits {
         } else {
             let text = update.text.as_deref().unwrap_or_default();
             xml::check_text(text, "text box")?;
-            out.push_str(&format!("<{draw}:text-box>"));
+            tag(&mut out, "<", draw, "text-box>");
             for line in text.split('\n') {
                 render_paragraph(&mut out, p, None, line);
             }
-            out.push_str(&format!("</{draw}:text-box>"));
+            tag(&mut out, "</", draw, "text-box>");
         }
         out.push_str(&desc);
-        out.push_str(&format!("</{draw}:frame>"));
+        tag(&mut out, "</", draw, "frame>");
         self.place(body, parent, location.placement, Fragment::Markup(out))
     }
 }
