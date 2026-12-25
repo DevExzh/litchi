@@ -1914,8 +1914,8 @@ pub(super) fn ranges(input: &[u8]) -> Result<Vec<Range>> {
 }
 pub(super) fn ranges_with(input: &[u8], max_records: usize) -> Result<Vec<Range>> {
     let mut out = Vec::new();
-    // Typical records take 16 bytes; other inputs grow as needed.
-    out.try_reserve(max_records.min(input.len() / 16))
+    // Enough for a typical chart; longer inputs grow as needed.
+    out.try_reserve(max_records.min(input.len() / 16).min(1024))
         .map_err(|_error| Error::InvalidData("could not allocate BIFF ranges".into()))?;
     let biff_limits = BiffLimits {
         max_records,

@@ -381,6 +381,14 @@ fn an_angle_replaces_a_text_stream_that_only_holds_a_checksum() {
 }
 
 #[test]
+fn an_axis_is_never_crossed_at_a_negative_zero() {
+    let mut sample = Sample::open(FAMILIES, 6);
+    axis(&mut sample, 0, AxisChange::Crossing(AxisCrossing::At(-0.0)));
+    let range = after(&sample.records(), 0, 0x101f);
+    assert_eq!(sample.records()[range].1[32..40], [0; 8]);
+}
+
+#[test]
 fn a_label_interval_ends_the_automatic_choice() {
     let mut sample = Sample::open(FAMILIES, 1);
     let labels = after(&sample.records(), 0, 0x0856);

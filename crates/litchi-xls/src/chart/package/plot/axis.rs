@@ -425,7 +425,8 @@ fn cross(axis: &Axis<'_>, draft: &mut Draft<'_>, to: AxisCrossing) -> Result<()>
             },
             At(n) => (if log { exponent(n)? } else { n }, flags & !0x10),
         };
-        draft.put(at + 32, &value.to_le_bytes());
+        // Excel refuses to open files with a negative zero.
+        draft.put(at + 32, &(value + 0.0).to_le_bytes());
         draft.put(at + 40, &[flags & !0x80]);
         return Ok(());
     }

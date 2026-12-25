@@ -402,6 +402,32 @@ impl Edit {
         location: &crate::chart::Location,
         change: crate::chart::ValueAxisChange,
     ) -> Result<()> {
+        self.ensure_ready()?;
+        let linear = crate::chart::scale_replacement(&self.stream, location, change);
+        let (at, bytes) = match linear {
+            Ok(found) => found,
+            Err(error) => return self.set_logarithmic_bounds(location, change, error),
+        };
+        if let crate::chart::Location::Embedded {
+            sheet_index,
+            object_id,
+        } = location
+        {
+            self.check_chart_host(*sheet_index, *object_id, at)?;
+        }
+        self.operations = self.next_operation()?;
+        self.stream[at..at + bytes.len()].copy_from_slice(&bytes);
+        Ok(())
+    }
+
+    /// Update the bounds of the unique value axis when it is logarithmic;
+    /// other changes keep the refusal of the linear scale.
+    fn set_logarithmic_bounds(
+        &mut self,
+        location: &crate::chart::Location,
+        change: crate::chart::ValueAxisChange,
+        error: crate::Error,
+    ) -> Result<()> {
         use crate::chart::{AxisChange, AxisKind, PlotChange};
         let (chart, details) = self.chart(location)?;
         let mut axes = chart.axes.iter().zip(&details.axes).enumerate();
@@ -414,17 +440,7 @@ impl Edit {
             let bounds = AxisChange::Bounds([change.minimum, change.maximum]);
             return self.set_chart_plot(location, PlotChange::Axis(i, bounds));
         }
-        let (at, bytes) = crate::chart::scale_replacement(&self.stream, location, change)?;
-        if let crate::chart::Location::Embedded {
-            sheet_index,
-            object_id,
-        } = location
-        {
-            self.check_chart_host(*sheet_index, *object_id, at)?;
-        }
-        self.operations = self.next_operation()?;
-        self.stream[at..at + bytes.len()].copy_from_slice(&bytes);
-        Ok(())
+        Err(error.into())
     }
 
     /// Change an existing plain, literal title on a chart sheet or an
