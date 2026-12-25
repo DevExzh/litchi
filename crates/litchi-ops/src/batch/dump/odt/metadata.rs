@@ -57,6 +57,29 @@ pub(in crate::batch::dump) fn document_properties(
                 .with_format(FileFormat::Odt),
         );
     }
+    let before = out.items.len();
+    let mut omitted = odt.dump_regions(&mut |header, props| {
+        out.add(
+            "/",
+            if header {
+                ElementKind::Header
+            } else {
+                ElementKind::Footer
+            },
+            props,
+        );
+    })?;
+    let limits = SemanticLimits::default();
+    if out.items.len() > before
+        && (out.items.len() > limits.max_operations()
+            || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
+    {
+        out.items.truncate(before);
+        omitted = true;
+    }
+    if omitted {
+        out.warnings.push(Error::new(Code::UnsupportedProperty,"dump skipped header or footer content that cannot be replayed on the first master page").with_format(FileFormat::Odt));
+    }
     Ok(())
 }
 

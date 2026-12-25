@@ -55,6 +55,7 @@ mod metadata;
 mod page;
 mod paragraph;
 pub(crate) mod refresh;
+pub(crate) mod regions;
 mod styles;
 mod table;
 pub(super) mod tabs;
@@ -838,35 +839,10 @@ fn set_parts(
     for node in nodes {
         match (node.element_kind(), node.part()) {
             (Kind::Header | Kind::Footer, Some(Part::Region(index))) => {
-                let mut text = None;
-                for (key, value) in props.iter() {
-                    let name = key.as_str();
-                    if !name.eq_ignore_ascii_case("text") {
-                        let readable = spec::STORY_PROPS
-                            .iter()
-                            .any(|spec| spec.name.eq_ignore_ascii_case(name));
-                        return Err(if readable {
-                            refusal(
-                                Code::UnsupportedCapability,
-                                "the ODT header or footer property is read-only",
-                            )
-                        } else {
-                            refusal(
-                                Code::UnsupportedProperty,
-                                "the property is not an ODT header or footer property",
-                            )
-                        }
-                        .with_property_wire(name.to_owned()));
-                    }
-                    text = Some(required(coerce_text(value, "text")?, "text")?);
-                }
-                let Some(text) = text else {
-                    continue;
-                };
                 let region = super::parts::region(file, index)?.ok_or_else(|| {
                     refusal(Code::InternalError, "an ODT region no longer resolves")
                 })?;
-                edit.set_region_text(&region, &text).map_err(text_error)?;
+                regions::stage(&mut edit, node.element_kind(), Some(region), props)?;
                 operations += 1;
             },
             (Kind::Ruby, Some(Part::Ruby(index))) => {
@@ -1316,6 +1292,17 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if matches!(kind, Kind::Header | Kind::Footer) {
+        let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
+        if parent.kind != Kind::Document || !matches!(node.placement(), None | Some(Placement::End))
+        {
+            return Err(refusal(
+                Code::UnsupportedType,
+                "append ODT headers and footers under /",
+            ));
+        }
+        return regions::add(file, &parent, kind, node.props(), limits);
+    }
     if kind == Kind::Style {
         let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
         if !matches!(parent.kind, Kind::Document | Kind::Styles)

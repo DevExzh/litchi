@@ -373,6 +373,21 @@ the header. Without a header it measures the distance to the body text.
 LibreOffice can save individual column widths. Those layouts keep their
 column count and gap. A single column can store a gap for later use.
 
+### Headers and footers
+
+Add a `header` or `footer` under `/` on the first master page. Use
+`type=default` for all pages, `type=even` for left pages or `type=first`
+for the first page. Writer needs a default region for the other variants
+to appear. Adding a variant first creates an empty default if needed.
+
+Read or set `text`, `type`, `align`, `direction` (`ltr` or `rtl`), `font`,
+`size`, `bold`, `italic` and `color` on paths such as `/header[1]` or
+`/footer[@type=even]`. When adding a region, use `field` to append a live
+`page`, `numpages`, `date`, `author`, `title`, `time` or `filename` field
+after the text. Replacing text that contains a field is refused. You can
+still change its formatting. A dump replays the visible regions of the
+first master page with uniform formatting and a single trailing field.
+
 ## DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing

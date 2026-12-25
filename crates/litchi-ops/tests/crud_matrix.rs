@@ -482,6 +482,54 @@ const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "odt",
+        element: "header",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odt",
+        element: "footer",
+        fixture: "create()",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "header",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "footer",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "header",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "footer",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/",
+        props: &[("type", "first"), ("text", "Page "), ("field", "page")],
+        start: false,
+    },
     // The web template already declares the generic "Litchi" name and
     // references both paragraph styles. Add an unused character style.
     Recipe {

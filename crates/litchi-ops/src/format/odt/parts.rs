@@ -125,7 +125,7 @@ pub(super) fn regions(odt: &Odt, header: bool) -> Result<Vec<u32>> {
 }
 
 /// The DOCX `type` of a region: `default`, `even` or `first`.
-const fn region_type(kind: RegionKind) -> &'static str {
+pub(super) const fn region_type(kind: RegionKind) -> &'static str {
     match kind {
         RegionKind::HeaderLeft | RegionKind::FooterLeft => "even",
         RegionKind::HeaderFirst | RegionKind::FooterFirst => "first",
@@ -447,7 +447,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
                 0 => region.text().ok().map(|text| Value::Text(Cow::Owned(text))),
                 1 => Some(Value::Token(region_type(region.kind()))),
                 2 => text_value(region.master_name()),
-                _ => None,
+                _ => super::write::regions::value(region, index),
             }
         },
         (Kind::Numbering, _) => match index {

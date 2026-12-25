@@ -5,6 +5,9 @@
 
 #![cfg(feature = "odt")]
 
+#[path = "odt_unified_parts/regions.rs"]
+mod regions;
+
 use litchi_ops::{File, open_bytes};
 
 fn fixture(path: &str) -> Vec<u8> {
@@ -313,15 +316,11 @@ fn header_and_footer_text_sets_publish_styles_xml() {
             props! { litchi_ops::Key::wire("text") => "x" },
         )
         .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    // Read-only keys are refused.
-    let error = file
-        .set(
-            "/footer[1]",
-            props! { litchi_ops::Key::wire("type") => "even" },
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    let even = file
+        .set("/footer[1]", props! {litchi_ops::Key::wire("type")=>"even"})
+        .unwrap();
+    assert_eq!(text(&even, "/footer[@type=even]"), "Bottom");
     let footer = file
         .set(
             "/footer[1]",

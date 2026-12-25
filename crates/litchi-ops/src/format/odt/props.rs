@@ -294,7 +294,7 @@ pub(crate) fn color(raw: Option<&str>) -> Option<Value<'static>> {
     )))
 }
 
-fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
+pub(super) fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
     Some(Value::Token(match raw? {
         TextAlign::Left => "left",
         TextAlign::Right => "right",
@@ -340,7 +340,7 @@ fn count(value: usize) -> Value<'static> {
 }
 
 /// Character properties at `index` of the shared character block.
-fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
+pub(super) fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         0 => properties.bold().map(Value::Bool),
         1 => properties.italic().map(Value::Bool),

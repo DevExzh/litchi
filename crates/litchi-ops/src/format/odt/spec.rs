@@ -539,11 +539,33 @@ const fn raw(name: &'static str, ty: ValueType) -> PropSpec {
 
 /// A header or footer region: its text, the pages it shows on and its
 /// master page.
-pub(crate) const STORY_PROPS: &[PropSpec] = &[
-    write("text", ValueType::Text),
-    read("type", ValueType::Token(&STORY_TYPE)),
+pub(crate) static STORY_PROPS: &[PropSpec] = &[
+    create("text", ValueType::Text),
+    create("type", ValueType::Token(&STORY_TYPE)),
     read("masterPage", ValueType::Text),
+    create("align", ValueType::Token(&STORY_ALIGN)),
+    create("direction", ValueType::Token(&super::document::DIRECTION)),
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[6],
+    RUN_PROPS[7],
+    RUN_PROPS[8],
+    prop("field", ValueType::Token(&STORY_FIELD), true, false, true),
 ];
+
+static STORY_ALIGN: Tokens = Tokens::new(
+    "alignment",
+    &["left", "center", "right", "justify"],
+    &[("start", 0), ("end", 2), ("both", 3)],
+);
+pub(super) static FIELD_NAMES: [&str; 7] = [
+    "page", "numpages", "date", "author", "title", "time", "filename",
+];
+static STORY_FIELD: Tokens = Tokens::new(
+    "story field",
+    &FIELD_NAMES,
+    &[("pagenum", 0), ("pagenumber", 0)],
+);
 
 /// `/numbering`: the numbers of list definitions and instances.
 pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
@@ -1283,8 +1305,10 @@ pub(crate) const ADDABLE: &[&str] = &[
     "bookmark",
     "comment",
     "endnote",
+    "footer",
     "footnote",
     "h",
+    "header",
     "hyperlink",
     "list",
     "listItem",
