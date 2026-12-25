@@ -2,7 +2,8 @@
 //! (`p:video`, `p:audio`), the main-sequence command that starts it and the
 //! trim of its PowerPoint 2010 media element.
 use super::super::picture::unqualified_attribute;
-use super::index::{Edits, Index, Issue, Plan, Tag, number};
+use super::index::{Edits, Index, Issue, Plan, number};
+use super::tags;
 use super::{Edit, Playback, has_timing, read, targets};
 use crate::animations::{self, Limits, Sequence, Trigger, unsupported};
 use crate::media_parts::{Kind, Trim};
@@ -99,28 +100,30 @@ impl Index<'_> {
 
     /// The `p:cMediaNode` of `shape` and its time node.
     fn media_node(&self, shape: u32) -> Option<(usize, usize)> {
-        let i = (1..self.tags.len())
-            .find(|&i| self.is_media(i) && self.shapes(i).any(|id| id == shape))?;
+        let mut media = self.media.iter().copied();
+        let i = media.find(|&i| self.shapes(i).any(|id| id == shape))?;
         let node = self.child(i, b"p:cMediaNode").ok()?;
         Some((node, self.child(node, b"p:cTn").ok()?))
     }
 
-    /// The one shape the effect `i` of the main sequence starts to play.
-    fn started(&self, i: usize) -> Option<u32> {
-        let plays = self.attr(i, b"presetClass") == Some(b"mediacall")
-            && self.in_main(i)
-            && self.within(i).any(|j| {
-                self.tag(j).name == b"p:cmd"
-                    && self
-                        .attr(j, b"cmd")
-                        .is_some_and(|cmd| cmd.starts_with(b"playFrom"))
-            });
+    /// The one shape the effect `i` of the main sequence starts to play, and
+    /// whether it does so without a click.
+    fn started(&self, i: usize) -> Option<(u32, bool)> {
+        let t = self.tag(i);
+        let names: [&[u8]; 2] = [b"presetClass", b"nodeType"];
+        let [class, node] = tags::values(&self.xml[t.lo..t.head], names);
+        if class != Some(b"mediacall") || !self.in_main(i) {
+            return None;
+        }
+        let plays = self.within(i).any(|j| {
+            self.tag(j).name == b"p:cmd"
+                && self
+                    .attr(j, b"cmd")
+                    .is_some_and(|cmd| cmd.starts_with(b"playFrom"))
+        });
         let mut shapes = self.shapes(i).filter(|_| plays);
-        shapes.next().filter(|_| shapes.next().is_none())
-    }
-
-    fn starts_alone(&self, i: usize) -> bool {
-        self.attr(i, b"nodeType") != Some(b"clickEffect")
+        let shape = shapes.next().filter(|_| shapes.next().is_none())?;
+        Some((shape, node != Some(b"clickEffect")))
     }
 
     /// The positions among the effects of the main-sequence commands that
@@ -129,8 +132,9 @@ impl Index<'_> {
         self.effects
             .iter()
             .enumerate()
-            .filter(|&(_, &i)| self.started(i) == Some(shape))
-            .map(|(at, &i)| (at, self.starts_alone(i)))
+            .filter_map(|(at, &i)| self.started(i).map(|(id, alone)| (at, id, alone)))
+            .filter(|&(_, id, _)| id == shape)
+            .map(|(at, _, alone)| (at, alone))
             .collect()
     }
 
@@ -148,8 +152,7 @@ impl Index<'_> {
     /// starts it, in one pass.
     fn playbacks(&self) -> BTreeMap<u32, MediaPlayback> {
         let mut all = BTreeMap::new();
-        let media = |tag: &Tag<'_>| matches!(tag.name, b"p:video" | b"p:audio");
-        for (i, _) in self.tags.iter().enumerate().filter(|(_, tag)| media(tag)) {
+        for &i in &self.media {
             let node = self.child(i, b"p:cMediaNode").ok();
             let node = node.and_then(|node| Some((node, self.child(node, b"p:cTn").ok()?)));
             for shape in self.shapes(i) {
@@ -165,8 +168,8 @@ impl Index<'_> {
                 }
             }
         }
-        for &i in self.effects.iter().filter(|&&i| self.starts_alone(i)) {
-            if let Some(shape) = self.started(i) {
+        for &i in &self.effects {
+            if let Some((shape, true)) = self.started(i) {
                 all.entry(shape).or_default().auto_play = true;
             }
         }

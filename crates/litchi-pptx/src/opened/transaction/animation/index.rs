@@ -75,6 +75,8 @@ pub(super) struct Index<'a> {
     pub(super) xml: &'a [u8],
     pub(super) tags: Vec<Tag<'a>>,
     pub(super) effects: Vec<usize>,
+    /// The `p:audio` and `p:video` elements.
+    pub(super) media: Vec<usize>,
     pub(super) main: usize,
     pub(super) root: usize,
     pub(super) max_id: u32,
@@ -93,6 +95,7 @@ impl<'a> Index<'a> {
             xml,
             tags: Vec::with_capacity(xml.len() / 32 + 1),
             effects: Vec::new(),
+            media: Vec::new(),
             main: 0,
             root: 0,
             max_id: 0,
@@ -127,7 +130,9 @@ impl<'a> Index<'a> {
                 parent,
                 next: i + 1,
             });
-            if name == b"p:tn" {
+            if matches!(name, b"p:video" | b"p:audio") {
+                ix.media.push(i);
+            } else if name == b"p:tn" {
                 references.push(number(ix.attr(i, b"val").ok_or(Issue::Structure)?)?);
             } else if name == b"p:cTn" {
                 let tag = &xml[range];

@@ -20,8 +20,16 @@ pub(super) struct Markup<'a> {
 /// The first tag of `xml` at or after `at`. Comments, character data
 /// sections and processing instructions are passed over.
 pub(super) fn next(xml: &[u8], mut at: usize) -> Plan<Option<Markup<'_>>> {
-    while let Some(found) = memchr::memchr(b'<', &xml[at..]) {
-        let lo = at + found;
+    loop {
+        // Most tags follow the one before at once.
+        let lo = match xml.get(at) {
+            Some(b'<') => at,
+            Some(_) => match memchr::memchr(b'<', &xml[at..]) {
+                Some(found) => at + found,
+                None => return Ok(None),
+            },
+            None => return Ok(None),
+        };
         let rest = &xml[lo + 1..];
         let (skip, end): (usize, &[u8]) = match rest.first() {
             Some(b'/') => {
@@ -40,14 +48,13 @@ pub(super) fn next(xml: &[u8], mut at: usize) -> Plan<Option<Markup<'_>>> {
         let end_at = memchr::memmem::find(&rest[skip..], end).ok_or(Issue::Structure)?;
         at = lo + 1 + skip + end_at + end.len();
     }
-    Ok(None)
 }
 
 /// The start tag or empty element at `lo`, past its quoted values.
 fn start(xml: &[u8], lo: usize) -> Plan<Markup<'_>> {
     let length = xml[lo + 1..]
         .iter()
-        .position(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))
+        .position(|b| *b <= b' ' || matches!(b, b'/' | b'>'))
         .ok_or(Issue::Structure)?;
     let name = &xml[lo + 1..lo + 1 + length];
     if name.is_empty() || name[0] == b'!' {
