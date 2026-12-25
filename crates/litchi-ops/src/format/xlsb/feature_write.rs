@@ -89,15 +89,6 @@ fn native(error: xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
 }
 
-macro_rules! feature_edit_options {
-    (settings, $maximum:expr) => {
-        xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes($maximum)
-    };
-    ($family:ident, $maximum:expr) => {
-        xlsb::$family::edit::EditOptions::default().max_snapshot_bytes($maximum)
-    };
-}
-
 // ---------------------------------------------------------------------------
 // The transaction-history images of one feature commit
 
@@ -123,7 +114,7 @@ pub(crate) struct Images {
     /// The real native identity proof used when a signed private feature
     /// probe is discarded.  Unsigned feature commits intentionally keep this
     /// absent so publishing a normal no-op does not walk retained payloads.
-    native: Option<NativeFeatureProof>,
+    native: Option<xlsb::sheet::settings::Patch>,
     /// What the command had to drop.
     warning: Option<&'static str>,
 }
@@ -166,7 +157,11 @@ impl Images {
     }
 
     pub(super) fn is_noop(&self) -> bool {
-        self.parts == 0 && self.native.as_ref().is_none_or(NativeFeatureProof::is_noop)
+        self.parts == 0
+            && self
+                .native
+                .as_ref()
+                .is_none_or(xlsb::sheet::settings::Patch::is_noop)
     }
 
     pub(super) const fn operation_count(&self) -> usize {
@@ -174,152 +169,57 @@ impl Images {
     }
 }
 
-/// One of the native family patches behind the unified feature vocabulary.
-/// The facade history still keeps package images for the heterogeneous leaf,
-/// but a signed cancellation carries the actual native identity patch instead
-/// of an inferred empty marker.
-#[derive(Debug, Clone)]
-enum NativeFeatureProof {
-    Sparklines(xlsb::sparkline::edit::Patch),
-    Settings(xlsb::sheet::settings::Patch),
-    Comments(xlsb::comments::edit::Patch),
-    Hyperlinks(xlsb::hyperlinks::edit::Patch),
-    Drawings(xlsb::drawing::edit::Patch),
-    ConditionalFormatting(xlsb::conditional_formatting::edit::Patch),
-    DataValidation(xlsb::data_validation::edit::Patch),
-    AutoFilter(xlsb::auto_filter::edit::Patch),
-    PageBreaks(xlsb::page_breaks::edit::Patch),
+/// A package to publish, with the changed parts and the part payload bytes
+/// that the patch of the edit retains.
+struct Staged {
+    package: xlsb::Package,
+    parts: usize,
+    retained: usize,
 }
 
-impl NativeFeatureProof {
-    fn is_noop(&self) -> bool {
-        match self {
-            Self::Sparklines(patch) => patch.is_noop(),
-            Self::Comments(patch) => patch.is_noop(),
-            Self::Hyperlinks(patch) => patch.is_noop(),
-            Self::Drawings(patch) => patch.is_noop(),
-            Self::ConditionalFormatting(patch) => patch.is_noop(),
-            Self::DataValidation(patch) => patch.is_noop(),
-            Self::Settings(patch) => patch.is_noop(),
-            Self::AutoFilter(patch) => patch.is_noop(),
-            Self::PageBreaks(patch) => patch.is_noop(),
-        }
-    }
+/// One leaf edit family. Both functions are compiled once for each family,
+/// not once for each command that uses it.
+trait FeatureEdit: Sized {
+    /// Start an edit whose patch retains at most `maximum` bytes.
+    fn open(base: &xlsb::Package, maximum: usize) -> Result<Self>;
+
+    /// Commit the edit.
+    fn finish(self) -> xlsb::package::PackageResult<Staged>;
 }
 
-/// The common part of the seven native feature commits.  Keeping this
-/// adapter typed means signed cancellation can rebuild the correct family
-/// patch without serializing or fabricating a sentinel patch.
-trait FeatureCommit: Sized {
-    fn parts(&self) -> usize;
-    fn retained_bytes(&self) -> usize;
-    fn into_package(self) -> xlsb::Package;
-    fn canonical_identity(
-        base: &Xlsb,
-        max_snapshot_bytes: usize,
-    ) -> Result<(xlsb::Package, NativeFeatureProof, usize)>;
-}
-
-/// A package to publish and, for a signed workbook, the proof that it is
-/// unchanged with the bytes the proof retains.
-type StagedPackage = (xlsb::Package, Option<(NativeFeatureProof, usize)>);
-
-macro_rules! feature_commit {
-    ($commit:path, $edit:ident, $edit_with_options:ident, $family:ident, $proof:ident) => {
-        impl FeatureCommit for $commit {
-            fn parts(&self) -> usize {
-                self.diagnostics().parts()
+macro_rules! feature_edit {
+    ($($edit:path, $options:path, $open:ident;)*) => {$(
+        impl FeatureEdit for $edit {
+            #[inline(never)]
+            fn open(base: &xlsb::Package, maximum: usize) -> Result<Self> {
+                base.$open(<$options>::default().max_snapshot_bytes(maximum))
+                    .map_err(native)
             }
 
-            fn retained_bytes(&self) -> usize {
-                self.patch().retained_bytes()
-            }
-
-            fn into_package(self) -> xlsb::Package {
-                <$commit>::into_package(self)
-            }
-
-            fn canonical_identity(
-                base: &Xlsb,
-                max_snapshot_bytes: usize,
-            ) -> Result<(xlsb::Package, NativeFeatureProof, usize)> {
-                let original = base.original_package_for_noop()?;
-                let commit = original
-                    .$edit_with_options(feature_edit_options!($family, max_snapshot_bytes))
-                    .map_err(native)?
-                    .commit()
-                    .map_err(native)?;
-                let (package, patch) = commit.into_parts();
-                let retained = patch.retained_bytes();
-                Ok((package, NativeFeatureProof::$proof(patch), retained))
+            #[inline(never)]
+            fn finish(self) -> xlsb::package::PackageResult<Staged> {
+                let commit = self.commit()?;
+                Ok(Staged {
+                    parts: commit.diagnostics().parts(),
+                    retained: commit.patch().retained_bytes(),
+                    package: commit.into_package(),
+                })
             }
         }
-    };
+    )*};
 }
 
-feature_commit!(
-    xlsb::sparkline::edit::Commit,
-    edit_sparklines,
-    edit_sparklines_with_options,
-    sparkline,
-    Sparklines
-);
-feature_commit!(
-    xlsb::sheet::settings::Commit,
-    edit_worksheet_settings,
-    edit_worksheet_settings_with_options,
-    settings,
-    Settings
-);
-feature_commit!(
-    xlsb::comments::edit::Commit,
-    edit_comments,
-    edit_comments_with_options,
-    comments,
-    Comments
-);
-feature_commit!(
-    xlsb::hyperlinks::edit::Commit,
-    edit_hyperlinks,
-    edit_hyperlinks_with_options,
-    hyperlinks,
-    Hyperlinks
-);
-feature_commit!(
-    xlsb::drawing::edit::Commit,
-    edit_drawings,
-    edit_drawings_with_options,
-    drawing,
-    Drawings
-);
-feature_commit!(
-    xlsb::conditional_formatting::edit::Commit,
-    edit_conditional_formats,
-    edit_conditional_formats_with_options,
-    conditional_formatting,
-    ConditionalFormatting
-);
-feature_commit!(
-    xlsb::data_validation::edit::Commit,
-    edit_data_validations,
-    edit_data_validations_with_options,
-    data_validation,
-    DataValidation
-);
-feature_commit!(
-    xlsb::auto_filter::edit::Commit,
-    edit_auto_filter,
-    edit_auto_filter_with_options,
-    auto_filter,
-    AutoFilter
-);
-feature_commit!(
-    xlsb::page_breaks::edit::Commit,
-    edit_page_breaks,
-    edit_page_breaks_with_options,
-    page_breaks,
-    PageBreaks
-);
+feature_edit! {
+    xlsb::sparkline::edit::Edit, xlsb::sparkline::edit::EditOptions, edit_sparklines_with_options;
+    xlsb::sheet::settings::Edit, xlsb::sheet::settings::EditOptions, edit_worksheet_settings_with_options;
+    xlsb::comments::edit::Edit, xlsb::comments::edit::EditOptions, edit_comments_with_options;
+    xlsb::hyperlinks::edit::Edit, xlsb::hyperlinks::edit::EditOptions, edit_hyperlinks_with_options;
+    xlsb::drawing::edit::Edit, xlsb::drawing::edit::EditOptions, edit_drawings_with_options;
+    xlsb::conditional_formatting::edit::Edit, xlsb::conditional_formatting::edit::EditOptions, edit_conditional_formats_with_options;
+    xlsb::data_validation::edit::Edit, xlsb::data_validation::edit::EditOptions, edit_data_validations_with_options;
+    xlsb::auto_filter::edit::Edit, xlsb::auto_filter::edit::EditOptions, edit_auto_filter_with_options;
+    xlsb::page_breaks::edit::Edit, xlsb::page_breaks::edit::EditOptions, edit_page_breaks_with_options;
+}
 
 mod cell_link;
 mod data_bars;
@@ -419,12 +319,11 @@ impl Xlsb {
         maximum: usize,
     ) -> Result<Commit> {
         let base = self.editor_for_write()?;
-        let mut edit =
-            base.edit_worksheet_settings_with_options(feature_edit_options!(settings, maximum))?;
+        let mut edit = xlsb::sheet::settings::Edit::open(&base, maximum)?;
         for pos in positions {
             edit.set_direction(pos.tab, direction).map_err(authored)?;
         }
-        self.publish(edit.commit().map_err(native)?, 1, maximum)
+        self.publish(edit, 1, maximum)
     }
 
     pub(super) fn try_set_settings(
@@ -509,74 +408,58 @@ impl Xlsb {
         })?;
         self.combine(prior, last, limits).map(Some)
     }
-    /// Publish one leaf feature commit: the new package (or this handle for
-    /// an exact no-op) and the history images.
-    fn publish<C: FeatureCommit>(
+    /// Commit and publish one leaf feature edit: the new package (or this
+    /// handle for an exact no-op) and the history images.
+    fn publish<E: FeatureEdit>(
         &self,
-        commit: C,
+        edit: E,
         authored_operations: usize,
         max_snapshot_bytes: usize,
     ) -> Result<Commit> {
-        let (parts, retained) = (commit.parts(), commit.retained_bytes());
-        let mut commit = Some(commit);
-        self.publish_staged(
-            (parts, retained),
-            authored_operations,
-            max_snapshot_bytes,
-            &mut |signed| {
-                let Some(commit) = commit.take() else {
-                    return Err(Error::new(
-                        Code::InternalError,
-                        "a feature edit was published twice",
-                    ));
-                };
-                if !signed {
-                    return Ok((commit.into_package(), None));
-                }
-                // Drop the staged candidate before rebuilding the identity, so
-                // that two endpoint graphs are never live together.
-                drop(commit);
-                let (package, native, retained) = C::canonical_identity(self, max_snapshot_bytes)?;
-                Ok((package, Some((native, retained))))
-            },
-        )
+        let staged = edit.finish().map_err(native);
+        self.publish_staged(staged, authored_operations, max_snapshot_bytes)
     }
 
-    /// The part of [`Self::publish`] that every feature family shares. `take`
-    /// gives the staged package or, for a signed workbook, the unchanged
-    /// package with its identity proof.
+    /// The part of [`Self::publish`] that every feature family shares.
     fn publish_staged(
         &self,
-        (parts, staged_retained): (usize, usize),
+        staged: Result<Staged>,
         authored_operations: usize,
         max_snapshot_bytes: usize,
-        take: &mut dyn FnMut(bool) -> Result<StagedPackage>,
     ) -> Result<Commit> {
+        let Staged {
+            mut package,
+            parts,
+            mut retained,
+        } = staged?;
         self.check_source_for_replay()?;
         let signed = self.signature() == super::Signature::Signed;
         if parts != 0 && signed {
             return Err(Error::signed(FileFormat::Xlsb));
         }
-        let (package, native, retained) = if signed {
-            let (package, proof) = take(true)?;
-            let (native, canonical_retained) = proof.unzip();
-            // The staged candidate was a private probe for a signed
-            // cancellation; the maximum below covers both peaks.
-            let retained = staged_retained.max(canonical_retained.unwrap_or(0));
-            if retained > max_snapshot_bytes {
-                return Err(snapshot_limit(retained, max_snapshot_bytes));
-            }
-            (package, native, retained)
-        } else {
-            // Native feature patches retain their changed part payloads even
-            // for an unsigned publication.  Keep that cheap, already-cached
-            // charge in the facade diagnostics so a snapshot limit cannot be
-            // bypassed by the ordinary unsigned route.
-            if staged_retained > max_snapshot_bytes {
-                return Err(snapshot_limit(staged_retained, max_snapshot_bytes));
-            }
-            (take(false)?.0, None, staged_retained)
-        };
+        let mut native = None;
+        if signed {
+            // Drop the staged candidate, a private probe, before rebuilding
+            // the identity, so that two endpoint graphs are never live
+            // together. The maximum below covers both peaks.
+            drop(package);
+            let original = self.original_package_for_noop()?;
+            let (identity, patch) =
+                xlsb::sheet::settings::Edit::open(&original, max_snapshot_bytes)?
+                    .commit()
+                    .map_err(self::native)?
+                    .into_parts();
+            retained = retained.max(patch.retained_bytes());
+            package = identity;
+            native = Some(patch);
+        }
+        // Native feature patches retain their changed part payloads even for
+        // an unsigned publication. Keep that cheap, already-cached charge in
+        // the facade diagnostics so a snapshot limit cannot be bypassed by
+        // the ordinary unsigned route.
+        if retained > max_snapshot_bytes {
+            return Err(snapshot_limit(retained, max_snapshot_bytes));
+        }
         let after_file = if parts == 0 {
             None
         } else {
@@ -601,12 +484,9 @@ impl Xlsb {
     }
 }
 
-/// Split a leaf commit of any family into what [`Xlsb::publish`] needs.
+/// [`Xlsb::publish`] for one command.
 macro_rules! publish {
-    ($file:expr, $edit:expr, $limits:expr) => {{
-        let commit = $edit.commit().map_err(native)?;
-        $file.publish(commit, 1, $limits.max_snapshot_bytes())
-    }};
+    ($file:expr, $edit:expr, $limits:expr) => {{ $file.publish($edit, 1, $limits.max_snapshot_bytes()) }};
 }
 
 // ---------------------------------------------------------------------------
@@ -946,22 +826,14 @@ impl Xlsb {
         let editor = self.editor_for_write()?;
         let commit = match &feature.data {
             Data::Comment(note) => {
-                let mut edit = editor
-                    .edit_comments_with_options(feature_edit_options!(
-                        comments,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit =
+                    xlsb::comments::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
                 edit.remove(sheet, note.row, note.col).map_err(native)?;
                 publish!(self, edit, limits)
             },
             Data::Hyperlink(_) => {
-                let mut edit = editor
-                    .edit_hyperlinks_with_options(feature_edit_options!(
-                        hyperlinks,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit =
+                    xlsb::hyperlinks::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
                 edit.remove(sheet, feature.index as usize).map_err(native)?;
                 publish!(self, edit, limits)
             },
@@ -971,43 +843,29 @@ impl Xlsb {
                 } else {
                     ElementKind::Shape
                 };
-                let mut edit = editor
-                    .edit_drawings_with_options(feature_edit_options!(
-                        drawing,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit =
+                    xlsb::drawing::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
                 edit.remove(sheet, kind, feature.index as usize)
                     .map_err(native)?;
                 publish!(self, edit, limits)
             },
             Data::Cf(_) => {
-                let mut edit = editor
-                    .edit_conditional_formats_with_options(feature_edit_options!(
-                        conditional_formatting,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit = xlsb::conditional_formatting::edit::Edit::open(
+                    &editor,
+                    limits.max_snapshot_bytes(),
+                )?;
                 edit.remove(sheet, feature.index as usize).map_err(native)?;
                 publish!(self, edit, limits)
             },
             Data::Validation(_) => {
-                let mut edit = editor
-                    .edit_data_validations_with_options(feature_edit_options!(
-                        data_validation,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit =
+                    xlsb::data_validation::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
                 edit.remove(sheet, feature.index as usize).map_err(native)?;
                 publish!(self, edit, limits)
             },
             Data::Autofilter(_) => {
-                let mut edit = editor
-                    .edit_auto_filter_with_options(feature_edit_options!(
-                        auto_filter,
-                        limits.max_snapshot_bytes()
-                    ))
-                    .map_err(native)?;
+                let mut edit =
+                    xlsb::auto_filter::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
@@ -1063,9 +921,7 @@ impl Xlsb {
             },
         };
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_comments_with_options(feature_edit_options!(comments, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = xlsb::comments::edit::Edit::open(&editor, max_snapshot_bytes)?;
         let index = edit
             .add(
                 parent.sheet,
@@ -1081,7 +937,7 @@ impl Xlsb {
                 .with_property_wire("ref")
                 .with_suggestion("set the existing comment instead"));
         };
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "comment", Some(index))))
     }
 
@@ -1125,12 +981,7 @@ impl Xlsb {
                 FileFormat::Xlsb,
             )?;
             let source = self.editor_for_write()?;
-            let mut edit = source
-                .edit_comments_with_options(feature_edit_options!(
-                    comments,
-                    limits.max_snapshot_bytes()
-                ))
-                .map_err(native)?;
+            let mut edit = xlsb::comments::edit::Edit::open(&source, limits.max_snapshot_bytes())?;
             edit.move_note(sheet, from, target).map_err(authored)?;
             return publish!(self, edit, limits);
         }
@@ -1143,12 +994,7 @@ impl Xlsb {
             }
         }
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_comments_with_options(feature_edit_options!(
-                comments,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit = xlsb::comments::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         if cell != (note.row, note.col) {
             if edit
                 .comments(sheet)
@@ -1233,9 +1079,7 @@ impl Xlsb {
         })?;
         let link = hyperlink(&reference, location, url, display, tooltip)?;
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_hyperlinks_with_options(feature_edit_options!(hyperlinks, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = xlsb::hyperlinks::edit::Edit::open(&editor, max_snapshot_bytes)?;
         // As XLSX's `put_hyperlink`: a link on the same cells is replaced.
         let existing = edit
             .hyperlinks(parent.sheet)
@@ -1249,7 +1093,7 @@ impl Xlsb {
             },
             None => edit.add(parent.sheet, link).map_err(authored)?,
         };
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "hyperlink", Some(index))))
     }
 
@@ -1291,12 +1135,7 @@ impl Xlsb {
         }
         let replacement = hyperlink(&reference, location, url, display, tooltip)?;
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_hyperlinks_with_options(feature_edit_options!(
-                hyperlinks,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit = xlsb::hyperlinks::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         edit.set(sheet, feature.index as usize, replacement)
             .map_err(authored)?;
         publish!(self, edit, limits)
@@ -1723,12 +1562,10 @@ impl Xlsb {
         };
         let _: &Font = &spec.font;
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = xlsb::drawing::edit::Edit::open(&editor, max_snapshot_bytes)?;
         let index = edit.add_shape(parent.sheet, &spec).map_err(authored)?;
         format.apply(&mut edit, parent.sheet, ElementKind::Shape, index)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "shape", Some(index))))
     }
 }
@@ -2484,12 +2321,7 @@ impl Xlsb {
             None => cf_ranges("ref", parent.reference.as_deref().unwrap_or("A1:A10"))?,
         };
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_conditional_formats_with_options(feature_edit_options!(
-                conditional_formatting,
-                max_snapshot_bytes
-            ))
-            .map_err(native)?;
+        let mut edit = xlsb::conditional_formatting::edit::Edit::open(&editor, max_snapshot_bytes)?;
         let worksheet_formats = editor
             .workbook()
             .map_err(native)?
@@ -2530,7 +2362,7 @@ impl Xlsb {
         let index = edit.add(parent.sheet, format).map_err(authored)?;
         edit.set_bar_style(parent.sheet, index, request.bar)
             .map_err(authored)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
     }
 
@@ -2608,12 +2440,10 @@ impl Xlsb {
                 FileFormat::Xlsb,
             )?;
             let editor = self.editor_for_write()?;
-            let mut edit = editor
-                .edit_conditional_formats_with_options(feature_edit_options!(
-                    conditional_formatting,
-                    limits.max_snapshot_bytes()
-                ))
-                .map_err(native)?;
+            let mut edit = xlsb::conditional_formatting::edit::Edit::open(
+                &editor,
+                limits.max_snapshot_bytes(),
+            )?;
             edit.set_rule_properties(sheet, old, priority, style)
                 .map_err(authored)?;
             return publish!(self, edit, limits);
@@ -2645,12 +2475,8 @@ impl Xlsb {
             }
         }
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_conditional_formats_with_options(feature_edit_options!(
-                conditional_formatting,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit =
+            xlsb::conditional_formatting::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         if !style_is_empty(&request.style) {
             let first = format
                 .rules
@@ -2873,12 +2699,7 @@ impl Xlsb {
         apply_validation(&mut validation, props, Operation::Add)?;
         let editor = self.editor_for_write()?;
         dropdown::check(&editor, parent.sheet, props)?;
-        let mut edit = editor
-            .edit_data_validations_with_options(feature_edit_options!(
-                data_validation,
-                max_snapshot_bytes
-            ))
-            .map_err(native)?;
+        let mut edit = xlsb::data_validation::edit::Edit::open(&editor, max_snapshot_bytes)?;
         let existing = edit.validations(parent.sheet).map_err(native)?;
         let added = rects(&validation.cell_ranges);
         if existing
@@ -2892,7 +2713,7 @@ impl Xlsb {
             .with_property_wire("ref"));
         }
         let index = edit.add(parent.sheet, validation).map_err(authored)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((
             commit,
             feature_path(parent.sheet, "dataValidation", Some(index)),
@@ -2918,12 +2739,8 @@ impl Xlsb {
         if validation.show_dropdown != current.show_dropdown {
             dropdown::check(&editor, sheet, props)?;
         }
-        let mut edit = editor
-            .edit_data_validations_with_options(feature_edit_options!(
-                data_validation,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit =
+            xlsb::data_validation::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         let existing = edit.validations(sheet).map_err(native)?;
         let changed = rects(&validation.cell_ranges);
         let clash = existing.iter().enumerate().any(|(index, other)| {
@@ -2972,12 +2789,10 @@ impl Xlsb {
         let range = range.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
         let filter = filter_range("range", &range)?;
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_auto_filter_with_options(feature_edit_options!(auto_filter, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = xlsb::auto_filter::edit::Edit::open(&editor, max_snapshot_bytes)?;
         edit.set_auto_filter(parent.sheet, Some(filter))
             .map_err(authored)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "autofilter", None)))
     }
 
@@ -2988,12 +2803,7 @@ impl Xlsb {
         limits: &SemanticLimits,
     ) -> Result<Commit> {
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_auto_filter_with_options(feature_edit_options!(
-                auto_filter,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit = xlsb::auto_filter::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         let mut filter = edit
             .auto_filter(sheet)
             .map_err(native)?
@@ -3056,9 +2866,7 @@ impl Xlsb {
         max_snapshot_bytes: usize,
     ) -> Result<Commit> {
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_page_breaks_with_options(feature_edit_options!(page_breaks, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = xlsb::page_breaks::edit::Edit::open(&editor, max_snapshot_bytes)?;
         let mut all = edit.page_breaks(sheet).map_err(native)?;
         if kind == Kind::RowBreak {
             all.rows = breaks;
@@ -3066,8 +2874,7 @@ impl Xlsb {
             all.columns = breaks;
         }
         edit.set_page_breaks(sheet, &all).map_err(authored)?;
-        let commit = edit.commit().map_err(native)?;
-        self.publish(commit, 1, max_snapshot_bytes)
+        self.publish(edit, 1, max_snapshot_bytes)
     }
 
     fn break_spec(

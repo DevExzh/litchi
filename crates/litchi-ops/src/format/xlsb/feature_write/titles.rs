@@ -1,7 +1,8 @@
 //! XLSB worksheet print-title assignments.
 
 use super::{
-    Code, Commit, Operation, Props, Result, Scalar, Xlsb, authored, error, invalid, native, xlsb,
+    Code, Commit, FeatureEdit as _, Operation, Props, Result, Scalar, Xlsb, authored, error,
+    invalid, xlsb,
 };
 use crate::format::xlsb::{spec::TITLES, write::SheetTarget};
 
@@ -36,8 +37,7 @@ impl Xlsb {
             })?);
         }
         let base = self.editor_for_write()?;
-        let mut edit =
-            base.edit_worksheet_settings_with_options(feature_edit_options!(settings, maximum))?;
+        let mut edit = xlsb::sheet::settings::Edit::open(&base, maximum)?;
         for pos in positions {
             edit.set_print_titles(pos.tab, bands[0].as_deref(), bands[1].as_deref())
                 .map_err(|e| match e {
@@ -48,6 +48,6 @@ impl Xlsb {
                     _ => authored(e).with_property_wire(title),
                 })?;
         }
-        self.publish(edit.commit().map_err(native)?, props.len(), maximum)
+        self.publish(edit, props.len(), maximum)
     }
 }

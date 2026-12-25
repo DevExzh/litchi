@@ -1,7 +1,8 @@
 //! Apply the same layout assignments to each sheet's own stored settings.
 
 use super::{
-    Arg, Code, Commit, Operation, Props, Result, Xlsb, admit, authored, error, invalid, xlsb,
+    Arg, Code, Commit, FeatureEdit as _, Operation, Props, Result, Xlsb, admit, authored, error,
+    invalid, xlsb,
 };
 use crate::format::xlsb::{
     projection,
@@ -115,8 +116,7 @@ impl Xlsb {
         }
         let layout = Layout::parse(props)?;
         let base = self.editor_for_write()?;
-        let mut edit =
-            base.edit_worksheet_settings_with_options(feature_edit_options!(settings, maximum))?;
+        let mut edit = xlsb::sheet::settings::Edit::open(&base, maximum)?;
         for pos in positions {
             if layout.paper.is_some()
                 || layout.fit.is_some()
@@ -134,6 +134,6 @@ impl Xlsb {
                     .map_err(authored)?;
             }
         }
-        self.publish(edit.commit()?, 1, maximum)
+        self.publish(edit, 1, maximum)
     }
 }

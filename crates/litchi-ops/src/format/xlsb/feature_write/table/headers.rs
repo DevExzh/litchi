@@ -6,6 +6,7 @@
 
 use super::super::{Code, Commit, Error, Result, Xlsb, authored, error, xlsb};
 use super::{CellValue, List, Type, caption, is_name, unavailable};
+use crate::format::xlsb::feature_write::FeatureEdit as _;
 use crate::format::xlsb::{
     node::{Grid, display_text},
     owner::SheetHandle,
@@ -67,11 +68,11 @@ pub(super) fn publish(
         Err(base) => settings(base, maximum)?,
     };
     change(&mut edit).map_err(authored)?;
-    let last =
-        middle
-            .as_ref()
-            .unwrap_or(file)
-            .publish(edit.commit().map_err(authored)?, 1, maximum)?;
+    let last = middle.as_ref().unwrap_or(file).publish_staged(
+        edit.finish().map_err(authored),
+        1,
+        maximum,
+    )?;
     file.combine_within(prior, last, maximum)
 }
 

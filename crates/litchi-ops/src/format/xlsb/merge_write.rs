@@ -37,7 +37,7 @@ enum Family {
 }
 
 /// The selected elements: complete-catalog sheet positions with the cells of
-/// each element, in sheet order.
+/// each element, in document order.
 struct Targets {
     family: Family,
     areas: Vec<(usize, Rect)>,
@@ -132,22 +132,14 @@ fn change(
         .map_err(merge_error)?
         .ok_or_else(absent)?;
     let before = ranges.len();
-    let corners = |range: &MergedCell| {
-        (
-            range.row_first,
-            range.col_first,
-            range.row_last,
-            range.col_last,
-        )
-    };
     match mode {
         MergeMode::Explicit(list) => {
-            let held: HashSet<_> = ranges.iter().map(corners).collect();
-            ranges.extend(
-                list.iter()
-                    .map(|&range| native_range(range))
-                    .filter(|range| !held.contains(&corners(range))),
-            );
+            let held: HashSet<Rect> = ranges.iter().filter_map(rect).collect();
+            for range in list {
+                if !held.contains(range) {
+                    ranges.push(native_range(*range));
+                }
+            }
         },
         MergeMode::Sweep => ranges.retain(|range| {
             let inside = native_range(area);
@@ -159,9 +151,9 @@ fn change(
         // A merge belongs to its first cell. The cells it covers are not
         // an address of it.
         MergeMode::Enable | MergeMode::Disable => {
-            let anchors: HashSet<_> = areas.iter().map(|(_, cell)| cell.start()).collect();
+            let anchors: HashSet<Rect> = areas.iter().map(|(_, cell)| *cell).collect();
             ranges.retain(|range| {
-                litchi_sheet::Cell::at(range.row_first, range.col_first)
+                single_cell((range.row_first, range.col_first))
                     .map_or(true, |anchor| !anchors.contains(&anchor))
             });
         },
@@ -201,23 +193,23 @@ fn check_covered(targets: &Targets, mode: &MergeMode) -> Result<()> {
     let covered = match (mode, targets.family) {
         (MergeMode::Enable | MergeMode::Explicit(_), Family::Range) => true,
         (MergeMode::Explicit(list), Family::Cell) => {
-            let cells: HashSet<_> = targets.areas.iter().map(|(_, cell)| cell.start()).collect();
+            let cells: HashSet<Rect> = targets.areas.iter().map(|(_, cell)| *cell).collect();
             // Look at the cells or at the covered addresses, whichever are fewer.
             list.iter().any(|range| {
-                let area = u64::from(range.rows()) * u64::from(range.columns());
-                if area > cells.len() as u64 {
-                    cells
+                let start = range.start();
+                let (row, column) = (start.row().get(), start.column().get());
+                if u64::from(range.rows()) * u64::from(range.columns()) > cells.len() as u64 {
+                    return cells
                         .iter()
-                        .any(|cell| *cell != range.start() && range.contains(*cell))
-                } else {
-                    let (end_row, end_column) = range.end();
-                    (range.start().row().get()..end_row)
-                        .flat_map(|row| {
-                            (range.start().column().get()..end_column)
-                                .filter_map(move |column| litchi_sheet::Cell::at(row, column).ok())
-                        })
-                        .any(|cell| cell != range.start() && cells.contains(&cell))
+                        .any(|cell| cell.start() != start && range.contains(cell.start()));
                 }
+                let (end_row, end_column) = range.end();
+                (row..end_row).any(|r| {
+                    (column..end_column).any(|c| {
+                        (r, c) != (row, column)
+                            && single_cell((r, c)).is_ok_and(|cell| cells.contains(&cell))
+                    })
+                })
             })
         },
         _ => false,
@@ -241,6 +233,11 @@ fn native_range(range: Rect) -> MergedCell {
         range.start().column().get(),
         end_column.saturating_sub(1),
     )
+}
+
+fn rect(range: &MergedCell) -> Option<Rect> {
+    let (end_row, end_column) = (range.row_last + 1, range.col_last + 1);
+    Rect::at(range.row_first, range.col_first, end_row, end_column).ok()
 }
 
 fn resolve(file: &Xlsb, target: &TargetArg<'_>, limits: &SemanticLimits) -> Result<Targets> {
@@ -303,7 +300,6 @@ fn resolve(file: &Xlsb, target: &TargetArg<'_>, limits: &SemanticLimits) -> Resu
         )
         .with_format(FileFormat::Xlsb)
     })?;
-    areas.sort_by_key(|(sheet, _)| *sheet);
     Ok(Targets { family, areas })
 }
 

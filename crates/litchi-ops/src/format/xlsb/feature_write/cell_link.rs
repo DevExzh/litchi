@@ -4,6 +4,7 @@ use super::{
     Code, Commit, Error, FileFormat, Nav, Props, Result, SemanticLimits, TargetArg, Xlsb, authored,
     invalid, link_target, xlsb,
 };
+use crate::format::xlsb::feature_write::FeatureEdit as _;
 
 impl Xlsb {
     pub(in crate::format::xlsb) fn try_set_cell_link(
@@ -60,10 +61,7 @@ impl Xlsb {
         }
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
         let base = middle.editor_for_write()?;
-        let mut edit = base.edit_hyperlinks_with_options(feature_edit_options!(
-            hyperlinks,
-            limits.max_snapshot_bytes()
-        ))?;
+        let mut edit = xlsb::hyperlinks::edit::Edit::open(&base, limits.max_snapshot_bytes())?;
         let links = edit.hyperlinks(sheet)?;
         let current = links.iter().enumerate().find(|(_, l)| {
             l.row_first <= row && row <= l.row_last && l.col_first <= col && col <= l.col_last
@@ -120,7 +118,7 @@ impl Xlsb {
                 },
             }
         }
-        let last = middle.publish(edit.commit()?, 1, limits.max_snapshot_bytes())?;
+        let last = middle.publish(edit, 1, limits.max_snapshot_bytes())?;
         self.combine(prior, last, limits).map(Some)
     }
 }

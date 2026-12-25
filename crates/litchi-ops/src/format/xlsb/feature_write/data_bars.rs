@@ -1,8 +1,8 @@
 //! Negative color, axis and direction of XLSB data bars.
 
 use super::{
-    Arg, BarStyle, CfKey, CfKind, CfRequest, Code, Commit, Feature, FileFormat, Props, Result,
-    SemanticLimits, Xlsb, appearance, authored, error, features, invalid, native,
+    Arg, BarStyle, CfKey, CfKind, CfRequest, Code, Commit, Feature, FeatureEdit as _, FileFormat,
+    Props, Result, SemanticLimits, Xlsb, appearance, authored, error, features, invalid,
 };
 use crate::format::xlsb::features::Data;
 use crate::registry::Access;
@@ -111,18 +111,10 @@ impl Xlsb {
             });
         }
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_conditional_formats_with_options(feature_edit_options!(
-                conditional_formatting,
-                limits.max_snapshot_bytes()
-            ))
-            .map_err(native)?;
+        let mut edit =
+            xlsb::conditional_formatting::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
         edit.set_bar_style(sheet, feature.index as usize, style)
             .map_err(authored)?;
-        self.publish(
-            edit.commit().map_err(native)?,
-            1,
-            limits.max_snapshot_bytes(),
-        )
+        self.publish(edit, 1, limits.max_snapshot_bytes())
     }
 }

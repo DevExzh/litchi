@@ -2,9 +2,9 @@
 
 use super::effects;
 use super::{
-    Arg, Code, Commit, Data, ElementKind, Feature, FileFormat, Geometry, Kind, Operation, Parent,
-    Path, Props, Result, SemanticLimits, ShapeKey, Xlsb, admit, appearance, authored, error,
-    feature_path, features, flip_value, invalid, measure, native, xlsb,
+    Arg, Code, Commit, Data, ElementKind, Feature, FeatureEdit as _, FileFormat, Geometry, Kind,
+    Operation, Parent, Path, Props, Result, SemanticLimits, ShapeKey, Xlsb, admit, appearance,
+    authored, error, feature_path, features, flip_value, invalid, measure, xlsb,
 };
 use features::PictureKey;
 use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
@@ -390,12 +390,10 @@ impl Xlsb {
             flip_v: flips[1].unwrap_or(false),
         };
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_drawings_with_options(feature_edit_options!(drawing, max_snapshot_bytes))
-            .map_err(native)?;
+        let mut edit = Edit::open(&editor, max_snapshot_bytes)?;
         let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
         format.apply(&mut edit, parent.sheet, ElementKind::Picture, index)?;
-        let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
+        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
     }
 
@@ -454,12 +452,7 @@ impl Xlsb {
                 )
             })?;
             let source = self.editor_for_write()?;
-            let mut edit = source
-                .edit_drawings_with_options(feature_edit_options!(
-                    drawing,
-                    limits.max_snapshot_bytes()
-                ))
-                .map_err(native)?;
+            let mut edit = Edit::open(&source, limits.max_snapshot_bytes())?;
             if style.fill.is_some() && element.has_gradient() {
                 format.value.effects.get_or_insert_default().gradient = Some(None);
                 format.replacing_fill = true;
@@ -561,9 +554,7 @@ impl Xlsb {
             }
         }
         let editor = self.editor_for_write()?;
-        let mut edit = editor
-            .edit_drawings_with_options(feature_edit_options!(drawing, limits.max_snapshot_bytes()))
-            .map_err(native)?;
+        let mut edit = Edit::open(&editor, limits.max_snapshot_bytes())?;
         format.apply(&mut edit, sheet, kind, feature.index as usize)?;
         if let Some((bytes, content_type, extension)) = image {
             let id = element
