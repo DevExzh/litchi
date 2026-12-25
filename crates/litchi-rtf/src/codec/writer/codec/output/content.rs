@@ -612,7 +612,8 @@ impl<W: Write> Writer<W> {
 
         // Double strike
         if fmt.double_strike {
-            self.write_control_word("striked", None)?;
+            // Word ignores the word without its number.
+            self.write_control_word("striked", Some(1))?;
         }
 
         let expansion = crate::text::character_positioning::effective_character_expansion(
