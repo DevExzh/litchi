@@ -209,3 +209,18 @@ fn the_mark_of_a_section_is_no_break() {
     assert_eq!(file.query("section").unwrap().count(), 2);
     assert_eq!(file.query("break").unwrap().count(), 0);
 }
+
+#[test]
+fn a_footnote_replaces_the_last_one_of_a_word_file() {
+    let source = include_bytes!("../../../test-data/ole/doc/inline-endnote-and-footnote.doc");
+    let file = run(
+        &open_bytes(source.to_vec()).unwrap(),
+        r#"[{"command":"remove","path":"/footnote[1]"}]"#,
+    );
+    let file = run(
+        &file,
+        r#"[{"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"New"}}]"#,
+    );
+    assert_eq!(text(&file, "/footnote[1]"), "New");
+    assert_eq!(text(&file, "/endnote[1]").trim(), "This is an endnote");
+}

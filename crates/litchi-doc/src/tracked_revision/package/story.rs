@@ -443,16 +443,16 @@ impl RevisionEditor {
         let mut kept = Vec::new();
         if slot != StorySlot::Main {
             for table in &self.cp_tables {
-                let terminal = table.cps.len() - 1;
+                // A table that ends with the story before keeps all of its
+                // entries there.
+                let closed = table.cps.last() == Some(&start) && start != document;
                 let pair = RANGE_PAIRS.iter().find(|pair| pair.1 == table.index);
                 for (i, &cp) in table.cps.iter().enumerate() {
                     if cp != start {
                         continue;
                     }
-                    let stays = if i == terminal {
-                        start != document
-                    } else {
-                        pair.is_some_and(|&(starts, _, size)| {
+                    let stays = closed
+                        || pair.is_some_and(|&(starts, _, size)| {
                             self.cp_tables
                                 .iter()
                                 .find(|t| t.index == starts)
@@ -465,8 +465,7 @@ impl RevisionEditor {
                                         },
                                     )
                                 })
-                        })
-                    };
+                        });
                     if stays {
                         kept.push((table.index, i));
                     }
