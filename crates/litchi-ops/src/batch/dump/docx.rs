@@ -105,13 +105,13 @@ pub(super) fn finish(
             "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
         ),
     }
-    if has_element(body, &[b"sym"]) {
+    if has_element(body, &[b"sym"], &[b"del", b"moveFrom"]) {
         warn(
             out,
             "dump writes characters of symbol fonts without their font".into(),
         );
     }
-    if has_element(body, &[b"blip", b"imagedata"]) {
+    if has_element(body, &[b"blip", b"imagedata"], &[]) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped pictures in the DOCX body",
@@ -411,8 +411,9 @@ impl Table {
 }
 
 // The ordinary paragraph view lists runs, not pictures. Inspect only the
-// cached visible blocks, without resolving image relationships or media.
-fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]]) -> bool {
+// cached visible blocks, without resolving image relationships or media, and
+// leave out what is inside an `except` element.
+fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]], except: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
@@ -429,6 +430,11 @@ fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]]) -> bool {
                     if names.contains(&tag.local_name().as_ref()) =>
                 {
                     return true;
+                },
+                Ok(Event::Start(tag)) if except.contains(&tag.local_name().as_ref()) => {
+                    if reader.read_to_end(tag.name()).is_err() {
+                        return false;
+                    }
                 },
                 Ok(Event::Eof) | Err(_) => return false,
                 _ => {},
