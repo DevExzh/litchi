@@ -881,6 +881,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Conditional formats with several areas keep their cells through XLSB, XLS and ODS conversions, moved XLSX tables keep column names and header cells equal, XLSX scatter and bubble charts take their X values from the first column of `dataRange`, LibreOffice reads formulas in ODS files that litchi creates, and editing an ODF 1.2 file that an older litchi rewrote makes LibreOffice open it again.
 - An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
 - Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.
