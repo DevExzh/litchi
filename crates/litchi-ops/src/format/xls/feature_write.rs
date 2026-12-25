@@ -1701,19 +1701,30 @@ fn cf_period(key: &'static str, value: &str) -> Result<u16> {
         .ok_or_else(|| invalid(key, "the period is not a time period"))
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[sf::Area]) -> String {
-    ranges.first().map_or_else(
-        || "A1".to_owned(),
-        |area| {
-            crate::format::workbook::Label::cell(
-                u32::from(area.first_column),
-                u32::from(area.first_row),
-            )
-            .as_str()
-            .to_owned()
-        },
+    crate::format::workbook::rule_cell::rule_cell(
+        &mut ranges
+            .iter()
+            .map(|area| (area.first_row.into(), area.first_column.into())),
     )
+}
+
+/// The one-cell area at the smallest row and column over all ranges, which a
+/// conditional format's relative references count from.
+fn origin(ranges: &[sf::Area]) -> Option<sf::Area> {
+    let (row, column) = litchi_sheet::formula::rule_origin(
+        ranges
+            .iter()
+            .map(|area| (area.first_row.into(), area.first_column.into())),
+    )?;
+    let (row, column) = (row as u16, column as u16);
+    Some(sf::Area {
+        first_row: row,
+        last_row: row,
+        first_column: column,
+        last_column: column,
+    })
 }
 
 fn quoted(text: &str) -> String {
@@ -2366,8 +2377,7 @@ impl CfState {
 
     /// The leaf format.
     fn format(&self, ranges: Vec<sf::Area>, palette: &litchi_xls::Palette) -> Result<Format> {
-        let origin = *ranges
-            .first()
+        let origin = origin(&ranges)
             .ok_or_else(|| invalid("ref", "a conditional format needs a target range"))?;
         let first = |key: &'static str, formula: Option<&String>| -> Result<Vec<u8>> {
             formula_tokens(key, formula.map_or("", String::as_str), origin)

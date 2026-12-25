@@ -317,3 +317,24 @@ mod drawings;
 
 #[path = "xlsx_sort/regions.rs"]
 mod regions;
+
+#[test]
+fn deleting_the_sorted_column_names_the_stored_order() {
+    for tail in ["", r#"<autoFilter ref="A1:C3"/>"#] {
+        let sorted = sheet(DATA, tail)
+            .apply(set("/Sheet1", "A"))
+            .unwrap()
+            .into_file();
+        let error = sorted.remove("/Sheet1/col[A]").unwrap_err();
+        let reason = std::error::Error::source(&error).unwrap().to_string();
+        assert!(reason.contains("sort=none"), "{reason}");
+        sorted
+            .apply(set("/Sheet1", "none"))
+            .unwrap()
+            .file()
+            .remove("/Sheet1/col[A]")
+            .unwrap();
+        // Another column carries no key.
+        sorted.remove("/Sheet1/col[C]").unwrap();
+    }
+}

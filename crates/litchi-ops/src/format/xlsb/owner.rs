@@ -11,13 +11,12 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use caseless::Caseless as _;
+use crate::path::vocabulary::caseless_key;
 use litchi_core::{FileFormat, Position};
 use litchi_xlsb::package::styles_table::CellFormat;
 use litchi_xlsb::package::table::Table;
 use litchi_xlsb::sheet::{Grid, Kind, Selector, State};
 use litchi_xlsb::{Cell, SourceBackedWorksheet};
-use unicode_normalization::UnicodeNormalization;
 
 use super::{Xlsb, XlsbOwner};
 use crate::error::{Code, Error, Result};
@@ -622,10 +621,6 @@ impl NamedRanges {
             None => (ordinal < self.names.len()).then_some(ordinal),
         }
     }
-}
-
-fn caseless_key(value: &str) -> String {
-    value.nfd().default_case_fold().nfd().collect()
 }
 
 fn internal(message: &'static str) -> Error {

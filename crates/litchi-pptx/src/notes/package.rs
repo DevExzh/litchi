@@ -1378,8 +1378,7 @@ fn apply_notes_removals(
     }
 
     // Every mutation below is infallible after validation, staging and the
-    // signature refusal. Exact stored part names avoid the case-insensitive
-    // lookup/exact-removal trap.
+    // signature refusal.
     refuse_signed_change(package)?;
     for staged in staged_slides {
         package.add_part(staged);
