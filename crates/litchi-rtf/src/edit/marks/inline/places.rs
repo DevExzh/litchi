@@ -24,6 +24,8 @@ struct Paragraph {
 /// The objects and the paragraphs of one RTF body, as places for new objects.
 #[derive(Debug)]
 pub struct InlinePlaces {
+    /// The package that the offsets belong to.
+    package: Package,
     paragraphs: Vec<Paragraph>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
@@ -67,6 +69,7 @@ impl InlinePlaces {
         let marks = super::super::bookmark_starts(&source);
         let held = package.model().bookmarks().bookmarks().len();
         Ok(Self {
+            package: package.clone(),
             paragraphs,
             ends: [
                 picture::ends(&source, package),
@@ -76,6 +79,11 @@ impl InlinePlaces {
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
             ],
         })
+    }
+
+    /// Whether the places were located in this source.
+    pub(super) fn belong_to(&self, source: &[u8]) -> bool {
+        self.package.source_bytes() == Some(source)
     }
 
     /// The place at the end of a paragraph.

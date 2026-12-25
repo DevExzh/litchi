@@ -81,6 +81,7 @@ impl InlineObject {
 #[non_exhaustive]
 pub enum InlineChange<'a> {
     /// Objects in source order, each with its place in the edited package.
+    /// The places must come from the same source bytes.
     Insert(&'a InlinePlaces, Vec<(InlinePlace, InlineObject)>),
     /// Native picture indices, excluding compatibility copies.
     RemovePictures(&'a [usize]),
@@ -186,6 +187,8 @@ impl Edit {
     /// # Errors
     /// Refuses protected or revised sources, ambiguous anchors, overlapping
     /// groups, conflicting operations, limit violations and failed readback.
+    /// Refuses places of another source, and a new bookmark whose name is in
+    /// use in the package or occurs twice in the change.
     pub fn commit_inline(mut self, mut change: InlineChange<'_>) -> Result<Commit, Error> {
         if !self.operations.is_empty() || !self.marks.is_empty() {
             return Err(Error::PatchConflict);
@@ -206,7 +209,13 @@ impl Edit {
         let input = view.as_ref();
         let mut edits = Vec::with_capacity(count);
         let mut removed = Vec::new();
-        if let InlineChange::Insert(_, items) = &mut change {
+        if let InlineChange::Insert(places, items) = &mut change {
+            if !places.belong_to(bytes) {
+                return Err(Error::unsupported_source(
+                    "the places for RTF objects come from another document",
+                ));
+            }
+            bookmark::admit(&package, items)?;
             picture::unwrap_neighbors(&package, items);
             for (ordinal, (place, object)) in items.iter_mut().enumerate() {
                 self.charge_replacement(object.encoded_len())
