@@ -761,10 +761,10 @@ pub(crate) fn try_replace_changed_rows_spliced(
         let proof = source_part.checked_range(edit.start..edit.end, expected)?;
         let fragment = if edit.replacement.is_empty() {
             AuthoredXmlFragment::deletion()
+        } else if edit.replacement.ends_with(FORMULA_PREFIX) {
+            AuthoredXmlFragment::start_tag(edit.replacement.into_bytes())?
         } else {
-            // Only the changed body element is a start tag.
-            AuthoredXmlFragment::markup(edit.replacement.as_bytes())
-                .or_else(|_| AuthoredXmlFragment::start_tag(edit.replacement))?
+            AuthoredXmlFragment::markup(edit.replacement.into_bytes())?
         };
         publication.replace(proof, fragment)?;
     }
@@ -1009,33 +1009,28 @@ fn changed_row_edits(
     Ok((Some(edits), owned_layout))
 }
 
+/// The end of a start tag that declares the prefix of formulas.
+const FORMULA_PREFIX: &str = r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">"#;
+
 /// Declare the prefix of new `of:=` formulas on the body, because the root of
 /// a flat document must not change. Without the declaration, LibreOffice reads
-/// such a formula as an error. A start tag that cannot be published, such as
-/// one with line breaks, stays as it is.
+/// such a formula as an error. A body with attributes of its own stays.
+#[inline(never)]
 fn declare_formula_prefix(xml: &str, spans: &[Span], edits: &mut Vec<RowEdit>) {
     let Some(body) = spans.iter().find(|span| span.local == "body") else {
         return;
     };
-    let tag = &xml[body.start..body.tag_end];
-    if tag.contains("xmlns:of=")
-        || xml[spans[0].start..spans[0].tag_end].contains("xmlns:of=")
-        || !edits
+    let name = body.start + 1 + body.qname.len();
+    if name + 1 == body.tag_end
+        && edits
             .iter()
             .any(|edit| edit.replacement.contains(" table:formula=\"of:"))
+        && !xml[..body.start].contains("xmlns:of=")
     {
-        return;
-    }
-    let mut replacement = tag.to_owned();
-    replacement.insert_str(
-        1 + body.qname.len(),
-        r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#,
-    );
-    if AuthoredXmlFragment::start_tag(replacement.as_bytes()).is_ok() {
         edits.push(RowEdit {
             start: body.start,
             end: body.tag_end,
-            replacement,
+            replacement: [&xml[body.start..name], FORMULA_PREFIX].concat(),
         });
     }
 }
