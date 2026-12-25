@@ -1312,6 +1312,14 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "ods",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
