@@ -10,7 +10,7 @@ use super::{Edit, Scope, Span, apply, missing_host, scan};
 
 /// What an element is to the definitions beside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Definitions,
     Before,
     After,
@@ -19,7 +19,7 @@ pub(super) enum Kind {
 /// Classify a child of `office:spreadsheet` or `table:table`. Elements of
 /// other namespaces, such as the conditional formats of LibreOffice, come
 /// last.
-pub(super) fn kind(is_table: bool, is_office: bool, local: &[u8]) -> Kind {
+pub(crate) fn kind(is_table: bool, is_office: bool, local: &[u8]) -> Kind {
     match local {
         b"named-expressions" if is_table => Kind::Definitions,
         b"database-ranges" | b"data-pilot-tables" | b"consolidation" | b"dde-links" if is_table => {
@@ -76,6 +76,12 @@ pub(crate) fn has_early(xml: &str) -> bool {
     let mut rest = xml;
     while let Some(at) = rest.find(":named-expressions>") {
         rest = rest[at + ":named-expressions>".len()..].trim_start();
+        while let Some((_, after)) = rest
+            .strip_prefix("<!--")
+            .and_then(|comment| comment.split_once("-->"))
+        {
+            rest = after.trim_start();
+        }
         let Some(tag) = rest.strip_prefix('<') else {
             continue;
         };
@@ -174,6 +180,9 @@ mod tests {
     #[test]
     fn text_about_definitions_is_no_container() {
         assert!(!has_early("x:named-expressions></text:p><table:table>"));
+        assert!(has_early(
+            "<table:named-expressions></table:named-expressions><!-- a --> <!--b--><table:table>"
+        ));
         assert!(!has_early(
             "<table:named-expressions><table:named-range/></table:named-expressions></office:spreadsheet>"
         ));

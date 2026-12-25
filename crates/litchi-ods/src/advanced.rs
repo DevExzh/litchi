@@ -1736,13 +1736,21 @@ pub(crate) fn remove_column(
 }
 
 pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> Result<Vec<u8>> {
+    use crate::codec::names::order::{Kind, kind};
     let (_xml, spans) = content_spans(source)?;
     let spreadsheet = one(&spans, OFFICE, "spreadsheet")?;
     let markup = crate::worksheet::codec::write_sheet(sheet)?;
-    let at = spans
-        .iter()
-        .find(|s| s.parent == Some(spreadsheet) && is_element(s, TABLE, "database-ranges"))
-        .map_or(spans[spreadsheet].close_start, |s| s.start);
+    // Behind the last sheet, before the names, database ranges and so on.
+    let mut at = None;
+    for span in spans.iter().filter(|s| s.parent == Some(spreadsheet)) {
+        let [table, office] = [TABLE, OFFICE].map(|ns| span.namespace.as_deref() == Some(ns));
+        if kind(table, office, span.local.as_bytes()) == Kind::Before {
+            at = None;
+        } else {
+            at.get_or_insert(span.start);
+        }
+    }
+    let at = at.unwrap_or(spans[spreadsheet].close_start);
     splice_content(source, at..at, markup.into_bytes(), max_output)
 }
 

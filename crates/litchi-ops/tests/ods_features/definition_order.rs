@@ -88,3 +88,35 @@ fn every_edit_repairs_the_old_order_and_can_be_undone() {
     let same = old.set("/S", props! {Key::wire("name") => "S"}).must();
     assert_eq!(part(&same, "content.xml"), part(&old, "content.xml"));
 }
+
+#[test]
+fn a_new_sheet_goes_between_the_last_one_and_the_names() {
+    for extra in [
+        GLOBAL.to_owned(),
+        format!("{GLOBAL}{FILTER}"),
+        FILTER.to_owned(),
+    ] {
+        let file = input("", "", ROWS, "", &extra);
+        let mut edit = litchi_ods::Package::from_bytes(&file.to_bytes().must())
+            .unwrap()
+            .edit()
+            .unwrap();
+        edit.append_sheet(&litchi_ods::Sheet::new("New").unwrap())
+            .unwrap();
+        edit.order_named_definitions().unwrap();
+        let commit = edit.commit().unwrap();
+        // Nothing was left to repair.
+        assert_eq!(commit.diagnostics().operation_count(), 1);
+        let new = file.add("/", NewNode::wire("sheet").prop(Key::wire("name"), "New"));
+        let xml = part(&new.must().file, "content.xml");
+        assert!(
+            ordered(&xml, &["\"Other\"", "\"New\"", "</table:table>", &extra]),
+            "{xml}"
+        );
+    }
+    // In a file with the old order the sheet is the last one as well.
+    let old = input("", GLOBAL, ROWS, "", "");
+    let new = old.add("/", NewNode::wire("sheet").prop(Key::wire("name"), "New"));
+    let xml = part(&new.must().file, "content.xml");
+    assert!(ordered(&xml, &["\"Other\"", "\"New\"", GLOBAL]), "{xml}");
+}
