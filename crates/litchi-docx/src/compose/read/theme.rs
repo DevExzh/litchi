@@ -72,6 +72,11 @@ impl ThemeFonts {
         }))
     }
 
+    /// Whether the document has no theme fonts, so that no slot resolves.
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.iter().flatten().all(Option::is_none)
+    }
+
     /// The font of an `ST_Theme` slot such as `minorHAnsi`.
     pub(super) fn font(&self, slot: &str) -> Option<&str> {
         let (fonts, script) = match slot.strip_prefix("major") {

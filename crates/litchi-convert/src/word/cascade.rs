@@ -11,10 +11,11 @@ use super::model::{
     Defaults, Document, ListLevel, NumberingRef, ParaProps, RunProps, StyleKind, TabAlignment,
 };
 
-/// Overlays `over` on `base`: every property `over` sets wins.
+/// Overlays `over` on `base`: every property `over` sets wins. Names reuse the
+/// memory of those they replace.
 macro_rules! overlay {
     ($base:expr, $over:expr; $($field:ident),* $(,)?) => {
-        $( if $over.$field.is_some() { $base.$field = $over.$field.clone(); } )*
+        $( if $over.$field.is_some() { $base.$field.clone_from(&$over.$field); } )*
     };
 }
 

@@ -192,9 +192,11 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
     });
     if let Some(fonts) = fonts {
         // A theme slot replaces the font named beside it.
+        let themed = !ids.theme.is_empty() && fonts.any_attr(|name| name.ends_with("heme"));
         let font = |name, slot| {
-            fonts
-                .attr(slot)
+            themed
+                .then(|| fonts.attr(slot))
+                .flatten()
                 .and_then(|slot| ids.theme.font(slot))
                 .or_else(|| fonts.attr(name))
                 .map(str::to_owned)
