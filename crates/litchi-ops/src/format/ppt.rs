@@ -47,7 +47,7 @@ pub(crate) mod styles;
 mod views;
 pub(crate) mod write;
 
-pub(crate) use children::Children;
+pub(crate) use children::{Children, is_connector};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;

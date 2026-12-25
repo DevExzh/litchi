@@ -1,0 +1,445 @@
+//! Restore the shapes and connectors that stand directly on a slide. Every
+//! item is tried on a slide of its own first, so that a replay accepts it and
+//! a value that it does not restore gives a warning.
+use super::history::{self, History};
+use super::losses::{Kept, Loss, Losses};
+use super::placeholder::{Command, Placed, push, text_bytes};
+use super::{ElementKind, File, FileFormat, Layout, Out, Props, Result, replayed_link};
+use crate::batch::BatchItem;
+use crate::batch::dump::{Command as Verb, children};
+use crate::format::ppt::is_connector;
+use crate::format::ppt::write::add_slide::{GROUP, GROUP_TEXT};
+use crate::{NewNode, node::Node, transaction::SemanticLimits};
+use litchi_ppt::shapes::ShapeEnum;
+use litchi_ppt::text_edit::TextRuns;
+use litchi_ppt::{Presentation, Slide, odraw};
+use std::collections::BTreeMap;
+
+/// What `get` reports, without the values that depend on the deck.
+type Format = BTreeMap<String, String>;
+
+/// An `add` below the slide of this number.
+type Item = (usize, &'static str, Props<'static>);
+
+/// A drawing of a replayed slide, in stacking order.
+struct Stacked {
+    /// Its position on the source slide. Placeholders that the source does
+    /// not have come first.
+    source: Option<usize>,
+    id: u32,
+    shape: bool,
+}
+
+pub(super) struct Drawings {
+    deck: File,
+    /// What a new drawing has without any assignment, by element and by
+    /// whether it has text.
+    plain: Vec<((&'static str, bool), Format)>,
+    shapes: Vec<Item>,
+    links: Vec<Command>,
+    connectors: Vec<Item>,
+}
+
+/// Whether `add` can make this kind of drawing.
+pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
+    matches!(
+        shape,
+        ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_) | ShapeEnum::Line(_)
+    )
+}
+
+impl Drawings {
+    pub(super) fn new() -> Result<Self> {
+        let deck = crate::create(FileFormat::Ppt)?;
+        Ok(Self {
+            deck: deck.add("/", NewNode::new(ElementKind::Slide))?.file,
+            plain: Vec::new(),
+            shapes: Vec::new(),
+            links: Vec::new(),
+            connectors: Vec::new(),
+        })
+    }
+
+    /// Collects the drawings of a source slide, which is number `slide` in a
+    /// replay with `placeholders` before them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn read(
+        &mut self,
+        out: &mut Out,
+        (source, reader): (&File, &Presentation),
+        (page, index): (&Slide<'_>, usize),
+        slide: usize,
+        placeholders: &[Option<&Placed>],
+        losses: &mut Losses,
+    ) -> Result<()> {
+        let shapes = page.shapes()?;
+        if !shapes.iter().any(supported) {
+            return Ok(());
+        }
+        let mut stack: Vec<Stacked> = placeholders
+            .iter()
+            .map(|place| Stacked {
+                source: place.map(|place| place.source),
+                id: place.map_or(0, |place| place.id),
+                shape: true,
+            })
+            .collect();
+        let art = page.officeart_drawing().ok().flatten();
+        let parent = source.get(&format!("/slide[{}]", index + 1))?;
+        let mut nodes = Vec::new();
+        for node in children(&parent) {
+            let node = node?;
+            let Some(ppt) = node.as_ppt() else { continue };
+            let (Some(target), Some(shape)) = (ppt.native_shape_target(), ppt.shape()) else {
+                continue;
+            };
+            if supported(shape) {
+                let at = target.shape().get();
+                // A plain line becomes a straight connector without ends:
+                // `add` cannot make a shape without a height or width.
+                let connector = is_connector(shape) || matches!(shape, ShapeEnum::Line(_));
+                nodes.push((connector, at, node));
+            }
+        }
+        // The shapes first: the paths of connected shapes count them all.
+        nodes.sort_by_key(|(connector, at, _)| (*connector, *at));
+        let mut linked = Vec::new();
+        for (connector, at, node) in &nodes {
+            let shape = &shapes[*at];
+            let id = shape.id();
+            let native = art
+                .iter()
+                .flat_map(|art| art.shapes())
+                .find(|native| native.id() == id);
+            let (kind, element) = match shape {
+                _ if *connector => ("connector", ElementKind::Connector),
+                ShapeEnum::TextBox(_) => ("textbox", ElementKind::Shape),
+                _ => ("shape", ElementKind::Shape),
+            };
+            let warned = out.warnings.len();
+            let mut props = out.props(node, element, Verb::Add, &["zorder"])?;
+            if out.warnings.len() > warned {
+                out.warnings.truncate(warned);
+                losses.add(Loss::Drawings);
+            }
+            let runs = reader.shared_shape_text_runs(index, id).ok().flatten();
+            let text = match &runs {
+                Some(runs) => runs.text(),
+                None => shape.paragraph_text().unwrap_or_default(),
+            };
+            if !*connector && !text.is_empty() {
+                if history::fits(text) {
+                    push(&mut props, "text", text.replace('\r', "\n").into());
+                    if runs.as_ref().is_some_and(|runs| varies(runs)) {
+                        losses.add(Loss::Formatting);
+                    }
+                } else {
+                    losses.add(Loss::Text);
+                }
+            }
+            if runs.as_ref().is_some_and(|runs| !runs.links().is_empty()) {
+                losses.add(Loss::Links);
+            }
+            let format = format(node)?;
+            let Some(mut props) = self.fitted(kind, props, &format, losses)? else {
+                losses.add(Loss::Shapes);
+                continue;
+            };
+            if native.is_none_or(unknown) {
+                losses.add(Loss::Drawings);
+            }
+            let click = reader.shape_click(index, id).ok().flatten();
+            let link = click.filter(|_| !*connector).and_then(|click| {
+                Some((replayed_link(&click.target, reader.slide_count())?, click))
+            });
+            if let Some(client) = native.and_then(|native| native.client_data()) {
+                losses.client(client.data(), link.is_some());
+            }
+            if let Some((target, click)) = link {
+                let mut props = Props::new();
+                push(&mut props, "link", target.into());
+                if let Some(tooltip) = click.tooltip {
+                    push(&mut props, "tooltip", tooltip.into());
+                }
+                linked.push((id, props));
+            }
+            if *connector {
+                ends(&mut props, &format, &stack, slide, losses);
+            }
+            let position = stack
+                .iter()
+                .rposition(|below| below.source.is_none_or(|source| source < *at))
+                .map_or(0, |below| below + 1);
+            if position < stack.len() {
+                push(&mut props, "zorder", (position + 1).to_string().into());
+            }
+            let stacked = Stacked {
+                source: Some(*at),
+                id,
+                shape: !*connector,
+            };
+            stack.insert(position, stacked);
+            let items = if *connector {
+                &mut self.connectors
+            } else {
+                &mut self.shapes
+            };
+            items.push((slide, kind, props));
+        }
+        for (id, props) in linked {
+            if let Some(path) = path(&stack, slide, id) {
+                self.links.push((slide, path, props, Kept::Link));
+            }
+        }
+        Ok(())
+    }
+
+    /// The assignments that a new drawing accepts and does not have by
+    /// itself. A value of the source that it then lacks is a loss.
+    fn fitted(
+        &mut self,
+        kind: &'static str,
+        props: Props<'static>,
+        source: &Format,
+        losses: &mut Losses,
+    ) -> Result<Option<Props<'static>>> {
+        let key = (kind, props.get(crate::Key::wire("text")).is_some());
+        if !self.plain.iter().any(|(k, _)| *k == key) {
+            let mut plain = Props::new();
+            push(&mut plain, "width", "36pt".into());
+            push(&mut plain, "height", "36pt".into());
+            if key.1 {
+                push(&mut plain, "text", "x".into());
+            }
+            let found = self.add(kind, &plain)?;
+            self.plain.push((key, found));
+        }
+        let plain = self.plain.iter().find(|(k, _)| *k == key);
+        let plain = plain.map_or(Format::new(), |(_, plain)| plain.clone());
+        let mut props: Props<'static> = props
+            .into_iter()
+            .filter(|(key, _)| {
+                let key = key.as_str();
+                matches!(key, "x" | "y" | "width" | "height" | "text")
+                    || plain.get(key) != source.get(key)
+            })
+            .collect();
+        loop {
+            match self.add(kind, &props) {
+                Ok(found) => {
+                    let changed = |key: &str| found.get(key) != source.get(key);
+                    // Another outline without a text would hide what is
+                    // behind it.
+                    if kind == "shape" && !key.1 && changed("geometry") {
+                        return Ok(None);
+                    }
+                    // A default that the source does not state is no loss.
+                    if source.keys().any(|key| changed(key) && !is_end(key))
+                        || found
+                            .iter()
+                            .any(|(key, value)| changed(key) && plain.get(key) != Some(value))
+                    {
+                        losses.add(Loss::Drawings);
+                    }
+                    return Ok(Some(props));
+                },
+                Err(error) => {
+                    let refused = error.property_wire().map(str::to_owned);
+                    let before = props.len();
+                    props = props
+                        .into_iter()
+                        .filter(|(key, _)| Some(key.as_str()) != refused.as_deref())
+                        .collect();
+                    if props.len() == before {
+                        return Ok(None);
+                    }
+                    losses.add(Loss::Drawings);
+                },
+            }
+        }
+    }
+
+    fn add(&self, kind: &'static str, props: &Props<'static>) -> Result<Format> {
+        let node = NewNode::wire(kind).with_props(props.clone())?;
+        let added = self.deck.add("/slide[1]", node)?;
+        format(&added.file.get(&added.path)?)
+    }
+
+    /// Adds the shapes, their links and then the connectors, as far as a
+    /// replay has room for them.
+    pub(super) fn write(self, out: &mut Out, history: &mut History, losses: &mut Losses) {
+        let mut links = Some(self.links);
+        // Later items may refer to those that are left out.
+        let mut full = false;
+        for items in [self.shapes, self.connectors] {
+            let mut items = items.into_iter().peekable();
+            while let Some(first) = items.next() {
+                let mut text = text_bytes(&first.2);
+                let mut group = vec![first];
+                while let Some(next) = items.next_if(|(_, _, props)| {
+                    group.len() < GROUP && text + text_bytes(props) <= GROUP_TEXT
+                }) {
+                    text += text_bytes(&next.2);
+                    group.push(next);
+                }
+                let mut slides: Vec<(usize, usize)> = Vec::new();
+                for (slide, _, props) in &group {
+                    // A shape record with its properties and its text in
+                    // UTF-16, or a connector with its rule.
+                    let bytes = 384 + 2 * text_bytes(props);
+                    match slides.last_mut().filter(|(last, _)| last == slide) {
+                        Some((_, sum)) => *sum += bytes,
+                        None => slides.push((*slide, bytes)),
+                    }
+                }
+                let room = SemanticLimits::default().max_operations();
+                full |= out.items.len() + group.len() > room;
+                if full || !history.rewrite(&slides, Some(64)) {
+                    full = true;
+                    losses.exceed(Kept::Drawing, group.len() + items.count());
+                    break;
+                }
+                for (slide, kind, props) in group {
+                    let mut item = BatchItem::new("add");
+                    item.parent = Some(format!("/slide[{slide}]").into());
+                    item.kind = Some(kind.into());
+                    item.props = Some(props);
+                    out.items.push(item);
+                }
+            }
+            for link in links.take().into_iter().flatten() {
+                if full {
+                    losses.exceed(Kept::Link, 1);
+                } else {
+                    super::keep(out, history, losses, link);
+                }
+            }
+        }
+    }
+}
+
+/// The placeholders that a replay adds to a slide, title first.
+pub(super) fn placeholders<'a>(
+    layout: Layout,
+    added: [bool; 2],
+    bodies: &'a [Option<Placed>; 2],
+) -> Vec<Option<&'a Placed>> {
+    let mut found: Vec<_> = (0..2)
+        .filter(|&slot| added[slot])
+        .map(|slot| bodies[slot].as_ref())
+        .collect();
+    if layout == Layout::TwoColumns {
+        found.push(None);
+    }
+    found
+}
+
+/// The path of a shape among the shapes of the replayed slide.
+fn path(stack: &[Stacked], slide: usize, id: u32) -> Option<String> {
+    let at = stack.iter().position(|s| s.shape && s.id == id)?;
+    let ordinal = stack[..=at].iter().filter(|s| s.shape).count();
+    Some(format!("/slide[{slide}]/shape[{ordinal}]"))
+}
+
+/// Joins a connector to the shapes that the replay has.
+fn ends(
+    props: &mut Props<'static>,
+    format: &Format,
+    stack: &[Stacked],
+    slide: usize,
+    losses: &mut Losses,
+) {
+    let mut other = None;
+    for (id, index, from, site) in [
+        ("startShape", "startIdx", "from", "fromIdx"),
+        ("endShape", "endIdx", "to", "toIdx"),
+    ] {
+        let Some(id) = format.get(id) else { continue };
+        let path = id.parse().ok().and_then(|id| path(stack, slide, id));
+        match path.filter(|path| other.as_ref() != Some(path)) {
+            Some(path) => {
+                push(props, from, path.clone().into());
+                if let Some(index) = format.get(index) {
+                    push(props, site, index.clone().into());
+                }
+                other = Some(path);
+            },
+            None => losses.add(Loss::Connections),
+        }
+    }
+}
+
+/// Whether a value names an end of a connector. [`ends`] joins these.
+fn is_end(key: &str) -> bool {
+    matches!(key, "startShape" | "startIdx" | "endShape" | "endIdx")
+}
+
+fn format(node: &Node<'_>) -> Result<Format> {
+    let mut format = Format::new();
+    for prop in node.view().format()? {
+        let key = prop.key();
+        let value = prop.to_string();
+        // Without a value, a text does not fit its shape either.
+        if !matches!(key, "zorder" | "id" | "link" | "tooltip")
+            && !key.starts_with("effective.")
+            && (key, value.as_str()) != ("autoFit", "none")
+        {
+            format.insert(key.to_owned(), value);
+        }
+    }
+    Ok(format)
+}
+
+/// Whether a text has formats that no property of its shape reports.
+fn varies(runs: &TextRuns) -> bool {
+    // [MS-PPT] CFMasks: bold, italic, underline, the font hint, the fonts,
+    // the size, the color and the position.
+    const CHARACTER: u32 = 0x006f_0027;
+    // [MS-PPT] PFMasks: the bullet and its character, margin, indent,
+    // alignment, spacing and direction.
+    const PARAGRAPH: u32 = 0x0020_7d81;
+    let end = runs.text().encode_utf16().count();
+    let mut characters = runs.runs().iter().filter(|run| run.start < end);
+    let first = characters.next().map(|run| &run.format);
+    let mut paragraphs = litchi_ppt::text_edit::paragraphs(runs.text())
+        .map(|(_, range)| runs.paragraph_style_at(range.start));
+    let style = paragraphs.next().flatten();
+    first.is_some_and(|format| format.masks() & !CHARACTER != 0)
+        || characters.any(|run| Some(&run.format) != first)
+        || style.is_some_and(|(level, format)| level != 0 || format.masks() & !PARAGRAPH != 0)
+        || paragraphs.any(|other| other != style)
+        || runs.has_ruler()
+}
+
+/// Whether a drawing has an Office Art property that neither a value of
+/// `get` nor a default covers.
+fn unknown(shape: &odraw::Shape<'_>) -> bool {
+    // [MS-ODRAW] 2.3: rotation, text box, fill, line, shadow, connector
+    // style, black and white modes, name, description and the copy for
+    // PowerPoint 2007.
+    static KNOWN: [(u16, u16); 16] = [
+        (0x0004, 0x0004),
+        (0x007f, 0x0085),
+        (0x0087, 0x0088),
+        (0x00bf, 0x00bf),
+        (0x0180, 0x0186),
+        (0x018b, 0x0190),
+        (0x0197, 0x019c),
+        (0x01bf, 0x01c4),
+        (0x01cb, 0x01ce),
+        (0x01d0, 0x01d1),
+        (0x01d6, 0x01d7),
+        (0x01ff, 0x0206),
+        (0x023f, 0x023f),
+        (0x0301, 0x0306),
+        (0x033f, 0x033f),
+        (0x0380, 0x0381),
+    ];
+    let props = shape.props();
+    props.iter().any(|prop| match prop.id().raw() {
+        // Arrowheads of medium size.
+        0x01d2..=0x01d5 => props.get_int(prop.id()) != Some(1),
+        0x0388 | 0x03a9 | 0x03bf => false,
+        id => !KNOWN.iter().any(|&(a, b)| (a..=b).contains(&id)),
+    })
+}

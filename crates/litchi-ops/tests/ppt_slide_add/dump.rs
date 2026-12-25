@@ -175,7 +175,7 @@ fn content_that_no_command_restores_warns_once_for_each_kind() {
     assert_eq!(
         warnings(&partly),
         [
-            "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder"
+            "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder or shape"
         ]
     );
 }
@@ -185,7 +185,7 @@ fn comments_masters_and_shapes_of_a_presentation_warn() {
     for (path, kinds) in [
         (
             "ole/ppt/graph-freeform.ppt",
-            ["shapes, pictures", "slide masters"],
+            ["pictures, tables", "slide masters"],
         ),
         (
             "poi/test-data/slideshow/WithComments.ppt",

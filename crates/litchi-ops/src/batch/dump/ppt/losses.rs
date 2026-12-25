@@ -7,6 +7,8 @@ use litchi_ppt::{Record, RecordType, Slide};
 #[derive(Clone, Copy)]
 pub(super) enum Loss {
     Shapes,
+    Drawings,
+    Connections,
     Text,
     Hidden,
     Name,
@@ -22,12 +24,14 @@ pub(super) enum Loss {
 }
 
 /// In the order of [`Loss`].
-static MESSAGES: [&str; 13] = [
-    "PPT dump leaves out shapes, pictures, tables and charts",
+static MESSAGES: [&str; 15] = [
+    "PPT dump leaves out pictures, tables, charts, groups, further placeholders and shapes that cannot be added",
+    "PPT dump leaves out properties of shapes and connectors that cannot be set",
+    "PPT dump leaves out connections of connectors to drawings that it leaves out",
     "PPT dump leaves out text beyond the first title and body of a slide, and text that is too long to add",
     "PPT dump leaves out hidden text that it cannot hide again within the replay limits",
     "PPT dump leaves out names of slides, and names and descriptions of placeholders, that cannot be set",
-    "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder",
+    "PPT dump leaves out paragraph formats, text languages and character formats that vary within a placeholder or shape",
     "PPT dump leaves out text hyperlinks and shape actions that cannot be set",
     "PPT dump leaves out fills, lines, margins, rotations and the stacking order of placeholders",
     "PPT dump leaves out picture backgrounds",
@@ -46,22 +50,24 @@ pub(super) enum Kept {
     Background,
     Format,
     Link,
+    Drawing,
 }
 
 /// In the order of [`Kept`].
-static LABELS: [&str; 5] = [
+static LABELS: [&str; 6] = [
     "names, descriptions, visibility and wrapping of placeholders",
     "positions of placeholders",
     "backgrounds of slides",
     "text formats of placeholders",
-    "hyperlinks of placeholders",
+    "hyperlinks of placeholders and shapes",
+    "shapes and connectors",
 ];
 
 #[derive(Default)]
 pub(super) struct Losses {
     kinds: u16,
     /// The commands of each [`Kept`] that exceed the replay limits.
-    excess: [usize; 5],
+    excess: [usize; 6],
 }
 
 impl Losses {
