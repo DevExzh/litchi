@@ -222,14 +222,46 @@ pub(super) fn is_effect(local: &[u8], prefix: Option<&[u8]>, resolution: Resolut
         }
 }
 
-/// Whether `xml` inside `inherited` declarations sees the usual prefix bound.
-pub(super) fn is_bound(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> bool {
+/// Whether an effect inside `xml` needs no declarations of its own: the
+/// `inherited` ones bind the usual prefix, and the root of `part` says that a
+/// reader may ignore it.
+pub(super) fn is_bound(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)], part: &[u8]) -> bool {
     inherited
         .iter()
         .rev()
         .find(|(prefix, _)| prefix.as_deref() == Some(b"w14"))
         .is_some_and(|(_, namespace)| namespace == WORD_2010_NAMESPACE.as_bytes())
         && !xml.windows(9).any(|bytes| bytes == b"xmlns:w14")
+        && ignorable_at_root(part)
+}
+
+/// Whether the root of a part binds `w14` and lists it in `mc:Ignorable`.
+fn ignorable_at_root(part: &[u8]) -> bool {
+    use litchi_opc::xml_attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::NsReader::from_reader(part);
+    let root = loop {
+        match reader.read_event() {
+            Ok(Event::Start(root) | Event::Empty(root)) => break root,
+            Ok(Event::Eof) | Err(_) => return false,
+            Ok(_) => {},
+        }
+    };
+    let resolver = reader.resolver();
+    let bound = resolver.bindings().any(|(prefix, namespace)| match prefix {
+        quick_xml::name::PrefixDeclaration::Named(prefix) => {
+            prefix == b"w14" && namespace.into_inner() == WORD_2010_NAMESPACE.as_bytes()
+        },
+        quick_xml::name::PrefixDeclaration::Default => false,
+    });
+    bound
+        && root.checked_attributes().flatten().any(|attribute| {
+            let (namespace, local) = resolver.resolve_attribute(attribute.key);
+            local.as_ref() == b"Ignorable"
+                && matches!(namespace, quick_xml::name::ResolveResult::Bound(name)
+                    if name.into_inner() == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
+                && (attribute.value.split(u8::is_ascii_whitespace)).any(|prefix| prefix == b"w14")
+        })
 }
 
 #[cfg(test)]

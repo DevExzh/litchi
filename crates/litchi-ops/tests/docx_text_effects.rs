@@ -561,3 +561,86 @@ fn a_covering_fill_takes_the_text_color_in_any_order() {
         assert_eq!(fill.as_deref(), Some("#00FF00"));
     }
 }
+
+/// `file` whose parts no longer let readers ignore the prefix of the effects.
+fn without_ignorable(file: &File) -> File {
+    let bytes = file.to_bytes().unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+        if let Some(root) = ["document", "styles", "header1"]
+            .into_iter()
+            .find(|part| name == format!("word/{part}.xml"))
+        {
+            let xml = String::from_utf8(bytes).unwrap();
+            let start = xml.find("<w:").unwrap();
+            let end = start + xml[start..].find('>').unwrap();
+            let mut tag = xml[start..end].to_owned();
+            if let Some(at) = tag.find(" mc:Ignorable=") {
+                let close = at + 15 + tag[at + 15..].find('"').unwrap();
+                tag.replace_range(at..=close, "");
+            }
+            if !tag.contains("xmlns:w14") {
+                tag.push_str(
+                    r#" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#,
+                );
+            }
+            assert!(!tag.contains("Ignorable"), "{root}: {tag}");
+            bytes = format!("{}{tag}{}", &xml[..start], &xml[end..]).into_bytes();
+        }
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, &bytes).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn an_effect_tells_readers_to_ignore_it_when_its_part_does_not() {
+    let file = add(&styled(), "/", "header", &[("text", "part")]);
+    let file = add(&file, "/body", "table", &[("rows", "1"), ("cols", "1")]);
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let file = file.set(cell, props(&[("text", "cell")])).unwrap();
+    let file = without_ignorable(&file);
+    for (key, first, _) in VALUES {
+        for (path, name) in [
+            (RUN, "word/document.xml"),
+            ("/body/p[1]", "word/document.xml"),
+            (cell, "word/document.xml"),
+            ("/header[1]/p[1]/r[1]", "word/header1.xml"),
+            ("/header[1]/p[1]", "word/header1.xml"),
+            ("/styles/Quiet", "word/styles.xml"),
+        ] {
+            let set = file.set(path, props(&[(key, first)])).unwrap();
+            let local = if key.starts_with("w14") {
+                &key[3..]
+            } else {
+                key
+            };
+            let count = |file: &File| {
+                let xml = part(file, name);
+                let effects: Vec<_> = xml.split(&format!("<w14:{local} ")).skip(1).collect();
+                let ignorable = (effects.iter()).filter(|xml| {
+                    xml.split('>')
+                        .next()
+                        .unwrap()
+                        .contains(r#"mc:Ignorable="w14""#)
+                });
+                (effects.len(), ignorable.count())
+            };
+            let (before, after) = (count(&file), count(&set));
+            assert!(after.0 > before.0, "{path} {key}");
+            assert_eq!(after.0 - before.0, after.1 - before.1, "{path} {key}");
+        }
+        let found = file
+            .set("/body", props(&[("find", "two"), (key, first)]))
+            .unwrap();
+        let xml = part(&found, "word/document.xml");
+        assert_eq!(xml.matches("Ignorable").count(), 1, "{key}");
+    }
+}

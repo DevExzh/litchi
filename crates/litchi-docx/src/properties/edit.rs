@@ -58,7 +58,7 @@ use super::paragraph::{
 use super::run::Run;
 use super::scan::{Resolution, Root, resolve, split};
 use super::table::{Height, Row, Table, TableBorders};
-use super::text_effects::{is_bound, is_effect};
+use super::text_effects::{TextEffects, is_bound, is_effect};
 use super::value::{
     Border, Color, Fonts, HexColor, Language, Shading, Sign, Unit, hex_byte, hex_color, integer,
     measure, on_off, text_scale,
@@ -2454,17 +2454,22 @@ pub(crate) fn same_paragraph(left: &Paragraph, right: &Paragraph) -> bool {
 /// `current` must be what [`super::run::parse`] reads from `xml`. Returns
 /// `None` when nothing changes. The result is read back and compared with
 /// `target` before it is returned.
+///
+/// `part` is the part that holds the fragment. Its root tells whether a new
+/// text effect needs declarations of its own; without it, it has them.
 pub(crate) fn splice_run(
     xml: &[u8],
     current: &Run,
     target: &Run,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     if current == target {
         return Ok(None);
     }
     admit_run(target)?;
-    let changes = run_changes(current, target, is_bound(xml, inherited))?;
+    let bound = target.text_effects != current.text_effects && is_bound(xml, inherited, part);
+    let changes = run_changes(current, target, bound)?;
     if changes.is_empty() {
         return Ok(None);
     }
@@ -2495,12 +2500,17 @@ pub(crate) fn splice_paragraph(
     target: &Paragraph,
     strict: bool,
     inherited: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>, SpliceError> {
     if current == target {
         return Ok(None);
     }
     admit_paragraph(target)?;
-    let changes = paragraph_changes(current, target, strict, is_bound(xml, inherited))?;
+    let states = |mark: &Option<Box<Run>>| {
+        (mark.as_ref()).is_some_and(|mark| mark.text_effects != TextEffects::default())
+    };
+    let bound = states(&target.mark) && is_bound(xml, inherited, part);
+    let changes = paragraph_changes(current, target, strict, bound)?;
     if changes.is_empty() {
         return Ok(None);
     }

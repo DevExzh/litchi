@@ -326,7 +326,7 @@ fn split_run(
             let mut target = before.clone();
             format(&mut target);
             if let Some(after) =
-                properties::splice_run(&part, &before, &target, bindings).map_err(spliced)?
+                properties::splice_run(&part, &before, &target, bindings, xml).map_err(spliced)?
             {
                 part = after;
             }

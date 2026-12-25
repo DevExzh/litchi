@@ -943,8 +943,14 @@ impl Edit {
         let current = properties::parse_run(run_xml, inherited)?;
         let mut target = current.clone();
         change(&mut target);
-        let Some(spliced_run) = properties::splice_run(run_xml, &current, &target, inherited)
-            .map_err(spliced(paragraph))?
+        let Some(spliced_run) = properties::splice_run(
+            run_xml,
+            &current,
+            &target,
+            inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(paragraph))?
         else {
             return Ok(self);
         };
@@ -1024,9 +1030,15 @@ impl Edit {
         let mut target = current.clone();
         change(&mut target);
         let strict = matches!(self.projected.conformance, Conformance::Strict);
-        let Some(mut spliced_paragraph) =
-            properties::splice_paragraph(paragraph_xml, &current, &target, strict, inherited)
-                .map_err(spliced(paragraph))?
+        let Some(mut spliced_paragraph) = properties::splice_paragraph(
+            paragraph_xml,
+            &current,
+            &target,
+            strict,
+            inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(paragraph))?
         else {
             return Ok(self);
         };

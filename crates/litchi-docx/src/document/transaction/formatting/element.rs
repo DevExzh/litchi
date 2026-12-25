@@ -1118,9 +1118,15 @@ impl Edit {
         let mut target = current.clone();
         change(&mut target);
         let strict = matches!(self.projected.conformance, Conformance::Strict);
-        let Some(mut after) =
-            properties::splice_paragraph(&before, &current, &target, strict, &inherited)
-                .map_err(spliced(Position::new(0)))?
+        let Some(mut after) = properties::splice_paragraph(
+            &before,
+            &current,
+            &target,
+            strict,
+            &inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
@@ -1315,6 +1321,7 @@ impl Edit {
             }
         };
         let mode = properties::CellText::Write {
+            part: self.projected.xml_bytes(),
             paragraph,
             run: &mut apply,
             strict,
@@ -1458,8 +1465,14 @@ impl Edit {
         let current = properties::parse_run(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
-        let Some(after) = properties::splice_run(&before, &current, &target, &inherited)
-            .map_err(spliced(Position::new(0)))?
+        let Some(after) = properties::splice_run(
+            &before,
+            &current,
+            &target,
+            &inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };

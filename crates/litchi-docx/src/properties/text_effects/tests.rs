@@ -12,6 +12,17 @@ fn scope(w14: Option<&str>) -> Vec<(Option<Vec<u8>>, Vec<u8>)> {
     all
 }
 
+/// A part whose root binds what `scope` binds, and lists it as Word does.
+fn part(scope: &[(Option<Vec<u8>>, Vec<u8>)]) -> String {
+    let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).unwrap();
+    let named = scope.iter().map(|(prefix, namespace)| {
+        let prefix = text(prefix.as_deref().unwrap());
+        format!(r#" xmlns:{prefix}="{}""#, text(namespace))
+    });
+    let names = named.collect::<String>();
+    format!(r#"<w:document{names}{IGNORABLE}/>"#)
+}
+
 fn red() -> Color {
     Color::Rgb(RgbColor::new([255, 0, 0]))
 }
@@ -37,7 +48,14 @@ fn edit(
     let current = run::parse(xml.as_bytes(), scope).unwrap();
     let mut target = current.clone();
     change(&mut target.text_effects);
-    let output = splice_run(xml.as_bytes(), &current, &target, scope).unwrap();
+    let output = splice_run(
+        xml.as_bytes(),
+        &current,
+        &target,
+        scope,
+        part(scope).as_bytes(),
+    )
+    .unwrap();
     output.map(|xml| String::from_utf8(xml).unwrap())
 }
 
@@ -105,7 +123,15 @@ fn a_property_edit_keeps_the_bytes_of_effects_and_the_mark_has_its_own() {
     assert!(mark.text_effects.states(EffectKind::Shadow));
     mark.bold = Some(true);
     mark.text_effects.set(fill()).unwrap();
-    let output = splice_paragraph(xml.as_bytes(), &current, &target, false, &scope).unwrap();
+    let output = splice_paragraph(
+        xml.as_bytes(),
+        &current,
+        &target,
+        false,
+        &scope,
+        part(&scope).as_bytes(),
+    )
+    .unwrap();
     let output = String::from_utf8(output.unwrap()).unwrap();
     assert!(output.contains(&format!("<w:b/>{SHADOW}<w14:textFill><w14:solidFill>")));
 }
@@ -139,5 +165,33 @@ fn an_element_is_read_by_its_local_names_and_written_with_the_usual_prefix() {
         &deep,
     ] {
         assert_eq!(EffectElement::parse(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn a_prefix_that_the_part_does_not_let_readers_ignore_is_declared_again() {
+    let scope = scope(Some("w14"));
+    let listed = part(&scope);
+    let xml = "<w:r><w:t>x</w:t></w:r>";
+    let current = run::parse(xml.as_bytes(), &scope).unwrap();
+    let mut target = current.clone();
+    target.text_effects.set(glow()).unwrap();
+    let write = |part: &str| {
+        let output = splice_run(xml.as_bytes(), &current, &target, &scope, part.as_bytes());
+        String::from_utf8(output.unwrap().unwrap()).unwrap()
+    };
+    assert!(!write(&listed).contains("xmlns"));
+    let many = listed.replace(r#"Ignorable="w14""#, r#"Ignorable="w15 w14 wp14""#);
+    assert!(!write(&many).contains("xmlns"));
+    for part in [
+        listed.replace(IGNORABLE, ""),
+        listed.replace(r#"Ignorable="w14""#, r#"Ignorable="w15""#),
+        listed.replace("mc:Ignorable", "w:Ignorable"),
+        listed.replace("word/2010/wordml", "word/2012/wordml"),
+        String::new(),
+    ] {
+        let output = write(&part);
+        assert!(output.contains(DECLARATION), "{part}");
+        assert!(output.contains(IGNORABLE), "{part}");
     }
 }
