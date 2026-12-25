@@ -172,7 +172,16 @@ impl ElementKind for Kind {
     }
 
     fn public_identity(self, key: &str) -> bool {
-        matches!(self, Self::Connector | Self::Picture) && key.eq_ignore_ascii_case("id")
+        matches!(
+            self,
+            Self::Shape
+                | Self::Placeholder
+                | Self::Connector
+                | Self::Picture
+                | Self::Table
+                | Self::Group
+                | Self::Chart
+        ) && key.eq_ignore_ascii_case("id")
     }
 
     fn ordinal(self) -> u8 {
@@ -494,7 +503,7 @@ const SLIDE_PROPS: &[PropSpec] = &[
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -568,7 +577,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -640,7 +649,7 @@ const PICTURE_PROPS: &[PropSpec] = &[
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
@@ -654,7 +663,7 @@ const TABLE_PROPS: &[PropSpec] = &[
 ];
 
 const GROUP_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
+    PropSpec::new("id", ValueType::Int),
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),

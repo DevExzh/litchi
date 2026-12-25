@@ -729,6 +729,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": true,
@@ -1326,6 +1332,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -1922,6 +1934,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -2545,6 +2563,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,
@@ -2804,6 +2828,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "name": {
           "type": "string",
           "add": false,

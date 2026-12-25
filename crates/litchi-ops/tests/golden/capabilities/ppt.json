@@ -796,6 +796,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "align": {
           "add": true,
           "get": true,
@@ -1305,6 +1311,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "align": {
           "add": false,
           "get": true,
@@ -1788,6 +1800,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "add": false,
           "get": true,
@@ -2340,6 +2358,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "add": false,
           "get": true,
@@ -2577,6 +2601,12 @@
         }
       ],
       "properties": {
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "alt": {
           "add": false,
           "get": true,
