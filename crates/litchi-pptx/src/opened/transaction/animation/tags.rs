@@ -70,9 +70,67 @@ fn start(xml: &[u8], lo: usize) -> Plan<Markup<'_>> {
     }
 }
 
+/// The values of the attributes `names` of the start tag `tag`, in one walk.
+/// Of a repeated attribute the first counts, and markup that is no attribute
+/// ends the walk.
+pub(super) fn values<'a, const N: usize>(
+    tag: &'a [u8],
+    names: [&[u8]; N],
+) -> [Option<&'a [u8]>; N] {
+    let mut found = [None; N];
+    let space = |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    let Some(mut at) = tag.iter().position(space) else {
+        return found;
+    };
+    while let Some(start) = tag[at..].iter().position(|b| !space(b)) {
+        let key = at + start;
+        let Some(length) = memchr::memchr(b'=', &tag[key..]) else {
+            break;
+        };
+        let equals = key + length;
+        let Some(gap) = tag[equals + 1..].iter().position(|b| !space(b)) else {
+            break;
+        };
+        let value = equals + 2 + gap;
+        let quote = tag[value - 1];
+        if !matches!(quote, b'"' | b'\'') {
+            break;
+        }
+        let Some(size) = memchr::memchr(quote, &tag[value..]) else {
+            break;
+        };
+        let name = tag[key..equals].trim_ascii_end();
+        for (slot, wanted) in found.iter_mut().zip(names) {
+            if slot.is_none() && name == wanted {
+                *slot = Some(&tag[value..value + size]);
+            }
+        }
+        at = value + size + 1;
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::index::Index;
+    use super::values;
+
+    #[test]
+    fn values_are_found_in_one_walk() {
+        let tag = br#"<p:cTn id = "7"	x:id="8" a='"id="9"' nodeType='mainSeq' id="6"/>"#;
+        let found = values(tag, [b"nodeType", b"id", b"none", b"a"]);
+        let wanted = [Some(&b"mainSeq"[..]), Some(b"7"), None, Some(b"\"id=\"9\"")];
+        assert_eq!(found, wanted);
+        for tag in [
+            "<p:cTn>",
+            "<p:cTn/>",
+            "<p:cTn />",
+            "<p:cTn id>",
+            "<p:cTn id=7>",
+        ] {
+            assert_eq!(values(tag.as_bytes(), [b"id"]), [None], "{tag}");
+        }
+    }
 
     #[test]
     fn tags_are_placed_past_quotes_comments_and_data() {

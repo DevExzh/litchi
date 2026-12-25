@@ -91,13 +91,14 @@ impl<'a> Index<'a> {
     pub(super) fn read(xml: &'a [u8]) -> Plan<Self> {
         let mut ix = Self {
             xml,
-            tags: vec![Tag::default()],
+            tags: Vec::with_capacity(xml.len() / 32 + 1),
             effects: Vec::new(),
             main: 0,
             root: 0,
             max_id: 0,
             references: false,
         };
+        ix.tags.push(Tag::default());
         let mut parent = 0;
         let mut ids = Vec::new();
         let mut references = Vec::new();
@@ -129,18 +130,20 @@ impl<'a> Index<'a> {
             if name == b"p:tn" {
                 references.push(number(ix.attr(i, b"val").ok_or(Issue::Structure)?)?);
             } else if name == b"p:cTn" {
-                if let Some(id) = ix.attr(i, b"id") {
+                let tag = &xml[range];
+                let [id, node, preset] = tags::values(tag, [b"id", b"nodeType", b"presetID"]);
+                if let Some(id) = id {
                     let id = number(id)?;
                     ids.push(id);
                     ix.max_id = ix.max_id.max(id);
                 }
-                match ix.attr(i, b"nodeType") {
+                match node {
                     Some(b"mainSeq") if ix.main == 0 => ix.main = i,
                     Some(b"tmRoot") if ix.root == 0 => ix.root = i,
                     Some(b"tmRoot" | b"mainSeq") => return Err(Issue::Structure),
                     _ => {},
                 }
-                if ix.attr(i, b"presetID").is_some() {
+                if preset.is_some() {
                     ix.effects.push(i);
                 }
             }
