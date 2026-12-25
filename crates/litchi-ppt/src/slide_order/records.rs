@@ -72,7 +72,7 @@ pub(super) enum Joined {
     Next,
     /// The artifact before the staged change of this number, which can take
     /// more rewrites while it is the last one.
-    Since(Snapshot, usize),
+    Since(Box<Snapshot>, usize),
 }
 
 impl super::Transaction {
@@ -103,7 +103,7 @@ impl super::Transaction {
         let published = publish(&self.working, &rewrites)?;
         let before = std::mem::replace(&mut self.working, published);
         if !matches!(self.joined, Joined::No) {
-            self.joined = Joined::Since(before, count + 1);
+            self.joined = Joined::Since(Box::new(before), count + 1);
         }
         self.formatting
             .push(super::FormattingChange::Element(ElementChange { rewrites }));

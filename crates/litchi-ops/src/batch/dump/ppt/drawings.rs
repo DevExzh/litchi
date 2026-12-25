@@ -319,11 +319,11 @@ impl Drawings {
 }
 
 /// The placeholders that a replay adds to a slide, title first.
-pub(super) fn placeholders<'a>(
+pub(super) fn placeholders(
     layout: Layout,
     added: [bool; 2],
-    bodies: &'a [Option<Placed>; 2],
-) -> Vec<Option<&'a Placed>> {
+    bodies: &[Option<Placed>; 2],
+) -> Vec<Option<&Placed>> {
     let mut found: Vec<_> = (0..2)
         .filter(|&slot| added[slot])
         .map(|slot| bodies[slot].as_ref())
