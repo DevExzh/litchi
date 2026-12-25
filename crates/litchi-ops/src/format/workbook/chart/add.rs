@@ -213,10 +213,10 @@ pub(crate) fn new_chart(
         edits.source(index as u32, key, cache);
     }
     if let Some((binding, headers)) = binding {
-        spec = spec.with_binding(binding).with_shared_x();
-        for (index, reference) in headers {
-            spec = spec.with_series_name_reference(index, reference);
-        }
+        spec = spec
+            .with_binding(binding)
+            .with_shared_x()
+            .with_series_name_references(headers);
         spec.validate().map_err(|error| {
             Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
         })?;

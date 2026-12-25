@@ -34,6 +34,13 @@ fn reserved_vec<T>(capacity: usize, resource: &'static str) -> Result<Vec<T>> {
     Ok(values)
 }
 
+/// A part of a worksheet, named from the `xl` folder on.
+#[inline(never)]
+fn related_part(name: &str, content_type: &str, data: Vec<u8>) -> Result<BlobPart> {
+    let name = PackURI::new(format!("/xl/{name}"))?;
+    Ok(BlobPart::new(name, content_type.to_owned(), data))
+}
+
 impl Builder {
     /// Build a validated XLSB package from the authored workbook.
     pub fn build(&mut self) -> Result<crate::Package> {
@@ -727,18 +734,16 @@ impl Builder {
                             .map(|c| (c.row, c.col, c.visible)),
                         worksheet.note_boxes.as_deref(),
                     );
-                    related_parts.extend([
-                        BlobPart::new(
-                            PackURI::new(format!("/xl/{comments_name}"))?,
-                            "application/vnd.ms-excel.comments".to_string(),
-                            comments_data,
-                        ),
-                        BlobPart::new(
-                            PackURI::new(format!("/xl/{vml_name}"))?,
-                            ct::OFC_VML_DRAWING.to_string(),
-                            vml.into_bytes(),
-                        ),
-                    ]);
+                    related_parts.push(related_part(
+                        &comments_name,
+                        "application/vnd.ms-excel.comments",
+                        comments_data,
+                    )?);
+                    related_parts.push(related_part(
+                        &vml_name,
+                        ct::OFC_VML_DRAWING,
+                        vml.into_bytes(),
+                    )?);
                 }
 
                 // Structured tables: one part per table, related from the
@@ -749,13 +754,13 @@ impl Builder {
                         let table_name = format!("tables/table{next_table_index}.bin");
                         next_table_index += 1;
                         rel_ids.push(sheet_part.relate_to(&format!("../{table_name}"), rel::TABLE));
-                        related_parts.push(BlobPart::new(
-                            PackURI::new(format!("/xl/{table_name}"))?,
-                            "application/vnd.ms-excel.table".to_string(),
+                        related_parts.push(related_part(
+                            &table_name,
+                            "application/vnd.ms-excel.table",
                             std::mem::take(
                                 &mut xml_maps_plan.worksheets[i].table_parts[table_ordinal],
                             ),
-                        ));
+                        )?);
                     }
                     worksheet.table_rel_ids = rel_ids;
                 }

@@ -222,6 +222,7 @@ impl Spec {
 fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
     let variant = Variant::of(chart)
         .ok_or_else(|| Error::Invalid("the chart family has no authoring form".into()))?;
+    let mut named = Vec::new();
     let mut spec = Spec::new(variant).with_legend(chart.legend.as_ref().map(|l| l.position));
     if let Some(title) = title_text(chart.title.as_ref()) {
         spec = spec.with_title(title);
@@ -324,10 +325,12 @@ fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
                 .find(|(index, _)| *index == series.index)
         {
             built.name.clone_from(text);
-            spec.name_cells
-                .set(spec.series.len(), reference.formula.clone(), text.clone());
+            named.push((spec.series.len(), reference.formula.clone()));
         }
         spec.series.push(built);
+    }
+    if !named.is_empty() {
+        spec = spec.with_series_name_references(named);
     }
     if variant.kind == Kind::Combo {
         spec.series_kinds = series_list.iter().map(|(_, family)| *family).collect();

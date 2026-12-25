@@ -1505,14 +1505,15 @@ fn differential(
 fn partial_font(xml: &str) -> bool {
     xml.split('<').skip(1).any(|tag| {
         let name = tag.split([' ', '/', '>']).next().unwrap_or_default();
+        let value = attribute(tag, "val");
         match name {
             // A closing tag, or one of the flags and colors `differential`
             // reads.
             "" | "font" | "b" | "i" | "strike" | "color" => false,
-            "u" => !matches!(attribute(tag, "val"), None | Some("single" | "none")),
-            "vertAlign" => attribute(tag, "val") != Some("baseline"),
+            "u" => !matches!(value, None | Some("single" | "none")),
+            "vertAlign" => value != Some("baseline"),
             // Excel writes the flags a style clears too.
-            _ => !matches!(attribute(tag, "val"), Some("0" | "false")),
+            _ => !matches!(value, Some("0" | "false")),
         }
     })
 }

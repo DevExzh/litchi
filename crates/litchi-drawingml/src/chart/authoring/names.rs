@@ -16,11 +16,11 @@ use crate::{Error, Result};
 pub(super) struct Cells(Option<Arc<Vec<(usize, String, String)>>>);
 
 impl Spec {
-    /// Take the name of series `index` from the worksheet cell `reference`
-    /// (`Sheet1!$B$1`); its current name is the cached text of that cell. A
-    /// series that is renamed afterwards has a literal name again. An extended
-    /// chart takes its references from the
-    /// [`Binding`](super::Binding) only.
+    /// Take the names of series from worksheet cells, given as the position of
+    /// the series and the reference of its cell (`Sheet1!$B$1`). The current
+    /// name of the series is the cached text of that cell. A series that is
+    /// renamed afterwards has a literal name again. An extended chart takes
+    /// its references from the [`Binding`](super::Binding) only.
     ///
     /// ```
     /// use litchi_drawingml::chart::authoring::{Kind, Series, Spec, Variant};
@@ -28,32 +28,25 @@ impl Spec {
     /// let spec = Spec::new(Variant::new(Kind::Line))
     ///     .with_categories(["Jan", "Feb"])
     ///     .with_series(Series::new("East", vec![120.0, 135.0]))
-    ///     .with_series_name_reference(0, "Sheet1!$B$1");
+    ///     .with_series_name_references(vec![(0, "Sheet1!$B$1".to_owned())]);
     /// let xml = String::from_utf8(spec.to_xml(None)?)?;
     /// assert!(xml.contains("<c:tx><c:strRef><c:f>Sheet1!$B$1</c:f>"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn with_series_name_reference(
-        mut self,
-        index: usize,
-        reference: impl Into<String>,
-    ) -> Self {
-        if let Some(series) = self.series.get(index) {
-            let name = series.name.clone();
-            self.name_cells.set(index, reference.into(), name);
+    pub fn with_series_name_references(mut self, references: Vec<(usize, String)>) -> Self {
+        let mut cells = Vec::with_capacity(references.len());
+        for (index, reference) in references {
+            if let Some(series) = self.series.get(index) {
+                cells.push((index, reference, series.name.clone()));
+            }
         }
+        self.name_cells = Cells(Some(cells.into()));
         self
     }
 }
 
 impl Cells {
-    pub(super) fn set(&mut self, index: usize, reference: String, text: String) {
-        let cells = Arc::make_mut(self.0.get_or_insert_default());
-        cells.retain(|(held, ..)| *held != index);
-        cells.push((index, reference, text));
-    }
-
     /// Replace the literal name of each series that still has the text of its
     /// cell.
     pub(super) fn bind(&self, xml: &mut Vec<u8>, series: &[Series], maximum: usize) -> Result<()> {

@@ -84,6 +84,16 @@ pub struct Features {
     pub starting_page_number: Option<i32>,
 }
 
+/// The record layout, scanned at its first use.
+#[inline(never)]
+fn layout_of<'l>(
+    held: &'l once_cell::unsync::OnceCell<SheetLayout>,
+    bytes: &[u8],
+    limits: crate::raw::Limits,
+) -> Result<&'l SheetLayout> {
+    held.get_or_try_init(|| SheetLayout::scan_with_limits(bytes, limits))
+}
+
 /// Record what a unit after the cell table says about the kinds of content.
 #[inline(never)]
 fn note_content(kind: crate::raw::Kind, content: &mut litchi_sheet::content::Content) {
@@ -117,7 +127,7 @@ pub(crate) fn read(
     raw_limits: crate::raw::Limits,
 ) -> Result<Features> {
     let layout = once_cell::unsync::OnceCell::new();
-    let layout = || layout.get_or_try_init(|| SheetLayout::scan_with_limits(bytes, raw_limits));
+    let layout = || layout_of(&layout, bytes, raw_limits);
     let mut linked_bars = Vec::new();
     let (validations, formats) = if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS)
     {
