@@ -1,5 +1,7 @@
 //! Bounded package reconstruction primitives shared by ODF family editors.
 
+mod charts;
+pub use charts::{append_charts, is_chart, remove_chart_parts, replace_chart_content};
 mod pictures;
 pub use pictures::append_pictures;
 
@@ -186,6 +188,7 @@ fn replace_content_xml_with_mode(
             replacement,
             verify_payloads,
             Vec::new(),
+            None,
         ) {
             return Ok(bytes);
         }
@@ -231,7 +234,7 @@ pub fn replace_content_xml_spliced(
     if source.get_file(constants::ODF_CONTENT)? == replacement {
         return Ok(source.as_bytes().to_vec());
     }
-    if let Some(bytes) = preserve(source, &path, replacement, false, Vec::new()) {
+    if let Some(bytes) = preserve(source, &path, replacement, false, Vec::new(), None) {
         return Ok(bytes);
     }
     rebuild_package(
@@ -262,53 +265,8 @@ pub fn replace_styles_xml_spliced(
     if path != constants::ODF_STYLES {
         return invalid("expected a styles.xml publication");
     }
-    preserve(source, &path, replacement, false, Vec::new()).ok_or_else(|| {
+    preserve(source, &path, replacement, false, Vec::new(), None).ok_or_else(|| {
         Error::Unsupported("cannot preserve ZIP members during this style edit".into())
-    })
-}
-
-/// Replace the content of an existing embedded chart, preserving every
-/// other member including the manifest and the host's replacement image.
-///
-/// # Errors
-///
-/// Returns an error for an invalid chart, a non-chart member or a package
-/// whose other members cannot be preserved exactly.
-pub fn replace_chart_content(
-    source: &OwnedPackage,
-    path: &str,
-    xml: &str,
-    limits: crate::XmlStreamLimits,
-) -> std::result::Result<Vec<u8>, crate::Error> {
-    let package = source.package()?;
-    let media = path
-        .strip_suffix("content.xml")
-        .filter(|root| root.ends_with('/'))
-        .and_then(|root| package.manifest().get_media_type(root));
-    if !matches!(
-        media,
-        Some(constants::ODF_CHART | constants::ODF_CHART_TEMPLATE)
-    ) || xml.len() > MAX_CONTENT_REPLACEMENT_BYTES
-    {
-        return Err(Error::Unsupported(
-            "expected an embedded chart content part within the size limit".into(),
-        )
-        .into());
-    }
-    crate::chart::read(xml, limits)?;
-    if source.get_file(path)? == xml.as_bytes() {
-        return Ok(source.as_bytes().to_vec());
-    }
-    preserve(source, path, xml.as_bytes().to_vec(), true, Vec::new()).ok_or_else(|| {
-        let reason = if package
-            .files()
-            .is_ok_and(|files| files.iter().any(|p| is_signature_owner_path(p)))
-        {
-            "editing the chart would invalidate the package signature"
-        } else {
-            "cannot preserve the other members of this chart package"
-        };
-        Error::Unsupported(reason.into()).into()
     })
 }
 
@@ -318,6 +276,7 @@ fn preserve(
     replacement: Vec<u8>,
     verify_payloads: bool,
     additions: Vec<RegeneratedEntry>,
+    omitted: Option<&HashSet<&str>>,
 ) -> Option<Vec<u8>> {
     let mut replacement = Some(replacement);
     let package = source.package().ok()?;
@@ -379,7 +338,9 @@ fn preserve(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
-        if name == member {
+        if omitted.is_some_and(|paths| paths.contains(name)) {
+            plan.push(PreservationAction::Omit(preserved.id()));
+        } else if name == member {
             if replaced || record.is_dir() {
                 return None;
             }

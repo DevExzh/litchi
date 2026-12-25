@@ -683,6 +683,7 @@ mod drawing;
 mod duplicate;
 pub(crate) mod effective;
 mod elements;
+mod insert;
 mod layout;
 mod notes;
 mod order;
@@ -690,6 +691,7 @@ mod photo_album;
 mod scheme;
 mod stacking;
 mod table;
+pub use insert::NewSlide;
 pub use layout::SlideLayout;
 pub use table::TableChange;
 mod link_cache;
@@ -2821,43 +2823,61 @@ impl Transaction {
         target: crate::text_edit::Target,
         anchor: crate::Anchor,
     ) -> Result<()> {
-        self.require_position(target.slide())?;
+        self.set_shape_anchors(&[(target, anchor)])
+    }
+
+    /// Moves shapes in order with one publication.
+    pub(crate) fn set_shape_anchors(
+        &mut self,
+        anchors: &[(crate::text_edit::Target, crate::Anchor)],
+    ) -> Result<()> {
         let projected = self.document.slides()?;
-        let persist_id = projected[target.slide().get()].persist_id();
-        let source_position = self
-            .source
-            .document
-            .slides()
-            .iter()
-            .position(|slide| slide.persist_id() == persist_id)
-            .map(Position::new)
-            .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
-        let source_target = crate::text_edit::Target::new(source_position, target.shape());
-        if self.source.has_signature {
-            let before = crate::text_edit::inspect_shape_anchor_readonly(
-                self.working.bytes(),
-                source_target,
-                self.source.open_options(),
-            )?;
-            if before == anchor {
-                return Ok(());
-            }
-            return Err(Error::Refused(Refusal::Signed));
+        let mut mapped = Vec::with_capacity(anchors.len());
+        for &(target, anchor) in anchors {
+            self.require_position(target.slide())?;
+            let persist_id = projected[target.slide().get()].persist_id();
+            let position = self
+                .source
+                .document
+                .slides()
+                .iter()
+                .position(|slide| slide.persist_id() == persist_id)
+                .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
+            mapped.push((
+                crate::text_edit::Target::new(Position::new(position), target.shape()),
+                anchor,
+            ));
         }
-        let rewritten =
-            crate::text_edit::replace_shape_anchor(self.working.bytes(), source_target, anchor)?;
-        if rewritten.before == rewritten.after {
+        if self.source.has_signature {
+            for &(target, anchor) in &mapped {
+                let before = crate::text_edit::inspect_shape_anchor_readonly(
+                    self.working.bytes(),
+                    target,
+                    self.source.open_options(),
+                )?;
+                if before != anchor {
+                    return Err(Error::Refused(Refusal::Signed));
+                }
+            }
             return Ok(());
         }
-        self.working =
-            Snapshot::from_bytes_with_options(rewritten.bytes, self.source.open_options())?;
-        let change = ShapeAnchorChange {
-            target: source_target,
-            before: rewritten.before,
-            after: rewritten.after,
+        let rewritten = crate::text_edit::replace_shape_anchors(self.working.bytes(), &mapped)?;
+        let Some(bytes) = rewritten.bytes else {
+            return Ok(());
         };
-        self.anchor_changes.push(change);
-        self.formatting.push(FormattingChange::Anchor(change));
+        self.working = Snapshot::from_bytes_with_options(bytes, self.source.open_options())?;
+        for ((target, after), before) in mapped.into_iter().zip(rewritten.before) {
+            if before == after {
+                continue;
+            }
+            let change = ShapeAnchorChange {
+                target,
+                before,
+                after,
+            };
+            self.anchor_changes.push(change);
+            self.formatting.push(FormattingChange::Anchor(change));
+        }
         Ok(())
     }
 
@@ -3033,47 +3053,7 @@ impl Transaction {
                 },
             }
         }
-        self.insert_payload(position, plan.payload.clone())
-    }
-
-    /// Allocates the persist and slide identifiers of an inserted slide and
-    /// stages its slide-list group and persisted record.
-    fn insert_payload(&mut self, position: Position, payload: SlidePayload) -> Result<()> {
-        let persist_id = next_persist_id(&self.working, &self.inserted_records)?;
-        // A notes entry can survive deletion of its persisted page. Never
-        // let an inserted slide take that reference, even transiently.
-        let doc = &self.working.document;
-        if let Some(index) = doc.structure().notes_list_child_index() {
-            for entry in &doc.record().children[index].children {
-                if read_payload_u32(&entry.data, 0)? == persist_id {
-                    return Err(Error::Refused(Refusal::UnsupportedElement {
-                        element: "drawing",
-                        reason: "the new slide would reuse a persist ID referenced by a notes page",
-                    }));
-                }
-            }
-        }
-        let slide_id = next_slide_id(&self.document)?;
-        let mut group = payload.group;
-        rewrite_slide_persist(&mut group, persist_id, slide_id)?;
-        let before_order = order_digest(&self.document)?;
-        self.document
-            .insert_slide_group(position.get(), group.clone())?;
-        let after_order = order_digest(&self.document)?;
-        self.inserted_records
-            .insert(persist_id, payload.record.clone());
-        self.structural.push(StructuralChange::Insert(ListChange {
-            position,
-            before_order,
-            after_order,
-            payload: SlidePayload {
-                group,
-                record: payload.record,
-                master_id: payload.master_id,
-                pictures: payload.pictures,
-            },
-        }));
-        Ok(())
+        self.insert_payloads(position, vec![plan.payload.clone()])
     }
 
     /// Publishes the complete order atomically through an append-only PPT
@@ -5243,8 +5223,12 @@ fn apply_durable_anchor(
         )
         .into());
     }
-    let rewritten = crate::text_edit::replace_shape_anchor(snapshot.bytes(), target, replacement)?;
-    Snapshot::from_bytes_with_options(rewritten.bytes, snapshot.open_options())
+    let rewritten =
+        crate::text_edit::replace_shape_anchors(snapshot.bytes(), &[(target, replacement)])?;
+    match rewritten.bytes {
+        Some(bytes) => Snapshot::from_bytes_with_options(bytes, snapshot.open_options()),
+        None => Ok(snapshot.clone()),
+    }
 }
 
 fn apply_durable_slide_visibility(
@@ -9198,6 +9182,35 @@ mod tests {
     }
 
     #[test]
+    fn several_anchors_move_in_order_with_one_publication() {
+        let source = Snapshot::from_bytes(authored_fixture()).unwrap();
+        let target = |slide| crate::text_edit::Target::new(Position::new(slide), Position::new(0));
+        let anchor = |top| crate::Anchor::small(top, 30, 300, 200).unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.set_shape_anchors(&[
+            (target(0), anchor(10)),
+            (target(1), anchor(11)),
+            (target(0), anchor(12)),
+        ])
+        .unwrap();
+        let commit = edit.commit().unwrap();
+        assert_eq!(commit.patch().shape_anchor_changes().len(), 3);
+        let read = |position| {
+            crate::text_edit::inspect_shape_anchor(commit.snapshot().bytes(), target(position))
+                .unwrap()
+        };
+        assert_eq!([read(0), read(1)], [anchor(12), anchor(11)]);
+
+        let missing = crate::text_edit::Target::new(Position::new(1), Position::new(99));
+        let mut edit = source.edit().unwrap();
+        assert!(
+            edit.set_shape_anchors(&[(target(0), anchor(10)), (missing, anchor(10))])
+                .is_err()
+        );
+        assert_eq!(edit.commit().unwrap().snapshot(), &source);
+    }
+
+    #[test]
     fn root_transaction_composes_shape_text_and_order_with_three_way_planning() {
         let source = Snapshot::from_bytes(authored_fixture()).unwrap();
         let target = crate::text_edit::Target::new(Position::new(0), Position::new(0));
@@ -10390,15 +10403,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "e363c115d70383000f1a1a50ea0b4cea74dad6a7eabb91c3bdcc07697d713db4",
+                "6e26b4e5b34a58542db738dd1bf36ca2e284fc42f43dba722263ecfbc3c6f7e6",
                 9_216,
             ),
             (
-                "65f23b44d712de214013186da98e1b0af639ebc9636c0139c9f32a2793970e5a",
+                "0abe3faa0bb1b606bd4c4d1fc542f67c8f3bdc44d79f2a1e41b1bbddc2ad3538",
                 989,
             ),
             (
-                "50a5daebb01c64ce01bbc1423506cd7d6dbc41c92b23856944cf5afbcef440b5",
+                "53f2a572a36c75fc218266a9899e87e8793b22624aa23269fd999a8205238b1c",
                 989,
             ),
         );
@@ -10412,15 +10425,15 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "4e3048a42de924ab6e0189b54c0dd2764fa200ef1b6f29ffa967096d1bd34920",
+                "f74ca41d8bf48d9289a34afa7e7894f8e963d4c1218ec3ee769a61b0a4bf8904",
                 9_216,
             ),
             (
-                "958b69b20915c848f8aa21c38b722caadac588c0e0555a7308b7ff189ac86938",
+                "e7c0d1392b435a10bfea41696f25940627205f2352323b2168a2445bec4fc898",
                 2_046,
             ),
             (
-                "28800915aabf7bbc3618a8323c3587ac5fcfcaddde17728381b2bedc0cea82ed",
+                "bba4b53bbb3c47fd14ae6b6afbf55965bf0d53a08fdc31a65e44b83e0c04b80a",
                 2_046,
             ),
         );
@@ -10438,15 +10451,15 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "c5449109ecc93e7055076c8ab1c52950e2b8ea0b1aa73bef5f0a9e6080dc25b2",
+                "c7eed0bf8bd3892be57f3ee6c06c9874a49a4710a324183579582219f31c832c",
                 9_728,
             ),
             (
-                "bd8620c73db981f4d4c02239b5ddf99e034c581df3565b31e055dbaaedd3ba66",
+                "d984caeaebe7e4c2c22d5430fb1c825926ec440514c7284c8e9c02e3c1d2465f",
                 1_543,
             ),
             (
-                "7283f46873020311112caea7e1f2ad6bf515284a5b660337269f2e345580efd1",
+                "63fed717376da3c101245f5e7875b079e08b5ca5f5094c7919109867bbdaeea4",
                 1_543,
             ),
         );

@@ -4,9 +4,9 @@ mod references;
 use references::References;
 
 use super::{
-    DRAW, DrawingKind, FO, Features, OFFICE, STYLE, Span, Splice, TEXT, append_automatic_styles,
-    attribute, bind, content, drawing_spans, invalid, invalid_error, is_element, read_spans, scan,
-    splice_sheet, tag_parts,
+    DRAW, DrawingKind, FO, Features, OFFICE, STYLE, Span, Splice, TABLE, TEXT,
+    append_automatic_styles, attribute, bind, children, content, drawing_spans, invalid,
+    invalid_error, is_element, read_spans, scan, splice_sheet, tag_parts,
 };
 use litchi_core::Result;
 use litchi_odf_common::drawing::style::{
@@ -475,6 +475,52 @@ pub(crate) fn apply(
             .push(append_automatic_styles(&xml, &spans, editor.markup)?);
     }
     splice_sheet(source, editor.edits, limit)
+}
+
+pub(super) fn insert_drawing(
+    xml: &str,
+    spans: &[Span],
+    table: usize,
+    element: String,
+) -> Result<Splice> {
+    let shapes = children(spans, table, TABLE, "shapes");
+    if shapes.len() > 1 {
+        return invalid("ODS sheet has more than one shapes container");
+    }
+    match shapes.first() {
+        Some(shapes) => {
+            let parent = &spans[*shapes];
+            insert(xml, parent, parent.close_start, element)
+        },
+        None => {
+            // `table:shapes` precedes the columns and rows (ODF 1.3 9.1.2).
+            let at = spans
+                .iter()
+                .filter(|span| span.parent == Some(table))
+                .find(|span| {
+                    span.namespace.as_deref() == Some(TABLE)
+                        && matches!(
+                            span.local.as_str(),
+                            "table-column"
+                                | "table-columns"
+                                | "table-column-group"
+                                | "table-header-columns"
+                                | "table-row"
+                                | "table-row-group"
+                                | "table-header-rows"
+                                | "table-rows"
+                        )
+                })
+                .map_or(spans[table].close_start, |span| span.start);
+            let markup = bind(
+                format!("<table:shapes>{element}</table:shapes>"),
+                xml,
+                "table",
+                TABLE,
+            );
+            insert(xml, &spans[table], at, markup)
+        },
+    }
 }
 
 /// In an empty sheet or shapes container the closing offset lies after

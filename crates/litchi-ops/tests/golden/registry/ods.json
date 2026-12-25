@@ -1597,11 +1597,11 @@
       "element": "chart",
       "parent": "sheet",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1622,121 +1622,661 @@
         "title": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "legend": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "catTitle": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisTitle": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "title.color": {
           "type": "color",
           "colorContext": "drawing",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisMin": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisMax": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "majorUnit": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "minorUnit": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "logBase": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisOrientation": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "axisVisible": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "gridlines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "minorGridlines": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "gapWidth": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "overlap": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
+        },
+        "chartType": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "dataRange": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "data": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "categories": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "anchor": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "x": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "y": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "width": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "height": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series1.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series2.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series3.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series4.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series5.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series6.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series7.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series8.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series9.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series10.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series11.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series12.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series13.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series14.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series15.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series16.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series17.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series18.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series19.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20.name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20.values": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "series20.color": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

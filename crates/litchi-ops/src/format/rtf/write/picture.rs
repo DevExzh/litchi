@@ -1,6 +1,7 @@
 //! Main-story picture assignments and positional batches.
 
 use super::super::spec::PICTURE_PROPS;
+use super::objects::refuse;
 use super::update::unsupported;
 use super::{Commit, Rtf, bound, native_edit, publish_format};
 use crate::error::{Code, Error, Result};
@@ -166,6 +167,58 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
         );
     }
     Ok(patch)
+}
+
+pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit::InlineObject> {
+    let patch = if props.is_empty() {
+        PicturePatch::default()
+    } else {
+        parse(props, limit)?
+    };
+    let key = |index| {
+        props
+            .iter()
+            .find(|(k, _)| resolve(k.as_str()) == Some(index))
+            .map_or("src", |(k, _)| k.as_str())
+    };
+    let data = patch.data.as_deref().ok_or_else(|| {
+        refuse(
+            Code::MissingProperty,
+            "src",
+            "an RTF picture needs a PNG or JPEG source".into(),
+        )
+    })?;
+    let others: [(&[u8], _); 7] = [
+        (b"GIF8", "GIF"),
+        (b"BM", "BMP"),
+        (b"\x01\0\0\0", "EMF"),
+        (b"\xd7\xcd\xc6\x9a", "WMF"),
+        (b"II*\0", "TIFF"),
+        (b"MM\0*", "TIFF"),
+        (b"<", "SVG"),
+    ];
+    if let Some((_, name)) = others.iter().find(|(start, _)| data.starts_with(start)) {
+        let message = format!("a new RTF picture is PNG or JPEG; convert this {name} image first");
+        return Err(refuse(Code::UnsupportedProperty, key(9), message.into()));
+    }
+    let pixels = litchi_imgconv::frame::dimensions(data)
+        .filter(|_| litchi_imgconv::frame::complete(data))
+        .ok_or_else(|| {
+            let message = "the PNG or JPEG image of a new RTF picture is damaged";
+            refuse(Code::InvalidValue, key(9), message.into())
+        })?;
+    if patch
+        .alt
+        .as_ref()
+        .is_some_and(|s| s.trim() != s || s.chars().any(char::is_control))
+    {
+        return Err(unsupported(
+            key(3),
+            "RTF alt text cannot contain controls or outer spaces",
+        ));
+    }
+    bound(LimitKind::StagedBytes, charge(&patch), limit)?;
+    litchi_rtf::edit::InlineObject::picture(patch, pixels).map_err(|e| picture_error(e, props))
 }
 
 fn charge(patch: &PicturePatch) -> usize {

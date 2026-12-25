@@ -153,8 +153,8 @@ fn field_and_toc_sets_rewrite_the_instruction_only() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    let error = file.remove("/field[1]").unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let without = file.remove("/field[1]").unwrap();
+    assert_eq!(count(&without, "field"), 2);
 }
 
 #[test]
@@ -361,22 +361,31 @@ fn numbering_and_direction_ignore_embedded_section_breaks() {
 }
 
 #[test]
-fn bookmark_rename_requires_a_matching_source_spelling() {
+fn bookmark_rename_finds_an_escaped_name_by_its_place() {
     let dropdown = r"{\field\fldpriv{\*\fldinst FORMTEXT }{\fldrslt Value}}";
-    for (neighbor, name) in [
-        (r"{\object\objemb{\*\objdata 00{\field{\*\fldinst PAGE}{\fldrslt {\*\bkmkstart Other}Held{\*\bkmkend Other}}}00}{\result Test}}".to_owned(), "Other"),
-        (format!("{dropdown} xx {dropdown}"), "Bookmark Copy 1"),
-        (r"{\field\fldpriv{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname }}}}{\fldrslt Value}}".to_owned(), "0"),
+    // The bookmark that the object data hides makes the place ambiguous.
+    for (neighbor, name, found) in [
+        (r"{\object\objemb{\*\objdata 00{\field{\*\fldinst PAGE}{\fldrslt {\*\bkmkstart Other}Held{\*\bkmkend Other}}}00}{\result Test}}".to_owned(), "Other", false),
+        (format!("{dropdown} xx {dropdown}"), "Bookmark Copy 1", true),
+        (r"{\field\fldpriv{\*\fldinst FORMTEXT {\*\formfield{\fftype0{\*\ffname }}}}{\fldrslt Value}}".to_owned(), "0", true),
     ] {
         let input = format!(
             r"{{\rtf1\ansi\pard Begin {{\*\bkmkstart T\u97?rget}}Main{{\*\bkmkend T\u97?rget}} Middle {neighbor} End\par}}"
         );
         let file = open_bytes(input.as_bytes().to_vec()).unwrap();
-        let error = file
-            .set("/bookmark[1]", props! { litchi_ops::Key::wire("name") => name })
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(file.to_bytes().unwrap(),input.as_bytes());
+        let result = file.set(
+            "/bookmark[1]",
+            props! { litchi_ops::Key::wire("name") => name },
+        );
+        if found {
+            let next = result.unwrap();
+            let bytes = next.to_bytes().unwrap();
+            let expected = input.replace(r"T\u97?rget", name);
+            assert_eq!(bytes, expected.as_bytes());
+        } else {
+            assert_eq!(result.unwrap_err().code(), Code::UnsupportedCapability);
+        }
+        assert_eq!(file.to_bytes().unwrap(), input.as_bytes());
     }
 }
 
