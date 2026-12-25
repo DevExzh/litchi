@@ -14,6 +14,8 @@ const NUMBER_FORMAT: u16 = 0x104e;
 const TEXT_STREAM: u16 = 0x08a5;
 const TEXT_MORE: u16 = 0x087f;
 const TOKENS: u16 = 0x089e;
+/// The extended token for the interval of the labels.
+const LABEL_SKIP: u16 = 0x51;
 /// Excel's "choose the angle" value of `a:bodyPr@rot`.
 const AUTOMATIC: i32 = -60_000_000;
 
@@ -272,7 +274,8 @@ impl<'a> Axis<'a> {
         let interval = self
             .data(CAT_SER_RANGE, 8)
             .and_then(|v| u16_at(v, 2).ok())
-            .filter(|&n| n > 1 && labels.is_none_or(|v| v[8] & 1 == 0) && !self.date());
+            .filter(|&n| n > 1 && labels.is_none_or(|v| v[8] & 1 == 0) && !self.date())
+            .filter(|_| self.token(LABEL_SKIP).is_none());
         AxisSettings {
             visible: self.line(0).is_none_or(|(_, r)| {
                 let data = body(self.input, r);
@@ -491,9 +494,21 @@ pub(super) fn patch(
             if let Ok(at) = axis.sized(CAT_LAB, 12) {
                 draft.flag(at + 8, 1, false);
             }
-            // Excel repeats the interval in its extended chain.
-            if let Some((at, [_, _, _, _, _, _, _, _])) = axis.token(0x51) {
-                draft.put(at + 4, &u32::from(n).to_le_bytes());
+            // Excel chooses the interval itself while its token exists.
+            if let Some((at, _)) = axis.token(LABEL_SKIP) {
+                let mut chains = axis.records.iter();
+                let chain = chains
+                    .find(|r| r.start < at && at < r.end)
+                    .ok_or_else(unsupported)?;
+                let data = body(draft.input, chain);
+                let size = u32_at(data, 12)?;
+                if size <= 12 {
+                    draft.replace(chain.start, chain.end, &[]);
+                } else {
+                    draft.put(chain.start + 2, &(data.len() as u16 - 8).to_le_bytes());
+                    draft.put(chain.body_start + 12, &(size - 8).to_le_bytes());
+                    draft.replace(at, at + 8, &[]);
+                }
             }
         },
         Logarithmic(on) if old.log_base == on.then_some(10.0) => (),

@@ -183,24 +183,31 @@ fn an_angle_keeps_the_text_stream_valid() {
 }
 
 #[test]
-fn a_label_interval_updates_both_representations() {
+fn a_label_interval_replaces_the_automatic_one() {
     let mut sample = Sample::open(FAMILIES, 1);
-    let original = sample.stream.clone();
+    let mut expected = sample.records();
     assert_eq!(sample.chart().details.axes[0].label_interval, None);
     axis(&mut sample, 0, AxisChange::LabelInterval(3));
     axis(&mut sample, 0, AxisChange::LabelOffset(250));
     let settings = &sample.chart().details.axes[0];
     assert_eq!(settings.label_interval, Some(3));
     assert_eq!(settings.label_offset, Some(250));
-    let records = sample.records();
-    let range = after(&records, 0, 0x1020);
-    assert_eq!(records[range].1, [1, 0, 3, 0, 1, 0, 1, 0]);
-    let chain = records[range..]
-        .iter()
-        .find(|r| r.0 == 0x089e && r.1[22] == 0x51)
-        .unwrap();
-    assert_eq!(chain.1[20..28], [4, 0, 0x51, 0, 3, 0, 0, 0]);
+    let range = after(&expected, 0, 0x1020);
+    expected[range].1[2] = 3;
+    let labels = after(&expected, 0, 0x0856);
+    expected[labels].1[4..6].copy_from_slice(&[250, 0]);
+    // Excel ignores the stored interval while the chain has its token.
+    let chain = range
+        + expected[range..]
+            .iter()
+            .position(|r| r.0 == 0x089e && r.1[22] == 0x51)
+            .unwrap();
+    expected[chain].1.drain(20..28);
+    expected[chain].1[12] = 12;
+    assert_records(&sample, &expected);
     axis(&mut sample, 0, AxisChange::LabelInterval(1));
     axis(&mut sample, 0, AxisChange::LabelOffset(100));
-    assert_eq!(sample.stream, original);
+    expected[range].1[2] = 1;
+    expected[labels].1[4] = 100;
+    assert_records(&sample, &expected);
 }
