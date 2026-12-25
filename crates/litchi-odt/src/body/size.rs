@@ -41,6 +41,29 @@ impl NewNode {
             Self::Span { text, properties } => {
                 return Some(size(p, text, properties, &Default::default()));
             },
+            Self::Link(link) => {
+                let none = Default::default();
+                let attributes = [Some(&link.href), link.title.as_ref()]
+                    .into_iter()
+                    .chain([link.target_frame.as_ref(), link.style.as_ref()])
+                    .flatten()
+                    .map(|value| size(p, value, &Default::default(), &none))
+                    .fold(0, usize::saturating_add);
+                return Some(
+                    size(p, &link.text, &link.properties, &none)
+                        .saturating_add(attributes)
+                        .saturating_add(2 * (ITEM + p.prefix(Ns::Text).len())),
+                );
+            },
+            Self::Bookmark { name } => {
+                return Some(size(p, name, &Default::default(), &Default::default()));
+            },
+            Self::Footnote { text } | Self::Endnote { text } => {
+                return Some(note(p, text, &Default::default(), &Default::default()));
+            },
+            Self::FormattedNote {
+                text, properties, ..
+            } => return Some(note(p, text, &properties.0, &properties.1)),
             Self::Paragraph { text, style } => (text, style, None),
             Self::FormattedParagraph {
                 text,
@@ -71,6 +94,17 @@ impl NewNode {
         }
         Some(bytes)
     }
+}
+
+/// A note adds its element with two attributes, the citation and the body.
+fn note(
+    prefixes: &Prefixes,
+    text: &str,
+    character: &TextPropertyUpdate,
+    paragraph: &ParagraphPropertyUpdate,
+) -> usize {
+    size(prefixes, text, character, paragraph)
+        .saturating_add(5 * (ITEM + 2 * prefixes.prefix(Ns::Text).len()))
 }
 
 fn size(

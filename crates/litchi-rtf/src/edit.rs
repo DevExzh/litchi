@@ -13345,7 +13345,7 @@ fn write_strike(output: &mut BoundedVec, strike: bool) -> Result<(), Error> {
 
 fn write_double_strike(output: &mut BoundedVec, double_strike: bool) -> Result<(), Error> {
     output.append(if double_strike {
-        br"\striked "
+        br"\striked1 "
     } else {
         br"\striked0 "
     })

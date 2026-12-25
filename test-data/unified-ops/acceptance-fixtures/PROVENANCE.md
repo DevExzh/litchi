@@ -17,6 +17,7 @@ files are covered by the repository's Apache-2.0 license.
 | `frames.oth` | Web document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `marks.doc` | Legacy document with tabs and a text box | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `edits.doc` | Legacy document with an inline picture and tracked insertions and deletions | Litchi | Created in this repository | Apache-2.0 (repository) |
+| `open-paragraph-ends.doc` | Legacy document whose paragraph tables end a run in the middle of a paragraph | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `frames.odm` | Master document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.odt` | Text document with lists, fields, a table, shapes, and formulas | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.oth` | Web document containing the ODT fixture content | Litchi | Created in this repository | Apache-2.0 (repository) |
@@ -35,7 +36,7 @@ files are covered by the repository's Apache-2.0 license.
 | `comments.odp` | 2,156 | `e6d0e4b0ab1dd59acabb3ad9bd927d2118a927646efc885475481677bd6ad2ac` |
 | `layers.odg` | 908 | `118de79bef150787a5474aff373b4a0a8ab3980a3837192e25eaf458e8761d04` |
 | `frames.oth` | 1,639 | `3ba59ef90e5fab2ef93596e443302eaff52b6cf5e668c08fc9ad700fb3b0b665` |
-| `marks.doc` | 15,360 | `d69427f2cdb595130f40c36c9bd6b2ca148d42242633c35287066f4b47f79a43` |
+| `marks.doc` | 15,360 | `aae80b0b2eadff4096429074d240c15e83301032a70efea3fcd366ac6c4ede3a` |
 | `frames.odm` | 1,218 | `eb3c61eafbec73e700a464706f151ac939b5eb1389a77c724dd98f5fdb430504` |
 | `parts.odt` | 3,212 | `bef3e97a356fb8b1f4b1956d9bb42b0cee290baed5e27a1bf577d0cb208b3220` |
 | `parts.oth` | 3,219 | `a264abeefbdbda1d164e8261568e00c58d73c9a8e5df814e8a3816cec1b38725` |
@@ -44,3 +45,4 @@ files are covered by the repository's Apache-2.0 license.
 | `parts.rtf` | 1,028 | `ce02b25cade06b8b67d67008ed848cb61e92bcdaed45a247294a7d300b851738` |
 | `video.ppt` | 43,520 | `f32f0614958a177a5195cd7537cdfd2efef52c57de4decc13cf65eadc66cdb8a` |
 | `shapes.key` | 456,779 | `72f0ff952c4f9838db8eac3ffd75d93cb8a7e66dfa778bb9b69bb44dddd016cb` |
+| `open-paragraph-ends.doc` | 29,696 | `61a7bf6be3b3ef9617ba04e6d9882f5405901b7aad8e0bba643b33a32db5e7c2` |

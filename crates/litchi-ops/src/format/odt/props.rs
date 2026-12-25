@@ -10,6 +10,7 @@ use litchi_odt::body::{
 
 use super::node::{Node, Target};
 use super::spec::Kind;
+use super::write::story::Shared;
 use crate::error::Result;
 use crate::node::Value;
 use crate::value::text::StackStr;
@@ -53,6 +54,8 @@ impl std::fmt::Debug for PartRef<'_> {
 pub(crate) struct LeafNodeRef<'a> {
     node: LeafNode<'a>,
     style: Option<Option<Style<'a>>>,
+    /// The styles of a note's or hyperlink's text.
+    shared: Option<Shared<'a>>,
 }
 
 type CellText = (litchi_odt::body::TextPropertyUpdate, Option<TextAlign>);
@@ -69,7 +72,21 @@ pub(crate) struct Groups<'a> {
 
 impl<'a> LeafNodeRef<'a> {
     fn new(node: LeafNode<'a>) -> Self {
-        Self { node, style: None }
+        Self {
+            node,
+            style: None,
+            shared: None,
+        }
+    }
+
+    fn shared(&mut self) -> &Shared<'a> {
+        self.shared.get_or_insert_with(|| {
+            if self.node.kind() == LeafKind::Hyperlink {
+                super::write::link::shared(self.node)
+            } else {
+                Shared::of(&mut self.node.text_nodes())
+            }
+        })
     }
 
     fn effective(&mut self) -> Option<Style<'a>> {
@@ -191,6 +208,24 @@ impl<'a> Props<'a> {
     /// Skip contiguous blocks of absent properties. The leading style
     /// lookup has already cached the style, including a missing one.
     pub(crate) fn next_styled_property(&mut self, index: usize) -> usize {
+        // The formatting of notes starts at 3 and that of hyperlinks at 6.
+        if matches!(index, 3 | 6) {
+            let first = match self {
+                Self::Body(Kind::Footnote | Kind::Endnote, _) => 3,
+                Self::Body(Kind::Hyperlink, _) => 6,
+                _ => return index,
+            };
+            return match self {
+                Self::Body(_, leaf) if first == index => {
+                    if leaf.shared().is_empty() {
+                        super::spec::NOTE_PROPS.len()
+                    } else {
+                        index
+                    }
+                },
+                _ => index,
+            };
+        }
         if let Self::Body(Kind::Run, leaf) = self {
             return match index {
                 2 if leaf.effective().is_none() => super::spec::RUN_PROPS.len(),
@@ -269,6 +304,12 @@ impl<'a> Props<'a> {
                     _ => rgb(t.highlight),
                 }
             },
+            Self::Body(Kind::Hyperlink, leaf) if index >= 6 => {
+                super::write::link::formatting(leaf.shared(), index)
+            },
+            Self::Body(Kind::Footnote | Kind::Endnote, leaf) if index >= 3 => {
+                super::write::story::note_value(leaf.shared(), index)
+            },
             Self::Body(kind, leaf) => body_value(*kind, leaf.node, index),
             Self::Style(style) => style_value(style.0, index),
             Self::Document(metadata, odt) => {
@@ -317,7 +358,7 @@ pub(crate) fn color(raw: Option<&str>) -> Option<Value<'static>> {
     )))
 }
 
-fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
+pub(super) fn align(raw: Option<TextAlign>) -> Option<Value<'static>> {
     Some(Value::Token(match raw? {
         TextAlign::Left => "left",
         TextAlign::Right => "right",
@@ -363,7 +404,7 @@ fn count(value: usize) -> Value<'static> {
 }
 
 /// Character properties at `index` of the shared character block.
-fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
+pub(super) fn character<'a>(properties: &TextProperties<'a>, index: usize) -> Option<Value<'a>> {
     match index {
         0 => properties.bold().map(Value::Bool),
         1 => properties.italic().map(Value::Bool),
@@ -429,6 +470,15 @@ fn styled_value<'a>(
     };
     let style = leaf.effective()?;
     let properties = groups.text.get_or_insert_with(|| read_text(style));
+    script_value(properties, slot)
+}
+
+/// Character properties at `slot` of a run's value order, the script and
+/// effect properties included.
+pub(super) fn script_value(
+    properties: &TextProperties<'static>,
+    slot: usize,
+) -> Option<Value<'static>> {
     match slot {
         8 => properties.superscript().map(Value::Bool),
         9 => properties.subscript().map(Value::Bool),
@@ -533,7 +583,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             1 => text(leaf.attribute(Attribute::Href)),
             2 => text(leaf.attribute(Attribute::Title)),
             3 => text(leaf.attribute(Attribute::TargetFrame)),
-            _ => None,
+            _ => super::write::link::value(leaf, index),
         },
         Kind::List => match index {
             0 => text(leaf.style_name()),
@@ -621,7 +671,10 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
     }
 }
 
-fn paragraph_value<'a>(paragraph: &ParagraphProperties<'a>, index: usize) -> Option<Value<'a>> {
+pub(super) fn paragraph_value<'a>(
+    paragraph: &ParagraphProperties<'a>,
+    index: usize,
+) -> Option<Value<'a>> {
     match index {
         2 => align(paragraph.align()),
         3 => typed_length(paragraph.space_before(), length),

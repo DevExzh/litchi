@@ -4,7 +4,7 @@ use litchi_ops::{BatchItem, BatchMode, Code, Key, Props};
 pub(super) fn document(styles: &str, paragraphs: &str) -> File {
     open_bytes(format!(r#"<office:document office:mimetype="application/vnd.oasis.opendocument.text" office:version="1.3"
         xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
-        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">
         <office:styles>{styles}</office:styles><office:automatic-styles/>
         <office:body><office:text>{paragraphs}</office:text></office:body></office:document>"#).into_bytes()).unwrap()
 }

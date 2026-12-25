@@ -400,6 +400,8 @@ struct Out {
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
+    marks: odt::marks::Marks,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -471,6 +473,8 @@ impl Out {
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
+            #[cfg(feature = "odt")]
+            marks: Default::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
@@ -939,6 +943,7 @@ impl Out {
         // These elements accept all writable properties on add.
         if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
             && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+            || self.format == FileFormat::Odt && element == ElementKind::Hyperlink
         {
             return Ok((add, Props::new()));
         }
@@ -1657,7 +1662,7 @@ fn paragraph(
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
         props = settings(out, props);
         if let Some(text) = text {
-            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.set(path, props);
     } else {
@@ -1676,7 +1681,7 @@ fn paragraph(
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
         if let Some(text) = text {
-            add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            add.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.add(parent, ElementKind::Paragraph, add);
         if doc.paragraph_sets {
@@ -1719,13 +1724,26 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
     let mut any = false;
     let mut runs = 0_usize;
     let mut rebuilt = String::new();
+    #[cfg(feature = "odt")]
+    let mut run_end = 0;
     for child in children(paragraph) {
         let child = child?;
         any = true;
+        #[cfg(feature = "odt")]
+        if child.kind() == ElementKind::Run
+            && let Some(leaf) = child.as_odt().and_then(|run| run.leaf())
+        {
+            run_end = leaf.content_range().end;
+        }
         match child.kind() {
             ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
-                let (add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
+                let (mut add, rest) = out.split(&child, kind, &["text"])?;
+                #[cfg(feature = "odt")]
+                if kind == ElementKind::Hyperlink && out.format == FileFormat::Odt {
+                    odt::marks::link(out, &child, &mut add, &doc.styles);
+                }
                 let mut add = out.known_styles(&child, add, &doc.styles);
                 let rest = out.known_styles(&child, rest, &doc.styles);
                 let text = text(&child)?;
@@ -1740,7 +1758,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
-                    add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+                    add.push(crate::Key::wire("text"), break_lines(&text));
                 }
                 out.add(path, kind, add);
                 if kind == ElementKind::Run {
@@ -1751,6 +1769,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             #[cfg(feature = "odt")]
             ElementKind::Frame if out.format == FileFormat::Odt => {
                 odt::drawing::emit(out, &child, path)?
+            },
+            #[cfg(feature = "odt")]
+            kind if out.format == FileFormat::Odt && odt::marks::is_mark(kind) => {
+                odt::marks::mark(out, &child, path, run_end)?;
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},
@@ -1783,7 +1805,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             out.add(
                 path,
                 ElementKind::Run,
-                Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+                Props::new().with(crate::Key::wire("text"), break_lines(&text)),
             );
         }
     }
@@ -2559,4 +2581,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, props);
     }
     Ok(())
+}
+
+/// `text` with its line breaks as U+000B, the form that commands take.
+#[inline(never)]
+pub(crate) fn break_lines(text: &str) -> String {
+    text.replace('\n', "\u{b}")
 }

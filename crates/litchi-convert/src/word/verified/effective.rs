@@ -278,7 +278,13 @@ impl Rendering {
         } else {
             !self.binary && t.grid == [0, 0] && t.rows.len() == 1
         };
-        if !shape || t.props != super::super::cells::table().props {
+        let mut plain = super::super::cells::table().props;
+        if !self.is_rtf() {
+            // Columns without widths share the text area equally.
+            plain.width = Some(Width::Percent(5000));
+            plain.fixed_layout = true;
+        }
+        if !shape || t.props != plain {
             return false;
         }
         t.rows.iter().all(|row| {

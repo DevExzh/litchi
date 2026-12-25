@@ -1,11 +1,11 @@
-//! Text owned by a cell, excluding notes, frames and nested tables.
+//! Text owned by a cell or a note, excluding frames, nested tables and, in a cell, notes.
 
 use super::super::{Body, Kind, Node, NodeId, ParagraphPropertyUpdate, TextPropertyUpdate};
 use super::{BodyEdits, Claim, Ns, Result, StyleFamily, node, start_tag_range, table::unsupported};
 use litchi_odf_common::value::{LengthOrPercent, TextAlign};
 
 impl<'a> Node<'a> {
-    fn cell_nodes(self) -> impl Iterator<Item = Self> {
+    pub(super) fn cell_nodes(self) -> impl Iterator<Item = Self> {
         std::iter::successors(self.children().next(), move |&child| {
             if matches!(
                 child.kind(),
@@ -124,7 +124,9 @@ impl BodyEdits {
         paragraph: &ParagraphPropertyUpdate,
     ) -> Result<()> {
         let cell = node(body, id)?;
-        cell.check_table_target(Kind::Cell)?;
+        if !cell.is_note() {
+            cell.check_table_target(Kind::Cell)?;
+        }
         text.validate()?;
         paragraph.validate()?;
         self.claim(body, id, start_tag_range(cell), Claim::StartTag)?;
@@ -164,6 +166,10 @@ impl BodyEdits {
                     Some(&paragraph),
                 )?;
                 self.edit_mut(id).cell_paragraph = Some(name);
+                continue;
+            }
+            if cell.is_note() {
+                self.expand_note(body, cell, &text, &paragraph)?;
                 continue;
             }
             let (mut old, align) = cell
