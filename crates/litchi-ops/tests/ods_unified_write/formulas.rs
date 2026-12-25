@@ -46,7 +46,7 @@ fn a_reference_with_an_exclamation_mark_is_stored_as_open_formula() {
     item.path = Some("/Sheet1/B2".into());
     item.props = Some(Props::from_wire([
         ("Formula", "Sheet1!Total"),
-        ("bold", "true"),
+        ("font.bold", "true"),
     ]));
     let error = file.apply(&item).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
