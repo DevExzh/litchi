@@ -852,6 +852,9 @@ impl DocumentProperties {
         let mut base = DocumentPropertiesBase::default();
         // Retain Word's historical widow-control default and bottom-page footnotes.
         base.raw[0] = 0x22;
+        // Word's own default tab stops, half an inch apart. With a distance
+        // of zero Word gives tabs no width, also the tab after a list number.
+        base.raw[10..12].copy_from_slice(&720u16.to_le_bytes());
         base.set_facing_pages(facing_pages);
         let mut data = vec![0u8; WORD97_SIZE];
         data[..BASE_SIZE].copy_from_slice(base.as_bytes());

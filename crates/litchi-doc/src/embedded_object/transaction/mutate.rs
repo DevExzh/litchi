@@ -82,6 +82,12 @@ impl Editor {
             u32::try_from(text_fc).map_err(|_| corrupted("WordDocument offset exceeds u32"))?;
         let text_end_u32 = u32::try_from(candidate.word.len())
             .map_err(|_| corrupted("WordDocument offset exceeds u32"))?;
+        // The paragraph goes on after the field, so its PAPX run has to
+        // reach past the piece ([MS-DOC] 2.4.2): one unused unit follows.
+        candidate.word.extend_from_slice(&[0, 0]);
+        let papx_end = text_end_u32
+            .checked_add(2)
+            .ok_or_else(|| corrupted("WordDocument offset exceeds u32"))?;
         insert_piece_at_main_end(&mut candidate.pieces, start_cp, added_cps, text_fc_u32)?;
         shift_markers(&mut candidate.fields, start_cp, added_cps)?;
         candidate.fields.extend([
@@ -113,7 +119,7 @@ impl Editor {
             data_offset,
         )?;
         if let Some(mark_fc) = mark_fc {
-            candidate.append_object_papx(mark_fc, text_fc_u32, text_end_u32)?;
+            candidate.append_object_papx(mark_fc, text_fc_u32, papx_end)?;
         }
         candidate.append_table_replacements()?;
         put_u32(&mut candidate.word, 76, candidate.main_ccp)?;
