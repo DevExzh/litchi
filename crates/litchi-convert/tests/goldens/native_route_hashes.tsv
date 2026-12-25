@@ -87,7 +87,7 @@ xls	xlsx	excel-revisions	5395	5a10b3a6b395a3e7
 xls	xlsx	excel-values-formulas-chart	9341	f0b32e3b5d192568
 xls	xlsx	excel-visual-analytics	6778	fe43e472903a678f
 xlsb	xls	excel-chart-families	18944	24603f767ffdd0c3
-xlsb	xls	excel-conditional-drawings	5120	e86b1b18c2eb4ced
+xlsb	xls	excel-conditional-drawings	5120	4bf23892dc0097e5
 xlsb	xls	excel-connections	5120	7606c7b6c084c787
 xlsb	xls	excel-date1904-breaks	5632	f3305402939139d9
 xlsb	xls	excel-encrypted	error	the source is encrypted and requires a password or decryption support
@@ -103,7 +103,7 @@ xlsb	xls	excel-revisions	4608	903facc130574a5e
 xlsb	xls	excel-values-formulas-chart	7680	64f87f9cf43c6982
 xlsb	xls	excel-visual-analytics	7168	fcfd931f3c4c027d
 xlsb	xlsx	excel-chart-families	14782	c57a233d261a9abc
-xlsb	xlsx	excel-conditional-drawings	4069	d43f508da8318382
+xlsb	xlsx	excel-conditional-drawings	4177	412c380faea5f102
 xlsb	xlsx	excel-connections	4539	9e4958bdaf21acfa
 xlsb	xlsx	excel-date1904-breaks	4440	c5848c15b531354a
 xlsb	xlsx	excel-encrypted	error	the source is encrypted and requires a password or decryption support

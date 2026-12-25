@@ -1647,6 +1647,17 @@ pub enum FormatRule {
         /// Whether the value is shown.
         show_value: bool,
     },
+    /// An icon set that names the comparison of each threshold.
+    ComparedIconSet {
+        /// `iIconSet`.
+        set: u8,
+        /// The thresholds, each with `fEqual` (greater than or equal).
+        thresholds: Vec<(Threshold, bool)>,
+        /// `fReverse`.
+        reverse: bool,
+        /// Whether the value is shown.
+        show_value: bool,
+    },
 }
 
 /// A threshold to encode: `cfvoType` with a number or formula tokens.
@@ -1682,6 +1693,29 @@ impl Threshold {
         encode::cfvo(out, self.kind, self.number, formula.as_deref());
         Ok(())
     }
+}
+
+/// The visual part of an Office 2007 icon-set rule. Each threshold carries
+/// `fEqual`, whether the bound itself belongs to its icon.
+fn icon_set<'a>(
+    rule: &mut Rule12,
+    (set, reverse, show_value): (u8, bool, bool),
+    thresholds: impl ExactSizeIterator<Item = (&'a Threshold, bool)>,
+) -> Result<()> {
+    rule.ct = 6;
+    rule.template = 4;
+    rule.style = StyleSpec::default();
+    rule.stop_if_true = false;
+    let count = u8::try_from(thresholds.len()).unwrap_or(0);
+    let flags = u8::from(!show_value) | (u8::from(reverse) << 2);
+    rule.payload
+        .extend_from_slice(&[0, 0, 0, count, set, flags]);
+    for (threshold, equal) in thresholds {
+        threshold.encode(&mut rule.payload)?;
+        rule.payload.push(u8::from(equal));
+        rule.payload.extend_from_slice(&[0; 4]);
+    }
+    Ok(())
 }
 
 impl Format {
@@ -1813,22 +1847,23 @@ impl Format {
                         thresholds,
                         reverse,
                         show_value,
-                    } => {
-                        cf12.ct = 6;
-                        cf12.template = 4;
-                        cf12.style = StyleSpec::default();
-                        cf12.stop_if_true = false;
-                        let count = u8::try_from(thresholds.len()).unwrap_or(0);
-                        let flags = u8::from(!*show_value) | (u8::from(*reverse) << 2);
-                        cf12.payload
-                            .extend_from_slice(&[0, 0, 0, count, *set, flags]);
-                        for threshold in thresholds {
-                            threshold.encode(&mut cf12.payload)?;
-                            // fEqual: the first icon's threshold is >=.
-                            cf12.payload.push(1);
-                            cf12.payload.extend_from_slice(&[0; 4]);
-                        }
-                    },
+                    } => icon_set(
+                        &mut cf12,
+                        (*set, *reverse, *show_value),
+                        thresholds.iter().map(|threshold| (threshold, true)),
+                    )?,
+                    FormatRule::ComparedIconSet {
+                        set,
+                        thresholds,
+                        reverse,
+                        show_value,
+                    } => icon_set(
+                        &mut cf12,
+                        (*set, *reverse, *show_value),
+                        thresholds
+                            .iter()
+                            .map(|(threshold, equal)| (threshold, *equal)),
+                    )?,
                 }
                 encode::future_format(&self.ranges, identifier, &cf12).map_err(invalid)
             },
