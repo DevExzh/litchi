@@ -181,7 +181,9 @@ fn keep(out: &mut Out, history: &mut History, losses: &mut Losses, command: Comm
     fits
 }
 
-/// The first title and the first body placeholder of a slide.
+/// The first title and the first body placeholder of the slide that is
+/// number `slide` in a replay. Number 0 is the probe, whose formats show what
+/// a text inherits.
 fn bodies(
     reader: &Presentation,
     page: &Slide<'_>,
@@ -265,7 +267,7 @@ fn bodies(
             if !runs.links().is_empty() {
                 losses.add(Loss::Links);
             }
-            format = Some(placeholder::format(reader, page, runs)?);
+            format = Some(placeholder::format(reader, page, runs, slide == 0)?);
         }
         bodies[slot] = Some(Placed {
             slide,

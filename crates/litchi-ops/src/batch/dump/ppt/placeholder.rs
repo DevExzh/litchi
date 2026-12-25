@@ -314,7 +314,14 @@ pub(super) struct Format {
     complete: bool,
 }
 
-pub(super) fn format(reader: &Presentation, page: &Slide<'_>, runs: &TextRuns) -> Result<Format> {
+/// Reading the values looks up the master among all slides, so without
+/// `inherited` a text with no format of its own has none.
+pub(super) fn format(
+    reader: &Presentation,
+    page: &Slide<'_>,
+    runs: &TextRuns,
+    inherited: bool,
+) -> Result<Format> {
     let end = runs.text().encode_utf16().count();
     let mut own = 0;
     for run in runs.runs().iter().filter(|run| run.start < end) {
@@ -324,7 +331,11 @@ pub(super) fn format(reader: &Presentation, page: &Slide<'_>, runs: &TextRuns) -
     let complete = !runs.has_paragraph_styles() && !runs.has_languages() && own & !known == 0;
     Ok(Format {
         own,
-        values: values(reader, page, runs)?,
+        values: if inherited || own & known != 0 {
+            values(reader, page, runs)?
+        } else {
+            Values::default()
+        },
         complete,
     })
 }
