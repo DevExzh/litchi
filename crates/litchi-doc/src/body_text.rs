@@ -21,9 +21,11 @@
 )]
 
 mod character;
+mod definition;
 mod effects;
 mod equations;
 mod index;
+mod lists;
 use character::append_fill;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
 pub use effects::CharacterEffect;
@@ -31,6 +33,7 @@ pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
 mod styles;
+pub use lists::{ListDefinition, ListEdits, ListLevelUpdate};
 pub use styles::{StyleEdits, StyleUpdate};
 
 use properties::MarkChange;

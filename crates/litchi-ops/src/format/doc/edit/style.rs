@@ -1,7 +1,7 @@
 //! Direct properties of a DOC paragraph or character style.
 
 use super::super::{Doc, Nav, WriteCommit, marks_write, node::Item, parts, spec};
-use super::{Assignment, Format, conflict, invalid, limit, run};
+use super::{Assignment, Format, conflict, invalid, limit, run, skipping};
 use crate::batch::{DocSkip as Skip, DocStyleChange as StyleChange};
 use crate::error::{Code, Error, Result};
 use crate::props::{Key, Props};
@@ -325,35 +325,6 @@ impl Names {
     }
 }
 
-// Assign one item. In warning mode drop each property the style refuses and
-// assign the others, as the dispatcher does for a command of its own.
-fn assign_skipping(
-    group: &mut StyleEdits<'_>,
-    names: &Names,
-    index: u16,
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-    skip: Option<Skip>,
-) -> Result<(bool, Vec<Error>)> {
-    let mut warnings = Vec::new();
-    let mut rest = None;
-    loop {
-        let props = rest.as_ref().unwrap_or(props);
-        if !warnings.is_empty() && props.is_empty() && group.sheet().get(index).is_some() {
-            return Ok((false, warnings));
-        }
-        let error = match assign(group, names, index, props, limits) {
-            Ok(changed) => return Ok((changed, warnings)),
-            Err(error) => error,
-        };
-        let Some(next) = skip.and_then(|skip| skip(props, &error)) else {
-            return Err(error);
-        };
-        warnings.push(error);
-        rest = Some(next);
-    }
-}
-
 impl Doc {
     /// Stage the longest prefix of style commands and publish it at once.
     /// None asks for each item to be applied alone.
@@ -397,9 +368,9 @@ impl Doc {
             let adding = matches!(change, StyleChange::Add(_));
             let before = (props.get(Key::wire("name")))
                 .and_then(|_| group.sheet().get(index).map(parts::base_id));
-            let Ok((changed, warnings)) =
-                assign_skipping(&mut group, &names, index, props, limits, skip)
-            else {
+            let Ok((changed, warnings)) = skipping(props, skip, adding, &mut |props| {
+                assign(&mut group, &names, index, props, limits)
+            }) else {
                 break;
             };
             // A rename can change ids disambiguated by slot.
@@ -428,7 +399,7 @@ impl Doc {
 }
 
 impl Format {
-    fn style_value(&self) -> Result<CharacterValue<'_>> {
+    pub(super) fn style_value(&self) -> Result<CharacterValue<'_>> {
         use CharacterValue as V;
         Ok(match self {
             Self::Bold(v) => V::Bold(*v),

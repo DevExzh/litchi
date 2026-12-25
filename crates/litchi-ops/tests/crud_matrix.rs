@@ -497,6 +497,22 @@ const WRITER_BOX: Recipe = Recipe {
 };
 
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "doc",
+        element: "level",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering/abstractNum[1]",
+        props: &[("ilvl", "2"), ("format", "upperRoman")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "num",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering",
+        props: &[("abstractNumId", "0")],
+        start: false,
+    },
     WRITER_PICTURE,
     WRITER_BOX,
     Recipe {

@@ -1,5 +1,7 @@
 //! Shared Word property spellings.
 
+pub(crate) mod numbering;
+
 /// Binary Word shading codes that have an exact ST_Shd spelling.
 pub(super) static SHADING_PATTERNS: &[(i64, &str)] = &[
     (0, "clear"),

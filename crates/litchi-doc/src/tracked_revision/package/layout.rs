@@ -223,7 +223,7 @@ impl RevisionEditor {
             }
             changes.push((*mark, begin, limit, after.as_slice()));
         }
-        self.write_layouts(&changes, appended)
+        self.write_layouts(&changes, appended, None)
     }
 
     /// Check ownership while the caller still knows the batch item. The
@@ -298,7 +298,7 @@ impl RevisionEditor {
         if before == after {
             return Ok(true);
         }
-        self.write_layouts(&[(start, begin, limit, after)], &[])
+        self.write_layouts(&[(start, begin, limit, after)], &[], None)
     }
 
     fn check_layout_bounds(&self) -> Result<()> {
@@ -319,6 +319,7 @@ impl RevisionEditor {
         &mut self,
         changes: &[(u32, u32, u32, &[u8])],
         appended: &[u8],
+        lists: Option<&crate::parts::numbering::ListChanges>,
     ) -> Result<bool> {
         let (bounds, pages) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
         let (offset, size) = fib_pair(&self.word, PLCFBTE_PAPX)?;
@@ -381,6 +382,11 @@ impl RevisionEditor {
             return Ok(false);
         }
         let mut candidate = self.clone();
+        if let Some(lists) = lists.filter(|l| !l.added.is_empty()) {
+            let mut records = candidate.list_records()?;
+            lists.extend(&mut records)?;
+            candidate.put_list_records(&records)?;
+        }
         let base = align512(candidate.word.len())?;
         candidate.word.resize(base, 0);
         let mut fcs = Vec::new();
@@ -482,6 +488,29 @@ mod tests {
         assert_eq!(prior.end, mark + 2);
         assert_eq!(prior.grpprl, before);
         assert_eq!(reopened.paragraph_grpprl(7).unwrap(), after);
+        assert_eq!(reopened.papx_bin_table_mismatches().unwrap(), 0);
+    }
+
+    #[test]
+    fn padding_between_appended_paragraphs_belongs_to_the_later_one() {
+        let mut edit = editor();
+        for (at, text) in [(4, "two\r"), (8, "three\r")] {
+            let copy = edit
+                .template_paragraph(at - 1, text.encode_utf16().collect())
+                .unwrap();
+            edit.insert_paragraph_copy(at, &copy).unwrap();
+        }
+        edit.replace_plain_texts(&[(8, 13, "3"), (4, 7, "2"), (0, 3, "1")])
+            .unwrap();
+        let reopened = RevisionEditor::open(edit.finish().unwrap(), Limits::default()).unwrap();
+        for mark in [1, 3, 5] {
+            let fc = reopened.fc_at_cp(mark).unwrap();
+            let run = super::super::containing_papx(&reopened.papx, fc).unwrap();
+            assert_eq!(run.end, fc + 2);
+        }
+        for pair in reopened.papx.windows(2) {
+            assert!(pair[0].end <= pair[1].start);
+        }
         assert_eq!(reopened.papx_bin_table_mismatches().unwrap(), 0);
     }
 
