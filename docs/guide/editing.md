@@ -214,7 +214,8 @@ their own path. On the chart, use `axisVisible`, `catAxisVisible`,
 `crossesAt`, `crossBetween`, `majorTickMark`, `minorTickMark`,
 `tickLabelPos`, `labelOffset` and `tickLabelSkip`. `axisLine`,
 `catAxisLine`, `valAxisLine`, `chartborder` and `plotborder` take
-`color:width:dash`.
+`color:width:dash`. Hiding an axis removes its line; an axis shown again has
+no line until you set one.
 
 `legend=none` removes the legend of an XLS chart, and a side adds it again.
 `plotvisonly` leaves out hidden cells. Chart keys such as `colors`, `marker`,

@@ -520,6 +520,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   (feature `xls`) re-export the `litchi_xls` types that
   `OpenOptions::xls_external_link_limits` and `LimitOption::XlsExternalLink`
   take.
+- XLS users can hide axes and set their crossings, ticks, labels, number formats, logarithmic scale, lines and gridlines on existing charts, along with borders, hidden cells and the format of all series at once, and add or remove the legend.
 
 ### Changed
 
