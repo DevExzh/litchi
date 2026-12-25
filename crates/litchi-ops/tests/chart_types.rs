@@ -1142,3 +1142,5 @@ fn chart_queries_accept_direct_color_mappings_and_text_x_values() {
 
 #[path = "chart_types/plot.rs"]
 mod plot;
+#[path = "chart_types/table_range.rs"]
+mod table_range;

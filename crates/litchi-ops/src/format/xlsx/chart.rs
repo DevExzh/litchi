@@ -740,7 +740,7 @@ impl Xlsx {
             edits.source(index as u32, key, cache);
         }
         if let Some(binding) = binding {
-            spec = spec.with_binding(binding);
+            spec = spec.with_binding(binding).with_shared_x();
             spec.validate().map_err(|error| {
                 Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")
             })?;
