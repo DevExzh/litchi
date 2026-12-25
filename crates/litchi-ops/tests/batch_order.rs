@@ -5,6 +5,7 @@
 #![cfg(all(
     feature = "docx",
     feature = "ods",
+    feature = "ppt",
     feature = "rtf",
     feature = "xlsb",
     feature = "xlsx"
@@ -30,7 +31,14 @@ fn reopen(file: &File) -> File {
 fn content(file: &File) -> String {
     let mut text = serde_json::to_string(file.dump().unwrap().items()).unwrap();
     for kind in [
-        "sheet", "chart", "series", "shape", "picture", "comment", "p",
+        "sheet",
+        "chart",
+        "series",
+        "shape",
+        "connector",
+        "picture",
+        "comment",
+        "p",
     ] {
         // Not every format has every kind.
         let Ok(nodes) = file.query(kind) else {
@@ -154,6 +162,39 @@ fn rtf_commands_do_not_drop_the_ones_before() {
 #[test]
 fn docx_commands_do_not_drop_the_ones_before() {
     check(seeded(FileFormat::Docx, TEXT), TEXT_COMMANDS);
+}
+
+/// Additions of slides share a native edit, and so do additions of shapes and
+/// connectors, which can join shapes of the same edit.
+#[test]
+fn ppt_commands_do_not_drop_the_ones_before() {
+    let seed = seeded(
+        FileFormat::Ppt,
+        r#"[
+        {"command":"add","parent":"/","type":"slide"},
+        {"command":"add","parent":"/","type":"slide"},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"a","width":"2cm","height":"1cm"}},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"b","x":"5cm","width":"2cm","height":"1cm"}},
+        {"command":"add","parent":"/slide[2]","type":"shape","props":{"text":"c","width":"2cm","height":"1cm"}},
+        {"command":"add","parent":"/slide[2]","type":"shape","props":{"text":"d","y":"5cm","width":"2cm","height":"1cm"}}]"#,
+    );
+    check(
+        seed,
+        r#"[
+        {"command":"add","parent":"/","type":"slide","props":{"title":"T"}},
+        {"command":"add","parent":"/slide[1]","type":"shape","props":{"text":"new","x":"9cm","width":"2cm","height":"1cm"}},
+        {"command":"add","parent":"/slide[1]","type":"textbox","props":{"text":"back","y":"9cm","width":"2cm","height":"1cm","zorder":"1"}},
+        {"command":"add","parent":"/slide[2]","type":"shape","props":{"font":"Arial","text":"e","width":"3cm","height":"1cm"}},
+        {"command":"add","parent":"/slide[1]","type":"connector","props":{"from":"/slide[1]/shape[1]","to":"/slide[1]/shape[2]"}},
+        {"command":"add","parent":"/slide[1]","type":"connector","props":{"from":"/slide[1]/shape[2]","to":"/slide[1]/shape[last()]","shape":"elbow","rotation":"90"}},
+        {"command":"add","parent":"/slide[2]","type":"connector","props":{"from":"/slide[2]/shape[2]","to":"/slide[2]/shape[3]","zorder":"1"}},
+        {"command":"add","parent":"/slide[2]","type":"connector","props":{"from":"2","to":"1"}},
+        {"command":"set","path":"/slide[1]/shape[2]","props":{"x":"7cm"}},
+        {"command":"set","path":"/slide[1]/connector[1]","props":{"color":"FF0000"}},
+        {"command":"remove","path":"/slide[1]/shape[1]"},
+        {"command":"remove","path":"/slide[1]/connector[1]"},
+        {"command":"move","path":"/slide[1]","index":1}]"#,
+    );
 }
 
 /// One native edit takes 64 removals. The next one is planned on the document

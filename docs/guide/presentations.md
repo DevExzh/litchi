@@ -98,8 +98,12 @@ a name, type or binary layout number. For example, `Title Slide`,
 separately on an existing slide with an editable outline title. PPT dumps
 restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
-uniform text formatting. The dump's warnings name the kinds of content that
-a replay leaves out.
+uniform text formatting. Shapes, text boxes and connectors that stand
+directly on a slide keep their place in the stacking order, and connectors
+stay attached to the shapes a replay has. A plain line becomes a straight
+connector. A typeface that a new presentation does not have falls back to
+the default one. The dump's warnings name the kinds of content that a replay
+leaves out, such as pictures, tables, charts and groups.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
@@ -151,6 +155,26 @@ returns `unsupported_property`. An unresolved numeric site still updates
 the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
+
+## Connectors in binary PPT
+
+On a PowerPoint 97–2003 slide, add a `connector` with
+`from=/slide[1]/shape[1]` and `to=/slide[1]/shape[2]` to join two shapes.
+Choose `shape=straight`, `elbow` or `curve`. Use `color`, `lineWidth`,
+`lineDash`, `headEnd` and `tailEnd` to style the line.
+
+The default sites face each other. Use `fromSide` and `toSide` for named
+edges or `fromIdx` and `toIdx` for zero-based site numbers. Read the stored
+IDs and indices through `startShape`, `endShape`, `startIdx` and `endIdx`.
+Rectangles, ellipses, diamonds, triangles, donuts and right brackets number
+their sites as in PPTX. All other presets, such as stars and trapezoids, take
+the four edges of their frame: 0 is the top, 1 the left, 2 the bottom and 3 the right.
+A higher number is stored as given: a new connector then ends at the facing edge,
+and an existing end stays in place.
+Moving or resizing a target updates the attached end. Set `from=none` or
+`to=none` to free an end. When adding a line with only one target, supply
+`x`, `y`, `width` and `height`. Removing a joined shape drops the connection
+rule and leaves the line in place.
 
 ## Shape and picture outlines in ODP and FODP
 

@@ -7,9 +7,10 @@
 //! this module does not maintain a second presentation model or rewrite raw
 //! streams itself.
 
-mod add_shape;
+pub(crate) mod add_shape;
 pub(crate) mod add_slide;
 mod chart;
+mod connector;
 mod presentation;
 mod ruler;
 use add_shape::add_shape;
@@ -411,7 +412,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         limits,
         snapshot_budget,
     )
-    .map_err(|e| text::authored_key(e, &props))?;
+    .map_err(|e| connector::annotate(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -551,14 +552,17 @@ fn plan_set(
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
-    if props
+    if let Some((key, _)) = props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("zorder"))
+        .find(|(key, _)| key.eq_ignore_ascii_case("zorder"))
         && (props.len() != 1 || nodes.len() != 1)
     {
-        return Err(unsupported_target(
+        return Err(Error::new(
+            Code::UnsupportedProperty,
             "set zorder separately on one top-level shape",
-        ));
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str()));
     }
     let pending = Assignments { props, masks };
     if let Some(result) = elements::plan(file, nodes, &pending, limits) {
@@ -622,6 +626,12 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n.element(), Kind::Connector | Kind::Shape))
+    {
+        return connector::remove(file, &nodes, limits);
+    }
     if nodes.iter().any(|node| node.element() == Kind::Notes) {
         let [node] = nodes.as_slice() else {
             return Err(unsupported_target("remove one notes page at a time"));
@@ -920,6 +930,17 @@ impl Assignments<'_> {
 fn remaining(node: &Node<'_>, props: &Props<'_>, limits: &SemanticLimits) -> Result<u128> {
     let kind = node.property_kind();
     let table = super::capability_props(kind.name()).unwrap_or(kind.spec().props);
+    if kind == Kind::Connector
+        && node.native_shape_target().is_some()
+        && props.iter().any(|(k, _)| {
+            k.eq_ignore_ascii_case("shape")
+                || super::spec::CONNECTOR_FRAME
+                    .lookup(k.as_str())
+                    .is_some_and(|(_, e)| !e.spec.access.get)
+        })
+    {
+        return Ok(u128::MAX);
+    }
     if props.is_empty() || props.len() > 128 || props.len() > table.len() {
         return Ok(u128::MAX);
     }
@@ -1426,7 +1447,14 @@ fn build_plans(
             return Ok(Vec::new());
         }
         let first_kind = kinds[0];
-        let values = admit_shape_props(props, first_kind, limits)?;
+        let (values, request) = if first_kind == Kind::Connector {
+            connector::parse(props, Operation::Set, limits)?
+        } else {
+            (
+                admit_shape_props(props, first_kind, limits)?,
+                Default::default(),
+            )
+        };
         // A query can intentionally select both physical shapes and semantic
         // placeholders. Validate the same payload against every selected
         // registry before allocating native plans.
@@ -1491,8 +1519,18 @@ fn build_plans(
             {
                 check_shape_text(node.file(), target.slide().get(), shape.id())?;
             }
-            let anchor = if values.has_geometry() {
-                build_anchor(&node, &values.geometry)?
+            let binding =
+                request.resolve(node.file(), target.slide(), Some(&node), props, &values)?;
+            let connected = binding.is_some();
+            if let Some(binding) = binding {
+                plans.push(Plan::Element(elements::Action::Connect(target, binding)));
+            }
+            let anchor = if !connected && values.has_geometry() {
+                let anchor = build_anchor(&node, &values.geometry)?;
+                if anchor.is_some() {
+                    connector::check_free(node.file(), &node, props)?;
+                }
+                anchor
             } else {
                 None
             };
@@ -1503,7 +1541,7 @@ fn build_plans(
                 target,
                 text: values.text.clone(),
                 drawing: values.drawing.clone(),
-                flips: values.flips,
+                flips: if connected { [None; 2] } else { values.flips },
                 anchor,
             }));
         }
@@ -2306,6 +2344,22 @@ where
         &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
 {
+    let mut stage = Some(stage);
+    commit_structural(file, operations, limits, &mut |edit| match stage.take() {
+        Some(stage) => stage(edit),
+        None => Ok(()),
+    })
+}
+
+/// The part of [`stage_structural`] that all edits share, compiled once.
+fn commit_structural(
+    file: &Ppt,
+    operations: usize,
+    limits: &SemanticLimits,
+    stage: &mut dyn FnMut(
+        &mut litchi_ppt::package::edit::Edit,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
+) -> Result<litchi_ppt::Commit> {
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {
