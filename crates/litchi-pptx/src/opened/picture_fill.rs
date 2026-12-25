@@ -69,6 +69,20 @@ pub(super) struct Resolved<'a> {
     pub(super) relationship: Option<&'a str>,
 }
 
+/// Whether every extension in `fill` holds a setting of the picture itself:
+/// its resolution, artistic effects or SVG original.
+fn office_extensions(fill: &[u8]) -> bool {
+    memchr::memmem::find_iter(fill, b"uri=").all(|at| {
+        [
+            b"{28A0092B-C50C-407E-A947-70E740481C1C}",
+            b"{BEBA8EAE-BF5A-486C-A8C5-ECC9F3942E4B}",
+            b"{96DAC541-7B7A-43D3-8B79-37D633B846F1}",
+        ]
+        .iter()
+        .any(|uri| fill[at + 5..].starts_with(*uri))
+    })
+}
+
 fn is_fill(name: &[u8]) -> bool {
     matches!(
         name,
@@ -201,10 +215,10 @@ impl Resolved<'_> {
             bytes: next.clone(),
         }];
         match super::rewrite_scoped_properties(owner, &[], &change, rank, Some(scope)) {
-            // The request replaces the picture with all of its settings,
-            // which may hold extensions.
+            // The request replaces the picture with all of its settings, also
+            // those that Office keeps in extensions. Other extensions stay.
             Err(_)
-                if picture.is_some()
+                if current.is_some_and(office_extensions)
                     && kids.iter().filter(|kid| is_fill(kid.local(owner))).count() == 1 =>
             {
                 let span = picture.map(|kid| kid.span.clone()).unwrap_or_default();

@@ -1608,7 +1608,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@id=ID]/run[N]",
             ],
             RUN_CAPABILITY_PROPS
-                .split_at(RUN_CAPABILITY_PROPS.len() - 2)
+                .split_at(RUN_CAPABILITY_PROPS.len() - RUN_WRITE_ONLY)
                 .0,
         ),
         element(
@@ -2174,7 +2174,9 @@ const GLYPH_SPECS: [PropSpec; 5] = [
     write_only("subscript", ValueType::Bool),
 ];
 
-const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 4;
+/// The keys at the end of the run table that are only assigned.
+const RUN_WRITE_ONLY: usize = 4;
+const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + RUN_WRITE_ONLY;
 const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_COUNT] {
     use crate::registry::Entry;
     let mut entries = [Entry::read(RUN_FIELDS[0]); RUN_WRITE_COUNT];

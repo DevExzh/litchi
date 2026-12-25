@@ -2183,7 +2183,7 @@ fn cell_text_warnings_keep_the_callers_spelling_and_order() {
         item.path = Some(CELL.into());
         item.props = Some(Props::from_wire([
             ("text", "Changed"),
-            ("bevel", "circle"),
+            ("glow", "red"),
             ("border.right", "2pt solid E63946"),
             ("linespacing", "1.5x"),
             ("spacebefore", "4pt"),
@@ -2200,7 +2200,7 @@ fn cell_text_warnings_keep_the_callers_spelling_and_order() {
         assert_eq!(
             keys,
             [
-                "bevel",
+                "glow",
                 "border.right",
                 "linespacing",
                 "spacebefore",
