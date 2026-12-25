@@ -164,13 +164,13 @@ impl<'a> Summary<'a> {
         self.count += 1;
     }
 
+    /// Blanks alone have no result, but text counts as a group without numbers.
     pub(super) fn result(&self, function: &str) -> Datum<'a> {
         let n = f64::from(self.numbers);
         let result = match function {
             _ if self.count == 0 => return Datum::Missing,
             "count" => f64::from(self.count),
             _ if self.error.is_some() => return Datum::Error(self.error.unwrap_or_default()),
-            _ if self.numbers == 0 => return Datum::Missing,
             "countNums" => n,
             "sum" => self.sum,
             "min" => self.min,
@@ -238,6 +238,16 @@ mod tests {
                 panic!("{function}")
             };
             assert_eq!(value, expected, "{function}");
+        }
+
+        let mut text = Summary::default();
+        assert!(matches!(text.result("sum"), Datum::Missing));
+        text.add(Datum::Other);
+        for function in ["sum", "min", "max", "product", "countNums"] {
+            assert!(matches!(text.result(function), Datum::Number(0.0)));
+        }
+        for function in ["average", "var", "stdDevp"] {
+            assert!(matches!(text.result(function), Datum::Error("#DIV/0!")));
         }
     }
 }

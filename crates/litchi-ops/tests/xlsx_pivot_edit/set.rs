@@ -55,30 +55,23 @@ fn several_measures_without_row_fields_start_in_the_first_column() {
         &pivot(),
         r#""rows":"","filters":"","values":"Units:max,Price","position":"A1""#,
     );
+    let max = "Max of Units";
+    let sum = "Sum of Price";
+    let totals = ["Total Max of Units", "Total Sum of Price"];
     assert_eq!(
-        cells(&next, "A1:G4"),
+        cells(&next, "A1:F4"),
         [
-            [
-                "Column Labels",
-                "",
-                "",
-                "",
-                "Total Max of Units",
-                "Total Sum of Price",
-                ""
-            ],
-            ["2020", "", "2021", "", "", "", ""],
-            [
-                "Max of Units",
-                "Sum of Price",
-                "Max of Units",
-                "Sum of Price",
-                "",
-                "",
-                ""
-            ],
-            ["3", "40", "4", "60", "4", "100", ""],
+            ["Column Labels", "", "", "", "", ""],
+            ["2020", "", "2021", "", totals[0], totals[1]],
+            [max, sum, max, sum, "", ""],
+            ["3", "40", "4", "60", "4", "100"],
         ]
+    );
+    // Other layouts head the measures like a field.
+    let next = set(&next, r#""layout":"outline","rows":"Region""#);
+    assert_eq!(
+        cells(&next, "A1:D2"),
+        [["", "Year", "Values", ""], ["", "2020", "", "2021"]]
     );
 }
 

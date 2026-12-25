@@ -293,8 +293,10 @@ impl Grid {
                 }
             }
         }
-        if nc == 0 && multi && !headless {
-            cells.put_styled(top, dx, (text(&keep.data_caption, "Values"), col_head))?;
+        // The measures are a field of their own after the column fields.
+        if multi && !headless && (nc == 0 || !compact) && dx + nc < width {
+            let value = text(&keep.data_caption, "Values");
+            cells.put_styled(top, dx + nc, (value, col_head))?;
         }
         if nr == 0 && !multi {
             cells.put(y + usize::from(nc > 0), 0, caption(0))?;
