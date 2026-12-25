@@ -208,14 +208,14 @@ fn cache(
     let reference = if first_row == last_row && first_column == last_column {
         format!(
             "{}!${}${}",
-            quote_sheet(worksheet.name()),
+            litchi_core::selector::quoted_sheet_name(worksheet.name()),
             column(first_column),
             first_row + 1
         )
     } else {
         format!(
             "{}!${}${}:${}${}",
-            quote_sheet(worksheet.name()),
+            litchi_core::selector::quoted_sheet_name(worksheet.name()),
             column(first_column),
             first_row + 1,
             column(last_column),
@@ -337,22 +337,6 @@ pub(super) fn read_range(
         row: first_row as usize,
         column: first_column as usize,
     })
-}
-
-/// A sheet name in a formula reference: quoted unless it is a plain name.
-fn quote_sheet(name: &str) -> String {
-    let plain = name
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_alphabetic() || first == '_')
-        && name
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-    if plain {
-        name.to_owned()
-    } else {
-        format!("'{}'", name.replace('\'', "''"))
-    }
 }
 
 fn cell_number(value: &Stored) -> Option<f64> {
