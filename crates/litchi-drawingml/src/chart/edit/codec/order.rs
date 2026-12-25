@@ -140,6 +140,35 @@ impl Update<'_> {
         element(prefix, "solidFill", "", &clr)
     }
 
+    /// Whether a shape or line already has this translucent color. A color
+    /// holds 256 alpha steps and the file 100,000, so writing an equal color
+    /// again would move the stored transparency.
+    pub(super) fn shows(&self, parent: usize, color: crate::color::Argb) -> Result<bool> {
+        let doc = self.doc;
+        let Some(wanted) = color.alpha() else {
+            return Ok(false);
+        };
+        let Some(solid) = doc.child(parent, b"solidFill", Drawing)? else {
+            return Ok(false);
+        };
+        let Some(rgb) = doc.child(solid, b"srgbClr", Drawing)? else {
+            return Ok(false);
+        };
+        let Some(alpha) = doc.child(rgb, b"alpha", Drawing)? else {
+            return Ok(false);
+        };
+        let val = |node| doc.attribute_from(self.xml, node, b"val");
+        let stored = val(alpha)?.and_then(|v| std::str::from_utf8(&v).ok()?.parse::<u32>().ok());
+        Ok(
+            doc.nodes.iter().filter(|n| n.parent == Some(rgb)).count() == 1
+                && stored.is_some_and(|n| {
+                    n <= 100_000 && (n * 255 + 50_000) / 100_000 == u32::from(wanted)
+                })
+                && val(rgb)?
+                    .is_some_and(|v| v.eq_ignore_ascii_case(color.rgb().to_string().as_bytes())),
+        )
+    }
+
     pub(super) fn fill(&self, parent: usize, fill: Option<String>) -> Result<Vec<u8>> {
         match (fill_child(self.doc, parent)?, fill) {
             (Some(node), Some(fill)) => {

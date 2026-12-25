@@ -13,6 +13,8 @@
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+mod doc_styles;
 #[cfg(feature = "docx")]
 mod docx;
 #[cfg(feature = "odp")]
@@ -181,6 +183,14 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
+        self.dump_with(true)
+    }
+
+    // A DOC dump over the batch item limit is repeated without styles, so
+    // that the references to them go too.
+    fn dump_with(&self, doc_styles: bool) -> Result<Dump> {
+        #[cfg(not(feature = "doc"))]
+        let _ = doc_styles;
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -196,6 +206,10 @@ impl File {
         };
         let mut out = Out::new(format);
         out.items.push(meta());
+        #[cfg(feature = "doc")]
+        {
+            out.doc_styles = doc_styles && format == FileFormat::Doc;
+        }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
@@ -230,6 +244,13 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "doc")]
+                if out.doc_styles
+                    && out.items.len()
+                        > crate::transaction::SemanticLimits::default().max_operations()
+                {
+                    return self.dump_with(false);
+                }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
                     && let File::Docx(docx) = signed.file()
@@ -299,20 +320,6 @@ fn doc_fonts(out: &mut Out, doc: &crate::format::doc::Doc) -> Result<()> {
             header.other_font,
             complex,
         ];
-        // Resolved run and paragraph values are emitted separately. A
-        // modified built-in definition also controls future text and can
-        // carry settings that have no writable counterpart.
-        if sheet
-            .resolve_paragraph_style_sprms(0)
-            .is_ok_and(|(_, pap, chp)| !pap.is_empty() || !chp.is_empty())
-            || sheet
-                .resolve_character_style_sprms(10)
-                .is_ok_and(|(_, chp)| !chp.is_empty())
-        {
-            out.warnings.push(Error::new(Code::UnsupportedProperty,
-                "DOC replay retains writable formatting but does not recreate modified default styles")
-                .with_property_wire("style"));
-        }
     }
     let fonts = reader.font_table()?.ok_or_else(refused)?;
     // The blank template has a single shared fallback. If the source
@@ -401,6 +408,9 @@ struct Out {
     /// The registry's writable properties per element kind, looked up once
     /// per kind instead of once per node.
     writable: Vec<(ElementKind, Option<Writable>)>,
+    /// Whether the dump writes the styles of a DOC.
+    #[cfg(feature = "doc")]
+    doc_styles: bool,
     #[cfg(feature = "doc")]
     doc_font_indices: std::collections::BTreeSet<u16>,
     #[cfg(feature = "doc")]
@@ -460,6 +470,8 @@ impl Out {
             xls_runs: xls::Runs::default(),
             capabilities: Capabilities::of(format),
             writable: Vec::new(),
+            #[cfg(feature = "doc")]
+            doc_styles: false,
             #[cfg(feature = "doc")]
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
@@ -1047,6 +1059,15 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             doc.styles.push(style_id(&style?)?);
         }
     }
+    #[cfg(feature = "doc")]
+    if let Node::Doc(source) = root {
+        if out.doc_styles {
+            doc_styles::emit(out, source, &mut doc.styles)?;
+            out.doc_styles = out.items.len() > 1;
+        } else {
+            doc::warn(out, "dump skipped DOC styles at the batch item limit");
+        }
+    }
     // Styles first, so the body's style references resolve on replay.
     for child in children(root) {
         let child = child?;
@@ -1196,6 +1217,7 @@ fn doc_layout(key: &str) -> bool {
     matches!(
         key,
         "align"
+            | "styleId"
             | "indent"
             | "rightIndent"
             | "firstLineIndent"
@@ -1744,6 +1766,9 @@ fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String])
         #[cfg(feature = "doc")]
         let (props, index) = if let Some(node) = child.as_doc() {
             let mut props = props;
+            doc::one_effect(out, &child, &mut props, &|pair| {
+                node.last_effect(paragraph.as_doc(), pair)
+            });
             let (slots, loss) = node.dump_run_fonts(&mut props)?;
             if loss {
                 out.warnings.push(
@@ -1951,6 +1976,8 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
     #[cfg(feature = "xls")]
     let mut sheet_settings = Vec::new();
     #[cfg(feature = "xls")]
+    let mut filters = Vec::new();
+    #[cfg(feature = "xls")]
     let mut layout = sheet::XlsLayout::default();
     #[cfg(feature = "ods")]
     let mut bands = ods::Layout::default();
@@ -1965,7 +1992,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         // XLS replays tab color with the other sheet settings. Renames use
         // the tab editor and must remain separate, including on the first tab.
         let exclude: &[&str] = if separate {
-            &["hidden", "tabColor"]
+            &["hidden", "tabColor", "autoFilter"]
         } else {
             &["hidden"]
         };
@@ -2029,7 +2056,9 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
                 Command::Set,
                 &["name", "hidden"],
             )? {
-                if key.as_str() == "visibility" {
+                if key.as_str() == "autoFilter" {
+                    filters.push((sheets, value));
+                } else if key.as_str() == "visibility" {
                     hidden.push((sheets, Props::new().with(key, value)));
                 } else {
                     props.push(key, value);
@@ -2086,6 +2115,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             book.owner().reader_ref()?.get_ref().get_ref().len()
         };
         xls::workbook(out, root, sheet_settings, source, layout, book, sheets)?;
+        xls::filters::emit(out, book, filters, source);
     }
     // firstSheet is a catalog position. Emit it only after creating
     // all tabs, and keep workbook assignments separate from metadata.
@@ -2301,6 +2331,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         ));
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
+        ));
+    }
     #[cfg(feature = "xlsb")]
     if out.format == FileFormat::Xlsb {
         out.xlsb_styles

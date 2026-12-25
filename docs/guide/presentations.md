@@ -326,8 +326,8 @@ and `autoFit=none` turns that off. These are the two supported modes.
 Set an offset shadow on a shape, line or picture with
 `shadow=#336699-0-30-5-40` for zero blur, a 30-degree angle, a distance of
 5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
-to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
-name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+to remove it. A color alone can be `RRGGBB`, `#RRGGBBAA`, `AARRGGBB` or a slide
+scheme name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
 
 ### Shape fills in PPT
 

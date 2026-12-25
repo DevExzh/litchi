@@ -49,7 +49,7 @@ pub(super) fn text<'n>(node: &'n Node<'_>) -> Result<Option<Cow<'n, str>>> {
         Value::Cell(cell) => Some(Cow::Owned(cell.text()?)),
         Value::Hyperlink(link) => Some(Cow::Borrowed(link.link().text())),
         Value::Sdt(block) => match block.indexed()?.content_control() {
-            Some(control) => Some(Cow::Owned(super::control::text(&control)?)),
+            Some(control) => Some(Cow::Owned(control.text()?)),
             None => None,
         },
         Value::Equation(block) => equation_latex(block)?.map(Cow::Owned),
@@ -1176,7 +1176,7 @@ fn picture_value<'a>(
 
 /// A comment's text: its paragraphs' text, one per line, as the document
 /// text separates body paragraphs.
-fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
+pub(super) fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
     let blocks = comment.blocks()?;
     let mut text = String::new();
     for (index, paragraph) in blocks

@@ -131,6 +131,17 @@ fn series_colors_replace_insert_and_clear_fills() {
     let text = String::from_utf8_lossy(replaced.xml_bytes()).into_owned();
     assert!(text.contains(r#"<a:srgbClr val="00FF00"><a:alpha val="50196"/></a:srgbClr>"#));
     assert_eq!(text.matches("solidFill>").count(), 2, "{text}");
+    // The same color keeps a transparency that the 256 steps cannot hold.
+    let exact = text.replace("50196", "50000");
+    for (color, value) in [("8000FF00", "50000"), ("8100FF00", "50588")] {
+        let mut edit = Package::from_xml(exact.as_bytes()).unwrap().edit();
+        edit.set_series_color(0, Some(color.parse().unwrap()))
+            .unwrap();
+        assert_eq!(
+            edit.commit().unwrap().package().xml_bytes(),
+            exact.replace("50000", value).as_bytes()
+        );
+    }
     let mut edit = replaced.edit();
     edit.set_series_color(0, None).unwrap();
     assert!(

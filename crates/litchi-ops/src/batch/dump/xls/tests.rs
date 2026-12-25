@@ -166,7 +166,7 @@ fn split_print_settings_cannot_displace_layout_at_the_history_limit() {
     let original = out.items.len();
     plan(&mut out, 0, lock(), Props::new(), sheets);
     assert_eq!(out.items.len(), original + 52);
-    assert!(super::super::replay_cost::exceeded(&out.items, 0, 0).is_none());
+    assert!(super::super::replay_cost::exceeded(&out.items, 0, 0, &mut None).is_none());
     assert_eq!(out.warnings.len(), 1);
     assert!(out.warnings[0].message().contains("replay history"));
 }
@@ -199,7 +199,7 @@ fn runs_yield_to_print_names_protection_and_workbook_properties() {
         Props::new().with(Key::wire("numberformat"), "0.00"),
     );
     out.set("/sheet[1]", Props::new().with(Key::wire("merge"), "E1:F1"));
-    assert!(exceeded(&out.items, 0, 0).is_none());
+    assert!(exceeded(&out.items, 0, 0, &mut None).is_none());
     let metadata = Props::new().with(Key::wire("extended.company"), "Company");
     let (trailing, keys) = super::plan(
         &mut out,
@@ -214,7 +214,7 @@ fn runs_yield_to_print_names_protection_and_workbook_properties() {
     assert_eq!((trailing, keys), (202, 1));
     assert_eq!(out.warnings.len(), 1);
     assert_eq!(out.warnings[0].property_wire(), Some("runs"));
-    assert!(exceeded(&out.items, 0, keys).is_none());
+    assert!(exceeded(&out.items, 0, keys, &mut None).is_none());
     let count = |key| out.items.iter().filter(|item| assigns(item, key)).count();
     assert_eq!(count("runs"), 0);
     for key in ["value", "printArea", "protect"] {
@@ -324,6 +324,40 @@ fn runs_yield_to_pictures_before_sheet_protection() {
         assert!(assigns(&out.items[end - 2], "src"));
         assert!(assigns(&out.items[end - 3], "src"));
     }
+}
+
+#[test]
+fn oversized_picture_does_not_displace_runs() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==").unwrap();
+    png.resize(3 * 1024 * 1024, 0);
+    let file = crate::create(FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    format!("data:image/png;base64,{}", STANDARD.encode(png)),
+                )
+                .prop(Key::wire("anchor"), "C2"),
+        )
+        .unwrap()
+        .file;
+    let crate::File::Xls(book) = &file else {
+        panic!()
+    };
+    let mut out = Out::new(FileFormat::Xls);
+    out.xls_runs.present = true;
+    assert!(!super::super::xls_pictures::emit(
+        &mut out, book, 1, 0, 0, 0
+    ));
+    assert_eq!(out.warnings.len(), 1);
+    assert!(
+        out.warnings[0]
+            .message()
+            .contains("pictures beyond replay limits")
+    );
 }
 
 #[test]

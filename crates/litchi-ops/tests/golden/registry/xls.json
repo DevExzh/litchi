@@ -430,6 +430,13 @@
           "set": true,
           "get": true
         },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "clearable": true,
@@ -1110,6 +1117,45 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "font.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.horizontal": {
+          "type": "enum",
+          "values": [
+            "general",
+            "left",
+            "center",
+            "right",
+            "fill",
+            "justify",
+            "centerContinuous",
+            "distributed"
+          ],
+          "valueAliases": {
+            "centeracrossselection": "centerContinuous"
+          },
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -2564,14 +2610,15 @@
         },
         "criteria0": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLS auto-filter column criteria",
-            "reason": "XLS auto-filter column criteria (AutoFilter/AutoFilter12 records) are kept but not authored; the filter range is"
-          }
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "reapply": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
