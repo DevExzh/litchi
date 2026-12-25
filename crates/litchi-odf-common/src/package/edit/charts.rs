@@ -16,7 +16,7 @@ use quick_xml::{
     name::ResolveResult,
 };
 use soapberry_zip::RegeneratedEntry;
-use std::collections::HashSet;
+use std::{collections::HashSet, ops::Range};
 
 /// Append chart parts and return the package bytes and allocated object directories.
 ///
@@ -30,30 +30,29 @@ pub fn append_charts(
     limits: crate::XmlStreamLimits,
 ) -> Result<(Vec<u8>, Vec<String>)> {
     let package = source.package()?;
-    let files = package.files()?;
-    let used: HashSet<_> = files
+    // Number the new objects after the highest one in use.
+    let mut serial = package
+        .files()?
         .iter()
         .map(String::as_str)
         .chain(package.manifest().paths())
-        .map(|p| p.split('/').next().unwrap_or_default())
-        .collect();
+        .filter_map(|p| {
+            let number = p.strip_prefix("Object ")?.split('/').next()?;
+            number.parse::<u32>().ok()
+        })
+        .max()
+        .map_or(0, u64::from);
     let mut paths = Vec::new();
     let mut entries = String::new();
     let mut additions = Vec::new();
-    let mut serial = 0;
     let mut remaining = MAX_ADDITION_BYTES;
     for &xml in charts {
         remaining = remaining.checked_sub(xml.len()).ok_or_else(|| {
             Error::InvalidFormat("chart additions exceed the package limit".into())
         })?;
         crate::chart::read(xml, limits)?;
-        let path = loop {
-            serial += 1;
-            let name = format!("Object {serial}");
-            if !used.contains(name.as_str()) {
-                break name;
-            }
-        };
+        serial += 1;
+        let path = format!("Object {serial}");
         for (suffix, media) in [("", ODF_CHART), ("content.xml", "text/xml")] {
             entries.push_str(&format!(r#"<m:file-entry xmlns:m="{MANIFESTNS}" m:full-path="{path}/{suffix}" m:media-type="{media}"/>"#));
         }
@@ -121,6 +120,33 @@ fn attribute(
     Ok(None)
 }
 
+/// Visit every start tag and return the extents of the elements it picks.
+#[inline(never)]
+fn elements(
+    xml: &[u8],
+    pick: &mut dyn FnMut(&NsReader<&[u8]>, &BytesStart<'_>) -> Result<bool>,
+) -> Result<Vec<Range<usize>>> {
+    let mut reader = NsReader::from_reader(xml);
+    let mut picked = Vec::new();
+    loop {
+        let start = reader.buffer_position() as usize;
+        let event = reader.read_event().map_err(|_| malformed())?;
+        let full = matches!(event, Event::Start(_));
+        match event {
+            Event::Start(tag) | Event::Empty(tag) => {
+                if pick(&reader, &tag)? {
+                    if full {
+                        reader.read_to_end(tag.name()).map_err(|_| malformed())?;
+                    }
+                    picked.push(start..reader.buffer_position() as usize);
+                }
+            },
+            Event::Eof => return Ok(picked),
+            _ => {},
+        }
+    }
+}
+
 /// Drop chart directories and previews that nothing refers to any more, after
 /// their host frames are gone. Each chart is its content path and its preview.
 ///
@@ -170,34 +196,24 @@ pub fn remove_chart_parts(
     let files = package.files()?;
     let all = objects.clone();
     // A preview and its object can be shared independently, even across sheets.
-    for part in files
-        .iter()
-        .filter(|p| p.ends_with(".xml") && !p.starts_with("META-INF/") && owner(&all, p).is_none())
-    {
-        let xml = package.get_file(part)?;
-        let mut reader = NsReader::from_reader(xml.as_slice());
-        loop {
-            match reader.read_event().map_err(|_| malformed())? {
-                Event::Start(tag) | Event::Empty(tag) => {
-                    let Some(href) = attribute(&reader, &tag, XLINKNS, b"href")? else {
-                        continue;
-                    };
-                    let href = href.split(['#', '?']).next().unwrap_or_default();
-                    let relative = match part.rsplit_once('/') {
-                        Some((base, _)) => format!("{base}/{href}"),
-                        None => href.to_owned(),
-                    };
-                    if let Ok(target) = resolve_package_path(&relative) {
-                        if let Some(used) = owner(&objects, &target) {
-                            objects.swap_remove(used);
-                        }
-                        images.retain(|image| *image != target);
-                    }
-                },
-                Event::Eof => break,
-                _ => {},
-            }
+    for part in &files {
+        if !part.ends_with(".xml") || part.starts_with("META-INF/") || owner(&all, part).is_some() {
+            continue;
         }
+        let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
+        elements(&package.get_file(part)?, &mut |reader, tag| {
+            let Some(href) = attribute(reader, tag, XLINKNS, b"href")? else {
+                return Ok(false);
+            };
+            let href = href.split(['#', '?']).next().unwrap_or_default();
+            if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
+                if let Some(used) = owner(&objects, &target) {
+                    objects.swap_remove(used);
+                }
+                images.retain(|image| *image != target);
+            }
+            Ok(false)
+        })?;
     }
     if objects.is_empty() && images.is_empty() {
         return Ok(source.as_bytes().to_vec());
@@ -209,32 +225,16 @@ pub fn remove_chart_parts(
         .filter(|p| remove(p))
         .collect();
     let raw = package.get_file(ODF_MANIFEST)?;
-    let mut reader = NsReader::from_reader(raw.as_slice());
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(raw.len());
     let mut from = 0;
-    loop {
-        let start = reader.buffer_position() as usize;
-        let (ns, event) = reader.read_resolved_event().map_err(|_| malformed())?;
-        let full = matches!(event, Event::Start(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag)
-                if tag.local_name().as_ref() == b"file-entry"
-                    && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == MANIFESTNS.as_bytes()) =>
-            {
-                if attribute(&reader, &tag, MANIFESTNS, b"full-path")?
-                    .as_deref()
-                    .is_some_and(remove)
-                {
-                    if full {
-                        reader.read_to_end(tag.name()).map_err(|_| malformed())?;
-                    }
-                    out.extend_from_slice(&raw[from..start]);
-                    from = reader.buffer_position() as usize;
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
+    for entry in elements(&raw, &mut |reader, tag| {
+        Ok(tag.local_name().as_ref() == b"file-entry"
+            && attribute(reader, tag, MANIFESTNS, b"full-path")?
+                .as_deref()
+                .is_some_and(remove))
+    })? {
+        out.extend_from_slice(&raw[from..entry.start]);
+        from = entry.end;
     }
     out.extend_from_slice(&raw[from..]);
     preserve(source, ODF_MANIFEST, out, false, Vec::new(), Some(&omitted)).ok_or_else(|| {
