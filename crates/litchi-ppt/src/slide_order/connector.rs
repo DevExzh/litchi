@@ -18,6 +18,9 @@ pub enum ConnectionSite {
     Auto,
     /// Move the endpoint to this zero-based site when its position is known.
     Index(u32),
+    /// The same for a connector without an earlier endpoint: use a facing edge
+    /// when the position of the site is not known, and store the number.
+    New(u32),
     /// Retain the previous site if available, falling back to a facing edge.
     Carried(u32),
     /// Retain the drawn point and store this zero-based site.

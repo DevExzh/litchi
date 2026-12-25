@@ -336,6 +336,7 @@ impl Request {
                 Site::Fixed(idx.unwrap_or(0))
             } else {
                 match (self.indices[i], old[i]) {
+                    (Some(n), _) if own.is_none() => Site::New(n),
                     (Some(n), _) => Site::Index(n),
                     (None, Some((_, n))) => Site::Carried(n),
                     _ => Site::Auto,

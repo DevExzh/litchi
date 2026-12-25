@@ -4,11 +4,15 @@ use super::{Code, props, set, wire_entries};
 use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{BatchItem, BatchMode, File, Props};
 
-const LINK: &str = "/slide[1]/connector[1]";
+pub(super) const LINK: &str = "/slide[1]/connector[1]";
 /// A native unit is an eighth of a point.
-const UNIT: f64 = 0.125;
+pub(super) const UNIT: f64 = 0.125;
 
-fn add(parent: &str, kind: &'static str, values: &[(&'static str, String)]) -> BatchItem<'static> {
+pub(super) fn add(
+    parent: &str,
+    kind: &'static str,
+    values: &[(&'static str, String)],
+) -> BatchItem<'static> {
     let mut item = BatchItem::new("add");
     item.parent = Some(parent.to_owned().into());
     item.kind = Some(kind.into());
@@ -16,7 +20,7 @@ fn add(parent: &str, kind: &'static str, values: &[(&'static str, String)]) -> B
     item
 }
 
-fn frame(x: f64, y: f64, width: f64, height: f64) -> Vec<(&'static str, String)> {
+pub(super) fn frame(x: f64, y: f64, width: f64, height: f64) -> Vec<(&'static str, String)> {
     [("x", x), ("y", y), ("width", width), ("height", height)]
         .map(|(key, value)| (key, format!("{value}pt")))
         .into()
@@ -37,7 +41,7 @@ fn points(value: &str) -> f64 {
 }
 
 /// The drawn ends of a connector.
-fn ends(file: &File) -> [[f64; 2]; 2] {
+pub(super) fn ends(file: &File) -> [[f64; 2]; 2] {
     let line = props(file, LINK);
     let [x, y, width, height] = ["x", "y", "width", "height"].map(|key| points(&line[key]));
     let flag = |key: &str| {

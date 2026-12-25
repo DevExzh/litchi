@@ -169,6 +169,8 @@ IDs and indices through `startShape`, `endShape`, `startIdx` and `endIdx`.
 Rectangles, ellipses, diamonds, triangles, donuts and right brackets number
 their sites as in PPTX. All other presets, such as stars and trapezoids, take
 the four edges of their frame: 0 is the top, 1 the left, 2 the bottom and 3 the right.
+A higher number is stored as given: a new connector then ends at the facing edge,
+and an existing end stays in place.
 Moving or resizing a target updates the attached end. Set `from=none` or
 `to=none` to free an end. When adding a line with only one target, supply
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection

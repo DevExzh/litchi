@@ -216,13 +216,16 @@ fn donor(
     let mut edit = made.package().edit().map_err(|_| None)?;
     let mut taken = None;
     let made = (|| {
-        for (at, drawing) in drawings.into_iter().enumerate() {
+        for (at, mut drawing) in drawings.into_iter().enumerate() {
             taken = Some(at);
             edit.draft_shapes_for(presentation, drawing.slide)?;
+            // The copy is mirrored when it is attached.
+            if drawing.attachment.take().is_some() {
+                drawing.values.flips = [None; 2];
+            }
             Drawing {
                 slide: Position::new(0),
                 order: None,
-                attachment: None,
                 ..drawing
             }
             .stage(&mut edit)?;
@@ -271,7 +274,7 @@ impl Page {
     }
 
     /// The drawing that a connector end names. A path that needs more than
-    /// the positions on this slide is looked up in the file, which does not
+    /// the positions on this slide, or its last drawing of a kind, is looked up in the file, which does not
     /// have the additions.
     fn find(&self, file: &Ppt, path: &str) -> Option<ShapeRef> {
         let position = || {
@@ -280,7 +283,16 @@ impl Page {
             let element = [Kind::Shape, Kind::Picture, Kind::Group, Kind::Table]
                 .into_iter()
                 .find(|kind| kind.name() == name)?;
-            let at = at.parse::<usize>().ok()?.checked_sub(1)?;
+            let at = if at == "last()" {
+                let same = self
+                    .shapes
+                    .iter()
+                    .filter(|(kind, _)| *kind == Some(element));
+                same.count()
+            } else {
+                at.parse().ok()?
+            };
+            let at = at.checked_sub(1)?;
             (slide.parse::<usize>().ok()?.checked_sub(1)? == self.slide.get())
                 .then_some((element, at))
         };

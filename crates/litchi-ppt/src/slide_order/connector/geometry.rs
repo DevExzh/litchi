@@ -190,7 +190,10 @@ impl Frame {
         let direction = match site {
             Fixed(i) => return (i, None),
             Carried(i) if i as usize >= sites.len() => return self.site(Auto, other),
-            Carried(i) | Index(i) => return (i, sites.get(i as usize).map(|p| self.point(*p))),
+            New(i) if i as usize >= sites.len() => return (i, self.site(Auto, other).1),
+            Carried(i) | Index(i) | New(i) => {
+                return (i, sites.get(i as usize).map(|p| self.point(*p)));
+            },
             Center => return (0, Some(self.center)),
             Top => RECT[0],
             Left => RECT[1],
