@@ -211,3 +211,21 @@ fn dumps_of_edited_marks_replay() {
         assert!(text(next.file(), paragraph).contains(edited));
     }
 }
+
+/// A note whose font shares its name with another font of the file cannot
+/// replay; the body still does.
+#[test]
+fn a_note_with_an_ambiguous_font_does_not_stop_the_dump() {
+    let file = word("ole/doc/picture.doc");
+    let file = file
+        .add("/body/p[1]", node("endnote", &[("text", "Note")]))
+        .unwrap()
+        .file;
+    let dump = file.dump().unwrap();
+    assert!(!dump.items().is_empty());
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("headers and footers"))
+    );
+}

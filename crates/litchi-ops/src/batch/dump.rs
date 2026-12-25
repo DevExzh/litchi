@@ -282,7 +282,14 @@ impl File {
             file => file,
         } {
             doc::lists::emit(&mut out, doc)?;
-            doc_fonts(&mut out, doc)?;
+            // The text of headers and notes can name fonts that do not replay
+            // beside those of the body.
+            match doc_fonts(&mut out, doc) {
+                Err(error) if doc_marks && error.code() == Code::UnsupportedCapability => {
+                    return self.dump_with(doc_styles, false);
+                },
+                result => result?,
+            }
             doc::settings(&mut out, doc);
             if !doc::marks::finish(&mut out) {
                 return self.dump_with(doc_styles, false);

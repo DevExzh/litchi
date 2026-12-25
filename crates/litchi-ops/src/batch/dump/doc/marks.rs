@@ -334,7 +334,7 @@ fn pieces(
                         };
                         clear(&read::visible(&field.instruction))
                             && !field.instruction.contains('\u{13}')
-                            && !field.instruction.trim().is_empty()
+                            && !read::visible(&field.instruction).trim().is_empty()
                             && field.result.as_deref().is_none_or(clear)
                     });
                     match simple {
@@ -606,7 +606,7 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
     if marks.skip {
         warn(
             out,
-            "dump skipped DOC fields, links, notes, page breaks, headers and footers to keep replay within its limits",
+            "dump skipped DOC fields, links, notes, page breaks, headers and footers, which cannot replay with this body",
         );
         return true;
     }
