@@ -1416,7 +1416,10 @@ fn flag(xml: &str, tag: &str) -> Option<bool> {
         return None;
     }
     let element = &rest[..rest.find('>').unwrap_or(rest.len())];
-    Some(!matches!(attribute(element, "val"), Some("0" | "false")))
+    Some(!matches!(
+        attribute(element, "val"),
+        Some("0" | "false" | "none")
+    ))
 }
 
 fn xml_color(xml: &str) -> Option<Color> {
@@ -1485,8 +1488,33 @@ fn differential(
         || source.alignment.is_some()
         || source.protection.is_some()
         || !source.extensions.is_empty()
-        || (source.font.is_some() && dxf == crate::sheet::model::Dxf::default());
+        || (source.font.is_some() && dxf == crate::sheet::model::Dxf::default())
+        || source
+            .font
+            .as_ref()
+            .is_some_and(|font| partial_font(&String::from_utf8_lossy(font.raw_xml())))
+        || source.fill.as_ref().is_some_and(|fill| {
+            let xml = String::from_utf8_lossy(fill.raw_xml()).into_owned();
+            xml.contains("<gradientFill")
+                || !matches!(attribute(&xml, "patternType"), None | Some("solid"))
+        });
     (dxf, omitted)
+}
+
+/// Whether a differential font sets something the model has no place for.
+fn partial_font(xml: &str) -> bool {
+    xml.split('<').skip(1).any(|tag| {
+        let name = tag.split([' ', '/', '>']).next().unwrap_or_default();
+        match name {
+            // A closing tag, or one of the flags and colors `differential`
+            // reads.
+            "" | "font" | "b" | "i" | "strike" | "color" => false,
+            "u" => !matches!(attribute(tag, "val"), None | Some("single" | "none")),
+            "vertAlign" => attribute(tag, "val") != Some("baseline"),
+            // Excel writes the flags a style clears too.
+            _ => !matches!(attribute(tag, "val"), Some("0" | "false")),
+        }
+    })
 }
 
 fn ranges_of<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<Range> {
@@ -1607,7 +1635,7 @@ fn read_features(
     };
     enum Projected {
         Classic(ConditionalFormat),
-        Icons(litchi_xlsb::conditional_formatting::Formatting),
+        Visual(litchi_xlsb::conditional_formatting::Formatting),
     }
     let mut cf_index = 0;
     let mut projected = Vec::new();
@@ -1623,24 +1651,39 @@ fn read_features(
                 rule.rule_type,
                 Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)
             ) {
+                use litchi_xlsx::authoring::VisualRule;
+                use litchi_xlsx::conditional_formatting::{Association, Payload};
+                let extends =
+                    matches!(rule.extension_association, Association::EnhancesCore { .. });
+                let visual = match &rule.payload {
+                    Some(Payload::IconSet(set)) => Some(VisualRule::IconSet(set.clone())),
+                    Some(Payload::ColorScale(scale)) => Some(VisualRule::ColorScale(scale.clone())),
+                    Some(Payload::DataBar(bar)) => Some(VisualRule::DataBar(bar.clone())),
+                    _ => None,
+                };
                 if rules.to_xlsb
-                    && let Some(litchi_xlsx::conditional_formatting::Payload::IconSet(set)) =
-                        &rule.payload
+                    && !extends
+                    && let Some(visual) = visual
                     && let Some(group) =
-                        crate::sheet::xlsb::rules::icons(set, &ranges, rule.stop_if_true)
+                        crate::sheet::xlsb::visual::to_binary(&visual, &ranges, rule.stop_if_true)
                 {
+                    if matches!(visual, VisualRule::DataBar(_)) {
+                        // BIFF12 keeps the Office 2007 form of a data bar.
+                        recorder.degraded(
+                            Category::ConditionalFormatting,
+                            location,
+                            Reason::Approximated,
+                        )?;
+                    }
                     projected.push((
                         rule.priority.unwrap_or(i32::MAX),
                         cf_index - 1,
-                        Projected::Icons(group),
+                        Projected::Visual(group),
                     ));
                     continue;
                 }
                 // x14 may supply additional properties of the same lost core rule.
-                if !matches!(
-                    rule.extension_association,
-                    litchi_xlsx::conditional_formatting::Association::EnhancesCore { .. }
-                ) {
+                if !extends {
                     let owner = ranges.first().map_or(location, |r| Location::Range {
                         sheet: index,
                         first_row: r.first_row,
@@ -1670,16 +1713,27 @@ fn read_features(
                         .unwrap_or_default(),
                     formulas,
                 },
-                Some(Kind::Expression) if complete && formulas.len() == 1 => CfRule::Expression(
-                    formulas
-                        .into_iter()
-                        .next()
-                        .unwrap_or(crate::sheet::formula::Expr::Missing),
-                ),
                 Some(Kind::Top10) => CfRule::Top {
                     top: !rule.bottom,
                     percent: rule.percent,
                     rank: u16::try_from(rule.rank.unwrap_or(10)).unwrap_or(u16::MAX),
+                },
+                // Excel stores the test of its named kinds, such as "contains
+                // text" or "is blank", as an ordinary formula.
+                Some(kind) if complete && formulas.len() == 1 => {
+                    if kind != Kind::Expression {
+                        recorder.degraded(
+                            Category::ConditionalFormatting,
+                            location,
+                            Reason::Approximated,
+                        )?;
+                    }
+                    CfRule::Expression(
+                        formulas
+                            .into_iter()
+                            .next()
+                            .unwrap_or(crate::sheet::formula::Expr::Missing),
+                    )
                 },
                 _ => {
                     recorder.dropped(
@@ -1696,24 +1750,16 @@ fn read_features(
                     .get(*position as usize)
                     .cloned()
                     .unwrap_or_default(),
-                Some(DifferentialRef::Inline(inline)) => {
-                    let (style, omitted) = differential(inline);
-                    // Keep the test even when an inline theme or number format
-                    // cannot be represented by the XLSB differential writer.
-                    if rules.to_xlsb && crate::sheet::xls::binary_styles::style(&style).is_none() {
-                        (Default::default(), true)
-                    } else {
-                        (style, omitted)
-                    }
-                },
+                Some(DifferentialRef::Inline(inline)) => differential(inline),
                 None => Default::default(),
             };
-            if rules.to_xlsb && omitted && style == crate::sheet::model::Dxf::default() {
-                recorder.degraded(
-                    Category::ConditionalFormatting,
-                    location,
-                    Reason::NotRepresentable,
-                )?;
+            if rules.to_xlsb && omitted {
+                let reason = if style == crate::sheet::model::Dxf::default() {
+                    Reason::NotRepresentable
+                } else {
+                    Reason::Approximated
+                };
+                recorder.degraded(Category::ConditionalFormatting, location, reason)?;
             }
             projected.push((
                 rule.priority.unwrap_or(i32::MAX),
@@ -1735,6 +1781,7 @@ fn read_features(
         // Keep the source ordinal so filtering an unresolved formula
         // cannot move another rule across an icon set.
         data.priorities.resize(cf_index, 0);
+        data.styles_checked = true;
     }
     for (position, (_, ordinal, rule)) in projected.into_iter().enumerate() {
         let priority = (position + 1) as u32;
@@ -1746,9 +1793,9 @@ fn read_features(
                 retained.push(ordinal);
                 sheet.conditional_formats.push(test);
             },
-            Projected::Icons(mut group) => {
+            Projected::Visual(mut group) => {
                 group.rules[0].priority = priority;
-                data.icons.push(group);
+                data.visuals.push(group);
             },
         }
     }

@@ -250,6 +250,7 @@ pub(crate) fn read(
     let mut storage = Vec::new();
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
     let mut parts = None;
+    let mut differentials = None;
     use litchi_xlsx::calculation_properties::Mode;
     objects.set_calculation_mode(match source.calc().mode() {
         litchi_xlsb::calc::Mode::Manual => Mode::Manual,
@@ -731,7 +732,18 @@ pub(crate) fn read(
         }
         let location = Location::Sheet { sheet: index };
         if projection.is_some() {
-            super::rules::read(worksheet, index, &mut sheet, recorder)?;
+            super::rules::read(
+                worksheet,
+                index,
+                &mut sheet,
+                (target == FileFormat::Xlsx).then_some(&mut objects),
+                || {
+                    differentials
+                        .get_or_insert_with(|| super::rules::differentials(source))
+                        .clone()
+                },
+                recorder,
+            )?;
         } else {
             if !worksheet.data_validations().is_empty() {
                 recorder.dropped(Category::DataValidation, location, Reason::NotYetSupported)?;

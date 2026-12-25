@@ -403,6 +403,48 @@ pub(crate) fn read_differentials(
     .collect()
 }
 
+/// Positions of the differential formats of a styles stream that
+/// [`DifferentialStyle::parse`] reads only in part.
+pub(crate) fn partial_differentials(
+    styles: &[u8],
+    limits: crate::raw::Limits,
+) -> Result<Vec<usize>> {
+    let formats = crate::cell_values::resources::collection(
+        styles,
+        kind::BEGIN_DXFS,
+        kind::END_DXFS,
+        kind::DXF,
+        limits,
+    )?;
+    let partial = |payload: &[u8]| {
+        let mut rest = payload.get(6..).unwrap_or_default();
+        while let [k0, k1, s0, s1, ..] = rest {
+            let size = usize::from(u16::from_le_bytes([*s0, *s1]));
+            let Some(data) = rest.get(4..size) else {
+                return true;
+            };
+            let known = match u16::from_le_bytes([*k0, *k1]) {
+                FOREGROUND | BACKGROUND | FONT_COLOR => data.first().is_some_and(|t| t >> 1 == 2),
+                FILL_PATTERN => data.first() == Some(&1),
+                FONT_NAME | FONT_BOLD | FONT_UNDERLINE | FONT_ITALIC | FONT_STRIKE
+                | FONT_HEIGHT => true,
+                _ => false,
+            };
+            if !known {
+                return true;
+            }
+            rest = &rest[size..];
+        }
+        false
+    };
+    Ok(formats
+        .iter()
+        .enumerate()
+        .filter(|(_, payload)| partial(payload))
+        .map(|(index, _)| index)
+        .collect())
+}
+
 /// The classic conditional formats of a worksheet, in stream order.
 pub(crate) fn classic(formats: Vec<Formatting>) -> Vec<Formatting> {
     formats

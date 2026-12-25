@@ -105,16 +105,14 @@ fn reversed_icons_hide_values_and_preserve_strict_thresholds() {
     let xls = edit.commit().unwrap();
     let converted = binary(xls.patch().after());
     assert_eq!(icons(&converted).0, header);
-    // The outbound adapters currently omit this visual rule. Neither
-    // destination may silently claim it was preserved.
-    for target in [FileFormat::Xlsx, FileFormat::Xls] {
-        let result = convert(&converted, target, &Options::new()).unwrap();
-        assert_eq!(result.report.converted(Category::ConditionalFormatting), 0);
-        assert!(
-            result
-                .report
-                .findings_in(Category::ConditionalFormatting)
-                .any(|f| f.severity == Severity::Dropped)
-        );
-    }
+    // The set, its order, its hidden values and its strict threshold reach
+    // XLSX and return to the binary form unchanged.
+    let result = convert(&converted, FileFormat::Xlsx, &Options::new()).unwrap();
+    let mut findings = result.report.findings_in(Category::ConditionalFormatting);
+    assert!(findings.next().is_none());
+    assert_eq!(icons(&binary(&result.output)), icons(&converted));
+    // The XLS writer has no visual rules yet, and says so.
+    let result = convert(&converted, FileFormat::Xls, &Options::new()).unwrap();
+    let mut findings = result.report.findings_in(Category::ConditionalFormatting);
+    assert_eq!(findings.next().unwrap().severity, Severity::Dropped);
 }

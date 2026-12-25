@@ -67,10 +67,14 @@ pub(super) fn repeating_sections(
 pub(crate) struct SheetStorage {
     /// The first blank stays in the grid. Longer runs also record their last column.
     pub(crate) blanks: Vec<(usize, u32)>,
-    /// Icon sets interleaved with classic rules by worksheet priority.
-    pub(crate) icons: Vec<litchi_xlsb::conditional_formatting::Formatting>,
-    /// The priority of each source rule on a sheet with icon sets.
+    /// Color scales, data bars and icon sets interleaved with classic rules
+    /// by worksheet priority.
+    pub(crate) visuals: Vec<litchi_xlsb::conditional_formatting::Formatting>,
+    /// The priority of each source rule on a sheet with visual rules.
     pub(crate) priorities: Vec<u32>,
+    /// Whether the reader reported what the model lacks of each differential
+    /// format.
+    pub(crate) styles_checked: bool,
     /// Already rendered scalar formulas for the XLSB compiler.
     pub(crate) binary_formulas: Vec<(usize, String)>,
     #[cfg(feature = "ods")]

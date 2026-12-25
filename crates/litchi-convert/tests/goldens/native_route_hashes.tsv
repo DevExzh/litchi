@@ -55,7 +55,7 @@ pptx	ppt	powerpoint-navigation-review	24064	d61656a68b2e7698
 pptx	ppt	powerpoint-text-table	19968	f22a5712f1f9c578
 pptx	ppt	powerpoint-visual-objects	121856	93df912378429415
 xls	xlsb	excel-chart-families	64437	8eb31de9b29fb99a
-xls	xlsb	excel-conditional-drawings	7812	6587c34ce44782b4
+xls	xlsb	excel-conditional-drawings	7919	2b0b601ad3f7272a
 xls	xlsb	excel-connections	6776	c0f64649201e1fc9
 xls	xlsb	excel-date1904-breaks	6352	ea2c58cb432c0a64
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
@@ -87,7 +87,7 @@ xls	xlsx	excel-revisions	5395	5a10b3a6b395a3e7
 xls	xlsx	excel-values-formulas-chart	9341	f0b32e3b5d192568
 xls	xlsx	excel-visual-analytics	6778	fe43e472903a678f
 xlsb	xls	excel-chart-families	18944	24603f767ffdd0c3
-xlsb	xls	excel-conditional-drawings	5120	e86b1b18c2eb4ced
+xlsb	xls	excel-conditional-drawings	5632	3c7f03bc152202c8
 xlsb	xls	excel-connections	5120	7606c7b6c084c787
 xlsb	xls	excel-date1904-breaks	5632	f3305402939139d9
 xlsb	xls	excel-encrypted	error	the source is encrypted and requires a password or decryption support
@@ -100,10 +100,10 @@ xlsb	xls	excel-metadata	7680	9c9a09327ef8d620
 xlsb	xls	excel-pivot-controls	7168	24dee33ee0efab52
 xlsb	xls	excel-recorded-macro	4096	224daf1aea128893
 xlsb	xls	excel-revisions	4608	903facc130574a5e
-xlsb	xls	excel-values-formulas-chart	7680	64f87f9cf43c6982
+xlsb	xls	excel-values-formulas-chart	7680	3ac73166b39d9f59
 xlsb	xls	excel-visual-analytics	7168	fcfd931f3c4c027d
 xlsb	xlsx	excel-chart-families	14782	c57a233d261a9abc
-xlsb	xlsx	excel-conditional-drawings	4069	d43f508da8318382
+xlsb	xlsx	excel-conditional-drawings	4733	023765bb3ce444dd
 xlsb	xlsx	excel-connections	4539	9e4958bdaf21acfa
 xlsb	xlsx	excel-date1904-breaks	4440	c5848c15b531354a
 xlsb	xlsx	excel-encrypted	error	the source is encrypted and requires a password or decryption support
@@ -116,7 +116,7 @@ xlsb	xlsx	excel-metadata	7910	2619ca35e1e59a03
 xlsb	xlsx	excel-pivot-controls	6019	7490ba076007788f
 xlsb	xlsx	excel-recorded-macro	3670	5222798dd5c3b0ca
 xlsb	xlsx	excel-revisions	4149	62bd083e13b699e8
-xlsb	xlsx	excel-values-formulas-chart	5853	4dc62380c53df862
+xlsb	xlsx	excel-values-formulas-chart	5986	54ab5d9b112641a4
 xlsb	xlsx	excel-visual-analytics	5516	8dd379bfea2859b2
 xlsx	xls	excel-chart-families	18432	78ac39592779b242
 xlsx	xls	excel-conditional-drawings	5632	e8d515756c156547
@@ -134,7 +134,7 @@ xlsx	xls	excel-values-formulas-chart	7680	ae4f729d93447b23
 xlsx	xls	excel-visual-analytics	7168	e7fc7ff50d7db76b
 xlsx	xls	excel-visual-analytics-strict	7168	62436a09804cb9ed
 xlsx	xlsb	excel-chart-families	22456	6e6a6f820a69908c
-xlsx	xlsb	excel-conditional-drawings	6210	3795081fb693fe3c
+xlsx	xlsb	excel-conditional-drawings	6319	e96d063b9d3105d0
 xlsx	xlsb	excel-connections	6820	db7844d20521c312
 xlsx	xlsb	excel-date1904-breaks	6352	5020bf217572f8c3
 xlsx	xlsb	excel-encrypted	error	the source is encrypted and requires a password or decryption support

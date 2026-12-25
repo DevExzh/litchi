@@ -55,9 +55,10 @@ fn threshold(t: &src::Threshold) -> Result<cf::Value, Reason> {
     })
 }
 
-pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<VisualRule, Reason> {
+/// The core icon sets in the order of their BIFF codes.
+pub(in crate::sheet) const SETS: [cf::IconSet; 17] = {
     use cf::IconSet::*;
-    const SETS: [cf::IconSet; 17] = [
+    [
         ThreeArrows,
         ThreeArrowsGray,
         ThreeFlags,
@@ -75,7 +76,10 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<V
         FiveArrowsGray,
         FiveRating,
         FiveQuarters,
-    ];
+    ]
+};
+
+pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<VisualRule, Reason> {
     match source.rule_type {
         src::RuleType::DataBar => {
             let bar = source.data_bar.as_ref().ok_or(Reason::UnreadableSource)?;

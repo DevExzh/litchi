@@ -228,6 +228,23 @@ impl Workbook {
             None => Ok(Vec::new()),
         }
     }
+
+    /// Positions of the differential formats with properties that
+    /// [`DifferentialStyle`] does not hold, such as borders, number formats
+    /// and theme colors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed styles part.
+    pub fn partial_differential_formats(&self) -> Result<Vec<usize>> {
+        match crate::conditional_formatting::edit::styles_part(&self.package)? {
+            Some(styles) => crate::conditional_formatting::edit::partial_differentials(
+                self.package.get_part(&styles)?.blob(),
+                self.raw_limits,
+            ),
+            None => Ok(Vec::new()),
+        }
+    }
 }
 
 /// Targets of the requested worksheet relationship types in stable order.
