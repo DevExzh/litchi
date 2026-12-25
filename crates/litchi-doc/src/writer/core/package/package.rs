@@ -13,8 +13,8 @@ use super::super::{
     codec,
     model::{
         Builder, CharacterFormatting, FloatingAnchorKind, HeaderFooterBlockData, MainReferenceKind,
-        ParagraphFormatting, TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError,
-        WriterShape, contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
+        TextStream, VBA_PROJECT_STORAGE_NAME, WORD_DOCUMENT_CLSID, WriteError, WriterShape,
+        contains_field_character, pack_dttm, utf16_code_unit_len, utf16_units,
     },
 };
 
@@ -567,6 +567,7 @@ impl Builder {
         }
 
         let text_length = current_cp;
+        let last_body_papx = papx_entries.last().map(|entry| entry.2.clone());
 
         footnote_actual_cps.sort_by_key(|&(idx, _)| idx);
         endnote_actual_cps.sort_by_key(|&(idx, _)| idx);
@@ -662,38 +663,19 @@ impl Builder {
         let mut txbx_start_cps: Vec<u32> = Vec::new();
         let mut ccp_txbx = 0u32;
         if !textbox_shapes.is_empty() {
-            let txbx_story_start_cp = current_cp;
-            let fc_story_start = text_fc_start + text_stream.text_len() as u32;
-            for entry in &textbox_shapes {
-                let text = entry.text.as_deref().expect("filtered on text presence");
-                txbx_start_cps.push(current_cp - txbx_story_start_cp);
-                // '\n' (and '\r' / "\r\n") separate plain-text paragraphs.
-                for paragraph in text.replace("\r\n", "\n").replace('\r', "\n").split('\n') {
-                    let para_len = text_stream.append_utf16le(paragraph)?;
-                    text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-                    current_cp += para_len + 1;
-                }
-                // Trailing CR of this text box's text, as Word writes.
-                text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-                current_cp += 1;
-            }
-            // Story-final CR, included in ccpTxbx.
-            text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
-            current_cp += 1;
-            ccp_txbx = current_cp - txbx_story_start_cp;
-            let fc_story_end = text_fc_start + text_stream.text_len() as u32;
-            chpx_entries.push((fc_story_start, fc_story_end, Vec::new()));
-            papx_entries.push((
-                fc_story_start,
-                fc_story_end,
-                codec::build_papx_grpprl(&ParagraphFormatting::default()),
-            ));
-            pieces.push(Piece::new(
-                txbx_story_start_cp,
-                current_cp,
-                fc_story_start,
-                true,
-            ));
+            let texts: Vec<&str> = textbox_shapes
+                .iter()
+                .filter_map(|entry| entry.text.as_deref())
+                .collect();
+            (txbx_start_cps, ccp_txbx) = codec::write_textbox_story(
+                &texts,
+                text_fc_start,
+                &mut text_stream,
+                &mut chpx_entries,
+                &mut papx_entries,
+                &mut pieces,
+                &mut current_cp,
+            )?;
         }
 
         // Build header textbox story (after the main textbox story). Entry
@@ -732,25 +714,15 @@ impl Builder {
         let mut hdr_txbx_start_cps: Vec<u32> = Vec::new();
         let mut ccp_hdr_txbx = 0u32;
         if !header_texts.is_empty() {
-            let hdr_story_start_cp = current_cp;
-            let fc_story_start = text_fc_start + text_stream.text_len() as u32;
-            let (start_cps, ccp) =
-                codec::write_textbox_story_text(&header_texts, &mut text_stream, &mut current_cp)?;
-            hdr_txbx_start_cps = start_cps;
-            ccp_hdr_txbx = ccp;
-            let fc_story_end = text_fc_start + text_stream.text_len() as u32;
-            chpx_entries.push((fc_story_start, fc_story_end, Vec::new()));
-            papx_entries.push((
-                fc_story_start,
-                fc_story_end,
-                codec::build_papx_grpprl(&ParagraphFormatting::default()),
-            ));
-            pieces.push(Piece::new(
-                hdr_story_start_cp,
-                current_cp,
-                fc_story_start,
-                true,
-            ));
+            (hdr_txbx_start_cps, ccp_hdr_txbx) = codec::write_textbox_story(
+                &header_texts,
+                text_fc_start,
+                &mut text_stream,
+                &mut chpx_entries,
+                &mut papx_entries,
+                &mut pieces,
+                &mut current_cp,
+            )?;
         }
 
         let bookmark_tables = Self::build_bookmark_tables(&self.bookmarks, current_cp)?;
@@ -771,10 +743,12 @@ impl Builder {
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
             let fc_trailing_end = fc_trailing + 2;
             chpx_entries.push((fc_trailing, fc_trailing_end, Vec::new()));
+            // Word shows the last body paragraph with the properties of this
+            // mark, and repeats them here.
             papx_entries.push((
                 fc_trailing,
                 fc_trailing_end,
-                codec::build_papx_grpprl(&ParagraphFormatting::default()),
+                last_body_papx.unwrap_or_default(),
             ));
             pieces.push(Piece::new(current_cp, current_cp + 1, fc_trailing, true));
             current_cp += 1;

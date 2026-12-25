@@ -880,6 +880,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Text, links, fields and pictures that Litchi puts into a DOC paragraph no longer end the paragraph in Word, also after find and replace. In documents with headers, notes, comments or text boxes, Word shows the last body paragraph with its own formatting. DOC files edited with an older version show extra paragraphs in Word; the next edit with this version repairs them.
 - An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
 - Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.

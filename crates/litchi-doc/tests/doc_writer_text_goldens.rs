@@ -321,7 +321,7 @@ fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
         (
             "text_boxes",
             text_boxes,
-            "d69c9631c0cc97cceb51f5aaf8f6eed483b76ed802eaa82415a2a5c1245d4220",
+            "60b141c19046045a041a6775cc2d6b7eef8130db3af013a82af9edbee18e19d4",
         ),
         (
             "glossary_document",
