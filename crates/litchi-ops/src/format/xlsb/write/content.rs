@@ -23,21 +23,8 @@ pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeSc
                 .resolve(key.as_str())
                 .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
             if entry.spec.name != "text" {
-                let entry = *entry;
                 entry.prepare(Operation::Set, value, |_, _| Ok(()))?;
-                // XLSB cannot hold every value of the shared run keys.
-                let mut one = Props::new();
                 // The cell font has the same names.
-                one.push(crate::Key::wire(entry.spec.name), value.reborrow());
-                if let Err(error) = admit_cell_properties(&one, limits) {
-                    unsupported = Some(format!(
-                        "the cell text was not set, because XLSB cannot store `{}` of run {}: {}",
-                        entry.spec.name,
-                        runs.len() + 1,
-                        error.message()
-                    ));
-                    return Err(error);
-                }
                 font.push(crate::Key::wire(entry.spec.name), value.reborrow());
             } else if text.replace(value.as_text()).is_some() {
                 return Err(super::cell::duplicate_cell_property("text"));
@@ -49,7 +36,27 @@ pub(super) fn parse_runs(text: &str, limits: &SemanticLimits) -> Result<NativeSc
         let format = if font.is_empty() {
             NativeFormat::default()
         } else {
-            admit_cell_properties(&font, limits)?.format
+            match admit_cell_properties(&font, limits) {
+                Ok(assignments) => assignments.format,
+                Err(error) => {
+                    // XLSB cannot hold every value of the shared run keys.
+                    if error.code() != Code::InvalidArgument {
+                        let key = error.property_wire().unwrap_or("runs");
+                        let key = match key.strip_prefix("font.") {
+                            Some("name") => "font",
+                            Some(key) => key,
+                            None => key,
+                        };
+                        unsupported = Some(format!(
+                            "the cell text was not set, because XLSB cannot store `{}` of run {}: {}",
+                            key,
+                            runs.len() + 1,
+                            error.message()
+                        ));
+                    }
+                    return Err(error);
+                },
+            }
         };
         runs.push((text.to_owned(), format));
         Ok(())

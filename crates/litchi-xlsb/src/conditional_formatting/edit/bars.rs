@@ -47,8 +47,9 @@ fn opaque(rgb: u32) -> Color {
 impl BarStyle {
     /// Change `bar`. Returns whether anything differs.
     fn apply(self, bar: &mut Bar14) -> Result<bool> {
-        let before = bar.clone();
+        let mut changed = false;
         if let Some(position) = self.position {
+            changed |= bar.axis_position != position;
             bar.axis_position = position;
         }
         let hidden = bar.axis_position == AxisPosition14::None;
@@ -63,25 +64,30 @@ impl BarStyle {
             ));
         }
         // A color that already reads as the requested one keeps its record.
-        let change = |held: &mut Option<Color>, rgb: Option<u32>| {
+        let mut change = |held: &mut Option<Color>, rgb: Option<u32>| {
             if let Some(rgb) = rgb
                 && held.and_then(|color| color.argb) != Some(0xFF00_0000 | rgb)
             {
                 *held = Some(opaque(rgb));
+                changed = true;
             }
         };
         change(&mut bar.negative_color, self.negative);
-        bar.custom_negative_fill = bar.negative_color.is_some();
         if hidden {
-            bar.axis_color = None;
+            changed |= bar.axis_color.take().is_some();
         } else {
-            change(&mut bar.axis_color, self.axis);
-            bar.axis_color.get_or_insert(opaque(0));
+            // A visible axis without a color is black.
+            let color = self.axis.or(bar.axis_color.is_none().then_some(0));
+            change(&mut bar.axis_color, color);
         }
+        let custom = bar.negative_color.is_some();
+        changed |= bar.custom_negative_fill != custom;
+        bar.custom_negative_fill = custom;
         if let Some(direction) = self.direction {
+            changed |= bar.direction != direction;
             bar.direction = direction;
         }
-        Ok(*bar != before)
+        Ok(changed)
     }
 }
 
@@ -346,11 +352,14 @@ impl Edit {
             let new = rule.data_bar.as_mut().ok_or_else(|| refuse(NO_LINK))?;
             let held = linked_bar(&formats, before, &guid)?;
             let mut bar = held.clone();
-            if new.min_cfvo != old.min_cfvo {
-                bar.min_cfvo = new.min_cfvo.clone();
-            }
-            if new.max_cfvo != old.max_cfvo {
-                bar.max_cfvo = new.max_cfvo.clone();
+            for (new, old, bound) in [
+                (&new.min_cfvo, &old.min_cfvo, &mut bar.min_cfvo),
+                (&new.max_cfvo, &old.max_cfvo, &mut bar.max_cfvo),
+            ] {
+                if new != old {
+                    changed |= bound != new;
+                    bound.clone_from(new);
+                }
             }
             (bar.min_length, bar.max_length) = (new.min_length, new.max_length);
             if new.show_value != old.show_value {
@@ -360,7 +369,8 @@ impl Edit {
                 return Err(invalid("a data bar's lengths are out of order"));
             }
             (new.min_length, new.max_length) = classic_lengths(&bar);
-            changed |= bar != *held;
+            changed |= (bar.min_length, bar.max_length, bar.show_value)
+                != (held.min_length, held.max_length, held.show_value);
             links.push((position, bar, guid));
         }
         let mut plain = before.clone();

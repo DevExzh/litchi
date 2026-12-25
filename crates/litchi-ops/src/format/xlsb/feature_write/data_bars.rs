@@ -1,12 +1,12 @@
 //! Negative color, axis and direction of XLSB data bars.
 
 use super::{
-    Arg, BarStyle, CfKey, CfKind, CfRequest, Code, Commit, Feature, FeatureEdit as _, FileFormat,
-    Props, Result, SemanticLimits, Xlsb, appearance, authored, error, features, invalid,
+    Arg, BarStyle, CfKey, CfKind, CfRequest, Code, Commit, Feature, FileFormat, Props, Result,
+    SemanticLimits, Xlsb, appearance, authored, error, features, invalid,
 };
 use crate::format::xlsb::features::Data;
 use crate::registry::Access;
-use litchi_xlsb as xlsb;
+use litchi_xlsb::conditional_formatting::edit::Edit;
 use litchi_xlsb::conditional_formatting::{AxisPosition14, Direction14, RuleType};
 
 pub(super) fn assign(
@@ -110,24 +110,10 @@ impl Xlsb {
                 None => refused,
             });
         }
-        self.edit_formats(limits, &mut |edit| {
+        self.edit_feature(limits, &mut |edit: &mut Edit| {
             edit.set_bar_style(sheet, feature.index as usize, style)
                 .map(drop)
                 .map_err(authored)
         })
-    }
-
-    /// Publish one edit of the conditional formats.
-    #[inline(never)]
-    pub(super) fn edit_formats(
-        &self,
-        limits: &SemanticLimits,
-        change: &mut dyn FnMut(&mut xlsb::conditional_formatting::edit::Edit) -> Result<()>,
-    ) -> Result<Commit> {
-        let editor = self.editor_for_write()?;
-        let mut edit =
-            xlsb::conditional_formatting::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-        change(&mut edit)?;
-        self.publish(edit, 1, limits.max_snapshot_bytes())
     }
 }

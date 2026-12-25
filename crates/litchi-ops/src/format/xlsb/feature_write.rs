@@ -408,6 +408,19 @@ impl Xlsb {
         })?;
         self.combine(prior, last, limits).map(Some)
     }
+    /// Publish one edit of a feature family.
+    #[inline(never)]
+    fn edit_feature<E: FeatureEdit>(
+        &self,
+        limits: &SemanticLimits,
+        change: &mut dyn FnMut(&mut E) -> Result<()>,
+    ) -> Result<Commit> {
+        let editor = self.editor_for_write()?;
+        let mut edit = E::open(&editor, limits.max_snapshot_bytes())?;
+        change(&mut edit)?;
+        self.publish(edit, 1, limits.max_snapshot_bytes())
+    }
+
     /// Commit and publish one leaf feature edit: the new package (or this
     /// handle for an exact no-op) and the history images.
     fn publish<E: FeatureEdit>(
@@ -823,19 +836,20 @@ impl Xlsb {
                     .0,
             ));
         }
-        let editor = self.editor_for_write()?;
         let commit = match &feature.data {
             Data::Comment(note) => {
-                let mut edit =
-                    xlsb::comments::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-                edit.remove(sheet, note.row, note.col).map_err(native)?;
-                publish!(self, edit, limits)
+                self.edit_feature(limits, &mut |edit: &mut xlsb::comments::edit::Edit| {
+                    edit.remove(sheet, note.row, note.col)
+                        .map(drop)
+                        .map_err(native)
+                })
             },
             Data::Hyperlink(_) => {
-                let mut edit =
-                    xlsb::hyperlinks::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-                edit.remove(sheet, feature.index as usize).map_err(native)?;
-                publish!(self, edit, limits)
+                self.edit_feature(limits, &mut |edit: &mut xlsb::hyperlinks::edit::Edit| {
+                    edit.remove(sheet, feature.index as usize)
+                        .map(drop)
+                        .map_err(native)
+                })
             },
             Data::Drawing(_) => {
                 let kind = if feature.kind == Kind::Picture {
@@ -843,28 +857,32 @@ impl Xlsb {
                 } else {
                     ElementKind::Shape
                 };
-                let mut edit =
-                    xlsb::drawing::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-                edit.remove(sheet, kind, feature.index as usize)
-                    .map_err(native)?;
-                publish!(self, edit, limits)
+                self.edit_feature(limits, &mut |edit: &mut xlsb::drawing::edit::Edit| {
+                    edit.remove(sheet, kind, feature.index as usize)
+                        .map(drop)
+                        .map_err(native)
+                })
             },
-            Data::Cf(_) => self.edit_formats(limits, &mut |edit| {
-                edit.remove(sheet, feature.index as usize)
-                    .map(drop)
-                    .map_err(native)
-            }),
-            Data::Validation(_) => {
-                let mut edit =
-                    xlsb::data_validation::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-                edit.remove(sheet, feature.index as usize).map_err(native)?;
-                publish!(self, edit, limits)
-            },
+            Data::Cf(_) => self.edit_feature(
+                limits,
+                &mut |edit: &mut xlsb::conditional_formatting::edit::Edit| {
+                    edit.remove(sheet, feature.index as usize)
+                        .map(drop)
+                        .map_err(native)
+                },
+            ),
+            Data::Validation(_) => self.edit_feature(
+                limits,
+                &mut |edit: &mut xlsb::data_validation::edit::Edit| {
+                    edit.remove(sheet, feature.index as usize)
+                        .map(drop)
+                        .map_err(native)
+                },
+            ),
             Data::Autofilter(_) => {
-                let mut edit =
-                    xlsb::auto_filter::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-                edit.set_auto_filter(sheet, None).map_err(native)?;
-                publish!(self, edit, limits)
+                self.edit_feature(limits, &mut |edit: &mut xlsb::auto_filter::edit::Edit| {
+                    edit.set_auto_filter(sheet, None).map(drop).map_err(native)
+                })
             },
             Data::Sparkline { .. } | Data::Run(_) | Data::Object(_) | Data::Detected(_) => {
                 return Ok(None);
@@ -977,10 +995,11 @@ impl Xlsb {
                 limits,
                 FileFormat::Xlsb,
             )?;
-            let source = self.editor_for_write()?;
-            let mut edit = xlsb::comments::edit::Edit::open(&source, limits.max_snapshot_bytes())?;
-            edit.move_note(sheet, from, target).map_err(authored)?;
-            return publish!(self, edit, limits);
+            return self.edit_feature(limits, &mut |edit: &mut xlsb::comments::edit::Edit| {
+                edit.move_note(sheet, from, target)
+                    .map(drop)
+                    .map_err(authored)
+            });
         }
         for (key, name, arg) in admitted {
             match key {
@@ -990,25 +1009,25 @@ impl Xlsb {
                 CommentKey::AnchoredTo => {},
             }
         }
-        let editor = self.editor_for_write()?;
-        let mut edit = xlsb::comments::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-        if cell != (note.row, note.col) {
-            if edit
-                .comments(sheet)
-                .map_err(native)?
-                .iter()
-                .any(|other| (other.row, other.col) == cell)
-            {
-                return Err(
-                    error(Code::InvalidArgument, "the target cell already has a note")
-                        .with_property_wire("ref"),
-                );
+        self.edit_feature(limits, &mut |edit: &mut xlsb::comments::edit::Edit| {
+            if cell != (note.row, note.col) {
+                if edit
+                    .comments(sheet)
+                    .map_err(native)?
+                    .iter()
+                    .any(|other| (other.row, other.col) == cell)
+                {
+                    return Err(
+                        error(Code::InvalidArgument, "the target cell already has a note")
+                            .with_property_wire("ref"),
+                    );
+                }
+                edit.remove(sheet, note.row, note.col).map_err(native)?;
             }
-            edit.remove(sheet, note.row, note.col).map_err(native)?;
-        }
-        edit.set(sheet, cell.0, cell.1, &author, &text)
-            .map_err(authored)?;
-        publish!(self, edit, limits)
+            edit.set(sheet, cell.0, cell.1, &author, &text)
+                .map(drop)
+                .map_err(authored)
+        })
     }
 }
 
@@ -2435,11 +2454,14 @@ impl Xlsb {
                 limits,
                 FileFormat::Xlsb,
             )?;
-            return self.edit_formats(limits, &mut |edit| {
-                edit.set_rule_properties(sheet, old, priority, style)
-                    .map(drop)
-                    .map_err(authored)
-            });
+            return self.edit_feature(
+                limits,
+                &mut |edit: &mut xlsb::conditional_formatting::edit::Edit| {
+                    edit.set_rule_properties(sheet, old, priority, style)
+                        .map(drop)
+                        .map_err(authored)
+                },
+            );
         }
         let request = cf_request(Operation::Set, props)?;
         if request.bar != BarStyle::default() {
@@ -2474,17 +2496,20 @@ impl Xlsb {
                 "a color scale, data bar or icon set takes no formatting",
             ));
         }
-        self.edit_formats(limits, &mut |edit| {
-            let mut format = std::mem::replace(&mut format, Formatting::new(Vec::new()));
-            if styled && let Some(rule) = format.rules.first_mut() {
-                let current = cf.dxf.clone().unwrap_or_default();
-                let merged = merge_style(current, &request.style);
-                rule.dxf_id = Some(edit.add_differential(&merged).map_err(authored)?);
-            }
-            edit.set(sheet, feature.index as usize, format)
-                .map(drop)
-                .map_err(authored)
-        })
+        self.edit_feature(
+            limits,
+            &mut |edit: &mut xlsb::conditional_formatting::edit::Edit| {
+                let mut format = std::mem::replace(&mut format, Formatting::new(Vec::new()));
+                if styled && let Some(rule) = format.rules.first_mut() {
+                    let current = cf.dxf.clone().unwrap_or_default();
+                    let merged = merge_style(current, &request.style);
+                    rule.dxf_id = Some(edit.add_differential(&merged).map_err(authored)?);
+                }
+                edit.set(sheet, feature.index as usize, format)
+                    .map(drop)
+                    .map_err(authored)
+            },
+        )
     }
 }
 
