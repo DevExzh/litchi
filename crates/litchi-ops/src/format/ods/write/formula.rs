@@ -123,15 +123,16 @@ fn sheet_references<'f>(
             continue;
         };
         let (area, after) = area.split_at(run(area, b"$:"));
-        let (first, last) = area.split_once(':').unwrap_or((area, area));
-        if after.starts_with('(') || !is_cell(first) || !is_cell(last) {
+        let (first, last) = match area.split_once(':') {
+            Some((first, last)) => (first, Some(last)),
+            None => (area, None),
+        };
+        if after.starts_with('(') || !is_cell(first) || !last.is_none_or(is_cell) {
             return Err(super::refusal(
                 Code::UnsupportedProperty,
                 "write a reference to another sheet as [$Sheet1.A2] or [$Sheet1.A2:.B3]",
             ));
         }
-        // `A2:B3` becomes `.A2:.B3`.
-        let area = area.replace(':', ":.");
         out.push_str("[$");
         match name {
             // A quoted name that no sheet has stays.
@@ -141,7 +142,14 @@ fn sheet_references<'f>(
             },
             Some(name) => out.push_str(name),
         }
-        out.push_str(&[".", &area, "]"].concat());
+        // `A2:B3` becomes `.A2:.B3`.
+        out.push('.');
+        out.push_str(first);
+        if let Some(last) = last {
+            out.push_str(":.");
+            out.push_str(last);
+        }
+        out.push(']');
         rest = after;
     }
     Ok(())
