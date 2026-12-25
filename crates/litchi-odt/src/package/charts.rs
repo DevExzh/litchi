@@ -13,7 +13,7 @@ use crate::core::{OwnedPackage, PackageWriter};
 use crate::elements::xml::namespaced_attribute;
 use crate::odc::{Definition, Document};
 use litchi_core::{Error, Result};
-use litchi_odf_common::chart::authoring::serialize_content;
+use litchi_odf_common::chart::{authoring::serialize_content, inline};
 use litchi_odf_common::drawing::Part;
 use litchi_odf_common::embedded::{Kind, Object, Source, scan_package};
 pub(crate) use litchi_odf_common::package::{Addition, rebuild_package, splice};
@@ -140,7 +140,7 @@ pub(crate) fn replace_embedded_chart_content(
             let (start, end) = span.inline_payload.ok_or_else(|| {
                 Error::InvalidFormat("inline chart payload span is missing".to_string())
             })?;
-            let inline = content_to_inline(&chart_content)?;
+            let inline = inline_document(&chart_content)?;
             let updated = splice(content, start, end, &inline)?;
             rebuild_package(
                 package,
@@ -240,7 +240,7 @@ pub(crate) fn add_embedded_chart_content(
         EmbeddedChartStorage::InlineXml => (
             format!(
                 "<draw:object>{}</draw:object>",
-                content_to_inline(&chart_content)?
+                inline_document(&chart_content)?
             ),
             Vec::new(),
             Vec::new(),
@@ -375,134 +375,35 @@ fn open_inline(xml: &str) -> Result<Document> {
     if xml.len() > MAX_CONTENT_BYTES {
         return invalid("inline chart exceeds content size limit");
     }
-    let media_type = inline_chart_mimetype(xml)?;
-    let content = rename_document_root(xml, "document", "document-content", None)?;
+    let media_type = inline::mimetype(xml, Some("document"))?
+        .filter(|media| {
+            matches!(
+                media.as_str(),
+                constants::ODF_CHART | constants::ODF_CHART_TEMPLATE
+            )
+        })
+        .ok_or_else(|| {
+            Error::InvalidFormat("inline chart root has no chart office:mimetype".to_string())
+        })?;
+    let content = inline::rename_root(xml, "document", "document-content", None)?;
     let mut writer = PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
     writer.set_mimetype(&media_type)?;
     writer.add_file(constants::ODF_CONTENT, content.as_bytes())?;
     Document::from_vec(writer.finish_to_bytes()?)
 }
 
-fn inline_chart_mimetype(xml: &str) -> Result<String> {
-    let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
-    loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| Error::InvalidFormat(format!("invalid inline chart XML: {error}")))?;
-        let namespace = namespace_kind(&namespace);
-        match event {
-            Event::Start(element) => {
-                if namespace != NamespaceKind::Office
-                    || element.local_name().as_ref() != b"document"
-                {
-                    return invalid("inline chart root must be office:document");
-                }
-                let media_type = namespaced_attribute(
-                    &reader,
-                    &element,
-                    OFFICE_NS,
-                    b"mimetype",
-                    "inline chart root",
-                )?
-                .ok_or_else(|| {
-                    Error::InvalidFormat("inline chart root is missing office:mimetype".to_string())
-                })?;
-                if !matches!(
-                    media_type.as_str(),
-                    constants::ODF_CHART | constants::ODF_CHART_TEMPLATE
-                ) {
-                    return invalid(format!(
-                        "inline chart root has invalid office:mimetype '{media_type}'"
-                    ));
-                }
-                return Ok(media_type);
-            },
-            Event::DocType(_) => return invalid("DTDs are not allowed in inline charts"),
-            Event::Empty(_) => return invalid("inline chart document root cannot be empty"),
-            Event::Text(value)
-                if {
-                    let bytes: &[u8] = value.as_ref();
-                    bytes.iter().all(u8::is_ascii_whitespace)
-                } => {},
-            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {},
-            Event::Eof => return invalid("inline chart has no document root"),
-            _ => return invalid("invalid content before inline chart root"),
-        }
-        buffer.clear();
-    }
-}
-
-fn content_to_inline(content: &str) -> Result<String> {
-    rename_document_root(
-        content,
+/// The chart as a nested document, which cannot have an XML declaration.
+fn inline_document(content: &str) -> Result<String> {
+    let root = match content.trim_start().strip_prefix("<?xml") {
+        Some(rest) => rest.split_once("?>").map_or(rest, |(_, root)| root),
+        None => content,
+    };
+    inline::rename_root(
+        root.trim_start(),
         "document-content",
         "document",
-        Some(("office:mimetype", constants::ODF_CHART)),
+        Some(constants::ODF_CHART),
     )
-}
-
-fn rename_document_root(
-    xml: &str,
-    expected_local: &str,
-    replacement_local: &str,
-    added_attribute: Option<(&str, &str)>,
-) -> Result<String> {
-    let mut root_start = xml
-        .find('<')
-        .ok_or_else(|| Error::InvalidFormat("chart XML has no root".to_string()))?;
-    if xml[root_start..].starts_with("<?xml") {
-        let declaration_end = xml[root_start..]
-            .find("?>")
-            .ok_or_else(|| Error::InvalidFormat("unterminated XML declaration".to_string()))?
-            + root_start
-            + 2;
-        root_start = xml[declaration_end..]
-            .find('<')
-            .map(|offset| declaration_end + offset)
-            .ok_or_else(|| Error::InvalidFormat("chart XML has no document root".to_string()))?;
-    }
-    let name_end = xml[root_start + 1..]
-        .find(|ch: char| ch.is_whitespace() || ch == '>' || ch == '/')
-        .map(|offset| root_start + 1 + offset)
-        .ok_or_else(|| Error::InvalidFormat("invalid chart root start tag".to_string()))?;
-    let qname = &xml[root_start + 1..name_end];
-    let (prefix, local) = qname.rsplit_once(':').unwrap_or(("", qname));
-    if local != expected_local {
-        return invalid(format!(
-            "expected office:{expected_local} inline chart root"
-        ));
-    }
-    let close_start = xml
-        .rfind("</")
-        .ok_or_else(|| Error::InvalidFormat("chart root is not closed".to_string()))?;
-    let close_name_end = xml[close_start + 2..]
-        .find('>')
-        .map(|offset| close_start + 2 + offset)
-        .ok_or_else(|| Error::InvalidFormat("invalid chart root closing tag".to_string()))?;
-    let close_name = &xml[close_start + 2..close_name_end];
-    if close_name != qname {
-        return invalid("chart root start/end names do not match");
-    }
-    let replacement = if prefix.is_empty() {
-        replacement_local.to_string()
-    } else {
-        format!("{prefix}:{replacement_local}")
-    };
-    let mut out = String::with_capacity(xml.len() + 96);
-    out.push_str(&xml[root_start..=root_start]);
-    out.push_str(&replacement);
-    if let Some((name, value)) = added_attribute {
-        out.push(' ');
-        out.push_str(name);
-        out.push_str("=\"");
-        out.push_str(value);
-        out.push('"');
-    }
-    out.push_str(&xml[name_end..close_start + 2]);
-    out.push_str(&replacement);
-    out.push_str(&xml[close_name_end..]);
-    Ok(out)
 }
 
 pub(crate) fn unused_object_root(package: &OwnedPackage) -> Result<String> {

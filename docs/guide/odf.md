@@ -46,7 +46,44 @@ crates for text, spreadsheet and presentation documents.
 
 ## Embedded spreadsheet charts
 
-Use `/Sheet1/chart[1]` for a packaged chart and
+Add a chart to a sheet in an ODS or FODS workbook. For example, to plot
+two series from a header row and three rows of values, put the category
+labels in column A and the series in columns B and C.
+
+```sh
+litchi add sales.ods /Sheet1 --type chart --prop dataRange=A1:C4 \
+  --prop chartType=stackedColumn --prop title=Sales --prop anchor=E2:L16
+litchi remove sales.ods '/Sheet1/chart[1]'
+```
+
+For data held inside the chart, use `data=East:3,4;West:8,13` with
+`categories=April,May`. You can also give each series separately using
+`series1=East:3,4` and `series2=West:8,13`, or with `series1.name`,
+`series1.values` and `series1.color`. The numbered keys run from `series1`
+through `series20`. A short series leaves its last points empty.
+
+`series1.values=B2:B4` reads the values of one series from the sheet. ODF
+cannot mix such series with values held in the chart. It also cannot combine
+`categories` with sheet ranges. Both combinations are refused.
+
+The default chart is a column chart. You can also choose `bar`, `line`,
+`area`, `pie`, `doughnut`, `scatter`, `bubble`, `radar`, `stock` or
+`combo`. Column, bar, line and area support the `stacked` and
+`percentStacked` prefixes. A combination chart draws the first series as
+columns and the rest as lines. Scatter and bubble charts take their X values
+from the categories and use 1, 2, 3 and so on for text. Bubble sizes default
+to the Y values.
+
+The `anchor` range includes both endpoints. You can instead give zero-based
+`x` and `y` coordinates and positive `width` and `height` in cells, which
+`anchor` overrides. Calc places the chart at a fixed position on the sheet.
+Use `name` to name the drawing. Protected sheets and workbooks refuse chart
+edits.
+
+A sheet cannot be removed while a chart on another sheet reads its cells.
+Removing a sheet also removes its own charts.
+
+Use `/Sheet1/chart[1]` for a chart and
 `/Sheet1/chart[1]/axis[@role=value]` for its value axis. You can set the
 chart title and its font, size, bold and color, legend position, axis titles,
 bounds, intervals, direction, visibility, gridlines and bar spacing. A minor
@@ -66,8 +103,8 @@ Use `query("chart")` or `query("axis")` to include embedded charts. General
 queries skip them. When the two primary axes have different visibility,
 the chart omits `axisVisible`. Setting it shows or hides both axes.
 
-An edit changes only the chart's `content.xml`. The package keeps its
-replacement image and manifest entry. LibreOffice loads the edited chart,
-but preview-only viewers can still display the old image. Flat spreadsheets
-and inline objects do not support these edits. Dump warns once per sheet
+In an ODS package, formatting changes only the chart's `content.xml`. The
+package keeps its replacement image and manifest entry. LibreOffice loads the
+edited chart, but preview-only viewers can still display the old image. Removing a chart
+also removes its unshared object and preview. Dump warns once per sheet
 when it omits charts. Replay does not recreate them.

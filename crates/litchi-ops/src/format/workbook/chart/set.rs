@@ -7,7 +7,7 @@ use litchi_drawingml::chart::edit::SeriesFormat;
 
 use super::anchor::{Geometry, chart_anchor};
 use super::host::Host;
-use super::ranges::{admit_series_range, is_range, series_range};
+use super::ranges::{admit_series_range, series_range};
 use super::{
     ChartSetter, ExpansionLedger, StageLedger, Table, check_text, error, int, plot,
     scalar_text_bytes, text,
@@ -164,7 +164,7 @@ pub(crate) fn change(
                 };
                 if let Some(key) = range_key
                     && let Some(range) = value.as_text()
-                    && is_range(range)
+                    && shared::is_range_reference(range)
                 {
                     admit_series_range(range, key, &mut expanded, &staged)?;
                     let cache = series_range(host, range, key, &mut staged)?;

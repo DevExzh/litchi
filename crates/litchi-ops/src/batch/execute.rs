@@ -4,6 +4,8 @@ mod ods;
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "ppt")]
+mod ppt;
 #[cfg(feature = "doc")]
 pub(crate) use doc::{Skip as DocSkip, StyleChange as DocStyleChange};
 #[cfg(feature = "pptx")]
@@ -485,6 +487,19 @@ impl File {
                         group.push(next);
                     }
                     rtf::apply(edit, &group, results)?;
+                    continue;
+                }
+                #[cfg(feature = "ppt")]
+                if matches!(self, File::Ppt(_))
+                    && let Some(mut group) = ppt::Group::start(&item)
+                {
+                    group.push(item);
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && group.admits(next))
+                    {
+                        group.push(next);
+                    }
+                    group.apply(edit, options, index, results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]

@@ -860,6 +860,14 @@ fn stage_all(edit: &mut litchi_ppt::package::edit::Edit, items: &[Item]) -> Resu
         return Ok(());
     }
 
+    if items.iter().all(|item| item.plan.text.is_none()) {
+        let anchors = items
+            .iter()
+            .filter_map(|item| Some((item.plan.target, item.plan.anchor?)))
+            .collect::<Vec<_>>();
+        return edit.set_shape_anchors(&anchors).map_err(native_edit_error);
+    }
+
     for item in items {
         if let Some(text) = item.plan.text.as_deref() {
             edit.set_shape_text(item.plan.target, text.to_owned())

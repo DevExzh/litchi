@@ -4,7 +4,7 @@ use litchi_drawingml::chart::authoring::Kind;
 
 use super::anchor::{chart_anchor, chart_bounds};
 use super::host::Host;
-use super::ranges::{admit_data_range, admit_series_range, is_range, read_range, series_range};
+use super::ranges::{admit_data_range, admit_series_range, read_range, series_range};
 use super::{
     Anchor, ChartSetter, ExpansionLedger, StageLedger, Table, error, int, scalar_text_bytes, text,
 };
@@ -130,7 +130,7 @@ pub(crate) fn new_chart(
                     if field != shared::SeriesField::Color {
                         numbers.push(number);
                     }
-                    if field == shared::SeriesField::Values && is_range(&value) {
+                    if field == shared::SeriesField::Values && shared::is_range_reference(&value) {
                         range_series.push((number, value, entry.spec.name));
                     } else {
                         props.dotted_series(number, field, &value)?;
