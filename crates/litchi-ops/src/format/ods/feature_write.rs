@@ -1862,7 +1862,7 @@ fn set_cf(
 // Validations
 
 /// The state of a validation as the adapter edits it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct DvState {
     ranges: Vec<Rect>,
     kind: String,
@@ -1930,11 +1930,6 @@ impl DvState {
             error_title,
             error,
         }
-    }
-
-    fn rule(&self) -> (&str, usize, [&Option<String>; 2]) {
-        let formulas = [&self.formula1, &self.formula2];
-        (&self.kind, self.operator, formulas)
     }
 
     fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
@@ -2169,12 +2164,9 @@ fn set_validation(
             "a validation node holds no validation",
         ));
     };
-    let before = DvState::of(current);
-    let mut state = before.clone();
+    let mut state = DvState::of(current);
+    let held = state.leaf().ok();
     state.apply(props, Operation::Set)?;
-    if state == before {
-        return publish(file, limits, |_| Ok(()));
-    }
     let index = feature.index as usize;
     let existing = features::list(file, sheet, Kind::DataValidation)?;
     if existing.iter().any(|other| {
@@ -2191,12 +2183,16 @@ fn set_validation(
         .with_property_wire("ref"));
     }
     let mut spec = state.leaf()?;
-    if state.rule() == before.rule() {
-        // A condition that the request does not change keeps its spelling.
+    let same = held.as_ref() == Some(&spec);
+    if held.is_some_and(|held| held.condition == spec.condition) {
+        // It keeps its spelling.
         spec.condition.clone_from(&current.condition);
     }
     let name = sheet_name(file, sheet)?;
     publish(file, limits, |edit| {
+        if same {
+            return Ok(());
+        }
         edit.set_sheet_validation(&name, index, &spec)
             .map_err(native)
     })

@@ -74,13 +74,10 @@ impl Place {
 /// that text in an unusual place can be taken for one.
 pub(crate) fn has_early(xml: &str) -> bool {
     let mut rest = xml;
-    while let Some(at) = rest.find(":named-expressions>") {
-        rest = rest[at + ":named-expressions>".len()..].trim_start();
-        while let Some((_, after)) = rest
-            .strip_prefix("<!--")
-            .and_then(|comment| comment.split_once("-->"))
-        {
-            rest = after.trim_start();
+    while let Some(after) = behind(rest, ":named-expressions>") {
+        rest = after;
+        while rest.starts_with("<!--") {
+            rest = behind(rest, "-->").unwrap_or_default();
         }
         let Some(tag) = rest.strip_prefix('<') else {
             continue;
@@ -97,6 +94,13 @@ pub(crate) fn has_early(xml: &str) -> bool {
         }
     }
     false
+}
+
+/// The text behind the first `mark` and the space that follows it.
+#[inline(never)]
+fn behind<'a>(text: &'a str, mark: &str) -> Option<&'a str> {
+    let at = text.find(mark)?;
+    Some(text[at + mark.len()..].trim_ascii_start())
 }
 
 /// Move definitions that stand too early to their place. Their bytes stay.

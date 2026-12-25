@@ -26,12 +26,6 @@ struct Separators {
 impl Separators {
     fn of(source: &str) -> Self {
         let mut found = Self::default();
-        // Most formulas have no array and no quote.
-        if !source.contains(['"', '\'', '[', '{']) {
-            found.comma = source.contains(',');
-            found.semicolon = source.contains(';');
-            return found;
-        }
         for piece in pieces(source) {
             match (piece.text.as_bytes()[0], piece.in_array) {
                 (b',', false) => found.comma = true,
@@ -264,7 +258,7 @@ fn parse(source: &str, separators: &Separators) -> Option<(Expr, Marks)> {
             array: false,
             ..
         } => Cow::Borrowed(source),
-        _ => Cow::Owned(excel_separators(source, separators.excel_arrays())),
+        _ => Cow::Owned(excel_separators(source, separators.excel_arrays(), true)),
     };
     let expr = text::parse(&source).ok()?;
     let mut marks = Marks::default();
@@ -273,22 +267,22 @@ fn parse(source: &str, separators: &Separators) -> Option<(Expr, Marks)> {
 }
 
 /// The formula with the separators of Excel, whether its arrays have them
-/// already or not. A quoted name gets the mark [`QUOTED`].
-fn excel_separators(source: &str, excel_arrays: bool) -> String {
+/// already or not. With `mark`, a quoted name gets the mark [`QUOTED`].
+fn excel_separators(source: &str, excel_arrays: bool, mark: bool) -> String {
     let mut out = String::with_capacity(source.len() + 4);
     for piece in pieces(source) {
-        match (piece.text, piece.in_array) {
-            (";", false) => out.push(','),
-            (";", true) if !excel_arrays => out.push(','),
-            ("|", true) if !excel_arrays => out.push(';'),
-            (text, _) => match text.strip_suffix('\'') {
-                Some(name) if text.starts_with('\'') => {
-                    out.push_str(name);
-                    out.push(QUOTED);
-                    out.push('\'');
-                },
-                _ => out.push_str(text),
+        let text = match (piece.text, piece.in_array) {
+            (";", false) => ",",
+            (";", true) if !excel_arrays => ",",
+            ("|", true) if !excel_arrays => ";",
+            (text, _) => text,
+        };
+        match text.strip_suffix('\'') {
+            Some(name) if mark && name.starts_with('\'') => {
+                out.push_str(name);
+                out.push_str("\u{1}'");
             },
+            _ => out.push_str(text),
         }
     }
     out
@@ -298,18 +292,8 @@ fn excel_separators(source: &str, excel_arrays: bool) -> String {
 /// Excel; `None` when it has none of OpenFormula or is mixed.
 pub(super) fn with_commas(source: &str) -> Option<String> {
     let separators = Separators::of(source);
-    if !source.contains([';', '|']) || separators.mixed() || separators.excel_arrays() {
-        return None;
-    }
-    let mut out = String::with_capacity(source.len());
-    for piece in pieces(source) {
-        out.push_str(match (piece.text, piece.in_array) {
-            (";", _) => ",",
-            ("|", true) => ";",
-            (text, _) => text,
-        });
-    }
-    Some(out)
+    (source.contains([';', '|']) && !separators.mixed() && !separators.excel_arrays())
+        .then(|| excel_separators(source, false, false))
 }
 
 impl Marks {

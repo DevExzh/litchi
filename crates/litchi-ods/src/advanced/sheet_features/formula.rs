@@ -1,6 +1,6 @@
 //! References of formulas between the A1 and the OpenFormula syntax.
 
-use super::{quoted_sheet, split_unquoted};
+use super::quoted_sheet;
 use crate::codec::formula::pieces::{first_length, pieces, word};
 
 /// Convert the A1 references of a formula (`A1`, `$B$2:C3`, `Sheet2!A1`)
@@ -55,24 +55,28 @@ fn reference_at(text: &str) -> Option<(usize, String)> {
     if whole && last.is_none() {
         return None;
     }
-    let mut out = String::from("[");
-    if !sheet.is_empty() {
-        if text.starts_with('$') {
-            out.push('$');
-        }
-        if quoted {
-            out.push_str(sheet);
-        } else {
-            out.push_str(&quoted_sheet(sheet));
-        }
-    }
-    out.push('.');
-    out.push_str(first);
-    if let Some(last) = last {
-        out.push_str(":.");
-        out.push_str(last);
-    }
-    out.push(']');
+    let sheet = match sheet {
+        "" => String::new(),
+        sheet if quoted => sheet.to_owned(),
+        sheet => quoted_sheet(sheet),
+    };
+    let fixed = if !sheet.is_empty() && text.starts_with('$') {
+        "$"
+    } else {
+        ""
+    };
+    let colon = if last.is_some() { ":." } else { "" };
+    let out = [
+        "[",
+        fixed,
+        &sheet,
+        ".",
+        first,
+        colon,
+        last.unwrap_or_default(),
+        "]",
+    ]
+    .concat();
     let end = end + last.map_or(0, |last| 1 + last.len());
     Some((text.len() - cells.len() + end, out))
 }
@@ -81,20 +85,30 @@ fn reference_at(text: &str) -> Option<(usize, String)> {
 /// `text`, and whether it is one of a column. The name of a function or a
 /// longer name is none.
 fn corner(text: &str) -> Option<(usize, bool)> {
-    let end = word(text);
-    let address = &text[..end];
-    let address = address.strip_prefix('$').unwrap_or(address);
-    let letters = address
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(address.len());
-    let (column, row) = address.split_at(letters);
-    let row = row.strip_prefix('$').unwrap_or(row);
+    let bytes = text.as_bytes();
+    let run = |from: usize, letters: bool| {
+        let rest = bytes[from..].iter();
+        rest.take_while(|b| {
+            if letters {
+                b.is_ascii_alphabetic()
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+        .count()
+    };
+    let fixed = |at: usize| usize::from(bytes.get(at) == Some(&b'$'));
+    let start = fixed(0);
+    let letters = run(start, true);
+    let column = start + letters;
+    let row = column + fixed(column);
+    let digits = run(row, false);
+    let end = row + digits;
     ((1..=3).contains(&letters)
-        && row.bytes().all(|b| b.is_ascii_digit())
-        && !text[end..].starts_with('(')
-        && !address.ends_with('$')
-        && (letters < 3 || !row.is_empty() || column.to_ascii_uppercase().as_str() <= "XFD"))
-        .then_some((end, row.is_empty()))
+        && (digits > 0 || row == column)
+        && end == word(text)
+        && bytes.get(end) != Some(&b'('))
+    .then_some((end, digits == 0))
 }
 
 fn without_prefix(formula: &str) -> &str {
@@ -126,28 +140,34 @@ fn a1_reference(inner: &str) -> Option<String> {
     if inner == "#REF!" {
         return Some(inner.to_owned());
     }
-    let mut out = String::with_capacity(inner.len());
-    let mut sheet = "";
-    let corners = split_unquoted(inner, ':');
-    for (index, corner) in corners.iter().enumerate() {
-        let (name, cell) = corner.rsplit_once('.')?;
-        let name = name.trim_start_matches('$');
-        if index == 0 {
-            sheet = name;
-            if !name.is_empty() {
-                out.push_str(name);
-                out.push('!');
-            }
-        } else {
-            if !name.is_empty() && name != sheet {
-                return None;
-            }
-            out.push(':');
+    let mut at = 0;
+    let colon = pieces(inner).find(|piece| {
+        at += piece.text.len();
+        piece.text == ":"
+    });
+    let (first, last) = match colon {
+        Some(_) => (&inner[..at - 1], &inner[at..]),
+        None => (inner, ""),
+    };
+    let (sheet, cell) = sheet_and_cell(first)?;
+    let mark = if sheet.is_empty() { "" } else { "!" };
+    let mut out = [sheet, mark, cell].concat();
+    if !last.is_empty() {
+        let (other, cell) = sheet_and_cell(last)?;
+        if !other.is_empty() && other != sheet {
+            return None;
         }
+        out.push(':');
         out.push_str(cell);
     }
     let (length, _) = reference_at(&out)?;
     (length == out.len()).then_some(out)
+}
+
+#[inline(never)]
+fn sheet_and_cell(corner: &str) -> Option<(&str, &str)> {
+    let (sheet, cell) = corner.rsplit_once('.')?;
+    Some((sheet.strip_prefix('$').unwrap_or(sheet), cell))
 }
 
 #[cfg(test)]

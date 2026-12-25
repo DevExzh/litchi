@@ -24,9 +24,8 @@ pub(super) fn token<'f>(text: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Result
         !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_alphanumeric())
     });
     // An error that Calc could not store as a formula is `of:Err:511`.
-    let broken =
-        text.starts_with("of:") && litchi_sheet::formula::text::parse_range(text).is_none();
-    if namespaced || broken {
+    let parse_range = litchi_sheet::formula::text::parse_range;
+    if namespaced || (text.starts_with("of:") && parse_range(text).is_none()) {
         return Ok(text.to_owned());
     }
     let text = text.strip_prefix('=').unwrap_or(text);

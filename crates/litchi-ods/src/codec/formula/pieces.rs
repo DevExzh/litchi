@@ -12,22 +12,42 @@ pub struct Piece<'a> {
 }
 
 /// Split `formula`. The pieces joined again are the formula.
-pub fn pieces(formula: &str) -> impl Iterator<Item = Piece<'_>> {
-    let mut rest = formula;
-    let mut in_array = false;
-    std::iter::from_fn(move || {
-        let first = rest.chars().next()?;
-        let (text, after) = rest.split_at(first_length(rest));
-        rest = after;
-        if matches!(first, '{' | '}') {
-            in_array = first == '{';
+#[must_use]
+pub fn pieces(formula: &str) -> Pieces<'_> {
+    Pieces {
+        rest: formula,
+        in_array: false,
+    }
+}
+
+/// The pieces that are left of a formula.
+#[derive(Debug, Clone)]
+pub struct Pieces<'a> {
+    rest: &'a str,
+    in_array: bool,
+}
+
+impl<'a> Iterator for Pieces<'a> {
+    type Item = Piece<'a>;
+
+    #[inline(never)]
+    fn next(&mut self) -> Option<Piece<'a>> {
+        let first = *self.rest.as_bytes().first()?;
+        let (text, rest) = self.rest.split_at(first_length(self.rest));
+        self.rest = rest;
+        if matches!(first, b'{' | b'}') {
+            self.in_array = first == b'{';
         }
-        Some(Piece { text, in_array })
-    })
+        Some(Piece {
+            text,
+            in_array: self.in_array,
+        })
+    }
 }
 
 /// The length of the first piece of `text`.
 #[must_use]
+#[inline(never)]
 pub fn first_length(text: &str) -> usize {
     match word(text) {
         // A character beyond ASCII is part of a word.
@@ -38,6 +58,7 @@ pub fn first_length(text: &str) -> usize {
 
 /// The length of the characters of a name, number or address at the start.
 #[must_use]
+#[inline(never)]
 pub fn word(text: &str) -> usize {
     text.bytes()
         .position(|b| {
@@ -49,6 +70,7 @@ pub fn word(text: &str) -> usize {
 /// The length of the string, quoted name or reference in brackets at the
 /// start. One that does not end takes the rest of the text.
 #[must_use]
+#[inline(never)]
 pub fn enclosed(text: &str) -> Option<usize> {
     let bytes = text.as_bytes();
     let first = *bytes.first()?;
@@ -79,6 +101,7 @@ pub fn enclosed(text: &str) -> Option<usize> {
 
 /// The position after the quote that ends the one at `at`; two quotes stand
 /// for one of the text.
+#[inline(never)]
 fn closing_quote(bytes: &[u8], at: usize) -> usize {
     let mark = bytes[at];
     let mut at = at + 1;

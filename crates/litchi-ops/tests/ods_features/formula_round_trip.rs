@@ -183,7 +183,7 @@ fn a_cell_keeps_or_translates_a_formula() {
     let mut items = Vec::new();
     for (row, (written, stored)) in cases.enumerate() {
         let single = file
-            .apply(&set("/S/F9".into(), "formula".into(), written.into()))
+            .apply(set("/S/F9".into(), "formula".into(), written.into()))
             .must();
         let single = single.into_file();
         let xml = text(&part(&single, "content.xml"));
