@@ -170,7 +170,11 @@ fn parse(props: &Props<'_>, limit: usize) -> Result<PicturePatch> {
 }
 
 pub(super) fn create(props: &Props<'_>, limit: usize) -> Result<litchi_rtf::edit::InlineObject> {
-    let patch = parse(props, limit)?;
+    let patch = if props.is_empty() {
+        PicturePatch::default()
+    } else {
+        parse(props, limit)?
+    };
     let key = |index| {
         props
             .iter()

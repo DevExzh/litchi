@@ -246,6 +246,10 @@ fn pictures_of_other_formats_are_named() {
         assert_eq!(error.code(), Code::UnsupportedProperty);
         assert_eq!(error.property_wire(), Some("Src"));
         assert!(error.to_string().contains(name), "{error}");
+        // Without the skipped source there is no picture to add.
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let error = file.apply_with(item("picture", &[("Src", src)]), &warn);
+        assert_eq!(error.unwrap_err().code(), Code::MissingProperty);
     }
     let broken = item("picture", &[("src", "data:image/png;base64,iVBORw0KGgo=")]);
     assert_eq!(file.apply(broken).unwrap_err().code(), Code::InvalidValue);
