@@ -96,7 +96,7 @@ impl Doc {
         let key = props.iter().next().map_or("text", |(key, _)| key.as_str());
         let index = edit
             .insert_note(at, endnote, &content)
-            .map_err(|e| story_text::named(e.into(), key))?;
+            .map_err(|e| story_text::placed(e, key))?;
         let commit = self.publish(edit, 1, limits)?;
         let name = if endnote { "endnote" } else { "footnote" };
         Ok(Some((commit, marks_write::top_path(name, index))))

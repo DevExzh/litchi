@@ -95,11 +95,10 @@ impl Doc {
         let at = story_text::run_place(self, parent, node.placement())?;
         let mut edit = self.native_edit(limits)?;
         edit.insert_break(at, kind).map_err(|error| {
-            let error = Error::from(error);
             if key.is_empty() {
-                error
+                error.into()
             } else {
-                story_text::named(error, key)
+                story_text::placed(error, key)
             }
         })?;
         let commit = self.publish(edit, 1, limits)?;

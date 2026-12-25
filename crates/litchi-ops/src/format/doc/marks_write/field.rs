@@ -173,7 +173,7 @@ impl Doc {
         };
         let key = props.iter().next().map_or("fieldType", |(k, _)| k.as_str());
         edit.insert_field(at, &field, &format)
-            .map_err(|e| story_text::named(e.into(), key))?;
+            .map_err(|e| story_text::placed(e, key))?;
         let commit = self.publish(edit, 1, limits)?;
         let shown = u32::try_from(offset)
             .ok()
@@ -218,7 +218,7 @@ pub(super) fn insert_link(
     let key = look.iter().next().map_or("url", |(key, _)| key.as_str());
     let field = FieldInsert::new(format!(" {instruction} "), text);
     edit.insert_field(at, &field, &values)
-        .map_err(|e| story_text::named(e.into(), key))
+        .map_err(|e| story_text::placed(e, key))
 }
 
 /// `set` of a field of the main story.

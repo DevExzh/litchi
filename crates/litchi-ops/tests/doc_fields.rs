@@ -3,7 +3,7 @@
 #![cfg(all(feature = "doc", feature = "docx"))]
 #![allow(clippy::unwrap_used, reason = "fixed fixtures")]
 use litchi_core::FileFormat;
-use litchi_ops::{BatchMode, File, Key, NewNode, Props, batch, create, open_bytes};
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props, batch, create, open_bytes};
 
 fn node(kind: &str, props: &[(&str, &str)]) -> NewNode<'static> {
     props
@@ -128,7 +128,7 @@ fn fields_read_as_in_docx() {
                 .expect_err(key);
             assert_eq!(
                 (error.code(), error.property_wire()),
-                (litchi_ops::Code::UnsupportedProperty, Some(*key)),
+                (Code::UnsupportedProperty, Some(*key)),
                 "{path} {key}"
             );
         }
@@ -210,4 +210,89 @@ fn links_take_the_formatting_of_docx() {
             "{read:?}"
         );
     }
+}
+
+/// New content cannot go between two characters of a field, and can go
+/// directly before and after it.
+fn assert_no_position_inside(file: &File, parent: &str, allowed: &[usize], last: usize) {
+    let before = file.to_bytes().unwrap();
+    let mut seen = [0; 2];
+    for index in 0..=last {
+        for (kind, props) in [
+            ("run", r#""text":"X""#),
+            ("break", r#""type":"line""#),
+            ("break", r#""type":"page""#),
+            ("field", r#""fieldType":"page""#),
+            ("hyperlink", r#""url":"https://example.org/","text":"X""#),
+            ("footnote", r#""text":"X""#),
+            ("endnote", r#""text":"X""#),
+        ] {
+            let json = format!(
+                r#"[{{"command":"add","parent":"{parent}","type":"{kind}","index":{index},"props":{{{props}}}}}]"#
+            );
+            let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default());
+            let result = file.batch(items.unwrap(), BatchMode::Atomic);
+            let inside = !allowed.contains(&index);
+            assert!(!inside || result.is_err(), "{json}");
+            // Links, notes and page breaks do not go into every story, and
+            // runs not into cells.
+            let everywhere = kind == "field"
+                || props.contains("line")
+                || kind == "run" && !parent.contains("/tbl");
+            assert!(inside || !everywhere || result.is_ok(), "{json}");
+            if everywhere && let Err(error) = &result {
+                assert_eq!(error.code(), Code::UnsupportedCapability, "{json}");
+            }
+            seen[usize::from(inside)] += 1;
+        }
+    }
+    assert!(seen[0] != 0 && seen[1] != 0);
+    assert!(file.to_bytes().unwrap() == before);
+}
+
+#[test]
+fn nothing_goes_into_a_field_of_the_body() {
+    let file = undone(
+        &create(FileFormat::Doc).unwrap(),
+        r#"[
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"pre"}},
+        {"command":"add","parent":"/body/p[1]","type":"field","props":{"instruction":"QUOTE \"res\"","text":"res"}},
+        {"command":"add","parent":"/body/p[1]","type":"run","props":{"text":"post"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"One","outlineLvl":"0"}},
+        {"command":"add","parent":"/body","type":"toc","props":{}}
+    ]"#,
+    );
+    assert_no_position_inside(&file, "/body/p[1]", &[0, 1, 6, 7], 7);
+    // The entries hold a link with a page number field in it.
+    let file = file
+        .refresh(&litchi_ops::refresh::Options::new())
+        .unwrap()
+        .file()
+        .clone();
+    assert_no_position_inside(&file, "/body/p[3]", &[0], 9);
+}
+
+#[test]
+fn nothing_goes_into_a_field_of_a_footer_a_note_or_a_cell() {
+    let file = undone(
+        &create(FileFormat::Doc).unwrap(),
+        r#"[
+        {"command":"add","parent":"/","type":"footer","props":{"text":"Page ","field":"page"}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"Page ","field":"page"}},
+        {"command":"add","parent":"/body/p[1]","type":"footnote","props":{"text":"Page "}},
+        {"command":"add","parent":"/footnote[1]/p[1]","type":"field","props":{"fieldType":"page"}}
+    ]"#,
+    );
+    assert_no_position_inside(&file, "/footer[1]/p[1]", &[0, 1, 6], 6);
+    assert_no_position_inside(&file, "/header[1]/p[1]", &[0, 1, 6], 6);
+    assert_no_position_inside(&file, "/footnote[1]/p[1]", &[0, 1, 2, 7], 7);
+    let source = include_bytes!("../../../test-data/microsoft-office/word/word-tables-layout.doc");
+    let cell = "/body/tbl[1]/tr[1]/tc[1]/p[1]";
+    let file = undone(
+        &open_bytes(source.to_vec()).unwrap(),
+        &format!(
+            r#"[{{"command":"add","parent":"{cell}","type":"field","index":0,"props":{{"fieldType":"page"}}}}]"#
+        ),
+    );
+    assert_no_position_inside(&file, cell, &[0, 5], 5);
 }

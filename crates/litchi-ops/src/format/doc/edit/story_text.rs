@@ -31,6 +31,18 @@ pub(in crate::format::doc) fn named(error: Error, key: &str) -> Error {
     }
 }
 
+/// The error of new content that has no place at its position. A position
+/// inside a field is no fault of the property `key`.
+pub(in crate::format::doc) fn placed(error: litchi_doc::package::edit::Error, key: &str) -> Error {
+    use litchi_doc::body_text::{Error as Body, Refusal};
+    match error {
+        litchi_doc::package::edit::Error::Body(Body::Refused(Refusal::ComplexField)) => {
+            error.into()
+        },
+        _ => named(error.into(), key),
+    }
+}
+
 fn key_of<'a>(props: &'a Props<'_>, keep: impl Fn(&str) -> bool) -> &'a str {
     props
         .iter()
@@ -395,7 +407,7 @@ impl Doc {
         let mut edit = self.native_edit(limits)?;
         fonts(&mut edit, &assignment.formats)?;
         edit.replace_story_text(empty, text)
-            .map_err(|e| named(e.into(), "text"))?;
+            .map_err(|e| placed(e, "text"))?;
         for format in &assignment.formats {
             format
                 .stage(&mut edit, Span::Story(new), false)

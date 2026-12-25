@@ -408,6 +408,8 @@ impl Edit {
         self.splice_part(slot, part, range, text)
     }
 
+    /// Replace `range`. New text between two characters of a field is refused:
+    /// Word would read it as part of the instruction.
     fn splice_part(
         &mut self,
         slot: StorySlot,
@@ -415,6 +417,14 @@ impl Edit {
         range: (u32, u32),
         text: &StoryText,
     ) -> Result<()> {
+        if range.0 == range.1
+            && self
+                .editor
+                .is_inside_field(slot, range.0)
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
         let added = text.len().map_err(Error::Invalid)? as usize;
         self.ensure_replacement_capacity(added)?;
         self.ensure_operation_capacity()?;
@@ -610,14 +620,6 @@ impl Edit {
         field: &FieldInsert,
         values: &[CharacterValue<'_>],
     ) -> Result<()> {
-        let (slot, _) = self.story_at(at)?;
-        if self
-            .editor
-            .is_inside_field(slot, at)
-            .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::ComplexField));
-        }
         let chpx = self.story_character_grpprl(&self.formatting_at(at)?, values)?;
         let mut content = StoryText::default();
         content.field(field, &chpx)?;
