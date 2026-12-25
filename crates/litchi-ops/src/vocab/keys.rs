@@ -762,10 +762,10 @@ pub const FLIP: PropKey<Text> = PropKey::new("flip");
 /// `flipBoth` (bool): picture, shape in ods, xls, xlsb, xlsx.
 pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
-/// `flipH` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, ppt, pptx, xls, xlsb, xlsx.
+/// `flipH` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
-/// `flipV` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in ods, ppt, pptx, xls, xlsb, xlsx.
+/// `flipV` (bool): audio, chart, connector, group, media, ole, picture, placeholder, shape, video in odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
 /// `floating` (bool, read only): picture, shape in doc, docx.
@@ -1602,7 +1602,7 @@ pub const RIGHT_TO_LEFT: PropKey<bool> = PropKey::new("rightToLeft");
 /// `role` (string, read only): axis in docx, odp, ods, pptx, xls, xlsb, xlsx.
 pub const ROLE: PropKey<Text> = PropKey::new("role");
 
-/// `rotation` (number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `rotation` (number): audio, chart, connector, group, media, ole, picture, placeholder, shape, table, textbox, video, watermark in docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
 /// `roundedCorners` (bool): chart in docx, pptx, xlsb, xlsx.
@@ -7999,11 +7999,11 @@ pub mod picture {
     pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
     /// `flipH` (bool), scoped to the `picture` element.
-    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
     /// `flipV` (bool), scoped to the `picture` element.
-    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `floating` (bool, read only), scoped to the `picture` element.
@@ -8107,7 +8107,7 @@ pub mod picture {
     pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
     /// `rotation` (number), scoped to the `picture` element.
-    /// Declared by keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `picture` element.
@@ -8405,11 +8405,11 @@ pub mod placeholder {
     pub const FILL: PropKey<Text> = PropKey::new("fill");
 
     /// `flipH` (bool), scoped to the `placeholder` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
     /// `flipV` (bool), scoped to the `placeholder` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `font` (string), scoped to the `placeholder` element.
@@ -8573,7 +8573,7 @@ pub mod placeholder {
     pub const REFLECTION: PropKey<Text> = PropKey::new("reflection");
 
     /// `rotation` (number), scoped to the `placeholder` element.
-    /// Declared by keynote, ppt, pptx.
+    /// Declared by keynote, odp, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `placeholder` element.
@@ -10812,11 +10812,11 @@ pub mod shape {
     pub const FLIP_BOTH: PropKey<bool> = PropKey::new("flipBoth");
 
     /// `flipH` (bool), scoped to the `shape` element.
-    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_H: PropKey<bool> = PropKey::new("flipH");
 
     /// `flipV` (bool), scoped to the `shape` element.
-    /// Declared by ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const FLIP_V: PropKey<bool> = PropKey::new("flipV");
 
     /// `floating` (bool, read only), scoped to the `shape` element.
@@ -11016,7 +11016,7 @@ pub mod shape {
     pub const RELATIVE_HEIGHT: PropKey<i64> = PropKey::new("relativeHeight");
 
     /// `rotation` (number), scoped to the `shape` element.
-    /// Declared by docx, keynote, ods, ppt, pptx, xls, xlsb, xlsx.
+    /// Declared by docx, keynote, odp, ods, ppt, pptx, xls, xlsb, xlsx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
     /// `shadow` (string), scoped to the `shape` element.

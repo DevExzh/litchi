@@ -803,6 +803,24 @@
           "set": true,
           "get": true
         },
+        "rotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,
@@ -1208,6 +1226,24 @@
           "set": true,
           "get": true
         },
+        "rotation": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": false,
@@ -1416,6 +1452,24 @@
             "oval",
             "arrow"
           ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true

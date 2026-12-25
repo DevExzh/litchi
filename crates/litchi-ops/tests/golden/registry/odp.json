@@ -726,6 +726,28 @@
           "set": true,
           "get": true
         },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -1189,6 +1211,28 @@
           "set": true,
           "get": true
         },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -1431,6 +1475,28 @@
             "oval",
             "arrow"
           ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rotation": {
+          "type": "number",
+          "constraint": {
+            "min": -35791.394133333335,
+            "max": 35791.39411666667
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipH": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "flipV": {
+          "type": "bool",
           "add": true,
           "set": true,
           "get": true
