@@ -345,7 +345,19 @@ fn fonts(styles: &[u8], limits: crate::raw::Limits) -> Result<Vec<Vec<u8>>> {
     )
 }
 
-fn font_index(styles: &mut Vec<u8>, font: &[u8], limits: crate::raw::Limits) -> Result<u16> {
+/// The index of `font`, which replaces the one at `index`. A font that is
+/// still equal keeps its index, also if an earlier font is equal too.
+fn font_index(
+    styles: &mut Vec<u8>,
+    fonts: &[Vec<u8>],
+    index: usize,
+    font: &[u8],
+    limits: crate::raw::Limits,
+) -> Result<u16> {
+    if fonts[index] == font {
+        return u16::try_from(index)
+            .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
+    }
     super::resources::intern_payload(
         styles,
         kind::BEGIN_FONTS,
@@ -368,11 +380,7 @@ pub(super) fn restyle_font(
         .ok_or(Error::InvalidFormat("missing font record"))?;
     let mut font = old.clone();
     patch_font(&mut font, format, base)?;
-    if font == *old {
-        return u16::try_from(old_font)
-            .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
-    }
-    font_index(styles, &font, base.1)
+    font_index(styles, &fonts, old_font, &font, base.1)
 }
 
 fn patch_font(font: &mut Vec<u8>, format: &Format, base: Base<'_>) -> Result<()> {
@@ -443,12 +451,13 @@ fn hidden_by_theme(name: &str, scheme: u8, base: Base<'_>) -> Result<bool> {
     Ok(latin.as_deref().is_some_and(|latin| latin != name) && east_asian.as_deref() != Some(name))
 }
 
-/// Give the fonts of a theme scheme that show the typeface of the first of
-/// `names` the second one. The order is that of the theme's typefaces:
-/// headings, then body, each with its East Asian typeface.
+/// Give the fonts of a theme scheme that show a typeface of `before` the one
+/// that `after` states in its place. The order is that of the theme's
+/// typefaces: headings, then body, each with its East Asian typeface.
 pub(crate) fn rename_theme_fonts(
     styles: &[u8],
-    names: &[Option<(String, String)>; 4],
+    before: &[Option<String>; 4],
+    after: &[Option<String>; 4],
     limits: crate::raw::Limits,
 ) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(styles.len());
@@ -467,10 +476,13 @@ pub(crate) fn rename_theme_fonts(
                     Some(2) => 2,
                     _ => continue,
                 };
-                for (old, new) in names[first..first + 2].iter().flatten() {
+                for slot in first..first + 2 {
+                    let (Some(old), Some(new)) = (&before[slot], &after[slot]) else {
+                        continue;
+                    };
                     let mut name = Vec::new();
                     Encoder::new(&mut name, limits).write_wide_string(old)?;
-                    if font[FONT_NAME..] != name {
+                    if old == new || old.is_empty() || new.is_empty() || font[FONT_NAME..] != name {
                         continue;
                     }
                     let mut font = font[..FONT_NAME].to_vec();
@@ -507,44 +519,44 @@ pub(super) fn run_font(
 ) -> Result<u16> {
     let fonts = fonts(styles, base.1)?;
     let source = fonts.get(cell).filter(|font| font.len() >= FONT_NAME);
-    let old = fonts
-        .get(run.unwrap_or(cell))
-        .filter(|font| font.len() >= FONT_NAME);
+    let index = run.unwrap_or(cell);
+    let old = fonts.get(index).filter(|font| font.len() >= FONT_NAME);
     let (Some(source), Some(old)) = (source, old) else {
         return Err(Error::InvalidFormat("missing font record"));
     };
     let mut font = old.clone();
-    let mut take = |stated: bool, bytes: std::ops::Range<usize>| {
-        if !stated {
+    let named = change.font_name.is_some();
+    for (kept, bytes) in [
+        (change.font_size.is_some(), 0..2),
+        (change.italic.is_some() && change.strike.is_some(), 2..4),
+        (change.bold.is_some(), 4..6),
+        // A run reports a baseline and a color only if they are not the
+        // default. Color type 2 with a valid value is a direct color.
+        (change.script.is_some() || old[6..8] == [0; 2], 6..8),
+        (change.underline.is_some(), 8..9),
+        (named, FONT_FAMILY..FONT_FAMILY + 2),
+        (
+            change.font_color.is_some() || old[FONT_COLOR] != 5,
+            FONT_COLOR..FONT_COLOR + 8,
+        ),
+        (named, FONT_SCHEME..FONT_NAME),
+    ] {
+        if !kept {
             font[bytes.clone()].copy_from_slice(&source[bytes]);
         }
-    };
-    take(change.font_size.is_some(), 0..2);
-    take(change.italic.is_some() && change.strike.is_some(), 2..4);
-    take(change.bold.is_some(), 4..6);
-    // A run reports a baseline and a color only if they are not the default.
-    take(change.script.is_some() || old[6..8] == [0; 2], 6..8);
-    // Nonzero is any underline, and a run states only its presence.
-    let underlined = change.underline == Some(true) && old[8] != 0;
-    take(change.underline.is_some(), 8..9);
-    // Color type 2 with a valid value is a direct color.
-    let direct = old[FONT_COLOR] == 5;
-    take(
-        change.font_color.is_some() || !direct,
-        FONT_COLOR..FONT_COLOR + 8,
-    );
-    if change.font_name.is_none() {
-        take(false, FONT_FAMILY..FONT_FAMILY + 2);
-        take(false, FONT_SCHEME..FONT_NAME);
+    }
+    if !named {
         font.truncate(FONT_NAME);
         font.extend_from_slice(&source[FONT_NAME..]);
     }
+    // Nonzero is any underline, and a run states only its presence.
+    let underlined = change.underline == Some(true) && old[8] != 0;
     let kept = font[8];
     patch_font(&mut font, change, base)?;
     if underlined {
         font[8] = kept;
     }
-    font_index(styles, &font, base.1)
+    font_index(styles, &fonts, index, &font, base.1)
 }
 
 // Direct colors can carry an ignored index byte. Preserve it on equal writes.

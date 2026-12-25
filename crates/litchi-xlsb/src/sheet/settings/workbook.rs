@@ -101,19 +101,14 @@ impl Edit {
         let Some(updated) = updated else {
             return Ok(());
         };
-        let mut before = direct::read(xml).fonts.into_iter();
-        let renamed = fonts.each_ref().map(|new| {
-            let old = before.next().flatten()?;
-            let new = new.as_ref().filter(|new| **new != old && !new.is_empty())?;
-            (!old.is_empty()).then(|| (old, new.clone()))
-        });
+        let before = direct::read(xml).fonts;
         self.staged.replace_blob(&uri, updated)?;
-        if renamed.iter().any(Option::is_some)
+        if fonts.iter().any(Option::is_some)
             && let Some(uri) = crate::conditional_formatting::edit::styles_part(self.staged.opc())?
         {
             let styles = self.staged.blob(&uri)?;
             let limits = self.staged.raw_limits();
-            let updated = crate::cell_values::rename_theme_fonts(styles, &renamed, limits)?;
+            let updated = crate::cell_values::rename_theme_fonts(styles, &before, fonts, limits)?;
             self.staged.replace_blob(&uri, updated)?;
         }
         Ok(())
