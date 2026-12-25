@@ -79,7 +79,7 @@ pub(super) fn finish(
     Tables::finish(out, body)?;
     match docx.dump_watermark() {
         Ok(None) => {},
-        Ok(Some(props))
+        Ok(Some((props, others)))
             if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
         {
             // Every text watermark has a colour; it is absent when the stored
@@ -90,6 +90,12 @@ pub(super) fn finish(
                     out,
                     "dump skipped the color of the DOCX watermark, which litchi does not know"
                         .to_owned(),
+                );
+            }
+            if others {
+                warn(
+                    out,
+                    "dump kept only the first of the different DOCX watermarks".to_owned(),
                 );
             }
             out.add("/body", crate::ElementKind::Watermark, props);

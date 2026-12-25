@@ -235,17 +235,32 @@ fn libreoffice_watermark_updates_the_drawing_and_its_fallback() {
 }
 
 fn marked_header(inner: &str) -> File {
+    marked_headers(&[inner])
+}
+
+fn marked_headers(headers: &[&str]) -> File {
     use std::io::{Cursor, Write as _};
-    let source = open("<w:p/>", false)
-        .add("/", NewNode::wire("header").prop(Key::wire("text"), "head"))
-        .unwrap()
-        .into_file();
+    let mut source = open("<w:p/>", false);
+    for (_, kind) in headers.iter().zip(["default", "first", "even"]) {
+        source = source
+            .add(
+                "/",
+                NewNode::wire("header")
+                    .prop(Key::wire("type"), kind)
+                    .prop(Key::wire("text"), "head"),
+            )
+            .unwrap()
+            .into_file();
+    }
     let mut bytes = parts(&source);
-    let xml = format!(
-        r#"<w:hdr xmlns:w="{}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{inner}</w:hdr>"#,
-        super::W
-    );
-    bytes.insert("word/header1.xml".into(), xml.into_bytes());
+    for (i, inner) in headers.iter().enumerate() {
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{}" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">{inner}</w:hdr>"#,
+            super::W
+        );
+        let name = format!("word/header{}.xml", i + 1);
+        assert!(bytes.insert(name, xml.into_bytes()).is_some());
+    }
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, data) in bytes {
         zip.start_file(name, zip::write::SimpleFileOptions::default())
@@ -465,4 +480,28 @@ fn header_text_and_watermark_share_a_paragraph() {
     let xml = header_xml(&changed);
     assert!(xml.contains("Other") && !xml.contains("Head<"));
     assert_eq!(values(&changed, PATH)["text"], "DRAFT");
+}
+
+#[test]
+fn a_dump_says_when_it_leaves_out_other_watermarks() {
+    let mark = |id, text| {
+        format!(
+            r#"<w:p><w:r><w:pict><v:shape id="PowerPlusWaterMarkObject{id}" fillcolor="silver"><v:textpath string="{text}"/></v:shape></w:pict></w:r></w:p>"#
+        )
+    };
+    for (headers, warnings) in [
+        ([mark(1, "X"), mark(2, "X"), "<w:p/>".to_owned()], 0),
+        ([mark(1, "X"), "<w:p/>".to_owned(), mark(2, "Y")], 1),
+        ([mark(1, "X"), mark(2, "X"), mark(3, "Y")], 1),
+    ] {
+        let headers: Vec<_> = headers.iter().map(String::as_str).collect();
+        let file = marked_headers(&headers);
+        let dump = file.dump().unwrap();
+        let about = dump
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("different DOCX watermarks"));
+        assert_eq!(about.count(), warnings, "{headers:?}");
+        assert_eq!(values(&replay(&file), PATH)["text"], "X");
+    }
 }

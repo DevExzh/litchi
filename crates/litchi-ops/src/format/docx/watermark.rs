@@ -68,8 +68,10 @@ fn resolve_color(value: &str) -> Option<String> {
     }
 }
 
-fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
-    for (index, story) in parts::stories(docx)?.iter().enumerate() {
+/// The watermark of the first header from story `start` on that has one, with
+/// the index of its story and the name of its part.
+fn find(docx: &Docx, start: usize) -> Result<Option<(WatermarkShape, usize, &str)>> {
+    for (index, story) in parts::stories(docx)?.iter().enumerate().skip(start) {
         if story.part().role() != Role::Header {
             continue;
         }
@@ -85,14 +87,14 @@ fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
         }
         if let Some(mut mark) = WatermarkShape::first(&xml)? {
             mark.color = mark.color.as_deref().and_then(resolve_color);
-            return Ok(Some((mark, story.part().name())));
+            return Ok(Some((mark, index, story.part().name())));
         }
     }
     Ok(None)
 }
 
 pub(super) fn read(docx: &Docx) -> Result<Option<WatermarkShape>> {
-    Ok(first(docx)?.map(|(shape, _)| shape))
+    Ok(find(docx, 0)?.map(|(shape, ..)| shape))
 }
 
 pub(super) fn value<'a>(mark: &WatermarkShape, index: usize) -> Option<Value<'a>> {
@@ -295,23 +297,43 @@ impl Docx {
         edit.commit(self)
     }
 
-    pub(crate) fn dump_watermark(&self) -> Result<Option<Props<'static>>> {
-        let Some((mark, part)) = first(self)? else {
+    /// The first watermark, and whether another header has a different one.
+    pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
+        let Some((mark, index, part)) = find(self, 0)? else {
             return Ok(None);
         };
+        // Each header names its own relationship to the picture.
+        let picture = |part: &str, id: &str| {
+            // Every dump has the owning package by now.
+            let package = match self.owner() {
+                DocxOwner::Eager(package) => package.clone(),
+                DocxOwner::Source(package) => self.promoted(package)?,
+            };
+            Ok::<_, Error>(package.related_part_payload(Some(part), id)?)
+        };
+        let bytes = match &mark.image_id {
+            Some(id) => picture(part, id)?,
+            None => None,
+        };
+        let mut others = false;
+        let mut next = index + 1;
+        while !others && let Some((mut other, index, part)) = find(self, next)? {
+            if mark.image_id.is_some()
+                && let Some(id) = &other.image_id
+            {
+                others = picture(part, id)? != bytes;
+                other.image_id.clone_from(&mark.image_id);
+            }
+            others |= other != mark;
+            next = index + 1;
+        }
         let mut props = Props::new();
         for (i, spec) in PROPS.iter().enumerate() {
             if let Some(v) = value(&mark, i) {
                 props.push(Key::wire(spec.name), v.to_string())
             }
         }
-        if let Some(id) = &mark.image_id {
-            // Every dump has the owning package by now.
-            let package = match self.owner() {
-                DocxOwner::Eager(package) => package.clone(),
-                DocxOwner::Source(package) => self.promoted(package)?,
-            };
-            let bytes = package.related_part_payload(Some(part), id)?;
+        if mark.image_id.is_some() {
             let bytes = bytes.ok_or_else(unsupported)?;
             use base64::Engine as _;
             if bytes.len() > 1024 * 1024 {
@@ -322,6 +344,6 @@ impl Docx {
             props.push(Key::wire("image"), uri);
         }
         prepare(&props, Operation::Add, mark.image_id.is_some())?;
-        Ok(Some(props))
+        Ok(Some((props, others)))
     }
 }
