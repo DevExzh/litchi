@@ -7896,6 +7896,16 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -8377,6 +8387,30 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": false
+        },
+        "decorative": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "link": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "effectExtent": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "fallback": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },
@@ -10257,7 +10291,7 @@
       ],
       "operations": {
         "add": true,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -10276,8 +10310,8 @@
             "textWrapping",
             "line"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {

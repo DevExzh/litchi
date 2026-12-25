@@ -284,7 +284,9 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
                 node.docx,
             )
         },
-        Value::Picture(picture) => Props::Picture(Arc::clone(picture)),
+        Value::Picture(picture) => {
+            Props::Picture(Arc::clone(picture), super::picture::link(node, picture)?)
+        },
         Value::Chart(chart) => Props::Chart(node.docx, Arc::clone(chart)),
         Value::SmartArt(smartart) => Props::SmartArt(Arc::clone(smartart)),
         Value::ChartChild(chart, child) => {
@@ -434,7 +436,8 @@ pub(crate) enum Props<'a> {
     Sdt(Box<SdtProps>),
     /// A comment, with the handle its anchor is found through.
     Comment(Box<CommentProps>, &'a super::Docx),
-    Picture(Arc<litchi_docx::image::InlineImage>),
+    /// A picture, and the target of its click link.
+    Picture(Arc<litchi_docx::image::InlineImage>, Option<String>),
     /// A chart: its frame, and its chart part read through the handle.
     Chart(&'a super::Docx, Arc<super::chart::ChartValue>),
     /// A SmartArt graphic.
@@ -474,7 +477,7 @@ impl<'a> Props<'a> {
             Self::Cell(props) => cell(&props.direct, index),
             Self::Sdt(sdt) => sdt_value(sdt, index),
             Self::Comment(comment, docx) => comment_value(docx, comment, index),
-            Self::Picture(picture) => picture_value(picture, index),
+            Self::Picture(picture, link) => picture_value(picture, link.as_deref(), index),
             Self::Chart(docx, chart) => super::chart::chart_value(docx, chart, index),
             Self::SmartArt(smartart) => super::smartart::smartart_value(smartart, index),
             Self::ChartChild(docx, chart, Kind::Series, child) => {
@@ -506,7 +509,7 @@ impl std::fmt::Debug for Props<'_> {
             Self::Cell(_) => "Props::Cell",
             Self::Sdt(_) => "Props::Sdt",
             Self::Comment(..) => "Props::Comment",
-            Self::Picture(_) => "Props::Picture",
+            Self::Picture(..) => "Props::Picture",
             Self::Chart(..) => "Props::Chart",
             Self::SmartArt(_) => "Props::SmartArt",
             Self::ChartChild(..) => "Props::ChartChild",
@@ -1155,6 +1158,7 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
 
 fn picture_value<'a>(
     picture: &litchi_docx::image::InlineImage,
+    link: Option<&str>,
     index: usize,
 ) -> Option<NodeValue<'a>> {
     const WIDTH: usize = index_of(super::spec::PICTURE_PROPS, "width");
@@ -1170,6 +1174,8 @@ fn picture_value<'a>(
         REL_ID => (!picture.r_embed().is_empty()).then(|| owned(picture.r_embed())),
         _ => match super::spec::PICTURE_PROPS.get(index)?.name {
             "anchor" => picture.floating_position().map(|_| NodeValue::Bool(true)),
+            "decorative" => picture.is_decorative().then_some(NodeValue::Bool(true)),
+            "link" => link.map(owned),
             "crop" => Some(NodeValue::Text(Cow::Owned(
                 picture
                     .crop()?
