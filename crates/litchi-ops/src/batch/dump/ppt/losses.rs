@@ -145,8 +145,9 @@ impl Losses {
         }
         for (label, &n) in LABELS.iter().zip(&self.excess) {
             if n > 0 {
+                let s = if n == 1 { "" } else { "s" };
                 let message = format!(
-                    "PPT dump leaves out {n} commands for the {label}, which exceed the replay limits"
+                    "PPT dump leaves out {n} command{s} for the {label}, which exceed the replay limits"
                 );
                 warning(out, Code::LimitExceeded, message);
             }

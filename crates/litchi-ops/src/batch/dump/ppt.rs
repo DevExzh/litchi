@@ -261,13 +261,19 @@ fn bodies(
         }
         let text = (fits && !text.is_empty()).then(|| text.replace('\r', "\n"));
         let mut format = None;
-        if let Some(runs) = &runs
-            && text.is_some()
-        {
+        if let Some(runs) = &runs {
             if !runs.links().is_empty() {
                 losses.add(Loss::Links);
             }
-            format = Some(placeholder::format(reader, page, runs, slide == 0)?);
+            if text.is_some() {
+                format = Some(placeholder::format(reader, page, runs, slide == 0)?);
+            } else if runs.runs().iter().any(|run| run.format.masks() != 0)
+                || runs.has_paragraph_styles()
+                || runs.has_languages()
+            {
+                // `set` formats text, and a replay has none here.
+                losses.add(Loss::Formatting);
+            }
         }
         bodies[slot] = Some(Placed {
             slide,

@@ -510,3 +510,22 @@ fn speaker_notes_warn() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_format_without_text_warns() {
+    let file = deck(vec![
+        set(
+            "/slide[1]/shape[2]",
+            Props::new().with(Key::wire("text"), ""),
+        ),
+        set(
+            "/slide[1]/shape[2]",
+            Props::new().with(Key::wire("underline"), "single"),
+        ),
+    ]);
+    let found = warnings(&file);
+    assert!(
+        matches!(&found[..], [text] if text.contains("character formats")),
+        "{found:?}"
+    );
+}
