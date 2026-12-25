@@ -315,21 +315,6 @@ impl Changes {
         }
         Ok(())
     }
-
-    #[cfg(feature = "xlsb")]
-    pub(crate) fn check_binary(
-        &mut self,
-        summary: &super::Summary,
-        title: bool,
-        legend: bool,
-    ) -> Result<()> {
-        let chart = summary
-            .chart
-            .as_deref()
-            .ok_or_else(|| invalid("formatting requires a classic chart", self.property()))?;
-        self.prepare_plot(chart)?;
-        self.check_chart(chart, title, legend)
-    }
 }
 
 pub(crate) fn assign(change: &mut Changes, key: Field, value: Option<Scalar<'_>>) -> Result<()> {

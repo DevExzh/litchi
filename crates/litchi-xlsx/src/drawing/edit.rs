@@ -458,21 +458,9 @@ impl Edit {
         changes: &[(u32, litchi_drawingml::chart::edit::AxisChange)],
     ) -> Result<bool> {
         self.format_plot(sheet, digest, &|xml| {
-            use litchi_drawingml::chart::edit;
-            let updated = if let Some(updated) = edit::worksheet_axis_fields(xml, changes)? {
-                // The same plot reader as set_plot validates these leaves.
-                // Other chart families can require the full DrawingML reader.
-                if plot_properties(&updated).is_err() {
-                    litchi_drawingml::chart::reader::read(
-                        updated.as_slice(),
-                        &litchi_drawingml::chart::Limits::DEFAULT,
-                    )?;
-                }
-                updated
-            } else {
-                edit::apply_worksheet_axis_changes(xml.to_vec(), changes)?
-            };
-            Ok((updated != xml).then_some(updated))
+            Ok(litchi_spreadsheet_drawing::chart::format::axes(
+                xml, changes,
+            )?)
         })
     }
 
