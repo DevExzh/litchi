@@ -927,9 +927,10 @@ fn rewrite_fill(
     let mut rotated = None;
     if old_angle != new_angle {
         if attached {
-            return Err(unsupported(
-                "a solver rule controls the connector endpoints",
-            ));
+            return Err(Error::Refused(Refusal::UnsupportedElement {
+                element: "rotation",
+                reason: "a solver rule controls the connector endpoints",
+            }));
         }
         for child in wire::children(shape)? {
             let child = child?;

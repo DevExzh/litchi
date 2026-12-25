@@ -325,8 +325,21 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         )
         .into());
     }
+    // One look at the stored records of the slides serves all of them.
+    let mut stored = None;
     for rewrite in rewrites {
-        if owner_record(&published, rewrite.owner)?.as_slice() != &*rewrite.after {
+        let after = if let Owner::Slide(_) = rewrite.owner
+            && !published.has_signature
+        {
+            let editor = match &mut stored {
+                Some(editor) => editor,
+                stored => stored.insert(super::records_of(&published)?),
+            };
+            editor.persisted_record(owner_persist_id(&published, rewrite.owner)?)?
+        } else {
+            owner_record(&published, rewrite.owner)?
+        };
+        if after.as_slice() != &*rewrite.after {
             return Err(PackageError::Corrupted(
                 "PPT element record did not read back exactly".into(),
             )

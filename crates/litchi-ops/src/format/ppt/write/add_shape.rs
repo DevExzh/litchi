@@ -7,7 +7,7 @@ use super::{
     admit_structural_targets, authored_charge, bound, elements, finish_commit, invalid_geometry,
     master_from_emu, native_anchor_error, stage_structural, unsupported_target,
 };
-use litchi_ppt::slide_order::ShapeCopy;
+use litchi_ppt::slide_order::{Attachment, ShapeCopy, ShapeRef};
 use litchi_ppt::text_edit::{TextLanguage, TextStyle};
 use litchi_ppt::writer::ShapeKind;
 
@@ -15,6 +15,12 @@ use litchi_ppt::writer::ShapeKind;
 pub(crate) fn is_connector(kind: &str) -> bool {
     kind.eq_ignore_ascii_case("connector") || kind.eq_ignore_ascii_case("connection")
 }
+
+/// The shapes and connectors that share one binary revision.
+pub(crate) const DRAWINGS: usize = 4096;
+/// How many of them are made at once. Each change of a shape reads the
+/// presentation that it is made in.
+const BLOCK: usize = 64;
 
 /// A checked shape or connector for the end or another position of a slide.
 struct Drawing {
@@ -24,7 +30,7 @@ struct Drawing {
     anchor: Anchor,
     text: String,
     values: ShapeValues,
-    binding: Option<super::connector::Binding>,
+    attachment: Option<Attachment>,
     style: TextStyle,
     language: Option<TextLanguage>,
     order: Option<Position>,
@@ -37,6 +43,7 @@ impl Drawing {
         name: &str,
         props: &Props<'_>,
         placement: Option<&Placement<'_>>,
+        page: Option<&Page>,
         limits: &SemanticLimits,
     ) -> Result<Self> {
         let slide = parent
@@ -54,12 +61,18 @@ impl Drawing {
             Kind::Shape
         };
         let mut preset = None;
-        let mut binding = None;
+        let mut attachment = None;
         let (mut values, style, language) = if connector {
             let (mut values, request) = super::connector::parse(props, Operation::Add, limits)?;
-            binding = request.resolve(file, slide, None, props, &values)?;
+            attachment = match page {
+                Some(page) => {
+                    let find = |path: &str| page.find(file, path);
+                    request.attach(&find, None, [None; 2], props, &values)?
+                },
+                None => request.resolve(file, slide, None, props, &values)?,
+            };
             preset = request.preset;
-            if binding.is_some() {
+            if attachment.is_some() {
                 values.geometry = [None; 4];
             }
             values.geometry[2].get_or_insert(914400);
@@ -138,7 +151,7 @@ impl Drawing {
             anchor,
             text,
             values,
-            binding,
+            attachment,
             style,
             language,
             order,
@@ -155,8 +168,8 @@ impl Drawing {
         if !self.values.drawing.is_empty() {
             edit.set_drawing(target, None, &self.values.drawing)?;
         }
-        if let Some(binding) = self.binding {
-            binding.stage(edit, target)?;
+        if let Some(line) = &self.attachment {
+            super::connector::stage(line, edit, target)?;
         } else if self.values.flips != [None; 2] {
             edit.set_shape_flip(target, self.values.flips[0], self.values.flips[1])?;
         }
@@ -172,12 +185,11 @@ impl Drawing {
         Ok(self.order.unwrap_or(target.shape()).get())
     }
 
-    /// Whether the finished shape refers to nothing else in its presentation,
-    /// so that it can be made in another one.
+    /// Whether the finished shape refers to nothing in its presentation but
+    /// the shapes at its ends, so that it can be made in another one.
     fn stands_alone(&self) -> bool {
         use litchi_ppt::slide_order::DrawingChange::{Image, KeepImage};
-        self.binding.is_none()
-            && self.style.font.is_none()
+        self.style.font.is_none()
             && self.style.east_asian_font.is_none()
             && !self
                 .values
@@ -187,57 +199,38 @@ impl Drawing {
     }
 }
 
-/// Make the shapes on one slide of a small presentation and then copy them.
-/// Each change of a shape is checked by reading its presentation again, which
-/// would be slow for many shapes in a large one.
-fn copied(
-    file: &Ppt,
+/// Make shapes on the one slide of a small presentation, to copy them from
+/// there. An error names the shape, or none.
+fn donor(
     drawings: Vec<Drawing>,
     limits: &SemanticLimits,
-) -> std::result::Result<(litchi_ppt::Commit, Vec<Position>), Refused> {
-    let crate::File::Ppt(small) = crate::create(FileFormat::Ppt).map_err(|_| Refused::Group)?
-    else {
-        return Err(Refused::Group);
+) -> std::result::Result<litchi_ppt::Package, Option<usize>> {
+    let Ok(crate::File::Ppt(small)) = crate::create(FileFormat::Ppt) else {
+        return Err(None);
     };
-    let count = drawings.len();
-    let copies: Vec<_> = drawings
-        .iter()
-        .map(|drawing| ShapeCopy {
-            slide: drawing.slide,
-            order: drawing.order,
-        })
-        .collect();
-    let mut taken = 0;
-    let made = stage_structural(&small, count, limits, |edit| {
+    let made = stage_structural(&small, 1, limits, |edit| {
         edit.insert_slide(Position::new(0))
     })
-    .map_err(|_| Refused::Group)?;
-    let mut edit = made.package().edit().map_err(|_| Refused::Group)?;
+    .map_err(|_| None)?;
+    let mut edit = made.package().edit().map_err(|_| None)?;
+    let mut taken = None;
     let made = (|| {
         edit.join_drawing_changes()?;
-        for drawing in drawings {
-            taken += 1;
+        for (at, drawing) in drawings.into_iter().enumerate() {
+            taken = Some(at);
             Drawing {
                 slide: Position::new(0),
                 order: None,
+                attachment: None,
                 ..drawing
             }
             .stage(&mut edit)?;
         }
-        taken = 0;
+        taken = None;
         edit.commit()
-    })()
-    .map_err(|_: litchi_ppt::package::edit::Error| match taken {
-        0 => Refused::Group,
-        taken => Refused::Item(taken - 1),
-    })?;
-    let mut positions = Vec::new();
-    let native = stage_structural(file, count, limits, |edit| {
-        positions = edit.copy_shapes(made.package(), &copies)?;
-        Ok(())
-    })
-    .map_err(|_| Refused::Group)?;
-    Ok((native, positions))
+    })();
+    made.map(|commit| commit.into_parts().0)
+        .map_err(|_: litchi_ppt::package::edit::Error| taken)
 }
 
 type Path = crate::path::Path<'static>;
@@ -250,23 +243,70 @@ fn path(slide: Position, element: Kind, ordinal: usize) -> Path {
     ])
 }
 
-/// The path kind of each direct drawing on a slide, in stacking order.
-fn kinds(file: &Ppt, slide: Position) -> Result<Vec<Option<Kind>>> {
-    let page = file
-        .reader()?
-        .slide_at(slide.get())?
-        .ok_or_else(|| unsupported_target("missing PPT slide"))?;
-    Ok(page.shapes()?.iter().map(children::physical_kind).collect())
+/// The direct drawings of a slide in stacking order, with the additions of
+/// a group.
+struct Page {
+    slide: Position,
+    shapes: Vec<(Option<Kind>, ShapeRef)>,
+    changed: bool,
 }
 
-/// A native position counts all drawings. Paths count only siblings of the
-/// same kind.
-fn ordinal(kinds: &[Option<Kind>], at: usize, element: Kind) -> usize {
-    kinds
-        .iter()
-        .take(at)
-        .filter(|k| **k == Some(element))
-        .count()
+impl Page {
+    fn read(file: &Ppt, slide: Position) -> Result<Self> {
+        let page = file
+            .reader()?
+            .slide_at(slide.get())?
+            .ok_or_else(|| unsupported_target("missing PPT slide"))?;
+        let shapes = page
+            .shapes()?
+            .iter()
+            .map(|shape| (children::physical_kind(shape), ShapeRef::Id(shape.id())))
+            .collect();
+        Ok(Self {
+            slide,
+            shapes,
+            changed: false,
+        })
+    }
+
+    /// The drawing that a connector end names. A path that needs more than
+    /// the positions on this slide is looked up in the file, which does not
+    /// have the additions.
+    fn find(&self, file: &Ppt, path: &str) -> Option<ShapeRef> {
+        let position = || {
+            let (slide, rest) = path.strip_prefix("/slide[")?.split_once("]/")?;
+            let (name, at) = rest.strip_suffix(']')?.split_once('[')?;
+            let element = [Kind::Shape, Kind::Picture, Kind::Group, Kind::Table]
+                .into_iter()
+                .find(|kind| kind.name() == name)?;
+            let at = at.parse::<usize>().ok()?.checked_sub(1)?;
+            (slide.parse::<usize>().ok()?.checked_sub(1)? == self.slide.get())
+                .then_some((element, at))
+        };
+        if let Some((element, at)) = position() {
+            return self
+                .shapes
+                .iter()
+                .filter(|(kind, _)| *kind == Some(element))
+                .nth(at)
+                .map(|(_, shape)| *shape);
+        }
+        if self.changed {
+            return None;
+        }
+        super::connector::target(file, self.slide, path).map(ShapeRef::Id)
+    }
+
+    /// The path of the drawing at a native position, which counts drawings
+    /// of all kinds. Paths count only siblings of the same kind.
+    fn path(&self, at: usize, element: Kind) -> Path {
+        let before = self.shapes.iter().take(at);
+        path(
+            self.slide,
+            element,
+            before.filter(|(kind, _)| *kind == Some(element)).count(),
+        )
+    }
 }
 
 pub(super) fn add_shape(
@@ -282,6 +322,7 @@ pub(super) fn add_shape(
         node.kind_name(),
         node.props(),
         node.placement(),
+        None,
         limits,
     )?;
     let (slide, element) = (drawing.slide, drawing.element);
@@ -292,18 +333,18 @@ pub(super) fn add_shape(
     })
     .map_err(|e| super::connector::annotate(e, node.props()))?;
     let commit = finish_commit(file, native, limits)?;
-    let kinds = kinds(&commit.after, slide)?;
-    if element == Kind::Connector && kinds.get(at) != Some(&Some(element)) {
+    let page = Page::read(&commit.after, slide)?;
+    if element == Kind::Connector && page.shapes.get(at).is_none_or(|s| s.0 != Some(element)) {
         return Err(unsupported_target(
             "the new connector did not reopen as a connector",
         ));
     }
-    let ordinal = ordinal(&kinds, at, element);
-    Ok((commit, path(slide, element, ordinal)))
+    let path = page.path(at, element);
+    Ok((commit, path))
 }
 
-/// Append the drawings of a group in one revision. No item refers to
-/// another one of the group.
+/// Append the drawings of a group in one revision. A connector can join
+/// shapes of the same group.
 pub(crate) fn append(
     file: &Ppt,
     items: &[crate::BatchItem<'_>],
@@ -313,56 +354,100 @@ pub(crate) fn append(
     file.admit_edit_for_write().map_err(group)?;
     let nav = super::Nav::new(file);
     let empty = Props::new();
-    let mut drawings = Vec::with_capacity(items.len());
-    for (i, item) in items.iter().enumerate() {
-        let prepare = || {
-            let parent = crate::path::raw::path(item.parent.as_deref().unwrap_or_default())?;
-            let parent = crate::path::resolve::get(&nav, &parent)?;
-            let name = item.kind.as_deref().unwrap_or_default();
-            let props = item.props.as_ref().unwrap_or(&empty);
-            Drawing::prepare(file, &parent, name, props, None, limits)
-        };
-        drawings.push(prepare().map_err(|_| Refused::Item(i))?);
-    }
-    let mut slides: Vec<(Position, Vec<Option<Kind>>)> = Vec::new();
+    let mut pages: Vec<Page> = Vec::new();
     let mut paths = Vec::with_capacity(items.len());
-    for drawing in &drawings {
-        if !slides.iter().any(|(slide, _)| *slide == drawing.slide) {
-            slides.push((drawing.slide, kinds(file, drawing.slide).map_err(group)?));
+    let mut copies = Vec::with_capacity(items.len());
+    let mut donors = Vec::new();
+    for (block, part) in items.chunks(BLOCK).enumerate() {
+        let start = block * BLOCK;
+        let mut drawings = Vec::with_capacity(part.len());
+        for (item, i) in part.iter().zip(start..) {
+            let mut prepare = || {
+                let parent = crate::path::raw::path(item.parent.as_deref().unwrap_or_default())?;
+                let parent = crate::path::resolve::get(&nav, &parent)?;
+                let slide = parent
+                    .slide()
+                    .ok_or_else(|| unsupported_target("missing PPT slide"))?;
+                let at = match pages.iter().rposition(|page| page.slide == slide) {
+                    Some(at) => at,
+                    None => {
+                        pages.push(Page::read(file, slide)?);
+                        pages.len() - 1
+                    },
+                };
+                let page = &mut pages[at];
+                let name = item.kind.as_deref().unwrap_or_default();
+                let props = item.props.as_ref().unwrap_or(&empty);
+                let drawing =
+                    Drawing::prepare(file, &parent, name, props, None, Some(page), limits)?;
+                let at = drawing.order.map_or(page.shapes.len(), Position::get);
+                if at > page.shapes.len() {
+                    return Err(invalid_geometry("invalid stacking position"));
+                }
+                paths.push(page.path(at, drawing.element));
+                let shape = (Some(drawing.element), ShapeRef::Copy(i));
+                page.shapes.insert(at, shape);
+                page.changed = true;
+                Ok(drawing)
+            };
+            drawings.push(prepare().map_err(|_| Refused::Item(i))?);
         }
+        if !drawings.iter().all(Drawing::stands_alone) {
+            // These are changed in place, one block at a time.
+            return if start > 0 || part.len() < items.len() {
+                Err(Refused::Item(start.max(part.len())))
+            } else {
+                in_place(file, drawings, limits).map(|commit| (commit, paths))
+            };
+        }
+        copies.extend(drawings.iter().map(|drawing| ShapeCopy {
+            slide: drawing.slide,
+            order: drawing.order,
+            attachment: drawing.attachment,
+        }));
+        donors.push(donor(drawings, limits).map_err(|at| match at {
+            Some(at) => Refused::Item(start + at),
+            None => Refused::Group,
+        })?);
     }
-    let mut place = |slide, element, at: usize| {
-        if let Some((_, kinds)) = slides.iter_mut().find(|(s, _)| *s == slide) {
-            kinds.insert(at.min(kinds.len()), Some(element));
-            paths.push(path(slide, element, ordinal(kinds, at, element)));
-        }
-    };
-    let native = if drawings.iter().all(Drawing::stands_alone) {
-        let kinds: Vec<_> = drawings.iter().map(|d| (d.slide, d.element)).collect();
-        let (native, positions) = copied(file, drawings, limits)?;
-        for ((slide, element), at) in kinds.into_iter().zip(positions) {
-            place(slide, element, at.get());
-        }
-        native
-    } else {
-        let mut taken = 0;
-        let mut accepted = false;
-        stage_structural(file, items.len(), limits, |edit| {
-            edit.join_drawing_changes()?;
-            for drawing in drawings {
-                taken += 1;
-                let (slide, element) = (drawing.slide, drawing.element);
-                place(slide, element, drawing.stage(edit)?);
-            }
-            accepted = true;
-            Ok(())
-        })
-        .map_err(|_| match taken {
-            taken if taken > 0 && !accepted => Refused::Item(taken - 1),
-            _ => Refused::Group,
-        })?
-    };
+    let native = stage_structural(file, items.len(), limits, |edit| {
+        edit.copy_shapes(&donors, &copies).map(drop)
+    })
+    .map_err(group)?;
     finish_commit(file, native, limits)
         .map(|commit| (commit, paths))
         .map_err(group)
+}
+
+/// Make the drawings in the file itself, which has the fonts and pictures
+/// that they use.
+fn in_place(
+    file: &Ppt,
+    drawings: Vec<Drawing>,
+    limits: &SemanticLimits,
+) -> std::result::Result<WriteCommit, Refused> {
+    let copy = drawings.iter().position(|drawing| {
+        let ends = drawing.attachment.iter().flat_map(|line| line.ends);
+        ends.flatten()
+            .any(|(shape, _)| matches!(shape, ShapeRef::Copy(_)))
+    });
+    if let Some(at) = copy {
+        return Err(Refused::Item(at));
+    }
+    let mut taken = 0;
+    let mut accepted = false;
+    let native = stage_structural(file, drawings.len(), limits, |edit| {
+        edit.join_drawing_changes()?;
+        for drawing in drawings {
+            taken += 1;
+            drawing.stage(edit)?;
+        }
+        accepted = true;
+        Ok(())
+    });
+    let native = native.map_err(|_| match taken {
+        taken if taken > 0 && !accepted => Refused::Item(taken - 1),
+        _ => Refused::Group,
+    })?;
+    finish_commit(file, native, limits).map_err(|_| Refused::Group)
 }

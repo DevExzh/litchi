@@ -1,4 +1,4 @@
-//! Put consecutive appends of slides, shapes or connectors in one binary
+//! Put consecutive appends of slides, or of shapes and connectors, in one binary
 //! revision. Each revision repeats the slide list, so one revision per item
 //! would fill the history with a few hundred of them. An item that cannot
 //! join takes the ordinary path, which supplies its exact error or warning.
@@ -6,7 +6,7 @@ use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, Verb, admit, apply_item,
 };
 use crate::format::ppt::write::{
-    add_shape::is_connector,
+    add_shape::{DRAWINGS, is_connector},
     add_slide::{Append, GROUP, GROUP_TEXT, Refused},
 };
 use litchi_core::FileFormat;
@@ -27,10 +27,8 @@ fn joins(item: &BatchItem<'_>) -> Option<(Append, usize)> {
         Append::Slides
     } else if !parent.starts_with("/slide[") {
         return None;
-    } else if is_connector(kind) {
-        Append::Connectors
-    } else if kind == "shape" || kind == "textbox" {
-        Append::Shapes
+    } else if kind == "shape" || kind == "textbox" || is_connector(kind) {
+        Append::Drawings
     } else {
         return None;
     };
@@ -46,8 +44,9 @@ fn joins(item: &BatchItem<'_>) -> Option<(Append, usize)> {
                     .filter(|_| matches!(key, "name" | "layout" | "title" | "text"))?,
                 // An end named by a number can depend on the connectors
                 // in front of it.
-                Append::Connectors
-                    if key.eq_ignore_ascii_case("from") || key.eq_ignore_ascii_case("to") =>
+                Append::Drawings
+                    if is_connector(kind)
+                        && (key.eq_ignore_ascii_case("from") || key.eq_ignore_ascii_case("to")) =>
                 {
                     value.as_text().filter(|path| path.starts_with('/'))?
                 },
@@ -80,7 +79,11 @@ impl<'a> Group<'a> {
         match joins(item) {
             Some((append, text))
                 if append == self.append
-                    && self.items.len() < GROUP
+                    && self.items.len()
+                        < match append {
+                            Append::Slides => GROUP,
+                            Append::Drawings => DRAWINGS,
+                        }
                     && self.text + text <= GROUP_TEXT =>
             {
                 self.text += text;

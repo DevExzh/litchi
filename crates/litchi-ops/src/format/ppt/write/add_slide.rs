@@ -114,8 +114,8 @@ pub(crate) const GROUP_TEXT: usize = 32 * 2 * 65_534;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Append {
     Slides,
-    Shapes,
-    Connectors,
+    /// Shapes, text boxes and connectors, also on different slides.
+    Drawings,
 }
 
 /// Why a group was not appended.

@@ -5,7 +5,7 @@ use super::{
     Code, Error, NativeTarget, Nav, Node, Operation, Position, Ppt, Props, Result, Scalar,
     SemanticLimits, ShapeValues, admit_shape_props_from_table, invalid_geometry, master_from_emu,
 };
-use litchi_ppt::slide_order::{ConnectionSite as Site, DrawingChange};
+use litchi_ppt::slide_order::{Attachment, ConnectionSite as Site, DrawingChange, ShapeRef};
 use litchi_ppt::writer::ShapeKind;
 
 #[derive(Default)]
@@ -16,21 +16,18 @@ pub(super) struct Request {
     pub(super) preset: Option<ShapeKind>,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct Binding {
-    ends: [Option<(u32, Site)>; 2],
-    axes: [Option<i32>; 4],
-    flips: [Option<bool>; 2],
-}
-
-impl Binding {
-    pub(super) fn stage(
-        self,
-        edit: &mut litchi_ppt::package::edit::Edit,
-        target: NativeTarget,
-    ) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
-        edit.set_connector(target, self.ends, self.axes, self.flips)
-    }
+/// Stage the ends of a connector that is on its slide.
+pub(super) fn stage(
+    line: &Attachment,
+    edit: &mut litchi_ppt::package::edit::Edit,
+    target: NativeTarget,
+) -> std::result::Result<(), litchi_ppt::package::edit::Error> {
+    let ends = line.ends.map(|end| match end {
+        Some((ShapeRef::Id(id), site)) => Some((id, site)),
+        // Only a copy names another one.
+        _ => None,
+    });
+    edit.set_connector(target, ends, line.axes, line.flips)
 }
 
 fn named(props: &Props<'_>, name: &str, error: Error) -> Error {
@@ -66,7 +63,38 @@ pub(super) fn annotate(error: Error, props: &Props<'_>) -> Error {
             .with_format(litchi_core::FileFormat::Ppt)
             .with_property_wire(key.as_str());
     }
+    let native = ["flipH", "flipV", "rotation"];
+    if let Some(name) = native
+        .into_iter()
+        .find(|name| error.property_wire() == Some(name))
+    {
+        // The caller can have used an alias.
+        return named(props, name, error);
+    }
     super::text::authored_key(error, props)
+}
+
+/// Refuse to move a line while a solver rule holds its ends, but the shapes
+/// there are not known.
+pub(super) fn check_free(file: &Ppt, node: &Node<'_>, props: &Props<'_>) -> Result<()> {
+    if node.element() == super::Kind::Connector
+        && let (Some(slide), Some(shape)) = (node.slide(), node.shape())
+        && let Some(page) = file.reader()?.slide_at(slide.get())?
+        && page.connector_rule(shape.id())?.is_some()
+        && let Some((key, _)) = props.iter().find(|(key, _)| {
+            CONNECTOR_FRAME
+                .lookup(key.as_str())
+                .is_some_and(|(_, e)| matches!(e.spec.name, "x" | "y" | "width" | "height"))
+        })
+    {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "a solver rule controls the connector endpoints",
+        )
+        .with_format(litchi_core::FileFormat::Ppt)
+        .with_property_wire(key.as_str()));
+    }
+    Ok(())
 }
 
 pub(super) fn parse(
@@ -167,6 +195,13 @@ pub(super) fn parse(
 }
 
 impl Request {
+    /// Whether no end is named.
+    fn is_manual(&self) -> bool {
+        self.targets.iter().all(Option::is_none)
+            && self.indices == [None; 2]
+            && self.sides.iter().all(Option::is_none)
+    }
+
     pub(super) fn resolve(
         &self,
         file: &Ppt,
@@ -174,10 +209,8 @@ impl Request {
         node: Option<&Node<'_>>,
         props: &Props<'_>,
         values: &ShapeValues,
-    ) -> Result<Option<Binding>> {
-        let manual = self.targets.iter().all(Option::is_none)
-            && self.indices == [None; 2]
-            && self.sides.iter().all(Option::is_none);
+    ) -> Result<Option<Attachment>> {
+        let manual = self.is_manual();
         if manual
             && (!values.has_geometry()
                 || node.is_none_or(|n| n.element() != super::Kind::Connector))
@@ -210,6 +243,34 @@ impl Request {
         {
             return Ok(None);
         }
+        let find = |v: &str| {
+            if let Ok(id) = v.parse::<u32>() {
+                return shapes
+                    .iter()
+                    .find(|s| s.id() == id)
+                    .or_else(|| shapes.get(id.checked_sub(1)? as usize))
+                    .map(|s| ShapeRef::Id(s.id()));
+            }
+            target(file, slide, v).map(ShapeRef::Id)
+        };
+        self.attach(&find, own, old, props, values)
+    }
+
+    /// The ends of a connector. `find` looks up the target that a value
+    /// names, `own` is the identifier of a connector that exists, and `old`
+    /// holds its ends.
+    pub(super) fn attach(
+        &self,
+        find: &dyn Fn(&str) -> Option<ShapeRef>,
+        own: Option<u32>,
+        old: [Option<(u32, u32)>; 2],
+        props: &Props<'_>,
+        values: &ShapeValues,
+    ) -> Result<Option<Attachment>> {
+        if own.is_none() && self.is_manual() {
+            return Ok(None);
+        }
+        let old = old.map(|end| end.map(|(id, idx)| (ShapeRef::Id(id), idx)));
         let mut ends = old.map(|end| end.map(|(id, idx)| (id, Site::Fixed(idx))));
         let mut changed = None;
         let explicit = values.geometry.iter().all(Option::is_some);
@@ -246,35 +307,8 @@ impl Request {
                     None
                 },
                 Some(v) => {
-                    let id = if let Ok(id) = v.parse::<u32>() {
-                        shapes
-                            .iter()
-                            .find(|s| s.id() == id)
-                            .or_else(|| shapes.get(id.checked_sub(1)? as usize))
-                            .ok_or_else(invalid)?
-                            .id()
-                    } else {
-                        let path = crate::path::raw::path(v).map_err(|_| invalid())?;
-                        let n = crate::path::resolve::get(&Nav::new(file), &path)
-                            .map_err(|_| invalid())?;
-                        if n.slide() != Some(slide) {
-                            return Err(invalid());
-                        }
-                        if let Some(target) = n.native_shape_target() {
-                            shapes.get(target.shape().get()).ok_or_else(invalid)?.id()
-                        } else if matches!(
-                            n.element(),
-                            super::Kind::Shape
-                                | super::Kind::Picture
-                                | super::Kind::Group
-                                | super::Kind::Table
-                        ) {
-                            n.shape().ok_or_else(invalid)?.id()
-                        } else {
-                            return Err(invalid());
-                        }
-                    };
-                    if Some(id) == own {
+                    let id = find(v).ok_or_else(invalid)?;
+                    if own.is_some_and(|own| id == ShapeRef::Id(own)) {
                         return Err(invalid());
                     }
                     Some(id)
@@ -298,7 +332,7 @@ impl Request {
             let idx = self.indices[i].or_else(|| old[i].map(|e| e.1));
             let site = if let Some(side) = self.sides[i] {
                 side
-            } else if !different && idx == old[i].map(|e| e.1) || node.is_none() && explicit {
+            } else if !different && idx == old[i].map(|e| e.1) || own.is_none() && explicit {
                 Site::Fixed(idx.unwrap_or(0))
             } else {
                 match (self.indices[i], old[i]) {
@@ -318,7 +352,7 @@ impl Request {
                     invalid_geometry("a connector needs distinct targets"),
                 ));
             }
-            if node.is_none() && ends[1 - i].is_none() && !explicit {
+            if own.is_none() && ends[1 - i].is_none() && !explicit {
                 return Err(named(
                     props,
                     key,
@@ -345,12 +379,31 @@ impl Request {
                 );
             }
         }
-        Ok(Some(Binding {
+        Ok(Some(Attachment {
             ends,
             axes,
             flips: values.flips,
         }))
     }
+}
+
+/// The identifier of the drawing that a path names on this slide.
+pub(super) fn target(file: &Ppt, slide: Position, path: &str) -> Option<u32> {
+    use super::Kind;
+    let path = crate::path::raw::path(path).ok()?;
+    let node = crate::path::resolve::get(&Nav::new(file), &path).ok()?;
+    if node.slide() != Some(slide) {
+        return None;
+    }
+    if let Some(target) = node.native_shape_target() {
+        let page = file.reader().ok()?.slide_at(slide.get()).ok()??;
+        return Some(page.shapes().ok()?.get(target.shape().get())?.id());
+    }
+    matches!(
+        node.element(),
+        Kind::Shape | Kind::Picture | Kind::Group | Kind::Table
+    )
+    .then(|| node.shape().map(|shape| shape.id()))?
 }
 
 pub(super) fn remove(

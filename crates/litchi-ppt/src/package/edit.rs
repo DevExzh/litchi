@@ -782,7 +782,7 @@ impl Edit {
         })
     }
 
-    /// Copy finished shapes from the first slide of another presentation in
+    /// Copy finished shapes from the first slides of other presentations in
     /// one edit: the first shape goes to the first of `copies`, and so on.
     /// Returns their stacking positions.
     ///
@@ -795,14 +795,17 @@ impl Edit {
     /// range, a different number of shapes and changes to signed files.
     pub fn copy_shapes(
         &mut self,
-        donor: &Package,
+        donors: &[Package],
         copies: &[slide_order::ShapeCopy],
     ) -> Result<Vec<Position>> {
-        let donor = slide_order::Snapshot::from_bytes_with_options(
-            donor.to_encrypted_bytes().map_err(Error::Package)?,
-            open_options(donor),
-        )?;
-        self.stage(copies.len(), |inner| inner.copy_shapes(&donor, copies))
+        let mut snapshots = Vec::with_capacity(donors.len());
+        for donor in donors {
+            snapshots.push(slide_order::Snapshot::from_bytes_with_options(
+                donor.to_encrypted_bytes().map_err(Error::Package)?,
+                open_options(donor),
+            )?);
+        }
+        self.stage(copies.len(), |inner| inner.copy_shapes(&snapshots, copies))
     }
 
     /// Let the changes of drawings and their text that follow share one user

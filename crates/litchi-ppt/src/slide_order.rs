@@ -682,7 +682,7 @@ mod blank;
 pub(crate) mod connector;
 mod copy_shapes;
 pub use connector::ConnectionSite;
-pub use copy_shapes::ShapeCopy;
+pub use copy_shapes::{Attachment, ShapeCopy, ShapeRef};
 mod drawing;
 mod duplicate;
 pub(crate) mod effective;
@@ -2309,19 +2309,34 @@ impl Transaction {
         present: bool,
     ) -> Result<()> {
         self.require_position(position)?;
-        let slide = self.document.slides()?[position.get()];
-        let before = slide.flags() & (1 << 2) != 0;
-        if before == present {
+        self.set_slides_non_outline_data(&[position.get()], present)
+    }
+
+    /// As [`Self::set_slide_non_outline_data`], for the slides at many
+    /// positions, all of them present.
+    fn set_slides_non_outline_data(&mut self, positions: &[usize], present: bool) -> Result<()> {
+        let slides = self.document.slides()?;
+        let changed: Vec<usize> = positions
+            .iter()
+            .copied()
+            .filter(|&at| (slides[at].flags() & (1 << 2) != 0) != present)
+            .collect();
+        if changed.is_empty() {
             return Ok(());
         }
         self.require_change_allowed()?;
         self.document
-            .set_slide_non_outline_data(position.get(), present)?;
-        self.push_document(DocumentChange::NonOutlineData {
-            position: position.get(),
-            before,
-            after: present,
-        })?;
+            .set_slides_non_outline_data(&changed, present)?;
+        let order = order_digest(&self.document)?;
+        for position in changed {
+            let change = DocumentChange::NonOutlineData {
+                position,
+                before: !present,
+                after: present,
+            };
+            self.structural
+                .push(StructuralChange::Document(change, order));
+        }
         Ok(())
     }
 
@@ -5643,12 +5658,18 @@ fn persisted_record(snapshot: &Snapshot, persist_id: u32) -> Result<Vec<u8>> {
     if snapshot.has_signature {
         return persisted_record_readonly(snapshot, persist_id);
     }
+    records_of(snapshot)?
+        .persisted_record(persist_id)
+        .map_err(Error::from)
+}
+
+/// The persisted records of an artifact.
+fn records_of(snapshot: &Snapshot) -> Result<crate::embedded::object::Editor> {
     crate::embedded::object::Editor::open_records_arc_with_limit(
         snapshot.shared_bytes(),
         snapshot.limits.max_package_bytes,
         snapshot.limits,
-    )?
-    .persisted_record(persist_id)
+    )
     .map_err(Error::from)
 }
 
@@ -8026,8 +8047,32 @@ fn replay_structural_changes(
     document: &mut document_structure::Transaction,
     changes: &[StructuralChange],
 ) -> Result<()> {
-    for structural_change in changes {
+    let mut changes = changes.iter().peekable();
+    while let Some(structural_change) = changes.next() {
         match structural_change {
+            // Additions to many slides set the flag of each of them.
+            StructuralChange::Document(
+                DocumentChange::NonOutlineData {
+                    position, after, ..
+                },
+                _,
+            ) => {
+                let mut positions = vec![*position];
+                while let Some(StructuralChange::Document(
+                    DocumentChange::NonOutlineData {
+                        position,
+                        after: next,
+                        ..
+                    },
+                    _,
+                )) = changes.peek()
+                    && next == after
+                {
+                    positions.push(*position);
+                    changes.next();
+                }
+                document.set_slides_non_outline_data(&positions, *after)?;
+            },
             StructuralChange::Move(move_change) => {
                 document.move_slide(move_change.from.get(), move_change.destination.get())?;
             },

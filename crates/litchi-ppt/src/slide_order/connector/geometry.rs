@@ -20,6 +20,27 @@ static ELLIPSE: [Point; 8] = [
     [D, -D],
 ];
 
+/// The nearest box around the same centre that keeps whole units when its
+/// width and height change places: both are even, or both are odd. No corner
+/// moves by more than one unit.
+fn transposable(bounds: [Point; 2]) -> [Point; 2] {
+    let mut best = (f64::INFINITY, bounds);
+    for odd in [0., 1.] {
+        let mut moved = 0.;
+        let rounded = bounds.map(|[start, end]| {
+            let (center, half) = ((start + end) / 2., (end - start) / 2.);
+            let c = (center - odd / 2.).round() + odd / 2.;
+            let h = (half - odd / 2.).round().max(0.) + odd / 2.;
+            moved += (c - center).abs() + (h - half).abs();
+            [c - h, c + h]
+        });
+        if moved < best.0 {
+            best = (moved, rounded);
+        }
+    }
+    best.1
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
     pub(super) center: Point,
@@ -27,22 +48,33 @@ pub(super) struct Frame {
     flags: Flags,
     angle: i32,
     kind: u16,
+    /// The horizontal place of the top point of a triangle.
+    apex: f64,
     basis: Option<[Point; 2]>,
 }
 
 impl Frame {
     pub(super) fn read(shape: &Shape<'_>) -> Result<Self> {
-        let a = odraw::logical_anchor(shape)?.ok_or_else(unsupported)?;
-        let size = [f64::from(a.width()), f64::from(a.height())];
+        let a = odraw::anchor(shape)?.ok_or_else(unsupported)?;
+        let mut size = [f64::from(a.width()), f64::from(a.height())];
+        let center = [
+            f64::from(a.left()) + size[0] / 2.,
+            f64::from(a.top()) + size[1] / 2.,
+        ];
+        let angle = shape.props().get_int(Id::Rotation).unwrap_or_default();
+        // The stored box of a direct shape is transposed in the two vertical
+        // sectors. The rounded box of another producer can have a centre
+        // between two half units.
+        if shape.anchor().is_none() && Anchor::is_transposed(angle) {
+            size.swap(0, 1);
+        }
         Ok(Self {
-            center: [
-                f64::from(a.left()) + size[0] / 2.,
-                f64::from(a.top()) + size[1] / 2.,
-            ],
+            center,
             size,
             flags: shape.flags(),
-            angle: shape.props().get_int(Id::Rotation).unwrap_or_default(),
+            angle,
             kind: shape.native_kind().raw(),
+            apex: f64::from(shape.props().get_int(Id::AdjustValue).unwrap_or(10800)) / 10800. - 1.,
             basis: None,
         })
     }
@@ -127,16 +159,21 @@ impl Frame {
 
     pub(super) fn site(&self, site: ConnectionSite, other: Point) -> (u32, Option<Point>) {
         use ConnectionSite::*;
+        let apex = self.apex.clamp(-1., 1.);
+        let triangle = [
+            [apex, -1.],
+            [(apex - 1.) / 2., 0.],
+            [-1., 1.],
+            [apex, 1.],
+            [1., 1.],
+            [(apex + 1.) / 2., 0.],
+        ];
+        // The numbers that DrawingML gives the sites of the same presets.
         let sites: &[Point] = match self.kind {
             3 | 23 | 120 => &ELLIPSE,
-            5 => &[
-                [0., -1.],
-                [-0.5, 0.],
-                [-1., 1.],
-                [0., 1.],
-                [1., 1.],
-                [0.5, 0.],
-            ],
+            5 => &triangle,
+            20 => &[[-1., -1.], [1., 1.]],
+            86 => &[[-1., -1.], [-1., 1.], [1., 0.]],
             6 => &[
                 [-1., -1.],
                 [-1., 0.],
@@ -173,6 +210,9 @@ impl Frame {
         };
         let mut best = (f64::INFINITY, 0);
         for (i, &p) in sites.iter().enumerate() {
+            // The slanted side of a right triangle faces right, but its
+            // middle is the centre of the frame.
+            let p = if self.kind == 6 && i == 5 { RECT[3] } else { p };
             let mut q = normalized.point(p);
             if self.basis.is_some() {
                 let length = q[0].hypot(q[1]);
@@ -195,32 +235,30 @@ impl Frame {
         axes: [Option<i32>; 4],
         flips: [Option<bool>; 2],
     ) -> Result<Vec<u8>> {
-        // Round the points independently on unrotated lines. Rounding the
-        // extent first can displace a free end when the other site lies
-        // halfway between two native units.
-        let [a, b] = if self.angle == 0 {
-            [a.map(f64::round), b.map(f64::round)]
-        } else {
-            [a, b]
-        };
         let delta = self.rotate([b[0] - a[0], b[1] - a[1]], true);
+        let bounds = [0, 1].map(|i| {
+            let size = delta[i].abs();
+            let start = axes[i].map_or((a[i] + b[i] - size) / 2., f64::from);
+            [start, start + axes[i + 2].map_or(size, f64::from)]
+        });
+        let bounds = if Anchor::is_transposed(self.angle) {
+            transposable(bounds)
+        } else {
+            bounds.map(|edges| edges.map(f64::round))
+        };
         let mut rect = [0; 4];
         let mut flags = self.flags | Flags::CONNECTOR;
         for (i, flag) in [Flags::FLIP_H, Flags::FLIP_V].into_iter().enumerate() {
-            let n = delta[i].abs().round();
+            let [start, end] = bounds[i];
             flags.set(
                 flag,
-                flips[i].unwrap_or(if n == 0. {
+                flips[i].unwrap_or(if start == end || delta[i].abs() < 1e-6 {
                     self.flags.contains(flag)
                 } else {
                     delta[i] < 0.
                 }),
             );
-            let start = axes[i].map_or_else(|| ((a[i] + b[i] - n) / 2.).round(), f64::from);
-            let end = start + axes[i + 2].map_or(n, f64::from);
-            if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&start)
-                || end > f64::from(i32::MAX)
-            {
+            if start < f64::from(i32::MIN) || end > f64::from(i32::MAX) {
                 return Err(unsupported());
             }
             rect[i] = start as i32;
@@ -242,7 +280,10 @@ impl Frame {
                         } else {
                             Anchor::full(l, t, r, b)?
                         };
-                    data.extend_from_slice(&anchor.for_rotation(0, self.angle)?.to_bytes());
+                    let anchor = anchor
+                        .for_rotation(0, self.angle)
+                        .map_err(|_| unsupported())?;
+                    data.extend_from_slice(&anchor.to_bytes());
                 },
                 _ => data.extend_from_slice(child),
             }

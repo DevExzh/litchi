@@ -28,7 +28,7 @@ impl Edit {
                 let paths = (start..start + items.len()).map(slide_path).collect();
                 (commit, paths)
             }),
-            Append::Shapes | Append::Connectors => add_shape::append(base, items, &limits),
+            Append::Drawings => add_shape::append(base, items, &limits),
         };
         let (commit, paths) = match added {
             Ok(done) => done,

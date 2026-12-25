@@ -233,3 +233,59 @@ fn many_shapes_stay_within_the_replay_limits() {
     assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
     assert_eq!(drawings(&replayed(&source)), drawings(&source));
 }
+
+/// Shapes and connectors of many slides share native edits. The result is
+/// that of the commands one by one, also where a connector joins shapes of
+/// the same edit, a shape goes behind others, or a command fails.
+#[test]
+fn mixed_additions_on_many_slides_equal_single_commands() {
+    let slides = built(&[(); 5].map(|()| add("/", "slide", &[])));
+    let mut items = Vec::new();
+    for round in 0..5 {
+        for slide in 1..=5 {
+            let parent = format!("/slide[{slide}]");
+            let ends = |n: usize| [n, n + 1].map(|n| format!("{parent}/shape[{n}]"));
+            let x = format!("{}pt", 20 + 90 * round);
+            let mut back = box_at("Back", &x, "300pt");
+            back.push(("zorder", "1"));
+            let mut typeface = box_at("Font", &x, "200pt");
+            typeface.push(("text", "T"));
+            if round == 2 {
+                typeface.push(("font", "Arial"));
+            }
+            items.push(add(&parent, "shape", &box_at("First", &x, "10pt")));
+            items.push(add(&parent, "textbox", &typeface));
+            let [from, to] = ends(3 * round + 1);
+            items.push(add(&parent, "connector", &[("from", &from), ("to", &to)]));
+            items.push(add(&parent, "shape", &back));
+            let [from, to] = ends(3 * round + 2);
+            let turned = [("from", &*from), ("to", &*to), ("rotation", "90")];
+            items.push(add(&parent, "connection", &turned));
+            // No such shape yet.
+            let [from, to] = ends(3 * round + 3);
+            items.push(add(&parent, "connector", &[("from", &from), ("to", &to)]));
+        }
+    }
+    let grouped = slides.batch(&items, BatchMode::BestEffort).unwrap();
+    let mut single = slides;
+    for (index, (item, result)) in items.iter().zip(grouped.value()).enumerate() {
+        match (single.apply(item), result) {
+            (Ok(done), ItemResult::Applied(applied)) => {
+                assert_eq!(done.value().path, applied.path, "{index}");
+                single = done.into_file();
+            },
+            (Err(expected), ItemResult::Failed(error)) => {
+                assert_eq!(error.item(), Some(index));
+                assert_eq!(error.code(), expected.code(), "{index}");
+                assert_eq!(index % 6, 5, "{index} {error}");
+            },
+            (one, other) => panic!("{index}: {one:?} {other:?}"),
+        }
+    }
+    let grouped = grouped.into_file();
+    assert_eq!(drawings(&grouped), drawings(&single));
+    assert_eq!(
+        grouped.dump().unwrap().items(),
+        single.dump().unwrap().items()
+    );
+}

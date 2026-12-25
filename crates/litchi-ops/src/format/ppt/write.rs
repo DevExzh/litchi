@@ -552,14 +552,17 @@ fn plan_set(
     masks: &[u128],
     limits: &SemanticLimits,
 ) -> Result<Prepared> {
-    if props
+    if let Some((key, _)) = props
         .iter()
-        .any(|(key, _)| key.eq_ignore_ascii_case("zorder"))
+        .find(|(key, _)| key.eq_ignore_ascii_case("zorder"))
         && (props.len() != 1 || nodes.len() != 1)
     {
-        return Err(unsupported_target(
+        return Err(Error::new(
+            Code::UnsupportedProperty,
             "set zorder separately on one top-level shape",
-        ));
+        )
+        .with_format(FileFormat::Ppt)
+        .with_property_wire(key.as_str()));
     }
     let pending = Assignments { props, masks };
     if let Some(result) = elements::plan(file, nodes, &pending, limits) {
@@ -1523,7 +1526,11 @@ fn build_plans(
                 plans.push(Plan::Element(elements::Action::Connect(target, binding)));
             }
             let anchor = if !connected && values.has_geometry() {
-                build_anchor(&node, &values.geometry)?
+                let anchor = build_anchor(&node, &values.geometry)?;
+                if anchor.is_some() {
+                    connector::check_free(node.file(), &node, props)?;
+                }
+                anchor
             } else {
                 None
             };

@@ -287,8 +287,14 @@ impl Transaction {
                     set_fsp_flip(shape, horizontal, vertical, placeholder)
                 })?;
             if attached && updated != original {
+                let mut mirrored = false;
+                crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
+                    let changed = set_fsp_flip(shape, horizontal, None, placeholder)?;
+                    mirrored = changed != shape;
+                    Ok(changed)
+                })?;
                 return Err(Error::Refused(Refusal::UnsupportedElement {
-                    element: "connector",
+                    element: if mirrored { "flipH" } else { "flipV" },
                     reason: "a solver rule controls the connector endpoints",
                 }));
             }

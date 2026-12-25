@@ -62,14 +62,17 @@ fn write_rule(out: &mut Vec<u8>, rule: u32, id: u32, ends: Ends) -> Result<()> {
 }
 
 // Preserve rule identifiers, physical order, and the bytes of unrelated rules.
-// A removal also drops the constraints referring to the removed frame.
-fn solver(slide: &[u8], id: u32, ends: Option<Ends>) -> Result<Vec<u8>> {
+// `ends` holds the new ends by connector, sorted. A removal also drops the
+// constraints referring to the removed frame.
+fn solver(slide: &[u8], ends: &[(u32, Ends)], removed: Option<u32>) -> Result<Vec<u8>> {
     let dg = drawing(slide)?;
     let existing = blank::find_nested(dg, &[SOLVER])?;
     let mut rules = Vec::new();
     let mut count = 0u16;
-    let mut high = 0;
-    let mut found = false;
+    let mut high = 0u32;
+    let mut found = vec![false; ends.len()];
+    // The count is stored in the instance field of the solver record.
+    let next = |count: u16| (count < 4095).then_some(count + 1).ok_or_else(unsupported);
     if let Some(old) = existing {
         for child in wire::children(old)? {
             let child = child?;
@@ -79,44 +82,38 @@ fn solver(slide: &[u8], id: u32, ends: Option<Ends>) -> Result<Vec<u8>> {
             if let Rule::Connector(c) =
                 rule::parse(child, odraw::Limits::default()).map_err(PackageError::from)?
             {
-                if ends.is_none() && [c.start_shape_id(), c.end_shape_id()].contains(&id) {
+                let id = c.connector_shape_id();
+                if removed
+                    .is_some_and(|gone| [id, c.start_shape_id(), c.end_shape_id()].contains(&gone))
+                {
                     continue;
                 }
-                if c.connector_shape_id() == id {
-                    if found {
+                if let Ok(at) = ends.binary_search_by_key(&id, |e| e.0) {
+                    if std::mem::replace(&mut found[at], true) {
                         return Err(unsupported());
                     }
-                    found = true;
-                    if let Some(sites) = ends.filter(|s| *s != [None; 2]) {
-                        write_rule(&mut rules, c.rule_id(), id, sites)?;
-                        count += 1;
+                    if ends[at].1 != [None; 2] {
+                        count = next(count)?;
+                        write_rule(&mut rules, c.rule_id(), id, ends[at].1)?;
                     }
                     continue;
                 }
             }
-            if count >= 4095 {
-                return Err(unsupported());
-            }
+            count = next(count)?;
             rules.extend_from_slice(child);
-            count += 1;
         }
     }
-    if !found && let Some(sites) = ends.filter(|s| *s != [None; 2]) {
-        write_rule(
-            &mut rules,
-            high.checked_add(1).ok_or_else(unsupported)?,
-            id,
-            sites,
-        )?;
-        count += 1;
-    }
-    if count > 4095 {
-        return Err(unsupported());
+    for (&(id, sites), found) in ends.iter().zip(found) {
+        if !found && sites != [None; 2] {
+            high = high.checked_add(1).ok_or_else(unsupported)?;
+            count = next(count)?;
+            write_rule(&mut rules, high, id, sites)?;
+        }
     }
     if existing.is_none() && count == 0 {
         return Ok(slide.to_vec());
     }
-    let mut data = Vec::with_capacity(dg.len());
+    let mut data = Vec::with_capacity(dg.len() + rules.len() + wire::HEADER_LEN);
     for child in wire::children(dg)? {
         let child = child?;
         if wire::record_type(child)? != SOLVER {
@@ -127,6 +124,85 @@ fn solver(slide: &[u8], id: u32, ends: Option<Ends>) -> Result<Vec<u8>> {
         data.extend_from_slice(&wire::encode(SOLVER, 15, count, &rules)?);
     }
     blank::replace_nested(slide, DRAWING, &data)
+}
+
+/// The ends of one connector: shape identifiers with their sites, and values
+/// for x, y, width, height and the mirror flags that replace calculated ones.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Line {
+    pub(super) id: u32,
+    pub(super) ends: [Option<(u32, ConnectionSite)>; 2],
+    pub(super) axes: [Option<i32>; 4],
+    pub(super) flips: [Option<bool>; 2],
+}
+
+/// Attach direct connectors of a slide after one look at its drawing.
+pub(super) fn attach(
+    slide: &[u8],
+    lines: &mut [Line],
+    limits: crate::SourceLimits,
+) -> Result<Vec<u8>> {
+    let dg = drawing(slide)?;
+    let art = odraw::parse_drawing(dg, &odraw::limits_for_source(limits))?;
+    let mut frames = HashMap::new();
+    for line in &*lines {
+        frames.insert(line.id, None);
+        for &(other, site) in line.ends.iter().flatten() {
+            if other == line.id {
+                return Err(unsupported());
+            }
+            if !matches!(site, ConnectionSite::Fixed(_)) {
+                frames.insert(other, None);
+            }
+        }
+    }
+    Frame::collect(art.shapes(), &mut frames, None)?;
+    lines.sort_unstable_by_key(|line| line.id);
+    let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
+    let mut output = Vec::with_capacity(group.len());
+    let mut rules = vec![(0, [None; 2]); lines.len()];
+    for child in wire::children(group)? {
+        let child = child?;
+        let at = match wire::shape_id_of(child) {
+            Ok(Some(id)) if wire::record_type(child)? == 0xf004 => {
+                lines.binary_search_by_key(&id, |line| line.id).ok()
+            },
+            _ => None,
+        };
+        let Some(at) = at else {
+            output.extend_from_slice(child);
+            continue;
+        };
+        let line = &lines[at];
+        let frame = frames[&line.id].ok_or_else(unsupported)?;
+        let mut points = frame.ends();
+        let targets = line
+            .ends
+            .map(|end| end.and_then(|(id, _)| frames.get(&id).copied().flatten()));
+        rules[at].0 = line.id;
+        for (i, end) in line.ends.into_iter().enumerate() {
+            if let Some((other, site)) = end {
+                if targets[i].is_none() && !matches!(site, ConnectionSite::Fixed(_)) {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: ["from", "to"][i],
+                        reason: "the target has no usable connection frame",
+                    }));
+                }
+                let opposite = targets[1 - i].map_or(points[1 - i], |f| f.center);
+                let (idx, point) = targets[i].unwrap_or(frame).site(site, opposite);
+                if let Some(p) = point {
+                    points[i] = p;
+                }
+                rules[at].1[i] = Some((other, idx));
+            }
+        }
+        output.extend_from_slice(&frame.place(child, points, line.axes, line.flips)?);
+    }
+    if rules.iter().any(|rule| rule.0 == 0) {
+        return Err(unsupported());
+    }
+    let placed = blank::replace_nested(slide, &[DRAWING[0], DRAWING[1], 0xf003], &output)?;
+    solver(&placed, &rules, None)
 }
 
 impl Transaction {
@@ -155,45 +231,16 @@ impl Transaction {
             .and_then(|s| s.as_line())
             .ok_or_else(unsupported)?
             .id();
-        let art = page.officeart_drawing()?.ok_or_else(unsupported)?;
-        let mut frames = HashMap::new();
-        frames.insert(id, None);
-        for &(other, site) in ends.iter().flatten() {
-            if other == id {
-                return Err(unsupported());
-            }
-            if !matches!(site, ConnectionSite::Fixed(_)) {
-                frames.insert(other, None);
-            }
-        }
-        Frame::collect(art.shapes(), &mut frames, None)?;
-        let line = frames[&id].ok_or_else(unsupported)?;
-        let mut points = line.ends();
-        let targets = ends.map(|end| end.and_then(|(id, _)| frames.get(&id).copied().flatten()));
-        let mut sites = [None; 2];
-        for (i, end) in ends.into_iter().enumerate() {
-            if let Some((other, site)) = end {
-                if targets[i].is_none() && !matches!(site, ConnectionSite::Fixed(_)) {
-                    return Err(Error::Refused(Refusal::UnsupportedElement {
-                        element: ["from", "to"][i],
-                        reason: "the target has no usable connection frame",
-                    }));
-                }
-                let opposite = targets[1 - i].map_or(points[1 - i], |f| f.center);
-                let (idx, point) = targets[i].unwrap_or(line).site(site, opposite);
-                if let Some(p) = point {
-                    points[i] = p;
-                }
-                sites[i] = Some((other, idx));
-            }
-        }
         self.stage_records(Some(slide), false, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
-            let updated = crate::hyperlink::edit::rewrite_slide_shape(old, id, &mut |shape| {
-                line.place(shape, points, axes, flips)
-            })?;
+            let mut line = [Line {
+                id,
+                ends,
+                axes,
+                flips,
+            }];
             Ok(records::Replacement {
-                slide: Some(solver(&updated, id, Some(sites))?),
+                slide: Some(attach(old, &mut line, view.snapshot.limits)?),
                 document: None,
             })
         })
@@ -267,7 +314,7 @@ impl Transaction {
             let released =
                 super::drawing::pictures::release_slots(&reader, Some(&document), old, &updated)?;
             Ok(records::Replacement {
-                slide: Some(solver(&updated, id, None)?),
+                slide: Some(solver(&updated, &[], Some(id))?),
                 document: Some(released.unwrap_or(document)),
             })
         })
@@ -275,14 +322,22 @@ impl Transaction {
     }
 }
 
+/// Move the ends of the connectors attached to a shape that moved. A
+/// connector that cannot follow stays where it is: it never prevents an edit
+/// of the shape.
+pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) -> Vec<u8> {
+    match followed(&slide, moved, limits) {
+        Ok(Some(updated)) => updated,
+        _ => slide,
+    }
+}
+
 // Handle every incident rule in one pass over the group. The untouched
 // endpoint can be free, so recover it from the actual flipped frame.
-pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) -> Result<Vec<u8>> {
-    let Ok(dg) = drawing(&slide) else {
-        return Ok(slide);
-    };
-    let Ok(Some(solver)) = blank::find_nested(dg, &[SOLVER]) else {
-        return Ok(slide);
+fn followed(slide: &[u8], moved: u32, limits: crate::SourceLimits) -> Result<Option<Vec<u8>>> {
+    let dg = drawing(slide)?;
+    let Some(solver) = blank::find_nested(dg, &[SOLVER])? else {
+        return Ok(None);
     };
     let mut incident = HashMap::new();
     let limits = odraw::limits_for_source(limits);
@@ -301,24 +356,30 @@ pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) ->
         }
     }
     if incident.is_empty() {
-        return Ok(slide);
+        return Ok(None);
     }
     let art = odraw::parse_drawing(dg, &limits)?;
     let Some(target) = art.shapes().iter().find(|s| s.id() == moved) else {
-        return Ok(slide);
+        return Ok(None);
     };
     let mut targets = HashMap::new();
+    let mut others = HashMap::new();
     for (ids, _) in incident.values() {
         for &id in ids {
+            others.insert(id, None);
             if id == moved || !target.children().is_empty() {
                 targets.insert(id, None);
             }
         }
     }
     if targets.is_empty() {
-        return Ok(slide);
+        return Ok(None);
     }
     Frame::collect(std::slice::from_ref(target), &mut targets, None)?;
+    // An ambiguous shape elsewhere only loses the exact place of its end.
+    if Frame::collect(art.shapes(), &mut others, None).is_err() {
+        others.clear();
+    }
     let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
     let mut output = Vec::with_capacity(group.len());
     let mut lines = HashMap::new();
@@ -326,8 +387,9 @@ pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) ->
         if incident.contains_key(&s.id())
             && (s.kind() == odraw::Kind::Connector
                 || (s.kind() == odraw::Kind::Line && s.flags().contains(odraw::Flags::CONNECTOR)))
+            && let Ok(line) = Frame::read(s)
         {
-            lines.insert(s.id(), Frame::read(s)?);
+            lines.insert(s.id(), line);
         }
     }
     for child in wire::children(group)? {
@@ -346,14 +408,26 @@ pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) ->
                     points[i] = p;
                 }
             }
-            if points == line.ends() {
-                output.extend_from_slice(child)
+            let moved = points != line.ends();
+            // The box of a rotated connector is rounded. Start from the exact
+            // site of the other end again, so that no error adds up.
+            for i in 0..2 {
+                if let Some(Some(frame)) = others.get(&ids[i])
+                    && let (_, Some([x, y])) =
+                        frame.site(ConnectionSite::Index(indexes[i]), points[1 - i])
+                    && (x - points[i][0]).hypot(y - points[i][1]) < 1.5
+                {
+                    points[i] = [x, y];
+                }
+            }
+            if moved && let Ok(placed) = line.place(child, points, [None; 4], [None; 2]) {
+                output.extend_from_slice(&placed);
             } else {
-                output.extend_from_slice(&line.place(child, points, [None; 4], [None; 2])?);
+                output.extend_from_slice(child);
             }
         } else {
             output.extend_from_slice(child);
         }
     }
-    blank::replace_nested(&slide, &[DRAWING[0], DRAWING[1], 0xf003], &output)
+    blank::replace_nested(slide, &[DRAWING[0], DRAWING[1], 0xf003], &output).map(Some)
 }

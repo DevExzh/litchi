@@ -166,6 +166,9 @@ Choose `shape=straight`, `elbow` or `curve`. Use `color`, `lineWidth`,
 The default sites face each other. Use `fromSide` and `toSide` for named
 edges or `fromIdx` and `toIdx` for zero-based site numbers. Read the stored
 IDs and indices through `startShape`, `endShape`, `startIdx` and `endIdx`.
+Rectangles, ellipses, diamonds, triangles, donuts and right brackets number
+their sites as in PPTX. All other presets, such as stars and trapezoids, take
+the four edges of their frame: 0 is the top, 1 the left, 2 the bottom and 3 the right.
 Moving or resizing a target updates the attached end. Set `from=none` or
 `to=none` to free an end. When adding a line with only one target, supply
 `x`, `y`, `width` and `height`. Removing a joined shape drops the connection

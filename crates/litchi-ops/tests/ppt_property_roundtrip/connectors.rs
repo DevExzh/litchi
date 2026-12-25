@@ -42,7 +42,9 @@ fn attached_connector_refuses_layout_changes_but_keeps_line_formatting() {
         &["color=#DE1012", "x=100pt"],
     ] {
         let err = f.set(p, wire_entries(request)).unwrap_err();
-        assert_eq!(err.code(), Code::UnsupportedCapability, "{request:?} {err}");
+        assert_eq!(err.code(), Code::UnsupportedProperty, "{request:?} {err}");
+        let key = err.property_wire().unwrap();
+        assert!(request.iter().any(|entry| entry.starts_with(key)), "{key}");
         assert_eq!(f.to_bytes().unwrap(), bytes);
     }
     same(&f, p, &[&format!("x={}", before["x"])]);
@@ -70,7 +72,8 @@ fn attached_connector_refuses_layout_changes_but_keeps_line_formatting() {
             assert_eq!(props(&changed, p)["x"], "22pt");
         } else {
             let err = file.set(p, wire_entries(&["x=22pt"][..])).unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert_eq!(err.property_wire(), Some("x"));
             assert_eq!(file.to_bytes().unwrap(), bytes);
         }
     }
