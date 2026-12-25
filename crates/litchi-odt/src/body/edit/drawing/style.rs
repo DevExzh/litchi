@@ -17,7 +17,11 @@ static GRAPHIC: &[P] = &[
 #[derive(Debug, Default)]
 pub struct FrameStyle<'a> {
     values: [Option<&'a str>; GRAPHIC.len()],
+    /// The frame names a style that the document does not define.
     pub missing: bool,
+    /// The style has effective properties other than [`FrameProperty`].
+    ///
+    /// [`FrameProperty`]: super::FrameProperty
     pub extra: bool,
 }
 
@@ -26,6 +30,18 @@ impl<'a> FrameStyle<'a> {
         let slot = (key as usize).checked_sub(P::Wrap as usize)?;
         self.values.get(slot)?.map(xml::unescape)
     }
+}
+
+/// Producers write many properties of a frame with the value that has no
+/// effect. Only the others are formatting of their own.
+fn neutral(key: &str, value: &str) -> bool {
+    matches!(
+        value,
+        "none" | "false" | "standard" | "hidden" | "transparent" | "no-limit" | "100%"
+    ) || (value.contains('0')
+        && !value.bytes().any(|b| (b'1'..=b'9').contains(&b))
+        && !key.ends_with("opacity")
+        && !key.ends_with("gamma"))
 }
 
 impl<'a> Node<'a> {
@@ -50,7 +66,7 @@ impl<'a> Node<'a> {
                     }) {
                         values.values[i].get_or_insert(v);
                     } else {
-                        values.extra = true;
+                        values.extra |= !neutral(k, v);
                     }
                 }
             }

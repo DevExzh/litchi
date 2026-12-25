@@ -238,8 +238,10 @@ fn dump_warns_instead_of_flattening_frames() {
         ),
         ("style:wrap=\"left\"", plain.clone()),
         ("style:horizontal-rel=\"page-start-margin\"", plain.clone()),
-        ("fo:clip=\"rect(1cm,0cm,0cm,0cm)\"", plain.clone()),
-        ("fo:border=\"1pt solid #123456\"", plain.clone()),
+        (
+            "",
+            plain.replace("anchor-type=\"paragraph\"", "anchor-type=\"page\""),
+        ),
     ] {
         let dump = package(style, &body).dump().unwrap();
         assert!(
@@ -254,6 +256,73 @@ fn dump_warns_instead_of_flattening_frames() {
                 .iter()
                 .any(|i| i.kind.as_deref() == Some("textbox"))
         );
+    }
+}
+#[test]
+fn dump_keeps_exact_placement_and_names_lost_formatting_once() {
+    let plain = frame("<text:p>old</text:p>");
+    let inline = plain.replace("\"paragraph\"", "\"as-char\"");
+    let neutral = r#"style:wrap="none" fo:border="none" fo:clip="rect(0cm, 0cm, 0cm, 0cm)" fo:margin-left="0cm" style:mirror="none" draw:gamma="100%""#;
+    for (style, body, warned) in [
+        (neutral, plain.clone(), false),
+        (
+            "style:wrap=\"none\" fo:clip=\"rect(1cm,0cm,0cm,0cm)\"",
+            plain.clone(),
+            true,
+        ),
+        (
+            "style:wrap=\"none\" fo:border=\"1pt solid #123456\"",
+            plain.repeat(2),
+            true,
+        ),
+        (
+            "style:wrap=\"none\" style:protect=\"size\"",
+            plain.clone(),
+            true,
+        ),
+        (
+            "style:wrap=\"none\" draw:image-opacity=\"0%\"",
+            plain.clone(),
+            true,
+        ),
+        (
+            "style:wrap=\"none\"",
+            plain.replace("\"paragraph\"", "\"char\""),
+            true,
+        ),
+        (
+            r#"style:vertical-pos="top" style:vertical-rel="baseline""#,
+            inline.clone(),
+            false,
+        ),
+        (
+            r#"style:vertical-pos="middle" style:vertical-rel="line""#,
+            inline.clone(),
+            true,
+        ),
+    ] {
+        let source = package(style, &body);
+        let dump = source.dump().unwrap();
+        assert_eq!(
+            dump.warnings().iter().map(|w| w.code()).collect::<Vec<_>>(),
+            vec![Code::UnsupportedProperty; usize::from(warned)],
+            "{style} {body}"
+        );
+        let file = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let file = file.file();
+        assert_eq!(value(file, BOX, "width"), "3cm");
+        if body == inline {
+            assert_eq!(value(file, BOX, "anchor"), "false");
+        } else {
+            assert_eq!(value(file, BOX, "wrap"), "topAndBottom");
+            assert_eq!(
+                value(file, BOX, "vPosition"),
+                value(&source, BOX, "vPosition")
+            );
+        }
     }
 }
 #[test]

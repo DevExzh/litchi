@@ -13,6 +13,7 @@ pub(in crate::batch::dump) struct Frames {
     next: [usize; 3],
     emitted: bool,
     warned: bool,
+    partial: bool,
     payload: usize,
 }
 
@@ -76,7 +77,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             warn(out);
             continue;
         }
-        let Some(format) = child.as_odt().and_then(drawing::dump_format) else {
+        let Some((format, partial)) = child.as_odt().and_then(drawing::dump_format) else {
             out.skip(frame);
             return Ok(());
         };
@@ -101,6 +102,12 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
                 continue;
             };
             props.push(crate::Key::wire("src"), src);
+        }
+        if partial && !std::mem::replace(&mut out.frames.partial, true) {
+            out.warnings.push(crate::Error::new(
+                crate::Code::UnsupportedProperty,
+                "dump left out borders, spacing, fills, crop or other formatting of ODT frames",
+            ));
         }
         out.add(path, kind, props);
         added = true;

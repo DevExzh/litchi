@@ -98,9 +98,11 @@ pub(in crate::format::odt) fn value<'a>(
     })
 }
 
-/// Preserve the normal skipped-frame warning for anything the add
-/// operation cannot describe. Reuse this style for the property iterator.
-pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<crate::node::Format<'a>> {
+/// The properties with which `add` puts this frame at its place in its size,
+/// and whether formatting without a property remains. `None` for a frame that
+/// would come back in another place, size or structure. The properties share
+/// one lookup of the style.
+pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<(crate::node::Format<'a>, bool)> {
     let child = node.leaf()?;
     let frame = child.parent()?;
     if frame.needs_frame_context()
@@ -111,11 +113,29 @@ pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<crate::node::Format<'a>
         return None;
     }
     let style = frame.frame_style();
-    if style.missing || style.extra || style.get(P::Protect).is_some() {
+    if style.missing {
         return None;
     }
+    let mut partial = style.extra || style.get(P::Protect).is_some_and(|p| p != "none");
+    let inline = match frame.attribute(Attribute::AnchorType).as_deref() {
+        Some("as-char") => true,
+        Some("page" | "frame") => return None,
+        Some("char") => {
+            partial = true;
+            false
+        },
+        _ => false,
+    };
     for (key, map) in MAPPINGS {
-        if let Some(raw) = style.get(*key)
+        let raw = style.get(*key);
+        if inline {
+            // Only the position on the line counts, and the baseline is its default.
+            partial |= match key {
+                P::Vertical => raw.is_some_and(|s| s != "top"),
+                P::VerticalRel => raw.is_some_and(|s| s != "baseline"),
+                _ => false,
+            };
+        } else if let Some(raw) = raw
             && !(map.iter().any(|(_, odf)| *odf == raw)
                 || AXES
                     .iter()
@@ -126,7 +146,8 @@ pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<crate::node::Format<'a>
     }
     let props = spec::SPEC.elements[node.kind as usize].props;
     let source = super::super::Props::Drawing(child, Box::new(style));
-    Some(crate::node::Format::new(props, crate::node::Source::Odt(source)).without(&["text"]))
+    let format = crate::node::Format::new(props, crate::node::Source::Odt(source));
+    Some((format.without(&["text"]), partial))
 }
 
 #[cold]
@@ -219,7 +240,9 @@ fn prepare(
             },
             (Some(Value::Length(held)), Coerced::Length(n)) => held == n,
             (Some(Value::Bool(held)), Coerced::Bool(b)) => held == b,
-            (Some(Value::Text(held)), Coerced::Text(s)) => held.as_ref() == s,
+            (Some(Value::Text(held)), Coerced::Text(s)) => {
+                held.as_ref() == s || (5..=9).contains(&i) && held.eq_ignore_ascii_case(s)
+            },
             (Some(Value::Int(held)), Coerced::Int(n)) => held == n,
             (_, Coerced::Text(src)) if i == 0 && kind == Kind::Picture => {
                 child.and_then(|c| c.attribute(Attribute::Href)).as_deref() == Some(src)
@@ -294,7 +317,7 @@ fn prepare(
                 if i == 5 {
                     wrap = Some(raw);
                 }
-                if !matches!(old, Some(Value::Text(ref s)) if s==wire) {
+                if !matches!(old, Some(Value::Text(ref s)) if s == wire) {
                     assign(&mut result, k, raw.into());
                 }
             },
@@ -314,8 +337,7 @@ fn prepare(
             },
             _ => return Err(wrong(key)),
         }
-        if !(kind == Kind::TextBox && i == 0)
-            && !equal
+        if !(equal || kind == Kind::TextBox && i == 0)
             && protection.as_deref().is_some_and(|s| {
                 s.split_ascii_whitespace().any(|word| {
                     word == match i {
