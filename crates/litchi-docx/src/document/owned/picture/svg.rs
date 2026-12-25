@@ -67,7 +67,7 @@ fn length(value: &str) -> Option<i64> {
     };
     let emus = (number * scale).round();
     // The caller checks the largest extent.
-    (emus >= 1.0 && emus < 1e15).then_some(emus as i64)
+    (1.0..1e15).contains(&emus).then_some(emus as i64)
 }
 
 #[cfg(test)]

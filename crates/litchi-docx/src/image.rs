@@ -412,8 +412,8 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         link = first_wins(&e)
                             .flatten()
                             .find(|attr| attr.key.as_ref().ends_with(b":id"))
-                            .and_then(|attr| std::str::from_utf8(&attr.value).ok().map(Into::into))
-                            .filter(|id: &Box<str>| !id.is_empty());
+                            .filter(|attr| !attr.value.is_empty())
+                            .and_then(|attr| std::str::from_utf8(&attr.value).ok().map(Into::into));
                     },
                     b"decorative" if in_properties => {
                         decorative = first_wins(&e)

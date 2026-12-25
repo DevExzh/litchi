@@ -482,23 +482,23 @@ impl Docx {
         parent: Option<&str>,
     ) -> Result<()> {
         use super::super::setters::{Setter, character::Character, text_effects};
-        for index in 0..assignments.len() {
+        for assignment in assignments {
             let crate::registry::Access::SetAndAdd(PartSetter::Run(Setter::Character(
                 Character::Effect(kind),
-            ))) = assignments[index].entry.access
+            ))) = assignment.entry.access
             else {
                 continue;
             };
             if matches!(operation, Operation::Add) {
-                if let Some(value) = text_effects::for_new(kind, assignments[index].value) {
-                    assignments[index].value = value;
+                if let Some(value) = text_effects::for_new(kind, assignment.value) {
+                    assignment.value = value;
                 }
-            } else if text_effects::switches_off(assignments[index].value)
+            } else if text_effects::switches_off(assignment.value)
                 && let Some(styles) =
                     super::super::write::inherited_effects::Styles::load(self, kind)?
                 && styles.below(parent)
             {
-                assignments[index].value = &text_effects::OFF;
+                assignment.value = &text_effects::OFF;
             }
         }
         Ok(())

@@ -98,7 +98,7 @@ fn what_an_effect_cannot_say_is_refused() {
     ] {
         assert_eq!(refused(kind, input), Code::InvalidValue, "{input}");
     }
-    let many = vec!["red"; 11].join(";");
+    let many = ["red"; 11].join(";");
     assert_eq!(refused(K::TextFill, &many), Code::UnsupportedProperty);
     assert_eq!(
         refused(K::TextFill, "red+hueOff5"),

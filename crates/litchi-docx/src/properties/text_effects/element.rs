@@ -1,6 +1,7 @@
 //! A text effect as a small tree of its elements.
 
 use litchi_core::xml::{escape_xml, is_ncname};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
@@ -69,7 +70,7 @@ impl EffectElement {
             name: local(tag.local_name().as_ref())?,
             ..Self::default()
         };
-        for attribute in tag.attributes() {
+        for attribute in tag.checked_attributes() {
             let attribute = attribute.ok()?;
             let key = attribute.key;
             let own = key.prefix().map(|prefix| prefix.into_inner());
