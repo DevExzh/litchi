@@ -1,0 +1,370 @@
+use super::{families, property};
+use crate::{BatchItem, BatchMode, Code, File, Key, Props, open_bytes};
+use std::path::Path;
+
+fn setting(key: &'static str, value: &'static str) -> Props<'static> {
+    Props::new().with(Key::wire(key), value)
+}
+
+fn item(path: &str, props: Props<'static>) -> BatchItem<'static> {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(props);
+    item
+}
+
+fn classic(name: &str) -> File {
+    crate::open(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// Set, reopen, repeat and undo, then return to the old value in one batch.
+fn cycle(file: &File, path: &str, key: &'static str, old: &'static str, new: &'static str) {
+    let before = file.to_bytes().unwrap();
+    assert_eq!(property(file, path, key).as_deref(), Some(old), "{key}");
+    assert_eq!(
+        file.set(path, setting(key, old))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before,
+        "equal {key}"
+    );
+    let commit = file
+        .edit(|tx| tx.set(path, setting(key, new)))
+        .unwrap_or_else(|error| panic!("{key}={new}: {error}"));
+    let bytes = commit.file().to_bytes().unwrap();
+    let reopened = open_bytes(bytes.clone()).unwrap();
+    assert_eq!(
+        property(&reopened, path, key).as_deref(),
+        Some(new),
+        "{key}"
+    );
+    assert_eq!(
+        reopened
+            .set(path, setting(key, new))
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes,
+        "repeat {key}"
+    );
+    let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), before, "undo {key}");
+    let result = file
+        .batch(
+            [item(path, setting(key, new)), item(path, setting(key, old))],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    assert_eq!(property(result.file(), path, key).as_deref(), Some(old));
+}
+
+#[test]
+fn axis_settings_on_charts_reopen_repeat_and_undo() {
+    let file = families();
+    for (sheet, key, old, new) in [
+        (1, "catAxisVisible", "true", "false"),
+        (1, "valAxisVisible", "true", "false"),
+        (1, "majorTickMark", "none", "cross"),
+        (1, "minorTickMark", "none", "in"),
+        (1, "tickLabelPos", "nextTo", "low"),
+        (1, "crosses", "autoZero", "max"),
+        (6, "crosses", "autoZero", "max"),
+        (1, "crossBetween", "between", "midCat"),
+        (2, "crossBetween", "midCat", "between"),
+        (1, "labelOffset", "100", "40"),
+        (17, "plotvisonly", "true", "false"),
+        (1, "legend", "bottom", "none"),
+        (17, "legend", "bottom", "none"),
+    ] {
+        cycle(&file, &format!("/sheet[{sheet}]/chart[1]"), key, old, new);
+    }
+    let path = "/sheet[18]/chart[1]/axis[3]";
+    cycle(&file, path, "visible", "false", "true");
+}
+
+#[test]
+fn values_without_an_original_can_be_set_and_undone() {
+    let file = families();
+    let before = file.to_bytes().unwrap();
+    for (path, key, new, value) in [
+        ("/sheet[1]/chart[1]", "crossesAt", "3", "3"),
+        ("/sheet[6]/chart[1]", "crossesAt", "2.5", "2.5"),
+        ("/sheet[1]/chart[1]", "logBase", "true", "10"),
+        ("/sheet[1]/chart[1]", "labelRotation", "-45", "-45"),
+        ("/sheet[1]/chart[1]", "tickLabelSkip", "3", "3"),
+        (
+            "/sheet[1]/chart[1]",
+            "axisNumFmt",
+            "#,##0.0 \"x\"",
+            "#,##0.0 \"x\"",
+        ),
+        ("/sheet[1]/chart[1]/axis[1]", "labelRotation", "60", "60"),
+        ("/sheet[18]/chart[1]/axis[4]", "format", "0.00%", "0.00%"),
+        ("/sheet[18]/chart[1]/axis[4]", "logBase", "10", "10"),
+    ] {
+        assert_eq!(property(&file, path, key), None, "{key}");
+        let commit = file.edit(|tx| tx.set(path, setting(key, new))).unwrap();
+        let bytes = commit.file().to_bytes().unwrap();
+        let reopened = open_bytes(bytes.clone()).unwrap();
+        assert_eq!(property(&reopened, path, key).as_deref(), Some(value));
+        let repeated = reopened.set(path, setting(key, new)).unwrap();
+        assert_eq!(repeated.to_bytes().unwrap(), bytes, "repeat {key}");
+        let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before, "undo {key}");
+    }
+}
+
+#[test]
+fn key_order_does_not_change_the_chart() {
+    let file = families();
+    let path = "/sheet[1]/chart[1]";
+    let pairs: [(&'static str, &'static str); 10] = [
+        ("logBase", "10"),
+        ("axisMin", "1"),
+        ("axisMax", "1000"),
+        ("crossesAt", "2"),
+        ("majorTickMark", "out"),
+        ("catAxisVisible", "false"),
+        ("axisNumFmt", "0.000"),
+        ("gridlines", "00FF00:2:dash"),
+        ("chartborder", "FF0000:1.5"),
+        ("lineWidth", "3"),
+    ];
+    let set = |pairs: &mut dyn Iterator<Item = &(&'static str, &'static str)>| {
+        let props = pairs.fold(Props::new(), |p, (k, v)| p.with(Key::wire(*k), *v));
+        file.set(path, props).unwrap()
+    };
+    let forward = set(&mut pairs.iter());
+    let backward = set(&mut pairs.iter().rev());
+    for (key, value) in pairs.iter().take(7) {
+        assert_eq!(
+            property(&forward, path, key).as_deref(),
+            Some(*value),
+            "{key}"
+        );
+        assert_eq!(
+            property(&backward, path, key).as_deref(),
+            Some(*value),
+            "{key}"
+        );
+    }
+    let series = "/sheet[1]/chart[1]/series[2]";
+    assert_eq!(
+        property(&backward, series, "lineWidth").as_deref(),
+        Some("3")
+    );
+    // Ticks apply to the axes that remain visible.
+    let hidden = "/sheet[1]/chart[1]/axis[1]";
+    assert_eq!(
+        property(&forward, hidden, "visible").as_deref(),
+        Some("false")
+    );
+}
+
+#[test]
+fn series_keys_reach_every_plotted_series() {
+    let file = families();
+    // Trendlines and error bars are series of their own in BIFF.
+    let chart = "/sheet[1]/chart[1]";
+    let edited = file
+        .set(
+            chart,
+            Props::new()
+                .with(Key::wire("lineWidth"), "1.5")
+                .with(Key::wire("dash"), "dash")
+                .with(Key::wire("series2.name"), "Second")
+                .with(Key::wire("colors"), "FF0000,00FF00"),
+        )
+        .unwrap();
+    let edited = open_bytes(edited.to_bytes().unwrap()).unwrap();
+    let read = |file: &File, i: usize, key| property(file, &format!("{chart}/series[{i}]"), key);
+    for i in 1..=3 {
+        assert_eq!(read(&edited, i, "lineWidth").as_deref(), Some("1.5"));
+        assert_eq!(read(&edited, i, "lineDash").as_deref(), Some("dash"));
+    }
+    assert_eq!(read(&edited, 1, "color").as_deref(), Some("FF0000"));
+    assert_eq!(read(&edited, 2, "color").as_deref(), Some("00FF00"));
+    assert_eq!(read(&edited, 3, "color"), read(&file, 3, "color"));
+    assert_eq!(read(&edited, 2, "name").as_deref(), Some("Second"));
+    for i in 4..=10 {
+        assert_eq!(read(&edited, i, "lineWidth"), read(&file, i, "lineWidth"));
+    }
+    for (key, value, code) in [
+        ("series9.name", "x", Code::OutOfRange),
+        ("marker", "circle:5:FF0000:x", Code::InvalidValue),
+        ("invertIfNeg", "true", Code::UnsupportedProperty),
+        ("showMarkers", "true", Code::UnsupportedProperty),
+        ("data", "A:1,2", Code::UnsupportedProperty),
+    ] {
+        let error = file.set(chart, setting(key, value)).unwrap_err();
+        assert_eq!(error.code(), code, "{key}");
+        assert_eq!(error.property_wire(), Some(key));
+    }
+    let conflict = Props::new()
+        .with(Key::wire("marker"), "circle:5")
+        .with(Key::wire("markerSize"), "6");
+    assert!(file.set(chart, conflict).is_err());
+}
+
+#[test]
+fn unsupported_axis_values_name_the_callers_key() {
+    let file = families();
+    for (path, key, value, code) in [
+        (
+            "/sheet[1]/chart[1]",
+            "crosses",
+            "min",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "CROSSES",
+            "middle",
+            Code::InvalidValue,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "logBase",
+            "2",
+            Code::UnsupportedProperty,
+        ),
+        ("/sheet[1]/chart[1]", "logBase", "1", Code::InvalidValue),
+        (
+            "/sheet[1]/chart[1]",
+            "dispUnits",
+            "thousands",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "labelRotation",
+            "91",
+            Code::InvalidValue,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "labelRotation",
+            "1.5",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "tickLabelSkip",
+            "40000",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "axisLine",
+            "FF0000:x",
+            Code::InvalidValue,
+        ),
+        (
+            "/sheet[1]/chart[1]",
+            "axisLine",
+            "accent1",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[3]/chart[1]",
+            "crosses",
+            "max",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[3]/chart[1]",
+            "axisVisible",
+            "false",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[6]/chart[1]",
+            "crossBetween",
+            "midCat",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[6]/chart[1]",
+            "labelOffset",
+            "10",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[17]/chart[1]",
+            "crossesAt",
+            "3",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]/axis[1]",
+            "logBase",
+            "10",
+            Code::UnsupportedProperty,
+        ),
+        (
+            "/sheet[1]/chart[1]/axis[1]",
+            "labelOffset",
+            "10",
+            Code::UnsupportedProperty,
+        ),
+    ] {
+        let error = file.set(path, setting(key, value)).unwrap_err();
+        assert_eq!(error.code(), code, "{key}={value}");
+        assert_eq!(error.property_wire(), Some(key), "{key}={value}");
+    }
+    let both = setting("crosses", "max").with(Key::wire("crossesAt"), "2");
+    let error = file.set("/sheet[1]/chart[1]", both).unwrap_err();
+    assert!(error.to_string().contains("choose crosses or crossesAt"));
+}
+
+#[test]
+fn classic_charts_without_streams_take_axis_settings() {
+    let file = classic("ole/xls/SimpleChart.xls");
+    let path = "/sheet[1]/chart[1]";
+    let edited = file
+        .set(
+            path,
+            Props::new()
+                .with(Key::wire("axisLine"), "FF0000:2")
+                .with(Key::wire("gridlines"), "none")
+                .with(Key::wire("minorGridlines"), "0000FF")
+                .with(Key::wire("labelRotation"), "90")
+                .with(Key::wire("valAxisVisible"), "false"),
+        )
+        .unwrap();
+    let edited = open_bytes(edited.to_bytes().unwrap()).unwrap();
+    for (key, value) in [
+        ("labelRotation", "90"),
+        ("valAxisVisible", "false"),
+        ("gridlines", "none"),
+        ("minorGridlines", "true"),
+    ] {
+        assert_eq!(
+            property(&edited, path, key).as_deref(),
+            Some(value),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_removed_legend_can_be_added_on_any_side() {
+    let file = families();
+    let path = "/sheet[1]/chart[1]";
+    let none = file.set(path, setting("legend", "none")).unwrap();
+    for side in ["bottom", "topRight", "top", "right", "left"] {
+        let edited = none.set(path, setting("legend", side)).unwrap();
+        let edited = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&edited, path, "legend").as_deref(), Some(side));
+        let moved = edited.set(path, setting("legend", "right")).unwrap();
+        assert_eq!(property(&moved, path, "legend").as_deref(), Some("right"));
+        let gone = moved.set(path, setting("legend", "none")).unwrap();
+        assert_eq!(gone.to_bytes().unwrap(), none.to_bytes().unwrap());
+    }
+}

@@ -1,81 +1,129 @@
 //! Property tables for existing Excel charts and their axes.
 
-use super::{Access, BOOL, ChartKey, INT, NUMBER, PropSpec, TEXT, Table, alias, entry, read};
+use super::{
+    Access, BOOL, ChartKey, Entry, INT, NUMBER, PropSpec, TEXT, Table, alias, entry, read,
+};
 
-pub(crate) static AXIS_TABLE: Table<ChartKey, 12, 0> = Table::new(
-    [
-        entry(read("role", TEXT), Access::ReadOnly),
-        entry(read("min", NUMBER), Access::Set(ChartKey::Minimum)),
-        entry(read("max", NUMBER), Access::Set(ChartKey::Maximum)),
-        entry(read("majorUnit", NUMBER), Access::Set(ChartKey::Major)),
-        entry(read("minorUnit", NUMBER), Access::Set(ChartKey::Minor)),
-        entry(read("title", TEXT), Access::Set(ChartKey::Title)),
-        entry(read("axisMin", NUMBER), Access::ReadOnly),
-        entry(read("axisMax", NUMBER), Access::ReadOnly),
-        entry(read("axisTitle", TEXT), Access::ReadOnly),
-        entry(
-            read("axisOrientation", TEXT),
-            Access::Set(ChartKey::Orientation),
-        ),
-        entry(
-            read("majorGridlines", BOOL),
-            Access::Set(ChartKey::Gridlines),
-        ),
-        entry(
-            read("minorGridlines", BOOL),
-            Access::Set(ChartKey::MinorGridlines),
-        ),
-    ],
+mod axis;
+mod line;
+mod series;
+pub(super) use axis::{axis_values, chart_values};
+
+const AXIS_CORE: usize = 12;
+const AXIS_COUNT: usize = AXIS_CORE + axis::AXIS.len();
+const CHART_CORE: usize = 26;
+const CHART_AXES: usize = CHART_CORE + axis::CHART.len();
+const CHART_COUNT: usize = CHART_AXES + series::COUNT;
+
+/// The shared keys followed by the axis settings.
+const fn extend<const N: usize>(
+    core: &[Entry<ChartKey>],
+    rows: &[(AxisKey, &'static str, super::ValueType, bool)],
+) -> [Entry<ChartKey>; N] {
+    let mut entries = [core[0]; N];
+    let mut i = 0;
+    while i < N {
+        entries[i] = if i >= CHART_AXES {
+            series::entry(i - CHART_AXES)
+        } else if i < core.len() {
+            core[i]
+        } else {
+            axis::row(&rows[i - core.len()])
+        };
+        i += 1;
+    }
+    entries
+}
+
+pub(crate) static AXIS_TABLE: Table<ChartKey, AXIS_COUNT, 0> = Table::new(
+    extend(
+        &[
+            entry(read("role", TEXT), Access::ReadOnly),
+            entry(read("min", NUMBER), Access::Set(ChartKey::Minimum)),
+            entry(read("max", NUMBER), Access::Set(ChartKey::Maximum)),
+            entry(read("majorUnit", NUMBER), Access::Set(ChartKey::Major)),
+            entry(read("minorUnit", NUMBER), Access::Set(ChartKey::Minor)),
+            entry(read("title", TEXT), Access::Set(ChartKey::Title)),
+            entry(read("axisMin", NUMBER), Access::ReadOnly),
+            entry(read("axisMax", NUMBER), Access::ReadOnly),
+            entry(read("axisTitle", TEXT), Access::ReadOnly),
+            entry(
+                read("axisOrientation", TEXT),
+                Access::Set(ChartKey::Orientation),
+            ),
+            entry(
+                read("majorGridlines", BOOL),
+                Access::Set(ChartKey::Gridlines),
+            ),
+            entry(
+                read("minorGridlines", BOOL),
+                Access::Set(ChartKey::MinorGridlines),
+            ),
+        ],
+        &axis::AXIS,
+    ),
     [],
 );
 pub(in super::super) static AXIS: &[PropSpec] = &AXIS_TABLE.readable();
 
-pub(crate) static CHART_TABLE: Table<ChartKey, 25, 4> = Table::new(
-    [
-        entry(read("chartType", TEXT), Access::ReadOnly),
-        entry(read("title", TEXT), Access::Set(ChartKey::Title)),
-        entry(read("seriesCount", INT), Access::ReadOnly),
-        entry(read("axisMin", NUMBER), Access::Set(ChartKey::Minimum)),
-        entry(read("axisMax", NUMBER), Access::Set(ChartKey::Maximum)),
-        entry(read("majorUnit", NUMBER), Access::Set(ChartKey::Major)),
-        entry(read("minorUnit", NUMBER), Access::Set(ChartKey::Minor)),
-        entry(read("catTitle", TEXT), Access::Set(ChartKey::CatTitle)),
-        entry(read("axisTitle", TEXT), Access::Set(ChartKey::AxisTitle)),
-        entry(read("gapWidth", INT), Access::Set(ChartKey::GapWidth)),
-        entry(read("overlap", INT), Access::Set(ChartKey::Overlap)),
-        entry(read("varyColors", BOOL), Access::Set(ChartKey::VaryColors)),
-        entry(
-            read("axisOrientation", TEXT),
-            Access::Set(ChartKey::Orientation),
-        ),
-        entry(read("gridlines", TEXT), Access::Set(ChartKey::Gridlines)),
-        entry(
-            read("minorGridlines", TEXT),
-            Access::Set(ChartKey::MinorGridlines),
-        ),
-        entry(read("legend", TEXT), Access::Set(ChartKey::Plot(0))),
-        entry(read("legend.overlay", BOOL), Access::Set(ChartKey::Plot(1))),
-        entry(read("chartFill", TEXT), Access::Set(ChartKey::Plot(2))),
-        entry(read("plotFill", TEXT), Access::Set(ChartKey::Plot(3))),
-        entry(read("gapdepth", INT), Access::Set(ChartKey::Plot(4))),
-        entry(read("firstSliceAngle", INT), Access::Set(ChartKey::Plot(5))),
-        entry(read("explosion", INT), Access::Set(ChartKey::Plot(6))),
-        entry(read("holeSize", INT), Access::Set(ChartKey::Plot(7))),
-        entry(read("bubbleScale", INT), Access::Set(ChartKey::Plot(8))),
-        entry(read("dispBlanksAs", TEXT), Access::Set(ChartKey::Plot(9))),
-    ],
+pub(crate) static CHART_TABLE: Table<ChartKey, CHART_COUNT, 11> = Table::new(
+    extend(
+        &[
+            entry(read("chartType", TEXT), Access::ReadOnly),
+            entry(read("title", TEXT), Access::Set(ChartKey::Title)),
+            entry(read("seriesCount", INT), Access::ReadOnly),
+            entry(read("axisMin", NUMBER), Access::Set(ChartKey::Minimum)),
+            entry(read("axisMax", NUMBER), Access::Set(ChartKey::Maximum)),
+            entry(read("majorUnit", NUMBER), Access::Set(ChartKey::Major)),
+            entry(read("minorUnit", NUMBER), Access::Set(ChartKey::Minor)),
+            entry(read("catTitle", TEXT), Access::Set(ChartKey::CatTitle)),
+            entry(read("axisTitle", TEXT), Access::Set(ChartKey::AxisTitle)),
+            entry(read("gapWidth", INT), Access::Set(ChartKey::GapWidth)),
+            entry(read("overlap", INT), Access::Set(ChartKey::Overlap)),
+            entry(read("varyColors", BOOL), Access::Set(ChartKey::VaryColors)),
+            entry(
+                read("axisOrientation", TEXT),
+                Access::Set(ChartKey::Orientation),
+            ),
+            entry(read("gridlines", TEXT), Access::Set(ChartKey::Gridlines)),
+            entry(
+                read("minorGridlines", TEXT),
+                Access::Set(ChartKey::MinorGridlines),
+            ),
+            entry(read("legend", TEXT), Access::Set(ChartKey::Plot(0))),
+            entry(read("legend.overlay", BOOL), Access::Set(ChartKey::Plot(1))),
+            entry(read("chartFill", TEXT), Access::Set(ChartKey::Plot(2))),
+            entry(read("plotFill", TEXT), Access::Set(ChartKey::Plot(3))),
+            entry(read("gapdepth", INT), Access::Set(ChartKey::Plot(4))),
+            entry(read("firstSliceAngle", INT), Access::Set(ChartKey::Plot(5))),
+            entry(read("explosion", INT), Access::Set(ChartKey::Plot(6))),
+            entry(read("holeSize", INT), Access::Set(ChartKey::Plot(7))),
+            entry(read("bubbleScale", INT), Access::Set(ChartKey::Plot(8))),
+            entry(read("dispBlanksAs", TEXT), Access::Set(ChartKey::Plot(9))),
+            entry(read("plotvisonly", BOOL), Access::Set(ChartKey::Plot(10))),
+        ],
+        &axis::CHART,
+    ),
     [
         alias("htitle", 7),
         alias("vtitle", 8),
         alias("chartareafill", 17),
         alias("plotareafill", 18),
+        alias("plotvisibleonly", 25),
+        alias("chartarea.border", CHART_AXES - 2),
+        alias("plotarea.border", CHART_AXES - 1),
+        alias("dash", CHART_AXES + 1),
+        alias("marker.color", CHART_AXES + 4),
+        alias("showMarkers", CHART_AXES + 5),
+        alias("invertifnegative", CHART_AXES + 7),
     ],
 );
 pub(in super::super) static CHART: &[PropSpec] = &CHART_TABLE.readable();
 
 use super::super::feature_write::native;
-use super::Value;
-use crate::format::biff_chart;
+use super::super::series::Rows;
+use super::{Value, text};
+use crate::format::biff_chart::{self, AxisKey};
 use crate::registry::Operation;
 use crate::value::{Base, Color, ColorContext, Scalar, Scheme, Tokens};
 use crate::{Code, Error, Props, Result};
@@ -103,29 +151,47 @@ static POSITION: Tokens = Tokens::new(
 static BLANKS: &[&str] = &["gap", "zero", "span"];
 
 pub(super) fn legend(position: u8) -> Option<Value<'static>> {
-    SIDES.get(position as usize).map(|s| super::text(s))
+    SIDES.get(position as usize).map(|s| text(s))
 }
 
 pub(super) fn blanks(mode: u8) -> Option<Value<'static>> {
-    BLANKS.get(mode as usize).map(|s| super::text(s))
+    BLANKS.get(mode as usize).map(|s| text(s))
 }
 
 pub(super) fn fill_value(v: FrameFill) -> Value<'static> {
     match v {
-        FrameFill::None => super::text("none"),
-        FrameFill::Background => super::text("bg1"),
+        FrameFill::None => text("none"),
+        FrameFill::Background => text("bg1"),
         FrameFill::Solid(c) => {
             super::owned(format!("#{:02X}{:02X}{:02X}", c.red(), c.green(), c.blue()))
         },
     }
 }
 
-fn invalid() -> Error {
-    Error::new(Code::InvalidValue, "invalid Excel chart setting")
+#[cold]
+#[inline(never)]
+fn fail(code: Code, reason: &'static str) -> Error {
+    Error::new(code, reason)
 }
 
+#[cold]
+#[inline(never)]
+fn invalid() -> Error {
+    fail(Code::InvalidValue, "invalid Excel chart setting")
+}
+
+#[cold]
+#[inline(never)]
+fn refused(error: Leaf) -> Error {
+    match error {
+        Leaf::Refused(r) => fail(Code::UnsupportedProperty, r.reason()),
+        _ => native(error),
+    }
+}
+
+#[inline(never)]
 fn fill(s: &str) -> Result<FrameFill> {
-    let s = s.trim();
+    let s = trim(s);
     if s.eq_ignore_ascii_case("none") {
         return Ok(FrameFill::None);
     }
@@ -159,10 +225,11 @@ fn fill(s: &str) -> Result<FrameFill> {
     Err(invalid())
 }
 
+#[inline(never)]
 fn plot(key: u8, v: Scalar<'_>) -> Result<PlotChange> {
     use PlotChange::*;
     Ok(match (key, v) {
-        (0, Scalar::Text(s)) => Legend(POSITION.index(s.trim()).ok_or_else(invalid)? as u8),
+        (0, Scalar::Text(s)) => Legend(POSITION.index(trim(s)).ok_or_else(invalid)? as u8),
         (1, Scalar::Bool(on)) => LegendOverlay(on),
         (2, Scalar::Text(s)) => ChartFill(fill(s)?),
         (3, Scalar::Text(s)) => PlotFill(fill(s)?),
@@ -174,27 +241,106 @@ fn plot(key: u8, v: Scalar<'_>) -> Result<PlotChange> {
         (9, Scalar::Text(s)) => Blanks(
             BLANKS
                 .iter()
-                .position(|v| v.eq_ignore_ascii_case(s.trim()))
+                .position(|v| v.eq_ignore_ascii_case(trim(s)))
                 .ok_or_else(invalid)? as u8,
         ),
+        (10, Scalar::Bool(on)) => VisibleOnly(on),
         _ => return Err(invalid()),
     })
+}
+
+/// An assignment that needs the state of the axes.
+struct Pending<'a> {
+    key: ChartKey,
+    name: &'a str,
+    value: Value<'static>,
+}
+
+impl Pending<'_> {
+    /// Visibility decides which axes take ticks. A linear scale comes before
+    /// new bounds, and a logarithmic one after them.
+    fn stage(&self) -> u8 {
+        match self.key {
+            ChartKey::Axis(AxisKey::Visible | AxisKey::CatVisible | AxisKey::ValVisible) => 0,
+            ChartKey::Axis(AxisKey::LogBase)
+                if axis::log_base(self.value.as_scalar()).is_ok_and(|on| !on) =>
+            {
+                0
+            },
+            ChartKey::Axis(AxisKey::LogBase) => 1,
+            _ => 2,
+        }
+    }
+}
+
+/// Apply the assignments of one stage.
+#[inline(never)]
+fn flush(
+    target: &mut Target<'_>,
+    pending: &[Pending<'_>],
+    stage: u8,
+    selected: Option<usize>,
+) -> Result<()> {
+    for item in pending.iter().filter(|p| p.stage() == stage) {
+        axis::apply(target, item.key, item.value.as_scalar(), selected)
+            .map_err(|error| named(error, item.name))?;
+    }
+    Ok(())
+}
+
+/// The trimmed parts of a value.
+#[inline(never)]
+fn parts(text: &str, separator: char) -> Vec<&str> {
+    text.split(separator).map(trim).collect()
+}
+
+#[inline(never)]
+fn trim(text: &str) -> &str {
+    text.trim()
+}
+
+/// The chart that a `set` changes.
+struct Target<'a> {
+    edit: &'a mut Edit,
+    location: &'a Location,
+}
+
+impl Target<'_> {
+    #[inline(never)]
+    fn plot(&mut self, change: PlotChange) -> Result<()> {
+        self.edit
+            .set_chart_plot(self.location, change)
+            .map_err(refused)
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn named(error: Error, name: &str) -> Error {
+    error
+        .with_format(litchi_core::FileFormat::Xls)
+        .with_property_wire(name)
 }
 
 pub(in super::super) fn set(
     edit: &mut Edit,
     location: &Location,
-    axis: Option<AxisKind>,
+    axis: Option<(AxisKind, usize)>,
+    rows: Option<&Rows>,
     props: &Props<'_>,
 ) -> Result<()> {
+    let mut target = Target { edit, location };
     let mut scale = ValueAxisChange::default();
-    let mut seen = 0u32;
+    let mut seen = 0u128;
+    let mut pending = Vec::new();
+    let mut crossing = false;
+    let mut series = series::Assignments::default();
     for (key, value) in props.iter() {
         let name = key.as_str();
-        let named = |e: Error| {
-            e.with_format(litchi_core::FileFormat::Xls)
-                .with_property_wire(name)
-        };
+        let named = |error| named(error, name);
+        if axis.is_none() && series.dotted(rows, name, value).map_err(named)? {
+            continue;
+        }
         let (index, entry) = if axis.is_some() {
             AXIS_TABLE.resolve(name)
         } else {
@@ -208,22 +354,45 @@ pub(in super::super) fn set(
             )));
         }
         seen |= 1 << index;
+        let mut entry = *entry;
+        if matches!(entry.access, Access::Set(ChartKey::Axis(AxisKey::LogBase))) {
+            entry.spec.ty = super::SCALAR;
+        }
         entry
             .prepare(Operation::Set, value, |setter, scalar| {
-                if let ChartKey::Plot(k) = setter {
-                    let change = plot(k, scalar.ok_or_else(invalid)?)?;
-                    return edit.set_chart_plot(location, change).map_err(|e| match e {
-                        Leaf::Refused(r) => Error::new(Code::UnsupportedProperty, r.reason()),
-                        _ => native(e),
-                    });
+                match setter {
+                    ChartKey::Plot(k) => {
+                        let change = plot(k, scalar.ok_or_else(invalid)?)?;
+                        return target.plot(change);
+                    },
+                    ChartKey::Series(key) => {
+                        return series.chart(rows, key, name, scalar.ok_or_else(invalid)?);
+                    },
+                    ChartKey::Axis(_) | ChartKey::Gridlines | ChartKey::MinorGridlines => {
+                        if matches!(
+                            setter,
+                            ChartKey::Axis(AxisKey::Crosses | AxisKey::CrossesAt)
+                        ) && std::mem::replace(&mut crossing, true)
+                        {
+                            return Err(fail(Code::InvalidValue, "choose crosses or crossesAt"));
+                        }
+                        pending.push(Pending {
+                            key: setter,
+                            name,
+                            value: Value::from(scalar.ok_or_else(invalid)?).into_owned(),
+                        });
+                        return Ok(());
+                    },
+                    _ => (),
                 }
                 let title = match scalar {
                     Some(Scalar::Text(s)) => Some(s),
                     _ => None,
                 };
                 if let Some(property) =
-                    biff_chart::setting(setter, scalar, title, axis, &mut scale)?
+                    biff_chart::setting(setter, scalar, title, axis.map(|a| a.0), &mut scale)?
                 {
+                    let edit = &mut *target.edit;
                     edit.set_chart_property(location, property)
                         .map_err(native)?;
                 }
@@ -231,10 +400,15 @@ pub(in super::super) fn set(
             })
             .map_err(named)?;
     }
+    let selected = axis.map(|a| a.1);
+    flush(&mut target, &pending, 0, selected)?;
     if scale != ValueAxisChange::default() {
+        let edit = &mut *target.edit;
         edit.set_chart_value_axis(location, scale).map_err(native)?;
     }
-    Ok(())
+    flush(&mut target, &pending, 1, selected)?;
+    flush(&mut target, &pending, 2, selected)?;
+    series.apply(target.edit, rows)
 }
 
 #[cfg(test)]

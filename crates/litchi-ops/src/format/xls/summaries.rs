@@ -16,11 +16,11 @@ pub(in super::super) const PIVOT: &[PropSpec] = props!("name"=>Text, "ref"=>Text
 
 #[derive(Clone)]
 pub(crate) struct Summary {
-    pub(in super::super) chart_location: Option<(chart::Location, Option<AxisKind>)>,
+    pub(in super::super) chart_location: Option<(chart::Location, Option<(AxisKind, usize)>)>,
     pub(super) text: Option<String>,
     pub(super) values: Vec<Option<Value<'static>>>,
     pub(super) parent: Option<u32>,
-    pub(super) children: Vec<Feature>,
+    pub(in super::super) children: Vec<Feature>,
 }
 
 fn feature(
@@ -56,7 +56,7 @@ pub(super) fn list(file: &Xls, handle: &SheetHandle<'_>, kind: Kind) -> Result<V
             .owner()
             .sheet_chart_sources(handle.position())?
             .enumerate()
-            .map(|(i, (entry, details))| chart(i, entry, details))
+            .map(|(i, (entry, details))| chart(file, i, entry, details))
             .collect());
     }
     if !handle.is_grid() {
@@ -197,7 +197,9 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     };
     let field = |mask: u16, value| {
         if s.flags & mask == 0 {
-            Value::number(value)
+            // The bounds of a logarithmic axis are stored as exponents.
+            let bound = mask < 4 && s.flags & 0x20 != 0;
+            Value::number(if bound { 10_f64.powf(value) } else { value })
         } else {
             None
         }
@@ -210,11 +212,19 @@ fn scale(axis: Option<&chart::Axis>) -> [Option<Value<'static>>; 4] {
     ]
 }
 
-fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails) -> Feature {
+fn chart(
+    file: &Xls,
+    index: usize,
+    source: chart::SeriesSource,
+    details: chart::ChartDetails,
+) -> Feature {
     let explosion = source.explosion;
     let rows = std::sync::Arc::new(super::super::series::Rows::new(source, index as u32));
     let entry = rows.entry();
     let c = &entry.chart;
+    let formats = details.axes.iter().any(|a| a.number_format.is_some());
+    let reader = formats.then(|| file.owner().reader_ref().ok()).flatten();
+    let formats = reader.map(|reader| reader.formatting());
     let family = match (c.kind(), c.groups.first().map(|group| &group.kind)) {
         (chart::Kind::Empty, _) => None,
         (chart::Kind::Line, _) => Some("line"),
@@ -278,29 +288,24 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
         };
         let [min, max, major, minor] = scale(Some(axis));
         let caption = title(axis.kind);
-        let mut child = feature(
-            Kind::Axis,
-            i,
-            Some(role.into()),
-            vec![
-                Some(super::text(role)),
-                min.clone(),
-                max.clone(),
-                major,
-                minor,
-                caption.clone(),
-                min,
-                max,
-                caption,
-                orientation(i, axis),
-                Some(Value::Bool(axis.has_visible_line(MajorGridlines))),
-                Some(Value::Bool(axis.has_visible_line(MinorGridlines))),
-            ],
-            parent,
-            vec![],
-        );
+        let mut values = vec![
+            Some(super::text(role)),
+            min.clone(),
+            max.clone(),
+            major,
+            minor,
+            caption.clone(),
+            min,
+            max,
+            caption,
+            orientation(i, axis),
+            Some(Value::Bool(axis.has_visible_line(MajorGridlines))),
+            Some(Value::Bool(axis.has_visible_line(MinorGridlines))),
+        ];
+        super::chart::axis_values(&mut values, details.axes.get(i), formats);
+        let mut child = feature(Kind::Axis, i, Some(role.into()), values, parent, vec![]);
         if let Data::Summary(summary) = &mut child.data {
-            summary.chart_location = Some((entry.location.clone(), Some(axis.kind)));
+            summary.chart_location = Some((entry.location.clone(), Some((axis.kind, i))));
         }
         children.push(child);
     }
@@ -364,47 +369,43 @@ fn chart(index: usize, source: chart::SeriesSource, details: chart::ChartDetails
     } else {
         None
     };
-    let mut result = feature(
-        Kind::Chart,
-        index,
-        c.title.clone(),
-        vec![
-            family.map(super::text),
-            c.title.clone().map(owned),
-            Some(int(c.series.len() as i64)),
-            min,
-            max,
-            major,
-            minor,
-            title(AxisKind::CategoryOrHorizontal),
-            title(AxisKind::ValueOrVertical),
-            gap,
-            overlap,
-            vary,
-            value.and_then(|(i, a)| orientation(i, a)),
-            grid(MajorGridlines),
-            grid(MinorGridlines),
-            match &c.legend {
-                Some(l) => super::chart::legend(details.legend_position(l)),
-                None => Some(super::text("none")),
-            },
-            details.legend_overlay.map(Value::Bool),
-            details.chart_fill.map(super::chart::fill_value),
-            details.plot_fill.map(super::chart::fill_value),
-            gap_depth,
-            angle,
-            explosion.map(int),
-            hole,
-            bubble,
-            super::chart::blanks(
-                details
-                    .blank_override
-                    .unwrap_or((c.sheet_properties >> 16) as u8),
-            ),
-        ],
-        None,
-        children,
-    );
+    let mut values = vec![
+        family.map(super::text),
+        c.title.clone().map(owned),
+        Some(int(c.series.len() as i64)),
+        min,
+        max,
+        major,
+        minor,
+        title(AxisKind::CategoryOrHorizontal),
+        title(AxisKind::ValueOrVertical),
+        gap,
+        overlap,
+        vary,
+        value.and_then(|(i, a)| orientation(i, a)),
+        grid(MajorGridlines),
+        grid(MinorGridlines),
+        match &c.legend {
+            Some(l) => super::chart::legend(details.legend_position(l)),
+            None => Some(super::text("none")),
+        },
+        details.legend_overlay.map(Value::Bool),
+        details.chart_fill.map(super::chart::fill_value),
+        details.plot_fill.map(super::chart::fill_value),
+        gap_depth,
+        angle,
+        explosion.map(int),
+        hole,
+        bubble,
+        super::chart::blanks(
+            details
+                .blank_override
+                .unwrap_or((c.sheet_properties >> 16) as u8),
+        ),
+        Some(Value::Bool(c.sheet_properties & 2 != 0)),
+    ];
+    super::chart::chart_values(&mut values, c, &details, formats);
+    let mut result = feature(Kind::Chart, index, c.title.clone(), values, None, children);
     if let Data::Summary(summary) = &mut result.data {
         summary.chart_location = Some((entry.location.clone(), None));
     }
