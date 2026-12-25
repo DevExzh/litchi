@@ -86,7 +86,7 @@ impl Story {
     }
 }
 
-fn source_or<T>(
+pub(super) fn source_or<T>(
     docx: &Docx,
     eager: impl FnOnce(&litchi_docx::Package) -> litchi_docx::Result<T>,
     source: impl FnOnce(&litchi_docx::source_backed::Package) -> litchi_docx::Result<T>,
@@ -1009,6 +1009,7 @@ pub(crate) enum LevelKey {
     Suffix,
     Restart,
     Legal,
+    Direction,
 }
 
 /// The abstract definition keys.
@@ -1163,6 +1164,8 @@ const fn run(
     }
 }
 
+use litchi_docx::run_effects::EffectKind;
+
 use super::setters::character::{self, Character as C};
 use super::setters::{ParagraphEdge, Setter as S};
 
@@ -1296,6 +1299,11 @@ crate::registry::registry! {
     run("rtl", "rtl", S::Character(C::Rtl)),
     run("vertAlign", "vertAlign", S::Character(C::Vertical)),
     run("shading", "shading", S::Character(C::Shading)),
+    run("textOutline", "textOutline", S::Character(C::Effect(EffectKind::TextOutline))),
+    run("textFill", "textFill", S::Character(C::Effect(EffectKind::TextFill))),
+    run("w14shadow", "w14shadow", S::Character(C::Effect(EffectKind::Shadow))),
+    run("w14glow", "w14glow", S::Character(C::Effect(EffectKind::Glow))),
+    run("w14reflection", "w14reflection", S::Character(C::Effect(EffectKind::Reflection))),
     rsa("bidi", ValueType::Bool, PartSetter::Paragraph(S::StyleBidi), Constraint::None),
     write_only("pbdr", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
     write_only("pbdr.all", ValueType::Text, PartSetter::Paragraph(S::StyleBorder(None)), Constraint::NotEmpty),
@@ -1420,7 +1428,8 @@ crate::registry::registry! {
     run("color", "color", S::RunColor),
     run("bold", "bold", S::RunBold),
     run("italic", "italic", S::RunItalic),
-    }
+    add_only("direction", ValueType::Token(&super::spec::SWITCHED_DIRECTION), PartSetter::Level(LevelKey::Direction), Constraint::None),
+    } aliases { "dir" => "direction", "bidi" => "direction" }
 }
 
 // `/header[N]` and `/footer[N]`, in `GetHeaderNode` order.

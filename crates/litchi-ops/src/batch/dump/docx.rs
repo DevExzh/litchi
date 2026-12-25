@@ -4,6 +4,9 @@ use crate::Key;
 use crate::format::docx::Node as WordNode;
 use std::fmt::Write as _;
 
+mod breaks;
+pub(super) use breaks::Breaks;
+
 #[derive(Default)]
 struct Table {
     block: usize,
@@ -77,6 +80,9 @@ pub(super) fn finish(
     docx: &crate::format::docx::Docx,
 ) -> Result<()> {
     Tables::finish(out, body)?;
+    // Last of the content: the formatting of tables goes first when both
+    // do not fit.
+    Breaks::finish(out, body);
     match docx.dump_watermark() {
         Ok(None) => {},
         Ok(Some(props))

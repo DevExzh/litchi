@@ -47,11 +47,15 @@ fn validate_text(paragraph: usize, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// Changes the run of a replacement. Not generic, so that the plan is
+/// compiled once.
+pub(super) type Format<'f> = &'f mut dyn FnMut(&mut properties::Run);
+
 /// Plan `replacements` (sorted by paragraph, then range) over `story`.
-pub(super) fn plan<F: FnMut(&mut properties::Run)>(
+pub(super) fn plan(
     story: &Story,
     replacements: &[Replacement],
-    format: &mut F,
+    format: Format<'_>,
 ) -> Result<Plan> {
     let mut changes = Vec::new();
     let mut outcome = Outcome::default();
@@ -167,11 +171,11 @@ struct NodeChange {
 /// Rewrite every `w:t` element whose text the replacements change, and
 /// split out the runs that formatted replacements isolate. Returns the
 /// number of runs formatted.
-fn rewrite_nodes<F: FnMut(&mut properties::Run)>(
+fn rewrite_nodes(
     story: &Story,
     paragraph: &Paragraph,
     replacements: &[&Replacement],
-    format: &mut F,
+    format: Format<'_>,
     splices: &mut Vec<(usize, usize, Vec<u8>)>,
 ) -> Result<usize> {
     if replacements.is_empty() {
@@ -284,13 +288,13 @@ fn rewrite_nodes<F: FnMut(&mut properties::Run)>(
 /// becomes a run of its own carrying a copy of the run's start tag and
 /// properties, formatted by `format`. Returns the bytes replacing the run
 /// and the number of runs formatted.
-fn split_run<F: FnMut(&mut properties::Run)>(
+fn split_run(
     story: &Story,
     paragraph: &Paragraph,
     slot: &RunSlot,
     run: usize,
     changes: &[NodeChange],
-    format: &mut F,
+    format: Format<'_>,
 ) -> Result<(Vec<u8>, usize)> {
     let xml = story.xml.as_slice();
     let open = &xml[slot.element.start..slot.open_end];
@@ -322,7 +326,7 @@ fn split_run<F: FnMut(&mut properties::Run)>(
             let mut target = before.clone();
             format(&mut target);
             if let Some(after) =
-                properties::splice_run(&part, &before, &target, bindings).map_err(spliced)?
+                properties::splice_run(&part, &before, &target, bindings, xml).map_err(spliced)?
             {
                 part = after;
             }

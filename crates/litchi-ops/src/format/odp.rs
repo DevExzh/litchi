@@ -19,6 +19,7 @@ mod nav;
 mod node;
 mod parts;
 mod picture;
+pub(crate) mod placement;
 mod registry;
 mod slide;
 mod spec;
@@ -27,6 +28,7 @@ mod text;
 pub(crate) mod views;
 pub(crate) mod write;
 
+pub(crate) use graphic::outline::dump_outline;
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
@@ -69,6 +71,7 @@ struct OdpState {
     /// The common styles of `styles.xml` (or the flat document), indexed
     /// on first use.
     common_styles: OnceLock<litchi_odp::scene::CommonStyles>,
+    outlines: OnceLock<Option<Box<litchi_odf_common::drawing::resources::outline::Outline>>>,
     /// Master pages, layouts and annotations, each parsed on first use.
     masters: OnceLock<Vec<litchi_odp::master::Summary>>,
     layouts: OnceLock<Vec<litchi_odp::layout::Layout>>,
@@ -198,6 +201,7 @@ impl Odp {
             markdown_slides: OnceLock::new(),
             styles: OnceLock::new(),
             common_styles: OnceLock::new(),
+            outlines: OnceLock::new(),
             masters: OnceLock::new(),
             layouts: OnceLock::new(),
             annotations: OnceLock::new(),
@@ -239,6 +243,7 @@ impl Odp {
                 markdown_slides: OnceLock::new(),
                 styles: OnceLock::new(),
                 common_styles: OnceLock::new(),
+                outlines: OnceLock::new(),
                 masters: OnceLock::new(),
                 layouts: OnceLock::new(),
                 annotations: OnceLock::new(),

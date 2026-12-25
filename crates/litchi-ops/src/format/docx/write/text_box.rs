@@ -68,7 +68,7 @@ impl Docx {
     ) -> Result<(Commit, Path<'static>)> {
         let index = parent.address.steps()[1].ordinal;
         let id = drawing(self, index)?;
-        let paragraph = new_paragraph(node.props())?;
+        let paragraph = new_paragraph(node.props(), self.covers_fill(node.props(), parent)?)?;
         let anchor = self.story_anchor(parent, node.placement())?;
         let mut edit = WorkEdit::from(self.eager_editor(editor)?)?;
         let WorkEdit::Eager(owner) = &mut edit else {
@@ -105,6 +105,7 @@ impl Docx {
             .map(|p| admit_assignments(TargetKind::Paragraph, p))
             .transpose()?;
         if let Some(items) = &mut assignments {
+            self.resolve_effects(nodes, items, None)?;
             self.resolve_style_names(items)?;
             if let Some(a) = items
                 .iter()

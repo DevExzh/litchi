@@ -127,6 +127,8 @@ pub(crate) fn semantic_xml(xml: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>> {
     capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
     // Retained run views understand symEx even when producers mark it ignorable.
     capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
+    // Runs report their text effects, as in the main document.
+    capabilities.understand_namespace(crate::run_effects::WORD_2010_NAMESPACE);
     let processed =
         process_markup_compatibility(xml.as_slice(), &capabilities, &Limits::default())?;
     let output = match processed.xml {

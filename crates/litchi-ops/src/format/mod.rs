@@ -92,6 +92,8 @@ pub mod pptx;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod toc;
 
+#[cfg(any(feature = "pptx", feature = "odp"))]
+mod outline;
 #[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 mod paint;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx", feature = "xlsb"))]

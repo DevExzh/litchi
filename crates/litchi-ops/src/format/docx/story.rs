@@ -150,7 +150,10 @@ impl Docx {
     ) -> Result<(Commit, Path<'static>)> {
         let key = story_key(parent)?;
         let paragraph = (kind == Kind::Paragraph)
-            .then(|| super::structure::new_paragraph(node.props()))
+            .then(|| {
+                let covers_fill = self.covers_fill(node.props(), parent)?;
+                super::structure::new_paragraph(node.props(), covers_fill)
+            })
             .transpose()?;
         let anchor = self.story_anchor(parent, node.placement())?;
         let mut edit = self.story_edit(editor)?;
@@ -268,7 +271,7 @@ impl Docx {
                 "a paragraph node holds no paragraph",
             ));
         };
-        let run = super::structure::new_run(node.props())?;
+        let run = super::structure::new_run(node.props(), self.covers_fill(node.props(), parent)?)?;
         let locations = run_locations(self, paragraph)?;
         let index = super::nested::sibling_position(
             self,
