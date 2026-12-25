@@ -322,7 +322,7 @@ impl SourceInner {
         limits: crate::raw::Limits,
         shared: &mut Option<Arc<Vec<SharedString>>>,
     ) -> Result<CellValue> {
-        use crate::cell_values::{CellError, Value};
+        use crate::cell_values::Value;
 
         Ok(match value {
             Value::Blank => CellValue::Empty,
@@ -367,17 +367,7 @@ impl SourceInner {
                 CellValue::String(text)
             },
             Value::Error(error) | Value::FormulaErrorCache(error) => {
-                let text = match error {
-                    CellError::Null => "#NULL!",
-                    CellError::DivisionByZero => "#DIV/0!",
-                    CellError::Value => "#VALUE!",
-                    CellError::Reference => "#REF!",
-                    CellError::Name => "#NAME?",
-                    CellError::Number => "#NUM!",
-                    CellError::NotAvailable => "#N/A",
-                    CellError::GettingData => "#GETTING_DATA",
-                };
-                CellValue::Error(text.to_string())
+                CellValue::Error(error.as_str().to_string())
             },
         })
     }

@@ -45,6 +45,8 @@
     reason = "new workbook transaction code uses checked wire conversions and explicit validation"
 )]
 
+mod merges;
+
 pub use super::LimitKind;
 use super::{CellFormula, Reference, TransferLimits, Value};
 use crate::Workbook;
@@ -1062,44 +1064,9 @@ impl Edit {
         range: crate::merged_cells::MergedCell,
         merge: bool,
     ) -> Result<Option<bool>> {
-        self.ensure_prepared()?;
-        let Some(catalog_position) = resolve_catalog_position(self.catalog()?, &selector)? else {
-            return Ok(None);
-        };
-        if self.catalog()?[catalog_position].kind != Kind::Worksheet {
-            return Err(Error::refused(
-                litchi_core::edit::RefusalKind::UnsupportedTarget,
-                "edit",
-                "merged ranges belong to worksheets",
-            ));
-        }
         range.validate()?;
-        let staged = self
-            .operation_indexes
-            .get(&Selection::Merges(catalog_position))
-            .and_then(|indexes| indexes.first().copied());
-        let current: Vec<crate::merged_cells::MergedCell> = match staged {
-            Some(index) => {
-                let Operation::SetMergedRanges { ranges, .. } = &self.operations[index] else {
-                    return Err(Error::InvalidFormat(
-                        "merge selection names another operation",
-                    ));
-                };
-                ranges.to_vec()
-            },
-            None => {
-                let workbook = self.base.workbook()?;
-                let worksheet = workbook
-                    .worksheet_for_catalog_position(catalog_position)
-                    .ok_or_else(|| {
-                        Error::refused(
-                            litchi_core::edit::RefusalKind::UnsupportedContent,
-                            "edit",
-                            "the selected tab has no worksheet part",
-                        )
-                    })?;
-                workbook.merged_cell_ranges(worksheet)?
-            },
+        let Some((catalog_position, current)) = self.current_merges(&selector)? else {
+            return Ok(None);
         };
         let exact = current.iter().position(|existing| *existing == range);
         let mut next = current.clone();
@@ -1128,15 +1095,7 @@ impl Edit {
                 next.remove(index);
             },
         }
-        let ranges: Arc<[crate::merged_cells::MergedCell]> = canonical_merge_ranges(next)?.into();
-        let operation = Operation::SetMergedRanges {
-            catalog_position,
-            ranges,
-        };
-        match staged {
-            Some(index) => self.operations[index] = operation,
-            None => self.stage(operation)?,
-        }
+        self.stage_merges(catalog_position, next)?;
         Ok(Some(true))
     }
 

@@ -125,7 +125,7 @@ impl Xlsb {
                 return Ok(None);
             }
             let assignments = admit_cell_properties(props, limits)?;
-            if assignments.formula.is_some() {
+            if assignments.formula.is_some() || assignments.retype.is_some() {
                 return Ok(None);
             }
             if !assignments.format.is_empty() {

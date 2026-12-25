@@ -30,6 +30,7 @@ use xlsb::drawing::edit::{
     Align, Element, ElementKind, Fill, Line, Placement, Underline as DrawingUnderline,
     VerticalAlign,
 };
+use xlsb::merged_cells::MergedCell;
 
 use super::node::{Item, Node, Sheet, SheetHandle};
 use super::spec::Kind;
@@ -406,33 +407,33 @@ pub(super) fn list(file: &Xlsb, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
     list_handle(file, &sheet.handle, kind)
 }
 
+/// The merged ranges of a worksheet, in the order of the file.
+pub(super) fn merges(handle: &SheetHandle) -> Result<Vec<MergedCell>> {
+    Ok(match handle {
+        SheetHandle::Source { sheet, .. } => sheet.merged_cell_ranges()?,
+        SheetHandle::Eager { .. } => handle
+            .eager()?
+            .merged_cell_ranges(handle.worksheet_position().ok_or_else(lost_owner)?.get())?,
+    })
+}
+
+pub(super) fn merge_label(range: &MergedCell) -> crate::format::workbook::Label {
+    crate::format::workbook::Label::range(
+        (range.col_first, range.row_first),
+        (range.col_last, range.row_last),
+    )
+}
+
 /// [`list`] over a worksheet handle.
 pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Result<Vec<Feature>> {
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
     let data: Vec<Data> = match kind {
-        Kind::MergeCell => {
-            let ranges = match handle {
-                SheetHandle::Source { sheet, .. } => sheet.merged_cell_ranges()?,
-                SheetHandle::Eager { .. } => handle.eager()?.merged_cell_ranges(
-                    handle.worksheet_position().ok_or_else(lost_owner)?.get(),
-                )?,
-            };
-            ranges
-                .into_iter()
-                .map(|r| {
-                    Data::Object(Object::Merge(
-                        crate::format::workbook::Label::range(
-                            (r.col_first, r.row_first),
-                            (r.col_last, r.row_last),
-                        )
-                        .as_str()
-                        .to_owned(),
-                    ))
-                })
-                .collect()
-        },
+        Kind::MergeCell => merges(handle)?
+            .iter()
+            .map(|range| Data::Object(Object::Merge(merge_label(range).as_str().to_owned())))
+            .collect(),
         Kind::PivotTable => {
             let tables = match handle {
                 SheetHandle::Source { sheet, .. } => sheet.pivot_views()?,

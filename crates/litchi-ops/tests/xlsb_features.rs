@@ -6,10 +6,14 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsb_features/content.rs"]
+mod content;
 #[path = "xlsb_features/data_bars.rs"]
 mod data_bars;
 #[path = "xlsx_features/effects.rs"]
 mod effects;
+#[path = "xlsb_features/merges.rs"]
+mod merges;
 #[path = "xlsb_features/names.rs"]
 mod names;
 #[path = "xlsb_features/password.rs"]

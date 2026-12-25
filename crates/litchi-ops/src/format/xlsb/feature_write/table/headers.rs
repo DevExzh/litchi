@@ -163,10 +163,12 @@ impl Headers {
                 text
             },
             Scalar::Blank => String::new(),
-            Scalar::Number(_) | Scalar::Boolean(_) => {
+            Scalar::Rich(runs) => runs.iter().map(|(text, _)| text.as_str()).collect(),
+            Scalar::Number(_) | Scalar::Boolean(_) | Scalar::Error(_) => {
                 let cell = match value {
                     Scalar::Boolean(b) => CellValue::Bool(*b),
                     Scalar::Number(n) => CellValue::Float(*n),
+                    Scalar::Error(error) => CellValue::Error(error.as_str().to_owned()),
                     _ => CellValue::Empty,
                 };
                 let base = match &mut self.book {

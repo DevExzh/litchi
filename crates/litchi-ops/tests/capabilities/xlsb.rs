@@ -120,6 +120,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         // The cell setters (also accepted by ranges) and `merge`.
         const CELL_WRITES: &[&str] = &[
             "value",
+            "type",
+            "runs",
             "formula",
             "clear",
             "font.bold",
@@ -225,6 +227,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "margin.footer"
                         | "autoFilter"
                         | "password"
+                        | "merge"
                 );
             let metadata = element.name() == "workbook"
                 && matches!(
@@ -244,7 +247,10 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         | "extended.template"
                 );
             let payload = matches!(element.name(), "cell" | "range")
-                && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
+                && matches!(
+                    name,
+                    "value" | "runs" | "clear" | "border.all" | "border.all.color"
+                );
             let range_write_only = element.name() == "range" && name != "merge";
             let dimension = matches!(element.name(), "row" | "column");
             let payload = payload || dimension && matches!(name, "outline" | "autofit");
@@ -257,7 +263,11 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                         ("cell", "ref")
                             | (
                                 "sheet",
-                                "direction" | "printTitleRows" | "printTitleCols" | "password"
+                                "direction"
+                                    | "printTitleRows"
+                                    | "printTitleCols"
+                                    | "password"
+                                    | "merge"
                             )
                     )),
                 "{}.{name}",
@@ -276,7 +286,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                     || (dimension && !matches!(name, "customWidth" | "customHeight"))
                     || (element.name() == "cell" && matches!(name, "link" | "tooltip" | "display"))
                     || (element.name() == "namedrange" && matches!(name, "ref" | "comment"))
-                    || (element.name() == "cell" && CELL_WRITES.contains(&name))
+                    || (element.name() == "cell"
+                        && (CELL_WRITES.contains(&name) || name == "merge"))
                     || (element.name() == "range"
                         && (CELL_WRITES.contains(&name) || name == "merge")),
                 "{}.{}",
@@ -295,7 +306,7 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 sheet_add
                     || (element.name() == "cell"
                         && (CELL_WRITES.contains(&name)
-                            || matches!(name, "link" | "tooltip" | "display" | "ref"))),
+                            || matches!(name, "link" | "tooltip" | "display" | "ref" | "merge"))),
                 "{}.{}",
                 element.name(),
                 property.name()

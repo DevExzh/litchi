@@ -1,33 +1,46 @@
 //! Immutable XLSB merged-range writes.
 //!
-//! `set(range, {merge: true})` merges exactly that range and
-//! `{merge: false}` (or null) removes exactly that merge. Every selected
-//! range stages in one native structural edit
-//! ([`litchi_xlsb::cell_values::structure::Edit::merge_cells`]), which
-//! rewrites only the worksheet's `BrtMergeCell` block. Cell records are not
-//! changed. A range overlapping a different merge is refused, so a caller
-//! cannot merge across, or remove, a merge it did not name.
+//! `merge` on a range merges exactly that range (`true`), removes exactly
+//! that merge (`false` or null) or removes every merge inside it (`sweep`).
+//! On a cell, `false` removes the merge that starts there. A list of A1
+//! ranges merges each of them, on the sheet of a cell or worksheet target.
+//! Every change stages in one native structural edit, which rewrites only
+//! the worksheet's `BrtMergeCell` block. Cell records are not changed. A
+//! range overlapping a different merge is refused, so a caller cannot merge
+//! across, or remove, a merge it did not name. Other properties of the same
+//! assignment are applied before the merges, as one commit with them.
+
+use std::collections::HashSet;
 
 use litchi_core::FileFormat;
+use litchi_xlsb::cell_values::structure::Edit;
 use litchi_xlsb::merged_cells::MergedCell;
+use litchi_xlsb::sheet::Rect;
 
 use super::Nav;
 use super::Xlsb;
 use super::node::{Item, Node};
-use super::spec::{Kind, MERGE_WRITE_TABLE};
+use super::spec::MERGE_WRITE_TABLE;
 use super::write::{Commit, NativeStructureOptions, native_error, package_from_editor};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::merge_value::{MergeMode, RANGE_MISMATCH, SINGLE_CELL, invalid};
 use crate::props::Props;
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::SemanticLimits;
-use crate::value::Scalar;
 
-/// One selected range: its complete-catalog sheet position and cells.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MergeTarget {
-    sheet: usize,
-    range: MergedCell,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Range,
+    Cell,
+    Sheet,
+}
+
+/// The selected elements: complete-catalog sheet positions with the cells of
+/// each element, in sheet order.
+struct Targets {
+    family: Family,
+    areas: Vec<(usize, Rect)>,
 }
 
 /// The merge route: `Ok(None)` when no `merge` property is supplied, so
@@ -38,41 +51,43 @@ pub(super) fn set_merges_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<Commit>> {
-    let mut merge = None;
+    let mut mode = None;
+    let mut rest = Props::new();
     for (key, value) in props.iter() {
         let Some((_, entry)) = MERGE_WRITE_TABLE.lookup(key.as_str()) else {
+            rest.push(key.reborrow(), value.reborrow());
             continue;
         };
-        if props.len() != 1 {
-            return Err(Error::new(
-                Code::InvalidArgument,
-                "an XLSB merge cannot be combined with other properties",
-            )
-            .with_format(FileFormat::Xlsb)
-            .with_property_wire("merge")
-            .with_suggestion("set `merge` in its own command"));
+        if mode.is_some() {
+            return Err(super::write::cell::duplicate_cell_property("merge"));
         }
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |_, value| {
-                merge = Some(match value {
-                    Some(Scalar::Bool(value)) => value,
-                    None => false,
-                    _ => {
-                        return Err(Error::new(Code::InvalidValue, "merge must be boolean")
-                            .with_property_wire("merge"));
-                    },
-                });
+                mode = Some(MergeMode::of(value, FileFormat::Xlsb, limits)?);
                 Ok(())
             })
-            .map_err(|error| error.with_format(FileFormat::Xlsb))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Xlsb)
+                    .with_property_wire(key.as_str().to_owned())
+            })?;
     }
-    let Some(merge) = merge else {
+    let Some(mode) = mode else {
         return Ok(None);
     };
-    let targets = resolve_ranges(file, target, limits)?;
-    let editor = file.editor_for_write()?;
-    let package = package_from_editor(editor);
+    let targets = resolve(file, target, limits)?;
+    check(&targets, &mode)?;
+    if rest.iter().any(|(key, _)| {
+        ["value", "text", "formula", "runs"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    }) {
+        check_covered(&targets, &mode)?;
+    }
+    let (middle, prior) = file.apply_other_properties(target, &rest, limits)?;
+
+    let package = package_from_editor(middle.editor_for_write()?);
     let native_limits = litchi_xlsb::cell_values::TransferLimits::new(
         limits.max_snapshot_bytes(),
         limits.max_expanded_targets().saturating_mul(2),
@@ -82,77 +97,182 @@ pub(super) fn set_merges_with_limits(
     let mut edit = package
         .edit_with_options(NativeStructureOptions::new().transfer_limits(native_limits))
         .map_err(native_error)?;
-    for target in targets {
-        let staged = if merge {
-            edit.merge_cells(target.sheet, target.range)
-        } else {
-            edit.unmerge_cells(target.sheet, target.range)
-        };
-        staged.map_err(merge_error)?.ok_or_else(|| {
-            Error::new(Code::PathNotFound, "the selected XLSB tab is absent")
-                .with_format(FileFormat::Xlsb)
-        })?;
+    for areas in targets.areas.chunk_by(|left, right| left.0 == right.0) {
+        change(&mut edit, areas, &mode, targets.family)?;
     }
     let native = edit.commit().map_err(native_error)?;
-    let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
-    Ok(Some(commit))
+    let last = Commit::from_native(&middle, native, limits.max_snapshot_bytes())?;
+    file.combine(prior, last, limits).map(Some)
 }
 
-fn resolve_ranges(
-    file: &Xlsb,
-    target: &TargetArg<'_>,
-    limits: &SemanticLimits,
-) -> Result<Vec<MergeTarget>> {
-    let mut targets = Vec::new();
+/// Apply `mode` to the selected elements of one sheet.
+fn change(
+    edit: &mut Edit,
+    areas: &[(usize, Rect)],
+    mode: &MergeMode,
+    family: Family,
+) -> Result<()> {
+    let absent = || {
+        Error::new(Code::PathNotFound, "the selected XLSB tab is absent")
+            .with_format(FileFormat::Xlsb)
+    };
+    let Some(&(sheet, area)) = areas.first() else {
+        return Ok(());
+    };
+    if family == Family::Range && !matches!(mode, MergeMode::Sweep) {
+        let staged = if mode.adds() {
+            edit.merge_cells(sheet, native_range(area))
+        } else {
+            edit.unmerge_cells(sheet, native_range(area))
+        };
+        return staged.map_err(merge_error)?.map(|_| ()).ok_or_else(absent);
+    }
+    let mut ranges = edit
+        .merged_ranges(sheet)
+        .map_err(merge_error)?
+        .ok_or_else(absent)?;
+    let before = ranges.len();
+    let corners = |range: &MergedCell| {
+        (
+            range.row_first,
+            range.col_first,
+            range.row_last,
+            range.col_last,
+        )
+    };
+    match mode {
+        MergeMode::Explicit(list) => {
+            let held: HashSet<_> = ranges.iter().map(corners).collect();
+            ranges.extend(
+                list.iter()
+                    .map(|&range| native_range(range))
+                    .filter(|range| !held.contains(&corners(range))),
+            );
+        },
+        MergeMode::Sweep => ranges.retain(|range| {
+            let inside = native_range(area);
+            range.row_first < inside.row_first
+                || range.col_first < inside.col_first
+                || range.row_last > inside.row_last
+                || range.col_last > inside.col_last
+        }),
+        // A merge belongs to its first cell. The cells it covers are not
+        // an address of it.
+        MergeMode::Enable | MergeMode::Disable => {
+            let anchors: HashSet<_> = areas.iter().map(|(_, cell)| cell.start()).collect();
+            ranges.retain(|range| {
+                litchi_sheet::Cell::at(range.row_first, range.col_first)
+                    .map_or(true, |anchor| !anchors.contains(&anchor))
+            });
+        },
+    }
+    if ranges.len() != before {
+        edit.set_merged_ranges(sheet, ranges).map_err(merge_error)?;
+    }
+    Ok(())
+}
+
+/// Refuse a value that does not fit the selected elements.
+fn check(targets: &Targets, mode: &MergeMode) -> Result<()> {
+    let single = |range: &Rect| range.rows() == 1 && range.columns() == 1;
+    match (mode, targets.family) {
+        (MergeMode::Enable | MergeMode::Sweep, Family::Cell)
+        | (MergeMode::Enable | MergeMode::Disable | MergeMode::Sweep, Family::Sheet) => {
+            Err(unsupported_target())
+        },
+        (MergeMode::Enable, Family::Range) if targets.areas.iter().any(|(_, r)| single(r)) => {
+            Err(invalid(FileFormat::Xlsb, SINGLE_CELL))
+        },
+        (MergeMode::Explicit(list), family) => {
+            if family == Family::Range && targets.areas.iter().any(|(_, r)| list[..] != [*r]) {
+                Err(invalid(FileFormat::Xlsb, RANGE_MISMATCH))
+            } else if list.iter().any(single) {
+                Err(invalid(FileFormat::Xlsb, SINGLE_CELL))
+            } else {
+                Ok(())
+            }
+        },
+        _ => Ok(()),
+    }
+}
+
+/// Refuse content for a cell that the same assignment hides under a merge.
+fn check_covered(targets: &Targets, mode: &MergeMode) -> Result<()> {
+    let covered = match (mode, targets.family) {
+        (MergeMode::Enable | MergeMode::Explicit(_), Family::Range) => true,
+        (MergeMode::Explicit(list), Family::Cell) => {
+            let cells: HashSet<_> = targets.areas.iter().map(|(_, cell)| cell.start()).collect();
+            // Look at the cells or at the covered addresses, whichever are fewer.
+            list.iter().any(|range| {
+                let area = u64::from(range.rows()) * u64::from(range.columns());
+                if area > cells.len() as u64 {
+                    cells
+                        .iter()
+                        .any(|cell| *cell != range.start() && range.contains(*cell))
+                } else {
+                    let (end_row, end_column) = range.end();
+                    (range.start().row().get()..end_row)
+                        .flat_map(|row| {
+                            (range.start().column().get()..end_column)
+                                .filter_map(move |column| litchi_sheet::Cell::at(row, column).ok())
+                        })
+                        .any(|cell| cell != range.start() && cells.contains(&cell))
+                }
+            })
+        },
+        _ => false,
+    };
+    if covered {
+        return Err(Error::new(
+            Code::UnsupportedCapability,
+            "a merged range shows only its top-left cell, so its other cells take no content",
+        )
+        .with_format(FileFormat::Xlsb)
+        .with_suggestion("write the content to the top-left cell of the merge"));
+    }
+    Ok(())
+}
+
+fn native_range(range: Rect) -> MergedCell {
+    let (end_row, end_column) = range.end();
+    MergedCell::new(
+        range.start().row().get(),
+        end_row.saturating_sub(1),
+        range.start().column().get(),
+        end_column.saturating_sub(1),
+    )
+}
+
+fn resolve(file: &Xlsb, target: &TargetArg<'_>, limits: &SemanticLimits) -> Result<Targets> {
+    let mut family = None;
+    let mut areas = Vec::new();
     let mut push = |node: Node<'_>| -> Result<()> {
-        if node.element() != Kind::Range {
+        let (found, area) = match node.item() {
+            Item::Range(range) => (Family::Range, range.rect),
+            Item::Cell(cell) => (Family::Cell, single_cell(cell.at)?),
+            Item::Sheet(_) => (Family::Sheet, Rect::ALL),
+            _ => return Err(unsupported_target()),
+        };
+        if *family.get_or_insert(found) != found {
             return Err(Error::new(
                 Code::UnsupportedElement,
-                "an XLSB merge targets a range such as /Sheet1/A1:B2",
+                "an XLSB merge selector cannot mix ranges, cells, and sheets",
             )
             .with_format(FileFormat::Xlsb)
             .with_property_wire("merge"));
         }
-        let Item::Range(range) = node.item() else {
-            return Err(
-                Error::new(Code::InvalidPath, "the XLSB range reference is invalid")
-                    .with_format(FileFormat::Xlsb),
-            );
-        };
-        let start = range.rect.start();
-        let (end_row, end_column) = range.rect.end();
-        let merged = MergedCell::new(
-            start.row().get(),
-            end_row.saturating_sub(1),
-            start.column().get(),
-            end_column.saturating_sub(1),
-        );
-        if merged.row_first == merged.row_last && merged.col_first == merged.col_last {
-            return Err(Error::new(
-                Code::InvalidValue,
-                "a merged range must span more than one cell",
-            )
-            .with_format(FileFormat::Xlsb)
-            .with_property_wire("merge"));
-        }
-        if targets.len() >= limits.max_expanded_targets() {
+        if areas.len() >= limits.max_expanded_targets() {
             return Err(crate::transaction::Error::Limit {
                 kind: crate::transaction::LimitKind::ExpandedTargets,
-                observed: targets.len().checked_add(1).unwrap_or(usize::MAX),
+                observed: areas.len().saturating_add(1),
                 maximum: limits.max_expanded_targets(),
             }
             .into());
         }
-        targets
+        areas
             .try_reserve(1)
             .map_err(|_| Error::new(Code::InternalError, "could not reserve XLSB merge targets"))?;
-        let target = MergeTarget {
-            sheet: node.sheet_position(),
-            range: merged,
-        };
-        if !targets.contains(&target) {
-            targets.push(target);
-        }
+        areas.push((node.sheet_position(), area));
         Ok(())
     };
     if let Some(path) = target.path() {
@@ -169,13 +289,6 @@ fn resolve_ranges(
         for node in walk.write_targets(Code::UnsupportedElement) {
             push(node?)?;
         }
-        if targets.is_empty() {
-            return Err(Error::new(
-                Code::ZeroMatches,
-                "the mutation selector matched no element",
-            )
-            .with_format(FileFormat::Xlsb));
-        }
     } else {
         return Err(
             Error::new(Code::InvalidArgument, "the mutation target is empty")
@@ -183,7 +296,31 @@ fn resolve_ranges(
         );
     }
     file.check_source_for_replay()?;
-    Ok(targets)
+    let family = family.ok_or_else(|| {
+        Error::new(
+            Code::ZeroMatches,
+            "the mutation selector matched no element",
+        )
+        .with_format(FileFormat::Xlsb)
+    })?;
+    areas.sort_by_key(|(sheet, _)| *sheet);
+    Ok(Targets { family, areas })
+}
+
+fn single_cell((row, column): (u32, u32)) -> Result<Rect> {
+    Rect::at(row, column, row + 1, column + 1).map_err(|_| {
+        Error::new(Code::InvalidPath, "the XLSB cell reference is invalid")
+            .with_format(FileFormat::Xlsb)
+    })
+}
+
+fn unsupported_target() -> Error {
+    Error::new(
+        Code::UnsupportedElement,
+        "the XLSB merge property requires a worksheet range, cell, or sheet",
+    )
+    .with_format(FileFormat::Xlsb)
+    .with_property_wire("merge")
 }
 
 /// Preserve typed refusal classification while attaching merge guidance.

@@ -2084,6 +2084,15 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             bands.collect(out, node, sheets);
         }
         sheet(out, &child, sheets, separate)?;
+        #[cfg(feature = "xlsb")]
+        if let Node::Xlsb(node) = &child {
+            for list in node.dump_merges()? {
+                out.set(
+                    &format!("/sheet[{sheets}]"),
+                    Props::new().with(crate::Key::wire("merge"), list),
+                );
+            }
+        }
         #[cfg(feature = "xlsx")]
         {
             bars.collect(&child, sheets);
@@ -2523,9 +2532,24 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     }
     let text = text(cell)?;
     let mut content = Props::new();
+    #[cfg(feature = "xlsb")]
+    let xlsb_runs = match cell {
+        Node::Xlsb(node) if !text.is_empty() && kind.as_deref() == Some("SharedString") => {
+            node.dump_runs()?
+        },
+        _ => None,
+    };
+    #[cfg(not(feature = "xlsb"))]
+    let xlsb_runs: Option<String> = None;
     if let Some(formula) = formula.filter(|formula| !formula.is_empty()) {
         content.push(crate::Key::wire("formula"), formula);
+    } else if let Some(runs) = xlsb_runs {
+        content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty() {
+        #[cfg(feature = "xlsb")]
+        if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
+            content.push(crate::Key::wire("type"), "error");
+        }
         let value = match kind.as_deref() {
             Some("Date") if separate => text
                 .parse::<f64>()

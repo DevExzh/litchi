@@ -315,6 +315,8 @@ pub(crate) enum CellSetter {
     DiagonalColor,
     DiagonalUp,
     DiagonalDown,
+    Type,
+    Runs,
 }
 
 /// XLSB underline values: the binary font record keeps a single underline.
@@ -390,7 +392,7 @@ const fn write_only_entry(
     }
 }
 
-pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 38, 29> = Table::new(
+pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 40, 29> = Table::new(
     [
         write_only_entry("value", ValueType::Scalar, CellSetter::Value, true),
         constrained(
@@ -568,6 +570,13 @@ pub(crate) static CELL_WRITE_TABLE: Table<CellSetter, 38, 29> = Table::new(
             CellSetter::DiagonalDown,
             true,
         ),
+        set(
+            "type",
+            ValueType::Token(&crate::format::workbook::cell_type::CELL_TYPE),
+            CellSetter::Type,
+            false,
+        ),
+        write_only_entry("runs", ValueType::Text, CellSetter::Runs, false),
     ],
     [
         // `text` names `value`, as in the XLSX cell registry.
@@ -749,6 +758,11 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
             }
             write_index += 1;
         }
+        if same_name(prop.name, "merge") {
+            prop.access.set = true;
+            prop.access.add = true;
+            prop.admission = MERGE_WRITE_PROPS[0].admission;
+        }
         props[index] = prop;
         index += 1;
     }
@@ -797,11 +811,13 @@ const fn range_props() -> [PropSpec; CELL_WRITE_PROPS.len() + 1] {
         index += 1;
     }
     props[CELL_WRITE_PROPS.len()] = MERGE_WRITE_PROPS[0];
+    // A range reads whether it is one merge.
+    props[CELL_WRITE_PROPS.len()].ty = ValueType::Bool;
     props
 }
 
-/// The XLSB merge setter: `merge` on a range target, `true` to merge the
-/// range exactly and `false` or null to remove exactly that merge.
+/// The XLSB merge setter: a boolean or word on a range, or a list of ranges
+/// on a cell or worksheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeSetter {
     Merge,
@@ -809,7 +825,7 @@ pub(crate) enum MergeSetter {
 
 pub(crate) const MERGE_WRITE_TABLE: Table<MergeSetter, 1, 0> = Table::new(
     [Entry {
-        spec: PropSpec::new("merge", ValueType::Bool),
+        spec: PropSpec::new("merge", ValueType::Scalar),
         access: Access::Set(MergeSetter::Merge),
         constraint: Constraint::None,
         clear: true,
@@ -873,10 +889,10 @@ pub(super) static TITLES: Table<usize, 2, 0> = Table::new(
 /// The sheet password, stored as its 16-bit verifier; empty removes it.
 pub(super) static PASSWORD: Entry<usize> = title_entry("password", 0);
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 4]
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 5]
 {
     let mut props =
-        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 4];
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 5];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -910,6 +926,8 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::set
     props[index + 1] = rows;
     props[index + 2] = cols;
     props[index + 3] = PASSWORD.readable();
+    props[index + 4] = MERGE_WRITE_PROPS[0];
+    props[index + 4].access.get = false;
     props
 }
 

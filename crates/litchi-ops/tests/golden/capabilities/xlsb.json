@@ -778,6 +778,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "merge": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "scalar"
         }
       },
       "predicates": {
@@ -826,8 +832,8 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1098,8 +1104,8 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -1332,6 +1338,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "runs": {
+          "add": true,
+          "get": false,
+          "set": true,
+          "type": "string"
         }
       },
       "predicates": {
@@ -1749,6 +1761,26 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "runs": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "type": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ]
         }
       }
     },

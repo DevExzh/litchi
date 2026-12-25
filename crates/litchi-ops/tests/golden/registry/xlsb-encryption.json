@@ -756,6 +756,13 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "merge": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -804,8 +811,8 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -1177,8 +1184,9 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -1445,6 +1453,12 @@
             "border.color"
           ],
           "colorContext": "spreadsheet",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "runs": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": false
@@ -2025,6 +2039,33 @@
         "border.diagonalDown": {
           "type": "bool",
           "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ],
+          "valueAliases": {
+            "bool": "boolean",
+            "err": "error",
+            "num": "number",
+            "rich": "richtext",
+            "str": "string"
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "runs": {
+          "type": "string",
           "add": false,
           "set": true,
           "get": false

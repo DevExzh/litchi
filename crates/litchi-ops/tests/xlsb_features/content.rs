@@ -1,0 +1,284 @@
+//! The `type` and `runs` of a cell.
+
+use super::{prop, props, reopen, workbook};
+use litchi_ops::batch::{BatchItem, BatchMode, Options, Unsupported};
+use litchi_ops::{Code, File, Key, Props};
+
+const A1: &str = "/Sheet1/A1";
+const RUNS: &str = r##"[{"text":"plain "},{"text":"bold","bold":true,"color":"#C00000","size":"14pt","font":"Georgia"},{"text":" 😀 up","superscript":true,"strike":true,"underline":"single"}]"##;
+
+fn text(file: &File, path: &str) -> String {
+    file.get(path)
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .unwrap_or_default()
+        .into_owned()
+}
+
+fn put(file: &File, pairs: &[(&'static str, &'static str)]) -> litchi_ops::Result<File> {
+    file.set(A1, Props::from_wire(pairs.iter().copied()))
+}
+
+#[test]
+fn a_type_converts_a_given_and_a_stored_value() {
+    let file = workbook();
+    for (value, cell_type, stored, shown) in [
+        ("0042", "number", "Number", "42"),
+        ("1.5e3", "num", "Number", "1500"),
+        ("Yes", "boolean", "Boolean", "TRUE"),
+        ("0", "bool", "Boolean", "FALSE"),
+        ("#N/A", "error", "Error", "#N/A"),
+        ("#DIV/0!", "err", "Error", "#DIV/0!"),
+        ("12", "string", "SharedString", "12"),
+        ("some text", "richtext", "SharedString", "some text"),
+    ] {
+        // The value first, the type first, and the type in a later command.
+        let texts = put(&file, &[("value", value)]).unwrap();
+        for typed in [
+            put(&file, &[("value", value), ("type", cell_type)]).unwrap(),
+            put(&file, &[("Type", cell_type), ("text", value)]).unwrap(),
+            // Rich text needs a value or runs in the same command.
+            if cell_type == "richtext" {
+                put(&file, &[("type", cell_type), ("value", value)]).unwrap()
+            } else {
+                put(&texts, &[("type", cell_type)]).unwrap()
+            },
+        ] {
+            for eager in [true, false] {
+                let read = reopen(&typed, eager);
+                assert_eq!(
+                    prop(&read, A1, "type").as_deref(),
+                    Some(stored),
+                    "{value} {cell_type}"
+                );
+                assert_eq!(text(&read, A1), shown);
+                let again = [("type", cell_type), ("value", value)];
+                let same = put(&read, &again).unwrap();
+                assert_eq!(same.to_bytes().unwrap(), read.to_bytes().unwrap());
+            }
+        }
+    }
+    // Numbers and booleans have a text form, and a number can be a date.
+    let number = file
+        .set(
+            A1,
+            props! {Key::wire("value") => 45000, Key::wire("type") => "date"},
+        )
+        .unwrap();
+    assert_eq!(prop(&number, A1, "type").as_deref(), Some("Number"));
+    let words = put(&number, &[("type", "string")]).unwrap();
+    assert_eq!(prop(&words, A1, "type").as_deref(), Some("SharedString"));
+    assert_eq!(text(&words, A1), "45000");
+    // A cell without a value stays as it is, except for its format.
+    let empty = put(&file, &[("type", "number")]).unwrap();
+    assert_eq!(empty.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let bold = put(&file, &[("type", "number"), ("bold", "true")]).unwrap();
+    assert_eq!(prop(&bold, A1, "font.bold").as_deref(), Some("true"));
+}
+
+#[test]
+fn a_type_that_does_not_fit_is_refused() {
+    let file = workbook();
+    for (pairs, code, key) in [
+        (
+            vec![("value", "word"), ("type", "number")],
+            Code::InvalidValue,
+            "type",
+        ),
+        (
+            vec![("value", "inf"), ("type", "number")],
+            Code::InvalidValue,
+            "type",
+        ),
+        (
+            vec![("value", "2"), ("type", "boolean")],
+            Code::InvalidValue,
+            "type",
+        ),
+        (
+            vec![("value", "#n/a"), ("type", "error")],
+            Code::InvalidValue,
+            "type",
+        ),
+        (
+            vec![("value", "x"), ("type", "currency")],
+            Code::InvalidValue,
+            "type",
+        ),
+        (
+            vec![("value", "2024-01-02"), ("type", "date")],
+            Code::UnsupportedProperty,
+            "type",
+        ),
+        (
+            vec![("formula", "1+1"), ("type", "number")],
+            Code::InvalidArgument,
+            "type",
+        ),
+        (
+            vec![("clear", "true"), ("type", "number")],
+            Code::InvalidArgument,
+            "type",
+        ),
+        (vec![("type", "richtext")], Code::MissingProperty, "runs"),
+        (
+            vec![("runs", RUNS), ("type", "number")],
+            Code::InvalidArgument,
+            "type",
+        ),
+        (
+            vec![("runs", RUNS), ("value", "x")],
+            Code::InvalidArgument,
+            "type",
+        ),
+        (vec![("runs", "[]")], Code::InvalidValue, "runs"),
+        (vec![("runs", "[1]")], Code::InvalidValue, "runs"),
+        (
+            vec![("runs", r#"[{"bold":true}]"#)],
+            Code::InvalidValue,
+            "runs",
+        ),
+        (
+            vec![("runs", r#"[{"text":"x","fill":"red"}]"#)],
+            Code::InvalidValue,
+            "runs",
+        ),
+    ] {
+        let error = put(&file, &pairs).unwrap_err();
+        assert_eq!(error.code(), code, "{pairs:?}: {error}");
+        assert_eq!(error.property_wire(), Some(key), "{pairs:?}");
+    }
+    let formula = put(&file, &[("formula", "1+1")]).unwrap();
+    assert_eq!(
+        put(&formula, &[("type", "string")]).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    // The refused date leaves the other key when the caller asks for a warning.
+    let mut item = BatchItem::new("set");
+    item.path = Some(A1.into());
+    item.props = Some(Props::from_wire([
+        ("value", "2024-01-02"),
+        ("TYPE", "date"),
+        ("bold", "true"),
+    ]));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let done = file
+            .batch_with(std::slice::from_ref(&item), &options)
+            .unwrap();
+        assert_eq!(text(done.file(), A1), "2024-01-02");
+        assert_eq!(prop(done.file(), A1, "font.bold").as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn runs_are_stored_read_and_replayed() {
+    let file = workbook();
+    let source = file.to_bytes().unwrap();
+    let edit = file
+        .edit(|tx| {
+            tx.set(
+                A1,
+                props! {Key::wire("runs") => RUNS, Key::wire("fill") => "#FFFF00"},
+            )
+        })
+        .unwrap();
+    let undone = edit.patch().inverse().apply(edit.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), source);
+    let replayed = file
+        .batch(edit.file().dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    for (written, eager) in [
+        (edit.file(), true),
+        (edit.file(), false),
+        (replayed.file(), true),
+        (replayed.file(), false),
+    ] {
+        let read = reopen(written, eager);
+        let run = |n: usize, key: &str| prop(&read, &format!("{A1}/run[{n}]"), key);
+        assert_eq!(text(&read, A1), "plain bold 😀 up");
+        assert_eq!(prop(&read, A1, "fill").as_deref(), Some("#FFFF00"));
+        assert_eq!(run(1, "text").as_deref(), Some("plain "));
+        assert_ne!(run(1, "bold").as_deref(), Some("true"));
+        assert_eq!(run(2, "bold").as_deref(), Some("true"));
+        assert_eq!(run(2, "color").as_deref(), Some("#C00000"));
+        assert_eq!(run(2, "size").as_deref(), Some("14pt"));
+        assert_eq!(run(2, "font").as_deref(), Some("Georgia"));
+        assert_eq!(run(3, "text").as_deref(), Some(" 😀 up"));
+        assert_ne!(run(3, "bold").as_deref(), Some("true"));
+        for key in ["superscript", "strike", "underline"] {
+            assert_eq!(run(3, key).as_deref(), Some("true"), "{key}");
+        }
+        assert!(read.get(&*format!("{A1}/run[4]")).is_err());
+        // The same runs change nothing, and a value replaces them.
+        let same = put(&read, &[("type", "richtext"), ("runs", RUNS)]).unwrap();
+        assert_eq!(same.to_bytes().unwrap(), read.to_bytes().unwrap());
+        let plain = put(&read, &[("value", "plain")]).unwrap();
+        assert!(plain.get(&*format!("{A1}/run[1]")).is_err());
+    }
+}
+
+#[test]
+fn runs_start_from_the_font_of_the_cell() {
+    for pairs in [
+        [
+            (
+                "runs",
+                r#"[{"text":"a"},{"text":"b","italic":true},{"text":"c"}]"#,
+            ),
+            ("bold", "true"),
+        ],
+        [
+            ("bold", "true"),
+            (
+                "runs",
+                r#"[{"text":"a"},{"text":"b","italic":true},{"text":"c"}]"#,
+            ),
+        ],
+    ] {
+        let file = put(&workbook(), &pairs).unwrap();
+        for n in [2, 3] {
+            assert_eq!(
+                prop(&file, &format!("{A1}/run[{n}]"), "bold").as_deref(),
+                Some("true")
+            );
+        }
+        assert_ne!(
+            prop(&file, &format!("{A1}/run[3]"), "italic").as_deref(),
+            Some("true")
+        );
+    }
+}
+
+#[test]
+fn content_goes_back_and_forth_in_one_batch() {
+    let file = workbook();
+    let done = file
+        .edit(|tx| {
+            tx.set(A1, props! {Key::wire("value") => "7"})?;
+            tx.set(A1, props! {Key::wire("runs") => RUNS})?;
+            tx.set(
+                "/Sheet1/B1",
+                props! {Key::wire("value") => "#N/A", Key::wire("type") => "error"},
+            )?;
+            tx.set(A1, props! {Key::wire("value") => "7"})?;
+            tx.set(A1, props! {Key::wire("type") => "number"})?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(text(done.file(), A1), "7");
+    assert_eq!(prop(done.file(), A1, "type").as_deref(), Some("Number"));
+    assert_eq!(
+        prop(done.file(), "/Sheet1/B1", "type").as_deref(),
+        Some("Error")
+    );
+    let replayed = file
+        .batch(done.file().dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        prop(replayed.file(), "/Sheet1/B1", "type").as_deref(),
+        Some("Error")
+    );
+}

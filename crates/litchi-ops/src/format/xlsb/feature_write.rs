@@ -330,7 +330,7 @@ mod workbook;
 pub(super) use cell_link::cell_link_key;
 
 impl Xlsb {
-    fn apply_other_properties(
+    pub(super) fn apply_other_properties(
         &self,
         target: &TargetArg<'_>,
         rest: &Props<'_>,

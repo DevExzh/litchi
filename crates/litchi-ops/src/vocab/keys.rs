@@ -1653,7 +1653,7 @@ pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
 /// `runStart` (int): comment in docx.
 pub const RUN_START: PropKey<i64> = PropKey::new("runStart");
 
-/// `runs` (string): cell, comment, range in xls, xlsx.
+/// `runs` (string): cell, comment, range in xls, xlsb, xlsx.
 pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
 /// `saveSubsetFonts` (bool): document in docx.
@@ -2901,7 +2901,7 @@ pub mod cell {
     pub const ROWSPAN: PropKey<i64> = PropKey::new("rowspan");
 
     /// `runs` (string), scoped to the `cell` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
     /// `shading` (color), scoped to the `cell` element.
@@ -9271,7 +9271,7 @@ pub mod range {
     pub const REF: PropKey<Text> = PropKey::new("ref");
 
     /// `runs` (string), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const RUNS: PropKey<Text> = PropKey::new("runs");
 
     /// `sort` (string), scoped to the `range` element.
@@ -9299,7 +9299,7 @@ pub mod range {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `type` (enum), scoped to the `range` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const TYPE: PropKey<tokens::range::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `range` element.
@@ -11402,7 +11402,7 @@ pub mod sheet {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `merge` (scalar), scoped to the `sheet` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const MERGE: PropKey<AnyScalar> = PropKey::new("merge");
 
     /// `name` (string), scoped to the `sheet` element.
