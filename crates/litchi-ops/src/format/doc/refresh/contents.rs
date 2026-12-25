@@ -7,7 +7,7 @@ use litchi_doc::parts::styles::{StyleKind, StyleSheet};
 use litchi_doc::{FieldText, StoryBlockKind};
 
 use super::super::{Doc, marks};
-use crate::error::Result;
+use crate::error::{Code, Error, Result};
 use crate::format::toc::{self, Anchors, Entry, Sources};
 use crate::refresh::Instruction;
 
@@ -53,8 +53,14 @@ struct Table {
 pub(super) struct Tables {
     source: Option<Source>,
     changed: Vec<Table>,
+    /// Bookmarks that the next written table brings along.
+    bookmarks: Vec<(Position, String)>,
     /// The end of the last planned table, changed or not.
     planned: Option<(u32, u32)>,
+    /// The starts of the tables whose content cannot be replaced.
+    refused: Vec<u32>,
+    /// The missing page numbers and the new bookmarks of the written tables.
+    written: (usize, usize),
 }
 
 fn styles(doc: &Doc, sheet: &StyleSheet) -> Vec<Option<Style>> {
@@ -306,11 +312,12 @@ impl Tables {
         self.changed.iter().map(|table| table.plan.missing).sum()
     }
 
-    pub(super) fn bookmarks(&self) -> usize {
-        self.changed
-            .iter()
-            .map(|table| table.plan.bookmarks.len())
-            .sum()
+    pub(super) fn refused(&self) -> &[u32] {
+        &self.refused
+    }
+
+    pub(super) fn written(&self) -> (usize, usize) {
+        self.written
     }
 
     /// The text to stage.
@@ -322,7 +329,8 @@ impl Tables {
             .sum()
     }
 
-    /// Write the tables that begin at `start` or later, last first.
+    /// Write the tables that begin at `start` or later, last first. A table
+    /// that cannot be replaced stays as it is.
     pub(super) fn write_after(
         &mut self,
         start: u32,
@@ -334,7 +342,7 @@ impl Tables {
             return Ok(());
         };
         // Bookmarks name paragraphs as they are before the first change.
-        let mut bookmarks = Vec::new();
+        let mut bookmarks = std::mem::take(&mut self.bookmarks);
         for table in &mut self.changed {
             for (paragraph, name) in table.plan.bookmarks.drain(..) {
                 bookmarks.push((doc.edit_position(Position::new(paragraph))?, name));
@@ -368,9 +376,22 @@ impl Tables {
             contents.tab = source.width;
             contents.dirty = dirty && table.plan.missing > 0;
             contents.bookmarks = &bookmarks;
-            edit.set_contents(table.start, &contents)?;
-            bookmarks.clear();
+            match edit
+                .set_contents(table.start, &contents)
+                .map_err(Error::from)
+            {
+                Ok(()) => {
+                    self.written.0 += table.plan.missing;
+                    self.written.1 += bookmarks.len();
+                    bookmarks.clear();
+                },
+                Err(error) if error.code() == Code::UnsupportedCapability => {
+                    self.refused.push(table.start);
+                },
+                Err(error) => return Err(error),
+            }
         }
+        self.bookmarks = bookmarks;
         Ok(())
     }
 }

@@ -241,7 +241,8 @@ pub(in crate::format::doc) fn set(
             }
         }
         if let Some(text) = &assignment.text
-            && run.text()? != text
+            && node.text()?.as_deref()
+                != Some(litchi_doc::parts::text::display_text_breaks(text).as_ref())
         {
             edit.replace_story_text(span, text)
                 .map_err(|e| named(e.into(), "text"))?;
@@ -321,6 +322,12 @@ impl Doc {
         let beside = paragraphs
             .get(index)
             .ok_or_else(|| error(Code::OutOfRange, "the DOC story has no such paragraph"))?;
+        if !after && begins_with_mark(parent, beside)? {
+            return Err(error(
+                Code::InvalidArgument,
+                "a DOC note begins with its mark; add the paragraph after the first one",
+            ));
+        }
         let mut assignment = Assignment::parse(props, false)?;
         assignment.default_underline();
         assignment.paragraph_overrides();
@@ -438,6 +445,14 @@ pub(in crate::format::doc) fn saved_run(
     Ok(child_path(parent, "r", index))
 }
 
+/// Whether `paragraph`, in or under `node`, begins a note with its mark.
+fn begins_with_mark(node: &Node<'_>, paragraph: &Paragraph) -> Result<bool> {
+    Ok(
+        matches!(node.top_kind(), Some(Kind::Footnote | Kind::Endnote))
+            && paragraph.text()?.starts_with('\u{2}'),
+    )
+}
+
 /// The paragraph a new one goes beside, and on which side.
 fn place(
     doc: &Doc,
@@ -477,7 +492,7 @@ fn place(
 }
 
 /// Where a new run of the paragraph `parent` goes, as a document character
-/// position. Any story.
+/// position. Any story. The mark that begins a note stays before it.
 pub(in crate::format::doc) fn run_place(
     doc: &Doc,
     parent: &Node<'_>,
@@ -490,7 +505,7 @@ pub(in crate::format::doc) fn run_place(
         .content_cp_range()
         .ok_or_else(|| error(Code::UnsupportedCapability, "the DOC paragraph has no text"))?;
     let missing = || error(Code::OutOfRange, "DOC run position outside the paragraph");
-    Ok(match placement {
+    let at = match placement {
         None | Some(Placement::End) => content.end(),
         Some(Placement::Start) => content.start(),
         Some(Placement::Position(at)) if at.get() == paragraph.iter_runs().len() => content.end(),
@@ -519,7 +534,11 @@ pub(in crate::format::doc) fn run_place(
             }
         },
         Some(_) => return Err(missing()),
-    })
+    };
+    if at == content.start() && begins_with_mark(parent, paragraph)? {
+        return Ok(at + 1);
+    }
+    Ok(at)
 }
 
 /// `remove` of a paragraph or run of a story.
@@ -530,7 +549,16 @@ pub(in crate::format::doc) fn remove(
     limit(LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = node.doc.native_edit(limits)?;
     if let Some(span) = node.run().and_then(litchi_doc::Run::cp_range) {
-        edit.replace_story_text(span, "")?;
+        edit.replace_story_text(span, "").map_err(|e| {
+            let e = Error::from(e);
+            if e.code() == Code::UnsupportedCapability {
+                return error(
+                    Code::UnsupportedCapability,
+                    "the DOC run holds a mark of a field, a note or a drawing",
+                );
+            }
+            e
+        })?;
     } else {
         let paragraph = node
             .native_paragraph()?

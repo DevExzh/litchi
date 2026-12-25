@@ -39,7 +39,9 @@ pub(crate) fn refresh(
         let mut counts = None;
         let mut seq = HashMap::new();
         let mut summary = Vec::with_capacity(fields.len());
-        let mut updates: Vec<(usize, String)> = Vec::new();
+        // The field, its line of the summary and its new text.
+        let mut updates: Vec<(usize, usize, String)> = Vec::new();
+        let mut planned: Vec<(u32, usize)> = Vec::new();
         let mut tables = Tables::default();
         let mut staged = 0usize;
         for (index, field) in fields.iter().enumerate() {
@@ -80,6 +82,7 @@ pub(crate) fn refresh(
                 if let Some(reason) = reason {
                     entry = entry.because(reason);
                 }
+                planned.push((field.field.start_cp, summary.len()));
                 summary.push(entry);
                 continue;
             }
@@ -118,12 +121,12 @@ pub(crate) fn refresh(
                 summary.push(report(Status::Unsupported).because("the field holds another field"));
                 continue;
             }
-            if field.result.as_deref() == Some(text.as_str()) {
+            if field.result.as_deref().unwrap_or_default() == text {
                 summary.push(report(Status::Unchanged));
                 continue;
             }
             staged = staged.saturating_add(text.len());
-            updates.push((index, text));
+            updates.push((index, summary.len(), text));
             summary.push(report(Status::Refreshed));
         }
         let targets = updates.len() + tables.len();
@@ -154,33 +157,68 @@ pub(crate) fn refresh(
                 "refresh with page numbers kept, or update the table in a word processor",
             ));
         }
-        let mut summary = Summary::from_fields(summary);
         if targets == 0 {
-            return Ok((None, summary));
+            return Ok((None, Summary::from_fields(summary)));
         }
-        summary.missing_page_numbers = tables.missing();
-        summary.bookmarks = tables.bookmarks();
         let mut edit = file.native_edit(limits)?;
         // The native edit addresses results by number only when every
-        // main-story field is top level and has a result.
+        // main-story field is top level and has a result, and replaces
+        // results of plain text only.
         if tables.len() == 0
             && fields
                 .iter()
                 .all(|field| field.field.nesting_depth == 0 && field.field.has_separator)
+            && updates.iter().all(|&(index, ..)| {
+                let old = fields[index].result.as_deref().unwrap_or_default();
+                !old.contains(char::is_control)
+            })
         {
-            for (index, text) in updates {
+            for (index, _, text) in updates {
                 edit.replace_text(TextTarget::FieldResult(Position::new(index)), &text)
                     .map_err(Error::from)?;
             }
         } else {
             // Last first, so that no change moves a field still to come.
-            for (index, text) in updates.into_iter().rev() {
+            let mut refused = 0;
+            let mut refuse = |line: usize, reason| {
+                let field = &mut summary[line];
+                *field = Field::new(
+                    field.kind().to_owned(),
+                    Some("/body".to_owned()),
+                    Status::Unsupported,
+                )
+                .because(reason);
+                refused += 1;
+            };
+            for (index, line, text) in updates.into_iter().rev() {
                 let start = fields[index].field.start_cp;
                 tables.write_after(start, file, &mut edit, options.marks_dirty())?;
-                edit.set_field(start, None, Some(&text))?;
+                match edit
+                    .set_field(start, None, Some(&text))
+                    .map_err(Error::from)
+                {
+                    Err(error) if error.code() == Code::UnsupportedCapability => {
+                        refuse(line, "the result holds content that text cannot replace");
+                    },
+                    result => result?,
+                }
             }
             tables.write_after(0, file, &mut edit, options.marks_dirty())?;
+            for (_, line) in planned
+                .iter()
+                .filter(|(start, _)| tables.refused().contains(start))
+            {
+                refuse(
+                    *line,
+                    "the table holds content that new entries cannot replace",
+                );
+            }
+            if refused == targets {
+                return Ok((None, Summary::from_fields(summary)));
+            }
         }
+        let mut summary = Summary::from_fields(summary);
+        (summary.missing_page_numbers, summary.bookmarks) = tables.written();
         Ok((Some(file.publish(edit, targets, limits)?), summary))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Doc));

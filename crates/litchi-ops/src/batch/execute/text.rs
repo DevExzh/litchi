@@ -25,6 +25,14 @@ pub(super) fn add_text_props<'a>(
         // Native insertion converts paragraph marks and retains soft breaks.
         return Ok(std::borrow::Cow::Borrowed(props));
     }
+    if format == Some(FileFormat::Doc)
+        && ["field", "hyperlink", "link"]
+            .iter()
+            .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // The result of a field holds soft breaks, as a run does.
+        return Ok(inline_text_props(props));
+    }
     if format == Some(FileFormat::Odp)
         && ["shape", "textbox", "connector", "connection", "line"]
             .iter()
