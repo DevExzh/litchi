@@ -86,5 +86,15 @@ pub(super) fn new(staged: Staged, text: String, props: &Props<'_>) -> Result<Lea
     };
     link.text = text;
     link.properties = staged.text_properties;
+    let look = &mut link.properties;
+    if link.style.is_none()
+        && look.underline.is_none()
+        && look.color.is_none()
+        && !link.text.is_empty()
+    {
+        // The look of a new DOCX link: Word gives a link in ODT none of its own.
+        look.underline = Some(true);
+        look.color = Some(litchi_core::style::RGBColor::new(0x05, 0x63, 0xc1));
+    }
     Ok(LeafNew::Link(link))
 }

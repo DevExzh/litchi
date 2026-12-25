@@ -82,8 +82,13 @@ impl Package {
 
         // Generate default styles dynamically
         use crate::writer::style::{Style as DraftStyle, generate_styles_xml};
+        // The document defaults carry the look of ordinary text, as in Word:
+        // a font or size here would hide later changes of the defaults.
+        let mut normal = DraftStyle::normal();
+        normal.set_font_name(None);
+        normal.set_font_size(None);
         let default_styles = vec![
-            DraftStyle::normal(),
+            normal,
             DraftStyle::heading_1(),
             DraftStyle::heading_2(),
             DraftStyle::heading_3(),

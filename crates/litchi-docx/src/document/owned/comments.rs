@@ -269,10 +269,11 @@ impl Edit<Package> {
                     reason: Refusal::InvalidPropertyValue,
                 })
             })?;
+        let [text_style, mark_style] = self.known_styles(&super::known_styles::COMMENT)?;
         self.inner_mut()?.anchor_comment_at(
             paragraph,
             range,
-            id,
+            (id, &part_scan::escape(&mark_style)),
             comment.start_after,
             !comment.range,
         )?;
@@ -299,7 +300,8 @@ impl Edit<Package> {
         let paragraph_id = threaded.then(|| fresh.next()).transpose()?;
         match (part, current) {
             (Some((name, _)), Some(xml)) => {
-                let updated = append_comment(&xml, id, comment, paragraph_id)?;
+                let updated =
+                    append_comment(&xml, id, comment, paragraph_id, [&text_style, &mark_style])?;
                 self.replace_part(&name, updated)?;
             },
             _ => {
@@ -311,7 +313,13 @@ impl Edit<Package> {
                 let empty = format!(
                     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="{namespace}"></w:comments>"#
                 );
-                let xml = append_comment(empty.as_bytes(), id, comment, paragraph_id)?;
+                let xml = append_comment(
+                    empty.as_bytes(),
+                    id,
+                    comment,
+                    paragraph_id,
+                    [&text_style, &mark_style],
+                )?;
                 self.stage_related_part(
                     comments_relationship(strict),
                     ("", "comments", ".xml"),
@@ -699,6 +707,7 @@ fn append_comment(
     id: u32,
     comment: &NewComment,
     paragraph_id: Option<u32>,
+    [text_style, mark_style]: [&str; 2],
 ) -> Result<Vec<u8>> {
     let (_, close, prefix) = comments(xml)?;
     let prefix = String::from_utf8(prefix).map_err(|_| invalid("invalid comments prefix"))?;
@@ -735,7 +744,7 @@ fn append_comment(
         None => String::new(),
     };
     entry.push_str(&format!(
-        r#"><{p}{paragraph_attributes}><{ppr}><{style} {val}="CommentText"/></{ppr}><{r}><{rpr}><{rstyle} {val}="CommentReference"/></{rpr}><{annotation}/></{r}><{r}><{t} xml:space="preserve">{text}</{t}></{r}></{p}></{c}>"#,
+        r#"><{p}{paragraph_attributes}><{ppr}><{style} {val}="{text_style}"/></{ppr}><{r}><{rpr}><{rstyle} {val}="{mark_style}"/></{rpr}><{annotation}/></{r}><{r}><{t} xml:space="preserve">{text}</{t}></{r}></{p}></{c}>"#,
         p = q("p"),
         ppr = q("pPr"),
         style = q("pStyle"),
@@ -747,6 +756,8 @@ fn append_comment(
         t = q("t"),
         text = escape(&comment.text),
         c = q("comment"),
+        text_style = escape(text_style),
+        mark_style = escape(mark_style),
     ));
     let mut output = Vec::with_capacity(xml.len() + entry.len());
     output.extend_from_slice(&xml[..close]);
@@ -860,7 +871,14 @@ mod tests {
     fn comments_parts_are_appended_and_entries_removed() {
         let xml = br#"<w:comments xmlns:w="urn:w"><w:comment w:id="3" w:author="A"><w:p w14:paraId="1A"/></w:comment></w:comments>"#;
         assert_eq!(comment_ids(xml).unwrap(), [3]);
-        let appended = append_comment(xml, 4, &NewComment::new("B & C", "x<y"), None).unwrap();
+        let appended = append_comment(
+            xml,
+            4,
+            &NewComment::new("B & C", "x<y"),
+            None,
+            ["CommentText", "CommentReference"],
+        )
+        .unwrap();
         let text = String::from_utf8(appended.clone()).unwrap();
         assert!(text.contains(r#"<w:comment w:id="4" w:author="B &amp; C">"#));
         assert!(text.contains("x&lt;y"));
