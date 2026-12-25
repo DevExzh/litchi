@@ -81,12 +81,17 @@ pub(in crate::batch::dump) fn document_properties(
             || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
     {
         out.items.truncate(before);
-        omitted = true;
+        omitted = false;
+        warn(
+            out,
+            "dump skipped the headers and footers to keep the batch within the replay limits",
+            None,
+        );
     }
     if omitted {
         warn(
             out,
-            "dump skipped header or footer content that cannot be replayed on the first master page",
+            "dump keeps the text of the first master page's headers and footers and the formatting that all of it shares, without named styles, lists, tables, links, pictures, fields inside the text and other content",
             None,
         );
     }

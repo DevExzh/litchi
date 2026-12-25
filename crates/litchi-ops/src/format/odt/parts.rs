@@ -447,7 +447,10 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
                 0 => region.text().ok().map(|text| Value::Text(Cow::Owned(text))),
                 1 => Some(Value::Token(region_type(region.kind()))),
                 2 => text_value(region.master_name()),
-                _ => super::write::regions::value(region, index),
+                _ => {
+                    use super::write::regions;
+                    regions::value(region, &regions::shared(region), index)
+                },
             }
         },
         (Kind::Numbering, _) => match index {

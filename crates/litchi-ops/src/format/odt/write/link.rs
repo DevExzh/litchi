@@ -1,5 +1,5 @@
 //! New hyperlinks and the formatting their text shares.
-use super::{Attribute, Code, LeafNew, LeafNode, Result, Staged, refusal, story};
+use super::{Attribute, Code, LeafNew, LeafNode, Props, Result, Staged, refusal, story};
 use crate::node::Value;
 use litchi_odt::body::NewLink;
 
@@ -20,35 +20,38 @@ fn nodes(link: LeafNode<'_>) -> impl Iterator<Item = LeafNode<'_>> {
     std::iter::once(link).chain(link.text_nodes())
 }
 
-/// The anchor, character style and formatting of a hyperlink.
+/// The styles that format the text of a hyperlink.
+pub(in crate::format::odt) fn shared(link: LeafNode<'_>) -> story::Shared<'_> {
+    story::Shared::of(&mut nodes(link))
+}
+
+/// The anchor and character style of a hyperlink.
 pub(in crate::format::odt) fn value(link: LeafNode<'_>, index: usize) -> Option<Value<'_>> {
-    match index {
-        4 => {
-            let href = link.attribute(Attribute::Href)?;
-            href.strip_prefix('#')
-                .map(|anchor| Value::Text(anchor.to_owned().into()))
-        },
-        5 => link.common_style_name().map(Value::Text),
-        _ => match story::common(&mut nodes(link), key(index)?)? {
-            Value::Bool(underline) if index == 9 => {
-                Some(Value::Token(if underline { "single" } else { "none" }))
-            },
-            value => Some(value),
-        },
+    if index == 5 {
+        return link.common_style_name().map(Value::Text);
+    }
+    link.link_anchor().map(Value::Text)
+}
+
+/// The formatting that all text of a hyperlink shares.
+pub(in crate::format::odt) fn formatting(
+    shared: &story::Shared<'_>,
+    index: usize,
+) -> Option<Value<'static>> {
+    match shared.value(key(index)?)? {
+        Value::Bool(underline) if index == 9 => Some(story::underline_token(underline)),
+        value => Some(value),
     }
 }
 
-/// Whether the text of `link` has formatting its keys do not describe.
+/// Whether a new hyperlink with the text of `link` and its keys would differ.
 pub(crate) fn loses(link: LeafNode<'_>) -> bool {
-    story::has_effects(&mut nodes(link))
-        || (6..=11)
-            .filter_map(key)
-            .any(|key| story::differs(&mut nodes(link), key))
+    !link.has_plain_markup() || shared(link).loses(&mut (6..=11).filter_map(key))
 }
 
 /// The new hyperlink with `text` and the staged properties. An anchor is a
 /// target in this document.
-pub(super) fn new(staged: Staged, text: String) -> Result<LeafNew> {
+pub(super) fn new(staged: Staged, text: String, props: &Props<'_>) -> Result<LeafNew> {
     let mut link = NewLink::default();
     let (mut url, mut anchor) = (None, None);
     for (attribute, value) in staged.attributes {
@@ -65,11 +68,14 @@ pub(super) fn new(staged: Staged, text: String) -> Result<LeafNew> {
         (None, Some(anchor)) => format!("#{anchor}"),
         (Some(url), Some(anchor)) if url.strip_prefix('#') == Some(&anchor) => url,
         (Some(_), Some(_)) => {
+            // OfficeCLI takes both and keeps the URL.
+            let mut names = props.iter().map(|(key, _)| key.as_str());
+            let name = names.find(|name| name.eq_ignore_ascii_case("anchor"));
             return Err(refusal(
-                Code::InvalidArgument,
+                Code::UnsupportedProperty,
                 "an ODT hyperlink takes either `url` or `anchor`",
             )
-            .with_property_wire("anchor"));
+            .with_property_wire(name.unwrap_or("anchor")));
         },
         (None, None) => {
             return Err(super::missing(

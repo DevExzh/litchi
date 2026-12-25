@@ -19,6 +19,17 @@ pub(super) fn add_text_props<'a>(
     {
         return Ok(inline_text_props(props));
     }
+    if matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Oth | FileFormat::Odm)
+    ) && ["header", "footer"]
+        .iter()
+        .any(|name| kind.eq_ignore_ascii_case(name))
+    {
+        // A line feed separates the paragraphs of a new header or footer and
+        // U+000B breaks a line in one of them.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
     if format == Some(FileFormat::Ppt) && kind.eq_ignore_ascii_case("slide") {
         // Native slide insertion converts paragraph marks and retains soft breaks.
         return Ok(std::borrow::Cow::Borrowed(props));

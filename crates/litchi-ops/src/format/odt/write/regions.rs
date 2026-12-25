@@ -1,13 +1,13 @@
 //! The paragraph and run shortcuts of a Writer header or footer.
 use super::super::parts::region_type;
 use super::{
-    Code, Coerced, Commit, Edit, Kind, LimitKind, Node, Odt, Path, Props, Result, SemanticLimits,
-    bound, child_path, coerce, finish, formatting, paragraph, refusal, required, spec,
-    staging_error, story, text_of,
+    Code, Coerced, Commit, Edit, Kind, LeafKind, LimitKind, Node, Odt, Path, Props, Result,
+    SemanticLimits, bound, child_path, coerce, finish, formatting, paragraph, refusal, required,
+    spec, staging_error, story, text_of,
 };
 use crate::node::Value;
 use litchi_odt::body::{
-    REGION_FIELDS, RegionUpdate,
+    REGION_FIELDS, RegionUpdate, TextField,
     parts::{Region, RegionKind as R},
 };
 
@@ -29,28 +29,48 @@ fn unsupported(name: &str) -> crate::Error {
     .with_property_wire(name)
 }
 
-/// Whether the markup of `region` contains `name`.
-#[inline(never)]
-fn holds(region: Region<'_>, name: &str) -> bool {
-    region.xml().contains(name)
-}
-
-fn field(region: Region<'_>) -> Option<(&'static str, String)> {
-    let field = region.trailing_field()?;
+fn field_name(field: &TextField<'_>) -> Option<&'static str> {
     let i = REGION_FIELDS.iter().position(|n| *n == field.name())?;
-    Some((spec::FIELD_NAMES[i], field.text()))
+    Some(spec::FIELD_NAMES[i])
 }
 
-pub(in crate::format::odt) fn value(region: Region<'_>, index: usize) -> Option<Value<'static>> {
+/// The formatting that a header or footer can differ in.
+fn story_keys() -> impl Iterator<Item = story::Key> {
+    [0, 1, 2, 4, 5, 6, 12, 13, 14, 15, 16, 17]
+        .into_iter()
+        .map(story::Key::Character)
+        .chain([story::Key::Align, story::Key::Direction])
+}
+
+/// Whether a paragraph uses a named style, which a new region does not.
+fn named(region: Region<'_>) -> bool {
+    region.formatting_nodes().is_some_and(|mut nodes| {
+        nodes.any(|node| {
+            matches!(node.kind(), LeafKind::Paragraph | LeafKind::Heading)
+                && node.common_style_name().is_some()
+        })
+    })
+}
+
+pub(in crate::format::odt) fn value(
+    region: Region<'_>,
+    shared: &story::Shared<'_>,
+    index: usize,
+) -> Option<Value<'static>> {
     if index == 10 {
-        return Some(Value::Token(field(region)?.0));
+        return Some(Value::Token(field_name(&region.trailing_field()?)?));
     }
     let key = match index {
         3 => story::Key::Align,
         4 => story::Key::Direction,
         _ => story::Key::Character(SLOTS[index] - 12),
     };
-    story::common(&mut region.formatting_nodes()?, key)
+    shared.value(key)
+}
+
+/// The styles that format the text of `region`.
+pub(in crate::format::odt) fn shared(region: Region<'_>) -> story::Shared<'_> {
+    story::Shared::of(&mut region.formatting_nodes().into_iter().flatten())
 }
 
 pub(super) fn stage(
@@ -63,6 +83,7 @@ pub(super) fn stage(
     let header = kind == Kind::Header;
     let mut names = [None; 11];
     let mut same = source.is_some();
+    let styles = source.map(shared);
     for (key, v) in props {
         let name = key.as_str();
         let (i, spec) = spec::STORY_PROPS
@@ -120,10 +141,11 @@ pub(super) fn stage(
             });
         }
         if let Some(r) = source
+            && let Some(styles) = &styles
             && i >= 3
             && same
         {
-            same = match value(r, i) {
+            same = match value(r, styles, i) {
                 Some(current) => paragraph::equal(v, spec.ty, &current)?,
                 None => false,
             };
@@ -135,12 +157,18 @@ pub(super) fn stage(
         .unwrap_or(if header { R::Header } else { R::Footer });
     if source.is_none() {
         update.kind = Some(target);
+        // A line feed separates paragraphs and U+000B breaks a line.
+        if let Some(text) = &mut update.text
+            && text.contains('\r')
+        {
+            *text = text.replace("\r\n", "\n").replace('\r', "\n");
+        }
     }
     if let Some(r) = source {
         if let Some(key) = names[3..10].iter().flatten().next()
             && [":change-", ":tracked-changes", ":table", ":list>"]
                 .iter()
-                .any(|name| holds(r, name))
+                .any(|name| r.xml().contains(name))
         {
             return Err(unsupported(key));
         }
@@ -157,7 +185,9 @@ pub(super) fn stage(
                 let name = names[0].unwrap_or("text");
                 edit.set_region_text(&r, text).map_err(|e| match e {
                     litchi_odf_common::Error::Core(litchi_core::Error::Refused(_))
-                    | litchi_odf_common::Error::Refused(_) => unsupported(name),
+                    | litchi_odf_common::Error::Refused(_) => super::text_error(e)
+                        .caused_by_argument(Code::UnsupportedProperty)
+                        .with_property_wire(name),
                     _ => staging_error(e).with_property_wire(name),
                 })?;
             }
@@ -242,7 +272,7 @@ impl Node<'_> {
                 omitted = true;
                 continue;
             }
-            let Ok(mut text) = region.text() else {
+            let Ok(mut text) = region.paragraph_text() else {
                 omitted = true;
                 continue;
             };
@@ -252,24 +282,40 @@ impl Node<'_> {
                     &text,
                     &Default::default(),
                     &Default::default(),
-                ) > super::coalesce::MAX_APPEND_AUTHORED
+                )
+                // The tags of each paragraph with its style name.
+                .saturating_add(text.split('\n').count().saturating_mul(64))
+                    > super::coalesce::MAX_APPEND_AUTHORED
             {
                 omitted = true;
                 continue;
             }
             let mut props = Props::new();
             props.push(crate::Key::wire("type"), region_type(region.kind()));
-            if let Some((token, result)) = field(region)
+            let mut trailing = None;
+            if let Some(field) = region.trailing_field()
+                && let Some(token) = field_name(&field)
+                && let result = field.text().replace('\n', "\u{b}")
                 && text.ends_with(&result)
             {
                 text.truncate(text.len() - result.len());
                 props.push(crate::Key::wire("field"), token);
-            } else if holds(region, ":page-") {
-                omitted = true;
+                trailing = Some(field);
             }
+            let styles = shared(region);
+            // The keys leave out the underline and the values of single scripts.
+            omitted |= !region.has_plain_markup(trailing.as_ref())
+                || named(region)
+                || styles.loses(&mut story_keys())
+                || [2, 13, 14].iter().any(|slot| {
+                    !matches!(
+                        styles.value(story::Key::Character(*slot)),
+                        None | Some(Value::Bool(false))
+                    )
+                });
             props.push(crate::Key::wire("text"), text);
             for (i, spec) in spec::STORY_PROPS.iter().enumerate().take(10).skip(3) {
-                if let Some(v) = value(region, i) {
+                if let Some(v) = value(region, &styles, i) {
                     let wire = v.as_scalar().display(Some(spec.ty)).to_string();
                     if super::replayable(spec.name, &v) && spec.ty.coerce(&wire).is_ok() {
                         props.push(crate::Key::wire(spec.name), wire);

@@ -927,6 +927,7 @@ impl Out {
         // These elements accept all writable properties on add.
         if matches!(self.format, FileFormat::Rtf | FileFormat::Odt)
             && matches!(element, ElementKind::Run | ElementKind::Paragraph)
+            || self.format == FileFormat::Odt && element == ElementKind::Hyperlink
         {
             return Ok((add, Props::new()));
         }

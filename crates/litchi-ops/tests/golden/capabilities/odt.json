@@ -2789,7 +2789,11 @@
           "get": true
         },
         "underline": {
-          "type": "bool",
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
           "set": true,
           "get": true,
           "add": true
@@ -2961,7 +2965,11 @@
           "get": true
         },
         "underline": {
-          "type": "bool",
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
           "set": true,
           "get": true,
           "add": true

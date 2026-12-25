@@ -5159,7 +5159,7 @@ pub mod endnote {
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `underline` (bool | enum), scoped to the `endnote` element.
+    /// `underline` (enum), scoped to the `endnote` element.
     /// Declared by doc, docx, odm, odt, oth.
     pub const UNDERLINE: PropKey<tokens::endnote::Underline> = PropKey::new("underline");
 
@@ -5562,7 +5562,7 @@ pub mod footnote {
     /// Declared by doc, docx, odm, odt, oth, pages, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
-    /// `underline` (bool | enum), scoped to the `footnote` element.
+    /// `underline` (enum), scoped to the `footnote` element.
     /// Declared by doc, docx, odm, odt, oth.
     pub const UNDERLINE: PropKey<tokens::footnote::Underline> = PropKey::new("underline");
 
@@ -13789,18 +13789,6 @@ pub mod odm {
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
-    pub mod endnote {
-        use super::super::*;
-        /// `underline` in `odm`'s `endnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
-    }
-    pub mod footnote {
-        use super::super::*;
-        /// `underline` in `odm`'s `footnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
-    }
     pub mod paragraph {
         use super::super::*;
         /// `highlight` in `odm`'s `paragraph` element.
@@ -14077,18 +14065,6 @@ pub mod odt {
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Length> = PropKey::new("width");
     }
-    pub mod endnote {
-        use super::super::*;
-        /// `underline` in `odt`'s `endnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
-    }
-    pub mod footnote {
-        use super::super::*;
-        /// `underline` in `odt`'s `footnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
-    }
     pub mod paragraph {
         use super::super::*;
         /// `highlight` in `odt`'s `paragraph` element.
@@ -14199,18 +14175,6 @@ pub mod oth {
         /// `width` in `oth`'s `column` element.
         /// Declared by the format-qualified schema domain.
         pub const WIDTH: PropKey<Length> = PropKey::new("width");
-    }
-    pub mod endnote {
-        use super::super::*;
-        /// `underline` in `oth`'s `endnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
-    }
-    pub mod footnote {
-        use super::super::*;
-        /// `underline` in `oth`'s `footnote` element.
-        /// Declared by the format-qualified schema domain.
-        pub const UNDERLINE: PropKey<bool> = PropKey::new("underline");
     }
     pub mod paragraph {
         use super::super::*;

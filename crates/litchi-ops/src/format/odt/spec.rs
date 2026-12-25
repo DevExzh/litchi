@@ -477,7 +477,7 @@ pub(crate) static NOTE_PROPS: &[PropSpec] = &[
     RUN_PROPS[2],
     RUN_PROPS[3],
     RUN_PROPS[7],
-    RUN_PROPS[4],
+    create("underline", ValueType::Token(&styles::UNDERLINE)),
     create("direction", ValueType::Token(&super::document::DIRECTION)),
     create("align", ValueType::Token(&STORY_ALIGN)),
     RUN_PROPS[16],

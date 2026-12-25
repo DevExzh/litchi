@@ -380,7 +380,11 @@ fn translate(
             if spec.access.add && kind == Kind::Hyperlink {
                 return Err(refusal(
                     Code::UnsupportedProperty,
-                    "set this property on the runs of the ODT hyperlink",
+                    if spec.name == "anchor" {
+                        "set `url` to `#` and the bookmark name to retarget an ODT hyperlink"
+                    } else {
+                        "set this property on the runs of the ODT hyperlink"
+                    },
                 )
                 .with_property_wire(name.to_owned()));
             }
@@ -414,13 +418,22 @@ fn translate(
             continue;
         }
         if let Some(slot) = formatting::slot(kind, index) {
+            // Values that Word takes and these elements cannot store, such as
+            // theme colors, are skipped on request like an unknown key.
+            let own = story::is_note(kind) || kind == Kind::Hyperlink;
+            if own && matches!(&coerced, Some(Coerced::Text(font)) if font.len() > 256) {
+                return Err(story::unsupported(supplied));
+            }
             formatting::set(
                 slot,
                 coerced,
                 &mut staged.text_properties,
                 &mut staged.paragraph_properties,
             )
-            .map_err(|err| err.with_property_wire(supplied))?;
+            .map_err(|err| match slot {
+                17 if own => story::unsupported(supplied),
+                _ => err.with_property_wire(supplied),
+            })?;
             continue;
         }
         match key {
@@ -1218,7 +1231,11 @@ fn new_node(kind: Kind, props: &Props<'_>, body: litchi_odt::body::Body<'_>) -> 
         },
         Kind::Hyperlink => {
             admit_kind(kind, props)?;
-            link::new(translate(kind, &without_text(props), body, None)?, text()?)?
+            link::new(
+                translate(kind, &without_text(props), body, None)?,
+                text()?,
+                props,
+            )?
         },
         Kind::Bookmark => {
             admit_add(props, &["name"])?;

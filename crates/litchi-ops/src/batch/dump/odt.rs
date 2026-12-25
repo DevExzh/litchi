@@ -233,6 +233,10 @@ pub(super) fn plain_link(
     }) {
         drawing::warn(out);
     }
+    if text.len() > marks::MAX_TEXT {
+        out.skip(link);
+        return true;
+    }
     if add
         .get(crate::keys::URL)
         .and_then(crate::PropValue::as_text)

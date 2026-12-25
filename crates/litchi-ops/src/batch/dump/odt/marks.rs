@@ -3,6 +3,9 @@ use super::super::{Command, ElementKind, Node, Out, Props, Result};
 use crate::format::odt::write::{link, story};
 use litchi_odt::body::Attribute;
 
+/// The longest text one command adds.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
+
 const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
 
 #[derive(Default)]
@@ -72,15 +75,18 @@ pub(in crate::batch::dump) fn mark(
             warn(out, 32, message);
         }
     } else {
-        props.push(
-            crate::Key::wire("text"),
-            super::super::text(node)?.replace('\n', "\u{b}"),
-        );
+        let text = super::super::text(node)?;
+        // A replay refuses longer text.
+        if text.len() > MAX_TEXT {
+            out.skip(node);
+            return Ok(());
+        }
+        props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
         if story::note_loses(leaf) {
             warn(
                 out,
                 2,
-                "dump keeps ODT notes as one paragraph with the formatting that all its text shares",
+                "dump keeps ODT notes as one numbered paragraph with the formatting that all its text shares, without named styles, own marks, lists, links, fields and other content",
             );
         }
     }
@@ -105,18 +111,8 @@ pub(in crate::batch::dump) fn link(
     props: &mut Props<'static>,
     styles: &[String],
 ) {
-    if node
-        .as_odt()
-        .and_then(|n| n.leaf())
-        .is_some_and(link::loses)
-    {
-        warn(
-            out,
-            8,
-            "dump keeps only the formatting that all text of an ODT hyperlink shares",
-        );
-    }
     let mut unknown = false;
+    let mut long = false;
     props.retain(&mut |key, value| match key {
         // `url` holds the target of an anchor too.
         "anchor" => false,
@@ -127,8 +123,24 @@ pub(in crate::batch::dump) fn link(
             unknown |= !known;
             known
         },
-        _ => true,
+        _ => {
+            let fits = value.as_text().is_none_or(|text| text.len() <= MAX_TEXT);
+            long |= !fits;
+            fits
+        },
     });
+    if long
+        || node
+            .as_odt()
+            .and_then(|n| n.leaf())
+            .is_some_and(link::loses)
+    {
+        warn(
+            out,
+            8,
+            "dump keeps only the text of an ODT hyperlink and the formatting that all of it shares",
+        );
+    }
     if unknown {
         warn(
             out,

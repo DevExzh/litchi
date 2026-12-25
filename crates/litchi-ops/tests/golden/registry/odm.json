@@ -2746,7 +2746,15 @@
           "get": true
         },
         "underline": {
-          "type": "bool",
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "true": "single"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -2926,7 +2934,15 @@
           "get": true
         },
         "underline": {
-          "type": "bool",
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "true": "single"
+          },
           "add": true,
           "set": true,
           "get": true
