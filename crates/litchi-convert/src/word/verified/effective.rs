@@ -1,8 +1,8 @@
 //! Effective properties for the paired rendering cases. Each layer must
 //! round-trip through the supported fields. A property added to the model
 //! is consequently outside the contract until it is explicitly admitted.
+use super::super::cascade::{overlay_paragraph, overlay_run};
 use super::super::model::*;
-use super::super::to_doc::{overlay_paragraph, overlay_run};
 use super::Rendering;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

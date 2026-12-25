@@ -5,6 +5,7 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod bridge;
+mod cascade;
 #[cfg(any(feature = "rtf", feature = "odt"))]
 mod cells;
 #[cfg(any(feature = "rtf", feature = "odt"))]

@@ -1,8 +1,8 @@
 //! Final check on the serialized Word document. The source reader's
 //! vocabulary restricts the input. This pass independently resolves the
 //! formatting that survived the write, including the target's own defaults.
+use super::cascade::{overlay_paragraph, overlay_run};
 use super::model::*;
-use super::to_doc::{overlay_paragraph, overlay_run};
 use super::verified::effective::{paragraph_layer, run_layer};
 use crate::report::{Category, Location, Reason, Recorder};
 use crate::{Error, FileFormat, Result};

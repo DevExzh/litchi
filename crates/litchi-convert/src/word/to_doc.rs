@@ -32,11 +32,12 @@ use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, Story};
 use crate::shared::image;
 use crate::word::bridge;
+use crate::word::cascade::Cascade;
 use crate::word::model::{
-    Alignment, Block, Border, BorderStyle, BreakKind, Defaults, Document, Highlight,
-    HorizontalFrom, Inline, LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps,
-    SectionProps, SectionStart, SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader,
-    Table, Underline, VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
+    Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
+    LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
+    SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader, Table, Underline,
+    VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -86,11 +87,7 @@ fn prepare(
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
-        default_paragraph: model
-            .styles
-            .iter()
-            .position(|style| style.kind == StyleKind::Paragraph && style.is_default),
-        last_paragraph: None,
+        cascade: Cascade::new(&model),
         cp: 0,
         bookmark_starts: Vec::new(),
         pictures: vec![None; model.images.len()],
@@ -366,10 +363,7 @@ struct Writer<'m, 'r, 'o> {
     builder: litchi_doc::Builder,
     /// The DOC style index of each model style.
     style_slots: Vec<Option<u16>>,
-    default_paragraph: Option<usize>,
-    // The same base applies to every run in a paragraph, and often to the
-    // next paragraph too. Retain just one resolved chain per document.
-    last_paragraph: Option<(usize, Defaults)>,
+    cascade: Cascade<'m>,
     /// The main-story character position of the next character.
     cp: u32,
     /// Open bookmarks: (id, name, start).
@@ -379,43 +373,6 @@ struct Writer<'m, 'r, 'o> {
     reported: Vec<(Category, Reason)>,
     pending_equations: Vec<PendingEquation>,
     comment_ranges: HashMap<usize, (u32, u32)>,
-}
-
-/// Overlays `over` on `base`: every property `over` sets wins.
-macro_rules! overlay {
-    ($base:expr, $over:expr; $($field:ident),* $(,)?) => {
-        $( if $over.$field.is_some() { $base.$field = $over.$field.clone(); } )*
-    };
-}
-
-pub(super) fn overlay_run(base: &mut RunProps, over: &RunProps) {
-    overlay!(base, over;
-        bold, bold_cs, italic, italic_cs, underline, underline_color, strike, double_strike,
-        caps, small_caps, hidden, outline, shadow, emboss, imprint, no_proof, vertical,
-        position, size, size_cs, color, highlight, shading, border, spacing, kerning, scale,
-        right_to_left, complex_script, emphasis, special_vanish, revision);
-    overlay!(base.fonts, over.fonts; ascii, high_ansi, east_asia, complex_script, hint);
-    overlay!(base.language, over.language; latin, east_asia, bidi);
-}
-
-pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
-    overlay!(base, over;
-        alignment, indent_left, indent_right, indent_first_line, indent_left_chars,
-        indent_right_chars, indent_first_line_chars, space_before, space_after,
-        space_before_lines, space_after_lines, space_before_auto, space_after_auto,
-        line_spacing, keep_next, keep_lines, page_break_before, widow_control,
-        contextual_spacing, suppress_line_numbers, suppress_auto_hyphens, mirror_indents,
-        bidi, kinsoku, word_wrap, overflow_punctuation, top_line_punctuation,
-        auto_space_east_asian_latin, auto_space_east_asian_numbers, outline_level, shading,
-        numbering);
-    overlay!(base.borders, over.borders; top, left, bottom, right, between, bar);
-    for tab in &over.tabs {
-        base.tabs
-            .retain(|existing| existing.position != tab.position);
-        if tab.alignment != TabAlignment::Clear {
-            base.tabs.push(*tab);
-        }
-    }
 }
 
 impl Writer<'_, '_, '_> {
@@ -511,66 +468,6 @@ impl Writer<'_, '_, '_> {
         }
         self.reported.push((category, reason.clone()));
         self.recorder.degraded(category, location, reason)
-    }
-
-    /// The style chain of `index`, root first.
-    fn chain(&self, index: Option<usize>) -> Vec<usize> {
-        let mut chain = Vec::new();
-        let mut current = index;
-        while let Some(style) = current {
-            if chain.contains(&style) || chain.len() > 64 {
-                break;
-            }
-            chain.push(style);
-            current = self
-                .model
-                .styles
-                .get(style)
-                .and_then(|style| style.based_on);
-        }
-        chain.reverse();
-        chain
-    }
-
-    fn paragraph_defaults(&mut self, style: Option<usize>) -> &Defaults {
-        let Some(index) = style.or(self.default_paragraph) else {
-            return &self.model.defaults;
-        };
-        if self
-            .last_paragraph
-            .as_ref()
-            .is_none_or(|(last, _)| *last != index)
-        {
-            let mut defaults = self.model.defaults.clone();
-            for base in self.chain(Some(index)) {
-                let style = &self.model.styles[base];
-                overlay_paragraph(&mut defaults.paragraph, &style.paragraph);
-                overlay_run(&mut defaults.run, &style.run);
-            }
-            self.last_paragraph = Some((index, defaults));
-        }
-        &self
-            .last_paragraph
-            .as_ref()
-            .expect("resolved paragraph style")
-            .1
-    }
-
-    fn effective_paragraph(&mut self, props: &ParaProps) -> ParaProps {
-        let mut effective = self.paragraph_defaults(props.style).paragraph.clone();
-        overlay_paragraph(&mut effective, props);
-        effective.style = props.style.or(self.default_paragraph);
-        effective
-    }
-
-    fn effective_run(&mut self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
-        let mut effective = self.paragraph_defaults(paragraph_style).run.clone();
-        for index in self.chain(props.style) {
-            overlay_run(&mut effective, &self.model.styles[index].run);
-        }
-        overlay_run(&mut effective, props);
-        effective.style = props.style;
-        effective
     }
 
     fn styles(&mut self) -> Result<()> {
@@ -791,7 +688,7 @@ impl Writer<'_, '_, '_> {
             // for marks or embedded items that bypass character formatting.
             self.loss_once(Category::TrackedChanges, location, Reason::NotRepresentable)?;
         }
-        let props = self.effective_paragraph(&paragraph.props);
+        let props = self.cascade.paragraph(&paragraph.props);
         if [
             props.indent_first_line_chars,
             props.indent_left_chars,
@@ -2119,7 +2016,7 @@ impl Writer<'_, '_, '_> {
         direct: &RunProps,
         location: Location,
     ) -> Result<CharacterFormatting> {
-        let props = self.effective_run(paragraph_style, direct);
+        let props = self.cascade.run(paragraph_style, direct);
         if props.revision.is_some() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
         }

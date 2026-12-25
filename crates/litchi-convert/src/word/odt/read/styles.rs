@@ -1,8 +1,8 @@
 //! Named and automatic styles. Automatic styles are local to their XML part.
 
 use super::*;
+use crate::word::cascade::{overlay_paragraph, overlay_run};
 use crate::word::direction;
-use crate::word::to_doc::{overlay_paragraph, overlay_run};
 use litchi_core::RGBColor;
 
 #[derive(Default)]
