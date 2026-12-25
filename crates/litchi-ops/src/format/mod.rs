@@ -89,6 +89,8 @@ mod picture_source;
 pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
+#[cfg(any(feature = "doc", feature = "docx"))]
+mod toc;
 
 #[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 mod paint;

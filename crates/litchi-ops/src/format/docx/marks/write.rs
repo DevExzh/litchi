@@ -17,7 +17,8 @@
 
 pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
-use crate::format::field_code::{FIELD_TYPES, picture, spaced};
+use crate::format::field_code::{FIELD_TYPES, picture};
+use crate::format::toc::{TocSwitches, toc_instruction};
 
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
@@ -60,96 +61,6 @@ pub(in super::super) enum NewMark {
     Field(Option<&'static str>),
     /// A table of contents.
     Toc,
-}
-
-/// The levels and switches of a `TOC` instruction.
-struct TocSwitches {
-    levels: String,
-    hyperlinks: bool,
-    page_numbers: bool,
-}
-
-impl TocSwitches {
-    /// OfficeCLI's `TOC \o "levels" [\h] [\n] \u` (with Word's `\n` for
-    /// "no page numbers", which the read side reports).
-    fn instruction(&self) -> String {
-        format!(
-            " TOC \\o \"{}\"{}{} \\u ",
-            self.levels,
-            if self.hyperlinks { " \\h" } else { "" },
-            if self.page_numbers { "" } else { " \\n" },
-        )
-    }
-}
-
-/// `instruction` with switch `\name` removed (and its argument, for `o`).
-fn without_switch(instruction: &str, name: char) -> String {
-    let mut out = String::with_capacity(instruction.len());
-    let mut chars = instruction.char_indices().peekable();
-    let mut skip_argument = false;
-    while let Some((_, character)) = chars.next() {
-        if character == '\\'
-            && let Some((_, switch)) = chars.peek().copied()
-            && switch.eq_ignore_ascii_case(&name)
-        {
-            chars.next();
-            skip_argument = name == 'o';
-            continue;
-        }
-        if skip_argument {
-            if character == ' ' && !out.ends_with(' ') {
-                out.push(' ');
-                continue;
-            }
-            if character == '"' {
-                for (_, inner) in chars.by_ref() {
-                    if inner == '"' {
-                        break;
-                    }
-                }
-                skip_argument = false;
-                continue;
-            }
-            if character != ' ' {
-                skip_argument = false;
-            } else {
-                continue;
-            }
-        }
-        if character == ' ' && out.ends_with(' ') {
-            continue;
-        }
-        out.push(character);
-    }
-    out
-}
-
-/// A `TOC` instruction with its levels or switches changed, keeping the
-/// rest of it.
-fn toc_instruction(
-    instruction: &str,
-    levels: Option<&str>,
-    hyperlinks: Option<bool>,
-    page_numbers: Option<bool>,
-) -> String {
-    let mut out = instruction.to_owned();
-    if let Some(levels) = levels {
-        out = without_switch(&out, 'o');
-        out = format!("{} \\o \"{levels}\" ", out.trim_end());
-    }
-    if let Some(on) = hyperlinks {
-        out = without_switch(&out, 'h');
-        if on {
-            out = format!("{} \\h ", out.trim_end());
-        }
-    }
-    if let Some(on) = page_numbers {
-        out = without_switch(&out, 'n');
-        if !on {
-            out = format!("{} \\n ", out.trim_end());
-        }
-    }
-    spaced(out.trim())
 }
 
 /// The position among the transaction index's fields of the document field
