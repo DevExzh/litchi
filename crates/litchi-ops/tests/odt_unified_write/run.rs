@@ -320,4 +320,13 @@ fn a_new_link_looks_like_a_link() {
     assert_eq!(text(&file, "/body/p[1]/hyperlink[1]"), "site");
     assert_eq!(prop(&file, run, "color").as_deref(), Some("#0563C1"));
     assert_eq!(prop(&file, run, "underline").as_deref(), Some("true"));
+
+    let plain = wire("hyperlink")
+        .prop(litchi_ops::Key::wire("url"), "https://example.com/")
+        .prop(litchi_ops::Key::wire("text"), "site")
+        .prop(litchi_ops::Key::wire("underline"), "none");
+    let file = file.add("/body/p[1]", plain).unwrap().file;
+    let run = "/body/p[1]/hyperlink[2]/r[1]";
+    assert_eq!(prop(&file, run, "color"), None);
+    assert_eq!(prop(&file, run, "underline").as_deref(), Some("false"));
 }

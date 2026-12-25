@@ -15,6 +15,10 @@ mod list_groups;
 mod list_identity;
 #[path = "odt_unified_write/list_replay.rs"]
 mod list_replay;
+#[path = "odt_unified_write/mark_dumps.rs"]
+mod mark_dumps;
+#[path = "odt_unified_write/marks.rs"]
+mod marks;
 #[path = "odt_unified_write/numbering.rs"]
 mod numbering;
 #[path = "odt_unified_write/paragraph.rs"]

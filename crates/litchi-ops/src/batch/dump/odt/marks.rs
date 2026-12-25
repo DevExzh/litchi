@@ -1,0 +1,151 @@
+//! Notes and other marks that sit between the runs of a paragraph.
+use super::super::{Command, ElementKind, Node, Out, Props, Result};
+use crate::format::odt::write::{link, story};
+use litchi_odt::body::Attribute;
+
+/// The longest text one command adds.
+pub(super) const MAX_TEXT: usize = 1024 * 1024;
+
+const KINDS: [&str; 3] = ["footnote", "endnote", "bookmark"];
+
+#[derive(Default)]
+pub(in crate::batch::dump) struct Marks {
+    pub(super) emitted: bool,
+    warned: u8,
+}
+
+fn warn(out: &mut Out, bit: u8, message: &'static str) {
+    if out.marks.warned & bit == 0 {
+        out.marks.warned |= bit;
+        super::metadata::warn(out, message, None);
+    }
+}
+
+/// Give up the marks when replaying them would exceed a limit, so that the
+/// text around them still replays.
+pub(super) fn remove(out: &mut Out) {
+    if std::mem::take(&mut out.marks.emitted) {
+        out.items.retain(|item| {
+            !item
+                .kind
+                .as_deref()
+                .is_some_and(|kind| KINDS.contains(&kind))
+        });
+        warn(
+            out,
+            1,
+            "dump skipped the notes and bookmarks to keep the batch within the replay limits",
+        );
+    }
+}
+
+/// Whether the inline element is a note or bookmark.
+pub(in crate::batch::dump) fn is_mark(kind: ElementKind) -> bool {
+    matches!(
+        kind,
+        ElementKind::Footnote | ElementKind::Endnote | ElementKind::Bookmark
+    )
+}
+
+/// Add the note or bookmark `node` at the end of the paragraph rebuilt at
+/// `path`. `run` is the end of the content of the run before it in the source.
+#[inline(never)]
+pub(in crate::batch::dump) fn mark(
+    out: &mut Out,
+    node: &Node<'_>,
+    path: &str,
+    run: usize,
+) -> Result<()> {
+    let kind = node.kind();
+    let Some(leaf) = node.as_odt().and_then(|n| n.leaf()) else {
+        out.skip(node);
+        return Ok(());
+    };
+    let mut props = out.props(node, kind, Command::Add, &["text", "font.latin"])?;
+    if kind == ElementKind::Bookmark {
+        if leaf
+            .attribute(Attribute::Name)
+            .is_none_or(|name| name.is_empty() || name.len() > 1024)
+        {
+            out.skip(node);
+            return Ok(());
+        }
+        if leaf.covers_range() {
+            let message = "dump keeps the start of ODT bookmarks that cover text";
+            warn(out, 32, message);
+        }
+    } else {
+        let text = super::super::text(node)?;
+        // A replay refuses longer text.
+        if text.len() > MAX_TEXT {
+            out.skip(node);
+            return Ok(());
+        }
+        props.push(crate::Key::wire("text"), super::super::break_lines(&text));
+        if story::note_loses(leaf) {
+            warn(
+                out,
+                2,
+                "dump keeps ODT notes as one numbered paragraph with the formatting that all its text shares, without named styles, own marks, lists, links, fields and other content",
+            );
+        }
+    }
+    if leaf.range().end < run {
+        warn(
+            out,
+            4,
+            "dump moved ODT notes or bookmarks to the end of the run around them",
+        );
+    }
+    out.add(path, kind, props);
+    out.marks.emitted = true;
+    Ok(())
+}
+
+/// Drop the properties of a hyperlink that another already carries or that the
+/// new document cannot resolve.
+#[inline(never)]
+pub(in crate::batch::dump) fn link(
+    out: &mut Out,
+    node: &Node<'_>,
+    props: &mut Props<'static>,
+    styles: &[String],
+) {
+    let mut unknown = false;
+    let mut long = false;
+    props.retain(&mut |key, value| match key {
+        // `url` holds the target of an anchor too.
+        "anchor" => false,
+        "rStyle" => {
+            let known = value
+                .as_text()
+                .is_some_and(|name| styles.iter().any(|style| style == name));
+            unknown |= !known;
+            known
+        },
+        _ => {
+            let fits = value.as_text().is_none_or(|text| text.len() <= MAX_TEXT);
+            long |= !fits;
+            fits
+        },
+    });
+    if long
+        || node
+            .as_odt()
+            .and_then(|n| n.leaf())
+            .is_some_and(link::loses)
+    {
+        warn(
+            out,
+            8,
+            "dump keeps only the text of an ODT hyperlink and the formatting that all of it shares",
+        );
+    }
+    if unknown {
+        warn(
+            out,
+            16,
+            "dump keeps the look of ODT hyperlinks without the character style they name",
+        );
+    }
+}

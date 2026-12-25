@@ -1,6 +1,7 @@
 //! Publish formatted ODT paragraphs together before adding their inline children.
 pub(super) mod drawing;
 mod history;
+pub(super) mod marks;
 mod metadata;
 pub(super) use metadata::document_properties;
 
@@ -8,6 +9,9 @@ use super::{BatchItem, ElementKind, Node, Out, Props, Result};
 use litchi_core::FileFormat;
 
 pub(super) fn group(out: &mut Out, first: usize) {
+    if out.items.len() > crate::transaction::SemanticLimits::default().max_operations() {
+        marks::remove(out);
+    }
     if out.format == FileFormat::Odt
         && out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
     {
@@ -207,7 +211,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     } else {
         let text = super::text(paragraph)?;
         if !text.is_empty() {
-            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), super::break_lines(&text));
         }
     }
     out.add(path, ElementKind::Run, props);
@@ -228,6 +232,10 @@ pub(super) fn plain_link(
             .any(|c| c.kind() == litchi_odt::body::Kind::Frame)
     }) {
         drawing::warn(out);
+    }
+    if text.len() > marks::MAX_TEXT {
+        out.skip(link);
+        return true;
     }
     if add
         .get(crate::keys::URL)
@@ -250,7 +258,7 @@ pub(super) fn plain_link(
     out.add(
         path,
         ElementKind::Run,
-        Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+        Props::new().with(crate::Key::wire("text"), super::break_lines(text)),
     );
     true
 }
