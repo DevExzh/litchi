@@ -552,7 +552,7 @@ pub const DATE: PropKey<Text> = PropKey::new("date");
 /// `dateAxis` (bool): sparkline in xlsb, xlsx.
 pub const DATE_AXIS: PropKey<bool> = PropKey::new("dateAxis");
 
-/// `decorative` (bool): picture in ods, xls, xlsb, xlsx.
+/// `decorative` (bool): picture in docx, ods, xls, xlsb, xlsx.
 pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
 /// `decreaseColor` (string): chart in docx, pptx, xlsb, xlsx.
@@ -648,6 +648,9 @@ pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 /// `effect` (string): animation in ppt, pptx.
 pub const EFFECT: PropKey<Text> = PropKey::new("effect");
 
+/// `effectExtent` (string): picture in docx.
+pub const EFFECT_EXTENT: PropKey<Text> = PropKey::new("effectExtent");
+
 /// `element` (string, read only): field in odm, odt, oth.
 pub const ELEMENT: PropKey<Text> = PropKey::new("element");
 
@@ -707,6 +710,9 @@ pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
 /// `expression` (string): field in docx, rtf.
 pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
+
+/// `fallback` (string): picture in docx.
+pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
 /// `falseText` (string): field in docx, rtf.
 pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
@@ -1098,7 +1104,7 @@ pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 /// `lineWeight` (number): sparkline in xlsb, xlsx.
 pub const LINE_WEIGHT: PropKey<f64> = PropKey::new("lineWeight");
 
-/// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const LINK: PropKey<Text> = PropKey::new("link");
 
 /// `linked` (bool | string): ole, style in doc, docx, ppt.
@@ -2013,10 +2019,10 @@ pub const TEXT: PropKey<Text> = PropKey::new("text");
 /// `textAnchor` (string): textbox in docx.
 pub const TEXT_ANCHOR: PropKey<Text> = PropKey::new("textAnchor");
 
-/// `textFill` (string): placeholder, run, shape in pptx.
+/// `textFill` (string): cell, paragraph, placeholder, run, shape, style in docx, pptx.
 pub const TEXT_FILL: PropKey<Text> = PropKey::new("textFill");
 
-/// `textOutline` (string): paragraph, placeholder, run, shape, tc in pptx.
+/// `textOutline` (string): cell, paragraph, placeholder, run, shape, style, tc in docx, pptx.
 pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
 
 /// `textStyle` (string): ruby in odm, odt, oth.
@@ -2156,6 +2162,15 @@ pub const VOLATILE: PropKey<bool> = PropKey::new("volatile");
 
 /// `volume` (number): audio, media, video in pptx.
 pub const VOLUME: PropKey<f64> = PropKey::new("volume");
+
+/// `w14glow` (string): cell, paragraph, run, style in docx.
+pub const W14GLOW: PropKey<Text> = PropKey::new("w14glow");
+
+/// `w14reflection` (string): cell, paragraph, run, style in docx.
+pub const W14REFLECTION: PropKey<Text> = PropKey::new("w14reflection");
+
+/// `w14shadow` (string): cell, paragraph, run, style in docx.
+pub const W14SHADOW: PropKey<Text> = PropKey::new("w14shadow");
 
 /// `wAfter` (string): row in docx.
 pub const W_AFTER: PropKey<Text> = PropKey::new("wAfter");
@@ -2745,7 +2760,7 @@ pub mod border {
 pub mod break_ {
     use super::*;
 
-    /// `breakType` (enum, read only), scoped to the `break` element.
+    /// `breakType` (enum), scoped to the `break` element.
     /// Declared by docx.
     pub const BREAK_TYPE: PropKey<tokens::break_::BreakType> = PropKey::new("breakType");
 
@@ -2959,6 +2974,14 @@ pub mod cell {
     /// Declared by doc, docx, rtf.
     pub const TEXT_DIRECTION: PropKey<tokens::cell::TextDirection> = PropKey::new("textDirection");
 
+    /// `textFill` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const TEXT_FILL: PropKey<Text> = PropKey::new("textFill");
+
+    /// `textOutline` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
+
     /// `tooltip` (string), scoped to the `cell` element.
     /// Declared by ods, xls, xlsb, xlsx.
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
@@ -2986,6 +3009,18 @@ pub mod cell {
     /// `vmerge` (enum), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
     pub const VMERGE: PropKey<tokens::cell::MergeState> = PropKey::new("vmerge");
+
+    /// `w14glow` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const W14GLOW: PropKey<Text> = PropKey::new("w14glow");
+
+    /// `w14reflection` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const W14REFLECTION: PropKey<Text> = PropKey::new("w14reflection");
+
+    /// `w14shadow` (string), scoped to the `cell` element.
+    /// Declared by docx.
+    pub const W14SHADOW: PropKey<Text> = PropKey::new("w14shadow");
 
     /// `width` (length | string), scoped to the `cell` element.
     /// Declared by doc, docx, rtf.
@@ -6324,6 +6359,10 @@ pub mod level {
     /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
+    /// `direction` (enum), scoped to the `level` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::level::Direction> = PropKey::new("direction");
+
     /// `font` (string), scoped to the `level` element.
     /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("font");
@@ -7710,8 +7749,12 @@ pub mod paragraph {
     /// Declared by docx.
     pub const TEXT_DIRECTION: PropKey<tokens::paragraph::TextDirection> = PropKey::new("textDirection");
 
+    /// `textFill` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const TEXT_FILL: PropKey<Text> = PropKey::new("textFill");
+
     /// `textOutline` (string), scoped to the `paragraph` element.
-    /// Declared by pptx.
+    /// Declared by docx, pptx.
     pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
 
     /// `textboxTightWrap` (enum), scoped to the `paragraph` element.
@@ -7733,6 +7776,18 @@ pub mod paragraph {
     /// `vertAlign` (enum), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const VERT_ALIGN: PropKey<tokens::paragraph::VertAlign> = PropKey::new("vertAlign");
+
+    /// `w14glow` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W14GLOW: PropKey<Text> = PropKey::new("w14glow");
+
+    /// `w14reflection` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W14REFLECTION: PropKey<Text> = PropKey::new("w14reflection");
+
+    /// `w14shadow` (string), scoped to the `paragraph` element.
+    /// Declared by docx.
+    pub const W14SHADOW: PropKey<Text> = PropKey::new("w14shadow");
 
     /// `widowControl` (bool), scoped to the `paragraph` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -8055,8 +8110,16 @@ pub mod picture {
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
     pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
+
+    /// `effectExtent` (string), scoped to the `picture` element.
+    /// Declared by docx.
+    pub const EFFECT_EXTENT: PropKey<Text> = PropKey::new("effectExtent");
+
+    /// `fallback` (string), scoped to the `picture` element.
+    /// Declared by docx.
+    pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
     /// `fileSize` (int, read only), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -8151,7 +8214,7 @@ pub mod picture {
     pub const LINE_WIDTH: PropKey<Length> = PropKey::new("lineWidth");
 
     /// `link` (string), scoped to the `picture` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `name` (string), scoped to the `picture` element.
@@ -9860,11 +9923,11 @@ pub mod run {
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `textFill` (string), scoped to the `run` element.
-    /// Declared by pptx.
+    /// Declared by docx, pptx.
     pub const TEXT_FILL: PropKey<Text> = PropKey::new("textFill");
 
     /// `textOutline` (string), scoped to the `run` element.
-    /// Declared by pptx.
+    /// Declared by docx, pptx.
     pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
 
     /// `tooltip` (string), scoped to the `run` element.
@@ -9882,6 +9945,18 @@ pub mod run {
     /// `vertAlign` (enum), scoped to the `run` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const VERT_ALIGN: PropKey<tokens::run::VertAlign> = PropKey::new("vertAlign");
+
+    /// `w14glow` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const W14GLOW: PropKey<Text> = PropKey::new("w14glow");
+
+    /// `w14reflection` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const W14REFLECTION: PropKey<Text> = PropKey::new("w14reflection");
+
+    /// `w14shadow` (string), scoped to the `run` element.
+    /// Declared by docx.
+    pub const W14SHADOW: PropKey<Text> = PropKey::new("w14shadow");
 
     /// `bold.cs` (bool), scoped to the `run` element.
     /// Declared by doc, docx, odm, odt, oth, rtf.
@@ -12313,6 +12388,14 @@ pub mod style {
     /// Declared by odm, odt, oth.
     pub const TABS: PropKey<List> = PropKey::new("tabs");
 
+    /// `textFill` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const TEXT_FILL: PropKey<Text> = PropKey::new("textFill");
+
+    /// `textOutline` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const TEXT_OUTLINE: PropKey<Text> = PropKey::new("textOutline");
+
     /// `topLinePunct` (bool), scoped to the `style` element.
     /// Declared by doc, docx.
     pub const TOP_LINE_PUNCT: PropKey<bool> = PropKey::new("topLinePunct");
@@ -12340,6 +12423,18 @@ pub mod style {
     /// `vertAlign` (enum), scoped to the `style` element.
     /// Declared by docx, odm, odt, oth, rtf.
     pub const VERT_ALIGN: PropKey<tokens::style::VertAlign> = PropKey::new("vertAlign");
+
+    /// `w14glow` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const W14GLOW: PropKey<Text> = PropKey::new("w14glow");
+
+    /// `w14reflection` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const W14REFLECTION: PropKey<Text> = PropKey::new("w14reflection");
+
+    /// `w14shadow` (string), scoped to the `style` element.
+    /// Declared by docx.
+    pub const W14SHADOW: PropKey<Text> = PropKey::new("w14shadow");
 
     /// `widowControl` (bool), scoped to the `style` element.
     /// Declared by doc, docx, rtf.

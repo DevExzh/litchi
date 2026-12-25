@@ -20,7 +20,7 @@ use litchi_core::xml::escape_xml;
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::name::{Namespace, ResolveResult};
+use quick_xml::name::{Namespace, PrefixDeclaration, ResolveResult};
 use quick_xml::reader::NsReader;
 
 use super::model::{
@@ -30,6 +30,7 @@ use super::model::{
     Reflection, RelativeRect, RgbColor, Scene3d, SchemeColor, SchemeColorValue, Shade, Shadow,
     SphereCoords, TextFill, TextOutline,
 };
+use litchi_ooxml_common::mce::NAMESPACE as MCE_NAMESPACE;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 /// Word 2010 run-effect namespace.
@@ -280,7 +281,7 @@ fn consume_direct(
         _ => None,
     };
     let effect = if let Some(kind) = kind {
-        parse_known(kind, xml)?
+        parse_known(kind, xml, None)?
     } else {
         Effect::Unknown(super::model::OpaqueExtension::new(xml.to_vec())?)
     };
@@ -295,8 +296,23 @@ struct Node {
     children: Vec<Node>,
 }
 
-fn parse_node(xml: &[u8]) -> Result<Node> {
+/// Read one effect element whose `prefix` is declared outside of it.
+pub(crate) fn parse_element(kind: EffectKind, prefix: &[u8], xml: &[u8]) -> Result<Effect> {
+    let effect = parse_known(kind, xml, Some(prefix))?;
+    let mut effects = super::model::Effects::new();
+    effects.push(effect.clone())?;
+    effects.validate()?;
+    Ok(effect)
+}
+
+fn parse_node(xml: &[u8], prefix: Option<&[u8]>) -> Result<Node> {
     let mut reader = NsReader::from_reader(xml);
+    if let Some(prefix) = prefix {
+        reader
+            .resolver_mut()
+            .add(PrefixDeclaration::Named(prefix), Namespace(NAMESPACE))
+            .map_err(|error| Error::Xml(error.to_string()))?;
+    }
     reader.config_mut().trim_text(false);
     reader.config_mut().check_end_names = true;
     let mut stack = Vec::<Node>::new();
@@ -378,6 +394,11 @@ fn node_from_start(
         let is_namespace = key == b"xmlns" || key.starts_with(b"xmlns:");
         if !is_namespace {
             let (namespace, _) = resolver.resolve_attribute(attribute.key);
+            // An element can state itself that its namespace may be ignored.
+            if matches!(namespace, ResolveResult::Bound(Namespace(name)) if name == MCE_NAMESPACE.as_bytes())
+            {
+                continue;
+            }
             require_word2010(&namespace, attribute.key.local_name().as_ref())?;
         }
         let value = attribute
@@ -414,8 +435,8 @@ fn attach_node(stack: &mut [Node], root: &mut Option<Node>, node: Node) -> Resul
     Ok(())
 }
 
-fn parse_known(kind: EffectKind, xml: &[u8]) -> Result<Effect> {
-    let node = parse_node(xml)?;
+fn parse_known(kind: EffectKind, xml: &[u8], prefix: Option<&[u8]>) -> Result<Effect> {
+    let node = parse_node(xml, prefix)?;
     let effect = match kind {
         EffectKind::Glow => Effect::Glow(parse_glow(&node)?),
         EffectKind::Shadow => Effect::Shadow(parse_shadow(&node)?),

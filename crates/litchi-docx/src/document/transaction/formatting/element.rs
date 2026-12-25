@@ -35,11 +35,12 @@ use super::super::{
 };
 use super::{
     BodyAnchor, BodyBlock, NewParagraph, NewRun, Removal, Result, buffer, element_len, ensure_utf8,
-    inside_complex_field, invalid, opened, paragraph_dependencies, paragraph_markup,
+    inside_complex_field, invalid, once, opened, paragraph_dependencies, paragraph_markup,
     run_dependencies, run_markup, spliced, staging_add,
 };
 use crate::properties;
 
+mod breaks;
 mod cell_text;
 mod equation;
 mod equation_object;
@@ -1098,8 +1099,17 @@ impl Edit {
         path: &ElementPath,
         change: impl FnOnce(&mut properties::Paragraph),
     ) -> Result<&mut Self> {
+        self.format_paragraph_at_with(path, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_paragraph_at_with(
+        &mut self,
+        path: &ElementPath,
+        change: &mut dyn FnMut(&mut properties::Paragraph),
+    ) -> Result<&mut Self> {
         if let Some(position) = path.body_paragraph() {
-            return self.format_paragraph(position, change);
+            return self.format_paragraph_with(position, change);
         }
         self.ensure_unmanaged("format_paragraph")?;
         let (located, inherited) = self.element_with_scope(path, b"p")?;
@@ -1108,9 +1118,15 @@ impl Edit {
         let mut target = current.clone();
         change(&mut target);
         let strict = matches!(self.projected.conformance, Conformance::Strict);
-        let Some(mut after) =
-            properties::splice_paragraph(&before, &current, &target, strict, &inherited)
-                .map_err(spliced(Position::new(0)))?
+        let Some(mut after) = properties::splice_paragraph(
+            &before,
+            &current,
+            &target,
+            strict,
+            &inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
@@ -1305,6 +1321,7 @@ impl Edit {
             }
         };
         let mode = properties::CellText::Write {
+            part: self.projected.xml_bytes(),
             paragraph,
             run: &mut apply,
             strict,
@@ -1430,8 +1447,17 @@ impl Edit {
         path: &ElementPath,
         change: impl FnOnce(&mut properties::Run),
     ) -> Result<&mut Self> {
+        self.format_run_at_with(path, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_run_at_with(
+        &mut self,
+        path: &ElementPath,
+        change: &mut dyn FnMut(&mut properties::Run),
+    ) -> Result<&mut Self> {
         if let Some((paragraph, run)) = path.body_run() {
-            return self.format_run(paragraph, run, change);
+            return self.format_run_with(paragraph, run, change);
         }
         self.ensure_unmanaged("format_run")?;
         let (located, inherited) = self.element_with_scope(path, b"r")?;
@@ -1439,8 +1465,14 @@ impl Edit {
         let current = properties::parse_run(&before, &inherited)?;
         let mut target = current.clone();
         change(&mut target);
-        let Some(after) = properties::splice_run(&before, &current, &target, &inherited)
-            .map_err(spliced(Position::new(0)))?
+        let Some(after) = properties::splice_run(
+            &before,
+            &current,
+            &target,
+            &inherited,
+            self.projected.xml_bytes(),
+        )
+        .map_err(spliced(Position::new(0)))?
         else {
             return Ok(self);
         };
@@ -1880,13 +1912,14 @@ impl Edit {
                 if !properties.is_empty() {
                     tag(&span.properties, &properties, &mut edits)?;
                 }
-                picture::rewrite(
-                    &before,
-                    span,
-                    rewrite,
-                    self.projected.conformance,
-                    &mut edits,
-                )?;
+                let conformance = self.projected.conformance;
+                picture::rewrite(&before, span, rewrite, conformance, &mut edits)?;
+                if let Some(decorative) = rewrite.decorative {
+                    picture::set_decorative(&before, span, decorative, conformance, &mut edits)?;
+                }
+                if rewrite.remove_svg {
+                    picture::remove_svg(&before, span, &mut edits)?;
+                }
                 if let Some(embed) = rewrite.embed {
                     let range = span
                         .blip
@@ -2940,6 +2973,11 @@ pub(crate) struct PictureRewrite<'a> {
     pub(crate) name: Option<&'a str>,
     pub(crate) description: Option<&'a str>,
     pub(crate) embed: Option<&'a str>,
+    /// Applied by a rewrite of its own: it may replace the tag that a new
+    /// name or description changes.
+    pub(crate) decorative: Option<bool>,
+    /// Applied by a rewrite of its own, as `decorative` is.
+    pub(crate) remove_svg: bool,
     pub(crate) crop: [Option<i32>; 4],
     pub(crate) floating: Option<&'a crate::drawing::FloatingPosition>,
 }
@@ -2952,6 +2990,12 @@ pub(crate) struct PictureMarkup<'a> {
     pub(crate) id: u32,
     pub(crate) name: &'a str,
     pub(crate) description: &'a str,
+    pub(crate) decorative: bool,
+    /// The relationship of the click link.
+    pub(crate) link: Option<&'a str>,
+    /// The relationship of the SVG image the raster one stands for.
+    pub(crate) svg: Option<&'a str>,
+    pub(crate) effect_extent: [i64; 4],
     pub(crate) crop: [Option<i32>; 4],
     pub(crate) floating: Option<&'a crate::drawing::FloatingPosition>,
 }
@@ -2991,8 +3035,24 @@ fn picture_markup(
         String::from_utf8(relationship_id).map_err(|_| refusal(Refusal::InvalidPropertyValue))?;
     let (width, height, id) = (picture.width, picture.height, picture.id);
     let relationships = relationships_namespace(conformance);
+    let [left, top, right, bottom] = picture.effect_extent;
+    // Word writes the link on both elements, the mark on the first.
+    let finish = |element: &str, decorative: bool| {
+        let children = picture::property_children(conformance, picture.link, decorative);
+        if children.is_empty() {
+            "/>".to_owned()
+        } else {
+            format!(">{children}</{element}>")
+        }
+    };
+    let frame_properties = finish("wp:docPr", picture.decorative);
+    let picture_properties = finish("pic:cNvPr", false);
+    let image = picture.svg.map_or_else(
+        || "/>".to_owned(),
+        |svg| format!(">{}</a:blip>", picture::svg_extension(svg)),
+    );
     let drawing = format!(
-        r#"<wp:{frame} xmlns:wp="{wordprocessing}" distT="0" distB="0" distL="0" distR="0"{start}<wp:extent cx="{width}" cy="{height}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="{name}" descr="{description}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="{main}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="{main}"><a:graphicData uri="{pic}"><pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="0" name="{name}" descr="{description}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="{relationships}" r:embed="{relationship_id}"/>{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:{frame}>"#
+        r#"<wp:{frame} xmlns:wp="{wordprocessing}" distT="0" distB="0" distL="0" distR="0"{start}<wp:extent cx="{width}" cy="{height}"/><wp:effectExtent l="{left}" t="{top}" r="{right}" b="{bottom}"/>{wrap}<wp:docPr id="{id}" name="{name}" descr="{description}"{frame_properties}<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="{main}" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="{main}"><a:graphicData uri="{pic}"><pic:pic xmlns:pic="{pic}"><pic:nvPicPr><pic:cNvPr id="0" name="{name}" descr="{description}"{picture_properties}<pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip xmlns:r="{relationships}" r:embed="{relationship_id}"{image}{crop}<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:{frame}>"#
     );
     let mut xml = buffer(staging_add(drawing.len(), 128)?)?;
     open(&mut xml, prefix, "r");
