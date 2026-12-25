@@ -103,7 +103,7 @@ fn unsupported() -> crate::Error {
 #[inline(never)]
 pub(super) fn children(records: &[Range]) -> Vec<&Range> {
     let mut depth = 0;
-    let mut found = Vec::new();
+    let mut found = Vec::with_capacity(24);
     for r in records.iter().skip(1) {
         match r.kind {
             BEGIN => depth += 1,
@@ -283,6 +283,28 @@ impl<'a> Axis<'a> {
         })
     }
 
+    fn bounds(&self, range: &[u8], log: bool) -> [Option<f64>; 2] {
+        let stored = |i: usize| {
+            let set = range[40] >> i & 1 == 0;
+            set.then(|| f64_at(range, i * 8).ok())?
+        };
+        let stored = [stored(0), stored(1)];
+        if !log {
+            return stored;
+        }
+        let real = [self.double(MINIMUM), self.double(MAXIMUM)];
+        // Excel uses the chain when the exponents are its values rounded up.
+        let fits = |(n, v): (&Option<f64>, &Option<f64>)| {
+            v.is_none_or(|v| n.is_none_or(|n| v.log10().ceil() == n))
+        };
+        let valid = stored.iter().zip(&real).all(fits);
+        [0, 1].map(|i| {
+            let n = stored[i]?;
+            let n = real[i].filter(|_| valid).unwrap_or_else(|| power(n));
+            (n > 0.0 && n.is_finite()).then_some(n)
+        })
+    }
+
     #[inline(never)]
     fn settings(&self) -> AxisSettings {
         let labels = self.data(CAT_LAB, 12);
@@ -311,15 +333,7 @@ impl<'a> Axis<'a> {
             rotation: self.rotation(),
             label_offset: labels.and_then(|v| u16_at(v, 4).ok()),
             label_interval: interval,
-            bounds: [(0, MINIMUM), (1, MAXIMUM)].map(|(i, tag)| {
-                let v = range.filter(|v| v[40] >> i & 1 == 0)?;
-                let n = f64_at(v, i * 8).ok()?;
-                if !log {
-                    return Some(n);
-                }
-                let n = self.double(tag).unwrap_or_else(|| power(n));
-                (n > 0.0 && n.is_finite()).then_some(n)
-            }),
+            bounds: range.map(|v| self.bounds(v, log)).unwrap_or_default(),
             log_base: log.then(|| self.double(LOG_BASE).unwrap_or(10.0)),
             number_format: format.and_then(|v| u16_at(v, 0).ok()),
         }
@@ -330,10 +344,11 @@ impl<'a> Axis<'a> {
 /// and the text after it.
 #[inline(never)]
 fn angle(text: &str) -> Option<[&str; 3]> {
-    let (head, tail) = split(text, "<a:bodyPr")?;
-    let (before, tail) = split(split(tail, ">")?.0, " rot=\"").map(|(v, _)| (v, tail))?;
-    let at = head.len() + "<a:bodyPr".len() + before.len() + " rot=\"".len();
-    let (value, _) = split(tail.get(before.len() + " rot=\"".len()..)?, "\"")?;
+    let tag = text.split('<').find(|tag| tag.starts_with("a:bodyPr"))?;
+    let (tag, _) = tag.split_once('>')?;
+    let (_, tail) = split(tag, " rot=\"")?;
+    let (value, _) = tail.split_once('"')?;
+    let at = value.as_ptr().addr() - text.as_ptr().addr();
     Some([text.get(..at)?, value, text.get(at + value.len()..)?])
 }
 
@@ -477,12 +492,11 @@ fn scale(
             if n <= 0.0 {
                 return Err(refusal("a logarithmic axis minimum must be greater than 0"));
             }
-            // Excel drops the fraction of the exponent, and then takes the
-            // bound from its extended chain.
+            // Excel drops the fraction of an exponent. It takes other bounds
+            // from its extended chain, if their exponents are rounded up.
             n = exponent(n).unwrap_or_else(|_| {
                 push(tag, n);
-                let n = n.log10();
-                if i == 0 { n.floor() } else { n.ceil() }
+                n.log10().ceil()
             });
         }
         draft.put(at + i * 8, &n.to_le_bytes());

@@ -176,17 +176,18 @@ impl Axes {
     }
 
     /// The axes of a key in chart order, or none without a primary pair.
-    #[inline(never)]
-    fn of(&self, key: AxisKey, chart: &Chart, details: &ChartDetails) -> Vec<usize> {
-        let mut found = Vec::new();
-        if self.selected.is_some() || (self.category.is_some() && self.value.is_some()) {
-            for (i, (axis, settings)) in chart.axes.iter().zip(&details.axes).enumerate() {
-                if self.take(key, i, settings, axis.kind == AxisKind::Series) {
-                    found.push(i);
-                }
-            }
-        }
-        found
+    fn of<'a>(
+        &'a self,
+        key: AxisKey,
+        chart: &'a Chart,
+        details: &'a ChartDetails,
+    ) -> impl Iterator<Item = (usize, &'a AxisSettings)> {
+        let paired = self.selected.is_some() || (self.category.is_some() && self.value.is_some());
+        let axes = chart.axes.iter().zip(&details.axes).enumerate();
+        axes.filter(move |&(i, (axis, settings))| {
+            paired && self.take(key, i, settings, axis.kind == AxisKind::Series)
+        })
+        .map(|(i, (_, settings))| (i, settings))
     }
 }
 
@@ -201,11 +202,11 @@ pub(in super::super) fn chart_values(
 ) {
     let axes = Axes::new(chart, None);
     for &(key, read) in &CHART_KEYS {
-        let mut found = axes.of(key, chart, details);
         if !read {
-            found.clear();
+            values.push(None);
+            continue;
         }
-        let mut found = found.into_iter().filter_map(|i| details.axes.get(i));
+        let mut found = axes.of(key, chart, details).map(|(_, axis)| axis);
         let first = found.next();
         let value = first.and_then(|axis| setting(key, axis, formats));
         let same = first.is_some_and(|first| found.all(|axis| agree(key, first, axis)));
@@ -387,14 +388,14 @@ pub(super) fn apply(
             let line = line::parse(source, Place::Axis)?;
             // Excel shows an axis again when it has a line.
             let mut found = found(axes.of(key, &chart, &details))?;
-            found.retain(|&axis| details.axes[axis].visible);
+            found.retain(|(_, axis)| axis.visible);
             if found.is_empty() && line != LineChange::None {
                 return Err(fail(
                     Code::UnsupportedProperty,
                     "a hidden axis has no line; show the axis first",
                 ));
             }
-            for axis in found {
+            for (axis, _) in found {
                 target.plot(PlotChange::Line(LineTarget::Axis(axis), line))?;
             }
             return Ok(());
@@ -408,13 +409,16 @@ pub(super) fn apply(
             return target.plot(PlotChange::Line(place, line::parse(source, Place::Border)?));
         },
     };
-    for axis in found(axes.of(key, &chart, &details))? {
+    for (axis, _) in found(axes.of(key, &chart, &details))? {
         target.plot(PlotChange::Axis(axis, change))?;
     }
     Ok(())
 }
 
-fn found(axes: Vec<usize>) -> Result<Vec<usize>> {
+fn found<'a>(
+    axes: impl Iterator<Item = (usize, &'a AxisSettings)>,
+) -> Result<Vec<(usize, &'a AxisSettings)>> {
+    let axes: Vec<_> = axes.collect();
     if axes.is_empty() {
         return Err(missing());
     }

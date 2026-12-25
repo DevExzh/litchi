@@ -79,6 +79,8 @@ pub(super) fn parse_formats(
     }
     let mut chart = Chart {
         groups: Vec::new(),
+        // Most chart records stay without a projection.
+        unknown_records: Vec::with_capacity(records.len()),
         ..Default::default()
     };
     let mut depth = 0usize;

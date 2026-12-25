@@ -240,8 +240,8 @@ fn a_logarithmic_axis_keeps_bounds_between_powers_of_ten() {
     let end = after(&expected, 1, 0x0853);
     axis(&mut sample, 1, AxisChange::Bounds([Some(2.0), Some(500.0)]));
     axis(&mut sample, 1, AxisChange::Logarithmic(true));
-    // The rounded exponents enclose the bounds for readers without the chain.
-    expected[range].1[..8].copy_from_slice(&0_f64.to_le_bytes());
+    // Excel ignores the chain unless the exponents are rounded up.
+    expected[range].1[..8].copy_from_slice(&1_f64.to_le_bytes());
     expected[range].1[8..16].copy_from_slice(&3_f64.to_le_bytes());
     expected[range].1[40] = 0x3c;
     expected.insert(end, chain(&[(0x55, 500.0), (0x56, 2.0)]));
@@ -290,9 +290,16 @@ fn other_bases_and_their_bounds_come_from_excels_chain() {
     let settings = &sample.chart().details.axes[1];
     assert_eq!(settings.bounds, [Some(4.0), Some(64.0)]);
     assert_eq!(settings.log_base, Some(2.0));
+    // Excel shows the exponents when one of them does not fit the chain.
+    let at = sample.ranges()[range].body_start;
+    for (exponent, bounds) in [(0_f64, [1.0, 100.0]), (1.0, [4.0, 64.0])] {
+        sample.stream[at..at + 8].copy_from_slice(&exponent.to_le_bytes());
+        let settings = &sample.chart().details.axes[1];
+        assert_eq!(settings.bounds, bounds.map(Some));
+    }
 
     axis(&mut sample, 1, AxisChange::Bounds([None, Some(100.0)]));
-    expected[range].1[..8].copy_from_slice(&0_f64.to_le_bytes());
+    expected[range].1[..8].copy_from_slice(&1_f64.to_le_bytes());
     expected[range].1[8..16].copy_from_slice(&2_f64.to_le_bytes());
     expected[range].1[40] = 0x3c;
     expected.insert(end, chain(&[(0x56, 4.0), (0, 2.0)]));
