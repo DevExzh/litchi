@@ -73,6 +73,11 @@ impl EncodeContext for SameSheet {
     }
 }
 
+/// The tokens of a cell's formula, if they need nothing from the workbook.
+pub(crate) fn compile_cell(formula: &str) -> Option<Vec<u8>> {
+    tokens(formula, None, Root::Cell)
+}
+
 fn tokens(formula: &str, origin: Option<(u32, u32)>, root: Root) -> Option<Vec<u8>> {
     let expr: Expr = text::parse(formula).ok()?;
     let encoded = encode_with_origin(&expr, root, &mut SameSheet, origin).ok()?;

@@ -1583,11 +1583,13 @@ mod tests {
                             let text = formula.strip_prefix('=').unwrap_or(formula);
                             if let Ok(bytes) = tokenizer.compile_cell(text) {
                                 let rendered = crate::formula::render_cell(&bytes, None).unwrap();
-                                assert_eq!(
-                                    tokenizer.compile_cell(rendered.display()).unwrap(),
-                                    bytes,
-                                    "{formula}"
-                                );
+                                let again = tokenizer.compile_cell(rendered.display()).unwrap();
+                                if again != bytes {
+                                    // Only groups that the text makes explicit may differ.
+                                    let text = crate::formula::render_cell(&again, None).unwrap();
+                                    assert_eq!(text.display(), rendered.display(), "{formula}");
+                                    assert!(formula.contains('%'), "{formula}");
+                                }
                                 compiled += 1;
                             }
                             // The typed codec also covers names, functions and sheet scopes

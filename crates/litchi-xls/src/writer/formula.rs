@@ -22,6 +22,8 @@
 
 mod array_range;
 #[cfg(test)]
+mod functions;
+#[cfg(test)]
 mod grouping;
 mod numbers;
 
@@ -432,8 +434,16 @@ impl FormulaTokenizer {
         Ok(output.pending)
     }
 
+    /// Compile a cell formula. The tokenizer knows only the most common
+    /// functions; a formula with another one goes to the encoder that has
+    /// Excel's whole function table.
     pub(crate) fn compile_cell(&self, formula: &str) -> Result<Vec<u8>, Error> {
-        let mut output = self.parse(formula)?;
+        let mut output = match self.parse(formula) {
+            Err(error @ Error::InvalidData(_)) => {
+                return crate::sheet_features::edit::compile_cell(formula).ok_or(error);
+            },
+            parsed => parsed?,
+        };
         if output.ends_in_reference_operator() {
             // PtgMemFunc supplies the value class for a reference at the
             // root of a cell formula ([MS-XLS] 2.5.198.3 and 2.5.198.72).
