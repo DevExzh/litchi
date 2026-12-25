@@ -32,25 +32,13 @@ fn overlay_table(base: &mut TableProps, over: &TableProps) {
 /// The table style `style` and its parents, root first. A table that names
 /// no style takes the default one.
 pub(super) fn style_chain(model: &Document, style: Option<usize>) -> Vec<usize> {
-    let mut current = style.or_else(|| {
+    let style = style.or_else(|| {
         model
             .styles
             .iter()
             .position(|style| style.kind == StyleKind::Table && style.is_default)
     });
-    let mut chain = Vec::new();
-    while let Some(index) = current {
-        if chain.contains(&index) || chain.len() > 64 {
-            break;
-        }
-        let Some(style) = model.styles.get(index) else {
-            break;
-        };
-        chain.push(index);
-        current = style.based_on;
-    }
-    chain.reverse();
-    chain
+    super::cascade::style_chain(&model.styles, style)
 }
 
 /// The sides of a cell that lie on the edge of its table.

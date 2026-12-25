@@ -148,14 +148,9 @@ fn read_document(
         reader.model.metadata = metadata.clone();
     }
     let parts = reader.related_parts(&main);
-    if let Some(tree) = parts.get("theme").and_then(|part| reader.part_tree(part)) {
-        let settings = parts
-            .get("settings")
-            .and_then(|part| reader.part_tree(part));
-        let language = settings
-            .as_ref()
-            .and_then(|tree| tree.root().child("themeFontLang"));
-        reader.ids.theme = theme::ThemeFonts::read(tree.root(), language);
+    let bytes = |kind| parts.get(kind).and_then(|part| reader.part_bytes(part));
+    if let Some(theme) = bytes("theme") {
+        reader.ids.theme = theme::ThemeFonts::read(theme, bytes("settings"));
     }
     if let Some(styles) = parts.get("styles") {
         reader.read_styles(styles);

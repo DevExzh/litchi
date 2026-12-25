@@ -5,7 +5,7 @@
 //! complex-script slots usually leave it to the script of the language in
 //! `w:themeFontLang`.
 
-use super::dom::Node;
+use super::dom;
 
 /// The Latin, East Asian and complex-script fonts of the major and minor
 /// theme fonts.
@@ -39,18 +39,33 @@ fn complex_script(language: &str) -> Option<&'static str> {
     }
 }
 
+/// The element `name` of a part. The rest of the part, which is most of it, is
+/// not parsed.
+fn element<'x>(part: &'x [u8], name: &str) -> Option<dom::Tree<'x>> {
+    let found = |window: &[u8]| window == name.as_bytes();
+    let first = part.windows(name.len()).position(found)?;
+    let last = part.windows(name.len()).rposition(found)?;
+    let start = part[..first].iter().rposition(|byte| *byte == b'<')?;
+    let end = last + part[last..].iter().position(|byte| *byte == b'>')?;
+    dom::parse(&part[start..=end])
+}
+
 impl ThemeFonts {
-    /// Reads the font scheme of a theme part. `language` is the settings'
-    /// `w:themeFontLang`.
-    pub(super) fn read(theme: Node<'_>, language: Option<Node<'_>>) -> Self {
-        let language = |name| language.and_then(|node| node.attr(name));
+    /// Reads the font scheme of the theme part `theme`, for the languages in
+    /// the `w:themeFontLang` of the part `settings`.
+    pub(super) fn read(theme: &[u8], settings: Option<&[u8]>) -> Self {
+        let Some(theme) = element(theme, "fontScheme") else {
+            return Self::default();
+        };
+        let settings = settings.and_then(|part| element(part, "themeFontLang"));
+        let language = |name| settings.as_ref().and_then(|tree| tree.root().attr(name));
         let scripts = [
             None,
             language("eastAsia").and_then(east_asian_script),
             language("bidi").and_then(complex_script),
         ];
         Self(["majorFont", "minorFont"].map(|name| {
-            let Some(fonts) = theme.find(name) else {
+            let Some(fonts) = theme.root().child(name) else {
                 return [None, None, None];
             };
             let mut slot = 0;
@@ -95,27 +110,23 @@ impl ThemeFonts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compose::read::dom;
 
     #[test]
     fn slots_resolve_by_theme_and_language() {
-        let theme = dom::parse(
-            br#"<a:theme><a:themeElements><a:fontScheme><a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface="Yu Gothic Light"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Jpan" typeface="Yu Mincho"/><a:font script="Arab" typeface="Arial"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#,
-        )
-        .unwrap();
-        let settings = dom::parse(
-            br#"<w:settings><w:themeFontLang w:val="en-US" w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:settings>"#,
-        )
-        .unwrap();
-        let fonts = ThemeFonts::read(theme.root(), settings.root().child("themeFontLang"));
+        let theme = br#"<a:theme><a:themeElements><a:fontScheme><a:majorFont><a:latin typeface="Calibri Light"/><a:ea typeface="Yu Gothic Light"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/><a:font script="Jpan" typeface="Yu Mincho"/><a:font script="Arab" typeface="Arial"/></a:minorFont></a:fontScheme></a:themeElements></a:theme>"#;
+        let settings = br#"<w:settings><w:themeFontLang w:val="en-US" w:eastAsia="ja-JP" w:bidi="ar-SA"/></w:settings>"#;
+        let fonts = ThemeFonts::read(theme, Some(settings));
         assert_eq!(fonts.font("majorHAnsi"), Some("Calibri Light"));
         assert_eq!(fonts.font("majorEastAsia"), Some("Yu Gothic Light"));
         assert_eq!(fonts.font("majorBidi"), None);
         assert_eq!(fonts.font("minorAscii"), Some("Calibri"));
         assert_eq!(fonts.font("minorEastAsia"), Some("Yu Mincho"));
         assert_eq!(fonts.font("minorBidi"), Some("Arial"));
-        let plain = ThemeFonts::read(theme.root(), None);
+        let plain = ThemeFonts::read(theme, None);
         assert_eq!(plain.font("minorEastAsia"), None);
         assert_eq!(plain.font("other"), None);
+        for broken in [&b"<a:theme/>"[..], b"fontScheme", b"<a:fontScheme", b"\xff"] {
+            assert!(ThemeFonts::read(broken, Some(broken)).is_empty());
+        }
     }
 }

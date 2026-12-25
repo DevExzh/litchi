@@ -4,9 +4,9 @@
 //! runs in its cells. They take effect below the paragraph's style, so they
 //! are set on the paragraphs and runs that nothing else formats.
 
-use super::cascade::{overlay_paragraph, overlay_run, paragraph_over, run_over};
+use super::cascade::{overlay_paragraph, overlay_run, paragraph_over, run_over, style_chain};
 use super::model::{Block, Document, Inline, ParaProps, RunProps, Style, StyleKind, Table};
-use super::table_format::style_chain;
+use super::table_format;
 
 #[derive(Default, PartialEq)]
 struct Text {
@@ -42,23 +42,12 @@ impl Text {
 
     /// The part that the style `index` and its parents do not set.
     fn below(&self, styles: &[Style], index: Option<usize>) -> Self {
-        let own = Self::of(styles, &chain(styles, index));
+        let own = Self::of(styles, &style_chain(styles, index));
         Self {
             paragraph: paragraph_over(&self.paragraph, &own.paragraph).minus(&own.paragraph),
             run: run_over(&self.run, &own.run).minus(&own.run),
         }
     }
-}
-
-/// A style and its parents, root first.
-fn chain(styles: &[Style], mut style: Option<usize>) -> Vec<usize> {
-    let mut chain = Vec::new();
-    while let Some(index) = style.filter(|index| chain.len() < 64 && !chain.contains(index)) {
-        chain.push(index);
-        style = styles.get(index).and_then(|style| style.based_on);
-    }
-    chain.reverse();
-    chain
 }
 
 /// Sets the text formatting of the table styles on the text of their cells.
@@ -96,7 +85,10 @@ fn blocks(document: &Document, content: &mut [Block]) {
 
 fn cells(document: &Document, table: &mut Table) {
     let styles = &document.styles;
-    let mut base = Text::of(styles, &style_chain(document, table.props.style));
+    let mut base = Text::of(
+        styles,
+        &table_format::style_chain(document, table.props.style),
+    );
     base.limit();
     let formats = base != Text::default();
     let default = styles

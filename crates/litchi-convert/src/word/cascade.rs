@@ -8,14 +8,14 @@
 //! to the paragraph's.
 
 use super::model::{
-    Defaults, Document, ListLevel, NumberingRef, ParaProps, RunProps, StyleKind, TabAlignment,
+    Defaults, Document, ListLevel, NumberingRef, ParaProps, RunProps, Style, StyleKind,
+    TabAlignment,
 };
 
-/// Overlays `over` on `base`: every property `over` sets wins. Names reuse the
-/// memory of those they replace.
+/// Overlays `over` on `base`: every property `over` sets wins.
 macro_rules! overlay {
     ($base:expr, $over:expr; $($field:ident),* $(,)?) => {
-        $( if $over.$field.is_some() { $base.$field.clone_from(&$over.$field); } )*
+        $( if $over.$field.is_some() { $base.$field = $over.$field.clone(); } )*
     };
 }
 
@@ -25,8 +25,20 @@ pub(super) fn overlay_run(base: &mut RunProps, over: &RunProps) {
         caps, small_caps, hidden, outline, shadow, emboss, imprint, no_proof, vertical,
         position, size, size_cs, color, highlight, shading, border, spacing, kerning, scale,
         right_to_left, complex_script, emphasis, special_vanish, revision);
-    overlay!(base.fonts, over.fonts; ascii, high_ansi, east_asia, complex_script, hint);
     overlay!(base.language, over.language; latin, east_asia, bidi);
+    overlay!(base.fonts, over.fonts; hint);
+    let fonts = &mut base.fonts;
+    for (base, over) in [
+        (&mut fonts.ascii, &over.fonts.ascii),
+        (&mut fonts.high_ansi, &over.fonts.high_ansi),
+        (&mut fonts.east_asia, &over.fonts.east_asia),
+        (&mut fonts.complex_script, &over.fonts.complex_script),
+    ] {
+        // Reuses the memory of the name it replaces.
+        if over.is_some() {
+            base.clone_from(over);
+        }
+    }
 }
 
 pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
@@ -47,6 +59,21 @@ pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
             base.tabs.push(*tab);
         }
     }
+}
+
+/// The style `index` and its parents, root first.
+#[inline(never)]
+pub(super) fn style_chain(styles: &[Style], mut index: Option<usize>) -> Vec<usize> {
+    let mut chain = Vec::new();
+    while let Some(current) = index.filter(|index| chain.len() < 64 && !chain.contains(index)) {
+        let Some(style) = styles.get(current) else {
+            break;
+        };
+        chain.push(current);
+        index = style.based_on;
+    }
+    chain.reverse();
+    chain
 }
 
 /// `props` with those of `base` that they do not set.
@@ -112,25 +139,6 @@ impl<'m> Cascade<'m> {
         }
     }
 
-    /// The style chain of `index`, root first.
-    fn chain(&self, index: Option<usize>) -> Vec<usize> {
-        let mut chain = Vec::new();
-        let mut current = index;
-        while let Some(style) = current {
-            if chain.contains(&style) || chain.len() > 64 {
-                break;
-            }
-            chain.push(style);
-            current = self
-                .model
-                .styles
-                .get(style)
-                .and_then(|style| style.based_on);
-        }
-        chain.reverse();
-        chain
-    }
-
     /// The list level `numbering` refers to.
     pub(super) fn level(&self, numbering: NumberingRef) -> Option<&'m ListLevel> {
         let lists = &self.model.numbering;
@@ -161,7 +169,7 @@ impl<'m> Cascade<'m> {
     fn resolve(&self, style: usize) -> Base {
         let mut defaults = self.model.defaults.clone();
         let mut unlisted: Option<ParaProps> = None;
-        for index in self.chain(Some(style)) {
+        for index in style_chain(&self.model.styles, Some(style)) {
             let style = &self.model.styles[index];
             let numbering = self.style_numbering(index);
             if let Some(numbering) = numbering {
@@ -221,7 +229,7 @@ impl<'m> Cascade<'m> {
     /// paragraph of `paragraph_style`.
     pub(super) fn run(&mut self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
         let mut effective = self.base(paragraph_style).0.run.clone();
-        for index in self.chain(props.style) {
+        for index in style_chain(&self.model.styles, props.style) {
             overlay_run(&mut effective, &self.model.styles[index].run);
         }
         overlay_run(&mut effective, props);
@@ -237,7 +245,7 @@ impl<'m> Cascade<'m> {
             return std::borrow::Cow::Borrowed(props);
         }
         let mut styled = RunProps::default();
-        for index in self.chain(props.style) {
+        for index in style_chain(&self.model.styles, props.style) {
             overlay_run(&mut styled, &self.model.styles[index].run);
         }
         overlay_run(&mut styled, props);
