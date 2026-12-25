@@ -441,3 +441,57 @@ fn nested_picture_cleanup_and_unreadable_references() {
         assert_eq!(out.has_file("Pictures/a.png").unwrap(), damaged);
     }
 }
+
+#[test]
+fn contradicting_placement_keys_skip_one_and_apply_the_rest() {
+    let file = package("style:wrap=\"parallel\"", &frame("<text:p>a</text:p>"));
+    for (first, second, skipped) in [
+        (("hAlign", "left"), ("HPosition", "1cm"), "HPosition"),
+        (("VPosition", "1cm"), ("vAlign", "top"), "VPosition"),
+        (("anchor", "false"), ("wRap", "none"), "wRap"),
+        (("behindText", "true"), ("wrap", "square"), "behindText"),
+        (("wRap", "behind"), ("behindText", "false"), "wRap"),
+    ] {
+        for props in [
+            [first, second, ("width", "5cm")],
+            [("width", "5cm"), second, first],
+        ] {
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let result = file.batch_with([&set(BOX, &props)], &options).unwrap();
+                let ItemResult::Applied(item) = &result.value()[0] else {
+                    panic!("{props:?}")
+                };
+                assert_eq!(item.warnings[0].property_wire(), Some(skipped));
+                assert_eq!(value(result.file(), BOX, "width"), "5cm");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_batch_can_return_every_value_to_the_present_one() {
+    let file = package("style:wrap=\"parallel\"", &frame("<text:p>old</text:p>"));
+    for (key, other, held) in [
+        ("text", "x\ny", "old"),
+        ("width", "9cm", "3cm"),
+        ("height", "9cm", "2cm"),
+        ("wrap", "none", "square"),
+        ("anchor", "false", "true"),
+        ("relativeHeight", "7", "1"),
+        ("alt", "label", ""),
+    ] {
+        let start = file.set(BOX, Props::from_wire([(key, held)])).unwrap();
+        for extra in [None, Some(("text", "old")), Some(("width", "3cm"))] {
+            let item = |v| {
+                let mut props = vec![(key, v)];
+                props.extend(extra.filter(|(k, _)| *k != key));
+                set(BOX, &props)
+            };
+            let result = start
+                .batch(&[item(other), item(held)], BatchMode::Atomic)
+                .unwrap();
+            assert_eq!(value(result.file(), BOX, key), held, "{key} {extra:?}");
+        }
+    }
+}

@@ -197,6 +197,7 @@ fn prepare(
     let mut alias_layer = None;
     let mut source = None;
     let mut size = [None, None];
+    let mut offsets = [None; 2];
     let mut bytes = 0usize;
     for (key, v) in props.iter() {
         let supplied = key.as_str();
@@ -322,6 +323,7 @@ fn prepare(
                 }
             },
             (10 | 11, Coerced::Length(n)) => {
+                offsets[i - 10] = Some(supplied);
                 if !equal {
                     let (offset, mode, absolute) = AXES[i - 10];
                     assign(&mut result, offset, odf_length(n));
@@ -367,9 +369,10 @@ fn prepare(
         )
         .with_property_wire(key));
     }
-    for (a, b) in [(8, 10), (9, 11)] {
-        if seen & (1 << a) != 0 && seen & (1 << b) != 0 {
-            return Err(wrong(spec::PICTURE_PROPS[b].name));
+    for (axis, offset) in offsets.into_iter().enumerate() {
+        // An alignment and an offset set the same position.
+        if let Some(key) = offset.filter(|_| seen & (1 << (8 + axis)) != 0) {
+            return Err(unsupported(key));
         }
     }
     if result.properties.iter().any(|(key, raw)| {
