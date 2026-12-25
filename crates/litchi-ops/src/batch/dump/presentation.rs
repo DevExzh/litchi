@@ -212,6 +212,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                             "autoFit",
                             "fontScale",
                             "lnSpcReduction",
+                            "textWarp",
+                            "textFill",
+                            "textOutline",
+                            "textOutline.color",
+                            "textOutline.width",
                             "lineDash",
                             "lineCap",
                             "lineJoin",
@@ -283,7 +288,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 &shape,
                 ElementKind::Shape,
                 Command::Add,
-                &["text"],
+                // The outline names its color and width.
+                &["text", "textOutline.color", "textOutline.width"],
             )?;
             out.add(&path, ElementKind::Shape, props);
             count += 1;
@@ -420,6 +426,19 @@ fn shape_props(
     #[cfg(feature = "pptx")]
     let format = format.for_pptx_dump(kind, &mut _omitted.paint);
     let props = out.props_from(node, kind, command, exclude, Some(format))?;
+    #[cfg(feature = "pptx")]
+    if !_omitted.paint
+        && let Some(paragraphs) = node
+            .as_pptx()
+            .and_then(|shape| shape.cached_shape_paragraphs())
+    {
+        // A gradient or outline of the glyphs with more than its keys say.
+        _omitted.paint = paragraphs
+            .iter()
+            .flat_map(|paragraph| &paragraph.runs)
+            .filter_map(|run| run.properties.paint.as_ref())
+            .any(|paint| paint.partial);
+    }
     #[cfg(feature = "pptx")]
     if !_omitted.paragraphs
         && let Some(paragraphs) = node

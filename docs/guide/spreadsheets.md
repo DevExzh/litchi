@@ -15,7 +15,10 @@ Before sharing an edited XLS workbook, see
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
-properties.
+properties. ODS formulas use the OpenFormula syntax, with `;` between
+arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`. A reference written as
+`Sheet2!B1` is converted if the workbook has that sheet and no named range of
+the same name; otherwise `!` is the intersection of two ranges.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
@@ -106,6 +109,11 @@ name. Set `showRowStripes`, `showColumnStripes`, `showFirstColumn` and
 A value set in a heading cell of a table also renames its column. Headings
 are text, must differ from each other and cannot be cleared. A heading
 that a formula uses cannot be changed before that formula.
+
+Set `ref` on an existing table to move or resize it. If its first cell
+changes, the new header cells name the columns, and formulas in those cells
+become text. `headerRow=true` shows a hidden header row again. The column
+names then return to their cells, which must be empty or hold these names.
 
 Remove a table such as `/Sheet1/table[1]` to turn it back into ordinary
 cells. References to the table in formulas prevent its removal.
@@ -255,6 +263,8 @@ the number of such rows.
   Use `blanks=true` or `nonBlanks=true` to test for empty cells.
 - `notEquals` and `doesNotContain` also show empty cells. Add a second
   condition to hide them: `["and","notEquals=Red","nonBlanks=true"]`.
+- Text matches such as `contains` do not find numbers. A formula with an
+  empty text as its result, such as `=""`, counts as blank.
 - Give dates as serial numbers: `criteria0.gte=45296` for 2024-01-05.
 
 Read back `criteria0`, `criteria1` and so on. A single condition uses

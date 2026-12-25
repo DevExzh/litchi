@@ -222,13 +222,28 @@ impl Xlsx {
         {
             check_grid_limits(positions.len(), limits)?;
             self.check_source()?;
-            let mut edit = edit_with_snapshot_limit(&source, budget)?;
+            // The pivot tables of a sheet go with it, and so do their caches.
+            let pivots = source
+                .remove_sheet_pivots(
+                    &positions,
+                    super::feature_write::part_edit_options(&source, budget),
+                )
+                .map_err(native_error)?;
+            let changed = pivots.diagnostics().changed();
+            let base = if changed { pivots.package() } else { &source };
+            let mut edit = edit_with_snapshot_limit(base, budget)?;
             for position in positions {
                 edit.remove(position)
                     .map_err(native_error)?
                     .ok_or_else(|| not_found("the XLSX sheet was not available for removal"))?;
             }
-            edit.commit().map_err(native_error)?
+            let native = edit.commit().map_err(native_error)?;
+            if changed {
+                let (target, patch) = native.into_parts();
+                let bytes = patch.retained_bytes();
+                return self.publish_with_limit(source, target, true, bytes, budget);
+            }
+            native
         } else {
             let cells = super::write::admit_targets(
                 self,

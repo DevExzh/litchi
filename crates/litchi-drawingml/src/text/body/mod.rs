@@ -5,6 +5,7 @@
 //! semantics while this module owns the reusable body model, its reader
 //! ([`reader`]) and its writer ([`writer`]).
 
+mod glyph;
 mod model;
 pub mod raw;
 pub mod reader;
@@ -15,7 +16,7 @@ pub mod writer;
 mod tests;
 
 pub use model::{
-    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, Hyperlink, Insets, Panose,
-    Paragraph, ParagraphProperties, Picture, Properties, Run, RunKind, RunProperties, Spacing,
-    TabStop, TextFill,
+    Body, Bullet, BulletColor, BulletFont, BulletSize, Field, Font, GlyphOutline, GlyphPaint,
+    Hyperlink, Insets, Panose, Paragraph, ParagraphProperties, Picture, Properties, Run, RunKind,
+    RunProperties, Spacing, TabStop, TextFill,
 };

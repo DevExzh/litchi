@@ -9,6 +9,7 @@
 //! their working document; publishing the candidate only after the complete
 //! call succeeds keeps the canonical transaction failure-atomic.
 
+mod connector;
 mod slides;
 
 use super::{Error as PackageError, OpenOptions, Package};
@@ -781,6 +782,50 @@ impl Edit {
         })
     }
 
+    /// Copy finished shapes from the first slides of other presentations in
+    /// one edit: the first shape goes to the first of `copies`, and so on.
+    /// Returns their stacking positions.
+    ///
+    /// The shapes must stand alone. Their fonts, scheme colors and pictures
+    /// are taken by number from this presentation.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous drawings, exhausted shape IDs, positions out of
+    /// range, a different number of shapes and changes to signed files.
+    pub fn copy_shapes(
+        &mut self,
+        donors: &[Package],
+        copies: &[slide_order::ShapeCopy],
+    ) -> Result<Vec<Position>> {
+        let mut snapshots = Vec::with_capacity(donors.len());
+        for donor in donors {
+            snapshots.push(slide_order::Snapshot::from_bytes_with_options(
+                donor.to_encrypted_bytes().map_err(Error::Package)?,
+                open_options(donor),
+            )?);
+        }
+        self.stage(copies.len(), |inner| inner.copy_shapes(&snapshots, copies))
+    }
+
+    /// Make the shapes that follow for a slide of another presentation, which
+    /// takes them with [`Self::copy_shapes`]. They have the fonts, colors and
+    /// inherited styles of that slide, and their changes share one user edit.
+    ///
+    /// # Errors
+    ///
+    /// As for any change, when the source cannot be edited.
+    pub fn draft_shapes_for(
+        &mut self,
+        presentation: &crate::Presentation,
+        slide: Position,
+    ) -> Result<()> {
+        self.stage(0, |inner| {
+            inner.draft_for(presentation.clone(), slide);
+            Ok(())
+        })
+    }
+
     /// Append a text box or preset shape to an existing slide. The returned
     /// target counts all direct slide shapes. Text uses carriage returns
     /// between paragraphs and is stored in the shape's own text box.
@@ -1338,6 +1383,26 @@ impl Edit {
         shape_text: bool,
         operation: impl FnOnce(&mut slide_order::Transaction) -> slide_order::Result<T>,
     ) -> Result<T> {
+        let mut operation = Some(operation);
+        let mut result = None;
+        self.stage_one(charge, shape_text, &mut |inner| {
+            if let Some(operation) = operation.take() {
+                result = Some(operation(inner)?);
+            }
+            Ok(())
+        })?;
+        result
+            .ok_or_else(|| Error::Package(PackageError::Corrupted("a PPT edit did not run".into())))
+    }
+
+    /// The part of [`Self::stage_with`] that all operations share, compiled
+    /// once.
+    fn stage_one(
+        &mut self,
+        charge: usize,
+        shape_text: bool,
+        operation: &mut dyn FnMut(&mut slide_order::Transaction) -> slide_order::Result<()>,
+    ) -> Result<()> {
         ensure_source_version(&self.package, self.expected_source)?;
         self.reserve_operations(charge)?;
         // On the first stage the freshly initialized transaction is already
@@ -1355,7 +1420,7 @@ impl Edit {
         // Check the retained source even when the native operation failed.
         // A source change must never be hidden by a later semantic refusal.
         ensure_source_version(&self.package, self.expected_source)?;
-        let result = result.map_err(Error::from)?;
+        result.map_err(Error::from)?;
         self.inner = Some(candidate);
         self.operation_count = self
             .operation_count
@@ -1365,7 +1430,7 @@ impl Edit {
                 observed: usize::MAX,
                 maximum: self.options.max_operations,
             })?;
-        Ok(result)
+        Ok(())
     }
 
     fn reserve_operations(&self, charge: usize) -> Result<()> {

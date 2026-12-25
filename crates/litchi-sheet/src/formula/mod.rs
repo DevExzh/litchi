@@ -9,8 +9,11 @@
 //! resolved against their cell before they enter the tree.
 
 pub mod functions;
+mod origin;
 pub mod text;
 mod tree;
+
+pub use origin::{rebase, rule_origin};
 
 /// The largest zero-based row of an Excel 2007+ worksheet.
 pub const MAX_ROW: u32 = crate::ROWS - 1;

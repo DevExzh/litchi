@@ -3,13 +3,14 @@
 //! inherited fields and frame capabilities do not change that domain.
 
 use super::{
-    SHAPE_FIELDS, SHAPE_WRITE_ALIASES, SHAPE_WRITE_COUNT, ShapeSetter, shape_write_entries,
+    SHAPE_ALIAS_COUNT, SHAPE_FIELDS, SHAPE_WRITE_ALIASES, SHAPE_WRITE_COUNT, ShapeSetter,
+    shape_write_entries,
 };
 use crate::node::spec::PropSpec;
 use crate::registry::{Access, Entry, PropertyIndex, Table};
 
 pub(in crate::format::pptx) struct ShapeIndex {
-    index: PropertyIndex<SHAPE_WRITE_COUNT, 10>,
+    index: PropertyIndex<SHAPE_WRITE_COUNT, SHAPE_ALIAS_COUNT>,
     access: [Access<ShapeSetter>; SHAPE_WRITE_COUNT],
 }
 

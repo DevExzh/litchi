@@ -9,12 +9,13 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_drawingml::geom::Preset;
 use litchi_pptx::opened::{
-    DrawingFormat, ShapePropertiesReplacement, TextAssignment, TextProperties, TextTarget,
+    DrawingFormat, MediaPlaybackChange, ShapePropertiesReplacement, TextAssignment, TextProperties,
+    TextTarget,
 };
 use litchi_pptx::shape::owned::Handle;
 
 use super::node::Item;
-use super::spec::{DrawingKey, Kind};
+use super::spec::{DrawingKey, Kind, Playback};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
 use super::{Nav, Pptx};
@@ -37,6 +38,7 @@ enum Field {
     Site(usize),
     Side(usize),
     Drawing(DrawingKey),
+    Playback(Playback),
 }
 
 const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
@@ -57,6 +59,16 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     // diagram's size comes from its cached drawing; PowerPoint recomputes the
     // frame extent from those, so only their position is editable here.
     let sized = bounds && !matches!(kind, Kind::Table | Kind::SmartArt);
+    if matches!(kind, Kind::Audio | Kind::Video | Kind::Media)
+        && let Some((key, constraint, clear)) = super::spec::playback(key)
+    {
+        return Some(Entry {
+            spec,
+            access: Access::SetAndAdd(Field::Playback(key)),
+            constraint,
+            clear,
+        });
+    }
     let field = if eq(key, "name") && !matches!(kind, Kind::Table | Kind::Picture) {
         Field::Name
     } else if eq(key, "alt") && !matches!(kind, Kind::Picture) {
@@ -197,6 +209,7 @@ struct FrameValues {
     drawing: DrawingFormat,
     preset: Option<Preset>,
     connections: Connections,
+    playback: MediaPlaybackChange,
 }
 
 impl FrameValues {
@@ -222,6 +235,7 @@ impl FrameValues {
             (Field::Alt, None) => self.alt = Some(None),
             (Field::KeepAspect, Some(Scalar::Bool(flag))) => self.keep_aspect = Some(flag),
             (Field::Axis(i), Some(Scalar::Length(v))) => self.axes[i] = Some(v.emu()),
+            (Field::Playback(k), v) => k.stage(&mut self.playback, v)?,
             (Field::Drawing(k), v) => k.stage(&mut self.drawing, v)?,
             (Field::Preset, Some(Scalar::Token(v))) => {
                 self.preset = Some(
@@ -267,7 +281,7 @@ impl Pptx {
         super::write::request::Request::for_add(Kind::Connector, node.props(), limits)?;
         let mut values = FrameValues::default();
         for (key, value) in node.props().iter() {
-            let wire = super::write::request::connector_key(key.as_str());
+            let wire = super::write::request::frame_key(key.as_str());
             let field = Kind::Connector
                 .spec()
                 .props
@@ -293,6 +307,7 @@ impl Pptx {
             mut drawing,
             preset,
             connections,
+            playback: _,
         } = values;
         drawing.validate()?;
         let slide = slide.position as usize;
@@ -400,7 +415,7 @@ impl Pptx {
         let mut rest = Props::new();
         let mut seen = 0_u128;
         for (key, value) in props.iter() {
-            let wire = super::write::request::connector_key(key.as_str());
+            let wire = super::write::request::frame_key(key.as_str());
             let Some((index, field)) = table
                 .iter()
                 .enumerate()
@@ -430,6 +445,7 @@ impl Pptx {
             drawing,
             preset,
             connections,
+            playback,
         } = values;
         if seen == 0 {
             return Ok(None);
@@ -676,6 +692,11 @@ impl Pptx {
                         )],
                     )
                     .map_err(unavailable)?;
+            }
+            if playback != MediaPlaybackChange::default() {
+                native
+                    .set_media_playback(slide, shape.get(), &playback)
+                    .map_err(|e| super::media::playback_error(e, props))?;
             }
         }
         let mut next = file.commit_native(source, native)?;

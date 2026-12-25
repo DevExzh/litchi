@@ -9,6 +9,8 @@ use litchi_ops::{BatchItem, BatchMode, Code, File, NewNode, OpenOptions, Placeme
 
 #[path = "ppt_slide_add/bulk.rs"]
 mod bulk;
+#[path = "ppt_slide_add/drawings.rs"]
+mod drawings;
 #[path = "ppt_slide_add/dump.rs"]
 mod dump;
 #[path = "ppt_slide_add/placement.rs"]

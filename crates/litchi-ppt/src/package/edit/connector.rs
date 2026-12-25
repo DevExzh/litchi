@@ -1,0 +1,31 @@
+//! Connector attachments and direct drawing removal.
+use super::{Edit, Position, Result, Target};
+use crate::slide_order::ConnectionSite;
+
+impl Edit {
+    /// Bind the two ends of a connector to shape IDs on its slide.
+    /// A missing end is free. Optional x, y, width and height in master
+    /// units and mirror flags override the calculated frame.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an ambiguous drawing, absent target or unrepresentable anchor.
+    pub fn set_connector(
+        &mut self,
+        target: Target,
+        ends: [Option<(u32, ConnectionSite)>; 2],
+        axes: [Option<i32>; 4],
+        flips: [Option<bool>; 2],
+    ) -> Result<()> {
+        self.stage(1, |edit| edit.connect(target, ends, axes, flips))
+    }
+
+    /// Remove a direct line, connector or text shape and its solver rules.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing drawing or dependencies that would dangle.
+    pub fn remove_drawing(&mut self, slide: Position, id: u32) -> Result<()> {
+        self.stage(1, |edit| edit.remove_drawing(slide, id))
+    }
+}

@@ -4,7 +4,9 @@ use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, PackURI, Part as _};
 
 use super::{Edit, invalid};
+use crate::opened::{TextAssignment, TextProperties, TextTarget};
 use crate::{Error, Result};
+use litchi_core::Position;
 
 fn refuse(reason: &'static str) -> Error {
     Error::refused(
@@ -15,6 +17,51 @@ fn refuse(reason: &'static str) -> Error {
 }
 
 impl Edit {
+    /// Format every paragraph and run of the notes of one checked slide: the
+    /// body placeholder of its notes page. Returns whether bytes changed.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a slide without a notes page or a page without a body
+    /// placeholder, and fails as [`Self::set_notes_text_properties`] does.
+    pub fn set_notes_text_format<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        properties: TextProperties<'_>,
+    ) -> Result<bool> {
+        let slide = slide.into();
+        let selected = self.resolve_slide(slide.clone())?;
+        let shape = self.notes_body(&selected.part_name)?;
+        let edit = TextAssignment::new(TextTarget::Shape { shape }, properties);
+        Ok(self.set_notes_text_properties(slide, &[edit])? > 0)
+    }
+
+    /// The position of the body placeholder on the notes page of the slide
+    /// part `slide`.
+    fn notes_body(&self, slide: &PackURI) -> Result<Position> {
+        let presentation = self.source_ref()?.presentation_name.clone();
+        let notes = crate::notes::load_snapshot_with_limits(
+            &self.working,
+            &presentation,
+            self.notes_limits(),
+        )?;
+        let Some(note) = (notes.as_ref())
+            .and_then(|notes| (notes.slides().iter()).find(|n| n.owner() == slide.as_str()))
+        else {
+            return Err(refuse("the slide has no notes page"));
+        };
+        let scene = crate::shape::Scene::read(note.xml(), self.semantic_limits().shape())?;
+        scene
+            .iter()
+            .position(|shape| {
+                shape
+                    .placeholder()
+                    .is_some_and(|p| p.kind() == Some("body"))
+            })
+            .map(Position::new)
+            .ok_or_else(|| refuse("the notes page has no body placeholder"))
+    }
+
     /// Stage a new notes slide for the slide part `slide` holding `text`,
     /// related to the presentation's notes master exactly as `PowerPoint`
     /// wires one: notes slide → slide and → notes master, slide → notes

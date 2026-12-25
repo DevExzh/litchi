@@ -50,7 +50,11 @@ impl Grid<'_> {
             let object = path
                 .strip_suffix("/content.xml")
                 .filter(|object| !object.contains('/') && self.remains(object, false));
-            if path.ends_with('/') || !macros && object.is_none() {
+            // The lists of libraries and modules name no sheet.
+            let index = ["-lc.xml", "-lb.xml"]
+                .iter()
+                .any(|end| lower.ends_with(end));
+            if path.ends_with('/') || macros && index || !macros && object.is_none() {
                 continue;
             }
             let bytes = package.get_file(&path)?;
@@ -59,7 +63,9 @@ impl Grid<'_> {
             };
             if !macros {
                 self.check_chart(xml, &format!("'{path}'"))?;
-            } else if self.mentioned(xml) {
+            } else if lower.starts_with("basic/") && self.in_code(xml)
+                || !lower.starts_with("basic/") && self.mentioned(xml)
+            {
                 self.allow(Some(format!("a macro in '{path}'")))?;
             }
         }
@@ -111,11 +117,35 @@ impl Grid<'_> {
         let sheet = &self.spans[self.table];
         [&self.xml[..sheet.start], &self.xml[sheet.end..]]
             .iter()
-            .any(|text| contains(text, name, quoted))
+            .any(|text| contains(text, name, quoted, &[]))
     }
 
     fn mentioned(&self, text: &str) -> bool {
-        contains(text, &escape_xml(self.sheet), false) || contains(text, self.sheet, false)
+        self.mentioned_except(text, &[])
+    }
+
+    /// Whether the code of Basic modules names the sheet. The names of
+    /// libraries and procedures are other names.
+    fn in_code(&self, xml: &str) -> bool {
+        self.mentioned_except(
+            xml,
+            &[
+                "Sub ",
+                "Function ",
+                "sub ",
+                "function ",
+                "library-embedded ooo:name=\"",
+                "library-linked ooo:name=\"",
+            ],
+        )
+    }
+
+    /// Whether the text names the sheet other than right after one of
+    /// `others`.
+    #[inline(never)]
+    fn mentioned_except(&self, text: &str, others: &[&str]) -> bool {
+        contains(text, &escape_xml(self.sheet), false, others)
+            || contains(text, self.sheet, false, others)
     }
 
     /// Follow the references outside the removed sheet, or tell which one
@@ -145,9 +175,10 @@ impl Grid<'_> {
             if !calc && s.namespace.as_deref() != Some(CHART) {
                 continue;
             }
-            if s.namespace.as_deref() == Some(OFFICE)
-                && matches!(s.local.as_str(), "scripts" | "event-listeners")
-                && self.mentioned(&xml[s.start..s.end])
+            // An event names a library, a module and a procedure.
+            if is_element(s, OFFICE, "scripts") && self.in_code(&xml[s.start..s.end])
+                || is_element(s, OFFICE, "event-listeners")
+                    && xml[s.start..s.end].contains(&format!(".{}.", escape_xml(self.sheet)))
             {
                 return Ok(Some("a macro".to_owned()));
             }
@@ -245,7 +276,7 @@ impl Grid<'_> {
             .filter(|name| escape_xml(name) == *name)
             .is_some_and(|name| {
                 let own = s.start..s.tag_end;
-                let elsewhere = |text: &str| contains(text, &name, true);
+                let elsewhere = |text: &str| contains(text, &name, true, &[]);
                 let sheet = &self.spans[self.table];
                 !elsewhere(&self.xml[..own.start])
                     && !elsewhere(&self.xml[own.end..sheet.start.max(own.end)])
@@ -256,7 +287,8 @@ impl Grid<'_> {
 
 /// Whether text contains a name that is not part of a longer word, or, if
 /// `quoted`, a whole attribute value.
-fn contains(text: &str, name: &str, quoted: bool) -> bool {
+#[inline(never)]
+fn contains(text: &str, name: &str, quoted: bool, others: &[&str]) -> bool {
     let (text, name) = (text.as_bytes(), name.as_bytes());
     !name.is_empty()
         && text.windows(name.len()).enumerate().any(|(at, found)| {
@@ -269,5 +301,8 @@ fn contains(text: &str, name: &str, quoted: bool) -> bool {
                         !(near.is_ascii_alphanumeric() || near == b'_' || !near.is_ascii())
                     }
                 })
+                && !others
+                    .iter()
+                    .any(|other| text[..at].ends_with(other.as_bytes()))
         })
 }

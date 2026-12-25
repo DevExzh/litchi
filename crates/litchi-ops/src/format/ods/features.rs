@@ -612,6 +612,18 @@ pub(super) fn unquote(text: &str) -> String {
         .map_or_else(|| text.to_owned(), |inner| inner.replace("\"\"", "\""))
 }
 
+/// The rectangles of ODF addresses; what is no address of cells is left out.
+#[inline(never)]
+pub(super) fn rectangles(addresses: &[String]) -> Vec<(u32, u32, u32, u32)> {
+    let mut rectangles = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        if let Some((_, rectangle)) = sf::parse_address(address) {
+            rectangles.push(rectangle);
+        }
+    }
+    rectangles
+}
+
 impl Rule {
     fn new(kind: CfKind) -> Self {
         Self {
@@ -639,8 +651,33 @@ impl Rule {
                 period: PERIODS.iter().position(|(_, held)| *held == date.date),
                 ..Self::new(CfKind::TimePeriod)
             },
-            cf::Rule::Condition(condition) => Self::condition(&condition.condition)?,
+            cf::Rule::Condition(condition) => {
+                let mut rule = Self::condition(&condition.condition)?;
+                rule.restate(condition.base_cell_address.as_ref(), format);
+                rule
+            },
         })
+    }
+
+    /// State the formulas for the corner of the box around all areas when
+    /// the file counts them from another cell, as LibreOffice does.
+    fn restate(&mut self, base: Option<&String>, format: &cf::Format) {
+        let Some(&[(row, column, ..)]) = base.map(std::slice::from_ref).map(rectangles).as_deref()
+        else {
+            return;
+        };
+        let from = (row, column);
+        let areas = rectangles(&format.target_range_addresses);
+        let to = litchi_sheet::formula::rule_origin(areas.iter().map(|area| (area.0, area.1)));
+        let Some(to) = to.filter(|to| *to != from) else {
+            return;
+        };
+        let formulas = self.values.iter_mut().chain(&mut self.formula);
+        for formula in formulas {
+            if let Some(text) = crate::format::workbook::rule_cell::restate(formula, from, to) {
+                *formula = text;
+            }
+        }
     }
 
     /// The projection of a `calcext:condition` value.

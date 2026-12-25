@@ -1801,3 +1801,6 @@ mod sheet_ranges;
 
 #[path = "ods_unified_write/whitespace.rs"]
 mod whitespace;
+
+#[path = "ods_unified_write/formulas.rs"]
+mod formulas;

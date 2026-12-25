@@ -14,6 +14,10 @@ use litchi_docx::{
     header_footer::Role,
 };
 
+/// The picture of a watermark that has one; the inner value is missing when
+/// its part cannot be found.
+type Picture = Option<Option<std::sync::Arc<Vec<u8>>>>;
+
 const fn key(name: &'static str, index: u8) -> Entry<u8> {
     let mut spec = PropSpec::new(
         name,
@@ -68,9 +72,11 @@ fn resolve_color(value: &str) -> Option<String> {
     }
 }
 
-fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
+/// The watermark of the first header from story `start` on that has one, with
+/// the index of its story and the name of its part.
+fn find(docx: &Docx, start: usize) -> Result<Option<(WatermarkShape, usize, &str)>> {
     for (index, story) in parts::stories(docx)?.iter().enumerate() {
-        if story.part().role() != Role::Header {
+        if index < start || story.part().role() != Role::Header {
             continue;
         }
         let xml = parts::story_xml(docx, index)?;
@@ -85,14 +91,14 @@ fn first(docx: &Docx) -> Result<Option<(WatermarkShape, &str)>> {
         }
         if let Some(mut mark) = WatermarkShape::first(&xml)? {
             mark.color = mark.color.as_deref().and_then(resolve_color);
-            return Ok(Some((mark, story.part().name())));
+            return Ok(Some((mark, index, story.part().name())));
         }
     }
     Ok(None)
 }
 
 pub(super) fn read(docx: &Docx) -> Result<Option<WatermarkShape>> {
-    Ok(first(docx)?.map(|(shape, _)| shape))
+    Ok(find(docx, 0)?.map(|(shape, ..)| shape))
 }
 
 pub(super) fn value<'a>(mark: &WatermarkShape, index: usize) -> Option<Value<'a>> {
@@ -295,23 +301,45 @@ impl Docx {
         edit.commit(self)
     }
 
-    pub(crate) fn dump_watermark(&self) -> Result<Option<Props<'static>>> {
-        let Some((mark, part)) = first(self)? else {
+    /// The next watermark from story `next` on, with its picture in place of
+    /// the relationship, which each header names on its own.
+    #[inline(never)]
+    fn next_watermark(&self, next: &mut usize) -> Result<Option<(WatermarkShape, Picture)>> {
+        let Some((mut mark, index, part)) = find(self, *next)? else {
             return Ok(None);
         };
+        *next = index + 1;
+        let Some(id) = mark.image_id.take() else {
+            return Ok(Some((mark, None)));
+        };
+        // Every dump has the owning package by now.
+        let package = match self.owner() {
+            DocxOwner::Eager(package) => package.clone(),
+            DocxOwner::Source(package) => self.promoted(package)?,
+        };
+        let picture = package.related_part_payload(Some(part), &id)?;
+        Ok(Some((mark, Some(picture))))
+    }
+
+    /// The first watermark, and whether another header has a different one.
+    pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
+        let mut next = 0;
+        let Some(first) = self.next_watermark(&mut next)? else {
+            return Ok(None);
+        };
+        let mut others = false;
+        while !others && let Some(other) = self.next_watermark(&mut next)? {
+            others = other != first;
+        }
+        let (mark, picture) = first;
+        let is_picture = picture.is_some();
         let mut props = Props::new();
         for (i, spec) in PROPS.iter().enumerate() {
             if let Some(v) = value(&mark, i) {
                 props.push(Key::wire(spec.name), v.to_string())
             }
         }
-        if let Some(id) = &mark.image_id {
-            // Every dump has the owning package by now.
-            let package = match self.owner() {
-                DocxOwner::Eager(package) => package.clone(),
-                DocxOwner::Source(package) => self.promoted(package)?,
-            };
-            let bytes = package.related_part_payload(Some(part), id)?;
+        if let Some(bytes) = picture {
             let bytes = bytes.ok_or_else(unsupported)?;
             use base64::Engine as _;
             if bytes.len() > 1024 * 1024 {
@@ -321,7 +349,7 @@ impl Docx {
             base64::engine::general_purpose::STANDARD.encode_string(bytes.as_slice(), &mut uri);
             props.push(Key::wire("image"), uri);
         }
-        prepare(&props, Operation::Add, mark.image_id.is_some())?;
-        Ok(Some(props))
+        prepare(&props, Operation::Add, is_picture)?;
+        Ok(Some((props, others)))
     }
 }

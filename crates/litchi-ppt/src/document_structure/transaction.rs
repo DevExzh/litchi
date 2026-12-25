@@ -386,46 +386,59 @@ impl Transaction {
         position: usize,
         present: bool,
     ) -> Result<()> {
+        self.set_slides_non_outline_data(&[position], present)
+    }
+
+    /// As [`Self::set_slide_non_outline_data`], for many slides in one
+    /// candidate.
+    pub(crate) fn set_slides_non_outline_data(
+        &mut self,
+        positions: &[usize],
+        present: bool,
+    ) -> Result<()> {
         const NON_OUTLINE_DATA_FLAG: u32 = 1 << 2;
 
-        let slide = self
-            .slides()?
-            .get(position)
-            .copied()
-            .ok_or_else(|| Error::InvalidFormat("slide position is out of range".into()))?;
-        let before = slide.flags() & NON_OUTLINE_DATA_FLAG != 0;
-        if before == present {
+        let slides = self.slides()?;
+        let mut changed = Vec::with_capacity(positions.len());
+        for &position in positions {
+            let slide = slides
+                .get(position)
+                .ok_or_else(|| Error::InvalidFormat("slide position is out of range".into()))?;
+            if (slide.flags() & NON_OUTLINE_DATA_FLAG != 0) != present {
+                changed.push((position, slide.child_index()));
+            }
+        }
+        if changed.is_empty() {
             return Ok(());
         }
         let list_index = validation::list_index(&self.candidate, 0)?
             .ok_or_else(|| Error::InvalidFormat("the presentation slide list is absent".into()))?;
         let mut candidate = self.candidate.clone();
-        let atom = candidate.children[list_index]
-            .children
-            .get_mut(slide.child_index())
-            .ok_or_else(|| Error::Corrupted("slide reference index is inconsistent".into()))?;
-        if atom.record_type != RecordType::SlidePersistAtom || atom.data.len() != 20 {
-            return Err(Error::Corrupted(
-                "slide reference is not a fixed-width SlidePersistAtom".into(),
-            ));
+        for &(_, child) in &changed {
+            let atom = candidate.children[list_index]
+                .children
+                .get_mut(child)
+                .ok_or_else(|| Error::Corrupted("slide reference index is inconsistent".into()))?;
+            if atom.record_type != RecordType::SlidePersistAtom || atom.data.len() != 20 {
+                return Err(Error::Corrupted(
+                    "slide reference is not a fixed-width SlidePersistAtom".into(),
+                ));
+            }
+            // The flag is in the low byte of the flags.
+            if present {
+                atom.data[4] |= NON_OUTLINE_DATA_FLAG as u8;
+            } else {
+                atom.data[4] &= !NON_OUTLINE_DATA_FLAG as u8;
+            }
         }
-        let mut flags = u32::from_le_bytes(
-            atom.data[4..8]
-                .try_into()
-                .map_err(|_error| Error::Corrupted("slide flags are truncated".into()))?,
-        );
-        if present {
-            flags |= NON_OUTLINE_DATA_FLAG;
-        } else {
-            flags &= !NON_OUTLINE_DATA_FLAG;
-        }
-        atom.data[4..8].copy_from_slice(&flags.to_le_bytes());
         self.publish_candidate(candidate)?;
-        self.changes.push(Change::SlideNonOutlineDataChanged {
-            position,
-            before,
-            after: present,
-        });
+        for (position, _) in changed {
+            self.changes.push(Change::SlideNonOutlineDataChanged {
+                position,
+                before: !present,
+                after: present,
+            });
+        }
         Ok(())
     }
 

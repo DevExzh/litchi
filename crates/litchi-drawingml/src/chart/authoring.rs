@@ -504,6 +504,8 @@ pub struct Spec {
     category_axis_title: Option<String>,
     value_axis_title: Option<String>,
     binding: Binding,
+    /// The first bound column holds the X values of every series.
+    shared_x: bool,
     appearance: Appearance,
     series_kinds: Vec<Kind>,
     pub(super) extended_text: Option<Box<super::chartex::TextSettings>>,
@@ -567,6 +569,7 @@ impl Spec {
             category_axis_title: None,
             value_axis_title: None,
             binding: Binding::Literal,
+            shared_x: false,
             appearance: Appearance::default(),
             series_kinds: Vec::new(),
             extended_text: None,
@@ -801,6 +804,17 @@ impl Spec {
     #[must_use]
     pub fn with_binding(mut self, binding: Binding) -> Self {
         self.binding = binding;
+        self
+    }
+
+    /// Bind a scatter or bubble chart to a plain table: its first column holds
+    /// the X values of every series and each following column the values of one
+    /// series, as Excel reads a selected range. Bubble sizes repeat the values.
+    /// Without this, [`Binding::Sheet`] refers to the [`Spec::sheet_layout`]
+    /// columns. Other charts already read a table this way.
+    #[must_use]
+    pub const fn with_shared_x(mut self) -> Self {
+        self.shared_x = true;
         self
     }
 
@@ -1420,14 +1434,18 @@ impl Spec {
                     built.explosion = appearance.explosion;
                 }
                 if self.is_xy() {
-                    let first = index * stride;
+                    let (first, y, size) = if self.shared_x {
+                        (0, index + 1, index + 1)
+                    } else {
+                        (index * stride, index * stride + 1, index * stride + 2)
+                    };
                     let x = x_values.get(..points).unwrap_or(&x_values).to_vec();
                     built.x_values = Some(self.numbers(first, x));
-                    built.y_values = Some(self.numbers(first + 1, series.values.clone()));
+                    built.y_values = Some(self.numbers(y, series.values.clone()));
                     if self.variant.kind == Kind::Bubble {
                         let data = self.sizes(index);
                         let points = data.map_or(&series.values, |(_, sizes, _)| sizes);
-                        let mut sizes = self.numbers(first + 2, points.clone());
+                        let mut sizes = self.numbers(size, points.clone());
                         if let Some((_, _, Some(reference))) = data {
                             sizes.source_ref = Some(DataSourceRef::new(reference.clone()));
                         }

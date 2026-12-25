@@ -64,6 +64,57 @@ impl ElementChange {
     }
 }
 
+/// Whether consecutive element edits share one user edit.
+#[derive(Debug, Clone, Default)]
+pub(super) enum Joined {
+    #[default]
+    No,
+    Next,
+    /// The artifact before the staged change of this number, which can take
+    /// more rewrites while it is the last one.
+    Since(Box<Snapshot>, usize),
+}
+
+impl super::Transaction {
+    /// Let the element edits that follow share one user edit, and give their
+    /// shapes the fonts and inherited styles of a slide of `model`. Each edit
+    /// is still checked by itself.
+    pub(crate) fn draft_for(&mut self, model: crate::Presentation, slide: Position) {
+        if matches!(self.joined, Joined::No) {
+            self.joined = Joined::Next;
+        }
+        self.model = Some((super::OpenedProjection(model), slide));
+    }
+
+    /// Publish and record the rewrites of one element edit.
+    pub(super) fn publish_element(&mut self, rewrites: Vec<Rewrite>) -> Result<()> {
+        let count = self.formatting.len();
+        if let (Joined::Since(base, number), Some(super::FormattingChange::Element(last))) =
+            (&self.joined, self.formatting.last_mut())
+            && *number == count
+        {
+            let mut all = last.rewrites.clone();
+            for rewrite in rewrites {
+                match all.iter_mut().find(|r| r.owner == rewrite.owner) {
+                    Some(earlier) => earlier.after = rewrite.after,
+                    None => all.push(rewrite),
+                }
+            }
+            self.working = publish(base, &all)?;
+            last.rewrites = all;
+            return Ok(());
+        }
+        let published = publish(&self.working, &rewrites)?;
+        let before = std::mem::replace(&mut self.working, published);
+        if !matches!(self.joined, Joined::No) {
+            self.joined = Joined::Since(Box::new(before), count + 1);
+        }
+        self.formatting
+            .push(super::FormattingChange::Element(ElementChange { rewrites }));
+        Ok(())
+    }
+}
+
 /// The records an element edit reads: the exact persisted bytes of the
 /// selected slide and, when requested, the live document.
 pub(crate) struct View<'a> {
@@ -278,8 +329,21 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
         )
         .into());
     }
+    // One look at the stored records of the slides serves all of them.
+    let mut stored = None;
     for rewrite in rewrites {
-        if owner_record(&published, rewrite.owner)?.as_slice() != &*rewrite.after {
+        let after = if let Owner::Slide(_) = rewrite.owner
+            && !published.has_signature
+        {
+            let editor = match &mut stored {
+                Some(editor) => editor,
+                stored => stored.insert(super::records_of(&published)?),
+            };
+            editor.persisted_record(owner_persist_id(&published, rewrite.owner)?)?
+        } else {
+            owner_record(&published, rewrite.owner)?
+        };
+        if after.as_slice() != &*rewrite.after {
             return Err(PackageError::Corrupted(
                 "PPT element record did not read back exactly".into(),
             )

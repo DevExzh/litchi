@@ -321,6 +321,8 @@ impl Xlsb {
         max_snapshot_bytes: usize,
     ) -> Result<(Commit, Path<'static>)> {
         let picture = kind == Kind::Picture;
+        let unique = effects::coalesce(props, picture)?;
+        let props = unique.as_ref().unwrap_or(props);
         let (format, rest) = Format::split(picture, Operation::Add, props, None)?;
         let props = rest.as_ref().unwrap_or(props);
         if picture {
@@ -417,6 +419,8 @@ impl Xlsb {
         let mut geometry = Geometry::default();
         let mut flips = [None; 2];
         let picture = feature.kind == Kind::Picture;
+        let unique = effects::coalesce(props, picture)?;
+        let props = unique.as_ref().unwrap_or(props);
         let unchanged = element
             .hyperlink
             .as_deref()
@@ -444,7 +448,14 @@ impl Xlsb {
                 false,
                 FileFormat::Xlsb,
                 limits,
-            )?
+            )
+            .map_err(|e| {
+                if element.has_gradient() {
+                    effects::fill_refusal(e, props)
+                } else {
+                    e
+                }
+            })?
         };
         if let Some(style) = style {
             let id = element.id.ok_or_else(|| {

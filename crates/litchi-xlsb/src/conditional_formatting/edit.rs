@@ -11,8 +11,8 @@
 //!
 //! Formula text of an authored rule (`Rule::formula_texts` with no binary
 //! formulas) is compiled with the workbook formula compiler; relative
-//! references are stored relative to the top-left cell of the first range,
-//! as the reader renders them.
+//! references are stored relative to the smallest row and column over all
+//! ranges, as the reader renders them.
 //!
 //! ```
 //! use litchi_xlsb::Package;
@@ -549,7 +549,7 @@ impl Edit {
             return Err(invalid("a rule priority is already used on the worksheet"));
         }
         let mut format = format.clone();
-        let base = first_cell(&format)?;
+        let base = origin(&format)?;
         for rule in &mut format.rules {
             if rule.formulas.is_empty() && !rule.formula_texts.is_empty() {
                 for text in &rule.formula_texts {
@@ -801,17 +801,22 @@ fn map_authoring_error(error: super::Error) -> PackageError {
     }
 }
 
-/// The top-left cell `(row, column)` of a format's first range.
-fn first_cell(format: &Formatting) -> Result<(u32, u32)> {
-    let first = format
+/// The cell `(row, column)` the relative references of a format count from:
+/// the smallest row and column over all its ranges.
+fn origin(format: &Formatting) -> Result<(u32, u32)> {
+    let mut cells = Vec::new();
+    for range in format
         .ranges
-        .first()
-        .and_then(|ranges| ranges.split_whitespace().next())
-        .ok_or_else(|| invalid("a conditional format needs a range"))?;
-    let cell = first.split(':').next().unwrap_or(first).replace('$', "");
-    let cell = litchi_core::selector::CellRef::parse(&cell)
-        .ok_or_else(|| invalid("a conditional-format range is not an A1 range"))?;
-    Ok((cell.row(), cell.column()))
+        .iter()
+        .flat_map(|list| list.split_whitespace())
+    {
+        let cell = range.split(':').next().unwrap_or(range).replace('$', "");
+        let cell = litchi_core::selector::CellRef::parse(&cell)
+            .ok_or_else(|| invalid("a conditional-format range is not an A1 range"))?;
+        cells.push((cell.row(), cell.column()));
+    }
+    litchi_sheet::formula::rule_origin(cells)
+        .ok_or_else(|| invalid("a conditional format needs a range"))
 }
 
 /// Insert an empty `BrtBeginDXFs` collection at its style-sheet position:

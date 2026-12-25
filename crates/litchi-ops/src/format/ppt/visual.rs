@@ -177,7 +177,15 @@ impl ShapeStyle {
                 _ => color(defaults, shape, Id::FillColor, Id::Filled).map(ShapeFill::Paint),
             },
             rotation: scalar(Id::Rotation).unwrap_or(0),
-            geometry: Some(shape.native_kind().raw()),
+            geometry: Some(
+                if shape.native_kind().raw() == 20
+                    && shape.flags().contains(odraw::Flags::CONNECTOR)
+                {
+                    32
+                } else {
+                    shape.native_kind().raw()
+                },
+            ),
             flip_h: shape.flags().contains(odraw::Flags::FLIP_H),
             flip_v: shape.flags().contains(odraw::Flags::FLIP_V),
             width: scalar(Id::LineWidth),

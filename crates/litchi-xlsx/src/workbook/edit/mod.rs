@@ -100,8 +100,8 @@ pub use model::{
     PackageChange, Patch, State,
 };
 pub use planning::{MergeChoice, MergeLimits, ThreeWayPlan};
-pub(crate) use semantic::encoded_heading;
 pub use semantic::{Column, Defaults, Edit, FormControl, NewSheet, Row, Sheet, Tab};
+pub(crate) use semantic::{encoded_heading, rename_headings};
 pub use svg::{PictureSelector, SvgInput};
 pub use wire::{DurablePatch, SealedPatch};
 
@@ -112,7 +112,7 @@ use model::{
 
 /// Use the cell editor's calculation-chain checks and graph changes when
 /// a structural edit publishes its worksheet through the part editor.
-pub(super) fn drop_chain(book: &Workbook, staged: &mut crate::part_edit::Staged) -> Result<()> {
+pub(crate) fn drop_chain(book: &Workbook, staged: &mut crate::part_edit::Staged) -> Result<()> {
     for change in codec::calculation_chain_removal(book)? {
         change.apply(staged.opc_mut()?)?;
         staged.touch(&change.source);

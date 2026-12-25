@@ -7,7 +7,7 @@ use super::{
 use crate::backgrounds::PatternType;
 use litchi_drawingml::{chart::edit::formatting::Color, fill};
 
-fn unsupported(key: &'static str, message: &'static str) -> crate::Error {
+pub(super) fn unsupported(key: &'static str, message: &'static str) -> crate::Error {
     crate::Error::refused(
         litchi_core::edit::RefusalKind::UnsupportedProperty,
         key,
@@ -43,6 +43,8 @@ pub struct ShapeStyle {
     pub soft_edge: Option<Option<u32>>,
     /// Reflection end position in thousandths of a percent.
     pub reflection: Option<Option<u32>>,
+    /// Bevels, extrusion, material and lighting.
+    pub three_d: super::shape_3d::ThreeD,
 }
 
 impl<'a> super::TextProperties<'a> {
@@ -137,6 +139,16 @@ impl ShapeStyle {
             }));
         }
         Ok(edits)
+    }
+
+    /// Whether only the effects a picture also has are assigned.
+    pub(super) fn is_picture_effect(&self) -> bool {
+        *self
+            == Self {
+                shadow: self.shadow,
+                glow: self.glow,
+                ..Self::default()
+            }
     }
 
     pub(super) fn apply(
@@ -272,6 +284,7 @@ impl ShapeStyle {
         if !changes.is_empty() {
             edited = rewrite_scoped_properties(&edited, &[], &changes, sppr_rank, Some(inherited))?;
         }
+        edited = self.three_d.apply(edited, inherited, strict)?;
         if self.opacity.is_none() && self.line_opacity.is_none() {
             return Ok(edited);
         }
@@ -303,7 +316,7 @@ impl ShapeStyle {
 }
 
 // Follow only the fill grammar. Do not descend into extensions or other colors.
-fn opacity(
+pub(super) fn opacity(
     xml: &[u8],
     parent: &Node,
     inherited: &NamespaceResolver,
@@ -314,7 +327,7 @@ fn opacity(
     let scope = element_scope(xml, parent, inherited)?;
     for kid in drawing_children(xml, parent, Some(inherited))? {
         match (parent.local(xml), kid.local(xml)) {
-            (b"spPr" | b"ln", b"solidFill" | b"pattFill" | b"gradFill")
+            (b"spPr" | b"tcPr" | b"ln", b"solidFill" | b"pattFill" | b"gradFill")
             | (b"pattFill", b"fgClr" | b"bgClr")
             | (b"gradFill", b"gsLst")
             | (b"gsLst", b"gs") => opacity(xml, &kid, &scope, alpha, strict, changes)?,

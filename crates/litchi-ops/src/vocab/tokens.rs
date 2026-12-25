@@ -1930,6 +1930,10 @@ pub mod modern_comment {
     pub use super::Status;
 }
 
+pub mod notes {
+    pub use super::Direction;
+}
+
 pub mod num {
     pub use super::Justification;
     pub use super::Suff;

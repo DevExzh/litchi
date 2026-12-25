@@ -455,7 +455,7 @@ impl Edit {
         let unsupported = || {
             refused(
                 RefusalKind::UnsupportedContent,
-                "the row table of the worksheet cannot take the rows that the filter hides",
+                "the row table of the worksheet is damaged",
             )
         };
         let records = &layout.records[layout.dimensions + 1..layout.cells_end];
@@ -476,6 +476,13 @@ impl Edit {
         if !absent.contains(&true) {
             return Ok(());
         }
+        let unsupported = || {
+            refused(
+                RefusalKind::UnsupportedContent,
+                "the row table of the worksheet cannot take new rows for the filter to hide: \
+                 end the filter range at the last row with data",
+            )
+        };
         let header = &layout.records[..layout.dimensions];
         let find = |kind| header.iter().find(|r| r.kind == kind);
         let height = find(0x225).map_or(255, |r| u16_at(r.payload(&self.stream), 2) & 0x7fff);

@@ -507,6 +507,18 @@ impl Xlsx {
 }
 
 impl Xlsx {
+    pub(super) fn remove_pivot(
+        &self,
+        base: litchi_xlsx::Package,
+        sheet: usize,
+        index: usize,
+        maximum: usize,
+    ) -> Result<Commit> {
+        let commit = base.remove_pivot(sheet, index, part_edit_options(&base, maximum))?;
+        let bytes = commit.patch().retained_bytes();
+        self.publish_with_limit(base, commit.into_package(), true, bytes, maximum)
+    }
+
     pub(super) fn set_pivot(
         &self,
         sheet: usize,

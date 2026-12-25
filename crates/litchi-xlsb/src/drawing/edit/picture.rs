@@ -116,16 +116,13 @@ impl Edit {
 
 fn format_error(error: DrawingError) -> PackageError {
     if let DrawingError::ProtectedPaint(key, reason) = error {
-        return PackageError::refused(
-            litchi_core::edit::RefusalKind::UnsupportedProperty,
-            key,
-            reason,
-        );
+        let kind = litchi_core::edit::RefusalKind::UnsupportedProperty;
+        return PackageError::refused(kind, key, reason);
     }
-    if matches!(error, DrawingError::UnsupportedEffect)
-        || matches!(&error, DrawingError::Invalid(reason)
-            if reason.starts_with("ambiguous") || reason.starts_with("the current crop"))
-    {
+    if let DrawingError::InvalidValue(reason) = error {
+        return PackageError::InvalidFormat(reason);
+    }
+    if matches!(error, DrawingError::UnsupportedEffect) {
         return unsupported_drawing();
     }
     error.into()

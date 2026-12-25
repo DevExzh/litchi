@@ -38,6 +38,8 @@ pub enum Attribute {
     Insets([Coordinate32; 4]),
     /// Text autofit choice.
     Autofit(Autofit),
+    /// Preset shape the text follows, and whether adjustments change it.
+    Warp(litchi_drawingml::geom::TextPreset, bool),
     /// Normal autofit font scale in percent.
     FontScale(f64),
     /// Normal autofit line space reduction in percent.
@@ -122,6 +124,8 @@ enum Part {
     Blip,
     TextBody,
     TextFrame,
+    Warp,
+    WarpAdjustments,
     Other,
 }
 
@@ -275,6 +279,23 @@ impl Appearance {
                         {
                             result.attributes.push(ctor(n));
                         }
+                    }
+                    Part::Other
+                },
+                (Some(Part::TextFrame), b"prstTxWarp") if dml => {
+                    if let Some(preset) = attr(&tag, b"prst")?.and_then(|s| s.parse().ok()) {
+                        result.attributes.push(Attribute::Warp(preset, false));
+                    }
+                    Part::Warp
+                },
+                (Some(Part::Warp), b"avLst") if dml => Part::WarpAdjustments,
+                (Some(Part::WarpAdjustments), b"gd") if dml => {
+                    if let Some(Attribute::Warp(_, adjusted)) = result
+                        .attributes
+                        .iter_mut()
+                        .rfind(|a| matches!(a, Attribute::Warp(..)))
+                    {
+                        *adjusted = true;
                     }
                     Part::Other
                 },

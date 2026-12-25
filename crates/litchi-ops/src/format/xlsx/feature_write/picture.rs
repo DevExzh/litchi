@@ -14,7 +14,7 @@ pub(super) fn admit(
     operation: Operation,
     props: &Props<'_>,
 ) -> Result<Vec<(PictureKey, &'static str, Arg)>> {
-    let unique = super::drawing::coalesce(props, true)?;
+    let unique = super::super::effects::coalesce(props, true)?;
     let values = super::admit(
         &features::PICTURE_TABLE,
         operation,

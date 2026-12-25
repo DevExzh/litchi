@@ -29,6 +29,7 @@ pub(super) fn attribute_value(
     local: &[u8],
 ) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
     attribute_matching(tag, |key| key.rsplit(|b| *b == b':').next() == Some(local))
+        .map(|(value, key, whole)| (value, tag[key].to_vec(), whole))
 }
 
 pub(super) fn unqualified_attribute(
@@ -36,12 +37,20 @@ pub(super) fn unqualified_attribute(
     name: &[u8],
 ) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
     attribute_matching(tag, |key| key == name)
+        .map(|(value, key, whole)| (value, tag[key].to_vec(), whole))
 }
 
+/// The value of the attribute `name`, without a copy of its name.
+pub(super) fn unqualified_value(tag: &[u8], name: &[u8]) -> Option<Range<usize>> {
+    attribute_matching(tag, |key| key == name).map(|(value, _, _)| value)
+}
+
+/// The ranges of the value, the name and the whole of the first attribute
+/// whose name matches.
 fn attribute_matching(
     tag: &[u8],
     matches: impl Fn(&[u8]) -> bool,
-) -> Option<(Range<usize>, Vec<u8>, Range<usize>)> {
+) -> Option<(Range<usize>, Range<usize>, Range<usize>)> {
     let mut at = 1;
     while at < tag.len() && !tag[at].is_ascii_whitespace() && tag[at] != b'>' && tag[at] != b'/' {
         at += 1;
@@ -57,7 +66,7 @@ fn attribute_matching(
             }
             at += 1;
         }
-        let key = tag[start..at].to_vec();
+        let key = start..at;
         while at < tag.len() && tag[at].is_ascii_whitespace() {
             at += 1;
         }
@@ -80,7 +89,7 @@ fn attribute_matching(
         if at >= tag.len() {
             return None;
         }
-        if matches(&key) {
+        if matches(&tag[key.clone()]) {
             return Some((value..at, key, start..at + 1));
         }
         at += 1;

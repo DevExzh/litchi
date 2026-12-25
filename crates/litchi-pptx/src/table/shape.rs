@@ -1626,9 +1626,13 @@ impl<'a> Cell<'a> {
     fn properties_in(self, scope: Option<&NamespaceResolver>) -> Result<CellProperties> {
         let mut properties = self.source_properties()?;
         let xml = self.xml()?;
-        if memchr::memmem::find(xml, b"ln").is_some()
-            || memchr::memmem::find(xml, b"vert").is_some()
-            || memchr::memmem::find(xml, b"gradFill").is_some()
+        let has = |name: &[u8]| memchr::memmem::find(xml, name).is_some();
+        if has(b"ln")
+            || has(b"vert")
+            || has(b"gradFill")
+            || has(b"blipFill")
+            || has(b"cell3D")
+            || has(b"alpha")
         {
             // The source reader above owns the public value and its errors.
             // Extra fields can be absent on otherwise readable cells.
@@ -1680,10 +1684,30 @@ impl<'a> Cell<'a> {
                     .and_then(|v| v.parse().ok());
             }
             if path.get(1).is_some_and(|v| v == b"tcPr") {
+                match path.get(2).map(Vec::as_slice) {
+                    Some(b"cell3D") if path.len() == 3 && local == b"bevel" => {
+                        properties.bevel = crate::opened::shape_3d::Bevel::from_tag(start);
+                    },
+                    Some(b"solidFill") if path.len() == 4 && local == b"alpha" => {
+                        properties.opacity =
+                            unqualified_attribute_value(start, b"val", start.decoder())
+                                .ok()
+                                .flatten()
+                                .and_then(|v| {
+                                    litchi_drawingml::lexical::percentage_in(&v, 0, 100_000).ok()
+                                })
+                                .and_then(|v| v.try_into().ok());
+                    },
+                    _ => {},
+                }
                 if path.len() == 2 {
                     if !empty && local == b"gradFill" && properties.fill.is_none() {
-                        properties.fill = gradient::read(reader.clone());
+                        if let Some((fill, opacity)) = gradient::read(reader.clone()) {
+                            properties.fill = Some(fill);
+                            properties.opacity = opacity;
+                        }
                     }
+                    properties.picture |= local == b"blipFill";
                     line = CellEdge::from_local(&local)
                         .and_then(|edge| Stroke::start(start).ok().map(|stroke| (edge, stroke)));
                 } else if let Some((edge, stroke)) = &mut line {
@@ -1849,6 +1873,12 @@ impl<'a> Cell<'a> {
 pub struct CellProperties {
     /// The local fill: solid RGB or theme colour, or no fill.
     pub fill: Option<crate::opened::CellFill>,
+    /// Opacity of the fill in thousandths of a percent.
+    pub opacity: Option<u32>,
+    /// Whether a picture fills the cell (`a:blipFill`).
+    pub picture: bool,
+    /// The bevel (`a:cell3D/a:bevel`).
+    pub bevel: Option<crate::opened::shape_3d::Bevel>,
     /// Opacity byte for a solid RGB cell fill.
     pub fill_alpha: Option<u8>,
     /// Local borders in [`CellEdge::ALL`] order.

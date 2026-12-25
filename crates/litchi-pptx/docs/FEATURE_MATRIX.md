@@ -30,6 +30,9 @@
 | --- | --- | --- | --- |
 | Text boxes, paragraphs, runs, and bullets | ✅ | ✅ | ✅ |
 | Text styles and Kinsoku settings | 🟡 | 🟡 | 🟡 |
+| Text fills, outlines and warps | 🟡 | 🟡 | 🟡 |
+| Shape bevels, depth, materials and light rigs | 🟡 | 🟡 | 🟡 |
+| Picture fills of shapes and table cells | 🟡 | 🟡 | 🟡 |
 | Basic shapes, groups, transforms, and geometry | ✅ | ✅ | ✅ |
 | Placeholders and master/layout inheritance | ✅ | ✅ | ✅ |
 | Images and picture backgrounds | ✅ | ✅ | ✅ |
@@ -46,6 +49,7 @@
 | Feature | Status | Read | Write |
 | --- | --- | --- | --- |
 | Audio, video, posters, and media relationships | ✅ | ✅ | ✅ |
+| Media volume, automatic start, repetition and trim | ✅ | ✅ | ✅ |
 | Media tracks, captions, and narration metadata | 🟡 | ✅ | 🟡 |
 | Animations and timing trees | ✅ | ✅ | ✅ |
 | Transitions and slide advance timing | ✅ | ✅ | ✅ |
