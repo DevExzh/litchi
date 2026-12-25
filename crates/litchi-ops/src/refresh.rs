@@ -1,8 +1,8 @@
 //! Field and table-of-contents refresh.
 //!
 //! [`File::refresh`](crate::File::refresh) recomputes the derived results a
-//! document caches: tables of contents and computable fields in DOCX,
-//! computable fields in DOC, ODT, OTH and ODM, slide numbers and dates in
+//! document caches: tables of contents and computable fields in DOCX and DOC,
+//! computable fields in ODT, OTH and ODM, slide numbers and dates in
 //! PPTX and ODP, and formula results in XLSX, XLSB and XLS. Every field the
 //! refresh meets is reported in the [`Summary`] with a [`Status`]; the
 //! changed results are published in one atomic unified operation (XLS may
@@ -68,7 +68,7 @@
 //!
 //! | Format | Fields |
 //! |---|---|
-//! | DOC | the main story's top-level fields with a result, computed as DOCX computes them (`REF` is `unsupported`), rewritten through the native field-result edit; a story with a nested field or a field without a result reports every computable field `unsupported` |
+//! | DOC | the main story's fields and tables of contents, computed as DOCX computes them (`REF` is `unsupported`); an entry takes the paragraph style `toc 1`..`toc 9` if the document has it, else an indent by its level |
 //! | ODT, OTH, ODM | the body's `text:date`/`text:time` (clock), stored-time and document-property fields; page fields are [`Status::NeedsLayout`], fixed fields [`Status::Locked`], fields with an ODF data style `unsupported` |
 //! | ODP | as ODT, and `text:page-number` (the slide position) and `text:page-count` (the number of slides) on every slide and notes page |
 //! | XLSB, XLS | formula results as XLSX, written back with [`Options::write_cache`] as the formula records' cached results |

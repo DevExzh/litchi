@@ -114,3 +114,25 @@ pub(crate) static RUN_PROPS: &[PropSpec] = &[
     read("shading.color", ValueType::Color(ColorContext::Word)),
     prop("style", ValueType::Text, SET_ADD_ONLY),
 ];
+
+/// Whether a run property is a character effect.
+pub(crate) fn run_effect_key(key: &str) -> bool {
+    RUN_PROPS[RUN_SCRIPT..].iter().any(|p| p.name == key)
+        || matches!(
+            key,
+            "rStyle"
+                | "strike"
+                | "dstrike"
+                | "caps"
+                | "smallcaps"
+                | "vanish"
+                | "highlight"
+                | "outline"
+                | "shadow"
+                | "emboss"
+                | "imprint"
+                | "charSpacing"
+                | "superscript"
+                | "subscript"
+        )
+}

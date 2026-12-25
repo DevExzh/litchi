@@ -9,6 +9,7 @@
 //! `PlcfSpaMom`.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use litchi_doc::parts::pap::{TabAlignment, TabLeader, TabStop};
 use litchi_doc::parts::spa::{
@@ -17,7 +18,9 @@ use litchi_doc::parts::spa::{
 use litchi_doc::section::{
     BreakKind, LineNumberRestart, PageOrientation, Section, VerticalJustification,
 };
-use litchi_doc::{FieldStory, FieldText};
+use litchi_doc::{FieldStory, FieldText, body_text::Story};
+
+use crate::format::field_code::instruction::operand;
 
 use super::Doc;
 use super::spec;
@@ -50,7 +53,7 @@ impl Link {
 }
 
 /// Displayed text omits field and anchor marks and retains tabs and breaks.
-pub(super) fn visible(text: &str) -> Cow<'_, str> {
+pub(crate) fn visible(text: &str) -> Cow<'_, str> {
     if text
         .chars()
         .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
@@ -72,7 +75,7 @@ fn visible_char(c: char) -> Option<char> {
 
 /// A field result as it displays: without the instructions of nested
 /// fields and without field marks or other control characters.
-pub(super) fn result_text(text: &str) -> Cow<'_, str> {
+pub(crate) fn result_text(text: &str) -> Cow<'_, str> {
     if !text.contains('\u{13}') {
         return visible(text);
     }
@@ -106,7 +109,7 @@ pub(crate) fn keyword(instruction: &str) -> Option<String> {
 }
 
 /// Every main-story field, in start order.
-pub(super) fn fields(doc: &Doc) -> Result<Vec<FieldText>> {
+pub(crate) fn fields(doc: &Doc) -> Result<Vec<FieldText>> {
     let mut fields: Vec<FieldText> = doc
         .reader()?
         .fields()?
@@ -115,6 +118,50 @@ pub(super) fn fields(doc: &Doc) -> Result<Vec<FieldText>> {
         .collect();
     fields.sort_by_key(|field| field.field.start_cp);
     Ok(fields)
+}
+
+/// The fields outside other fields of the main story, the notes and the
+/// headers and footers, by the CP of their first character in the document.
+pub(crate) fn outer_fields(doc: &Doc) -> Result<HashMap<u32, FieldText>> {
+    let reader = doc.reader()?;
+    let mut fields = HashMap::new();
+    for mut text in reader.fields()? {
+        let story = match text.field.story {
+            FieldStory::Main => Story::Main,
+            FieldStory::Header => Story::Header,
+            FieldStory::Footnote => Story::Footnote,
+            FieldStory::Endnote => Story::Endnote,
+            _ => continue,
+        };
+        let Some(range) = reader.story_range(story)? else {
+            continue;
+        };
+        if text.field.nesting_depth != 0 {
+            continue;
+        }
+        let origin = range.start();
+        text.field.start_cp += origin;
+        text.field.end_cp += origin;
+        if let Some(separator) = &mut text.field.separator_cp {
+            *separator += origin;
+        }
+        fields.insert(text.field.start_cp, text);
+    }
+    Ok(fields)
+}
+
+/// Whether the first page of the first section, and even pages, have their
+/// own headers and footers.
+pub(crate) fn page_switches(doc: &Doc) -> [bool; 2] {
+    let reader = doc.parsed();
+    let field = litchi_doc::section::LayoutField::FacingPages;
+    [
+        reader
+            .sections()
+            .first()
+            .is_some_and(|section| section.behavior.different_first_page),
+        reader.layout_value(field).is_some_and(|value| value != 0),
+    ]
 }
 
 /// Every main-story `TOC` field, in start order.
@@ -237,7 +284,14 @@ pub(super) fn field_value(field: &FieldText, index: usize) -> Option<Value<'_>> 
             Cow::Owned(text) => Value::Text(Cow::Owned(text.trim().to_owned())),
         }),
         2 => field.field.end_flags.locked.then_some(Value::Bool(true)),
-        3 => Some(Value::Bool(field.result.is_some())),
+        3 => Some(Value::Bool(
+            field.result.as_deref().is_some_and(|text| !text.is_empty()),
+        )),
+        4..=6 => operand(
+            &visible(&field.instruction),
+            ["name", "id", "format"][index - 4],
+        )
+        .map(|text| Value::Text(Cow::Owned(text))),
         _ => None,
     }
 }
@@ -273,6 +327,46 @@ pub(super) fn toc_value(field: &FieldText, index: usize) -> Option<Value<'static
             .map(|levels| Value::Text(Cow::Owned(levels))),
         1 => Some(Value::Bool(switch(&field.instruction, 'h').0)),
         2 => Some(Value::Bool(!switch(&field.instruction, 'n').0)),
+        _ => None,
+    }
+}
+
+/// Whether the page break character at `at` ends a section.
+pub(crate) fn ends_section(doc: &Doc, at: u32) -> Result<bool> {
+    let sections = doc.reader()?.sections();
+    Ok(sections.iter().any(|section| section.start_cp == at + 1))
+}
+
+/// The manual breaks of a paragraph and their document character positions.
+/// The mark that ends a section is none.
+pub(super) fn breaks(doc: &Doc, paragraph: &litchi_doc::Paragraph) -> Result<Vec<(char, u32)>> {
+    let text = paragraph.text()?;
+    let Some(range) = paragraph
+        .content_cp_range()
+        .filter(|_| text.contains(BREAKS))
+    else {
+        return Ok(Vec::new());
+    };
+    let mut at = range.start();
+    let mut found = Vec::new();
+    for mark in text.chars() {
+        if BREAKS.contains(&mark) && !ends_section(doc, at)? {
+            found.push((mark, at));
+        }
+        at += mark.len_utf16() as u32;
+    }
+    Ok(found)
+}
+
+const BREAKS: [char; 3] = ['\u{b}', '\u{c}', '\u{e}'];
+
+pub(super) const fn break_value(mark: char, index: usize) -> Option<Value<'static>> {
+    match index {
+        0 => Some(Value::Token(match mark {
+            '\u{c}' => "page",
+            '\u{e}' => "column",
+            _ => "textWrapping",
+        })),
         _ => None,
     }
 }

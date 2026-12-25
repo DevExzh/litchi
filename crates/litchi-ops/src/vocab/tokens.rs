@@ -1458,12 +1458,6 @@ token_enum! {
         EvenPage => "evenPage",
         /// `oddPage`
         OddPage => "oddPage",
-        /// `text`
-        Text => "text",
-        /// `checkbox`
-        Checkbox => "checkbox",
-        /// `dropdown`
-        Dropdown => "dropdown",
         /// `page`
         Page => "page",
         /// `column`
@@ -1472,6 +1466,12 @@ token_enum! {
         TextWrapping => "textWrapping",
         /// `line`
         Line => "line",
+        /// `text`
+        Text => "text",
+        /// `checkbox`
+        Checkbox => "checkbox",
+        /// `dropdown`
+        Dropdown => "dropdown",
         /// `title`
         Title => "title",
         /// `tx`

@@ -7,8 +7,8 @@
 //! piece. The unused unit after such a piece belongs to that run.
 
 use super::{
-    FcRun, PLCFBTE_PAPX, PapxRun, RawPiece, Result, RevisionEditor, align2, containing_papx,
-    corrupted, fib_pair, properties::split_papx, slice, u32_at,
+    FcRun, PapxRun, RawPiece, Result, RevisionEditor, align2, containing_papx, corrupted,
+    properties::split_papx, u32_at,
 };
 
 /// The byte width of one unit in `piece`.
@@ -31,12 +31,10 @@ impl RevisionEditor {
         u32::try_from(self.word.len()).unwrap_or(u32::MAX)
     }
 
-    /// The end of the existing PAPX coverage when no live text lies between
+    /// The end of the coverage of the PAPX bin table `plc` when no live text lies between
     /// it and `fc`, otherwise `fc`. A run that starts there leaves no hole
     /// between two pages of the PAPX table.
-    pub(super) fn papx_coverage_end(&self, fc: u32) -> Result<u32> {
-        let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
-        let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
+    pub(super) fn papx_coverage_end(&self, plc: &[u8], fc: u32) -> Result<u32> {
         let end = u32_at(plc, plc.len().saturating_sub(4) / 8 * 4)?;
         let live = self.pieces.iter().any(|piece| {
             piece.fc < fc && piece.fc + (piece.end - piece.start) * width(piece) > end
