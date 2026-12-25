@@ -1,44 +1,76 @@
-//! Put consecutive slide appends in one binary revision. Each revision
-//! repeats the slide list, so one revision per slide would fill the history
-//! with a few hundred slides. An item that cannot join takes the ordinary
-//! path, which supplies its exact error or warning.
+//! Put consecutive appends of slides, shapes or connectors in one binary
+//! revision. Each revision repeats the slide list, so one revision per item
+//! would fill the history with a few hundred of them. An item that cannot
+//! join takes the ordinary path, which supplies its exact error or warning.
 use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, Options, Result, Verb, admit, apply_item,
 };
-use crate::format::ppt::write::add_slide::{GROUP, GROUP_TEXT, Refused};
+use crate::format::ppt::write::{
+    add_shape::is_connector,
+    add_slide::{Append, GROUP, GROUP_TEXT, Refused},
+};
 use litchi_core::FileFormat;
 
-/// The bytes of text of an item that can join a group.
-fn joins(item: &BatchItem<'_>) -> Option<usize> {
+/// The group of an item and its bytes of text.
+fn joins(item: &BatchItem<'_>) -> Option<(Append, usize)> {
     if item.command.as_str() != "add"
-        || item.kind.as_deref() != Some("slide")
-        || item.parent.as_deref() != Some("/")
         || item.index.is_some()
         || item.before.is_some()
         || item.after.is_some()
+        || item.from.is_some()
     {
         return None;
     }
-    item.props
+    let kind = item.kind.as_deref()?;
+    let parent = item.parent.as_deref()?;
+    let append = if kind == "slide" && parent == "/" {
+        Append::Slides
+    } else if !parent.starts_with("/slide[") {
+        return None;
+    } else if is_connector(kind) {
+        Append::Connectors
+    } else if kind == "shape" || kind == "textbox" {
+        Append::Shapes
+    } else {
+        return None;
+    };
+    let size = item
+        .props
         .iter()
         .flat_map(|p| p.iter())
         .try_fold(0, |size, (key, value)| {
-            let text = value.as_text()?;
-            matches!(key.as_str(), "name" | "layout" | "title" | "text").then(|| size + text.len())
-        })
+            let key = key.as_str();
+            let text = match append {
+                Append::Slides => value
+                    .as_text()
+                    .filter(|_| matches!(key, "name" | "layout" | "title" | "text"))?,
+                // An end named by a number can depend on the connectors
+                // in front of it.
+                Append::Connectors
+                    if key.eq_ignore_ascii_case("from") || key.eq_ignore_ascii_case("to") =>
+                {
+                    value.as_text().filter(|path| path.starts_with('/'))?
+                },
+                _ => value.as_text().unwrap_or_default(),
+            };
+            Some(size + text.len())
+        })?;
+    Some((append, size))
 }
 
 /// Collects the items of the next group.
 pub(super) struct Group<'a> {
     items: Vec<BatchItem<'a>>,
+    append: Append,
     text: usize,
 }
 
 impl<'a> Group<'a> {
     /// An empty group if `item` can start one. The caller then pushes it.
     pub(super) fn start(item: &BatchItem<'_>) -> Option<Self> {
-        joins(item).map(|text| Self {
+        joins(item).map(|(append, text)| Self {
             items: Vec::new(),
+            append,
             text,
         })
     }
@@ -46,7 +78,11 @@ impl<'a> Group<'a> {
     /// Whether the item joins. The caller then pushes it.
     pub(super) fn admits(&mut self, item: &BatchItem<'_>) -> bool {
         match joins(item) {
-            Some(text) if self.items.len() < GROUP && self.text + text <= GROUP_TEXT => {
+            Some((append, text))
+                if append == self.append
+                    && self.items.len() < GROUP
+                    && self.text + text <= GROUP_TEXT =>
+            {
                 self.text += text;
                 true
             },
@@ -70,8 +106,8 @@ impl<'a> Group<'a> {
         let items = self.items.as_slice();
         let mut at = 0;
         let mut end = items.len();
-        // A file that refuses every slide is not asked again for groups.
-        let mut grouped = edit.groups_ppt_slides();
+        // A file that refuses every item is not asked again for groups.
+        let mut grouped = edit.groups_ppt();
         let mut refused = false;
         while at < items.len() {
             let run = &items[at..end];
@@ -81,13 +117,13 @@ impl<'a> Group<'a> {
                     .position(|item| admit(Verb::Add, item, format).is_err());
                 let added = match bad {
                     Some(bad) => Err(Refused::Item(bad)),
-                    None => edit.append_ppt_slides(run)?,
+                    None => edit.append_ppt(self.append, run)?,
                 };
                 match added {
-                    Ok(start) => {
-                        results.extend((start..start + run.len()).map(|i| {
+                    Ok(paths) => {
+                        results.extend(paths.into_iter().map(|path| {
                             ItemResult::Applied(Applied {
-                                path: Some(Box::new(crate::format::ppt::write::slide_path(i))),
+                                path: Some(Box::new(path)),
                                 changed: true,
                                 warnings: Box::default(),
                                 found: 0,
@@ -96,7 +132,7 @@ impl<'a> Group<'a> {
                         at = end;
                         end = items.len();
                     },
-                    // First the slides in front of it, then this one alone.
+                    // First the items in front of it, then this one alone.
                     Err(Refused::Item(bad)) => end = at + bad.max(1),
                     Err(Refused::Group) => {
                         refused = true;

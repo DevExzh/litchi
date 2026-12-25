@@ -680,7 +680,9 @@ use artifact::Artifact;
 mod add_shape;
 mod blank;
 pub(crate) mod connector;
+mod copy_shapes;
 pub use connector::ConnectionSite;
+pub use copy_shapes::ShapeCopy;
 mod drawing;
 mod duplicate;
 pub(crate) mod effective;
@@ -1237,6 +1239,7 @@ impl Snapshot {
             live_document_changed: false,
             opened: None,
             verified_shapes: None,
+            joined: Default::default(),
         })
     }
 
@@ -1974,6 +1977,7 @@ pub(crate) struct Transaction {
     /// Shapes of one slide of the working artifact, proven equal to a parse
     /// by the last batch text publication's incremental readback.
     verified_shapes: Option<VerifiedShapes>,
+    joined: records::Joined,
 }
 
 /// Shapes a parse of slide `persist_id` of exactly `bytes` returns.
@@ -3461,15 +3465,11 @@ impl Transaction {
         {
             return Ok(false);
         }
-        self.working = records::publish(&self.working, &rewrites)?;
+        self.publish_element(rewrites)?;
         if document_changed {
             // Staged structure is rebased over the changed live document.
             self.live_document_changed = true;
         }
-        self.formatting
-            .push(FormattingChange::Element(records::ElementChange {
-                rewrites,
-            }));
         Ok(true)
     }
 

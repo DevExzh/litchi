@@ -64,6 +64,53 @@ impl ElementChange {
     }
 }
 
+/// Whether consecutive element edits share one user edit.
+#[derive(Debug, Clone, Default)]
+pub(super) enum Joined {
+    #[default]
+    No,
+    Next,
+    /// The artifact before the staged change of this number, which can take
+    /// more rewrites while it is the last one.
+    Since(Snapshot, usize),
+}
+
+impl super::Transaction {
+    /// Let the element edits that follow share one user edit. Each of them is
+    /// still checked by itself.
+    pub(crate) fn join_elements(&mut self) {
+        self.joined = Joined::Next;
+    }
+
+    /// Publish and record the rewrites of one element edit.
+    pub(super) fn publish_element(&mut self, rewrites: Vec<Rewrite>) -> Result<()> {
+        let count = self.formatting.len();
+        if let (Joined::Since(base, number), Some(super::FormattingChange::Element(last))) =
+            (&self.joined, self.formatting.last_mut())
+            && *number == count
+        {
+            let mut all = last.rewrites.clone();
+            for rewrite in rewrites {
+                match all.iter_mut().find(|r| r.owner == rewrite.owner) {
+                    Some(earlier) => earlier.after = rewrite.after,
+                    None => all.push(rewrite),
+                }
+            }
+            self.working = publish(base, &all)?;
+            last.rewrites = all;
+            return Ok(());
+        }
+        let published = publish(&self.working, &rewrites)?;
+        let before = std::mem::replace(&mut self.working, published);
+        if !matches!(self.joined, Joined::No) {
+            self.joined = Joined::Since(before, count + 1);
+        }
+        self.formatting
+            .push(super::FormattingChange::Element(ElementChange { rewrites }));
+        Ok(())
+    }
+}
+
 /// The records an element edit reads: the exact persisted bytes of the
 /// selected slide and, when requested, the live document.
 pub(crate) struct View<'a> {

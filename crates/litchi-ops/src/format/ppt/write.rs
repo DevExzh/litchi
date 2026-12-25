@@ -7,7 +7,7 @@
 //! this module does not maintain a second presentation model or rewrite raw
 //! streams itself.
 
-mod add_shape;
+pub(crate) mod add_shape;
 pub(crate) mod add_slide;
 mod chart;
 mod connector;

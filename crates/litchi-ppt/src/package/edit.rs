@@ -782,6 +782,42 @@ impl Edit {
         })
     }
 
+    /// Copy finished shapes from the first slide of another presentation in
+    /// one edit: the first shape goes to the first of `copies`, and so on.
+    /// Returns their stacking positions.
+    ///
+    /// The shapes must stand alone. Their fonts, scheme colors and pictures
+    /// are taken by number from this presentation.
+    ///
+    /// # Errors
+    ///
+    /// Refuses ambiguous drawings, exhausted shape IDs, positions out of
+    /// range, a different number of shapes and changes to signed files.
+    pub fn copy_shapes(
+        &mut self,
+        donor: &Package,
+        copies: &[slide_order::ShapeCopy],
+    ) -> Result<Vec<Position>> {
+        let donor = slide_order::Snapshot::from_bytes_with_options(
+            donor.to_encrypted_bytes().map_err(Error::Package)?,
+            open_options(donor),
+        )?;
+        self.stage(copies.len(), |inner| inner.copy_shapes(&donor, copies))
+    }
+
+    /// Let the changes of drawings and their text that follow share one user
+    /// edit, so that many of them do not repeat their slide in the file.
+    ///
+    /// # Errors
+    ///
+    /// As for any change, when the source cannot be edited.
+    pub fn join_drawing_changes(&mut self) -> Result<()> {
+        self.stage(0, |inner| {
+            inner.join_elements();
+            Ok(())
+        })
+    }
+
     /// Append a text box or preset shape to an existing slide. The returned
     /// target counts all direct slide shapes. Text uses carriage returns
     /// between paragraphs and is stored in the shape's own text box.
