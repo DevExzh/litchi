@@ -882,6 +882,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Microsoft PowerPoint opens PPT files that Litchi edits, and PPT and PPTX files that it creates or converts from each other. It refused files edited by older versions: edit them once with this version to repair them, and convert files again that an older version converted. `litchi validate` accepts ordinary PPT files, `add` takes `hidden` on PPT slides, and PPT text can use any `font`.
 - Microsoft Word shows the numbers and bullets of ODT lists that `listStyle` makes. Editing a list in a file from an earlier version repairs that file.
 - Microsoft Word shows double strikethrough in RTF files, superscript note marks and the text defaults of new DOCX files, and new DOCX shapes, text boxes and pictures above the earlier ones. ODT tables without column widths fill the text width in DOCX, and new ODT links are blue and underlined.
 - New DOC files have default tab stops every half inch, so Word shows the gap after list numbers and at tabs. In a DOC created by an older version, set `defaultTabStop` to `36pt`.
