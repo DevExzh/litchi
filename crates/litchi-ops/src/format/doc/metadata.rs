@@ -226,8 +226,10 @@ pub(crate) fn replay_document(doc: &Doc) -> (Props<'static>, bool) {
                 .parsed()
                 .layout_value(litchi_doc::section::LayoutField::TabStop)
             {
+                // A new document has 720. Earlier versions stored 0, which
+                // gives tabs no width in Word.
+                None | Some(0 | 720) => continue,
                 Some(1..=32767) => {},
-                None | Some(0) => continue,
                 _ => {
                     skipped = true;
                     continue;
