@@ -136,12 +136,14 @@ impl<'a> Assignments<'a> {
         name: &'a str,
         value: Scalar<'_>,
     ) -> Result<()> {
-        let missing = || {
+        #[cold]
+        #[inline(never)]
+        fn missing() -> crate::Error {
             fail(
                 Code::UnsupportedProperty,
                 "the chart has no series with this property",
             )
-        };
+        }
         let rows = rows.ok_or_else(missing)?;
         let text = match value {
             Scalar::Text(s) | Scalar::Token(s) => trim(s),
@@ -159,65 +161,59 @@ impl<'a> Assignments<'a> {
             SeriesKey::MarkerColor => ("markerColor", Some("marker")),
             SeriesKey::Marker | SeriesKey::ShowMarker => ("marker", Some("marker")),
         };
-        let mut targets = Vec::new();
-        let mut hidden = false;
+        let shown = value == Scalar::Bool(true);
+        let separator = if key == SeriesKey::Colors { ',' } else { ':' };
+        let parts = parts(text, separator);
         let column = series::PROPS.iter().position(|p| Some(p.name) == needs);
+        let mut count = 0;
         for series in rows.plotted() {
             let current = column.and_then(|i| rows.value(series, i));
-            if needs.is_none() || current.is_some() {
-                targets.push(series);
+            if needs.is_some() && current.is_none() {
+                continue;
             }
-            hidden |= current.and_then(Value::as_str) == Some("none");
+            let value = match key {
+                // Each color belongs to one series. Other values apply to all.
+                SeriesKey::Colors => match parts.get(count) {
+                    Some(&color) => Scalar::Text(color),
+                    None => break,
+                },
+                SeriesKey::Marker => {
+                    if parts.len() > 3 {
+                        return Err(invalid());
+                    }
+                    if let Some(size) = parts.get(1) {
+                        let size = Scalar::Int(size.parse().map_err(|_| invalid())?);
+                        self.push(series, "markerSize", name, owned(size))?;
+                    }
+                    if let Some(&color) = parts.get(2) {
+                        self.push(series, "markerColor", name, owned(Scalar::Text(color)))?;
+                    }
+                    Scalar::Text(parts[0])
+                },
+                SeriesKey::ShowMarker if !shown => Scalar::Text("none"),
+                SeriesKey::ShowMarker => {
+                    if current.and_then(Value::as_str) == Some("none") {
+                        return Err(fail(
+                            Code::UnsupportedProperty,
+                            "choose a marker symbol, such as marker=circle, for an XLS chart series",
+                        ));
+                    }
+                    count = 1;
+                    continue;
+                },
+                _ => value,
+            };
+            self.push(series, property, name, owned(value))?;
+            count += 1;
         }
-        if targets.is_empty() {
+        if count == 0 {
             return Err(missing());
         }
-        if key == SeriesKey::Colors && targets.len() == 1 && text.contains(',') {
+        if key == SeriesKey::Colors && count == 1 && parts.len() > 1 {
             return Err(fail(
                 Code::UnsupportedProperty,
                 "use one color for each series of an XLS chart",
             ));
-        }
-        let shown = value == Scalar::Bool(true);
-        if key == SeriesKey::ShowMarker && shown {
-            return if hidden {
-                Err(fail(
-                    Code::UnsupportedProperty,
-                    "choose a marker symbol, such as marker=circle, for an XLS chart series",
-                ))
-            } else {
-                Ok(())
-            };
-        }
-        // Each color belongs to one series. Other values apply to all.
-        let values: Vec<(&'static str, Scalar<'_>)> = match key {
-            SeriesKey::Colors => {
-                let colors = parts(text, ',').into_iter();
-                colors.map(|v| (property, Scalar::Text(v))).collect()
-            },
-            SeriesKey::Marker => match *parts(text, ':').as_slice() {
-                [symbol, ref rest @ ..] if rest.len() < 3 => {
-                    let mut values = vec![(property, Scalar::Text(symbol))];
-                    if let Some(size) = rest.first() {
-                        let size = size.parse().map_err(|_| invalid())?;
-                        values.push(("markerSize", Scalar::Int(size)));
-                    }
-                    if let Some(&color) = rest.get(1) {
-                        values.push(("markerColor", Scalar::Text(color)));
-                    }
-                    values
-                },
-                _ => return Err(invalid()),
-            },
-            SeriesKey::ShowMarker => vec![(property, Scalar::Text("none"))],
-            _ => vec![(property, value)],
-        };
-        for (i, series) in targets.into_iter().enumerate() {
-            for (n, &(property, value)) in values.iter().enumerate() {
-                if key != SeriesKey::Colors || i == n {
-                    self.push(series, property, name, owned(value))?;
-                }
-            }
         }
         Ok(())
     }

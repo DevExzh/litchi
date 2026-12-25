@@ -172,11 +172,12 @@ impl<'a> Axis<'a> {
         self.data(AXC_EXT, 18).is_some_and(|v| v[16] & 0x10 != 0)
     }
 
-    /// The payload of one value in Excel's extended axis chain.
+    /// The chain record, position and bytes of one of Excel's extended values.
     #[inline(never)]
-    fn token(&self, tag: u16) -> Option<(usize, &'a [u8])> {
+    fn token(&self, tag: u16) -> Option<(&'a Range, usize, &'a [u8])> {
         self.records
             .iter()
+            .copied()
             .filter(|r| r.kind == TOKENS)
             .find_map(|r| {
                 let data = body(self.input, r);
@@ -191,7 +192,7 @@ impl<'a> Axis<'a> {
                         _ => return None,
                     };
                     if u16_at(data, at + 2).ok()? == tag {
-                        return Some((r.body_start + at, data.get(at..at + size)?));
+                        return Some((r, r.body_start + at, data.get(at..at + size)?));
                     }
                     at += size;
                 }
@@ -275,7 +276,11 @@ impl<'a> Axis<'a> {
             .data(CAT_SER_RANGE, 8)
             .and_then(|v| u16_at(v, 2).ok())
             .filter(|&n| n > 1 && labels.is_none_or(|v| v[8] & 1 == 0) && !self.date())
-            .filter(|_| self.token(LABEL_SKIP).is_none());
+            .filter(|&n| {
+                // Excel chooses the interval while its token repeats the value.
+                let token = self.token(LABEL_SKIP);
+                token.is_none_or(|(_, _, v)| u16_at(v, 4).ok() != Some(n))
+            });
         AxisSettings {
             visible: self.line(0).is_none_or(|(_, r)| {
                 let data = body(self.input, r);
@@ -292,8 +297,8 @@ impl<'a> Axis<'a> {
                 .filter(|v| v[40] & 0x20 != 0)
                 .map(|_| {
                     self.token(0)
-                        .filter(|(_, v)| v.len() == 16)
-                        .and_then(|(_, v)| f64_at(v, 8).ok())
+                        .filter(|(_, _, v)| v.len() == 16)
+                        .and_then(|(_, _, v)| f64_at(v, 8).ok())
                         .unwrap_or(10.0)
                 }),
             number_format: format.and_then(|v| u16_at(v, 0).ok()),
@@ -494,12 +499,7 @@ pub(super) fn patch(
             if let Ok(at) = axis.sized(CAT_LAB, 12) {
                 draft.flag(at + 8, 1, false);
             }
-            // Excel chooses the interval itself while its token exists.
-            if let Some((at, _)) = axis.token(LABEL_SKIP) {
-                let mut chains = axis.records.iter();
-                let chain = chains
-                    .find(|r| r.start < at && at < r.end)
-                    .ok_or_else(unsupported)?;
+            if let Some((chain, at, _)) = axis.token(LABEL_SKIP) {
                 let data = body(draft.input, chain);
                 let size = u32_at(data, 12)?;
                 if size <= 12 {
