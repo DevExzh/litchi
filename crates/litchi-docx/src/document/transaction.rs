@@ -754,6 +754,9 @@ pub enum Error {
         /// Stable refusal category.
         reason: Refusal,
     },
+    /// The named property cannot be applied to every watermark copy.
+    #[error("cannot change watermark property {0} in all stored representations")]
+    Watermark(&'static str),
     /// A legacy form field could not be created or edited.
     #[error("{} edit refused because {reason}", .index.map_or_else(|| "new form field".to_owned(), |i| format!("/formfield[{}]", i.saturating_add(1))))]
     FormField {

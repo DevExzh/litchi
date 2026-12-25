@@ -1,6 +1,18 @@
 //! Report omitted workbook and worksheet content during batch export.
 
 impl super::Node<'_> {
+    pub(crate) fn dump_omits_pivots(&self) -> bool {
+        use super::{Item, SheetHandle};
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        match &sheet.handle {
+            SheetHandle::Source { sheet } => sheet.has_pivot_tables(),
+            SheetHandle::Eager { sheet, .. } => sheet.has_pivot_tables(),
+        }
+        .unwrap_or(false)
+    }
+
     pub(crate) fn dump_omissions(&self) -> (bool, bool) {
         use super::{GridInner, Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {

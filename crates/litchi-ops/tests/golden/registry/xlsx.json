@@ -4827,7 +4827,7 @@
         "pivot"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -4841,61 +4841,61 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "showRowHeaders": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "showColHeaders": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "showRowStripes": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "showColStripes": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "showLastColumn": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rowGrandTotals": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "colGrandTotals": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "grandTotalCaption": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4907,7 +4907,7 @@
             "tabular",
             "classic"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4927,7 +4927,7 @@
             "true": "on",
             "yes": "on"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4958,7 +4958,7 @@
             "true": "both",
             "yes": "both"
           },
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4982,31 +4982,31 @@
         },
         "source": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "rows": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "cols": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "filters": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "values": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -5072,8 +5072,26 @@
         },
         "defaultSubtotal": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": false
+        },
+        "position": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "aggregate": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "showDrill": {
+          "type": "bool",
+          "add": true,
+          "set": false,
           "get": false
         }
       },

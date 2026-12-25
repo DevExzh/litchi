@@ -72,6 +72,55 @@ Not every element supports every verb in every format. An unsupported
 request fails with `unsupported_capability` or `unsupported_property` before
 anything is written; a write never applies part of a change.
 
+## Creating an XLSX pivot table
+
+Add the report to the destination sheet. The source needs a header row
+with nonempty headings and at least one data row. A repeated heading is
+numbered as in Excel: `Price`, then `Price2`. Name a field by the text its
+heading displays, or by its column number, counting from 0. Use a local A1
+range, a sheet-qualified range, a table name or a defined name referring
+to one worksheet range. The output includes saved cells and a copy of the
+source data in the pivot cache, including fields omitted from the report.
+
+```rust
+use litchi::{ElementKind, NewNode, keys::pivottable};
+
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let report = NewNode::new(ElementKind::PivotTable)
+        .prop(pivottable::SOURCE, "Sheet1!A1:C6")
+        .prop(pivottable::POSITION, "E3")
+        .prop(pivottable::ROWS, "Type")
+        .prop(pivottable::VALUES, "Price:sum,Price:average");
+    let added = file.add("/Sheet2", report)?;
+    assert_eq!(added.file.query("pivottable")?.count(), 2);
+    Ok(())
+}
+```
+
+Items are sorted in ascending order: numbers and dates, text, logical
+values, errors and blanks. List fields in display order, separated by commas.
+Use `rows` and `cols` to group values and `filters` to add report filters
+initially set to all items. Each field in `values` takes an optional aggregate
+after a colon: `sum`, `count`, `avg`, `min`, `max`, `product`, `countNums`,
+`stdev`, `stdevp`, `var` or `varp`. Fields without one use `aggregate`, which
+is a single name or a list in the order of `values`. The last name of the list
+also covers the fields after it. Without `aggregate` they are summed.
+LibreOffice may mix up the measures when it refreshes a report with more than
+two measures of the same field.
+
+Times that round to the same second share one
+row or column.
+If the same field is also in `values`, each time gets its own.
+
+The `position` cell includes the filter area. By default the report starts
+one empty column after the source or at A1 on a different sheet.
+Leave room for headings,
+subtotals and grand totals. Output cannot overlap populated cells, merged
+ranges, tables or another report. Choose `layout` from `compact`,
+`outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
+A dump retains the displayed cells and warns that it omitted the pivot.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or

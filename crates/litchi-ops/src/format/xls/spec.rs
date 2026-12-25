@@ -42,6 +42,7 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &[
         "tabColor",
         ValueType::Color(crate::value::ColorContext::Spreadsheet),
     ),
+    PropSpec::new("autoFilter", ValueType::Text),
 ];
 
 const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
@@ -67,6 +68,7 @@ pub(crate) enum SheetSetter {
 }
 
 pub(super) const TAB_COLOR: usize = 14;
+pub(super) const AUTO_FILTER: usize = 15;
 
 const fn page_entry(index: usize) -> Entry<SheetSetter> {
     Entry {
@@ -75,7 +77,7 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
         } else {
             SHEET_PROPS[index]
         },
-        access: if index == TAB_COLOR {
+        access: if index == TAB_COLOR || index == AUTO_FILTER {
             Access::SetAndAdd(SheetSetter::Page(index))
         } else {
             Access::Set(SheetSetter::Page(index))
@@ -85,7 +87,7 @@ const fn page_entry(index: usize) -> Entry<SheetSetter> {
     }
 }
 
-pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 14, 1> = Table::new(
+pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 15, 1> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -130,6 +132,7 @@ pub(crate) static SHEET_WRITE_TABLE: Table<SheetSetter, 14, 1> = Table::new(
         page_entry(12),
         page_entry(13),
         page_entry(TAB_COLOR),
+        page_entry(AUTO_FILTER),
         page_entry(SHEET_PROPS.len()),
     ],
     [Alias {
@@ -163,6 +166,30 @@ pub(super) static RANGE_PROPS: &[PropSpec] = &[Entry {
     clear: true,
 }
 .readable()];
+
+/// A range broadcasts these format assignments to its cells. Only merge
+/// has a single value to read for the entire rectangle.
+const fn range_format(name: &'static str) -> PropSpec {
+    let mut i = 0;
+    while i < cell::CELL_WRITE_PROPS.len() {
+        let mut prop = cell::CELL_WRITE_PROPS[i];
+        if same_name(prop.name, name) {
+            prop.access.add = false;
+            prop.access.get = false;
+            return prop;
+        }
+        i += 1;
+    }
+    panic!("missing XLS range format")
+}
+
+static RANGE_CAPABILITIES: &[PropSpec] = &[
+    RANGE_PROPS[0],
+    range_format("font.bold"),
+    range_format("fill"),
+    range_format("numberformat"),
+    range_format("alignment.horizontal"),
+];
 
 /// Sheet read properties with their corresponding mutation flags.
 const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 2] {
@@ -267,6 +294,7 @@ pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
         "workbook" => Some(WORKBOOK_PROPS),
         "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
+        "range" => Some(RANGE_CAPABILITIES),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
         "row" => Some(&ROW_CAPABILITY_PROPS),
         "col" => Some(&COLUMN_CAPABILITY_PROPS),

@@ -397,6 +397,7 @@ PropertyKey: TypeAlias = Literal[
     "adjustRightInd",
     "advanceClick",
     "advanceTime",
+    "aggregate",
     "alias",
     "align",
     "alignment",
@@ -421,6 +422,7 @@ PropertyKey: TypeAlias = Literal[
     "anchorMode",
     "anchorType",
     "anchoredTo",
+    "animation",
     "application",
     "areafill",
     "arrayformula",
@@ -431,6 +433,7 @@ PropertyKey: TypeAlias = Literal[
     "autoFit",
     "autoHyphenation",
     "autoRedefine",
+    "autoReverse",
     "autoSpaceDE",
     "autoSpaceDN",
     "autoTitleDeleted",
@@ -574,6 +577,7 @@ PropertyKey: TypeAlias = Literal[
     "cells",
     "charSpacing",
     "charSpacingControl",
+    "chartBuild",
     "chartFill",
     "chartType",
     "chartareafill",
@@ -705,6 +709,8 @@ PropertyKey: TypeAlias = Literal[
     "duplicateFrom",
     "duration",
     "dxfId",
+    "easein",
+    "easeout",
     "ed",
     "edGrp",
     "editable",
@@ -1212,6 +1218,7 @@ PropertyKey: TypeAlias = Literal[
     "miterLimit",
     "mode",
     "modified",
+    "motionPath",
     "mtef",
     "mute",
     "name",
@@ -1377,6 +1384,7 @@ PropertyKey: TypeAlias = Literal[
     "range",
     "rank",
     "readingorder",
+    "reapply",
     "recalcFields",
     "recordKind",
     "ref",
@@ -1390,10 +1398,12 @@ PropertyKey: TypeAlias = Literal[
     "removePersonalInfo",
     "removePersonalInformation",
     "removepersonalinfoonsave",
+    "repeat",
     "repeatLabels",
     "replace",
     "resolved",
     "resourceCount",
+    "restart",
     "result",
     "reverse",
     "revisionNumber",
@@ -1541,6 +1551,7 @@ PropertyKey: TypeAlias = Literal[
     "showColStripes",
     "showColumnStripes",
     "showDate",
+    "showDrill",
     "showDropDown",
     "showError",
     "showFirstColumn",
@@ -2007,7 +2018,27 @@ AbstractNumProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.AbstractNum``."""
 
-AnimationProps = TypedDict("AnimationProps", {}, total=False)
+AnimationProps = TypedDict(
+    "AnimationProps",
+    {
+        "autoReverse": bool,
+        "chartBuild": str,
+        "class": str,
+        "delay": int,
+        "direction": str,
+        "duration": int,
+        "easein": int,
+        "easeout": int,
+        "effect": str,
+        "motionPath": str,
+        "path": str,
+        "presetId": int,
+        "repeat": str,
+        "restart": str,
+        "trigger": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Animation``."""
 
 AudioProps = TypedDict(
@@ -2030,6 +2061,7 @@ AutofilterProps = TypedDict(
     {
         "criteria0": str,
         "range": str,
+        "reapply": bool,
     },
     total=False,
 )
@@ -3381,7 +3413,34 @@ PictureProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Picture``."""
 
-PivottableProps = TypedDict("PivottableProps", {}, total=False)
+PivottableProps = TypedDict(
+    "PivottableProps",
+    {
+        "aggregate": str,
+        "colGrandTotals": bool,
+        "cols": str,
+        "defaultSubtotal": bool,
+        "filters": str,
+        "grandTotalCaption": str,
+        "grandTotals": Literal["0", "1", "both", "col", "cols", "columns", "false", "no", "none", "off", "on", "row", "rows", "true", "yes"],
+        "layout": Literal["classic", "compact", "outline", "tabular"],
+        "name": str,
+        "position": str,
+        "rowGrandTotals": bool,
+        "rows": str,
+        "showColHeaders": bool,
+        "showColStripes": bool,
+        "showDrill": bool,
+        "showLastColumn": bool,
+        "showRowHeaders": bool,
+        "showRowStripes": bool,
+        "source": str,
+        "style": str,
+        "subtotals": Literal["0", "1", "false", "hide", "no", "off", "on", "show", "true", "yes"],
+        "values": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Pivottable``."""
 
 PlaceholderProps = TypedDict(
@@ -3843,7 +3902,7 @@ SparklineProps = TypedDict(
 StyleProps = TypedDict(
     "StyleProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "autoRedefine": bool,
         "autoSpaceDE": bool,
         "autoSpaceDN": bool,
@@ -4147,7 +4206,23 @@ VideoProps = TypedDict(
 )
 """The properties ``add`` takes for ``ElementKind.Video``."""
 
-WatermarkProps = TypedDict("WatermarkProps", {}, total=False)
+WatermarkProps = TypedDict(
+    "WatermarkProps",
+    {
+        "color": Union[str, RGBColor],
+        "font": str,
+        "height": str,
+        "image": str,
+        "opacity": str,
+        "path": str,
+        "rotation": Union[int, float],
+        "size": str,
+        "src": str,
+        "text": str,
+        "width": str,
+    },
+    total=False,
+)
 """The properties ``add`` takes for ``ElementKind.Watermark``."""
 
 WorkbookProps = TypedDict("WorkbookProps", {}, total=False)

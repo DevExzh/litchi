@@ -86,7 +86,7 @@ pub(crate) enum Data {
     Picture(Box<sf::PictureFrame>),
     Cf(Box<ConditionalFormat>),
     Validation(Box<Validation>, Option<Box<[String]>>),
-    Autofilter(AutoFilter),
+    Autofilter(AutoFilter, Vec<sf::edit::FilterColumn>),
     Break(PageBreak),
     Equation(Box<sf::Equation>),
 }
@@ -174,7 +174,7 @@ impl Feature {
             },
             Data::Cf(cf) => Cow::Owned(ranges(&cf.ranges)),
             Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
-            Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
+            Data::Autofilter(filter, _) => Cow::Owned(area_label(filter.area?)),
             Data::Break(_) => return None,
             Data::Equation(equation) => Cow::Owned(equation_latex(equation)?),
         })
@@ -195,7 +195,7 @@ impl Feature {
             Data::Drawing(drawing) => Cow::Borrowed(drawing.name.as_deref()?),
             Data::Cf(cf) => Cow::Owned(format!("{} {}", rule_type(cf), ranges(&cf.ranges))),
             Data::Validation(validation, _) => Cow::Owned(ranges(&validation.ranges)),
-            Data::Autofilter(filter) => Cow::Owned(area_label(filter.area?)),
+            Data::Autofilter(filter, _) => Cow::Owned(area_label(filter.area?)),
             Data::Break(item) => Cow::Owned(item.index.to_string()),
             Data::Equation(equation) => Cow::Borrowed(equation.prog_id.as_str()),
         }))
@@ -216,6 +216,11 @@ impl Feature {
     }
     /// The property table of the feature's kind.
     pub(super) fn table(&self) -> &'static [PropSpec] {
+        if let Data::Autofilter(_, columns) = &self.data
+            && !columns.is_empty()
+        {
+            return super::feature_write::filter::criteria::table();
+        }
         props(self.kind)
     }
 
@@ -240,9 +245,13 @@ impl Feature {
             Data::Validation(validation, items) => {
                 validation_value(validation, items.as_deref(), *VALIDATION_KEYS.get(index)?)
             },
-            Data::Autofilter(filter) => match *AUTOFILTER_KEYS.get(index)? {
-                AutofilterKey::Range => filter.area.map(|area| owned(area_label(area))),
-                AutofilterKey::Criteria => None,
+            Data::Autofilter(filter, columns) => match AUTOFILTER_KEYS.get(index) {
+                Some(AutofilterKey::Range) => filter.area.map(|area| owned(area_label(area))),
+                _ => columns
+                    .iter()
+                    .find(|c| usize::from(c.index) + 1 == index)
+                    .and_then(super::feature_write::filter::criteria::render)
+                    .map(owned),
             },
             Data::Break(item) => break_value(self.kind, *item, *BREAK_KEYS.get(index)?),
             Data::Equation(equation) => equation_value(equation, *EQUATION_KEYS.get(index)?),
@@ -401,6 +410,19 @@ pub(super) fn list_handle(
             })
             .collect());
     }
+    if kind == Kind::Autofilter {
+        let reader = file.owner().sheet_feature_reader()?;
+        let records = reader.worksheet(handle.position())?;
+        let filter = records.features(FeatureSet::AUTO_FILTER)?.auto_filter;
+        return Ok(filter
+            .map(|f| Feature {
+                kind,
+                index: 0,
+                data: Data::Autofilter(f, records.filter_columns()),
+            })
+            .into_iter()
+            .collect());
+    }
     let features = file
         .owner()
         .sheet_features(handle.position(), selection(kind))?;
@@ -466,7 +488,7 @@ pub(super) fn project(features: sf::Features, kind: Kind) -> Vec<Feature> {
             .collect(),
         Kind::Autofilter => features
             .auto_filter
-            .map(Data::Autofilter)
+            .map(|f| Data::Autofilter(f, Vec::new()))
             .into_iter()
             .collect(),
         Kind::RowBreak => features.row_breaks.into_iter().map(Data::Break).collect(),
@@ -624,13 +646,6 @@ static NEGATIVE_COLOR_GAP: GapSpec = bar_gap("negativeColor");
 static AXIS_COLOR_GAP: GapSpec = bar_gap("axisColor");
 static AXIS_POSITION_GAP: GapSpec = bar_gap("axisPosition");
 static DIRECTION_GAP: GapSpec = bar_gap("direction");
-static CRITERIA_GAP: GapSpec = xls_gap(
-    "autofilter",
-    "criteria0",
-    "XLS auto-filter column criteria",
-    "XLS auto-filter column criteria (AutoFilter/AutoFilter12 records) are kept but not authored; the filter range is",
-);
-
 const fn effect_gap(element: &'static str, key: &'static str) -> GapSpec {
     xls_gap(
         element,
@@ -1336,11 +1351,13 @@ fn validation_value<'a>(
 pub(crate) enum AutofilterKey {
     Range,
     Criteria,
+    Reapply,
 }
 
 keyed!(AutofilterKey, AutofilterKey, AUTOFILTER_TABLE, AUTOFILTER_PROPS, AUTOFILTER_KEYS, [
     entry(read("range", TEXT), Access::SetAndAdd(AutofilterKey::Range)) => Range,
-    entry(write_only("criteria0", TEXT), Access::Gap(&CRITERIA_GAP)) => Criteria,
+    entry(read("criteria0", TEXT), Access::SetAndAdd(AutofilterKey::Criteria)) => Criteria,
+    entry(write_only("reapply", BOOL), Access::SetAndAdd(AutofilterKey::Reapply)) => Reapply,
 ], [alias("ref", 0)]);
 
 /// Page-break keys; row breaks name their row, column breaks their column.

@@ -88,7 +88,7 @@ pub(crate) enum Kind {
     Reply,
     /// A hyperlink (gap).
     Hyperlink,
-    /// An animation (gap).
+    /// A slide timing effect.
     Animation,
     /// A chart series (gap).
     Series,
@@ -1250,16 +1250,7 @@ const NOTES_PARTS: &str =
 
 static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
-pub(super) const ANIMATION_PROPS: &[PropSpec] = &[
-    PropSpec::new("effect", ValueType::Text),
-    PropSpec::new("class", ValueType::Text),
-    PropSpec::new("presetId", ValueType::Int),
-    PropSpec::new("trigger", ValueType::Text),
-    PropSpec::new("order", ValueType::Int),
-    PropSpec::new("shapeId", ValueType::Int),
-    PropSpec::new("duration", ValueType::Int),
-    PropSpec::new("delay", ValueType::Int),
-];
+pub(super) use super::animation::KEYS as ANIMATION_PROPS;
 pub(super) const SECTION_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("id", ValueType::Text),
@@ -1476,7 +1467,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "picture",
             &["image", "img", "pic", "picture"],
             TREE_PARENTS,
-            &[],
+            &[Animation],
             SHAPE_IDS,
             &["/slide[N]/picture[@id=ID]", "/slide[N]/picture[N]"],
             PICTURE_PROPS,
@@ -1750,13 +1741,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             Animation,
             "animation",
             &["animate", "animation"],
-            &[Slide, Shape, Chart],
+            &[Slide, Shape, Picture, Chart],
             &[],
             &[],
             &[
                 "/slide[N]/animation[N]",
                 "/slide[N]/shape[N]/animation[N]",
                 "/slide[N]/chart[N]/animation[N]",
+                "/slide[N]/picture[N]/animation[N]",
             ],
             ANIMATION_PROPS,
         ),
@@ -2668,6 +2660,10 @@ pub(super) static SHAPE_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =
     std::sync::LazyLock::new(|| {
         let mut props = SHAPE_FIELDS.to_vec();
         props.drain(props.len() - 3..props.len() - 1);
+        // The short form of the shape's effects is only ever assigned.
+        let mut animation = write_only("animation", ValueType::Text);
+        animation.access.set = true;
+        props.push(animation);
         props
     });
 pub(super) static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =

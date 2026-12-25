@@ -2921,6 +2921,7 @@ check_capabilities!(crate::format::docx::SPEC);
 /// The DOCX part elements `set`, `add` and `remove` write.
 #[cfg(feature = "docx")]
 const DOCX_PART_WRITES: &[&str] = &[
+    "watermark",
     "style",
     "abstractNum",
     "num",
@@ -3474,6 +3475,13 @@ impl Element {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 });
+        // XLSX pivots support creation without removal.
+        #[cfg(feature = "xlsx")]
+        let add = add
+            || (self.adapter == Adapter::Xlsx
+                && self.retains_source != Some(false)
+                && self.data().canonical == "pivottable"
+                && readable);
         // DOCX pictures, charts, equations and SmartArt graphics and nodes
         // are addable and removable.
         #[cfg(feature = "docx")]
