@@ -6666,32 +6666,32 @@
       "reason": "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused"
     },
     {
-      "code": "unsupported_capability",
-      "followUp": "rendering is out of scope",
+      "subject": "view",
       "mode": "html",
-      "reason": "visual rendering is outside the unified layer",
-      "subject": "view"
-    },
-    {
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",
+      "reason": "visual rendering is outside the unified layer"
+    },
+    {
+      "subject": "view",
       "mode": "svg",
-      "reason": "visual rendering is outside the unified layer",
-      "subject": "view"
-    },
-    {
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",
+      "reason": "visual rendering is outside the unified layer"
+    },
+    {
+      "subject": "view",
       "mode": "screenshot",
-      "reason": "visual rendering is outside the unified layer",
-      "subject": "view"
-    },
-    {
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",
+      "reason": "visual rendering is outside the unified layer"
+    },
+    {
+      "subject": "view",
       "mode": "pdf",
-      "reason": "visual rendering is outside the unified layer",
-      "subject": "view"
+      "code": "unsupported_capability",
+      "followUp": "rendering is out of scope",
+      "reason": "visual rendering is outside the unified layer"
     }
   ]
 }
