@@ -1938,7 +1938,7 @@ fn absent_shadow_and_autofit_flags_stay_absent_when_disabled() {
 fn shadow_alpha_and_scheme_colors_keep_their_native_encodings() {
     use litchi_ppt::odraw::prop::Id;
     let source = open(SHAPES);
-    for color in ["#11223380", "11223380"] {
+    for color in ["#11223380", "80112233"] {
         let input = format!("shadow={color}");
         let edited = set(&source, RECT, &[&input]);
         assert_eq!(shape_field(&edited, 2, Id::ShadowColor), 0x332211);
@@ -1946,7 +1946,7 @@ fn shadow_alpha_and_scheme_colors_keep_their_native_encodings() {
         assert_eq!(props(&edited, RECT)["shadow"], "#112233-0-45-2.8284-50.197");
         same(&edited, RECT, &[&input]);
     }
-    let edited = set(&source, RECT, &["shadow=11223380-0-45-6-60"]);
+    let edited = set(&source, RECT, &["shadow=80112233-0-45-6-60"]);
     assert_eq!(props(&edited, RECT)["shadow"], "#112233-0-45-6-60");
     let scheme = set(&edited, RECT, &["shadow=accent1"]);
     assert_eq!(shape_field(&scheme, 2, Id::ShadowColor), 0x0800_0004);

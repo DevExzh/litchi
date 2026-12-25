@@ -34,6 +34,7 @@ pub(super) fn inventory<C: Color>(
     source: Option<&super::DrawingSource>,
 ) -> Result<(Vec<Element<C>>, usize, u32)> {
     limits.drawing_bytes(xml.len())?;
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut stack: Vec<BytesStart<'_>> = Vec::new();
     let mut paints = picture::source::Cache::default();
@@ -51,11 +52,15 @@ pub(super) fn inventory<C: Color>(
     let mut in_text = false;
     let mut first_run = true;
     loop {
-        let start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let start = origin
+            .offset(reader.buffer_position())
+            .unwrap_or(usize::MAX);
         let event = reader
             .read_event()
             .map_err(|error| invalid(format!("drawing markup: {error}")))?;
-        let end = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let end = origin
+            .offset(reader.buffer_position())
+            .unwrap_or(usize::MAX);
         let empty = matches!(event, Event::Empty(_));
         if let Event::Start(element) | Event::Empty(element) = event {
             let local = element.local_name();

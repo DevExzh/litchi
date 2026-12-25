@@ -3607,10 +3607,11 @@ fn registered_layouts(
 ) -> Result<Vec<PackURI>> {
     let master_ids = relationship_list(xml, b"sldMasterIdLst", b"sldMasterId", execution_context)?;
     if master_ids.is_empty() {
-        return refusal(
-            SlideCopyRefusal::AmbiguousTopology,
-            format!("{context} has no slide masters"),
-        );
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "select_slide_layout",
+            "the presentation has no slide master or layout",
+        ));
     }
     let mut result = Vec::new();
     let mut master_seen = HashSet::new();
@@ -5014,6 +5015,13 @@ fn relationship_list(
             Event::Eof => break,
             _ => {},
         }
+    }
+    if lists == 0 && depth == 0 {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "select_slide_layout",
+            "the presentation has no registered slide layout list",
+        ));
     }
     if lists != 1 || depth != 0 || list_depth.is_some() {
         return Err(Error::Invalid("relationship list is malformed".into()));

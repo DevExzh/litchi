@@ -211,13 +211,16 @@ fn locate(xml: &[u8], scope: &InScopeNamespaces, path: &[&str], attr: &str) -> R
                     } else if attr == "runs"
                         && same
                         && depth == path.len()
-                        && matches!(name, b"t" | b"br" | b"cr" | b"tab")
+                        && matches!(name, b"t" | b"br" | b"cr" | b"tab" | b"sym")
                     {
-                        if e.checked_attributes().any(|a| {
-                            a.map_or(true, |a| {
-                                !matches!(a.key.as_ref(), b"xml:space" | b"xmlns:w")
+                        // The font and code of a symbol go with its text.
+                        if name != b"sym"
+                            && e.checked_attributes().any(|a| {
+                                a.map_or(true, |a| {
+                                    !matches!(a.key.as_ref(), b"xml:space" | b"xmlns:w")
+                                })
                             })
-                        }) {
+                        {
                             return Err(unsupported("cannot flatten extended run content"));
                         }
                         if empty {
@@ -364,9 +367,18 @@ pub(super) fn text(
         &["sdt", "sdtContent", "p", "r", "t"]
     };
     let structural = text.contains(['\t', '\n'])
-        || [b":br".as_slice(), b":tab", b":cr", b"<br", b"<tab", b"<cr"]
-            .iter()
-            .any(|tag| memchr::memmem::find(xml, tag).is_some());
+        || [
+            b":br".as_slice(),
+            b":tab",
+            b":cr",
+            b":sym",
+            b"<br",
+            b"<tab",
+            b"<cr",
+            b"<sym",
+        ]
+        .iter()
+        .any(|tag| memchr::memmem::find(xml, tag).is_some());
     let slot = if structural {
         let runs = &path[..path.len() - 1];
         let slot = locate(xml, scope, runs, "runs")?;

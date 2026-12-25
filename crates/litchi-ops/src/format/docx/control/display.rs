@@ -10,8 +10,6 @@ use quick_xml::{
 };
 use std::ops::Range;
 
-type Edit = (Range<usize>, Vec<u8>);
-
 struct State {
     symbol: char,
     font: Option<String>,
@@ -72,7 +70,6 @@ struct Display {
     ambiguous: bool,
     styles: Vec<(Range<usize>, String)>,
     runs: Vec<Range<usize>>,
-    symbols: Vec<Edit>,
 }
 
 #[derive(Clone, Copy)]
@@ -97,7 +94,7 @@ impl Display {
         }
     }
 
-    fn scan(xml: &[u8], scope: &InScopeNamespaces, reading: bool) -> Result<Self> {
+    fn scan(xml: &[u8], scope: &InScopeNamespaces) -> Result<Self> {
         let mut reader = markup::reader(xml, scope)?;
         let mut d = Self::default();
         let mut stack = Vec::new();
@@ -177,16 +174,7 @@ impl Display {
                                 if let Some(c) =
                                     attribute(&reader, &e, b"char").as_deref().and_then(symbol)
                                 {
-                                    if reading {
-                                        let uri =
-                                            std::str::from_utf8(namespace).unwrap_or_default();
-                                        let token = quick_xml::escape::escape(c.to_string());
-                                        d.symbols.push((
-                                            begin..begin,
-                                            format!(r#"<w:t xmlns:w="{uri}">{token}</w:t>"#)
-                                                .into_bytes(),
-                                        ));
-                                    } else if first {
+                                    if first {
                                         let mut code = None;
                                         let mut face = None;
                                         for a in e.checked_attributes().flatten() {
@@ -271,27 +259,10 @@ impl Display {
     }
 }
 
-pub(in crate::format::docx) fn text(
-    control: &litchi_docx::document::BlockContentControl,
-) -> Result<String> {
-    if memchr::memmem::find(control.xml_bytes(), b"sym").is_some()
-        && control.kind()? == super::Kind::Checkbox
-    {
-        let xml = control.self_contained_xml()?;
-        if let Ok(d) = Display::scan(&xml, &InScopeNamespaces::default(), true) {
-            let edited = super::super::review::splice(&xml, d.symbols, usize::MAX)?;
-            return Ok(
-                litchi_docx::Paragraph::new(std::sync::Arc::unwrap_or_clone(edited)).text()?,
-            );
-        }
-    }
-    Ok(control.text()?)
-}
-
 /// Keep only the first run of a prompt, whose whole content is about to be
 /// replaced.
 pub(super) fn join_prompt(xml: &mut Vec<u8>, scope: &InScopeNamespaces) -> Result<()> {
-    for run in Display::scan(xml, scope, false)?.runs.iter().skip(1).rev() {
+    for run in Display::scan(xml, scope)?.runs.iter().skip(1).rev() {
         xml.drain(run.clone());
     }
     Ok(())
@@ -308,7 +279,7 @@ pub(super) fn clear_prompt(
     if memchr::memmem::find(xml, b"rStyle").is_none() {
         return Ok(());
     }
-    for (range, id) in Display::scan(xml, scope, false)?.styles.into_iter().rev() {
+    for (range, id) in Display::scan(xml, scope)?.styles.into_iter().rev() {
         if id == "PlaceholderText"
             || styles
                 .and_then(|s| s.get(&id)?.name())
@@ -327,7 +298,7 @@ pub(super) fn repaint(
     equal: bool,
     requested: Option<&super::Change>,
 ) -> Result<Option<Vec<u8>>> {
-    let display = match Display::scan(xml, scope, false) {
+    let display = match Display::scan(xml, scope) {
         Err(_) if equal => return Ok(None),
         other => other?,
     };

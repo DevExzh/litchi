@@ -495,7 +495,7 @@ fn locate<'a>(
             Event::Eof => break,
             _ => continue,
         };
-        if inspect && stack.len() < 4 && tag.attributes_raw().contains(&b'&') {
+        if inspect && stack.len() <= 5 && tag.attributes_raw().contains(&b'&') {
             source::resolve_paint_bindings(reader.resolver_mut(), &tag).map_err(|_| ambiguous())?;
         }
         let uri = match reader.resolver().resolve_element(tag.name()).0 {
