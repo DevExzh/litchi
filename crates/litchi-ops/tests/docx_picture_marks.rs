@@ -277,3 +277,36 @@ fn a_dump_keeps_the_types_of_breaks() {
         assert_eq!(read.as_deref(), Some(kind));
     }
 }
+
+#[test]
+fn undo_restores_the_file() {
+    let file = add(
+        &picture(&[]),
+        "/body/p[1]",
+        "break",
+        &[("breakType", "page")],
+    );
+    let before = file.to_bytes().unwrap();
+    let source = [
+        ("src", SVG),
+        ("fallback", PNG),
+        ("link", "https://example.org/"),
+        ("decorative", "true"),
+        ("effectExtent", "1,2,3,4"),
+    ];
+    let node = NewNode::wire("picture").with_props(props(&source)).unwrap();
+    let commits = [
+        file.edit(|tx| tx.add("/body/p[1]", node).map(drop)),
+        file.edit(|tx| tx.set(PICTURE, props(&[("decorative", "true")])).map(drop)),
+        file.edit(|tx| {
+            tx.set("/body/p[1]/break[1]", props(&[("breakType", "column")]))
+                .map(drop)
+        }),
+    ];
+    for commit in commits {
+        let commit = commit.unwrap();
+        assert_ne!(commit.file().to_bytes().unwrap(), before);
+        let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), before);
+    }
+}
