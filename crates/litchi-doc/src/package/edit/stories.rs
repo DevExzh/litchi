@@ -155,4 +155,34 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .insert_field(at, field, values)
             .map_err(Error::from)
     }
+
+    /// Change the instruction, the result or both of the main-story field
+    /// whose begin mark is at CP `start`. The new text has the formatting of
+    /// the old one.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no field begins there, when the changed
+    /// part holds another field, and for tracked or structural text.
+    pub fn set_field(
+        &mut self,
+        start: u32,
+        instruction: Option<&str>,
+        result: Option<&str>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .set_field(start, instruction, result)
+            .map_err(Error::from)
+    }
+
+    /// The document character positions of the text of an ordinary body
+    /// paragraph, with the changes staged so far.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when the body has no such paragraph.
+    pub fn body_paragraph_range(&mut self, position: Position) -> Result<CpRange> {
+        let (start, end) = self.inner_mut()?.body_paragraph_range(position)?;
+        Ok(CpRange { start, end })
+    }
 }

@@ -482,6 +482,16 @@ impl RevisionEditor {
         Ok(())
     }
 
+    /// Set the type of the main-story field that begins at `cp`.
+    pub(crate) fn set_main_field_type(&mut self, cp: u32, kind: u8) {
+        if let Some(table) = self.cp_tables.iter_mut().find(|t| t.index == PLCFFLD_MOM)
+            && let Ok(i) = table.cps.binary_search(&cp)
+            && let Some(record) = table.records.get_mut(i * 2 + 1)
+        {
+            *record = kind;
+        }
+    }
+
     /// Whether `at` lies between the first and the last character of a
     /// field of the story.
     pub(crate) fn is_inside_field(&self, slot: StorySlot, at: u32) -> Result<bool> {

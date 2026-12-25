@@ -19,7 +19,7 @@ pub(in crate::format) struct FieldValues {
 }
 
 /// Other spellings of the field properties, each with the property's name.
-pub(in crate::format) const FIELD_ALIASES: [crate::registry::PropAlias; 10] = [
+pub(crate) const FIELD_ALIASES: [crate::registry::PropAlias; 10] = [
     alias("type", "fieldType"),
     alias("instr", "instruction"),
     alias("code", "instruction"),

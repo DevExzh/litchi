@@ -24,8 +24,8 @@ mod run;
 pub(super) mod story;
 pub(super) mod story_text;
 mod style;
-pub(super) use run::color;
 use run::{Format, fill};
+pub(super) use run::{color, unsupported as unsupported_property};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};

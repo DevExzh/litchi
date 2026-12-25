@@ -280,6 +280,8 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "endnote",
                 "hyperlink",
                 "link",
+                "field",
+                "toc",
                 "bookmark",
                 "tab",
                 "section",
@@ -337,6 +339,7 @@ impl Doc {
                 | Kind::Section
                 | Kind::Revision
                 | Kind::Picture
+                | Kind::Field
         ) {
             return Ok(None);
         }
@@ -348,6 +351,9 @@ impl Doc {
             .with_format(FileFormat::Doc));
         }
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
+        if kind == Kind::Field {
+            return field::set(&node, props, limits).map(Some);
+        }
         if kind == Kind::Section {
             let section = node.own_position().unwrap_or(Position::new(0));
             let key = props.iter().next().map_or("", |(k, _)| k.as_str());
@@ -503,6 +509,9 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if let Some(added) = self.add_field(parent, node, limits)? {
+            return Ok(Some(added));
+        }
         let kind = if kind.eq_ignore_ascii_case("hyperlink") || kind.eq_ignore_ascii_case("link") {
             Kind::Hyperlink
         } else if kind.eq_ignore_ascii_case("bookmark") {
@@ -537,17 +546,25 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         let (mut url, mut anchor, mut tooltip, mut display) = (None, None, None, None);
+        let mut look = Props::new();
         for (key, value) in props.iter() {
             match key.as_str() {
                 "url" | "href" | "link" => url = Some(text(value, "url")?),
                 "anchor" | "bookmark" => anchor = Some(text(value, "anchor")?),
                 "tooltip" => tooltip = Some(text(value, "tooltip")?),
                 "text" => display = Some(text(value, "text")?),
+                other
+                    if super::spec::HYPERLINK_PROPS
+                        .iter()
+                        .any(|spec| spec.access.add && spec.name.eq_ignore_ascii_case(other)) =>
+                {
+                    look.push(key.clone(), value.reborrow());
+                },
                 other => {
-                    return Err(unsupported(
-                        "DOC hyperlink additions accept `url`, `anchor`, `tooltip` and `text`",
-                    )
-                    .with_property_wire(other.to_owned()));
+                    return Err(super::edit::unsupported_property(
+                        other,
+                        "DOC hyperlink additions do not have this property",
+                    ));
                 },
             }
         }
@@ -621,7 +638,11 @@ impl Doc {
             .filter(|link| link.field.field.start_cp < at)
             .count();
         let mut edit = self.native_edit(limits)?;
-        edit.insert_hyperlink(position, offset, &HyperlinkInsert { instruction, text })?;
+        if look.is_empty() {
+            edit.insert_hyperlink(position, offset, &HyperlinkInsert { instruction, text })?;
+        } else {
+            field::insert_link(self, &mut edit, at, &instruction, &text, &look)?;
+        }
         Ok((
             self.publish(edit, 1, limits)?,
             paragraph_child_path(position.get(), "hyperlink", index),
@@ -783,12 +804,15 @@ impl Doc {
             Kind::Header | Kind::Footer => {
                 return super::edit::headers::remove(&node, limits).map(Some);
             },
-            Kind::Hyperlink | Kind::Bookmark | Kind::Tab => self.native_edit(limits)?,
+            Kind::Hyperlink | Kind::Bookmark | Kind::Tab | Kind::Field => {
+                self.native_edit(limits)?
+            },
             _ => return Ok(None),
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
+            Item::Field(field) => edit.remove_field(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,
             Item::Tab(stop) => {
                 let Some(paragraph) = node.body_paragraph_of() else {

@@ -22,7 +22,7 @@ fn error(code: Code, message: &'static str) -> Error {
 }
 
 /// Name `key` in a refusal, so that the rest of a call can still apply.
-pub(super) fn named(error: Error, key: &str) -> Error {
+pub(in crate::format::doc) fn named(error: Error, key: &str) -> Error {
     match error.code() {
         Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected => {
             unsupported(key, error.message())
@@ -61,12 +61,19 @@ fn range(paragraph: &Paragraph) -> Result<CpRange> {
 }
 
 /// Add the fonts that `formats` name to the font table.
-pub(super) fn fonts(edit: &mut Edit, formats: &[Format]) -> Result<()> {
+pub(in crate::format::doc) fn fonts(edit: &mut Edit, formats: &[Format]) -> Result<()> {
     let names: Vec<&str> = formats.iter().filter_map(Format::font_name).collect();
     if !names.is_empty() {
         edit.register_fonts(&names)?;
     }
     Ok(())
+}
+
+/// The run formatting of `props`, a character style first.
+pub(in crate::format::doc) fn run_formats(doc: &Doc, props: &Props<'_>) -> Result<Vec<Format>> {
+    let mut assignment = Assignment::parse(props, false)?;
+    assignment.resolve_styles(doc)?;
+    Ok(assignment.formats)
 }
 
 /// Stage run formatting on the runs of a paragraph that do not have it yet
@@ -386,6 +393,23 @@ impl Doc {
         let commit = self.publish(edit, 1, limits)?;
         let path = saved_run(&commit.after, parent, new)?;
         Ok((commit, path))
+    }
+}
+
+impl Doc {
+    /// The view position and the edit slot of a new body paragraph.
+    pub(in crate::format::doc) fn new_paragraph_slot(
+        &self,
+        placement: Option<&Placement<'_>>,
+    ) -> Result<(Position, Position)> {
+        let count = self.body_paragraph_count()?;
+        let position = super::add_position(&Nav::new(self), count, placement)?;
+        let slot = if position == count && position > 0 {
+            Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
+        } else {
+            self.edit_position(Position::new(position))?
+        };
+        Ok((Position::new(position), slot))
     }
 }
 

@@ -19,6 +19,8 @@ use litchi_doc::section::{
 };
 use litchi_doc::{FieldStory, FieldText};
 
+use crate::format::field_code::instruction::operand;
+
 use super::Doc;
 use super::spec;
 use crate::error::Result;
@@ -237,7 +239,14 @@ pub(super) fn field_value(field: &FieldText, index: usize) -> Option<Value<'_>> 
             Cow::Owned(text) => Value::Text(Cow::Owned(text.trim().to_owned())),
         }),
         2 => field.field.end_flags.locked.then_some(Value::Bool(true)),
-        3 => Some(Value::Bool(field.result.is_some())),
+        3 => Some(Value::Bool(
+            field.result.as_deref().is_some_and(|text| !text.is_empty()),
+        )),
+        4..=6 => operand(
+            &visible(&field.instruction),
+            ["name", "id", "format"][index - 4],
+        )
+        .map(|text| Value::Text(Cow::Owned(text))),
         _ => None,
     }
 }

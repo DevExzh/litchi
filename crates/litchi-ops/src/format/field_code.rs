@@ -4,7 +4,7 @@
 use crate::{Code, Error, Result};
 
 #[cfg(any(feature = "doc", feature = "docx"))]
-pub(in crate::format) mod instruction;
+pub(crate) mod instruction;
 pub(in crate::format) mod tokens;
 
 /// The fields a new header or footer can end with.

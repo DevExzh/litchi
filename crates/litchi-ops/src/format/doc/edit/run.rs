@@ -15,7 +15,7 @@ use crate::value::{Base, ColorContext, LengthSpec, Scalar, ValueType};
 
 /// One formatting assignment of a `set` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Format {
+pub(in crate::format::doc) enum Format {
     Effect(CharacterEffect, bool),
     Highlight(HighlightColor),
     Bold(bool),
@@ -188,7 +188,7 @@ impl Format {
     }
 
     /// The value the native editor stores.
-    pub(super) fn value(&self, replay: bool) -> CharacterValue<'_> {
+    pub(in crate::format::doc) fn value(&self, replay: bool) -> CharacterValue<'_> {
         use CharacterValue as V;
         match self {
             Self::Bold(v) => V::Bold(*v),
@@ -499,7 +499,7 @@ pub(super) fn refused(props: &crate::Props<'_>, key: &str, message: &str) -> Err
 }
 
 #[cold]
-pub(super) fn unsupported(name: &str, message: &str) -> Error {
+pub(in crate::format::doc) fn unsupported(name: &str, message: &str) -> Error {
     Error::new(Code::UnsupportedProperty, message.to_owned())
         .with_property_wire(name)
         .with_format(FileFormat::Doc)

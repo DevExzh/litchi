@@ -509,14 +509,14 @@ pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
     prop("anchor", ValueType::Text, READ_ADD),
     prop("tooltip", ValueType::Text, READ_ADD),
     read("tgtFrame", ValueType::Text),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("underline", ValueType::Token(&UNDERLINE)),
+    prop("font", ValueType::Text, READ_ADD),
+    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_ADD),
+    prop("bold", ValueType::Bool, READ_ADD),
+    prop("italic", ValueType::Bool, READ_ADD),
+    prop("color", ValueType::Color(ColorContext::Word), READ_ADD),
+    prop("underline", ValueType::Token(&UNDERLINE), READ_ADD),
     read("strike", ValueType::Bool),
-    read("rStyle", ValueType::Text),
+    prop("rStyle", ValueType::Text, READ_ADD),
     prop("text", ValueType::Text, READ_SET_ADD),
 ];
 
@@ -541,20 +541,8 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, ADD_ONLY),
 ];
 
-/// A field: its type, instruction, lock and whether it has a result.
-pub(crate) const FIELD_PROPS: &[PropSpec] = &[
-    read("fieldType", ValueType::Text),
-    read("instruction", ValueType::Text),
-    read("fldLock", ValueType::Bool),
-    read("evaluated", ValueType::Bool),
-];
-
-/// A table of contents, from its `TOC` field's switches.
-pub(crate) const TOC_PROPS: &[PropSpec] = &[
-    read("levels", ValueType::Text),
-    read("hyperlinks", ValueType::Bool),
-    read("pageNumbers", ValueType::Bool),
-];
+mod field;
+pub(crate) use field::{FIELD_PROPS, TOC_PROPS};
 
 mod section;
 pub(crate) use section::SECTION_PROPS;
@@ -1158,6 +1146,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "field",
     "header",
     "footer",
     "abstractNum",
@@ -1182,6 +1171,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "field",
     "header",
     "footer",
     "abstractNum",
@@ -1197,6 +1187,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "field",
     "header",
     "footer",
     "style",

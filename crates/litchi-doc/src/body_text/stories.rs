@@ -96,15 +96,19 @@ pub(super) fn plain(chpx: &[u8]) -> Result<Vec<u8>> {
     )
 }
 
+/// The `FLD` type of an instruction. An unknown keyword is a reference to
+/// the bookmark of that name.
+fn field_type(instruction: &str) -> Result<u8> {
+    let keyword = super::keyword_of(instruction).ok_or(Error::Refused(Refusal::InvalidProperty))?;
+    Ok(FieldType::from_keyword(&keyword)
+        .unwrap_or(FieldType::RefWithoutKeyword)
+        .as_u8())
+}
+
 impl StoryText {
     /// A field with one formatting. The keyword gives the type of the field.
     pub(super) fn field(&mut self, field: &FieldInsert, chpx: &[u8]) -> Result<()> {
-        let keyword = super::keyword_of(&field.instruction)
-            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
-        // An unknown keyword is a reference to the bookmark of that name.
-        let kind = FieldType::from_keyword(&keyword)
-            .unwrap_or(FieldType::RefWithoutKeyword)
-            .as_u8();
+        let kind = field_type(&field.instruction)?;
         let mark =
             |out: &mut Self, mark, flags| out.field_mark(mark, flags, chpx).map_err(Error::Invalid);
         mark(self, '\u{13}', kind)?;
@@ -609,6 +613,93 @@ impl Edit {
         let mut content = StoryText::default();
         content.field(field, &chpx)?;
         self.splice((at, at), &content)
+    }
+
+    /// Change the instruction, the result or both of the main-story field
+    /// that begins at `start`. The changed part holds no other field.
+    pub(crate) fn set_field(
+        &mut self,
+        start: u32,
+        instruction: Option<&str>,
+        result: Option<&str>,
+    ) -> Result<()> {
+        let (_, separator, end) = self
+            .main_fields()?
+            .into_iter()
+            .find(|&(begin, ..)| begin == start)
+            .ok_or(Error::Refused(Refusal::FieldNotFound))?;
+        let nested = |from: u32, to: u32| {
+            self.editor
+                .main_field_markers()
+                .iter()
+                .any(|&(cp, _)| from < cp && cp < to)
+        };
+        let mut changes = Vec::new();
+        if let Some(result) = result {
+            let (from, mark) = separator.map_or((end - 1, true), |cp| (cp, false));
+            if nested(from, end) {
+                return Err(Error::Refused(Refusal::ComplexField));
+            }
+            let cp = if from + 1 < end { from + 1 } else { start };
+            let chpx = plain(
+                &self
+                    .editor
+                    .character_grpprl_at(cp)
+                    .map_err(Error::Invalid)?,
+            )?;
+            let mut text = StoryText::default();
+            if mark {
+                text.field_mark('\u{14}', 0xff, &chpx)
+                    .map_err(Error::Invalid)?;
+            }
+            text.text(&stored(result)?, &chpx);
+            changes.push(((from + 1, end), text));
+        }
+        let mut kind = None;
+        if let Some(instruction) = instruction {
+            let to = separator.unwrap_or(end);
+            if nested(start, to) {
+                return Err(Error::Refused(Refusal::ComplexField));
+            }
+            kind = Some(field_type(instruction)?);
+            let cp = if start + 1 < to { start + 1 } else { start };
+            let chpx = plain(
+                &self
+                    .editor
+                    .character_grpprl_at(cp)
+                    .map_err(Error::Invalid)?,
+            )?;
+            let mut text = StoryText::default();
+            text.text(&stored(instruction)?, &chpx);
+            changes.push(((start + 1, to), text));
+        }
+        let mut added = 0;
+        for (_, text) in &changes {
+            added += text.len().map_err(Error::Invalid)? as usize;
+        }
+        self.ensure_replacement_capacity(added)?;
+        self.ensure_operation_capacity()?;
+        self.refuse_tracked(start, end + 1)?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        for (range, text) in changes {
+            candidate
+                .splice_story(&mut work, StorySlot::Main, 0, range, &text)
+                .map_err(anchored)?;
+        }
+        if let Some(kind) = kind {
+            candidate.set_main_field_type(start, kind);
+        }
+        self.adopt_stories(candidate, work, added)
+    }
+
+    /// The document character positions of an ordinary body paragraph, its
+    /// mark excluded.
+    pub(crate) fn body_paragraph_range(&self, position: Position) -> Result<(u32, u32)> {
+        super::source_paragraphs(&self.editor)?
+            .get(position.get())
+            .map(|paragraph| (paragraph.start_cp, paragraph.end_cp))
+            .ok_or(Error::Refused(Refusal::ParagraphNotFound))
     }
 }
 

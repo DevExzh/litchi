@@ -46,7 +46,7 @@ pub mod docx;
 ))]
 mod equation;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
-mod field_code;
+pub(crate) mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
