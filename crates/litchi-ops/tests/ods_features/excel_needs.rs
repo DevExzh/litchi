@@ -90,6 +90,18 @@ fn a_hidden_row_gets_a_style() {
 }
 
 #[test]
+fn a_row_of_a_flat_file_without_styles_can_be_hidden() {
+    let flat = r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="S"><table:table-row><table:table-cell/></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#;
+    let hidden = litchi_ops::open_bytes(flat.as_bytes().to_vec())
+        .must()
+        .set("/S/row[1]", props! {Key::wire("hidden") => true})
+        .must();
+    let xml = String::from_utf8(hidden.to_bytes().must()).unwrap();
+    let row = r#"<table:table-row table:visibility="collapse">"#;
+    assert_eq!(xml, flat.replace("<table:table-row>", row));
+}
+
+#[test]
 fn a_shape_has_a_path() {
     for (name, kind) in [
         ("rect", "rectangle"),

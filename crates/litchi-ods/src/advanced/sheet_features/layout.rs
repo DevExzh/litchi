@@ -58,6 +58,9 @@ pub struct Layout {
     pub rtl: Option<bool>,
     /// Hide the sheet or line.
     pub hidden: Option<bool>,
+    /// Give a hidden row no style. Only Excel needs one, and it reads no flat
+    /// files, where a first automatic style cannot be added.
+    pub hidden_without_style: bool,
     /// Sheet protection flag.
     pub protected: Option<bool>,
     /// Zero-based print rectangles. An empty list removes the print area.
@@ -289,7 +292,9 @@ pub(crate) fn set(
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
     // Excel shows a hidden row that has no style, whatever the style says.
-    let hides_row = matches!(target, Target::Row(_)) && changes.hidden == Some(true);
+    let hides_row = matches!(target, Target::Row(_))
+        && changes.hidden == Some(true)
+        && !changes.hidden_without_style;
     let mut edits = Vec::new();
     let mut retag = |mut tag: String| -> Result<String> {
         if changes.size_cm.is_some()
