@@ -18,6 +18,17 @@ pub(crate) fn write(
     objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
+    let shown: std::collections::BTreeSet<_> = workbook
+        .sheets
+        .iter()
+        .enumerate()
+        .flat_map(|(sheet, value)| {
+            let notes = value.comments.iter().enumerate();
+            notes
+                .filter(|(_, note)| note.visible)
+                .map(move |(note, _)| (sheet, note))
+        })
+        .collect();
     let book = translate_book(workbook, recorder)?;
     use litchi_xlsx::calculation_properties::Mode;
     let mode = match objects.calculation_mode() {
@@ -25,12 +36,13 @@ pub(crate) fn write(
         Mode::Automatic => litchi_xls::CalculationMode::Automatic,
         Mode::AutomaticExceptTables => litchi_xls::CalculationMode::AutomaticExceptTables,
     };
-    let (written, indices) = leaf::write_projected_with_settings(
+    let (written, indices) = leaf::write_projected_with_shown_notes(
         &book,
         indexed_operands,
         external_links,
         mode,
         &|sheet| objects.first_page_number(sheet),
+        &|sheet, note| shown.contains(&(sheet, note)),
     )
     .map_err(map_write_error)?;
     let mut indices = indices.into_iter();
@@ -469,13 +481,6 @@ fn translate_sheet(
                 })
             }),
         });
-    }
-    if sheet.comments.iter().any(|comment| comment.visible) {
-        recorder.degraded(
-            Category::Comments,
-            Location::Sheet { sheet: sheet_index },
-            Reason::NotRepresentable,
-        )?;
     }
     Ok(result)
 }

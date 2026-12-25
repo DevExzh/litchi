@@ -187,7 +187,16 @@ pub fn write_to_with_parts<W: Write>(
             )?
         };
         if !sheet.comments.is_empty() {
-            let (comments, vml) = comments_xml(sheet);
+            let comments = comments_xml(sheet);
+            let vml = litchi_spreadsheet_drawing::vml::notes_drawing(sheet.comments.iter().map(
+                |comment| {
+                    let (row, column) = (comment.row, comment.column);
+                    let mut note = super::NoteBox::new(row, column);
+                    note.visible = comment.visible;
+                    note.anchor = extra.note_boxes.get(&(row, column)).copied();
+                    note
+                },
+            ));
             parts.push(PartSpec {
                 name: format!("/xl/comments{number}.xml"),
                 content_type: CT_COMMENTS,
@@ -1522,7 +1531,7 @@ fn page_setup_xml(
     }
 }
 
-fn comments_xml(sheet: &Sheet) -> (String, String) {
+fn comments_xml(sheet: &Sheet) -> String {
     let mut authors: Vec<&str> = Vec::new();
     for comment in &sheet.comments {
         if !authors.contains(&comment.author.as_str()) {
@@ -1534,13 +1543,7 @@ fn comments_xml(sheet: &Sheet) -> (String, String) {
         let _ = write!(xml, "<author>{}</author>", escape(author));
     }
     xml.push_str("</authors><commentList>");
-    let mut vml = String::from(
-        "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" \
-         xmlns:x=\"urn:schemas-microsoft-com:office:excel\"><o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"1\"/></o:shapelayout>\
-         <v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\">\
-         <v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
-    );
-    for (index, comment) in sheet.comments.iter().enumerate() {
+    for comment in &sheet.comments {
         let author = authors
             .iter()
             .position(|author| *author == comment.author)
@@ -1552,27 +1555,9 @@ fn comments_xml(sheet: &Sheet) -> (String, String) {
         );
         push_t(&mut xml, &comment.text);
         xml.push_str("</text></comment>");
-        let _ = write!(
-            vml,
-            "<v:shape id=\"_x0000_s{}\" type=\"#_x0000_t202\" style=\"position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:108pt;height:59.25pt;z-index:{};visibility:{}\" fillcolor=\"#ffffe1\" o:insetmode=\"auto\">\
-             <v:fill color2=\"#ffffe1\"/><v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/>\
-             <v:textbox style=\"mso-direction-alt:auto\"><div style=\"text-align:left\"></div></v:textbox>\
-             <x:ClientData ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>{}, 15, {}, 2, {}, 31, {}, 1</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>{}</x:Row><x:Column>{}</x:Column>{}</x:ClientData></v:shape>",
-            1025 + index,
-            index + 1,
-            if comment.visible { "visible" } else { "hidden" },
-            comment.column + 1,
-            comment.row,
-            comment.column + 3,
-            comment.row + 4,
-            comment.row,
-            comment.column,
-            if comment.visible { "<x:Visible/>" } else { "" }
-        );
     }
     xml.push_str("</commentList></comments>");
-    vml.push_str("</xml>");
-    (xml, vml)
+    xml
 }
 
 pub(super) fn sqref(ranges: &[super::model::Range]) -> String {

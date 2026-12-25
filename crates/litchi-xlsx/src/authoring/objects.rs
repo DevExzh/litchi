@@ -41,6 +41,7 @@ pub(super) struct SheetObjects {
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
+    pub(super) note_boxes: BTreeMap<(u32, u32), [u32; 8]>,
 }
 
 pub(super) enum Format<'a> {
@@ -190,6 +191,28 @@ impl ObjectParts {
     #[must_use]
     pub fn first_page_number(&self, sheet: usize) -> Option<litchi_sheet::print::PageNumber> {
         self.sheets.get(&sheet)?.first_page
+    }
+
+    /// Place the box of the note on a zero-based cell; without a place the
+    /// note gets Excel's default box beside its cell.
+    pub fn set_note_anchor(&mut self, sheet: usize, row: u32, column: u32, anchor: [u32; 8]) {
+        self.sheets
+            .entry(sheet)
+            .or_default()
+            .note_boxes
+            .insert((row, column), anchor);
+    }
+
+    /// The place given to the note on a zero-based cell: left column and
+    /// pixel offset, top row and offset, right column and offset, bottom row
+    /// and offset.
+    #[must_use]
+    pub fn note_anchor(&self, sheet: usize, row: u32, column: u32) -> Option<[u32; 8]> {
+        self.sheets
+            .get(&sheet)?
+            .note_boxes
+            .get(&(row, column))
+            .copied()
     }
 
     /// Render a cell formula now so its expression tree can be dropped.

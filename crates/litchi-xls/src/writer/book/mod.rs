@@ -327,9 +327,31 @@ pub fn write_projected_with_settings(
     calculation_mode: crate::CalculationMode,
     first_page: &dyn Fn(usize) -> Option<PageNumber>,
 ) -> Result<(Written, Vec<usize>), WriteError> {
+    write_projected_with_shown_notes(
+        book,
+        indexed_operands,
+        links,
+        calculation_mode,
+        first_page,
+        &|_, _| false,
+    )
+}
+
+/// Like [`write_projected_with_settings`]; `shown_note` tells for a sheet and
+/// a position in [`Sheet::notes`] whether the box of that note is always
+/// shown.
+pub fn write_projected_with_shown_notes(
+    book: &Book,
+    indexed_operands: &[(usize, String)],
+    links: &[Option<ExternalLink>],
+    calculation_mode: crate::CalculationMode,
+    first_page: &dyn Fn(usize) -> Option<PageNumber>,
+    shown_note: &dyn Fn(usize, usize) -> bool,
+) -> Result<(Written, Vec<usize>), WriteError> {
     let mut indices = Vec::new();
     let mut writer = Writer::new(book, Some(indexed_operands), links);
     writer.first_page = first_page;
+    writer.shown_note = shown_note;
     writer.calculation_mode = calculation_mode;
     let written = publish(writer, crate::OpenOptions::default(), None, &mut indices)?;
     Ok((written, indices))
@@ -423,6 +445,8 @@ fn property_streams(
 struct SheetFeatures {
     validations: Vec<feature::Validation>,
     formats: Vec<feature::Format>,
+    /// Positions of the notes whose box is always shown.
+    shown_notes: std::collections::BTreeSet<usize>,
 }
 
 fn area(range: &Range) -> Area {
@@ -911,6 +935,7 @@ struct Writer<'a> {
     book: &'a Book,
     calculation_mode: crate::CalculationMode,
     first_page: &'a dyn Fn(usize) -> Option<PageNumber>,
+    shown_note: &'a dyn Fn(usize, usize) -> bool,
     findings: Vec<Finding>,
     summary: Summary,
     links: Links<'a>,
@@ -943,6 +968,7 @@ impl<'a> Writer<'a> {
         };
         let mut writer = Self {
             first_page: &|_| None,
+            shown_note: &|_, _| false,
             calculation_mode: crate::CalculationMode::Automatic,
             book,
             findings: Vec::new(),
@@ -1217,6 +1243,9 @@ impl<'a> Writer<'a> {
         let mut out = Vec::new();
         for (index, sheet) in book.sheets.iter().enumerate() {
             let mut features = SheetFeatures::default();
+            features
+                .shown_notes
+                .extend((0..sheet.notes.len()).filter(|note| (self.shown_note)(index, *note)));
             self.links.current_sheet = Some(index);
             for (rule_index, validation) in sheet.validations.iter().enumerate() {
                 let list = validation.kind == ValidationKind::List
@@ -1385,13 +1414,16 @@ impl Prepared {
         };
         for (index, sheet) in book.sheets.iter().enumerate() {
             let location = Location::Sheet(index);
-            for note in &sheet.notes {
+            for (position, note) in sheet.notes.iter().enumerate() {
                 let placed = u16::try_from(note.row)
                     .ok()
                     .zip(u16::try_from(note.column).ok())
                     .is_some_and(|(row, column)| {
                         let author: String = note.author.chars().take(54).collect();
-                        edit.add_note(index, row, column, &author, &note.text)
+                        let shown = features
+                            .get(index)
+                            .is_some_and(|sheet| sheet.shown_notes.contains(&position));
+                        edit.add_shown_note(index, (row, column), &author, &note.text, shown)
                             .is_ok()
                     });
                 if placed {

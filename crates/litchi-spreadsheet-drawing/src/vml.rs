@@ -5,6 +5,10 @@
 //! bytewise; [`note_shape`] and [`new_drawing`] author the hidden note box
 //! Excel itself writes.
 
+mod notes;
+
+pub use notes::{NoteBox, note_boxes, notes_drawing};
+
 use std::ops::Range;
 
 use crate::{Error, LimitKind, Result};

@@ -121,3 +121,25 @@ pub(crate) fn spans<'a>(
         (cell, last)
     })
 }
+
+/// Shows and places the notes of a sheet as their source boxes say.
+pub(crate) fn place_notes(
+    sheet: &mut Sheet,
+    index: usize,
+    boxes: Vec<litchi_xlsx::authoring::NoteBox>,
+    objects: &mut litchi_xlsx::authoring::ObjectParts,
+) {
+    let boxes: std::collections::HashMap<_, _> = boxes
+        .into_iter()
+        .map(|note| ((note.row, note.column), note))
+        .collect();
+    for comment in &mut sheet.comments {
+        let Some(note) = boxes.get(&(comment.row, comment.column)) else {
+            continue;
+        };
+        comment.visible = note.visible;
+        if let Some(anchor) = note.anchor {
+            objects.set_note_anchor(index, comment.row, comment.column, anchor);
+        }
+    }
+}

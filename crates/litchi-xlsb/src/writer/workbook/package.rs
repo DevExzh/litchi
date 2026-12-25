@@ -15,6 +15,7 @@ use litchi_core::xml::escape_xml;
 use litchi_opc::constants::{content_type as ct, relationship_type as rel};
 use litchi_opc::part::Part;
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
+use litchi_spreadsheet_drawing::vml;
 use std::sync::Arc;
 
 pub(super) fn checked_capacity(resource: &'static str, terms: &[usize]) -> Result<usize> {
@@ -706,6 +707,7 @@ impl Builder {
                 }
 
                 let comments_part = if worksheet.comments().is_empty() {
+                    worksheet.legacy_drawing_rel_id = None;
                     None
                 } else {
                     let comments_name = format!("comments{}.bin", i + 1);
@@ -715,11 +717,28 @@ impl Builder {
                         &mut Encoder::new(&mut comments_data, crate::raw::Limits::DEFAULT),
                         worksheet.comments(),
                     )?;
-                    Some(BlobPart::new(
-                        PackURI::new(format!("/xl/{comments_name}"))?,
-                        "application/vnd.ms-excel.comments".to_string(),
-                        comments_data,
-                    ))
+                    // Excel shows only notes that have a VML shape.
+                    let vml_name = format!("drawings/vmlDrawing{}.vml", i + 1);
+                    worksheet.legacy_drawing_rel_id =
+                        Some(sheet_part.relate_to(&format!("../{vml_name}"), rel::VML_DRAWING));
+                    let vml = vml::notes_drawing(worksheet.comments().iter().map(|note| {
+                        let mut shape = vml::NoteBox::new(note.row, note.col);
+                        shape.visible = note.visible;
+                        shape.anchor = worksheet.note_anchors.get(&(note.row, note.col)).copied();
+                        shape
+                    }));
+                    Some([
+                        BlobPart::new(
+                            PackURI::new(format!("/xl/{comments_name}"))?,
+                            "application/vnd.ms-excel.comments".to_string(),
+                            comments_data,
+                        ),
+                        BlobPart::new(
+                            PackURI::new(format!("/xl/{vml_name}"))?,
+                            ct::OFC_VML_DRAWING.to_string(),
+                            vml.into_bytes(),
+                        ),
+                    ])
                 };
 
                 // Structured tables: one part per table, related from the
@@ -904,7 +923,7 @@ impl Builder {
 
                 package.add_part(Box::new(sheet_part));
                 package.add_part(Box::new(binary_index_part));
-                if let Some(part) = comments_part {
+                for part in comments_part.into_iter().flatten() {
                     package.add_part(Box::new(part));
                 }
                 for part in table_parts {

@@ -132,6 +132,10 @@ pub struct Worksheet {
     pub(crate) connections: Vec<crate::writer::ConnectionShapeSpec>,
     /// Relationship ID allocated for the sheet's Drawings part.
     pub(crate) drawing_rel_id: Option<String>,
+    /// Boxes of notes that do not take the default place beside their cell.
+    pub(crate) note_anchors: BTreeMap<(u32, u32), [u32; 8]>,
+    /// Relationship ID allocated for the VML drawing of the notes.
+    pub(crate) legacy_drawing_rel_id: Option<String>,
     /// Relationship IDs allocated for `tables` by the workbook writer, in
     /// table order. Populated during `Builder::build`.
     pub(crate) table_rel_ids: Vec<String>,
@@ -203,6 +207,8 @@ impl Worksheet {
             groups: Vec::new(),
             connections: Vec::new(),
             drawing_rel_id: None,
+            note_anchors: Default::default(),
+            legacy_drawing_rel_id: None,
             table_rel_ids: Vec::new(),
         }
     }
@@ -610,6 +616,8 @@ impl Worksheet {
         self.groups.clear();
         self.connections.clear();
         self.drawing_rel_id = None;
+        self.note_anchors.clear();
+        self.legacy_drawing_rel_id = None;
         self.formula_groups.clear();
         self.formula_group_sources.clear();
     }
@@ -1013,6 +1021,13 @@ impl Worksheet {
     /// ```
     pub fn add_comment(&mut self, comment: Record) {
         self.comments.push(comment);
+    }
+
+    /// Place the box of the note on a zero-based cell: left column and pixel
+    /// offset, top row and offset, right column and offset, bottom row and
+    /// offset. A note without a place gets Excel's default box.
+    pub fn set_note_anchor(&mut self, row: u32, column: u32, anchor: [u32; 8]) {
+        self.note_anchors.insert((row, column), anchor);
     }
 
     /// Get all merged cells

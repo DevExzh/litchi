@@ -13,6 +13,7 @@ mod pivots;
 mod visual;
 mod write;
 
+pub use litchi_spreadsheet_drawing::vml::{NoteBox, note_boxes};
 pub use model::*;
 pub use objects::{ObjectParts, VisualRule};
 pub use pivots::PivotParts;

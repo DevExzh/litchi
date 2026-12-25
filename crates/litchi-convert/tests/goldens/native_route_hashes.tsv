@@ -61,9 +61,9 @@ xls	xlsb	excel-date1904-breaks	6352	ea2c58cb432c0a64
 xls	xlsb	excel-encrypted	error	cannot read the Xls source
 xls	xlsb	excel-form-controls	5780	6968d8e13d84bfb6
 xls	xlsb	excel-formula-owners	7839	ddea7519a00830a9
-xls	xlsb	excel-interaction-print	7999	9d58a44506fc496d
+xls	xlsb	excel-interaction-print	7999	f30f37baba3c5b62
 xls	xlsb	excel-legacy-sheets	6329	45f59d9d5597ea3c
-xls	xlsb	excel-links-objects	40808	f4d794b82987c348
+xls	xlsb	excel-links-objects	40808	27451f602f69331d
 xls	xlsb	excel-metadata	10743	c5c33fb9d4b8a312
 xls	xlsb	excel-pivot-controls	10605	53167a1c409c36b2
 xls	xlsb	excel-recorded-macro	5672	7359248ca00493a9
@@ -109,10 +109,10 @@ xlsb	xlsx	excel-date1904-breaks	4440	c5848c15b531354a
 xlsb	xlsx	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsb	xlsx	excel-form-controls	3826	2ae8ec057dfa6d65
 xlsb	xlsx	excel-formula-owners	5509	4526bd7f2b97eaf6
-xlsb	xlsx	excel-interaction-print	6551	a955600dff798e6e
+xlsb	xlsx	excel-interaction-print	6554	f2ae3e5a632bcb67
 xlsb	xlsx	excel-legacy-sheets	4043	5f8c8222ce998a48
-xlsb	xlsx	excel-links-objects	5379	c264824232b769de
-xlsb	xlsx	excel-metadata	7911	8d8e2e9c7132f666
+xlsb	xlsx	excel-links-objects	5381	ccbf32839866bf92
+xlsb	xlsx	excel-metadata	7910	2619ca35e1e59a03
 xlsb	xlsx	excel-pivot-controls	6019	7490ba076007788f
 xlsb	xlsx	excel-recorded-macro	3670	5222798dd5c3b0ca
 xlsb	xlsx	excel-revisions	4149	62bd083e13b699e8
@@ -140,9 +140,9 @@ xlsx	xlsb	excel-date1904-breaks	6352	5020bf217572f8c3
 xlsx	xlsb	excel-encrypted	error	the source is encrypted and requires a password or decryption support
 xlsx	xlsb	excel-form-controls	5781	1cc7a5c759b6a554
 xlsx	xlsb	excel-formula-owners	7827	7e585aa9f1418f28
-xlsx	xlsb	excel-interaction-print	7206	f502e9cba0d81663
-xlsx	xlsb	excel-links-objects	6089	13d4e322e9c05788
-xlsx	xlsb	excel-metadata	10001	96126825c35cdbe3
+xlsx	xlsb	excel-interaction-print	7972	96d9570841c9c24d
+xlsx	xlsb	excel-links-objects	6831	36b54c410d00555a
+xlsx	xlsb	excel-metadata	10742	baf98233f62559f5
 xlsx	xlsb	excel-pivot-controls	8965	a8a85e900103b04d
 xlsx	xlsb	excel-revisions	6495	bd6c7719225eb919
 xlsx	xlsb	excel-values-formulas-chart	8546	134ea62cca979906

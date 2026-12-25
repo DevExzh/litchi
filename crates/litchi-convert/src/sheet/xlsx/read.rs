@@ -1220,6 +1220,7 @@ fn read_sheet(
                 });
             }
         }
+        crate::sheet::model::place_notes(sheet, index, worksheet.note_boxes(), objects);
     }
     let location = Location::Sheet { sheet: index };
 
