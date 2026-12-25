@@ -3,8 +3,6 @@
 //!
 //! OpenFormula keeps its meaning. Only what Excel alone can have written is
 //! translated: `;` between arguments leaves arrays and known functions alone.
-use std::io::Write as _;
-
 use super::structure::input;
 use super::{File, Must, NewNode, part, prop};
 use litchi_ops::{BatchItem, BatchMode, Key, Props};
@@ -323,19 +321,7 @@ fn packaged(path: &std::path::Path) -> litchi_ops::Result<File> {
     // Charts in the document have the same end tag.
     let (xml, _) = xml.rsplit_once("</office:document>").unwrap();
     let xml = format!("{xml}</office:document-content>");
-    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#;
-    for (name, text) in [
-        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
-        ("content.xml", &xml),
-        ("META-INF/manifest.xml", manifest),
-    ] {
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored);
-        writer.start_file(name, stored).unwrap();
-        writer.write_all(text.as_bytes()).unwrap();
-    }
-    litchi_ops::open_bytes(writer.finish().unwrap().into_inner())
+    super::structure::packed(&xml)
 }
 
 /// Set every formula of the file to what a read returns, and count them.

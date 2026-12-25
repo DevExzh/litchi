@@ -11,8 +11,10 @@ use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
 pub(crate) mod order;
+pub(crate) mod splice;
 
 use order::Place;
+use splice::{Content, Edit, apply};
 
 const TABLE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
@@ -61,6 +63,11 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Definition>> {
 
 /// Replace the complete named-definition catalog without rewriting unrelated XML.
 pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
+    apply(xml, &mut changes(xml, definitions)?)
+}
+
+/// The changes that give `xml` this named-definition catalog.
+pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>> {
     validate_collection(definitions)?;
     let scan = scan(xml)?;
 
@@ -69,22 +76,18 @@ pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
     let mut edits = Vec::with_capacity(scan.containers.len() + groups.len());
 
     for container in &scan.containers {
-        let replacement = if !container.early
+        let mut content = Content::Nothing;
+        if !container.early
             && first_container
                 .insert(container.scope.clone(), container.start)
                 .is_none()
+            && let Some(values) = groups.get(&container.scope)
         {
-            match groups.get(&container.scope) {
-                Some(values) => container_xml(values)?,
-                None => String::new(),
-            }
-        } else {
-            String::new()
-        };
+            content = Content::Markup(container_xml(values)?);
+        }
         edits.push(Edit {
-            start: container.start,
-            end: container.end,
-            replacement,
+            range: container.start..container.end,
+            content,
         });
     }
 
@@ -102,66 +105,18 @@ pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
         }
         .ok_or_else(|| missing_host(scope))?;
 
-        if let Some(at) = host.place.at {
-            edits.push(Edit {
-                start: at,
-                end: at,
-                replacement: container,
-            });
-        } else {
-            edits.push(Edit {
-                start: host.start,
-                end: host.end,
-                replacement: expand_empty_host(xml, host, &container)?,
-            });
-        }
+        edits.push(match host.place.at {
+            Some(at) => Edit {
+                range: at..at,
+                content: Content::Markup(container),
+            },
+            None => Edit {
+                range: host.start..host.end,
+                content: Content::Expanded(expand_empty_host(xml, host, &container)?),
+            },
+        });
     }
-
-    if edits.is_empty() {
-        return Ok(xml.to_owned());
-    }
-    apply(xml, edits)
-}
-
-fn apply(xml: &str, mut edits: Vec<Edit>) -> Result<String> {
-    edits.sort_by_key(|edit| (edit.start, edit.end));
-    let mut output_len = xml.len();
-    for edit in &edits {
-        if edit.start > edit.end
-            || edit.end > xml.len()
-            || !xml.is_char_boundary(edit.start)
-            || !xml.is_char_boundary(edit.end)
-        {
-            return invalid("named-definition XML span is invalid");
-        }
-        output_len = output_len
-            .checked_sub(edit.end - edit.start)
-            .and_then(|length| length.checked_add(edit.replacement.len()))
-            .ok_or_else(|| invalid_error("named-definition XML size overflow"))?;
-        if output_len > MAX_CONTENT_BYTES {
-            return invalid("updated ODS content.xml exceeds the mutation limit");
-        }
-    }
-
-    let mut output = String::with_capacity(output_len);
-    let mut cursor = 0usize;
-    for edit in edits {
-        if edit.start < cursor {
-            return invalid("overlapping named-definition XML spans");
-        }
-        output.push_str(&xml[cursor..edit.start]);
-        output.push_str(&edit.replacement);
-        cursor = edit.end;
-    }
-    output.push_str(&xml[cursor..]);
-    Ok(output)
-}
-
-#[derive(Debug)]
-struct Edit {
-    start: usize,
-    end: usize,
-    replacement: String,
+    Ok(edits)
 }
 
 pub(crate) fn groups(definitions: &[Definition]) -> HashMap<Scope, Vec<&Definition>> {

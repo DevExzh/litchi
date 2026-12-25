@@ -6,7 +6,7 @@
 
 use litchi_core::Result;
 
-use super::{Edit, Scope, Span, apply, missing_host, scan};
+use super::{Content, Edit, Scope, Span, missing_host, scan};
 
 /// What an element is to the definitions beside it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,8 +103,8 @@ fn behind<'a>(text: &'a str, mark: &str) -> Option<&'a str> {
     Some(text[at + mark.len()..].trim_ascii_start())
 }
 
-/// Move definitions that stand too early to their place. Their bytes stay.
-pub(crate) fn repair(xml: &str) -> Result<String> {
+/// The moves of definitions that stand too early to their place.
+pub(crate) fn repair(xml: &str) -> Result<Vec<Edit>> {
     let scan = scan(xml)?;
     let mut edits = Vec::new();
     for container in scan.containers.iter().filter(|container| container.early) {
@@ -120,24 +120,23 @@ pub(crate) fn repair(xml: &str) -> Result<String> {
             .place
             .at
             .ok_or_else(|| missing_host(&container.scope))?;
+        let range = container.start..container.end;
         edits.push(Edit {
-            start: container.start,
-            end: container.end,
-            replacement: String::new(),
+            range: at..at,
+            content: Content::Moved(range.clone()),
         });
         edits.push(Edit {
-            start: at,
-            end: at,
-            replacement: xml[container.start..container.end].to_owned(),
+            range,
+            content: Content::Nothing,
         });
     }
-    apply(xml, edits)
+    Ok(edits)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{has_early, repair};
-    use crate::codec::names::{parse, replace};
+    use crate::codec::names::{apply, parse, replace};
 
     const NAMES: &str = r#"<table:named-expressions><table:named-range table:name="N" table:cell-range-address="A.A1"/></table:named-expressions>"#;
 
@@ -166,8 +165,8 @@ mod tests {
             ));
             let right = page(NAMES, NAMES);
             assert!(has_early(&early) && !has_early(&right));
-            assert_eq!(repair(&early).unwrap(), right);
-            assert_eq!(repair(&right).unwrap(), right);
+            assert_eq!(apply(&early, &mut repair(&early).unwrap()).unwrap(), right);
+            assert!(repair(&right).unwrap().is_empty());
             // Adding and changing definitions gives the same places.
             let definitions = parse(&right).unwrap();
             let declared = NAMES.replace(

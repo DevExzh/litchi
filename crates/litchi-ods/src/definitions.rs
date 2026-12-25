@@ -262,11 +262,11 @@ impl Edit {
         self.draft = self.before.definitions.to_vec();
     }
 
-    /// Validate, rewrite one compact XML owner, reparse, and publish atomically.
+    /// Validate, splice the definitions into the content, reparse, and publish atomically.
     ///
     /// # Errors
     ///
-    /// Returns an error when validation, compact XML enforcement, package rebuilding, or typed
+    /// Returns an error when validation, package rebuilding, or typed
     /// readback fails.
     pub(crate) fn commit(self) -> Result<Commit> {
         crate::model::names::validate_collection(&self.draft)?;
@@ -278,13 +278,8 @@ impl Edit {
             self.before.source.as_ref().to_vec(),
             self.before.xml_limits,
         )?;
-        let content_xml = codec::replace(package.content_xml(), &self.draft)?;
-        litchi_odf_common::compact_xml::validate(
-            crate::package::compact_prolog(&content_xml).as_bytes(),
-            litchi_odf_common::compact_xml::Limits::default(),
-        )
-        .map_err(Error::from)?;
-        let target_package = package.replace_content_xml(&content_xml)?;
+        let changes = codec::changes(package.content_xml(), &self.draft)?;
+        let target_package = codec::splice::publish(&package, changes)?;
         let target = Snapshot::from_bytes_with_xml_limits(
             target_package.into_bytes(),
             self.before.xml_limits,

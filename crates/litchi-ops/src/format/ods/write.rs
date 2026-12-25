@@ -425,14 +425,23 @@ fn resolve(file: &Ods, target: &TargetArg<'_>, limits: &SemanticLimits) -> Resul
     Ok(targets)
 }
 
-/// Commit `edit` and wrap its endpoints.
+/// Commit `edit` and wrap its endpoints. Named definitions that stand too
+/// early for Excel move to their place, unless the edit fails with that.
 pub(super) fn finish(
     file: &Ods,
-    mut edit: Edit,
+    edit: Edit,
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    edit.order_named_definitions().map_err(odf_error)?;
+    if let Some(ordered) = edit.with_ordered_definitions()
+        && let Ok(commit) = publish(file, ordered, operations, limits)
+    {
+        return Ok(commit);
+    }
+    publish(file, edit, operations, limits)
+}
+
+fn publish(file: &Ods, edit: Edit, operations: usize, limits: &SemanticLimits) -> Result<Commit> {
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
     let (package, patch) = commit.into_parts();

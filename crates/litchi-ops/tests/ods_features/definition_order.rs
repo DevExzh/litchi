@@ -103,10 +103,8 @@ fn a_new_sheet_goes_between_the_last_one_and_the_names() {
             .unwrap();
         edit.append_sheet(&litchi_ods::Sheet::new("New").unwrap())
             .unwrap();
-        edit.order_named_definitions().unwrap();
-        let commit = edit.commit().unwrap();
-        // Nothing was left to repair.
-        assert_eq!(commit.diagnostics().operation_count(), 1);
+        // Nothing is left to repair.
+        assert!(edit.with_ordered_definitions().is_none());
         let new = file.add("/", NewNode::wire("sheet").prop(Key::wire("name"), "New"));
         let xml = part(&new.must().file, "content.xml");
         assert!(
