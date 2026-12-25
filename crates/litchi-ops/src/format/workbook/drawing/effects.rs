@@ -184,8 +184,8 @@ pub(crate) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option
         return Ok(None);
     }
     let mut seen = [None; 6];
-    let mut unique = None;
-    for (i, (key, value)) in props.iter().enumerate() {
+    let mut unique = Props::with_capacity(props.len());
+    for (key, value) in props.iter() {
         if let Some(slot) = effect_index(key.as_str(), picture)
             && let Some(previous) = seen[slot].replace(value)
         {
@@ -196,20 +196,11 @@ pub(crate) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option
                 )
                 .with_property_wire(key.as_str()));
             }
-            unique.get_or_insert_with(|| {
-                let mut prefix = Props::with_capacity(props.len() - 1);
-                for (k, v) in props.iter().take(i) {
-                    prefix.push(k.reborrow(), v.reborrow());
-                }
-                prefix
-            });
             continue;
         }
-        if let Some(filtered) = &mut unique {
-            filtered.push(key.reborrow(), value.reborrow());
-        }
+        unique.push(key.reborrow(), value.reborrow());
     }
-    Ok(unique)
+    Ok((unique.len() < props.len()).then_some(unique))
 }
 
 /// Name the replacement fill when its combination with a placement is

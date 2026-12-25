@@ -71,8 +71,8 @@ fn resolve_color(value: &str) -> Option<String> {
 /// The watermark of the first header from story `start` on that has one, with
 /// the index of its story and the name of its part.
 fn find(docx: &Docx, start: usize) -> Result<Option<(WatermarkShape, usize, &str)>> {
-    for (index, story) in parts::stories(docx)?.iter().enumerate().skip(start) {
-        if story.part().role() != Role::Header {
+    for (index, story) in parts::stories(docx)?.iter().enumerate() {
+        if index < start || story.part().role() != Role::Header {
             continue;
         }
         let xml = parts::story_xml(docx, index)?;

@@ -73,12 +73,16 @@ pub(in crate::format::xlsx) fn follow(
         xlsx::Error::Refused(refusal) => unsupported(key, refusal.reason()),
         _ => Error::from(error),
     };
-    if !returned {
-        xlsx::sheet::settings::complete_columns(&mut names).map_err(refused)?;
-    }
-    let (package, size, changed) = base
-        .name_table_columns((sheet, index), start, &names, || {
-            part_edit_options(base, limits.max_snapshot_bytes())
+    let completed = if returned {
+        Ok(())
+    } else {
+        xlsx::sheet::settings::complete_columns(&mut names)
+    };
+    let (package, size, changed) = completed
+        .and_then(|()| {
+            base.name_table_columns((sheet, index), start, &names, || {
+                part_edit_options(base, limits.max_snapshot_bytes())
+            })
         })
         .map_err(refused)?;
     Ok(changed.then_some((package, size)))
