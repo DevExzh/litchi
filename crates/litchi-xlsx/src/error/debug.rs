@@ -69,6 +69,7 @@ debug_variants!(
     [
         #[cfg(feature = "encryption")]
         EncryptionPolicy { operation, source },
+        PivotField { key, name, reason },
         Limit {
             kind,
             observed,

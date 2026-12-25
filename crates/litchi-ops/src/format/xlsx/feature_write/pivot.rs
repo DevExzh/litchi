@@ -512,15 +512,19 @@ fn named(e: crate::Error, props: &Props<'_>) -> crate::Error {
 /// concerns the whole report belongs to the key `first` of a change.
 fn refusal(e: litchi_xlsx::Error, props: &Props<'_>, first: Option<&str>) -> crate::Error {
     use litchi_core::edit::RefusalKind::InvalidValue;
+    // A new source can lack a field that the caller did not name.
+    let blamed = |key| {
+        spelled(key, props)
+            .or_else(|| spelled("source", props))
+            .unwrap_or(key)
+    };
     let (name, nonsense, text) = match &e {
         litchi_xlsx::Error::Refused(e) => (
-            // A new source can lack a field that the caller did not name.
-            spelled(e.operation(), props)
-                .or_else(|| spelled("source", props))
-                .unwrap_or(e.operation()),
+            blamed(e.operation()),
             e.kind() == InvalidValue,
             e.reason().to_owned(),
         ),
+        litchi_xlsx::Error::PivotField { key, .. } => (blamed(key), true, e.to_string()),
         litchi_xlsx::Error::PivotOccupied(_) => ("position", true, e.to_string()),
         litchi_xlsx::Error::PivotContent(_) => ("", false, e.to_string()),
         _ => return authored(e),

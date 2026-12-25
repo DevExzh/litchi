@@ -191,13 +191,18 @@ impl Saved<'_> {
         }
     }
 
-    /// The format of a cell and its number format.
+    /// The format of a cell and its number format, unless somebody gave the
+    /// cell a font, fill or border.
     #[inline(never)]
     fn style(&self, row: u32, column: u32) -> Option<(u32, u32)> {
-        let style = self.sheet.style(self.at(row, column)?).ok()??;
+        let Some(style) = self.sheet.style(self.at(row, column)?).ok()? else {
+            return Some((0, 0));
+        };
         let format = style.format().ok()?;
         let number = crate::style::cell_format::raw::number_format_id(&format.number_format());
-        (style.raw() > 0).then_some((style.raw(), number))
+        let own =
+            format.has_default_font() && format.has_default_fill() && format.has_default_border();
+        own.then_some((style.raw(), number))
     }
 }
 
@@ -314,16 +319,37 @@ impl Existing {
             }
             let first = item.number("r").unwrap_or(0) as usize;
             for level in first..first + item.children.len() {
-                if let Some(label @ None) = labels.get_mut(level) {
-                    // A compact report has all levels in one column.
-                    let column = (level as u32).min(dx.saturating_sub(1));
-                    *label = saved.style(row, column).map(|(style, number)| Label {
-                        style,
-                        field: key(&table.row_fields[level].field_name),
-                        plain: number == 0,
-                    });
+                // A compact report has all levels in one column.
+                let column = (level as u32).min(dx.saturating_sub(1));
+                let Some((label, (style, number))) =
+                    labels.get_mut(level).zip(saved.style(row, column))
+                else {
+                    continue;
+                };
+                let plain = number == 0;
+                match label {
+                    None => {
+                        let field = key(&table.row_fields[level].field_name);
+                        *label = Some(Label {
+                            style,
+                            field,
+                            plain,
+                        });
+                    },
+                    Some(label) if label.style != style => {
+                        // The labels differ, so that a number format is that of
+                        // single ones. Later formats have higher numbers.
+                        label.field = Box::default();
+                        if plain && (!label.plain || style < label.style) {
+                            (label.style, label.plain) = (style, plain);
+                        }
+                    },
+                    _ => {},
                 }
             }
+        }
+        for label in &mut labels {
+            label.take_if(|label| label.style == 0);
         }
 
         let filters = self.pages.len() as u32;
@@ -334,7 +360,7 @@ impl Existing {
         let style = |saved: &Saved<'_>, row, column, shown: bool| {
             saved
                 .style(row, column)
-                .filter(|_| shown)
+                .filter(|(style, _)| shown && *style > 0)
                 .map(|(style, _)| style)
         };
         // Excel saves the captions in the language of the user.
@@ -358,7 +384,9 @@ impl Existing {
             ..report.settings.clone()
         };
         let total = || {
-            let shown = rows && before.flag("rowGrandTotals", true);
+            // The setting can be newer than the cells.
+            let last = before.list("rowItems").last();
+            let shown = rows && last.is_some_and(|item| item.attr("t") == Some("grand"));
             saved.text(height - 1, 0).filter(|_| shown)
         };
         settings.grand_total_caption = settings.grand_total_caption.or_else(total);

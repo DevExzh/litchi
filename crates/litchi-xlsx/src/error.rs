@@ -290,6 +290,16 @@ pub enum Error {
     /// A PivotTable would cover a cell that something else needs.
     #[error("the pivot table would cover cell {0}, which is in use")]
     PivotOccupied(Address),
+    /// A PivotTable property names a field that it cannot use.
+    #[error("\"{name}\": {reason}")]
+    PivotField {
+        /// The property.
+        key: &'static str,
+        /// The field as it was given.
+        name: String,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
     /// A PivotTable holds something that writing it again would lose.
     #[error("the pivot table has {0}, which would be lost; only its settings can be changed")]
     PivotContent(String),

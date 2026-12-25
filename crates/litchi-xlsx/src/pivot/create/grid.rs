@@ -221,7 +221,6 @@ impl Grid {
                 let value = match item {
                     Item::Missing => Datum::Missing,
                     Item::Number(n) => Datum::Number(*n),
-                    Item::Boolean(b) => Datum::Number(f64::from(*b)),
                     Item::DateTime(_) => match source.numbers[field].get(line) {
                         Some(n) if !n.is_nan() => Datum::Number(*n),
                         _ if matches!(

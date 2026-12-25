@@ -13,8 +13,8 @@ use crate::sheet::settings::{Commit, attrs};
 use crate::{EditOptions, Package};
 use litchi_opc::constants::relationship_type as rt;
 
-/// Whether a request names the fields and measures of a report.
-fn same(request: &Create, report: &Report) -> bool {
+/// Whether a request names the fields of a report.
+fn same_axes(request: &Create, report: &Report) -> bool {
     let axis = |new: &[String], old: &[PivotFieldRole]| {
         new.len() == old.len()
             && (new.iter().zip(old)).all(|(new, old)| equivalent(new.trim(), old.field_name.trim()))
@@ -23,6 +23,12 @@ fn same(request: &Create, report: &Report) -> bool {
     axis(&request.rows, &table.row_fields)
         && axis(&request.cols, &table.column_fields)
         && axis(&request.filters, &table.filter_fields)
+}
+
+/// Whether a request names the fields and measures of a report.
+fn same(request: &Create, report: &Report) -> bool {
+    let table = &report.table;
+    same_axes(request, report)
         && request.values.len() == table.data_fields.len()
         && (request.values.iter().zip(&table.data_fields)).all(|((name, subtotal), old)| {
             equivalent(name.trim(), old.field_name.trim())
@@ -69,7 +75,11 @@ impl Package {
 
         // The new report shows the subtotals of its own fields.
         let mut settings = request.settings.clone();
-        let subtotals = (settings.subtotals.take(), settings.default_subtotal.take());
+        let (mut outer, mut all) = (settings.subtotals.take(), settings.default_subtotal.take());
+        // With other fields, the setting is for all of them as in a new report.
+        if all.is_none() && !same_axes(request, &report) {
+            all = outer.take();
+        }
         apply(&mut stage, sheet, index, &settings, false)?;
         let pivot = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
@@ -85,12 +95,13 @@ impl Package {
         new.cols.clone_from(&request.cols);
         new.filters.clone_from(&request.filters);
         new.values.clone_from(&request.values);
-        (new.settings.subtotals, new.settings.default_subtotal) = subtotals;
+        (new.settings.subtotals, new.settings.default_subtotal) = (outer, all);
 
         let mut source = Source::read(book, &target, new.source.trim(), &new.values)?;
+        let old: Vec<_> = pivot.areas().collect();
+        occupied::ensure_apart(&target, &source, &old)?;
         let anchor = request.position.unwrap_or(pivot.start());
         let grid = Grid::build(&source, new, &stored.keep, anchor)?;
-        let old: Vec<_> = pivot.areas().collect();
         occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index))?;
         let mut cells = vacated(&target, &old)?;
         for (at, mut action) in grid.cells {

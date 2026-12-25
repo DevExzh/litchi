@@ -11,6 +11,8 @@ mod markup;
 mod remove;
 #[path = "xlsx_pivot_edit/set.rs"]
 mod set;
+#[path = "xlsx_pivot_edit/values.rs"]
+mod values;
 
 const PIVOT: &str = r#"{"command":"add","parent":"/Report","type":"pivottable","props":{"source":"Sheet1!A1:E6","rows":"Region","cols":"Year","filters":"Channel","values":"Price","position":"B2"}}"#;
 const PATH: &str = "/Report/pivottable[1]";

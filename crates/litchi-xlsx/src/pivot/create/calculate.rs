@@ -170,8 +170,8 @@ impl<'a> Summary<'a> {
         let result = match function {
             _ if self.count == 0 => return Datum::Missing,
             "count" => f64::from(self.count),
-            _ if self.error.is_some() => return Datum::Error(self.error.unwrap_or_default()),
             "countNums" => n,
+            _ if self.error.is_some() => return Datum::Error(self.error.unwrap_or_default()),
             "sum" => self.sum,
             "min" => self.min,
             "max" => self.max,
@@ -239,6 +239,13 @@ mod tests {
             };
             assert_eq!(value, expected, "{function}");
         }
+
+        let mut errors = Summary::default();
+        errors.add(Datum::Error("#N/A"));
+        errors.add(Datum::Number(3.0));
+        assert!(matches!(errors.result("count"), Datum::Number(2.0)));
+        assert!(matches!(errors.result("countNums"), Datum::Number(1.0)));
+        assert!(matches!(errors.result("sum"), Datum::Error("#N/A")));
 
         let mut text = Summary::default();
         assert!(matches!(text.result("sum"), Datum::Missing));

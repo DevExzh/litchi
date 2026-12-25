@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use super::keep::{Keep, Kept};
 use super::source::identity;
 use super::{Create, Source, bad, calculate::Axis, unsupported};
-use crate::Result;
 use crate::pivot::{
     AxisType, ItemType, Layout,
     fields::{AxisField, AxisItem, DataField, Field, FieldItem, PageField, Subtotal},
@@ -13,6 +12,7 @@ use crate::pivot::{
     writer::{TableDefinition, write_pivot_table_with_layout},
 };
 use crate::sheet::key as fold;
+use crate::{Error, Result};
 
 #[derive(Default)]
 pub(in crate::pivot) struct View {
@@ -57,6 +57,13 @@ fn order(source: &Source, i: usize, kept: Option<&Kept>) -> Vec<u32> {
     stored
 }
 
+#[cold]
+#[inline(never)]
+fn misused(key: &'static str, name: &str, reason: &'static str) -> Error {
+    let name = name.to_owned();
+    Error::PivotField { key, name, reason }
+}
+
 impl View {
     #[inline(never)]
     pub(super) fn bind(
@@ -71,8 +78,9 @@ impl View {
         let find = |key, name: &str| {
             let Some(i) = source.locate(name) else {
                 if key == "values" {
-                    return Err(bad(
+                    return Err(misused(
                         key,
+                        name,
                         "expected a source heading and a known aggregate; after a heading that ends in \
                          an aggregate, add another one, as in A:sum:sum",
                     ));
@@ -83,7 +91,7 @@ impl View {
                 {
                     return Err(unsupported(key, "grouping expressions are unavailable"));
                 }
-                return Err(bad(key, "pivot field is not a source heading"));
+                return Err(misused(key, name, "pivot field is not a source heading"));
             };
             if source.unusable[i] {
                 return Err(unsupported(
@@ -130,7 +138,11 @@ impl View {
                     continue;
                 }
                 if field.axis.replace(axis.clone()).is_some() {
-                    return Err(bad(key, "a pivot field cannot appear on two axes"));
+                    return Err(misused(
+                        key,
+                        name,
+                        "a pivot field cannot appear on two axes",
+                    ));
                 }
                 let x = i as u32;
                 match axis {

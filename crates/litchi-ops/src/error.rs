@@ -2026,7 +2026,7 @@ impl Classify for litchi_xlsx::Error {
             Self::UnreadableFormulas { .. } | Self::PivotContent(_) => {
                 Class::of(Code::UnsupportedProperty)
             },
-            Self::PivotOccupied(_) => Class::of(Code::InvalidValue),
+            Self::PivotOccupied(_) | Self::PivotField { .. } => Class::of(Code::InvalidValue),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::Signed => Class::suggest(Code::DocumentProtected, SIGNED_SUGGESTION),

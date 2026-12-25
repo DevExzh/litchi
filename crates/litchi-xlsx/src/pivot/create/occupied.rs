@@ -60,6 +60,23 @@ pub(in crate::pivot) fn ensure_empty(
     Ok(())
 }
 
+/// Refuse a source in the old report, which the new one replaces.
+pub(in crate::pivot) fn ensure_apart(
+    target: &Worksheet,
+    source: &Source,
+    old: &[Rect],
+) -> Result<()> {
+    if target.position() == source.sheet.position()
+        && old.iter().any(|area| overlaps(*area, source.area))
+    {
+        return Err(super::bad(
+            "source",
+            "the source overlaps the report, which is written again",
+        ));
+    }
+    Ok(())
+}
+
 /// Refuse to write to a protected worksheet.
 pub(in crate::pivot) fn ensure_unlocked(target: &Worksheet) -> Result<()> {
     let locked = target
