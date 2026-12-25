@@ -303,3 +303,46 @@ fn flat_run_formatting_can_supply_a_missing_style_container() {
         xml.as_bytes()
     );
 }
+
+#[test]
+fn a_new_link_looks_like_a_link() {
+    let wire = litchi_ops::NewNode::wire;
+    let file = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .add("/body", wire("paragraph"))
+        .unwrap()
+        .file;
+    let link = wire("hyperlink")
+        .prop(litchi_ops::Key::wire("url"), "https://example.com/")
+        .prop(litchi_ops::Key::wire("text"), "site");
+    let file = file.add("/body/p[1]", link).unwrap().file;
+    let run = "/body/p[1]/hyperlink[1]/r[1]";
+    assert_eq!(text(&file, "/body/p[1]/hyperlink[1]"), "site");
+    assert_eq!(prop(&file, run, "color").as_deref(), Some("#0563C1"));
+    assert_eq!(prop(&file, run, "underline").as_deref(), Some("true"));
+
+    let plain = wire("hyperlink")
+        .prop(litchi_ops::Key::wire("url"), "https://example.com/")
+        .prop(litchi_ops::Key::wire("text"), "site")
+        .prop(litchi_ops::Key::wire("underline"), "none");
+    let file = file.add("/body/p[1]", plain).unwrap().file;
+    let run = "/body/p[1]/hyperlink[2]/r[1]";
+    assert_eq!(prop(&file, run, "color"), None);
+    assert_eq!(prop(&file, run, "underline").as_deref(), Some("false"));
+}
+
+#[test]
+fn replayed_contents_entries_stay_plain() {
+    let source = include_bytes!("../../../../test-data/odf/corpus/writer-table-of-contents.odt");
+    let dump = litchi_ops::open_bytes(source.to_vec())
+        .unwrap()
+        .dump()
+        .unwrap();
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let run = "/body/p[2]/hyperlink[1]/r[1]";
+    assert!(text(replay.file(), run).starts_with("1. Lorem"));
+    assert_eq!(prop(replay.file(), run, "color"), None);
+}

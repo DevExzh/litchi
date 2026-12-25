@@ -1036,6 +1036,12 @@ impl<'a> Reader<'a, '_, '_> {
                 }
             }
         }
+        // Without widths, ODF fills the text area with equal columns. Word
+        // fits them to their content unless the layout is fixed.
+        if !table.grid.is_empty() && table.grid.iter().all(|width| *width == 0) {
+            table.props.width.get_or_insert(Width::Percent(5000));
+            table.props.fixed_layout = true;
+        }
         crate::word::cells::check_widths(&table, self.rec)?;
         Ok(table)
     }
