@@ -110,11 +110,24 @@ impl Xlsb {
                 None => refused,
             });
         }
+        self.edit_formats(limits, &mut |edit| {
+            edit.set_bar_style(sheet, feature.index as usize, style)
+                .map(drop)
+                .map_err(authored)
+        })
+    }
+
+    /// Publish one edit of the conditional formats.
+    #[inline(never)]
+    pub(super) fn edit_formats(
+        &self,
+        limits: &SemanticLimits,
+        change: &mut dyn FnMut(&mut xlsb::conditional_formatting::edit::Edit) -> Result<()>,
+    ) -> Result<Commit> {
         let editor = self.editor_for_write()?;
         let mut edit =
             xlsb::conditional_formatting::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-        edit.set_bar_style(sheet, feature.index as usize, style)
-            .map_err(authored)?;
+        change(&mut edit)?;
         self.publish(edit, 1, limits.max_snapshot_bytes())
     }
 }

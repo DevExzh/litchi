@@ -376,7 +376,7 @@ repeats only the values that differ from it.
 A worksheet accepts `password`, which stores the short verifier of Excel's
 legacy sheet protection for up to 15 ASCII characters. It does not encrypt
 anything, and reads do not return it. A defined name accepts `comment` and
-`volatile`, and a list validation accepts `showDropDown`.
+reports `volatile`, and a list validation accepts `showDropDown`.
 
 ### Cell types, rich text and merges in XLSB
 

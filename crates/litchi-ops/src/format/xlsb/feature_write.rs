@@ -849,14 +849,11 @@ impl Xlsb {
                     .map_err(native)?;
                 publish!(self, edit, limits)
             },
-            Data::Cf(_) => {
-                let mut edit = xlsb::conditional_formatting::edit::Edit::open(
-                    &editor,
-                    limits.max_snapshot_bytes(),
-                )?;
-                edit.remove(sheet, feature.index as usize).map_err(native)?;
-                publish!(self, edit, limits)
-            },
+            Data::Cf(_) => self.edit_formats(limits, &mut |edit| {
+                edit.remove(sheet, feature.index as usize)
+                    .map(drop)
+                    .map_err(native)
+            }),
             Data::Validation(_) => {
                 let mut edit =
                     xlsb::data_validation::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
@@ -2438,14 +2435,11 @@ impl Xlsb {
                 limits,
                 FileFormat::Xlsb,
             )?;
-            let editor = self.editor_for_write()?;
-            let mut edit = xlsb::conditional_formatting::edit::Edit::open(
-                &editor,
-                limits.max_snapshot_bytes(),
-            )?;
-            edit.set_rule_properties(sheet, old, priority, style)
-                .map_err(authored)?;
-            return publish!(self, edit, limits);
+            return self.edit_formats(limits, &mut |edit| {
+                edit.set_rule_properties(sheet, old, priority, style)
+                    .map(drop)
+                    .map_err(authored)
+            });
         }
         let request = cf_request(Operation::Set, props)?;
         if request.bar != BarStyle::default() {
@@ -2473,30 +2467,24 @@ impl Xlsb {
                 }
             }
         }
-        let editor = self.editor_for_write()?;
-        let mut edit =
-            xlsb::conditional_formatting::edit::Edit::open(&editor, limits.max_snapshot_bytes())?;
-        if !style_is_empty(&request.style) {
-            let first = format
-                .rules
-                .first()
-                .ok_or_else(|| error(Code::InternalError, "the rule vanished"))?;
-            if !takes_style(first) {
-                return Err(invalid(
-                    "fill",
-                    "a color scale, data bar or icon set takes no formatting",
-                ));
-            }
-            let current = cf.dxf.clone().unwrap_or_default();
-            let merged = merge_style(current, &request.style);
-            let dxf = edit.add_differential(&merged).map_err(authored)?;
-            if let Some(rule) = format.rules.first_mut() {
-                rule.dxf_id = Some(dxf);
-            }
+        let styled = !style_is_empty(&request.style);
+        if styled && !format.rules.first().is_some_and(takes_style) {
+            return Err(invalid(
+                "fill",
+                "a color scale, data bar or icon set takes no formatting",
+            ));
         }
-        edit.set(sheet, feature.index as usize, format)
-            .map_err(authored)?;
-        publish!(self, edit, limits)
+        self.edit_formats(limits, &mut |edit| {
+            let mut format = std::mem::replace(&mut format, Formatting::new(Vec::new()));
+            if styled && let Some(rule) = format.rules.first_mut() {
+                let current = cf.dxf.clone().unwrap_or_default();
+                let merged = merge_style(current, &request.style);
+                rule.dxf_id = Some(edit.add_differential(&merged).map_err(authored)?);
+            }
+            edit.set(sheet, feature.index as usize, format)
+                .map(drop)
+                .map_err(authored)
+        })
     }
 }
 

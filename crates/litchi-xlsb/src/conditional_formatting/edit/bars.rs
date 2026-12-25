@@ -178,9 +178,10 @@ fn extension_group(bytes: &[u8], guid: &[u8; 16], limits: Limits) -> Result<Rang
     Err(refuse(NO_LINK))
 }
 
-/// Where a new extension collection goes, and whether it needs its own
-/// wrapper. `FRTWORKSHEET` starts with the conditional formats.
-fn extension_site(bytes: &[u8], limits: Limits) -> Result<(usize, bool)> {
+/// Where a new extension collection goes, whether it needs its own wrapper,
+/// and whether the wrapper would directly follow a classic format.
+/// `FRTWORKSHEET` starts with the conditional formats.
+fn extension_site(bytes: &[u8], limits: Limits) -> Result<(usize, bool, bool)> {
     let layout = SheetLayout::scan_with_limits(bytes, limits)?;
     let mut first = None;
     for unit in layout.units_of(kind::FRT_BEGIN) {
@@ -190,14 +191,15 @@ fn extension_site(bytes: &[u8], limits: Limits) -> Result<(usize, bool)> {
             let record = record?;
             held |= record.kind() == kind::BEGIN_COND_FORMATTINGS;
             if held && record.kind() == kind::END_COND_FORMATTINGS {
-                return Ok((unit.span.start + record.offset(), false));
+                return Ok((unit.span.start + record.offset(), false, false));
             }
         }
     }
-    Ok((
-        first.unwrap_or_else(|| layout.insertion(Rank::FutureRecords)),
-        true,
-    ))
+    let site = first.unwrap_or_else(|| layout.insertion(Rank::FutureRecords));
+    let adjacent = layout
+        .units_of(kind::BEGIN_COND_FORMATTING)
+        .any(|unit| unit.span.end == site);
+    Ok((site, true, adjacent))
 }
 
 impl Edit {
@@ -275,9 +277,14 @@ impl Edit {
         let uri = self.staged.worksheet(sheet)?;
         let limits = self.staged.raw_limits();
         let bytes = self.staged.blob(&uri)?;
-        let (site, wrap) = extension_site(bytes, limits)?;
+        let (site, wrap, adjacent) = extension_site(bytes, limits)?;
         let mut encoded = Vec::new();
         let mut writer = Encoder::new(&mut encoded, limits);
+        if adjacent {
+            // Excel cannot open a sheet whose extension records directly
+            // follow a classic format. These are its default print options.
+            writer.write_record(kind::PRINT_OPTIONS, &[0x10, 0])?;
+        }
         if wrap {
             writer.write_record(kind::FRT_BEGIN, &[2, 14, 0, 0])?;
             writer.write_record(kind::BEGIN_COND_FORMATTINGS, &[])?;

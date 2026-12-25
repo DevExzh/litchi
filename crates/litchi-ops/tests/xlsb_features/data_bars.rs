@@ -218,3 +218,38 @@ fn bars_that_excel_saved_change_in_place() {
     }
     assert!(seen > 0);
 }
+
+/// Excel does not open a sheet whose extension records directly follow a
+/// classic conditional format.
+#[test]
+fn extensions_do_not_directly_follow_a_classic_format() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let bar = |reference: &'static str| {
+        NewNode::wire("databar")
+            .prop(Key::wire("ref"), reference)
+            .prop(Key::wire("negativeColor"), "#AA1122")
+    };
+    let mut file = litchi_ops::create(super::FileFormat::Xlsb).unwrap();
+    for reference in ["A1:A4", "B1:B4"] {
+        file = file.add("/Sheet1", bar(reference)).unwrap().file;
+        let package = litchi_opc::OpcPackage::from_vec(
+            file.to_bytes().unwrap(),
+            litchi_opc::SourceLimits::default(),
+        )
+        .unwrap();
+        let uri = litchi_opc::PackURI::new("/xl/worksheets/sheet1.bin").unwrap();
+        let kinds: Vec<_> = Records::new(package.get_part(&uri).unwrap().blob(), Limits::DEFAULT)
+            .map(|record| record.unwrap().kind())
+            .collect();
+        let after = kinds
+            .iter()
+            .rposition(|kind| *kind == kind::END_COND_FORMATTING)
+            .unwrap();
+        assert_eq!(
+            kinds[after + 1..after + 3],
+            [kind::PRINT_OPTIONS, kind::FRT_BEGIN]
+        );
+        let options = kinds.iter().filter(|kind| **kind == kind::PRINT_OPTIONS);
+        assert_eq!(options.count(), 1);
+    }
+}
