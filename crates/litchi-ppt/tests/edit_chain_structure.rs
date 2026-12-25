@@ -1,6 +1,6 @@
-//! The structure of the edit chain that `PowerPoint` checks before it opens a
-//! presentation: it refuses a file whose persist directories name the offset
-//! of one object more than once.
+//! The structure that `PowerPoint` checks before it opens a presentation. It
+//! refuses a file whose persist directories name the offset of one object more
+//! than once, and one with a slide that holds a grid spacing atom.
 
 use litchi_ppt::Package;
 use litchi_ppt::package::edit::{Position, Target};
@@ -13,6 +13,16 @@ const USER_EDIT: u16 = 4085;
 
 fn u32_at(data: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(data[at..at + 4].try_into().unwrap())
+}
+
+/// The live record with the identifier `id`.
+fn live_record(bytes: &[u8], id: u32) -> Vec<u8> {
+    let offset = chain(bytes).live[&id] as usize;
+    let mut ole =
+        litchi_cfb::OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
+            .unwrap();
+    let document = ole.open_stream(&["PowerPoint Document"]).unwrap();
+    document[offset..offset + 8 + record(&document, offset).1.len()].to_vec()
 }
 
 /// The type and payload of the record at `at`, which must be complete.
@@ -143,4 +153,34 @@ fn a_file_with_repeated_offsets_is_read_as_before_and_repaired_by_an_edit() {
         .filter(|(id, offset)| after.live[*id] != **offset)
         .count();
     assert_eq!(changed, 1, "only the edited slide moves");
+}
+
+#[test]
+fn slides_of_a_new_presentation_hold_no_grid_spacing() {
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let plain = writer.add_slide().unwrap();
+    writer.add_textbox(plain, 10, 10, 200, 40, "Plain").unwrap();
+    let discussed = writer.add_slide().unwrap();
+    writer
+        .add_comment(
+            discussed,
+            litchi_ppt::writer::SlideComment::new("Ann", "Look here", 0, 0),
+        )
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    let bytes = output.into_inner();
+    let types = |record: &[u8]| {
+        const KNOWN: [u16; 3] = [1037, 5000, 12000];
+        KNOWN.map(|kind| {
+            record
+                .windows(4)
+                .any(|window| window[2..] == kind.to_le_bytes() && window[1] == 0)
+        })
+    };
+    // The document, its master and two slides.
+    assert_eq!(chain(&bytes).live.len(), 4);
+    assert!(types(&live_record(&bytes, 1))[0], "the document has a grid");
+    assert_eq!(types(&live_record(&bytes, 3)), [false, false, false]);
+    assert_eq!(types(&live_record(&bytes, 4)), [false, true, true]);
 }

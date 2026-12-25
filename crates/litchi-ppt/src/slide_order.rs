@@ -10468,15 +10468,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "b21bad6aa0182d0c2183fa54e0319d14ccb57d82aad93051f903fb9061fa7126",
-                9_216,
+                "906ebfba3dc68b8363d09a4f1df8efd3316e2ee6d8d5dc7f2c7c066a39f8c861",
+                8_704,
             ),
             (
-                "2cf3c395c36fb16249af12572d56fad0dd6ef7bb437f3675c3983b7099b4ab1b",
+                "c265e13a518630a87839d6660e7553fa2b05ab24af37b288fe7b02e6d0de8502",
                 989,
             ),
             (
-                "07436695f47185e8f4aae2c49b74dcdb19cf78a987e9c7c3d0a7c28bf0965eb5",
+                "63b801513f3744257de432bbcb7f684c281bd7a3c54be4e4dd865ff7af8c53d1",
                 989,
             ),
         );
@@ -10490,16 +10490,16 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "b8c2853b9244666eb8d47368a3c369fe3dd2198fe552da7537c49e0323f95103",
-                9_216,
+                "846739a50bec4976ebb866fc976d0785b341582dc633e121dbc58f61024885ff",
+                8_704,
             ),
             (
-                "9c816b9b50b10fa48d546f377b84e052aa81908b46a37d0078e665e4b72bbdb7",
-                2_046,
+                "5f98c3d1c2d751f1599207a143814124fa7a416e9bab6b4efb5657a6b0067047",
+                1_962,
             ),
             (
-                "f1fd62cf6df4994e69d41f708b15f274a65ef52d9916dca3cfafd3b65bfe79a7",
-                2_046,
+                "24fed62551ecd48fdd14f4054342c5ec42ad8875f7a93d03bfef0308153a94d1",
+                1_962,
             ),
         );
 
@@ -10516,16 +10516,16 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "019cc419669eca92ad81e2a8e85be635bd2f5221909d5bf997d5175fd18b9422",
+                "d99fad868446790ec193427ba8474ce3ccb947ad2b5ebfb3f0f8966994301013",
                 9_728,
             ),
             (
-                "6b7ede3d76ed1c0a8ca5ef311e495cb9e7943e8b7df95316ed91b69973ea9969",
-                1_543,
+                "27e94853fc035e4b08cf8f2f8067cb8f66005e22e96594e00e4e2bed2aa44cc2",
+                1_459,
             ),
             (
-                "08308ac2e2c77068e42ac3b7e5ec6ae03645f7f11a8b523244a13f3de4248e17",
-                1_543,
+                "f663453e011f6d0a1c368db6e8d57a64567df30f76f08126590e56f8911487db",
+                1_459,
             ),
         );
     }

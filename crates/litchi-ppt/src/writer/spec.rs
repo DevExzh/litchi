@@ -248,7 +248,8 @@ impl BinaryTagData {
         data_word2: 0x4F2D_3670,
     };
 
-    /// Slide binary tag data
+    /// A grid spacing atom without a spacing. `PowerPoint` refuses a slide
+    /// that holds one; the atom belongs to the document.
     pub const SLIDE: Self = Self {
         reserved: 0,
         tag_type: Self::TAG_TYPE_SLIDE,

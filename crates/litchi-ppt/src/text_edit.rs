@@ -6642,7 +6642,7 @@ mod tests {
         assert_eq!(second_metrics.0, first_metrics.0.saturating_mul(2));
         assert_eq!(second_metrics.1, first_metrics.1.saturating_mul(2));
         assert_eq!(legacy_text.as_deref(), Some(first.as_str()));
-        assert_eq!(legacy_metrics, (74, 8_310));
+        assert_eq!(legacy_metrics, (74, 8_182));
         assert_eq!(second_metrics, (66, 3_190));
         assert!(legacy_metrics.0 > second_metrics.0);
         assert!(legacy_metrics.1 > second_metrics.1);
