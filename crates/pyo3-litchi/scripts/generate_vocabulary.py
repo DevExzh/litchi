@@ -92,6 +92,10 @@ class PropertyType:
         return parts[0] if len(parts) == 1 else f"Union[{', '.join(parts)}]"
 
 
+# An XLS worksheet has 256 columns.
+FILTER_COLUMNS = 256
+
+
 @dataclass
 class Registry:
     """What the generator reads from every format's schema."""
@@ -131,6 +135,10 @@ def collect(schemas: Iterable[Schema]) -> Registry:
             pair = (schema["format"], kind)
             for key, spec in element["properties"].items():
                 names: List[str] = [key, *(spec["aliases"] if "aliases" in spec else [])]
+                if (kind, key) == ("autofilter", "criteria0"):
+                    # The registry names this family by its first member. Reads and
+                    # dumps use one key per column of the filtered range.
+                    names += [f"criteria{column}" for column in range(1, FILTER_COLUMNS)]
                 registry.keys.update(names)
                 if spec["add"]:
                     for name in names:

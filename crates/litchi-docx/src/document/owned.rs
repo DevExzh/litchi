@@ -1101,7 +1101,8 @@ impl<P: Clone> Edit<P> {
 
     /// Replace only the first direct `w:t` child of one run while retaining
     /// its attributes and every other run child byte-for-byte. Tabs, line
-    /// feeds, and carriage returns remain literal text-node characters.
+    /// feeds, and carriage returns remain literal text-node characters. The
+    /// text the whole run already shows changes nothing.
     ///
     /// # Errors
     ///

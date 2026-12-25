@@ -62,6 +62,31 @@ fn check(file: &File, path: &str, same: &[&str], different: &[&str], other: &str
 }
 
 #[test]
+fn translucent_paint_names_the_authored_property() {
+    for (source, path, field) in [
+        (SHAPES, super::RECT, "FiLL=#11223380"),
+        (SHAPES, super::RECT, "Line=80112233"),
+        (
+            super::TEXT,
+            "/slide[3]/table[1]/tr[1]/tc[1]",
+            "Border.Left=2pt solid #11223380",
+        ),
+    ] {
+        let file = open(source);
+        let error = file.set(path, wire_entries([field])).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), field.split('=').next());
+        let invalid = format!("{}=garbage", field.split('=').next().unwrap());
+        assert_eq!(
+            file.set(path, wire_entries([invalid.as_str()]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
 fn background_keys_and_master_names() {
     let deck = open(DECK);
     for path in ["/slide[1]", "/slideMaster[1]", "/slideMaster[3]"] {

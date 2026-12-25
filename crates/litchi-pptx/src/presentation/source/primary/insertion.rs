@@ -332,6 +332,7 @@ pub(super) fn map_error(error: Error) -> Error {
     match error {
         // Invalid XML/OPC validation failures are malformed input, rather
         // than a supported-operation refusal.  Keep those errors intact.
+        Error::Refused(ref r) if r.operation() == "select_slide_layout" => error,
         Error::Refused(_) => unsafe_edit(
             "the source is outside the supported dependency-free slide insertion topology",
         ),

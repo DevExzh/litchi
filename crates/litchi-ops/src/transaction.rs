@@ -2541,6 +2541,13 @@ impl Edit {
                         self.operations += 1;
                         return Ok(Some(changed));
                     },
+                    // The batch can retry admission without this key. The
+                    // preceding run has not consumed any part of this item.
+                    Err(error)
+                        if _spelling.is_some() && error.code() == Code::UnsupportedProperty =>
+                    {
+                        return Err(error);
+                    },
                     // Resolve errors on the preceding items first. A published
                     // edit may create the target or free the staging budget.
                     Ok(None) => self.flush_pending()?,

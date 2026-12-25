@@ -5,6 +5,13 @@
 //! shared drawing crate from acquiring a `PowerPoint` dependency while giving
 //! PPT callers a concise, typed shape API.
 
+// PowerPoint retains the 0x00ff tag even when a picture slot is vacant.
+pub(crate) const EMPTY_FBSE: [u8; 36] = {
+    let mut bytes = [0; 36];
+    bytes[18] = 0xff;
+    bytes
+};
+
 mod codec;
 mod model;
 mod package;

@@ -44,7 +44,7 @@ pub(super) struct EmbeddedImage<T = Rc<String>> {
 impl<T> EmbeddedImage<T> {
     /// The alternative-text placeholder of an image whose bytes are not
     /// available.
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "docx", feature = "ods"))]
     pub(super) fn placeholder(alt: String) -> Self {
         Self {
             alt,

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS users can read, set, clear and replay the criteria of worksheet filters, which show and hide rows, set `autoFilter` on a sheet, and format cell ranges faster on large sheets.
 - XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
 - DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
 - PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
@@ -868,6 +869,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them. A command that sets the text of a single run keeps them, like its tabs and breaks.
+- With `--unsupported warn`, large DOCX and RTF batches that skip properties run as one edit, and an item that fails still lists what it skipped.
+- PPT shape shadows read eight bare digits as `AARRGGBB`. PPT fills, lines and table borders report translucent colors as unsupported.
+- XLS data validations can be moved when their formula contains `#REF!`, and keep the cells the formula names.
+- XLSX drawings that start with a byte order mark can be edited.
+- ODS and FODS Markdown shows the description or title of embedded objects.
+- Pages, Keynote and Numbers files with charts of mixed font sizes can be read in full.
+- DOC sections accept up to 44 columns and vertical margins up to 1583.25 pt. Conversion to DOC reduces larger values and reports it.
 - ODF files whose manifest states no version, or only on its root entry, keep it that way when litchi rewrites the package. litchi stated version 1.3, and LibreOffice then refused files of another version.
 - DOCX `add` returns the path of the new element even when display equations, tracked changes, or wrapped paragraphs precede it.
 - DOCX, XLSX and PPTX charts now keep extended-chart title and axis formatting and name ignored options. Settings such as `holeSize` on a bar chart can now fail by default. Use `--unsupported warn` to apply the remaining settings.

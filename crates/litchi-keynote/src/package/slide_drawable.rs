@@ -4291,6 +4291,21 @@ fn commit_operations(
         }
         expected.push(staged);
     }
+    if operations
+        .iter()
+        .all(|op| matches!(op, Operation::TableCell { .. }))
+        && workspace.unchanged_cell_components()
+    {
+        return Ok(Commit {
+            package: source.clone(),
+            patch: Patch {
+                artifacts: ExactArtifacts::new(Arc::clone(&source_bytes), source_bytes),
+                operations: operations.len(),
+            },
+            diagnostics,
+            created: Box::new([]),
+        });
+    }
     diagnostics.touched_components = workspace.touched_members();
     if diagnostics.removed_drawables > 0 {
         workspace.release_removed_identifier_suffix();
