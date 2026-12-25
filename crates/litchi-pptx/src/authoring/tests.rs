@@ -391,3 +391,19 @@ fn unreadable_constructs_become_issues() {
     );
     assert_eq!(deck.slides.len(), 5);
 }
+
+/// `PowerPoint` does not open a presentation whose view properties lack a
+/// required element.
+#[test]
+fn a_written_deck_has_complete_view_properties() {
+    let package = write(&rich_deck()).unwrap();
+    let properties = crate::load_view_properties(
+        package.opc().unwrap(),
+        crate::view_properties::Limits::default(),
+    )
+    .unwrap()
+    .expect("a view properties part");
+    let normal = properties.normal.expect("the normal view");
+    assert_eq!(normal.restored_left.size, 15_620);
+    assert_eq!(normal.restored_top.size, 94_660);
+}
