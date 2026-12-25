@@ -34,6 +34,7 @@ struct Drawing {
     style: TextStyle,
     language: Option<TextLanguage>,
     order: Option<Position>,
+    fonts: super::fonts::NewFonts,
 }
 
 impl Drawing {
@@ -60,6 +61,7 @@ impl Drawing {
         } else {
             Kind::Shape
         };
+        let mut fonts = super::fonts::NewFonts::default();
         let mut preset = None;
         let mut attachment = None;
         let (mut values, style, language) = if connector {
@@ -93,7 +95,8 @@ impl Drawing {
                     ));
                 }
             }
-            let (props, style, language) = elements::body_values(file, &[], props, limits)?;
+            let (props, style, language) =
+                elements::body_values(file, &[], props, limits, &mut fonts)?;
             (admit_shape_props(&props, element, limits)?, style, language)
         };
         bound(
@@ -155,6 +158,7 @@ impl Drawing {
             style,
             language,
             order,
+            fonts,
         })
     }
 
@@ -163,6 +167,7 @@ impl Drawing {
         self,
         edit: &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<usize, litchi_ppt::package::edit::Error> {
+        self.fonts.stage(edit)?;
         let units = self.text.encode_utf16().count() + 1;
         let target = edit.append_shape(self.slide, self.kind, self.anchor, self.text)?;
         if !self.values.drawing.is_empty() {
@@ -189,11 +194,12 @@ impl Drawing {
     /// numbers of its fonts, which are those of this one.
     fn stands_alone(&self) -> bool {
         use litchi_ppt::slide_order::DrawingChange::{Image, KeepImage};
-        !self
-            .values
-            .drawing
-            .iter()
-            .any(|change| matches!(change, Image { .. } | KeepImage))
+        self.fonts.len() == 0
+            && !self
+                .values
+                .drawing
+                .iter()
+                .any(|change| matches!(change, Image { .. } | KeepImage))
     }
 }
 

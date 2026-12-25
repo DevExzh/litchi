@@ -687,6 +687,7 @@ mod drawing;
 mod duplicate;
 pub(crate) mod effective;
 mod elements;
+mod fonts;
 mod insert;
 mod layout;
 mod notes;

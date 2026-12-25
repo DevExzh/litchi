@@ -289,6 +289,13 @@ fn commit(
             }),
         });
     }
-    let native = stage_plans(file, plans, &[], limits, limits.max_snapshot_bytes())?;
+    let native = stage_plans(
+        file,
+        plans,
+        &[],
+        &Default::default(),
+        limits,
+        limits.max_snapshot_bytes(),
+    )?;
     finish_commit(file, native, limits)
 }

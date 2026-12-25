@@ -483,7 +483,7 @@ fn set_fsp_flip(
     Ok(output)
 }
 
-fn missing_record() -> Error {
+pub(super) fn missing_record() -> Error {
     PackageError::Corrupted("PPT element edit lost its selected record".into()).into()
 }
 

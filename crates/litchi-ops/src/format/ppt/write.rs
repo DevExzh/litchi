@@ -20,6 +20,7 @@ pub(crate) mod coalesce;
 pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
+mod fonts;
 pub(super) mod picture;
 use text::native_edit_error;
 mod table;
@@ -409,6 +410,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         file,
         prepared.plans,
         &prepared.spans,
+        &prepared.fonts,
         limits,
         snapshot_budget,
     )
@@ -541,6 +543,7 @@ fn admit_plans(
 }
 
 struct Prepared {
+    fonts: fonts::NewFonts,
     plans: Vec<Plan>,
     spans: Vec<elements::FormatSpan>,
 }
@@ -565,10 +568,12 @@ fn plan_set(
         .with_property_wire(key.as_str()));
     }
     let pending = Assignments { props, masks };
-    if let Some(result) = elements::plan(file, nodes, &pending, limits) {
+    let mut fonts = fonts::NewFonts::default();
+    if let Some(result) = elements::plan(file, nodes, &pending, limits, &mut fonts) {
         return Ok(Prepared {
             plans: result?,
             spans: Vec::new(),
+            fonts,
         });
     }
     let class = TargetClass::of(&nodes[0]);
@@ -586,6 +591,7 @@ fn plan_set(
         return Ok(Prepared {
             plans: build_paragraph_plans(nodes, props, limits)?,
             spans: Vec::new(),
+            fonts,
         });
     }
     // Keep paragraph replacements on the same body together, and prepare
@@ -600,7 +606,8 @@ fn plan_set(
         let requested = pending.subset(mask);
         let requested = ruler_plans(&nodes, &requested, &mut plans, limits)?;
 
-        let formatting = elements::body_formats(&nodes, &requested, limits, &mut plans)?;
+        let formatting =
+            elements::body_formats(&nodes, &requested, limits, &mut plans, &mut fonts)?;
         let ordinary = if let Some((rest, extra)) = formatting {
             spans.extend(extra);
             rest
@@ -609,7 +616,11 @@ fn plan_set(
         };
         plans.extend(build_plans(nodes, &ordinary, limits)?);
     }
-    Ok(Prepared { plans, spans })
+    Ok(Prepared {
+        plans,
+        spans,
+        fonts,
+    })
 }
 
 /// Remove one slide or every slide selected by a scoped query.
@@ -2388,6 +2399,7 @@ fn stage_plans(
     file: &Ppt,
     plans: Vec<Plan>,
     spans: &[elements::FormatSpan],
+    fonts: &fonts::NewFonts,
     limits: &SemanticLimits,
     snapshot_budget: usize,
 ) -> Result<litchi_ppt::Commit> {
@@ -2423,7 +2435,8 @@ fn stage_plans(
             | Plan::Element(_) => 1,
         })
         .sum::<usize>()
-        .saturating_add(spans.len());
+        .saturating_add(spans.len())
+        .saturating_add(fonts.len());
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {
@@ -2443,6 +2456,7 @@ fn stage_plans(
     }
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
+    fonts.stage(&mut edit).map_err(native_edit_error)?;
     picture::stage(&mut edit, &plans, limits)?;
     if plans.len() > 1 && spans.is_empty() && coalesce::stage_fills(&mut edit, &plans)? {
         return edit.commit().map_err(native_edit_error);
