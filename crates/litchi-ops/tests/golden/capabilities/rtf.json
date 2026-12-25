@@ -1801,11 +1801,11 @@
       "element": "hyperlink",
       "parent": "paragraph",
       "operations": {
-        "add": false,
+        "add": true,
         "set": false,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1815,25 +1815,25 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "url": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "anchor": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -1861,7 +1861,7 @@
         "img"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1875,13 +1875,13 @@
       "properties": {
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1905,43 +1905,43 @@
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "crop": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "cropLeft": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "cropTop": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "cropRight": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "cropBottom": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "src": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }
@@ -2713,7 +2713,7 @@
       "element": "bookmark",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2730,7 +2730,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         }
@@ -2748,11 +2748,11 @@
       "element": "field",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2762,13 +2762,13 @@
       "properties": {
         "fieldType": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "instruction": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2783,6 +2783,54 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "expression": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "falseText": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "format": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "hyperlink": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "bool"
+        },
+        "id": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "name": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "text": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
+        },
+        "trueText": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "string"
         }
       },
       "predicates": {
@@ -3359,30 +3407,12 @@
     },
     {
       "subject": "operation",
-      "verb": "add",
-      "element": "hyperlink",
-      "context": "native-field-editor",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF field instruction editor",
-      "reason": "the native RTF editor cannot insert or remove hyperlink fields"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "picture",
-      "context": "native-picture-insertion",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF picture insertion",
-      "reason": "the native RTF editor cannot insert inline pictures"
-    },
-    {
-      "subject": "operation",
       "verb": "remove",
       "element": "picture",
       "context": "native-source-closure",
       "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF picture insertion",
-      "reason": "picture removal requires every picture to be a standalone hexadecimal PNG/JPEG body group (no fields, shapes, objects, wrappers or binary payloads) and at most 64 pictures per transaction"
+      "followUp": "follow-up: RTF pictures in tables, notes, headers and footers",
+      "reason": "picture removal requires isolated body picture groups or complete Word compatibility pairs"
     },
     {
       "subject": "operation",
@@ -3440,17 +3470,17 @@
     },
     {
       "subject": "view",
-      "mode": "forms",
       "code": "unsupported_capability",
       "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
+      "reason": "the forms view needs a form-field projection no adapter provides",
+      "mode": "forms"
     },
     {
       "subject": "view",
-      "mode": "html",
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",
-      "reason": "visual rendering is outside the unified layer"
+      "reason": "visual rendering is outside the unified layer",
+      "mode": "html"
     },
     {
       "subject": "view",

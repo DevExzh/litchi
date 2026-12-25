@@ -48,6 +48,7 @@ use litchi_ods::advanced::sheet_features::layout::Target as LayoutTarget;
 
 /// The native proof of one unified ODS write.
 pub(crate) enum Patch {
+    Flat(bool),
     /// A primary document transaction.
     Document(litchi_ods::document::Patch),
     /// A `/metadata` commit of the metadata family.
@@ -58,6 +59,7 @@ impl Patch {
     pub(crate) fn is_noop(&self) -> bool {
         match self {
             Self::Document(patch) => patch.is_noop(),
+            Self::Flat(changed) => !changed,
             Self::Metadata(patch) => patch.is_noop(),
         }
     }
@@ -220,16 +222,17 @@ impl Ods {
     /// A flat spreadsheet republishes the edit of its projection into its
     /// flat bytes, element by element.
     pub(crate) fn with_package(&self, package: Package) -> Result<Self> {
-        if let Some(flat) = self.flat_bytes() {
-            let options = self
-                .flat_options()
-                .expect("flat bytes always come from a flat owner");
+        if let OdsOwner::Flat(owner) = self.owner() {
+            let options = owner.options();
+            let xml = owner.projection_xml();
+            let flat = xml.as_bytes();
             let flat_limits = litchi_odf_common::flat::Limits::from_options(options);
             let parts =
                 litchi_odf_common::flat::Parts::split(flat, &flat_limits).map_err(odf_error)?;
             let bytes = parts
                 .merge_package_projection(flat, package.as_bytes(), &flat_limits)
                 .map_err(odf_error)?;
+            let bytes = owner.restore_charts(bytes).map_err(odf_error)?;
             let next = Self::from_flat(bytes, &crate::OpenOptions::new().odf_options(options))?;
             return Ok(next.with_origin(self.origin()));
         }
@@ -875,8 +878,13 @@ fn remove_targets(file: &Ods, targets: &[Target], limits: &SemanticLimits) -> Re
                 .get(position as usize)
                 .ok_or_else(super::node::missing_sheet)?
                 .name;
+            // The projection of a flat document leaves the charts out.
+            let charts = match file.owner() {
+                OdsOwner::Flat(flat) => flat.charts_beside(name).map_err(odf_error)?,
+                _ => Vec::new(),
+            };
             let mut edit = file.leaf_edit()?;
-            edit.remove_sheet(name)
+            edit.remove_sheet_beside(name, &charts)
                 .map_err(|error| file.structural_error(error, None))?;
             finish(file, edit, 1, limits)
         },

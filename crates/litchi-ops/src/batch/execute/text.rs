@@ -10,6 +10,10 @@ pub(super) fn add_text_props<'a>(
     kind: &str,
     props: &'a Props<'a>,
 ) -> Result<std::borrow::Cow<'a, Props<'a>>> {
+    if format == Some(FileFormat::Ppt) && kind.eq_ignore_ascii_case("slide") {
+        // Native slide insertion converts paragraph marks and retains soft breaks.
+        return Ok(std::borrow::Cow::Borrowed(props));
+    }
     if format == Some(FileFormat::Odp)
         && ["shape", "textbox", "connector", "connection", "line"]
             .iter()

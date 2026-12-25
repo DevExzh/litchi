@@ -47,6 +47,8 @@ fn error(code: Code, message: impl Into<String>) -> Error {
     Error::new(code, message.into()).with_format(FileFormat::Ods)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn invalid(key: &'static str, message: impl Into<String>) -> Error {
     error(Code::InvalidValue, message).with_property_wire(key)
 }
@@ -187,7 +189,7 @@ fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     Ok(admitted)
 }
 
-fn feature_path(sheet: u32, step: &str, index: Option<usize>) -> Path<'static> {
+pub(super) fn feature_path(sheet: u32, step: &str, index: Option<usize>) -> Path<'static> {
     let mut last = Step::new(step.to_owned());
     if let Some(index) = index {
         last = last.with(Predicate::Index(litchi_core::Position::new(index)));
@@ -286,6 +288,7 @@ pub(super) fn add(
     }
     let props = node.props();
     match kind {
+        Kind::Chart => super::charts::publish::add(file, parent, node, limits),
         Kind::Hyperlink => add_hyperlink(file, parent, props, limits),
         Kind::Picture => add_drawing(file, parent, true, props, limits),
         Kind::Shape => add_drawing(file, parent, false, props, limits),
@@ -336,7 +339,7 @@ pub(super) fn try_set(
     };
     let sheet = node.sheet_position();
     Ok(Some(match feature.kind {
-        Kind::Chart | Kind::Axis => super::charts::set(file, feature, props, limits)?,
+        Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
         Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
@@ -362,12 +365,7 @@ pub(super) fn try_remove(
     let name = sheet_name(file, sheet)?;
     let index = feature.index as usize;
     Ok(Some(match &feature.data {
-        Data::Chart(..) => {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "embedded charts cannot be removed",
-            ));
-        },
+        Data::Chart(..) => super::charts::publish::remove(file, sheet, feature, limits)?,
         Data::Hyperlink(link) => {
             let mut cell = existing_cell(file, sheet, link.row, link.column)?;
             cell.remove_hyperlink(link.slot)
