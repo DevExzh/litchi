@@ -346,6 +346,22 @@ pub(crate) static LINE_RULE: Tokens = Tokens::new("line rule", &["auto", "exact"
 /// `direction`: `rtl` or `ltr`, from `w:bidi` (paragraphs) or `w:rtl` (runs).
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 
+/// A direction under names that also take a switch, such as `bidi`.
+pub(crate) static SWITCHED_DIRECTION: Tokens = Tokens::new(
+    "direction",
+    &["ltr", "rtl"],
+    &[
+        ("0", 0),
+        ("1", 1),
+        ("false", 0),
+        ("left-to-right", 0),
+        ("lefttoright", 0),
+        ("right-to-left", 1),
+        ("righttoleft", 1),
+        ("true", 1),
+    ],
+);
+
 pub(crate) use crate::format::word::UNDERLINE;
 
 /// Run `highlight`: `ST_HighlightColor`.

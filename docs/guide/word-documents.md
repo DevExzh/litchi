@@ -353,7 +353,8 @@ such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
 ### DOCX text effects
 
 These keys work on runs, on the runs of a paragraph or cell, on styles and
-with find and replace. A field in brackets is optional.
+with find and replace. Paragraphs and cells do not report them; their runs do.
+A field in brackets is optional.
 
 | Property | Value | Example |
 | --- | --- | --- |

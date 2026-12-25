@@ -252,8 +252,27 @@ fn a_new_level_runs_right_to_left() {
         part(&add(&file, levels, "level", &input), "word/numbering.xml")
     };
     for key in ["direction", "dir", "bidi"] {
-        assert!(new(key, "rtl").contains("<w:bidi/>"), "{key}");
-        assert!(!new(key, "ltr").contains("w:bidi"), "{key}");
+        for on in ["rtl", "true", "1", "right-to-left", "RightToLeft"] {
+            assert!(new(key, on).contains("<w:bidi/>"), "{key} {on}");
+        }
+        for off in ["ltr", "false", "0", "left-to-right", "lefttoright"] {
+            assert!(!new(key, off).contains("w:bidi"), "{key} {off}");
+        }
+    }
+    let props = Props::new()
+        .with(Key::wire("ilvl"), 7)
+        .with(Key::wire("bidi"), true);
+    let node = NewNode::wire("level").with_props(props).unwrap();
+    let typed = file.add(levels, node).unwrap().file;
+    assert!(part(&typed, "word/numbering.xml").contains("<w:bidi/>"));
+    for (first, second) in [("true", "ltr"), ("0", "rtl")] {
+        let both = [("ilvl", "7"), ("bidi", first), ("direction", second)];
+        let error = try_add(&file, levels, "level", &both).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+    }
+    for wrong in ["2", "yes", "up"] {
+        let error = try_add(&file, levels, "level", &[("ilvl", "7"), ("bidi", wrong)]);
+        assert_eq!(error.unwrap_err().code(), Code::InvalidValue, "{wrong}");
     }
     let both = [("ilvl", "7"), ("dir", "rtl"), ("direction", "ltr")];
     let error = try_add(&file, levels, "level", &both).unwrap_err();
@@ -275,6 +294,121 @@ fn a_dump_keeps_the_types_of_breaks() {
         let path = format!("/body/p[1]/break[{}]", index + 1);
         let read = value(replayed.file(), &path, "breakType");
         assert_eq!(read.as_deref(), Some(kind));
+    }
+}
+
+/// `file` with a paragraph after the others.
+fn with_paragraph(file: &File, content: &str) -> File {
+    let bytes = file.to_bytes().unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().unwrap().into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).unwrap();
+        if name == DOCUMENT {
+            let xml = String::from_utf8(bytes).unwrap();
+            let paragraph = format!("<w:p>{content}</w:p><w:sectPr");
+            assert_eq!(xml.matches("<w:sectPr").count(), 1, "{xml}");
+            bytes = xml.replace("<w:sectPr", &paragraph).into_bytes();
+        }
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut writer, &bytes).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
+fn a_break_beside_one_in_alternate_content_is_not_confused_with_it() {
+    let inner = concat!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
+        r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<mc:Choice Requires="wps"><w:br/></mc:Choice><mc:Fallback><w:br/></mc:Fallback>"#,
+        "</mc:AlternateContent>"
+    );
+    for run in [
+        format!(r#"<w:r><w:t>a</w:t>{inner}<w:br w:type="page"/></w:r>"#),
+        format!(r#"<w:r><w:br w:type="page"/>{inner}</w:r>"#),
+    ] {
+        let file = with_paragraph(&sample(), &run);
+        let before = part(&file, DOCUMENT);
+        let paths: Vec<_> = ["/body/p[2]/break[1]", "/body/p[2]/break[2]"]
+            .into_iter()
+            .filter(|path| file.get(*path).is_ok())
+            .collect();
+        assert!(!paths.is_empty());
+        for path in paths {
+            let error = file.set(path, props(&[("breakType", "column")]));
+            assert_eq!(error.unwrap_err().code(), Code::UnsupportedCapability);
+        }
+        assert_eq!(part(&file, DOCUMENT), before);
+        // The breaks of the next run are not affected.
+        let two = with_paragraph(&sample(), &format!("{run}<w:r><w:br/></w:r>"));
+        let last = (1..=3)
+            .map(|n| format!("/body/p[2]/break[{n}]"))
+            .rfind(|path| two.get(path.as_str()).is_ok())
+            .unwrap();
+        let set = two
+            .set(last.as_str(), props(&[("breakType", "column")]))
+            .unwrap();
+        let expected = part(&two, DOCUMENT).replace(
+            "<w:r><w:br/></w:r>",
+            r#"<w:r><w:br w:type="column"/></w:r>"#,
+        );
+        assert_eq!(part(&set, DOCUMENT), expected);
+    }
+}
+
+#[test]
+fn a_carriage_return_in_text_does_not_move_a_break_on_replay() {
+    let run = concat!(
+        r#"<w:r><w:t xml:space="preserve">q&#13;w</w:t></w:r>"#,
+        r#"<w:r><w:br w:type="page"/></w:r>"#
+    );
+    let file = with_paragraph(&sample(), run);
+    let dump = file.dump().unwrap();
+    let blank = litchi_ops::create(FileFormat::Docx).unwrap();
+    let replayed = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let xml = part(replayed.file(), DOCUMENT);
+    // The type is either on the last break or named as lost.
+    let typed = xml.find(r#"<w:br w:type="page"/>"#);
+    match typed {
+        Some(at) => assert!(!xml[at + 1..].contains("<w:t"), "{xml}"),
+        None => assert!(!dump.warnings().is_empty()),
+    }
+}
+
+#[test]
+fn a_malformed_svg_names_the_source() {
+    for (svg, data) in [
+        // `<svg xmlns="http://www.w3.org/2000/svg"><g></svg>`
+        (
+            "an open element",
+            "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjxnPjwvc3ZnPg==",
+        ),
+        // `<svg xmlns="http://www.w3.org/2000/svg">`
+        (
+            "an open root",
+            "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPg==",
+        ),
+        // `<!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"/>`
+        (
+            "a DTD",
+            "PCFET0NUWVBFIHN2Zz48c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIvPg==",
+        ),
+    ] {
+        let source = format!("data:image/svg+xml;base64,{data}");
+        for inputs in [
+            &[("src", source.as_str())][..],
+            &[("src", &source), ("fallback", PNG)],
+        ] {
+            let error = try_add(&sample(), "/body/p[1]", "picture", inputs).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidValue, "{svg}");
+            assert_eq!(error.property_wire(), Some("src"), "{svg}");
+        }
     }
 }
 

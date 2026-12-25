@@ -9,6 +9,28 @@ use super::{Edit, ElementPath, Error, Refusal, Result, locate, not_found, refusa
 use crate::RunBreakType;
 use crate::picture_spans::{attribute_named, with_attribute, without_attribute};
 
+/// Whether a run holds a break that is not one of its own Word children. A
+/// reader may count it among the breaks of the run. The content of Word
+/// elements, such as a drawing with a text box, belongs to those.
+fn has_inner_break(tree: &crate::part_scan::Tree, prefix: &[u8]) -> bool {
+    let mut open = vec![0];
+    while let Some(parent) = open.pop() {
+        for index in tree.children(parent) {
+            let element = &tree.elements[index];
+            if *element.prefix == *prefix {
+                if parent != 0 && element.is(b"br") {
+                    return true;
+                }
+            } else if element.is(b"br") {
+                return true;
+            } else {
+                open.push(index);
+            }
+        }
+    }
+    false
+}
+
 impl Edit {
     /// Give the break at `ordinal` among the breaks of the run at `run` the
     /// type `kind`, and return whether anything changed. Its other attributes
@@ -37,8 +59,9 @@ impl Edit {
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::RunNotFound`] for a missing run or break, or a
-    /// resource-limit error.
+    /// Returns [`Refusal::RunNotFound`] for a missing run or break,
+    /// [`Refusal::ComplexContent`] for a run that holds a break inside other
+    /// markup, such as `mc:AlternateContent`, or a resource-limit error.
     pub fn set_break_type_at(
         &mut self,
         run: &ElementPath,
@@ -51,8 +74,11 @@ impl Edit {
         }
         let located = locate(&self.projected, run.steps())?;
         let before = self.element_bytes(located)?;
-        let tree = crate::part_scan::scan(&before, 1).map_err(Error::Document)?;
+        let tree = crate::part_scan::scan(&before, usize::MAX).map_err(Error::Document)?;
         let prefix = &tree.root().map_err(Error::Document)?.prefix;
+        if has_inner_break(&tree, prefix) {
+            return Err(refusal(Refusal::ComplexContent));
+        }
         let element = tree
             .children(0)
             .map(|index| &tree.elements[index])

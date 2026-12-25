@@ -83,7 +83,8 @@ impl NewPicture {
         }
     }
 
-    /// Whether `data` is an SVG image.
+    /// Whether `data` is an SVG image: well-formed XML without a DTD, whose
+    /// root is an `svg` element.
     #[must_use]
     pub fn is_svg(data: &[u8]) -> bool {
         svg::size(data).is_some()

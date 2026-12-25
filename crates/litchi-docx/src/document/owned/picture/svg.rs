@@ -13,9 +13,12 @@ const NAMESPACE: &[u8] = b"http://www.w3.org/2000/svg";
 pub(super) const TRANSPARENT_PNG: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\x0bIDATx\xdac`\x00\x02\x00\x00\x05\x00\x01\xe9\xfa\xdc\xd8\x00\x00\x00\x00IEND\xaeB`\x82";
 
 /// The size of the SVG image `data` in EMUs, from its `width` and `height`
-/// or its `viewBox`; `None` for bytes that are not an SVG image, and
-/// `Some(None)` for one that states no size.
+/// or its `viewBox`; `None` for bytes that are not an SVG image a package can
+/// hold, and `Some(None)` for one that states no size.
 pub(super) fn size(data: &[u8]) -> Option<Option<(i64, i64)>> {
+    // The package takes only well-formed XML without a DTD.
+    let limits = xml_minifier::audit::Limits::default();
+    let _report = xml_minifier::audit::verify_source(data, limits).ok()?;
     let mut reader = NsReader::from_reader(data);
     loop {
         let (namespace, event) = reader.read_resolved_event().ok()?;

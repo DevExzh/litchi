@@ -30,8 +30,9 @@ impl Breaks {
         let typed = types.iter().enumerate();
         let typed = typed.filter_map(|(index, kind)| Some((index, (*kind)?)));
         let breaks = &mut out.docx_breaks;
-        // A carriage return is a line of the text, but not a break.
-        if types.len() != lines {
+        // A `w:cr` is a line of the text, but not a break. A carriage return
+        // in the text itself is not, but replay writes a break for it.
+        if types.len() != lines || text.contains('\r') {
             breaks.lost += typed.count();
             return Ok(());
         }

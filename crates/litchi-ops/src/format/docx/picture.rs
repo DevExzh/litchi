@@ -379,7 +379,11 @@ pub(super) fn new_picture(props: &Props<'_>) -> Result<NewPicture> {
         .with_property_wire(key.as_str()));
     }
     if !raster && !NewPicture::is_svg(&data) {
-        return Err(not_an_image("src"));
+        return Err(error(
+            Code::InvalidValue,
+            "the picture source is neither a recognized image nor well-formed SVG without a DTD",
+        )
+        .with_property_wire("src"));
     }
     let mut picture = NewPicture::new(data)
         .with_size(p.width, p.height)
