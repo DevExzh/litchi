@@ -2136,12 +2136,13 @@ impl Edit {
     /// `start_after` starts the range after that direct run (a run the
     /// paragraph lacks keeps the paragraph start); `reference_only` writes the
     /// reference run alone, with no range markers, at the end of the range
-    /// (after `start_after` for a whole paragraph).
+    /// (after `start_after` for a whole paragraph). `style` is the character
+    /// style of that run.
     pub(crate) fn anchor_comment_at(
         &mut self,
         paragraph: &ElementPath,
         range: Option<(Position, Position)>,
-        id: u32,
+        (id, style): (u32, &str),
         start_after: Option<Position>,
         reference_only: bool,
     ) -> Result<&mut Self> {
@@ -2230,7 +2231,7 @@ impl Edit {
         open(&mut reference, &prefix, "rPr");
         reference.push(b'>');
         open(&mut reference, &prefix, "rStyle");
-        attribute(&mut reference, &prefix, "val", "CommentReference");
+        attribute(&mut reference, &prefix, "val", style);
         reference.extend_from_slice(b"/>");
         close(&mut reference, &prefix, "rPr");
         open(&mut reference, &prefix, "commentReference");
