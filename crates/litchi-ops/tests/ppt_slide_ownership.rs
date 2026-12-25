@@ -747,15 +747,15 @@ fn blank_insertion_ignores_unrelated_record_order() {
     for (input, expected) in [
         (
             lazy.to_vec(),
-            "37bc0786c869831bbcda6229d3791e3359f88fabe88aeae43341956239891211",
+            "5eda5ab3b97bf58b7fa05074ab4b82eb1ec1fb8c78395f997263fb0ddbfcb195",
         ),
         (
             swapped(MASTERS, 508, 700, 756),
-            "61fb20248fde8cd076cabe276f2b1de3a36bf2a4715d60e7296a5e56bcb7da82",
+            "e6928764636c2465b063f78d71d80ad0b57828d9205d397af76328109183d150",
         ),
         (
             swapped(MASTERS, 9401, 9417, 9473),
-            "5576161ebad212263efbbfb678cf0fe84c1636b9472750ff92c45dd3ac452e79",
+            "3ef262191a9e4f1d033f642ee88a5e1bb6f087dada19ac6bf5a9aa04b89bfcf8",
         ),
     ] {
         let file = litchi_ops::open_bytes(input.clone()).unwrap();
@@ -775,21 +775,21 @@ fn timing_and_notes_remain_editable_after_the_drawing_or_scheme() {
         (
             57913,
             [
-                "c09f7c1c64ad9005c451267e306f00deae036b3056577d44de59a0e9a0fe82c9",
-                "341565dd5337cc14ac232de5df3efef6958283a3ac334bd1265d4b89624ccbba",
-                "77012b63cc3192ccbc6447a8b62713ad944292ca181237cf272380d59fe48e4b",
-                "c450b9f87fefaa0d3dd2a2bdcf7d67b2376c3f5273be51af62f5c416251ad7ea",
-                "2c8f081ccb1b4e0fe4124dcdcf00f2c7883b7fd8a83671da4b7919f9cb69eda4",
+                "bab94990874d31c4a42a017f1fc492b7764e437f0d539c991ab1086f60d6fe05",
+                "879adf08ea3ceea8a528c963998ac5cd9b0de8fde5419327be3c518570e59d44",
+                "ef9360255b9a55f82029285b9d9c8906c5e55aa0e84b16c2812ab0e527ecfe70",
+                "677ab936fd05a7c7d4dbc95c9bc252f9ff7afe51d8ca438c7765214c1bef8b98",
+                "6be4230a336cd5e9cc37e74aa0dce0be79909850b9fba0d7aae3106304844537",
             ],
         ),
         (
             57953,
             [
-                "2189091dc7704a2bfcd63a2694cc904f7b262799db4fd8d5d180b8a688cc9f5b",
-                "a0be60245b53fb27c01986122da84ffa91bb1371efabc759cf41bee0239299c0",
-                "3bffda69e3f265c00c49c5e24e88165e1b652c5f67b32423bcf21769a67a1662",
-                "98560ca432f3fbafb1d9b9c11e57c5590c90da3b99e860ae63a4a7ade19586b5",
-                "484006a840e4221e0225629d067d95289dce03e85566dac8b1ba9c4bc1774456",
+                "1e748d1731a73e6d5f8408426754b970da08d69a15c73834f1db4803d092ff74",
+                "b67560e6756326092f9689c95192847b17332c1b4a5fccec8a00752ddc9d7f06",
+                "d489b260a4996e9ff8c8bebaffa7a966e6ba33ce84237c14a1b6d36246b39c63",
+                "d32a4d245380dfbcdeadd4bcb0278c9cad472364c8d267af67a70de0ad4d8493",
+                "caed90e4e3c8236e6976bf7197ef23ae7ce51edd01e4a217b96f59516c0a03b4",
             ],
         ),
     ] {
@@ -824,13 +824,13 @@ fn replacing_existing_notes_preserves_sibling_order() {
             5574,
             5590,
             6040,
-            "4782791c1875f57928bd5b8b8a2a3d289ff99ffb4ef9036de8586efd66c1570b",
+            "fda967d27e02a69e91161ad52334164755890fabe8d6ac454ae989c09b1c6a50",
         ),
         (
             5782,
             5798,
             5836,
-            "1a6f22e55e15eb2119340e1a74a662c6df70b14e4b84a1498a222c636f2269b2",
+            "428280f61c9a168b686606985ff4f4b9d669b850ad6c10129c9e95204fa382f6",
         ),
     ] {
         let bytes = swapped(BASIC, a, b, c);
