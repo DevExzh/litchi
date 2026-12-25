@@ -39,6 +39,7 @@ mod index;
 mod inheritance_tests;
 mod kept;
 mod links;
+mod markup;
 mod names;
 mod numbering;
 pub mod parts;
@@ -622,6 +623,13 @@ impl<'a> Node<'a> {
     pub fn attribute(self, attribute: Attribute) -> Option<Cow<'a, str>> {
         if attribute == Attribute::Href && self.kind() == Kind::Hyperlink {
             return self.href().map(|(_, value)| xml::unescape(value));
+        }
+        // Few hyperlinks name a style, and their targets make long tags.
+        if attribute == Attribute::StyleName
+            && self.kind() == Kind::Hyperlink
+            && memchr::memmem::find(self.start_tag().as_bytes(), b"style-name").is_none()
+        {
+            return None;
         }
         let (ns, local) = attribute.qualified(self.kind())?;
         self.raw_attribute(ns, local)

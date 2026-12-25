@@ -1251,6 +1251,10 @@ impl<'a> Region<'a> {
         .is_none_or(|value| value != "false")
     }
 
+    pub(super) fn style_prefixes(self) -> &'a Prefixes {
+        &self.view.parts.style_prefixes
+    }
+
     /// The region's visible text: paragraphs separated by line feeds.
     ///
     /// # Errors

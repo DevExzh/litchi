@@ -58,4 +58,32 @@ impl<'a> Region<'a> {
             }
         }))
     }
+
+    /// The text with a line feed between paragraphs and U+000B for each line
+    /// break inside one, the form a new header or footer takes. Paragraphs of
+    /// lists and tables become direct ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the region's markup cannot be read.
+    pub fn paragraph_text(self) -> litchi_core::Result<String> {
+        let whole = self.text()?;
+        let mut out = String::with_capacity(whole.len());
+        let nodes = self.formatting_nodes().into_iter().flatten();
+        for (index, node) in nodes
+            .filter(|node| matches!(node.kind(), Kind::Paragraph | Kind::Heading))
+            .enumerate()
+        {
+            if index > 0 {
+                out.push('\n');
+            }
+            out.push_str(&node.text()?.replace('\n', "\u{b}"));
+        }
+        let letters = |text: &str| text.bytes().filter(|b| !matches!(b, b'\n' | 0xb)).count();
+        Ok(if letters(&out) == letters(&whole) {
+            out
+        } else {
+            whole
+        })
+    }
 }

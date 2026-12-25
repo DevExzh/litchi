@@ -299,7 +299,8 @@ pub(super) fn attribute<'a>(
 #[inline(never)]
 pub(crate) fn attributes(tag: &str) -> Attributes<'_> {
     let name = tag_name(tag);
-    let offset = tag.find(name).map_or(tag.len(), |index| index + name.len());
+    // The name is a part of `tag`, so its position needs no search.
+    let offset = name.as_ptr() as usize - tag.as_ptr() as usize + name.len();
     Attributes {
         rest: &tag[offset..],
     }

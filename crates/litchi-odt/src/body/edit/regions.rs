@@ -15,6 +15,8 @@ use std::ops::Range;
 #[non_exhaustive]
 pub struct RegionUpdate {
     /// New text, preserving the first paragraph's opening tag on replacement.
+    /// In a new region a line feed starts another paragraph and U+000B breaks
+    /// the line.
     pub text: Option<String>,
     /// Destination page variant, or the original variant.
     pub kind: Option<RegionKind>,
@@ -78,7 +80,12 @@ impl BodyEdits {
         update: &RegionUpdate,
     ) -> Result<()> {
         if let Some(text) = &update.text {
-            xml::check_text(text, "header or footer")?;
+            const FIELD: &str = "header or footer";
+            if index.is_none() && text.contains('\u{b}') {
+                xml::check_text(&text.replace('\u{b}', "\n"), FIELD)?;
+            } else {
+                xml::check_text(text, FIELD)?;
+            }
         }
         update.character.validate()?;
         update.paragraph.validate()?;
@@ -150,12 +157,10 @@ impl BodyEdits {
             } else {
                 None
             };
-            render_paragraph(
-                &mut new,
-                prefixes,
-                derived.as_deref(),
-                update.text.as_deref().unwrap_or_default(),
-            );
+            for line in update.text.as_deref().unwrap_or_default().split('\n') {
+                let line = line.replace('\u{b}', "\n");
+                render_paragraph(&mut new, prefixes, derived.as_deref(), &line);
+            }
             if let Some(field) = update.field {
                 if !FIELDS.contains(&field) {
                     return Err(unavailable());
