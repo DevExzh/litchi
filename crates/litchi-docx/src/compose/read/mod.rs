@@ -458,6 +458,11 @@ impl<'p> Reader<'p, '_> {
             })
             .filter(|source| definition.child("lvl").is_none() && copy_of(*source, copies))
             .unwrap_or(definition);
+        // Levels are large, and most lists have all nine.
+        let mut levels = Vec::with_capacity(9);
+        for (ilvl, level) in source.children_named("lvl").take(9).enumerate() {
+            levels.push(self.list_level(own(ilvl).unwrap_or(level)));
+        }
         let list = ListDefinition {
             id: hex(definition.child_val("nsid"))
                 .filter(|_| instance.is_none())
@@ -468,12 +473,7 @@ impl<'p> Reader<'p, '_> {
                 Some("hybridMultilevel") => ListKind::HybridMulti,
                 _ => ListKind::Multi,
             },
-            levels: source
-                .children_named("lvl")
-                .take(9)
-                .enumerate()
-                .map(|(ilvl, level)| self.list_level(own(ilvl).unwrap_or(level)))
-                .collect(),
+            levels,
             name: definition
                 .child_val("name")
                 .filter(|_| instance.is_none())
