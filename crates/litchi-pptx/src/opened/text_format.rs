@@ -2930,6 +2930,29 @@ fn rewrite_paragraph(
     rewrite_scoped_paragraph(paragraph, run, span, properties, None)
 }
 
+/// Give the end mark of a paragraph the format its runs take, as an editor
+/// does. With another format there, PowerPoint calls the format of the
+/// paragraph mixed and types text at the end in that of the mark.
+///
+/// A mark that cannot take the format stays as it is: no text shows it.
+fn format_mark(
+    paragraph: &[u8],
+    kids: &[Node],
+    properties: &TextProperties<'_>,
+    scope: Option<&NamespaceResolver>,
+    splices: &mut Splices,
+) {
+    if let Some(mark) = child(paragraph, kids, b"endParaRPr") {
+        let element = &paragraph[mark.span.clone()];
+        if let Ok(after) = root(element)
+            .and_then(|node| rewrite_scoped_rpr(element, node.prefix(element), properties, scope))
+            && after != element
+        {
+            splices.replace(mark.span.clone(), after);
+        }
+    }
+}
+
 fn rewrite_scoped_paragraph(
     paragraph: &[u8],
     run: Option<usize>,
@@ -3083,6 +3106,9 @@ fn rewrite_scoped_paragraph(
         } else {
             template
         };
+        if properties.has_run_properties() {
+            format_mark(paragraph, &kids, properties, scope, &mut splices);
+        }
         let lines: Vec<&str> = text_lines(text).collect();
         let copies = lines.len() - 1 + lines.iter().filter(|line| !line.is_empty()).count();
         // The first copy keeps the template's comments and processing
@@ -3155,10 +3181,15 @@ fn rewrite_scoped_paragraph(
                 }
             }
         } else {
+            let mut changed = false;
             for kid in runs {
-                let replaced =
-                    rewrite_scoped_run(&paragraph[kid.span.clone()], properties, None, scope)?;
+                let run = &paragraph[kid.span.clone()];
+                let replaced = rewrite_scoped_run(run, properties, None, scope)?;
+                changed |= run != replaced;
                 splices.replace(kid.span.clone(), replaced);
+            }
+            if changed {
+                format_mark(paragraph, &kids, properties, scope, &mut splices);
             }
         }
     }

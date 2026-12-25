@@ -4102,6 +4102,17 @@ pub(crate) fn text_shape_fragment(
     named_text_shape_fragment(preset, text, bounds, shape_id, conformance, limits, None)
 }
 
+/// The end mark of a new paragraph. Text needs none: without one, the end
+/// takes the format of the last run. `PowerPoint` drops an empty run, so an
+/// empty paragraph keeps its format in the mark.
+const fn end_mark(text: &str) -> &'static str {
+    if text.is_empty() {
+        "<a:endParaRPr/>"
+    } else {
+        ""
+    }
+}
+
 fn named_text_shape_fragment(
     preset: Option<litchi_drawingml::geom::Preset>,
     text: &str,
@@ -4124,6 +4135,7 @@ fn named_text_shape_fragment(
         ),
         None => ("Text Box", " txBox=\"1\"", "rect", "<a:noFill/>"),
     };
+    let mark = end_mark(text);
     let escaped = name.map(litchi_drawingml::lexical::escape_attribute);
     let generated = format_args!("{label} {shape_id}");
     let name: &dyn std::fmt::Display = match &escaped {
@@ -4131,7 +4143,7 @@ fn named_text_shape_fragment(
         None => &generated,
     };
     Ok(format!(
-        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{name}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
+        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{name}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t>{}</a:t></a:r>{mark}</a:p></p:txBody></p:sp>",
         super::xml::escape_character_data(text, limits.max_patch_bytes())?
     ))
 }
@@ -4312,7 +4324,9 @@ fn table_fragment(
                 cell,
                 limits.max_patch_bytes(),
             )?);
-            xml.push_str("</a:t></a:r><a:endParaRPr/></a:p></a:txBody><a:tcPr/></a:tc>");
+            xml.push_str("</a:t></a:r>");
+            xml.push_str(end_mark(cell));
+            xml.push_str("</a:p></a:txBody><a:tcPr/></a:tc>");
         }
         xml.push_str("</a:tr>");
     }
