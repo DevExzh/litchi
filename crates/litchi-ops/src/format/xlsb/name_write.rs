@@ -110,7 +110,7 @@ fn set_comment(
         .physical(index)
         .ok_or_else(ambiguous_name)?;
     let base = file.editor_for_write()?;
-    file.edit_settings(&base, limits, &mut |edit| {
+    file.edit_settings(&base, limits.max_snapshot_bytes(), &mut |edit| {
         edit.set_name_comment(ordinal, comment)
             .map_err(super::feature_write::authored)
     })

@@ -93,7 +93,7 @@ impl Xlsb {
             }
         }
         let changed = &calculation != previous;
-        self.edit_settings(&base, limits, &mut |edit| {
+        self.edit_settings(&base, limits.max_snapshot_bytes(), &mut |edit| {
             edit.set_workbook_settings(date, changed.then_some(&calculation))?;
             if flags != xlsb::workbook::Flags::default() {
                 edit.set_workbook_flags(&flags)?;
@@ -124,11 +124,11 @@ impl Xlsb {
     pub(in crate::format::xlsb) fn edit_settings(
         &self,
         base: &xlsb::Package,
-        limits: &SemanticLimits,
+        maximum: usize,
         change: &mut dyn FnMut(&mut xlsb::sheet::settings::Edit) -> Result<()>,
     ) -> Result<Commit> {
-        let mut edit = xlsb::sheet::settings::Edit::open(base, limits.max_snapshot_bytes())?;
+        let mut edit = xlsb::sheet::settings::Edit::open(base, maximum)?;
         change(&mut edit)?;
-        self.publish(edit, 1, limits.max_snapshot_bytes())
+        self.publish(edit, 1, maximum)
     }
 }

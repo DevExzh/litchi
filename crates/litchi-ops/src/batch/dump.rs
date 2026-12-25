@@ -2472,16 +2472,15 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     // The list of the sheet follows its cells, because a merge and content
     // of a cell it covers cannot be one assignment.
     #[cfg(feature = "xlsb")]
-    if matches!(cell, Node::Xlsb(_)) {
-        let props = out.props(
-            cell,
-            ElementKind::Cell,
-            Command::Set,
-            &[EXCLUDE, &["merge"]].concat(),
-        )?;
-        return Ok((kind, formula, props));
-    }
-    let props = out.props(cell, ElementKind::Cell, Command::Set, EXCLUDE)?;
+    const EXCLUDE_XLSB: &[&str] = &[
+        "value", "formula", "type", "clear", "display", "link", "tooltip", "merge",
+    ];
+    let exclude = match cell {
+        #[cfg(feature = "xlsb")]
+        Node::Xlsb(_) => EXCLUDE_XLSB,
+        _ => EXCLUDE,
+    };
+    let props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;
     Ok((kind, formula, props))
 }
 

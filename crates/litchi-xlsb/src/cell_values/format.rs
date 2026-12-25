@@ -335,20 +335,34 @@ pub(super) fn cell_font(styles: &[u8], style: u32, limits: crate::raw::Limits) -
     read_index(&xfs[index], XF_FONT)
 }
 
+fn fonts(styles: &[u8], limits: crate::raw::Limits) -> Result<Vec<Vec<u8>>> {
+    super::resources::collection(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        limits,
+    )
+}
+
+fn font_index(styles: &mut Vec<u8>, font: &[u8], limits: crate::raw::Limits) -> Result<u16> {
+    super::resources::intern_payload(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        font,
+        limits,
+    )
+}
+
 pub(super) fn restyle_font(
     styles: &mut Vec<u8>,
     old_font: usize,
     format: &Format,
     base: Base<'_>,
 ) -> Result<u16> {
-    let limits = base.1;
-    let fonts = super::resources::collection(
-        styles,
-        kind::BEGIN_FONTS,
-        kind::END_FONTS,
-        kind::FONT,
-        limits,
-    )?;
+    let fonts = fonts(styles, base.1)?;
     let old = fonts
         .get(old_font)
         .ok_or(Error::InvalidFormat("missing font record"))?;
@@ -358,14 +372,7 @@ pub(super) fn restyle_font(
         return u16::try_from(old_font)
             .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
     }
-    super::resources::intern_payload(
-        styles,
-        kind::BEGIN_FONTS,
-        kind::END_FONTS,
-        kind::FONT,
-        &font,
-        limits,
-    )
+    font_index(styles, &font, base.1)
 }
 
 fn patch_font(font: &mut Vec<u8>, format: &Format, base: Base<'_>) -> Result<()> {
@@ -486,33 +493,11 @@ pub(crate) fn rename_theme_fonts(
     Ok(out)
 }
 
-/// The formatting of a font that the text runs of a cell report.
-fn reported(font: &[u8], limits: crate::raw::Limits) -> Result<Format> {
-    let mut font = font.to_vec();
-    // Without a valid RGB value a reader sees no direct color.
-    if font.get(FONT_COLOR).is_some_and(|flags| flags & 1 == 0) {
-        field(&mut font, FONT_COLOR..FONT_COLOR + 8, "BrtFont")?.fill(0);
-    }
-    let read = crate::package::styles_table::StylesTable::parse_font(&font, limits)?;
-    let script = u16::from_le_bytes([font[6], font[7]]);
-    Ok(Format {
-        bold: Some(read.bold),
-        italic: Some(read.italic),
-        strike: Some(read.strike),
-        underline: Some(read.underline),
-        font_size: Some(read.size),
-        font_name: Some(read.name),
-        font_color: read.color.map(Some),
-        script: (script != 0).then_some(script),
-        ..Format::default()
-    })
-}
-
 /// The font of a rich-text run with the attributes `change` states. `cell`
 /// is the font of the cell, which has the other attributes, and `run` the
-/// font of the run that is replaced. A run that repeats what `run` reports
-/// keeps it. What a run cannot state, such as a theme color or a double
-/// underline, stays unless `change` replaces it.
+/// font of the run that is replaced. What a run cannot state, such as a theme
+/// color or a double underline, stays as in `run`, so repeating what `run`
+/// reports gives `run` again.
 pub(super) fn run_font(
     styles: &mut Vec<u8>,
     cell: usize,
@@ -520,57 +505,46 @@ pub(super) fn run_font(
     change: &Format,
     base: Base<'_>,
 ) -> Result<u16> {
-    let Some(run) = run else {
-        return restyle_font(styles, cell, change, base);
-    };
-    let limits = base.1;
-    let fonts = super::resources::collection(
-        styles,
-        kind::BEGIN_FONTS,
-        kind::END_FONTS,
-        kind::FONT,
-        limits,
-    )?;
-    let (Some(source), Some(old)) = (fonts.get(cell), fonts.get(run)) else {
+    let fonts = fonts(styles, base.1)?;
+    let source = fonts.get(cell).filter(|font| font.len() >= FONT_NAME);
+    let old = fonts
+        .get(run.unwrap_or(cell))
+        .filter(|font| font.len() >= FONT_NAME);
+    let (Some(source), Some(old)) = (source, old) else {
         return Err(Error::InvalidFormat("missing font record"));
     };
-    let shown = reported(old, limits)?;
-    if *change == shown {
-        return u16::try_from(run).map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
-    }
-    let plain = reported(source, limits)?;
-    let mut full = change.clone();
-    full.bold = full.bold.or(plain.bold);
-    full.italic = full.italic.or(plain.italic);
-    full.strike = full.strike.or(plain.strike);
-    full.underline = full.underline.or(plain.underline);
-    if full.underline == shown.underline {
-        full.underline = None;
-    }
-    full.font_size = full.font_size.or(plain.font_size);
-    full.script = full.script.or(plain.script).or(Some(0));
     let mut font = old.clone();
-    // The color type: 1 is an index and 3 a theme color.
-    if full.font_color.is_none() && !matches!(old[FONT_COLOR] >> 1, 1 | 3) {
-        font[FONT_COLOR..FONT_COLOR + 8].copy_from_slice(&source[FONT_COLOR..FONT_COLOR + 8]);
-    }
-    if full.font_name.is_none() {
+    let mut take = |stated: bool, bytes: std::ops::Range<usize>| {
+        if !stated {
+            font[bytes.clone()].copy_from_slice(&source[bytes]);
+        }
+    };
+    take(change.font_size.is_some(), 0..2);
+    take(change.italic.is_some() && change.strike.is_some(), 2..4);
+    take(change.bold.is_some(), 4..6);
+    // A run reports a baseline and a color only if they are not the default.
+    take(change.script.is_some() || old[6..8] == [0; 2], 6..8);
+    // Nonzero is any underline, and a run states only its presence.
+    let underlined = change.underline == Some(true) && old[8] != 0;
+    take(change.underline.is_some(), 8..9);
+    // Color type 2 with a valid value is a direct color.
+    let direct = old[FONT_COLOR] == 5;
+    take(
+        change.font_color.is_some() || !direct,
+        FONT_COLOR..FONT_COLOR + 8,
+    );
+    if change.font_name.is_none() {
+        take(false, FONT_FAMILY..FONT_FAMILY + 2);
+        take(false, FONT_SCHEME..FONT_NAME);
         font.truncate(FONT_NAME);
         font.extend_from_slice(&source[FONT_NAME..]);
-        font[FONT_FAMILY..FONT_FAMILY + 2].copy_from_slice(&source[FONT_FAMILY..FONT_FAMILY + 2]);
-        font[FONT_SCHEME] = source[FONT_SCHEME];
-    } else if full.font_name == shown.font_name {
-        full.font_name = None;
     }
-    patch_font(&mut font, &full, base)?;
-    super::resources::intern_payload(
-        styles,
-        kind::BEGIN_FONTS,
-        kind::END_FONTS,
-        kind::FONT,
-        &font,
-        limits,
-    )
+    let kept = font[8];
+    patch_font(&mut font, change, base)?;
+    if underlined {
+        font[8] = kept;
+    }
+    font_index(styles, &font, base.1)
 }
 
 // Direct colors can carry an ignored index byte. Preserve it on equal writes.

@@ -2,9 +2,9 @@
 
 use super::effects;
 use super::{
-    Arg, Code, Commit, Data, ElementKind, Feature, FeatureEdit as _, FileFormat, Geometry, Kind,
-    Operation, Parent, Path, Props, Result, SemanticLimits, ShapeKey, Xlsb, admit, appearance,
-    authored, error, feature_path, features, flip_value, invalid, measure, xlsb,
+    Arg, Code, Commit, Data, ElementKind, Feature, FileFormat, Geometry, Kind, Operation, Parent,
+    Path, Props, Result, SemanticLimits, ShapeKey, Xlsb, admit, appearance, authored, error,
+    feature_path, features, flip_value, invalid, measure, xlsb,
 };
 use features::PictureKey;
 use xlsb::drawing::edit::{Change, Edit, PictureFormat, PictureSpec, Placement};
@@ -391,11 +391,11 @@ impl Xlsb {
             flip_h: flips[0].unwrap_or(false),
             flip_v: flips[1].unwrap_or(false),
         };
-        let editor = self.editor_for_write()?;
-        let mut edit = Edit::open(&editor, max_snapshot_bytes)?;
-        let index = edit.add_picture(parent.sheet, &spec).map_err(authored)?;
-        format.apply(&mut edit, parent.sheet, ElementKind::Picture, index)?;
-        let commit = self.publish(edit, 1, max_snapshot_bytes)?;
+        let mut index = 0;
+        let commit = self.edit_feature(max_snapshot_bytes, &mut |edit| {
+            index = Edit::add_picture(edit, parent.sheet, &spec).map_err(authored)?;
+            format.apply(edit, parent.sheet, ElementKind::Picture, index)
+        })?;
         Ok((commit, feature_path(parent.sheet, "picture", Some(index))))
     }
 
@@ -462,15 +462,15 @@ impl Xlsb {
                     "the drawing object has no unique ID",
                 )
             })?;
-            let source = self.editor_for_write()?;
-            let mut edit = Edit::open(&source, limits.max_snapshot_bytes())?;
             if style.fill.is_some() && element.has_gradient() {
                 format.value.effects.get_or_insert_default().gradient = Some(None);
                 format.replacing_fill = true;
             }
-            format.apply(&mut edit, sheet, kind, feature.index as usize)?;
-            edit.set_appearance(sheet, id, &style).map_err(authored)?;
-            return publish!(self, edit, limits);
+            return self.edit_feature(limits.max_snapshot_bytes(), &mut |edit: &mut Edit| {
+                format.apply(edit, sheet, kind, feature.index as usize)?;
+                edit.set_appearance(sheet, id, &style).map_err(authored)?;
+                Ok(())
+            });
         }
         let admitted: Vec<(Option<PictureKey>, Option<ShapeKey>, &'static str, Arg)> = if picture {
             admit(&features::PICTURE_TABLE, Operation::Set, props)?
@@ -564,20 +564,20 @@ impl Xlsb {
                 change.placement = None;
             }
         }
-        let editor = self.editor_for_write()?;
-        let mut edit = Edit::open(&editor, limits.max_snapshot_bytes())?;
-        format.apply(&mut edit, sheet, kind, feature.index as usize)?;
-        if let Some((bytes, content_type, extension)) = image {
-            let id = element
-                .id
-                .ok_or_else(|| invalid("src", "the picture has no drawing ID"))?;
-            edit.replace_image(sheet, id, bytes, content_type, extension)
-                .map_err(|e| authored(e).with_property_wire("src"))?;
-        }
-        if change != Change::default() {
-            edit.set(sheet, kind, feature.index as usize, &change)
-                .map_err(authored)?;
-        }
-        publish!(self, edit, limits)
+        self.edit_feature(limits.max_snapshot_bytes(), &mut |edit: &mut Edit| {
+            format.apply(edit, sheet, kind, feature.index as usize)?;
+            if let Some((bytes, content_type, extension)) = image.take() {
+                let id = element
+                    .id
+                    .ok_or_else(|| invalid("src", "the picture has no drawing ID"))?;
+                edit.replace_image(sheet, id, bytes, content_type, extension)
+                    .map_err(|e| authored(e).with_property_wire("src"))?;
+            }
+            if change != Change::default() {
+                edit.set(sheet, kind, feature.index as usize, &change)
+                    .map_err(authored)?;
+            }
+            Ok(())
+        })
     }
 }

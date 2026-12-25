@@ -110,7 +110,7 @@ impl Xlsb {
                 None => refused,
             });
         }
-        self.edit_feature(limits, &mut |edit: &mut Edit| {
+        self.edit_feature(limits.max_snapshot_bytes(), &mut |edit: &mut Edit| {
             edit.set_bar_style(sheet, feature.index as usize, style)
                 .map(drop)
                 .map_err(authored)
