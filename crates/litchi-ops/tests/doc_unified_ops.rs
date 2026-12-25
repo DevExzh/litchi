@@ -504,12 +504,10 @@ fn doc_capabilities_and_source_retention_are_narrow_and_explicit() {
         let element = capabilities.element_named(kind).unwrap();
         assert!(element.operations().get && element.operations().set);
     }
-    for element in ["comment"] {
-        let element = capabilities
-            .element_named(element)
-            .expect("DOC read element");
-        assert!(element.operations().get && !element.operations().set);
-    }
+    let comment = capabilities
+        .element_named("comment")
+        .expect("DOC read element");
+    assert!(comment.operations().get && !comment.operations().set);
     assert!(capabilities.gaps().any(|gap| {
         gap.subject()
             == Subject::Operation {
