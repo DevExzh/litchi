@@ -242,6 +242,9 @@ impl Request {
             fields.push(Field { key, value });
         }
         if fields.len() > 1 {
+            if kind == Kind::Group && matches!(operation, Operation::Set) {
+                super::super::group::admit(props)?;
+            }
             if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Cell) {
                 for (key, opacity) in [("fill", "opacity"), ("line", "lineOpacity")] {
                     let assigned = |key| fields.iter().position(|f| f.key == key);

@@ -121,6 +121,13 @@ fn children_bounds<'a>(
     Ok(union)
 }
 
+/// `x`, `y`, width and height of the box around `shapes`, which share one
+/// coordinate system. `None` when one of them has no bounds.
+pub(super) fn around<'a>(shapes: impl Iterator<Item = Shape<'a>>) -> Option<(i64, i64, i64, i64)> {
+    let Rect { x, y, w, h } = children_bounds(shapes, &BTreeMap::new()).ok()??;
+    Some((x, y, w, h))
+}
+
 fn fit(outer: Option<Bounds>, transform: Option<Transform>, children: Rect) -> Result<Fit> {
     let Some(t) = transform else {
         return Ok(Fit {

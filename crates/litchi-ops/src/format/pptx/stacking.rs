@@ -103,10 +103,16 @@ fn arrange(
         .take(dest)
         .filter(|h| tree_kind(h) == Some(tree.kind))
         .count();
-    let to = drawings
+    let anchor = drawings
         .next()
-        .ok_or_else(|| error(Code::InvalidPath, "drawing position is missing"))?
-        .position();
+        .ok_or_else(|| error(Code::InvalidPath, "drawing position is missing"))?;
+    // A drawing that moves up leaves its old place and passes the anchor.
+    let ordinal = if dest > current {
+        ordinal + usize::from(tree_kind(&anchor) == Some(tree.kind)) - 1
+    } else {
+        ordinal
+    };
+    let to = anchor.position();
     let file = first.as_ref().map_or(original, |c| &c.after);
     let source = file.editable_owner_for_write()?;
     let budget = limits
@@ -245,10 +251,11 @@ impl Pptx {
         drop(item);
         let (commit, ordinal) = arrange(self, Some(first), &tree, order, limits)
             .map_err(|e| super::write::request::spelled(node.props(), e))?;
-        let path = Path::from_steps([
-            path.steps()[0].clone(),
-            Step::new(tree.kind.name()).with(Predicate::Index(Position::new(ordinal))),
-        ]);
+        let steps = path.steps();
+        let path =
+            Path::from_steps(steps[..steps.len() - 1].iter().cloned().chain([
+                Step::new(tree.kind.name()).with(Predicate::Index(Position::new(ordinal))),
+            ]));
         Ok((commit, path))
     }
 }

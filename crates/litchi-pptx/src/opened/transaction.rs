@@ -7,6 +7,7 @@ mod comments;
 mod drawing_order;
 #[cfg(feature = "equation")]
 mod equation;
+mod grouping;
 mod links;
 mod masters;
 mod media;

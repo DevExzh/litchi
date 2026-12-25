@@ -1356,7 +1356,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             true
         },
         "ole" if frame => true,
-        "group" if frame || transform || property == "keepAspect" => true,
+        "group" if frame || transform || matches!(property, "keepAspect" | "ungroup") => true,
         "connector"
             if frame
                 || transform
@@ -1620,7 +1620,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
         "table" => matches!(property, "data" | "headerFill" | "bodyFill"),
-        "group" => property == "keepAspect",
+        "group" => matches!(property, "keepAspect" | "ungroup" | "shapes"),
         "connector" => matches!(
             property,
             "from" | "to" | "fromIdx" | "toIdx" | "fromSide" | "toSide"
@@ -1739,9 +1739,13 @@ fn pptx_reports_selection_and_structural_writes() {
                     property.name(),
                     "text" | "author" | "initials" | "created" | "resolved" | "parent"
                 );
+            // The members and every property that `set` takes, but `ungroup`.
+            let group_add =
+                element.name() == "group" && !matches!(property.name(), "id" | "ungroup");
             assert_eq!(
                 property.add(),
                 slide_add
+                    || group_add
                     || animation
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))

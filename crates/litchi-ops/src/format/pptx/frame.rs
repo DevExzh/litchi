@@ -120,7 +120,7 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
     };
     Some(Entry {
         spec,
-        access: if spec.access.add || matches!(kind, Kind::Connector) {
+        access: if spec.access.add || matches!(kind, Kind::Connector | Kind::Group) {
             Access::SetAndAdd(field)
         } else {
             Access::Set(field)
@@ -177,7 +177,7 @@ pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -
         };
         if super::stacking::supported(kind) && super::spec::const_eq(props[i].name, "zorder") {
             result[i].access.set = true;
-            result[i].access.add = !matches!(kind, Kind::Group);
+            result[i].access.add = true;
         }
         i += 1;
     }

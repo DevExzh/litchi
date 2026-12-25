@@ -4707,7 +4707,7 @@
         "slideLayout"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -4771,7 +4771,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -4783,75 +4783,87 @@
         },
         "alt": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "x": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "y": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "width": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "height": {
           "type": "length",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "rotation": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipH": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "flipV": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "zorder": {
           "type": "int",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "link": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "keepAspect": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
+        },
+        "shapes": {
+          "add": true,
+          "get": false,
+          "set": false,
+          "type": "list"
+        },
+        "ungroup": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "bool"
         }
       },
       "predicates": {
@@ -8078,39 +8090,39 @@
     },
     {
       "subject": "operation",
-      "verb": "move",
       "element": "slide",
-      "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
+      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
+      "context": "positional-owner",
+      "verb": "move"
     },
     {
       "subject": "operation",
-      "verb": "swap",
       "element": "slide",
-      "context": "positional-owner",
       "code": "unsupported_capability",
       "followUp": "PPTX positional-owner slide ordering",
-      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions"
+      "reason": "source-backed PPTX slide ordering maintains p14 sections but still refuses outline slide lists, numeric presentation ranges, and unknown or opaque metadata extensions",
+      "context": "positional-owner",
+      "verb": "swap"
     },
     {
       "subject": "operation",
-      "verb": "remove",
       "element": "slide",
-      "context": "dependency-topology",
       "code": "unsupported_capability",
       "followUp": "PPTX dependency-aware slide removal",
-      "reason": "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused"
+      "reason": "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
+      "context": "dependency-topology",
+      "verb": "remove"
     },
     {
       "subject": "operation",
-      "verb": "remove",
       "element": "slide",
-      "context": "canonical-target",
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",
-      "reason": "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling"
+      "reason": "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
+      "context": "canonical-target",
+      "verb": "remove"
     },
     {
       "subject": "operation",

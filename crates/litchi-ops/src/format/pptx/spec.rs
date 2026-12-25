@@ -3383,14 +3383,14 @@ const fn group_write_entries() -> [crate::registry::Entry<ClickKey>; LINKED_FRAM
         entries[index] = if index == LinkedFrameKey::Link as usize {
             Entry {
                 spec,
-                access: Access::Set(ClickKey::Link),
+                access: Access::SetAndAdd(ClickKey::Link),
                 constraint: Constraint::None,
                 clear: true,
             }
         } else if index == LinkedFrameKey::Tooltip as usize {
             Entry {
                 spec,
-                access: Access::Set(ClickKey::Tooltip),
+                access: Access::SetAndAdd(ClickKey::Tooltip),
                 constraint: Constraint::None,
                 clear: true,
             }
@@ -3406,15 +3406,21 @@ pub(super) const GROUP_WRITE_TABLE: crate::registry::Table<
     { LINKED_FRAME_PROPS.len() },
     0,
 > = crate::registry::Table::new(group_write_entries(), []);
+/// The keys above, then `keepAspect`, `ungroup` and `shapes`.
+const GROUP_COUNT: usize = LINKED_FRAME_PROPS.len() + 3;
 pub(crate) static GROUP_CAPABILITY_PROPS: &[PropSpec] = &{
     let base = GROUP_WRITE_TABLE.readable();
-    let mut props = [write_only("keepAspect", ValueType::Bool); LINKED_FRAME_PROPS.len() + 1];
+    let mut props = [write_only("keepAspect", ValueType::Bool); GROUP_COUNT];
     let mut i = 0;
     while i < base.len() {
         props[i] = base[i];
         i += 1;
     }
-    super::frame::properties::<{ LINKED_FRAME_PROPS.len() + 1 }>(Group, &props)
+    props[i + 1] = write_only("ungroup", ValueType::Bool);
+    props[i + 1].access.set = true;
+    props[i + 2] = write_only("shapes", ValueType::List);
+    props[i + 2].access.add = true;
+    super::frame::properties::<GROUP_COUNT>(Group, &props)
 };
 pub(crate) const SLIDE_READ_PROPS: &[PropSpec] =
     SLIDE_WRITE_TABLE.props.split_at(SLIDE_PROPS.len()).0;

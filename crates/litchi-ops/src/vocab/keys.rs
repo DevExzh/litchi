@@ -1788,6 +1788,9 @@ pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
+/// `shapes` (list): group in pptx.
+pub const SHAPES: PropKey<List> = PropKey::new("shapes");
+
 /// `shd` (string): paragraph in doc, docx, rtf.
 pub const SHD: PropKey<Text> = PropKey::new("shd");
 
@@ -2108,6 +2111,9 @@ pub const UI_PRIORITY: PropKey<i64> = PropKey::new("uiPriority");
 
 /// `underflowBin` (number): chart in docx, pptx, xlsb, xlsx.
 pub const UNDERFLOW_BIN: PropKey<f64> = PropKey::new("underflowBin");
+
+/// `ungroup` (bool): group in pptx.
+pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
 /// `unhideWhenUsed` (bool): style in doc, docx.
 pub const UNHIDE_WHEN_USED: PropKey<bool> = PropKey::new("unhideWhenUsed");
@@ -5833,9 +5839,17 @@ pub mod group {
     /// Declared by keynote, ppt, pptx.
     pub const ROTATION: PropKey<f64> = PropKey::new("rotation");
 
+    /// `shapes` (list), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const SHAPES: PropKey<List> = PropKey::new("shapes");
+
     /// `tooltip` (string), scoped to the `group` element.
     /// Declared by ppt, pptx.
     pub const TOOLTIP: PropKey<Text> = PropKey::new("tooltip");
+
+    /// `ungroup` (bool), scoped to the `group` element.
+    /// Declared by pptx.
+    pub const UNGROUP: PropKey<bool> = PropKey::new("ungroup");
 
     /// `width` (length), scoped to the `group` element.
     /// Declared by keynote, ppt, pptx.
