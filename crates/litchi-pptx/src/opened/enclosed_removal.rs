@@ -185,7 +185,8 @@ pub(crate) fn stage_enclosed_shape_removal_with_limits(
         max_output_bytes,
         reference.map(|bytes| (bytes, shape_limits)),
     )?;
-    validate_shape_removal_dependencies(&candidate, &removed)?;
+    let candidate =
+        super::transaction::animation::remove_targets(xml, candidate, &removed, max_output_bytes)?;
     // The deleted source child must carry exactly the removed shapes: the
     // candidate's shapes are the source's shapes without them, in order.
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
@@ -298,7 +299,19 @@ pub(crate) fn validate_enclosed_removal_pair_with_limits(
     }
     let larger_ids = identities(&complete)?;
     let smaller_ids = identities(&remaining)?;
-    if retained.next().is_some() || removed.is_empty() || without(larger, &removed)? != smaller {
+    let gone: BTreeSet<u32> = larger_ids.difference(&smaller_ids).copied().collect();
+    let matches = |bytes: Vec<u8>| {
+        bytes == smaller
+            || (memchr::memmem::find(larger, b"timing").is_some()
+                && super::transaction::animation::remove(
+                    larger,
+                    &bytes,
+                    &gone,
+                    shape_limits.output_bytes(),
+                )
+                .is_ok_and(|xml| xml == smaller))
+    };
+    if retained.next().is_some() || removed.is_empty() || !matches(without(larger, &removed)?) {
         let spans = source_spans(&complete, larger, true)?;
         removed.clear();
         let mut end = 0;
@@ -308,20 +321,18 @@ pub(crate) fn validate_enclosed_removal_pair_with_limits(
                 removed.push(span);
             }
         }
-        let gone = larger_ids.difference(&smaller_ids).copied().collect();
         if removed.is_empty()
-            || super::group_bounds::remove(
+            || !matches(super::group_bounds::remove(
                 larger,
                 &complete,
                 &removed,
                 &gone,
                 larger.len().saturating_add(smaller.len()),
-            )? != smaller
+            )?)
         {
             return Err(enclosed_edit_refusal(operation));
         }
     }
-    let gone: BTreeSet<u32> = larger_ids.difference(&smaller_ids).copied().collect();
     if gone.is_empty() || !smaller_ids.is_subset(&larger_ids) {
         return Err(enclosed_edit_refusal(operation));
     }

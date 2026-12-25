@@ -873,7 +873,7 @@ impl Edit {
 
     /// Replace the exact bytes of the element at `path`; the replay of
     /// [`Operation::ReplaceElement`].
-    pub(in crate::document::transaction) fn replace_element(
+    pub(in crate::document) fn replace_element(
         &mut self,
         path: &ElementPath,
         before: &Arc<Vec<u8>>,
@@ -986,7 +986,12 @@ impl Edit {
             .get(child.get())
             .cloned()
             .ok_or(Error::SemanticPrecondition)?;
-        if children.section == Some(child.get())
+        // Only the exact, empty wrapper we installed for an implicit
+        // watermark section can be removed by its inverse.
+        if (children.section == Some(child.get())
+            && xml.as_slice()
+                != crate::document::owned::implicit_section(self.projected.word_namespace())
+                    .as_bytes())
             || self.projected.xml_bytes().get(start..end) != Some(xml.as_slice())
         {
             return Err(Error::SemanticPrecondition);
@@ -2253,6 +2258,19 @@ impl Edit {
         }
         let at = Position::new(children.children.len());
         self.insert_element(&ElementPath::body(), at, xml)
+    }
+
+    pub(in crate::document) fn remove_watermark_section(
+        &mut self,
+        xml: &Arc<Vec<u8>>,
+    ) -> Result<()> {
+        let path = ElementPath::body();
+        let index = container_children(&self.projected, &path)?
+            .0
+            .section
+            .ok_or(Error::SemanticPrecondition)?;
+        self.remove_element(&path, Position::new(index), xml)
+            .map(drop)
     }
 
     /// The projected main-document XML.

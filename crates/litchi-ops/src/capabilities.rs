@@ -2921,6 +2921,7 @@ check_capabilities!(crate::format::docx::SPEC);
 /// The DOCX part elements `set`, `add` and `remove` write.
 #[cfg(feature = "docx")]
 const DOCX_PART_WRITES: &[&str] = &[
+    "watermark",
     "style",
     "abstractNum",
     "num",
@@ -3440,8 +3441,10 @@ impl Element {
         let structural = structural
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "chart" | "run")
-                    || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "chart" | "run" | "cell" | "row" | "col"
+                ) || crate::format::xlsx::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "pptx")]
         let add = structural
@@ -3472,12 +3475,12 @@ impl Element {
                     #[allow(unreachable_patterns)]
                     _ => false,
                 });
-        // XLSX cells are added, not removed: a cell is cleared.
+        // XLSX pivots support creation without removal.
         #[cfg(feature = "xlsx")]
         let add = add
             || (self.adapter == Adapter::Xlsx
                 && self.retains_source != Some(false)
-                && self.data().canonical == "cell"
+                && self.data().canonical == "pivottable"
                 && readable);
         // DOCX pictures, charts, equations and SmartArt graphics and nodes
         // are addable and removable.
@@ -3515,8 +3518,10 @@ impl Element {
         let add = add
             || (self.adapter == Adapter::Xlsb
                 && self.retains_source != Some(false)
-                && (matches!(self.data().canonical, "sheet" | "namedrange" | "cell")
-                    || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
+                && (matches!(
+                    self.data().canonical,
+                    "sheet" | "namedrange" | "cell" | "table"
+                ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
         let add = add
@@ -3577,6 +3582,12 @@ impl Element {
                 && readable);
         #[cfg(not(feature = "pptx"))]
         let remove = structural;
+        #[cfg(feature = "xlsx")]
+        let remove = remove
+            || (self.adapter == Adapter::Xlsx
+                && self.retains_source != Some(false)
+                && self.data().canonical == "range"
+                && readable);
         #[cfg(feature = "docx")]
         let remove = remove
             || (self.adapter == Adapter::Docx
@@ -3598,6 +3609,7 @@ impl Element {
                         | "permEnd"
                         | "ptab"
                         | "formfield"
+                        | "field"
                         | "toc"
                 ) || DOCX_PART_WRITES.contains(&self.data().canonical))
                 && readable);

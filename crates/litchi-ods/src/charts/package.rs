@@ -1,9 +1,9 @@
 //! Archive-level chart-part replacement.
 
-use super::codec::content_inline;
 use super::model::{Chart, Location};
 use crate::package::Archive;
 use litchi_core::{Error, Result};
+use litchi_odf_common::chart::inline;
 use litchi_odf_common::package::{Addition, rebuild_package, splice};
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ pub(crate) fn replace(package: &Archive, original: &[Chart], draft: &[Chart]) ->
             } => inline.push((
                 *payload_start,
                 *payload_end,
-                content_inline(after.part().xml())?,
+                inline::from_content(after.part().xml())?,
             )),
         }
     }
@@ -73,18 +73,19 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
-    use crate::charts::codec::{content_inline, inline_content};
+    use litchi_odf_common::chart::inline;
 
     #[test]
     fn inline_conversion_changes_only_the_document_root() {
         let content = r#"<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:chart/></office:body></office:document-content>"#;
-        let inline = content_inline(content).expect("test fixture or operation should succeed");
+        let inline =
+            inline::from_content(content).expect("test fixture or operation should succeed");
         assert!(inline.contains(
             "office:document office:mimetype=\"application/vnd.oasis.opendocument.chart\""
         ));
         assert_eq!(
-            content_inline(
-                &inline_content(&inline).expect("test fixture or operation should succeed")
+            inline::from_content(
+                &inline::to_content(&inline).expect("test fixture or operation should succeed")
             )
             .expect("test fixture or operation should succeed"),
             inline

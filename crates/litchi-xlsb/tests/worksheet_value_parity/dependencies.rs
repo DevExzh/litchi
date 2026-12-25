@@ -126,7 +126,13 @@ fn formula_free_table_repairs_are_published_once() {
             continue;
         }
         let bytes = replace_part(SIMPLE, TABLE, &changed, true, false);
-        let expected = [(entry.kind().get(), 1)];
+        // Reading values needs the names and columns of a table, not its style.
+        let style = entry.kind() == kind::TABLE_STYLE_CLIENT;
+        let expected = if style {
+            vec![]
+        } else {
+            vec![(entry.kind().get(), 1)]
+        };
         assert_eq!(compare(&bytes).unwrap(), expected);
         let book = SourceBackedWorkbook::from_reader(Cursor::new(bytes)).unwrap();
         let sheet = book.worksheet_by_index(0).unwrap().unwrap();
@@ -141,7 +147,7 @@ fn formula_free_table_repairs_are_published_once() {
         }
         sheet.grid().unwrap();
         assert_eq!(extensions(&book.read_tolerance_report().unwrap()), expected);
-        repaired += 1;
+        repaired += usize::from(!style);
     }
     assert_eq!(repaired, 4);
 }

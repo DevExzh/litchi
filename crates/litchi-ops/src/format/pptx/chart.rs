@@ -103,18 +103,12 @@ impl Pptx {
         let mut name = None;
         let mut geometry = [None; 4];
         let mut assigned = shared::Assigned::default();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = chart_assignment(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            if !assigned.insert(index) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a chart property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::X | ChartSetter::Y | ChartSetter::Width | ChartSetter::Height => {
                         let Some(Scalar::Length(value)) = scalar else {
@@ -165,12 +159,15 @@ impl Pptx {
                     )?,
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         let source = self.editable_owner()?;
         let base = eager(&source, self.0.ooxml_limits)?;
         props.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
-        let (spec, axes, formatting) = props.into_chart()?;
+        let (spec, axes, formatting) = props
+            .into_chart()
+            .map_err(|e| super::spec::CHART_WRITE_TABLE.named(e, node.props()))?;
         let bounds = (
             geometry[0].unwrap_or(DEFAULT_BOUNDS.0),
             geometry[1].unwrap_or(DEFAULT_BOUNDS.1),
@@ -262,7 +259,9 @@ impl Pptx {
             _ => return Ok(None),
         };
         let (edit, geometry) = admit_set(self, &which, &tree, props, limits)?;
-        self.publish_chart(&tree, edit, geometry, limits).map(Some)
+        self.publish_chart(&tree, edit, geometry, limits)
+            .map_err(|e| super::spec::CHART_WRITE_TABLE.named(e, props))
+            .map(Some)
     }
 
     pub(super) fn add_series(
@@ -344,6 +343,7 @@ impl Pptx {
         }
         let (xml, workbook) = native.chart(slide as usize, position)?;
         edit.resolve_theme(|| Ok(shared::has_theme(base.opc()?)))?;
+        let categories = edit.categories.is_some();
         if let Some(edited) = edit.apply(xml, true)? {
             // The embedded workbook follows a data or series-name edit when
             // the chart refers to the authored layout; a data edit of any
@@ -359,6 +359,7 @@ impl Pptx {
                             litchi_pptx::presentation::embedded::excel::Workbook::from_spec(&spec)?
                                 .into_bytes(),
                         ),
+                        None if categories => return Err(shared::unsupported_categories()),
                         None if edited.data_changed => {
                             return Err(error(
                                 Code::UnsupportedCapability,
@@ -433,14 +434,16 @@ fn admit_set(
         *summary = Some(Arc::clone(&read));
         Ok(read)
     };
-    for (key, value) in props.iter() {
+    let mut assigned = shared::Assigned::default();
+    for (key, value) in shared::defaults::type_first(props) {
         match which {
             SetTarget::Chart => {
                 let (index, entry) = chart_assignment(key.as_str())
                     .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
+                assigned.assign(index, entry.spec.name, key.as_str())?;
                 let name = entry.spec.name;
                 let entry = shared::axis::input(&entry);
-                entry.prepare(Operation::Set, value, |setter, scalar| {
+                let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                     charge(&scalar)?;
                     match setter {
                         ChartSetter::Title => edit.title = Some(text(scalar)),
@@ -462,7 +465,7 @@ fn admit_set(
                             };
                             let summary = chart(&mut summary)?;
                             let axis = summary.axis(role).ok_or_else(|| {
-                                error(Code::UnsupportedCapability, "the chart has no such axis")
+                                error(Code::UnsupportedProperty, "the chart has no such axis")
                                     .with_property_wire(name)
                             })?;
                             edit.axis_titles.push((axis.id, text(scalar)));
@@ -513,8 +516,8 @@ fn admit_set(
                         },
                     }
                     Ok(())
-                })?;
-                let _ = index;
+                });
+                result.map_err(|e| e.with_property_wire(key.as_str()))?;
             },
             SetTarget::Series(index) => {
                 if let Some(text) = value.as_text() {

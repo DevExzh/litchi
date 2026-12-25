@@ -282,6 +282,16 @@ static LINE_RULE: Tokens = Tokens::new(
     &[("multiple", 0)],
 );
 
+const READ_ADD: Access = Access {
+    get: true,
+    set: false,
+    add: true,
+};
+const SET_ADD: Access = Access {
+    get: false,
+    set: true,
+    add: true,
+};
 const ADD_ONLY: Access = Access {
     get: false,
     set: false,
@@ -756,21 +766,22 @@ pub(super) static CELL_FLOW: Tokens = Tokens::new(
 
 /// Table properties, in node property-table order.
 pub(crate) static TABLE_PROPS: &[PropSpec] = &[
-    prop("rows", ValueType::Int, Access::READ),
-    prop("cols", ValueType::Int, Access::READ),
+    prop("rows", ValueType::Int, READ_ADD),
+    prop("cols", ValueType::Int, READ_ADD),
     prop("align", ValueType::Token(&TABLE_ALIGN), READ_SET),
     prop("indent", ValueType::Int, READ_SET),
     prop("width", ValueType::Length(SPACING), READ_SET),
-    prop("colWidths", ValueType::Text, SET_ONLY),
+    prop("colWidths", ValueType::Text, SET_ADD),
     prop("cellSpacing", ValueType::Int, READ_SET),
     prop("padding", ValueType::Int, SET_ONLY),
-    prop("border.all", ValueType::Text, SET_ONLY),
-    prop("border.top", ValueType::Text, SET_ONLY),
-    prop("border.bottom", ValueType::Text, SET_ONLY),
-    prop("border.left", ValueType::Text, SET_ONLY),
-    prop("border.right", ValueType::Text, SET_ONLY),
-    prop("border.horizontal", ValueType::Text, SET_ONLY),
-    prop("border.vertical", ValueType::Text, SET_ONLY),
+    prop("border.all", ValueType::Text, SET_ADD),
+    prop("border.top", ValueType::Text, SET_ADD),
+    prop("border.bottom", ValueType::Text, SET_ADD),
+    prop("border.left", ValueType::Text, SET_ADD),
+    prop("border.right", ValueType::Text, SET_ADD),
+    prop("border.horizontal", ValueType::Text, SET_ADD),
+    prop("border.vertical", ValueType::Text, SET_ADD),
+    prop("data", ValueType::Text, ADD_ONLY),
 ];
 
 static HEIGHT_RULE: Tokens = Tokens::new("height rule", &["auto", "exact", "atLeast"], &[]);
@@ -783,12 +794,13 @@ pub(crate) static ROW_PROPS: &[PropSpec] = &[
     prop("height.exact", ValueType::Length(SPACING), SET_ONLY),
     prop("cellSpacing", ValueType::Int, READ_SET),
     prop("height.rule", ValueType::Token(&HEIGHT_RULE), Access::READ),
+    prop("cols", ValueType::Int, ADD_ONLY),
 ];
 
 /// Cell properties, in node property-table order.
 pub(crate) static CELL_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, READ_SET),
-    prop("width", ValueType::Length(SIGNED_POINTS), READ_SET),
+    prop("text", ValueType::Text, READ_SET_ADD),
+    prop("width", ValueType::Length(SIGNED_POINTS), READ_SET_ADD),
     prop("valign", ValueType::Token(&VALIGN), READ_SET),
     prop("vmerge", ValueType::Token(&MERGE), Access::READ),
     prop("hmerge", ValueType::Token(&MERGE), Access::READ),
@@ -832,26 +844,30 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
 ];
 
 /// Main-story `HYPERLINK` field properties; the cached result is the text.
-pub(crate) const HYPERLINK_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("url", ValueType::Text, Access::READ),
-    prop("anchor", ValueType::Text, Access::READ),
-    prop("tooltip", ValueType::Text, Access::READ),
+pub(crate) static HYPERLINK_PROPS: &[PropSpec] = &[
+    prop("text", ValueType::Text, READ_ADD),
+    prop("url", ValueType::Text, READ_ADD),
+    prop("anchor", ValueType::Text, READ_ADD),
+    prop("tooltip", ValueType::Text, READ_ADD),
     prop("tgtFrame", ValueType::Text, Access::READ),
 ];
 
 /// Inline pictures and their Word compatibility copies.
 pub(crate) static PICTURE_PROPS: &[PropSpec] = &[
-    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET),
-    prop("height", ValueType::Length(LengthSpec::EXTENT), READ_SET),
+    prop("width", ValueType::Length(LengthSpec::EXTENT), READ_SET_ADD),
+    prop(
+        "height",
+        ValueType::Length(LengthSpec::EXTENT),
+        READ_SET_ADD,
+    ),
     prop("type", ValueType::Token(&PICTURE_TYPE), Access::READ),
-    prop("alt", ValueType::Text, READ_SET),
-    prop("crop", ValueType::Text, READ_SET),
-    prop("cropLeft", ValueType::Text, SET_ONLY),
-    prop("cropTop", ValueType::Text, SET_ONLY),
-    prop("cropRight", ValueType::Text, SET_ONLY),
-    prop("cropBottom", ValueType::Text, SET_ONLY),
-    prop("src", ValueType::Text, SET_ONLY),
+    prop("alt", ValueType::Text, READ_SET_ADD),
+    prop("crop", ValueType::Text, READ_SET_ADD),
+    prop("cropLeft", ValueType::Text, SET_ADD),
+    prop("cropTop", ValueType::Text, SET_ADD),
+    prop("cropRight", ValueType::Text, SET_ADD),
+    prop("cropBottom", ValueType::Text, SET_ADD),
+    prop("src", ValueType::Text, SET_ADD),
 ];
 
 /// Stylesheet entry properties; `basedOn` and `next` name other entries.
@@ -975,14 +991,22 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
 ];
 
 /// A bookmark: its name.
-pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, READ_SET)];
+pub(crate) static BOOKMARK_PROPS: &[PropSpec] = &[prop("name", ValueType::Text, READ_SET_ADD)];
 
 /// A field: its type, instruction, lock and whether it has a result.
-pub(crate) const FIELD_PROPS: &[PropSpec] = &[
-    prop("fieldType", ValueType::Text, Access::READ),
-    prop("instruction", ValueType::Text, READ_SET),
+pub(crate) static FIELD_PROPS: &[PropSpec] = &[
+    prop("fieldType", ValueType::Text, READ_ADD),
+    prop("instruction", ValueType::Text, READ_SET_ADD),
     prop("fldLock", ValueType::Bool, Access::READ),
     prop("evaluated", ValueType::Bool, Access::READ),
+    prop("text", ValueType::Text, ADD_ONLY),
+    prop("name", ValueType::Text, ADD_ONLY),
+    prop("id", ValueType::Text, ADD_ONLY),
+    prop("format", ValueType::Text, ADD_ONLY),
+    prop("hyperlink", ValueType::Bool, ADD_ONLY),
+    prop("expression", ValueType::Text, ADD_ONLY),
+    prop("trueText", ValueType::Text, ADD_ONLY),
+    prop("falseText", ValueType::Text, ADD_ONLY),
 ];
 
 /// A table of contents, from its `TOC` field's switches; each is written
@@ -1494,11 +1518,31 @@ pub(crate) const SETTABLE: &[&str] = &[
     "p", "r", "tbl", "tr", "tc", "header", "footer", "footnote", "endnote", "comment", "section",
     "bookmark", "field", "toc", "tab", "style", "picture",
 ];
-/// Elements the unified RTF writer creates: paragraphs (under the body)
-/// and runs. The body itself is a parent, never added.
-pub(crate) const ADDABLE: &[&str] = &["p", "r", "tab"];
+/// Elements the unified RTF writer creates.
+pub(crate) const ADDABLE: &[&str] = &[
+    "p",
+    "r",
+    "tab",
+    "tbl",
+    "tr",
+    "tc",
+    "picture",
+    "hyperlink",
+    "bookmark",
+    "field",
+];
 /// Elements the unified RTF writer removes.
-pub(crate) const REMOVABLE: &[&str] = &["p", "r", "picture", "bookmark", "tab"];
+pub(crate) const REMOVABLE: &[&str] = &[
+    "p",
+    "r",
+    "picture",
+    "bookmark",
+    "tab",
+    "tbl",
+    "tr",
+    "field",
+    "hyperlink",
+];
 
 const fn operation_gap(
     verb: &'static str,
@@ -1524,14 +1568,14 @@ const RICH_PARAGRAPH: &str = "RTF rich paragraph preservation";
 const TABLE_EDITOR: &str = "follow-up: native RTF table structure editor";
 const STORY_EDITOR: &str = "follow-up: native RTF story lifecycle editor";
 const FIELD_EDITOR: &str = "follow-up: native RTF field instruction editor";
-const PICTURE_EDITOR: &str = "follow-up: native RTF picture insertion";
+const PICTURE_EDITOR: &str = "follow-up: RTF pictures in tables, notes, headers and footers";
 const STYLE_EDITOR: &str = "follow-up: native RTF style application";
 const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 28] = [
     operation_gap(
         "get",
         "metadata",
@@ -1631,32 +1675,11 @@ pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
         "cell text is spliced into the retained source; cells whose text range contains paragraph resets, destinations or unbalanced groups, nested-table cells, compressed or non-ASCII transports are refused, and cell formatting requires separate edits on unmerged rows with explicit definitions",
     ),
     operation_gap(
-        "add",
-        "table",
-        "native-table-structure",
-        TABLE_EDITOR,
-        "the native RTF editor cannot insert tables",
-    ),
-    operation_gap(
-        "remove",
-        "table",
-        "native-table-structure",
-        TABLE_EDITOR,
-        "the native RTF editor cannot remove tables",
-    ),
-    operation_gap(
         "set",
         "table",
         "native-table-structure",
         TABLE_EDITOR,
         "table formatting requires explicit row definitions without merges or nested tables",
-    ),
-    operation_gap(
-        "add",
-        "row",
-        "native-table-structure",
-        TABLE_EDITOR,
-        "the native RTF editor cannot insert or remove rows or cells",
     ),
     operation_gap(
         "set",
@@ -1701,25 +1724,11 @@ pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
         "hyperlink targets and results are read-only field metadata",
     ),
     operation_gap(
-        "add",
-        "hyperlink",
-        "native-field-editor",
-        FIELD_EDITOR,
-        "the native RTF editor cannot insert or remove hyperlink fields",
-    ),
-    operation_gap(
-        "add",
-        "picture",
-        "native-picture-insertion",
-        PICTURE_EDITOR,
-        "the native RTF editor cannot insert inline pictures",
-    ),
-    operation_gap(
         "remove",
         "picture",
         "native-source-closure",
         PICTURE_EDITOR,
-        "picture removal requires every picture to be a standalone hexadecimal PNG/JPEG body group (no fields, shapes, objects, wrappers or binary payloads) and at most 64 pictures per transaction",
+        "picture removal requires isolated body picture groups or complete Word compatibility pairs",
     ),
     operation_gap(
         "set",

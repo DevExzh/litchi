@@ -64,12 +64,18 @@ impl Field {
         let mut current_order = 0usize;
         let mut field_depth: i32 = 0;
         let mut simple_fields = Vec::new();
+        let mut parents = Vec::new();
+        let mut removed = crate::paragraph::Removed::default();
 
         loop {
             // Text is never trimmed, so the position before an element event
             // is its `<`.
             let offset = reader.buffer_position();
-            match reader.read_event() {
+            let event = reader.read_event();
+            if let Ok(event) = &event {
+                removed.observe(event);
+            }
+            match event {
                 Ok(Event::Empty(e)) if e.local_name().as_ref() == b"t" => {
                     in_result_text = false;
                     in_simple_result_text = false;
@@ -127,7 +133,20 @@ impl Field {
                             if let Some(ref char_type) = fld_char_type {
                                 match char_type.as_str() {
                                     "begin" => {
-                                        // Start of field
+                                        // Keep each open instruction and its own result.
+                                        // Beyond the edit index's nesting limit, retain the
+                                        // outer field and skip deeper markers as a group.
+                                        if field_depth == 1 && parents.len() < 63 {
+                                            parents.push((
+                                                current_order,
+                                                std::mem::take(&mut current_instruction),
+                                                std::mem::take(&mut current_result),
+                                                current_dirty,
+                                                current_locked,
+                                                in_field_result,
+                                            ));
+                                            field_depth = 0;
+                                        }
                                         field_depth += 1;
                                         if field_depth == 1 {
                                             current_order = next_order;
@@ -172,6 +191,21 @@ impl Field {
                                             }
                                         }
                                         field_depth = field_depth.saturating_sub(1);
+                                        if field_depth == 0
+                                            && let Some(parent) = parents.pop()
+                                        {
+                                            let (order, instruction, mut result, dirty, locked, showing) = parent;
+                                            if showing {
+                                                result.push_str(&current_result);
+                                            }
+                                            current_order = order;
+                                            current_instruction = instruction;
+                                            current_result = result;
+                                            current_dirty = dirty;
+                                            current_locked = locked;
+                                            in_field_result = showing;
+                                            field_depth = 1;
+                                        }
                                     },
                                     _ => {},
                                 }
@@ -202,6 +236,9 @@ impl Field {
                         b"softHyphen" if in_field_result && field_depth == 1 => {
                             current_result.push('\u{00ad}');
                         },
+                        b"sym" if in_field_result && field_depth == 1 => {
+                            current_result.extend(removed.symbol(&e));
+                        },
                         _ => {},
                     }
 
@@ -211,6 +248,7 @@ impl Field {
                             b"br" | b"cr" => Some('\n'),
                             b"noBreakHyphen" => Some('\u{2011}'),
                             b"softHyphen" => Some('\u{00ad}'),
+                            b"sym" => removed.symbol(&e),
                             _ => None,
                         };
                         if let Some(character) = character {

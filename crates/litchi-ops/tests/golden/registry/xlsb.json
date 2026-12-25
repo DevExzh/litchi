@@ -2043,7 +2043,7 @@
         "listobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2061,66 +2061,78 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "totalLabel": {
           "type": "string",
           "add": false,
           "set": false,
@@ -4019,6 +4031,10 @@
         },
         "alt": {
           "type": "string",
+          "aliases": [
+            "alttext",
+            "description"
+          ],
           "clearable": true,
           "add": true,
           "set": true,
@@ -4032,14 +4048,15 @@
         },
         "decorative": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "x": {
@@ -4098,6 +4115,10 @@
         },
         "src": {
           "type": "string",
+          "aliases": [
+            "image",
+            "path"
+          ],
           "add": true,
           "set": true,
           "get": false
@@ -4128,69 +4149,82 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "aliases": [
+            "srcRect"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "aliases": [
+            "crop.l"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "aliases": [
+            "crop.t"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "aliases": [
+            "crop.r"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "aliases": [
+            "crop.b"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -4336,8 +4370,9 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "alt": {
@@ -4379,58 +4414,38 @@
         },
         "gradientFill": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "drawing effects, crops and gradient fills",
-            "reason": "the drawing writer authors solid fills, outlines, text and transforms; effects, crops, transparency and gradient fills are not authored yet"
-          }
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

@@ -12,6 +12,7 @@
 //! changed ranges keeps its source spelling.
 
 mod cell;
+pub(super) mod drawing;
 pub(super) mod edges;
 mod layout;
 pub(super) mod named;
@@ -285,6 +286,7 @@ enum Fragment {
 /// Body edits staged against one source tree.
 #[derive(Debug, Default)]
 pub(crate) struct BodyEdits {
+    pictures: Option<Box<drawing::Pictures>>,
     cell_formats: Vec<NodeId>,
     nodes: BTreeMap<u32, NodeEdit>,
     claims: Claims,
@@ -698,6 +700,7 @@ impl BodyEdits {
         let target = node(body, id)?;
         check_detachable(target)?;
         self.detach(body, target)?;
+        self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
     }
@@ -1937,10 +1940,14 @@ fn clone_style(
         match event {
             Event::Start(_) | Event::Empty(_) => {
                 let empty = matches!(event, Event::Empty(_));
-                let raw = prefixes
-                    .tags
-                    .get(style.data().start as usize + start)
-                    .unwrap_or(raw);
+                let raw = if xml::tag_name_local(xml::tag_name(raw).as_bytes()) == b"tab-stop" {
+                    raw
+                } else {
+                    prefixes
+                        .tags
+                        .get(style.data().start as usize + start)
+                        .unwrap_or(raw)
+                };
                 let tag_name = xml::tag_name(raw);
                 if paragraph_children == Some(depth)
                     && tabs_pending.is_some()
@@ -2160,6 +2167,7 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
             && edits.metadata.is_empty()
+            && edits.pictures.is_none()
             && node_edits.values().any(layout::changes_layout)
         {
             layout::candidate(content, &splices)
@@ -2229,6 +2237,9 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             MAX_PACKAGE_BYTES,
         )?)
     };
+    let rebuilt = rebuilt
+        .map(|bytes| drawing::publish(edits.pictures, bytes))
+        .transpose()?;
     if !create_meta {
         return Ok(rebuilt);
     }
@@ -2501,7 +2512,11 @@ fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) 
                 .children()
                 .find(|child| matches!(child.kind(), Kind::Paragraph | Kind::Heading))
                 .and_then(Node::style_name);
-            render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
+            if target.kind() == Kind::TextBox && text.contains('\n') {
+                drawing::paragraphs(out, prefixes, style.as_deref(), content, text, kept);
+            } else {
+                render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
+            }
         },
         Kind::Footnote | Kind::Endnote => {
             let range = target.content_range();

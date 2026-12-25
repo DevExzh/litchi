@@ -1,7 +1,13 @@
 //! Strict command admission over the shared immutable coordinator.
+#[cfg(feature = "ods")]
+mod ods;
 
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "ppt")]
+mod ppt;
+#[cfg(feature = "doc")]
+pub(crate) use doc::{Skip as DocSkip, StyleChange as DocStyleChange};
 #[cfg(feature = "pptx")]
 mod pptx;
 #[cfg(feature = "rtf")]
@@ -27,7 +33,9 @@ use litchi_core::{FileFormat, Position};
 use std::fmt;
 
 #[cfg(feature = "docx")]
-pub(crate) use text::{has_text_controls, inline_text_props};
+pub(crate) use text::has_text_controls;
+#[cfg(any(feature = "docx", feature = "odt"))]
+pub(crate) use text::inline_text_props;
 
 /// The result of one successful command.
 #[derive(Clone)]
@@ -42,7 +50,8 @@ pub struct Applied {
     /// order they were refused: each is the `unsupported_property` error
     /// that refused it, naming the property and, where one exists, a
     /// suggestion. A changed PPT Graph object also reports that its cached
-    /// slide preview needs refreshing, under either policy.
+    /// slide preview needs refreshing, under either policy. Chart defaults
+    /// accepted for compatibility also report unused options under either policy.
     pub warnings: Box<[Error]>,
     /// A `find=` set's match count plus one; zero for any other command.
     /// Packed beside `changed` so a result stays four words.
@@ -249,7 +258,10 @@ impl File {
     /// cell payload assignments; repeated cells, fonts and selectors close the
     /// group. XLSB batches group explicit row heights and column widths with
     /// compatible direct cell values. Atomic batches also group direct cell
-    /// removals. Best effort retries failed XLSB groups in command order.
+    /// removals. Best effort records individual XLSB failures within a
+    /// group. If the whole group fails at a known item, the coordinator
+    /// retries the preceding items together and dispatches that item alone.
+    /// A second failure or a group limit resumes ordinary execution.
     /// PPTX batches group distinct direct shape text and geometry sets.
     /// Repeated shapes and selectors close the group.
     /// XLSX row and drawing commands can share
@@ -333,9 +345,10 @@ impl File {
     /// the item's [`Applied::warnings`] (each carrying the item index), and
     /// the rest of the item applies. Atomic `set` items still join the same
     /// native runs as under [`Unsupported::Refuse`]: a run admits every
-    /// property of an item before staging it, so an item whose target refuses
-    /// a property never joins a run; it closes the run and is retried
-    /// without the refused properties on its own.
+    /// property of an item before staging it, and offers an item whose target
+    /// refuses a property again without that property. In DOCX and RTF such
+    /// an item joins the open run; other formats publish the run first. An
+    /// item no run takes is applied on its own.
     ///
     /// ```
     /// # #[cfg(feature = "xlsx")]
@@ -381,8 +394,9 @@ impl File {
         } = *options;
         let limits = edit_options.semantic_limits_value();
         let coalesce = mode == BatchMode::Atomic;
+        let mut results = Vec::new();
         let commit = self.edit_group(edit_options, coalesce, |edit| {
-            let mut results = Vec::new();
+            let results = &mut results;
             #[cfg(feature = "xlsx")]
             let mut items = xlsx::Input::new(source);
             #[cfg(not(feature = "xlsx"))]
@@ -392,7 +406,7 @@ impl File {
             loop {
                 #[cfg(feature = "xlsb")]
                 let next = if matches!(self, File::Xlsb(_)) {
-                    groups.next(&mut items, edit, options, &mut results)?
+                    groups.next(&mut items, edit, options, results)?
                 } else {
                     items.next()
                 };
@@ -414,12 +428,20 @@ impl File {
                     Error::from(TransactionError::Allocation { source }).with_item(index)
                 })?;
                 let verb = Verb::for_file(self, &item);
+                #[cfg(feature = "ods")]
+                if verb == Verb::Add
+                    && matches!(self, File::Ods(_))
+                    && ods::group(&mut items, &item, edit, options, results)?
+                {
+                    continue;
+                }
                 #[cfg(feature = "xlsx")]
                 let mut item = item;
                 #[cfg(feature = "xlsx")]
                 if matches!(self, File::Xlsx(_))
-                    && (verb == Verb::Add || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
-                    && items.try_group(&mut item, edit, options, &mut results)?
+                    && (matches!(verb, Verb::Remove | Verb::Add)
+                        || item.path.as_deref().is_some_and(|p| p.ends_with(']')))
+                    && items.try_group(&mut item, edit, options, results)?
                 {
                     continue;
                 }
@@ -450,7 +472,7 @@ impl File {
                     {
                         group.push(next);
                     }
-                    doc::apply(edit, &group, options, &mut results)?;
+                    doc::apply(edit, &group, options, results)?;
                     continue;
                 }
                 #[cfg(feature = "rtf")]
@@ -466,7 +488,20 @@ impl File {
                     {
                         group.push(next);
                     }
-                    rtf::apply(edit, &group, &mut results)?;
+                    rtf::apply(edit, &group, results)?;
+                    continue;
+                }
+                #[cfg(feature = "ppt")]
+                if matches!(self, File::Ppt(_))
+                    && let Some(mut group) = ppt::Group::start(&item)
+                {
+                    group.push(item);
+                    while let Some((_, next)) = items
+                        .next_if(|(n, next)| *n < limits.max_operations() && group.admits(next))
+                    {
+                        group.push(next);
+                    }
+                    group.apply(edit, options, index, results)?;
                     continue;
                 }
                 #[cfg(feature = "pptx")]
@@ -484,7 +519,7 @@ impl File {
                     }) {
                         group.push(next);
                     }
-                    pptx::apply(edit, verb, &group, unsupported, index, &mut results)?;
+                    pptx::apply(edit, verb, &group, unsupported, index, results)?;
                     continue;
                 }
                 if coalesce && verb == Verb::Add && edit.supports_coalesced_add() {
@@ -554,22 +589,39 @@ impl File {
                             // A closing prior run already carries its originating
                             // wire index. Do not reattribute it to the next item.
                             Err(error) if error.item().is_some() => return Err(error),
-                            // Runs admit every property before staging, so a
-                            // refusal is this item's own and nothing of it was
-                            // staged: retry it alone, skipping what is refused.
+                            // Keep the remaining keys in this native run if possible.
                             Err(error)
                                 if unsupported == Unsupported::Warn
                                     && (error.code() == Code::UnsupportedProperty
+                                        || warnings::box_text_refusal(self.format(), &error)
                                         || warnings::formula_refusal(self.format(), &error)
                                         || style_warning(&item, self.format(), &error)
                                             .is_some()) =>
                             {
+                                if let Some(applied) = warnings::retry_join(
+                                    self.format(),
+                                    edit,
+                                    path,
+                                    props,
+                                    index,
+                                    error,
+                                )? {
+                                    results.push(ItemResult::Applied(applied));
+                                    continue;
+                                }
                                 None
                             },
-                            Err(error) => return Err(error.with_item(index)),
+                            Err(error) => {
+                                edit.flush_pending()?;
+                                return Err(error.with_item(index));
+                            },
                         }
                     },
-                    Verb::Remove if coalesce => {
+                    Verb::Remove
+                        if coalesce
+                            && (item.props.is_none()
+                                || self.format() != Some(FileFormat::Xlsx)) =>
+                    {
                         let path = match remove_fields(&item) {
                             Ok(path) => path,
                             Err(error) => {
@@ -618,6 +670,10 @@ impl File {
                     .map_err(|error| error.with_item(index))
                 {
                     Ok(applied) => {
+                        #[cfg(feature = "odp")]
+                        if index == 0 && verb == Verb::Meta && matches!(self, File::Odp(_)) {
+                            edit.odp_replay = true;
+                        }
                         #[cfg(feature = "rtf")]
                         if index == 0 && verb == Verb::Meta && matches!(self, File::Rtf(_)) {
                             edit.rtf_replay = true;
@@ -649,10 +705,11 @@ impl File {
                     applied.changed = changed;
                 }
             }
-            Ok(results)
-        })?;
+            Ok(())
+        });
+        let commit = commit.map_err(|error| warnings::skipped_before(error, &mut results))?;
         let diagnostics = *commit.diagnostics();
-        let (file, patch, results) = commit.into_parts();
+        let (file, patch, ()) = commit.into_parts();
         Ok(BatchCommit {
             file,
             patch,
@@ -831,6 +888,14 @@ fn dispatch(
     verb: Verb,
     item: &BatchItem<'_>,
 ) -> Result<Option<Path<'static>>> {
+    #[cfg(feature = "xlsx")]
+    if verb == Verb::Remove
+        && format == Some(FileFormat::Xlsx)
+        && let Some(props) = &item.props
+    {
+        xlsx::shift(edit, item, props)?;
+        return Ok(None);
+    }
     let op = admit(verb, item, format)?;
     edit.apply(op)
 }
@@ -877,7 +942,7 @@ fn admit<'a>(
             if item.from.is_some() && item.kind.is_some() {
                 return Err(invalid("add accepts either type or from"));
             }
-            if item.from.is_some() {
+            if item.from.is_some() && !(cfg!(feature = "ods") && format == Some(FileFormat::Ods)) {
                 return Err(pending("add-from copying is not integrated"));
             }
             let parent = aliases(
@@ -886,7 +951,11 @@ fn admit<'a>(
                 "add accepts either parent or path",
             )?;
             let parent = required(parent, "add requires parent or path")?;
-            let kind = required(item.kind.as_deref(), "add requires type")?;
+            let kind = if item.from.is_some() {
+                "sheet"
+            } else {
+                required(item.kind.as_deref(), "add requires type")?
+            };
             let props = match item.props.as_ref() {
                 Some(props) => Some(text::add_text_props(format, kind, props)?),
                 None => None,
@@ -898,6 +967,8 @@ fn admit<'a>(
                 Some(std::borrow::Cow::Owned(props)) => node.with_props(props.clone())?,
                 None => node,
             };
+            #[cfg(feature = "ods")]
+            let node = node.with_copy_source(item.from.as_deref());
             Ok(BatchOp::Add {
                 parent: PathArg::parse(parent)?,
                 node: node.at(at),

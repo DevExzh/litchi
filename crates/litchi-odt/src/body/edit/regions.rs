@@ -1,8 +1,8 @@
 //! Splice the selected master-page regions and derive their styles locally.
 use super::{
     Body, BodyEdits, Error, Kind, Ns, ParagraphPropertyUpdate, Result, Splice, StyleAllocator,
-    StyleFamily, TextPropertyUpdate, automatic_splice, direct_children, end_tag, invalid,
-    normalize_tag, open_form, render_paragraph, rewrite_tag, xml,
+    StyleFamily, TextPropertyUpdate, automatic_splice, direct_children, end_tag, normalize_tag,
+    open_form, render_paragraph, rewrite_tag, xml,
 };
 use crate::body::{
     Parts, TextField,

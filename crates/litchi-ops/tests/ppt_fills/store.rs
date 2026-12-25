@@ -130,7 +130,10 @@ fn releasing_the_last_fill_keeps_the_store_readable() {
             assert_eq!(&slot[32..36], &[0; 4]);
             if embedded {
                 assert_eq!(&slot[..8], &[2, 0, 7, 240, 36, 0, 0, 0]);
-                assert_eq!(&slot[8..44], &[0; 36]);
+                // PowerPoint marks an empty slot with the tag 0x00FF.
+                let mut empty = [0; 36];
+                empty[18] = 0xFF;
+                assert_eq!(&slot[8..44], &empty);
             } else {
                 assert_eq!(&slot[44..48], &[b'A', 0, 0, 0]);
             }

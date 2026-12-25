@@ -53,8 +53,15 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             let mut item = BatchItem::new("set");
             item.path = Some(args.path.as_str().into());
             item.props = Some(props(&assignments)?);
-            let options = options(&args.policy);
-            write(&args.file, item, &options, &args.output, "set", json, out)
+            write(
+                &args.file,
+                item,
+                args.policy.unsupported,
+                &args.output,
+                "set",
+                json,
+                out,
+            )
         },
         Command::Add(args) => {
             let mut item = BatchItem::new("add");
@@ -65,8 +72,15 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
                 item.props = Some(props(&args.props)?);
             }
             position(&mut item, &args.position);
-            let options = options(&args.policy);
-            write(&args.file, item, &options, &args.output, "add", json, out)
+            write(
+                &args.file,
+                item,
+                args.policy.unsupported,
+                &args.output,
+                "add",
+                json,
+                out,
+            )
         },
         Command::Remove(args) => {
             let mut item = BatchItem::new("remove");
@@ -74,10 +88,15 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             if !args.props.is_empty() {
                 item.props = Some(props(&args.props)?);
             }
+            if let Some(direction) = &args.shift {
+                item.props
+                    .get_or_insert_with(Props::new)
+                    .push(litchi_ops::Key::wire("shift"), direction.as_str());
+            }
             write(
                 &args.file,
                 item,
-                &Options::new(),
+                cli::UnsupportedArg::Refuse,
                 &args.output,
                 "remove",
                 json,
@@ -92,7 +111,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             write(
                 &args.file,
                 item,
-                &Options::new(),
+                cli::UnsupportedArg::Refuse,
                 &args.output,
                 "move",
                 json,
@@ -106,7 +125,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
             write(
                 &args.file,
                 item,
-                &Options::new(),
+                cli::UnsupportedArg::Refuse,
                 &args.output,
                 "swap",
                 json,
@@ -209,8 +228,8 @@ fn props(assignments: &[String]) -> Result<Props<'_>> {
 }
 
 /// The command-channel options a `--unsupported` policy selects.
-fn options(policy: &cli::Policy) -> Options {
-    Options::new().unsupported(match policy.unsupported {
+fn options(policy: cli::UnsupportedArg) -> Options {
+    Options::new().unsupported(match policy {
         cli::UnsupportedArg::Refuse => Unsupported::Refuse,
         cli::UnsupportedArg::Warn => Unsupported::Warn,
     })
@@ -511,19 +530,27 @@ fn publish(file: &File, changed: bool, output: &cli::Output) -> Result<Option<Pa
     }
 }
 
+// The default policy already fails on unsupported properties. Successful
+// commands can still carry advisory warnings for ignored chart defaults.
+fn partial(policy: cli::UnsupportedArg, warnings: &[Error]) -> bool {
+    warnings.iter().any(|warning| {
+        policy == cli::UnsupportedArg::Warn || warning.code() != Code::UnsupportedProperty
+    })
+}
+
 /// A single-command write through the command channel (`File::apply`).
 fn write(
     path: &Path,
     item: BatchItem<'_>,
-    options: &Options,
+    policy: cli::UnsupportedArg,
     output: &cli::Output,
     verb: &str,
     json: bool,
     out: &mut impl Write,
 ) -> Result<u8> {
     let file = crate::limits::open(path)?;
-    let commit = file.apply_with(item, options)?;
-    let warned = !commit.value().warnings.is_empty();
+    let commit = file.apply_with(item, &options(policy))?;
+    let warned = partial(policy, &commit.value().warnings);
     if !json {
         render::warnings(&commit.value().warnings);
     }
@@ -587,7 +614,7 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
     } else {
         BatchMode::Atomic
     };
-    let options = options(&args.policy).mode(mode);
+    let options = options(args.policy.unsupported).mode(mode);
     let file = crate::limits::open(&args.file)?;
     let total = items.len();
     let commit = match file.batch_with(&items, &options) {
@@ -616,7 +643,7 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
     let mut warned = false;
     for result in commit.value() {
         if let ItemResult::Applied(applied) = result {
-            warned |= !applied.warnings.is_empty();
+            warned |= partial(args.policy.unsupported, &applied.warnings);
             if !json {
                 render::warnings(&applied.warnings);
             }

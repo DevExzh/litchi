@@ -71,9 +71,41 @@ fn warn(out: &mut Out, message: String) {
 }
 
 /// Complete a dump whose content is known: table formatting and pictures.
-pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) -> Result<()> {
+pub(super) fn finish(
+    out: &mut Out,
+    body: &litchi_docx::Blocks,
+    docx: &crate::format::docx::Docx,
+) -> Result<()> {
     Tables::finish(out, body)?;
-    if skipped_pictures(body) {
+    match docx.dump_watermark() {
+        Ok(None) => {},
+        Ok(Some(props))
+            if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
+        {
+            // Every text watermark has a colour; it is absent when the stored
+            // name is not one litchi knows.
+            let has = |key: &'static str| props.get(Key::wire(key)).is_some();
+            if has("text") && !has("color") {
+                warn(
+                    out,
+                    "dump skipped the color of the DOCX watermark, which litchi does not know"
+                        .to_owned(),
+                );
+            }
+            out.add("/body", crate::ElementKind::Watermark, props);
+        },
+        _ => warn(
+            out,
+            "dump skipped a DOCX watermark that cannot be replayed".to_owned(),
+        ),
+    }
+    if has_element(body, &[b"sym"]) {
+        warn(
+            out,
+            "dump writes characters of symbol fonts without their font".into(),
+        );
+    }
+    if has_element(body, &[b"blip", b"imagedata"]) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             "dump skipped pictures in the DOCX body",
@@ -374,12 +406,13 @@ impl Table {
 
 // The ordinary paragraph view lists runs, not pictures. Inspect only the
 // cached visible blocks, without resolving image relationships or media.
-fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
+fn has_element(blocks: &litchi_docx::Blocks, names: &[&[u8]]) -> bool {
     use quick_xml::events::Event;
     blocks.iter().any(|block| {
         let xml = block.xml_bytes();
-        if memchr::memmem::find(xml, b"blip").is_none()
-            && memchr::memmem::find(xml, b"imagedata").is_none()
+        if names
+            .iter()
+            .all(|name| memchr::memmem::find(xml, name).is_none())
         {
             return false;
         }
@@ -387,7 +420,7 @@ fn skipped_pictures(blocks: &litchi_docx::Blocks) -> bool {
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag))
-                    if matches!(tag.local_name().as_ref(), b"blip" | b"imagedata") =>
+                    if names.contains(&tag.local_name().as_ref()) =>
                 {
                     return true;
                 },

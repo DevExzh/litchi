@@ -1755,7 +1755,7 @@
         "listobject"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -1773,65 +1773,77 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "displayName": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "style": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "columns": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "totalFunction": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "totalLabel": {
           "type": "string",
           "add": false,
           "set": false,
@@ -3638,14 +3650,14 @@
         },
         "decorative": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "x": {
@@ -3734,39 +3746,63 @@
         },
         "crop": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "opacity": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3910,8 +3946,8 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "alt": {
@@ -3952,33 +3988,33 @@
         },
         "gradientFill": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "shadow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "glow": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "reflection": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         },
         "softEdge": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

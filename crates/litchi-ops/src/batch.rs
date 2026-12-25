@@ -20,10 +20,14 @@ pub use decode::{Error, SourceLimitKind, SourceLimits, SourceLimitsBuilder, from
 pub use dump::Dump;
 pub(crate) use dump::support as dump_support;
 pub use execute::{Applied, BatchCommit, BatchOp, ItemResult};
+#[cfg(feature = "doc")]
+pub(crate) use execute::{DocSkip, DocStyleChange};
 
 use crate::transaction::EditOptions;
 #[cfg(feature = "docx")]
-pub(crate) use execute::{has_text_controls, inline_text_props};
+pub(crate) use execute::has_text_controls;
+#[cfg(any(feature = "docx", feature = "odt"))]
+pub(crate) use execute::inline_text_props;
 
 /// Whether a batch stops and discards its candidate on failure or skips the
 /// failing item and continues. Execution is atomic unless explicitly changed.
@@ -72,7 +76,8 @@ pub enum Unsupported {
     /// incomplete or invalid), and the list says which skipped keys it
     /// lost: an `add` whose data came only from skipped keys fails with
     /// `missing_property` *and* names those keys, so the caller is never
-    /// told it omitted something it did supply.
+    /// told it omitted something it did supply. The range of a new XLSB
+    /// table is never skipped: its refusal is the error.
     Warn,
 }
 

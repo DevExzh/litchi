@@ -14,6 +14,7 @@
 //! (`[.A1]`); [`to_odff`] and [`from_odff`] convert the A1 syntax of the
 //! unified vocabulary.
 
+pub mod charts;
 mod content;
 pub mod drawing;
 pub mod layout;
@@ -544,12 +545,7 @@ pub(super) struct RowRun {
 }
 
 /// One cell run of a row.
-#[derive(Debug, Clone, Copy)]
-struct CellRun {
-    span: usize,
-    first: u32,
-    repeat: u32,
-}
+type CellRun = RowRun;
 
 fn repeat_of(xml: &str, span: &Span, name: &[u8]) -> Result<u32> {
     Ok(match attribute(xml, span, name)? {
@@ -3004,44 +3000,7 @@ pub(crate) fn add_drawing(
     ] {
         element = bind(element, &xml, prefix, namespace);
     }
-    let shapes = children(&spans, table, TABLE, "shapes");
-    if shapes.len() > 1 {
-        return invalid("ODS sheet has more than one shapes container");
-    }
-    match shapes.first() {
-        Some(shapes) => {
-            let parent = &spans[*shapes];
-            edits.push(drawing::insert(&xml, parent, parent.close_start, element)?);
-        },
-        None => {
-            // `table:shapes` precedes the columns and rows (ODF 1.3 9.1.2).
-            let at = spans
-                .iter()
-                .filter(|span| span.parent == Some(table))
-                .find(|span| {
-                    span.namespace.as_deref() == Some(TABLE)
-                        && matches!(
-                            span.local.as_str(),
-                            "table-column"
-                                | "table-columns"
-                                | "table-column-group"
-                                | "table-header-columns"
-                                | "table-row"
-                                | "table-row-group"
-                                | "table-header-rows"
-                                | "table-rows"
-                        )
-                })
-                .map_or(spans[table].close_start, |span| span.start);
-            let markup = bind(
-                format!("<table:shapes>{element}</table:shapes>"),
-                &xml,
-                "table",
-                TABLE,
-            );
-            edits.push(drawing::insert(&xml, &spans[table], at, markup)?);
-        },
-    }
+    edits.push(drawing::insert_drawing(&xml, &spans, table, element)?);
     Ok((splice_sheet(source, edits, max_output)?, position))
 }
 

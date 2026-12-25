@@ -263,3 +263,53 @@ fn chartex_requires_one_complete_root_and_a_restricted_prolog() {
     processing_instruction.extend_from_slice(b"<?chart extension?>");
     assert!(read(&processing_instruction, &Limits::DEFAULT).is_err());
 }
+
+#[test]
+fn extended_text_preserves_schema_order_and_escaping() {
+    use crate::chart::edit::formatting::Color;
+    let mut spec = sample(Kind::BoxWhisker).with_value_axis_title("USD");
+    let text = spec.extended_text_mut();
+    text.title.bold = Some(true);
+    text.title.name = Some("A&B".into());
+    text.axis.color = Some(Color::Rgb(Rgb::new(18, 52, 86)));
+    text.number_format = Some("\"$<\"0".into());
+    let xml = spec.to_xml(None).unwrap();
+    let wire = std::str::from_utf8(&xml).unwrap();
+    assert!(wire.contains(r#"<a:defRPr b="1"><a:latin typeface="A&amp;B"/></a:defRPr></a:pPr><a:r><a:rPr b="1"><a:latin typeface="A&amp;B"/></a:rPr>"#));
+    assert!(!wire.contains("</cx:tx><cx:txPr>"));
+    assert!(wire.contains("</a:rPr><a:t>USD</a:t>"));
+    assert!(wire.contains(
+        r#"<cx:tickLabels/><cx:numFmt formatCode="&quot;$&lt;&quot;0" sourceLinked="0"/><cx:txPr>"#
+    ));
+    assert_eq!(wire.matches(r#"<a:srgbClr val="123456"/>"#).count(), 4);
+    let parsed = read(&xml, &Limits::DEFAULT).unwrap();
+    assert_eq!(parsed.spec.extended_text(), spec.extended_text());
+    assert!(parsed.is_authored(&xml, &Limits::DEFAULT));
+}
+
+#[test]
+fn excel_uses_value_attributes_for_bins_and_pareto_axes() {
+    for (count, size, tag, value) in [
+        (Some(4), None, "binCount", "4"),
+        (None, Some(2.5), "binSize", "2.5"),
+    ] {
+        let mut spec = sample(Kind::Pareto).with_categories(Vec::<String>::new());
+        spec.appearance_mut().bins = Some(Bins {
+            count,
+            size,
+            ..Bins::default()
+        });
+        let xml = String::from_utf8(spec.to_xml(None).unwrap()).unwrap();
+        let mut alternate = xml.clone();
+        for (tag, value) in [(tag, value), ("axisId", "1"), ("axisId", "2")] {
+            let attr = format!(r#"<cx:{tag} val="{value}"/>"#);
+            assert!(xml.contains(&attr));
+            alternate = alternate.replace(&attr, &format!("<cx:{tag}>{value}</cx:{tag}>"));
+        }
+        for source in [xml.as_bytes(), alternate.as_bytes()] {
+            let parsed = read(source, &Limits::DEFAULT).unwrap();
+            assert_eq!(parsed.spec.appearance().bins, spec.appearance().bins);
+            assert_eq!(parsed.spec.to_xml(None).unwrap(), xml.as_bytes());
+        }
+    }
+}

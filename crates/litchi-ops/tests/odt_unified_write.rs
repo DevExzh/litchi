@@ -5,6 +5,8 @@
 
 #[path = "odt_unified_write/character_assignments.rs"]
 mod character_assignments;
+#[path = "odt_unified_write/drawing.rs"]
+mod drawing;
 #[path = "odt_unified_write/layout_warnings.rs"]
 mod layout_warnings;
 #[path = "odt_unified_write/list_groups.rs"]

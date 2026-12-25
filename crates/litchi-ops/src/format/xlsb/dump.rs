@@ -9,6 +9,13 @@ use crate::node::{Prop, Value};
 use crate::{Key, Props};
 
 impl Node<'_> {
+    pub(crate) fn dump_omits_tables(&self) -> bool {
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        sheet.handle.has_tables()
+    }
+
     pub(crate) fn omit_dump_property(
         &self,
         prop: &Prop<'_>,

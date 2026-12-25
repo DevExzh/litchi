@@ -192,9 +192,8 @@ pub(super) fn stage(
             if let Some(text) = &update.text {
                 let name = names[0].unwrap_or("text");
                 edit.set_region_text(&r, text).map_err(|e| match e {
-                    litchi_odf_common::Error::Core(litchi_core::Error::Refused(_)) => {
-                        unsupported(name)
-                    },
+                    litchi_odf_common::Error::Core(litchi_core::Error::Refused(_))
+                    | litchi_odf_common::Error::Refused(_) => unsupported(name),
                     _ => staging_error(e).with_property_wire(name),
                 })?;
             }
@@ -224,9 +223,8 @@ pub(super) fn stage(
     let supplied = names.iter().flatten().next().copied().unwrap_or("type");
     edit.edit_region(source.map(|r| r.index()), &update)
         .map_err(|e| match e {
-            litchi_odf_common::Error::Core(litchi_core::Error::Refused(_)) => {
-                unsupported(names[0].unwrap_or(supplied))
-            },
+            litchi_odf_common::Error::Core(litchi_core::Error::Refused(_))
+            | litchi_odf_common::Error::Refused(_) => unsupported(names[0].unwrap_or(supplied)),
             litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(_)) => {
                 unsupported(names[1].unwrap_or(supplied))
             },

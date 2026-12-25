@@ -15,14 +15,21 @@
 mod biff_chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod cell_text;
-#[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
+#[cfg(any(
+    feature = "pptx",
+    feature = "xlsx",
+    feature = "docx",
+    feature = "xlsb",
+    feature = "ods"
+))]
 pub(crate) mod chart;
 #[cfg(any(
     feature = "pptx",
     feature = "xlsx",
     feature = "docx",
     feature = "xlsb",
-    feature = "xls"
+    feature = "xls",
+    feature = "ods"
 ))]
 mod chart_attr;
 #[cfg(feature = "doc")]
@@ -38,6 +45,8 @@ pub mod docx;
     feature = "xlsx"
 ))]
 mod equation;
+#[cfg(any(feature = "docx", feature = "rtf"))]
+mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
@@ -52,11 +61,19 @@ pub(crate) mod odf_chart;
 pub(crate) mod odf_math;
 #[cfg(any(feature = "ods", feature = "odp", odf_objects))]
 pub(crate) mod odf_metadata;
+#[cfg(any(feature = "odp", feature = "odt"))]
+pub(crate) mod odf_picture;
 #[cfg(feature = "odt")]
 pub(crate) mod odf_table;
 #[cfg(odf_objects)]
 pub mod odf_tree;
-#[cfg(any(feature = "odp", feature = "odg", feature = "odc", feature = "odi"))]
+#[cfg(any(
+    feature = "odt",
+    feature = "odp",
+    feature = "odg",
+    feature = "odc",
+    feature = "odi"
+))]
 pub(crate) mod odf_units;
 #[cfg(feature = "odp")]
 pub mod odp;
@@ -66,16 +83,16 @@ pub mod ods;
 pub mod odt;
 #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
 pub(crate) mod ole_metadata;
-#[cfg(any(feature = "ods", feature = "odp", feature = "pptx"))]
+#[cfg(any(feature = "odt", feature = "ods", feature = "odp", feature = "pptx"))]
 mod picture_source;
 #[cfg(feature = "ppt")]
 pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
 
-#[cfg(any(feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 mod paint;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 #[path = "ppt/values.rs"]
 mod presentation_values;
 
@@ -129,6 +146,7 @@ pub(crate) enum LegacyOpen<T> {
     feature = "xlsb",
     feature = "xls",
     feature = "ods",
+    feature = "odt",
     feature = "odp",
     feature = "rtf",
     feature = "keynote"

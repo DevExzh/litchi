@@ -603,7 +603,15 @@ const fn local_of(role: Role) -> &'static str {
     }
 }
 
-const fn relationships_namespace(strict: bool) -> &'static str {
+pub(super) const fn word_namespace(strict: bool) -> &'static str {
+    if strict {
+        STRICT_WORD_NAMESPACE
+    } else {
+        WORD_NAMESPACE
+    }
+}
+
+pub(super) const fn relationships_namespace(strict: bool) -> &'static str {
     if strict {
         STRICT_RELATIONSHIPS_NAMESPACE
     } else {
@@ -720,7 +728,7 @@ fn count_references(xml: &[u8], id: &str) -> Result<usize> {
 }
 
 /// A `w:sectPr` fragment without its references to relationship `id`.
-fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
+pub(super) fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
     let mut output = xml.to_vec();
     let mut found = references(xml)?;
     found.retain(|reference| reference.id == id);
@@ -733,7 +741,7 @@ fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
 
 /// A `w:sectPr` fragment with `markup` after its last header or footer
 /// reference, or as its first child.
-fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
     let root = tree.root().map_err(Error::Document)?;
     if root.empty {
         let mut replacement = xml[root.start..root.tag_end - 2].to_vec();
@@ -948,6 +956,15 @@ fn story_with_text(
         .iter()
         .copied()
         .filter(|run| !field_runs.contains(run))
+        // A watermark belongs to the page, not to the header's text.
+        .filter(|run| {
+            let run = &tree.elements[*run];
+            !super::watermark::may_hold(&xml[run.start..run.end])
+                || tree
+                    .elements
+                    .iter()
+                    .any(|e| e.is(b"t") && run.start < e.start && e.end < run.end)
+        })
         .collect();
     let run_properties = static_runs.first().and_then(|run| {
         tree.child(*run, b"rPr").map(|child| {

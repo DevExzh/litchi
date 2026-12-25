@@ -194,7 +194,7 @@ fn property_range(rest: &str, p: &xml::Prefixes, local: &str) -> Option<std::ops
     Some(range.start..xml::tag_end(rest.as_bytes(), range.start)?)
 }
 
-fn properties<'a>(style: Style<'a>, local: &str) -> Option<&'a str> {
+pub(super) fn properties<'a>(style: Style<'a>, local: &str) -> Option<&'a str> {
     if local == "table-cell-properties" {
         return style
             .property_tag(style.data().cell.as_ref())
@@ -332,6 +332,7 @@ impl<'a> Body<'a> {
     ) -> Option<Cow<'a, str>> {
         let mut style = self.style_in_family(base, family)?;
         let local = match family {
+            "graphic" => "graphic-properties",
             "table" => "table-properties",
             "table-row" => "table-row-properties",
             "table-column" => "table-column-properties",
@@ -613,7 +614,7 @@ pub(super) fn format(
 
 impl StyleAllocator {
     #[inline(never)]
-    fn table_style(
+    pub(super) fn table_style(
         &mut self,
         body: Body<'_>,
         family: &str,
@@ -646,9 +647,10 @@ impl StyleAllocator {
             push_attribute(&mut tag, p, Ns::Style, "name", "");
             push_attribute(&mut tag, p, Ns::Style, "family", family);
             if let Some(base) = base {
-                if body
-                    .family_style(&body.tree().common_names, base, family)
-                    .is_none()
+                if !(family == "graphic" && matches!(base, "Graphics" | "Frame"))
+                    && body
+                        .family_style(&body.tree().common_names, base, family)
+                        .is_none()
                 {
                     return Err(invalid("ODT table style not found in the required family"));
                 }
@@ -673,7 +675,19 @@ impl StyleAllocator {
                 out.insert_str(open, &tag);
             }
         }
-        self.register(body, key, STYLE_PREFIX, out)
+        if family == "graphic" {
+            super::layout::declare(&mut out, p);
+        }
+        self.register(
+            body,
+            key,
+            if family == "graphic" {
+                "Frame"
+            } else {
+                STYLE_PREFIX
+            },
+            out,
+        )
     }
 }
 
