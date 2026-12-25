@@ -191,6 +191,10 @@ impl Context<'_> {
     }
 }
 
+/// Receives each property element with its place and local name.
+pub(super) type Visitor<'v, 'i> =
+    &'v mut dyn FnMut(&Context<'_>, Site<'_>, &[u8], &BytesStart<'i>) -> Result<()>;
+
 /// Walk one `root` element fragment and visit the WordprocessingML children
 /// of its direct `containers` children, and their WordprocessingML children.
 ///
@@ -208,7 +212,8 @@ pub(super) fn walk<'i>(
     root: &[u8],
     containers: &[&[u8]],
     what: &str,
-    mut visit: impl FnMut(&Context<'_>, Site<'_>, &[u8], &BytesStart<'i>) -> Result<()>,
+    // Not generic, so that the walk is compiled once.
+    visit: Visitor<'_, 'i>,
 ) -> Result<()> {
     let mut reader = NsReader::from_reader(xml);
     for (prefix, namespace) in inherited {

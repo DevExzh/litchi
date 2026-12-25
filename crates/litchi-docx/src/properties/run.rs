@@ -507,7 +507,7 @@ pub(crate) fn parse(xml: &[u8], inherited: &[(Option<Vec<u8>>, Vec<u8>)]) -> Res
         b"r",
         &[b"rPr"],
         "run",
-        |context, site, local, element| match site {
+        &mut |context, site, local, element| match site {
             Site::Property(_) => reader.property(context, local, element),
             Site::Effect { mark: false, raw } => {
                 reader.effect(local, raw);

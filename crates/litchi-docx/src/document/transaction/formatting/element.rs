@@ -35,7 +35,7 @@ use super::super::{
 };
 use super::{
     BodyAnchor, BodyBlock, NewParagraph, NewRun, Removal, Result, buffer, element_len, ensure_utf8,
-    inside_complex_field, invalid, opened, paragraph_dependencies, paragraph_markup,
+    inside_complex_field, invalid, once, opened, paragraph_dependencies, paragraph_markup,
     run_dependencies, run_markup, spliced, staging_add,
 };
 use crate::properties;
@@ -1099,8 +1099,17 @@ impl Edit {
         path: &ElementPath,
         change: impl FnOnce(&mut properties::Paragraph),
     ) -> Result<&mut Self> {
+        self.format_paragraph_at_with(path, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_paragraph_at_with(
+        &mut self,
+        path: &ElementPath,
+        change: &mut dyn FnMut(&mut properties::Paragraph),
+    ) -> Result<&mut Self> {
         if let Some(position) = path.body_paragraph() {
-            return self.format_paragraph(position, change);
+            return self.format_paragraph_with(position, change);
         }
         self.ensure_unmanaged("format_paragraph")?;
         let (located, inherited) = self.element_with_scope(path, b"p")?;
@@ -1431,8 +1440,17 @@ impl Edit {
         path: &ElementPath,
         change: impl FnOnce(&mut properties::Run),
     ) -> Result<&mut Self> {
+        self.format_run_at_with(path, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_run_at_with(
+        &mut self,
+        path: &ElementPath,
+        change: &mut dyn FnMut(&mut properties::Run),
+    ) -> Result<&mut Self> {
         if let Some((paragraph, run)) = path.body_run() {
-            return self.format_run(paragraph, run, change);
+            return self.format_run_with(paragraph, run, change);
         }
         self.ensure_unmanaged("format_run")?;
         let (located, inherited) = self.element_with_scope(path, b"r")?;

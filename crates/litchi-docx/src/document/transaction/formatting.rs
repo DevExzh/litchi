@@ -830,6 +830,16 @@ fn element_len(fragment: &[u8]) -> Result<usize> {
     }
 }
 
+/// Lets code that is compiled once call a closure that is called once.
+fn once<T>(change: impl FnOnce(&mut T)) -> impl FnMut(&mut T) {
+    let mut change = Some(change);
+    move |target| {
+        if let Some(change) = change.take() {
+            change(target);
+        }
+    }
+}
+
 fn refused(position: Position) -> impl Fn(Refusal) -> Error {
     move |reason| Error::Refused {
         position: position.get(),
@@ -913,6 +923,16 @@ impl Edit {
         run: Position,
         change: impl FnOnce(&mut properties::Run),
     ) -> Result<&mut Self> {
+        self.format_run_with(paragraph, run, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_run_with(
+        &mut self,
+        paragraph: Position,
+        run: Position,
+        change: &mut dyn FnMut(&mut properties::Run),
+    ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_run")?;
         let (start, end) = self.paragraph_bounds(paragraph)?;
         let inherited = self.projected.paragraph_namespaces[paragraph.get()].as_ref();
@@ -986,6 +1006,15 @@ impl Edit {
         &mut self,
         paragraph: Position,
         change: impl FnOnce(&mut properties::Paragraph),
+    ) -> Result<&mut Self> {
+        self.format_paragraph_with(paragraph, &mut once(change))
+    }
+
+    // Not generic, so that it is compiled once.
+    fn format_paragraph_with(
+        &mut self,
+        paragraph: Position,
+        change: &mut dyn FnMut(&mut properties::Paragraph),
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_paragraph")?;
         let (start, end) = self.paragraph_bounds(paragraph)?;
