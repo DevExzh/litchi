@@ -9679,6 +9679,16 @@
             "ltr",
             "rtl"
           ],
+          "valueAliases": {
+            "0": "ltr",
+            "1": "rtl",
+            "false": "ltr",
+            "left-to-right": "ltr",
+            "lefttoright": "ltr",
+            "right-to-left": "rtl",
+            "righttoleft": "rtl",
+            "true": "rtl"
+          },
           "add": true,
           "set": false,
           "get": false
