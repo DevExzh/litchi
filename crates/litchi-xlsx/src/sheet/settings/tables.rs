@@ -162,8 +162,12 @@ impl Table {
 }
 
 /// Complete blank and repeated headings without taking a later heading's text.
+///
+/// # Errors
+/// Refuses a heading of more than 255 characters.
+#[doc(hidden)]
 #[cold]
-fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
+pub fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
     // The next suffix of a heading, or zero before its first column.
     let mut suffixes: HashMap<String, usize> = HashMap::new();
     for (name, _) in &*columns {
@@ -388,6 +392,32 @@ impl Package {
         })?;
         edit.set_table_style(sheet, index, &table.style)?;
         Ok((index, edit.commit()?))
+    }
+}
+
+impl Package {
+    /// Name the columns of a table with a visible header row, by its
+    /// zero-based worksheet and table positions. The header cells must hold
+    /// the same texts; this does not write them.
+    ///
+    /// # Errors
+    /// Refuses empty and equal names and a column that a formula uses.
+    #[doc(hidden)]
+    #[cold]
+    pub fn rename_table_columns(
+        &self,
+        sheet: usize,
+        table: usize,
+        names: &[String],
+        options: EditOptions,
+    ) -> Result<Commit> {
+        let mut edit = self.edit_worksheet_settings(options)?;
+        let uri = edit.table_uri(sheet, table)?;
+        let part = crate::workbook::edit::rename_headings(self.workbook_ref(), sheet, &uri, names)?;
+        if let Some(part) = part {
+            edit.staged.replace_blob(&uri, part)?;
+        }
+        edit.commit()
     }
 }
 

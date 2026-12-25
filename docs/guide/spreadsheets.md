@@ -107,6 +107,11 @@ A value set in a heading cell of a table also renames its column. Headings
 are text, must differ from each other and cannot be cleared. A heading
 that a formula uses cannot be changed before that formula.
 
+Set `ref` on an existing table to move or resize it. If its first cell
+changes, the new header cells name the columns, and formulas in those cells
+become text. `headerRow=true` shows a hidden header row again. The column
+names then return to their cells, which must be empty or hold these names.
+
 Remove a table such as `/Sheet1/table[1]` to turn it back into ordinary
 cells. References to the table in formulas prevent its removal.
 

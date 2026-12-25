@@ -1,5 +1,7 @@
 //! Worksheet ListObject creation and removal.
 
+pub(super) mod headings;
+
 use super::feature_write::part_edit_options;
 use super::node::{Item, Node, has_content};
 use super::{Xlsx, write::Commit};
@@ -214,22 +216,14 @@ impl Xlsx {
                 "totals functions require totalRow=true",
             ));
         }
-        let mut headings = text[10];
+        let mut titles = text[10];
         let mut functions = text[12];
         for i in 0..area.columns() {
             let at = Cell::at(area.start().row().get(), area.start().column().get() + i)
                 .map_err(|_| invalid(range_key, "invalid table range"))?;
-            let title = match next_field(&mut headings) {
+            let title = match next_field(&mut titles) {
                 Some(s) => s.to_owned(),
-                None if flags[8] => match grid.cell(at)?.stored() {
-                    Some(cell) => {
-                        let format = grid.style(at)?.map(|s| s.format()).transpose()?;
-                        let code = crate::view::sheet::display::xlsx(format.as_ref());
-                        let value = super::sheet::cached_value(cell, code, date_1904);
-                        litchi_sheet::number_format::display(&value, code, date_1904).to_string()
-                    },
-                    None => String::new(),
-                },
+                None if flags[8] => headings::shown(&grid, at, date_1904)?,
                 None => String::new(),
             };
             let function = match next_field(&mut functions).map(str::trim) {
@@ -241,7 +235,7 @@ impl Xlsx {
             };
             table.columns.push((title, function));
         }
-        if headings.is_some() {
+        if titles.is_some() {
             return Err(invalid(key(10), "too many headings for the table width"));
         }
         if functions.is_some() {
