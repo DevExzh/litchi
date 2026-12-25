@@ -66,19 +66,6 @@ impl Table {
     }
 }
 
-impl Out {
-    /// The bytes of all values that are text.
-    fn text_bytes(&self) -> usize {
-        self.items
-            .iter()
-            .filter_map(|i| i.props.as_ref())
-            .flat_map(|p| p.iter())
-            .filter_map(|(_, v)| v.as_text())
-            .map(str::len)
-            .sum()
-    }
-}
-
 // Warnings are rare: keep their construction out of the callers.
 #[inline(never)]
 fn warn(out: &mut Out, message: String) {
@@ -95,7 +82,7 @@ pub(super) fn finish(
     Tables::finish(out, body)?;
     // Last of the content: the formatting of tables goes first when both
     // do not fit.
-    Breaks::finish(out);
+    Breaks::finish(out, body);
     match docx.dump_watermark() {
         Ok(None) => {},
         Ok(Some(props))
@@ -148,7 +135,14 @@ impl Tables {
         // Only the completed document knows how many commands its content
         // needs, including every run in a cell and paragraphs after a table.
         let limits = crate::transaction::SemanticLimits::default();
-        let mut text = out.text_bytes();
+        let mut text: usize = out
+            .items
+            .iter()
+            .filter_map(|i| i.props.as_ref())
+            .flat_map(|p| p.iter())
+            .filter_map(|(_, v)| v.as_text())
+            .map(str::len)
+            .sum();
         let mut moved = 0;
         for mut entry in tables.entries {
             let pending = entry.cell_edits + entry.row_edits;

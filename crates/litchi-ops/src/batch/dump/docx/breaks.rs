@@ -4,7 +4,7 @@
 //! type of the others follows once the paragraphs stand.
 use super::{Node, Out, Result, warn};
 use crate::transaction::SemanticLimits;
-use crate::{Key, Props};
+use crate::{BatchItem, Key, Props};
 
 #[derive(Default)]
 pub(in crate::batch::dump) struct Breaks {
@@ -41,14 +41,21 @@ impl Breaks {
         Ok(())
     }
 
-    pub(super) fn finish(out: &mut Out) {
+    pub(super) fn finish(out: &mut Out, body: &litchi_docx::Blocks) {
         let Self { typed, mut lost } = std::mem::take(&mut out.docx_breaks);
         if !typed.is_empty() {
-            // Each edit can keep two snapshots of the text.
+            // Each edit can keep two snapshots of the body, which can take
+            // twice the bytes of the source. New paragraphs and runs share
+            // one edit.
             let limits = SemanticLimits::default();
-            let count = out.items.len() + typed.len();
-            let bytes = 8192 + (out.text_bytes() + count * 48) * 6;
-            if count > limits.max_operations() || bytes > limits.max_snapshot_bytes() / count / 2 {
+            let shared = |item: &&BatchItem<'_>| {
+                item.command == "add" && matches!(item.kind.as_deref(), Some("paragraph" | "run"))
+            };
+            let edits = out.items.iter().filter(|item| !shared(item)).count() + typed.len();
+            let bytes = body.iter().map(|b| b.xml_bytes().len()).sum::<usize>() * 2 + 8192;
+            if out.items.len() + typed.len() > limits.max_operations()
+                || bytes > limits.max_snapshot_bytes() / edits / 2
+            {
                 lost += typed.len();
             } else {
                 for (path, kind) in typed {
