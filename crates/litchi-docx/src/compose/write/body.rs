@@ -420,8 +420,13 @@ impl StoryWriter<'_, '_, '_> {
             .max()
             .unwrap_or(0);
         for column in 0..columns.max(table.grid.len()) {
-            let width = table.grid.get(column).copied().unwrap_or(1440).max(0);
-            xml.empty("w:gridCol", &[("w:w", &width.to_string())]);
+            let width = table.grid.get(column).copied().unwrap_or(1440);
+            if width > 0 {
+                xml.empty("w:gridCol", &[("w:w", &width.to_string())]);
+            } else {
+                // Word cannot lay out columns that are declared empty.
+                xml.empty("w:gridCol", &[]);
+            }
         }
         xml.close("w:tblGrid");
         for row in &table.rows {
@@ -482,7 +487,10 @@ fn run_text(xml: &mut Xml, element: &str, text: &str) {
 }
 
 fn anchor_open(xml: &mut Xml, floating: &Floating, id: u32) {
-    let height = id.to_string();
+    let height = crate::drawing::HEIGHT_STEP
+        .saturating_mul(id)
+        .saturating_add(crate::drawing::BOTTOM_HEIGHT)
+        .to_string();
     xml.open(
         "wp:anchor",
         &[

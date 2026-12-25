@@ -142,6 +142,14 @@ pub(in crate::batch::dump) fn link(
         );
     }
     if unknown {
+        if !props
+            .iter()
+            .any(|(key, _)| matches!(key.as_str(), "color" | "underline"))
+        {
+            // The style showed plain text, such as an entry of a table of
+            // contents. Without this, a new link gets the usual look.
+            props.push(crate::Key::wire("underline"), "none");
+        }
         warn(
             out,
             16,
