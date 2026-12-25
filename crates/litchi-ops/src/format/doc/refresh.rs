@@ -1,16 +1,11 @@
-//! DOC field refresh: the main
-//! story's fields computed as DOCX computes them (`DATE`, `TIME`, the
-//! document-property and statistics fields, `SEQ`), their cached results
-//! rewritten through the native field-result edit
-//! (`TextTarget::FieldResult`), all in one native commit. `PAGE`,
-//! `NUMPAGES`, `SECTIONPAGES` and `PAGEREF` keep their results
-//! (`needs_layout`); `REF` and fields the native edit cannot address are
-//! `unsupported`.
-//!
-//! The native field-result edit addresses the balanced, non-nested fields
-//! of the main story that have a result. A document with a nested field or
-//! a field without a result separator is reported field by field as
-//! `unsupported`, unchanged.
+//! DOC field refresh: the main story's fields computed as DOCX computes
+//! them (`DATE`, `TIME`, the document-property and statistics fields,
+//! `SEQ`), and its tables of contents rebuilt from the headings, all in one
+//! native commit. `PAGE`, `NUMPAGES`, `SECTIONPAGES` and `PAGEREF` keep
+//! their results (`needs_layout`); `REF`, fields in other fields and fields
+//! whose result holds a field are `unsupported`.
+
+mod contents;
 
 use std::collections::HashMap;
 
@@ -19,10 +14,11 @@ use litchi_doc::body_text::TextTarget;
 
 use super::spec::Kind;
 use super::{Doc, Nav, WriteCommit};
-use crate::error::{Error, Result};
+use crate::error::{Code, Error, Result};
 use crate::path::navigate::{KindSet, Navigate};
-use crate::refresh::{Field, Instruction, Options, Status, Summary, word_field};
+use crate::refresh::{Field, Instruction, Options, PageNumbers, Status, Summary, word_field};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
+use contents::Tables;
 
 /// The kinds that need a layout engine.
 const LAYOUT: [&str; 5] = ["PAGE", "NUMPAGES", "SECTIONPAGES", "PAGEREF", "SECTION"];
@@ -35,33 +31,56 @@ pub(crate) fn refresh(
 ) -> Result<(Option<WriteCommit>, Summary)> {
     file.check_source()?;
     let result = (|| {
-        let reader = file.reader()?;
-        let fields: Vec<litchi_doc::FieldText> = reader
-            .fields()
-            .map_err(Error::from)?
-            .into_iter()
-            .filter(|field| field.field.story == litchi_doc::FieldStory::Main)
-            .collect();
+        let fields = super::marks::fields(file)?;
         if fields.is_empty() {
             return Ok((None, Summary::default()));
         }
-        // The native edit addresses fields only when every main-story field
-        // is balanced, top level and has a result.
-        let addressable = fields
-            .iter()
-            .all(|field| field.field.nesting_depth == 0 && field.field.has_separator);
         let metadata = file.metadata()?.unwrap_or_default();
         let mut counts = None;
         let mut seq = HashMap::new();
         let mut summary = Vec::with_capacity(fields.len());
         let mut updates: Vec<(usize, String)> = Vec::new();
+        let mut tables = Tables::default();
         let mut staged = 0usize;
         for (index, field) in fields.iter().enumerate() {
             let instruction = Instruction::parse(&field.instruction);
             let kind = instruction.kind.to_ascii_uppercase();
             let report = |status| Field::new(kind.clone(), Some("/body".to_owned()), status);
+            // The entries of a rebuilt table replace the fields in them.
+            if tables.covers(field) {
+                continue;
+            }
+            if field.field.end_flags.locked {
+                summary.push(report(Status::Locked));
+                continue;
+            }
             if LAYOUT.contains(&kind.as_str()) {
                 summary.push(report(Status::NeedsLayout));
+                continue;
+            }
+            if field.field.nesting_depth != 0 {
+                summary.push(
+                    report(Status::Unsupported).because("the field is nested in another field"),
+                );
+                continue;
+            }
+            if kind == "TOC" {
+                let (status, reason) = match tables.plan(file, &fields, field, &instruction)? {
+                    Ok(changed) => (
+                        if changed {
+                            Status::Refreshed
+                        } else {
+                            Status::Unchanged
+                        },
+                        None,
+                    ),
+                    Err(reason) => (Status::Unsupported, Some(reason)),
+                };
+                let mut entry = report(status);
+                if let Some(reason) = reason {
+                    entry = entry.because(reason);
+                }
+                summary.push(entry);
                 continue;
             }
             if kind == "REF" {
@@ -90,11 +109,13 @@ pub(crate) fn refresh(
                     continue;
                 },
             };
-            if !addressable {
-                summary.push(
-                    report(Status::Unsupported)
-                        .because("the main story has nested fields or fields without a result"),
-                );
+            if field.instruction.contains('\u{13}')
+                || field
+                    .result
+                    .as_deref()
+                    .is_some_and(|text| text.contains('\u{13}'))
+            {
+                summary.push(report(Status::Unsupported).because("the field holds another field"));
                 continue;
             }
             if field.result.as_deref() == Some(text.as_str()) {
@@ -102,36 +123,65 @@ pub(crate) fn refresh(
                 continue;
             }
             staged = staged.saturating_add(text.len());
-            if staged > limits.max_staged_bytes() {
-                return Err(TransactionError::Limit {
-                    kind: LimitKind::StagedBytes,
-                    observed: staged,
-                    maximum: limits.max_staged_bytes(),
-                }
-                .into());
-            }
             updates.push((index, text));
             summary.push(report(Status::Refreshed));
         }
-        if updates.len() > limits.max_expanded_targets() {
-            return Err(TransactionError::Limit {
-                kind: LimitKind::ExpandedTargets,
-                observed: updates.len(),
-                maximum: limits.max_expanded_targets(),
+        let targets = updates.len() + tables.len();
+        staged = staged.saturating_add(tables.bytes());
+        for (kind, observed, maximum) in [
+            (
+                LimitKind::ExpandedTargets,
+                targets,
+                limits.max_expanded_targets(),
+            ),
+            (LimitKind::StagedBytes, staged, limits.max_staged_bytes()),
+        ] {
+            if observed > maximum {
+                return Err(TransactionError::Limit {
+                    kind,
+                    observed,
+                    maximum,
+                }
+                .into());
             }
-            .into());
         }
-        let summary = Summary::from_fields(summary);
-        if updates.is_empty() {
+        if tables.missing() > 0 && options.page_number_policy() == PageNumbers::Require {
+            return Err(Error::new(
+                Code::RefreshFailed,
+                "a table of contents needs page numbers Litchi cannot compute without layout",
+            )
+            .with_suggestion(
+                "refresh with page numbers kept, or update the table in a word processor",
+            ));
+        }
+        let mut summary = Summary::from_fields(summary);
+        if targets == 0 {
             return Ok((None, summary));
         }
+        summary.missing_page_numbers = tables.missing();
+        summary.bookmarks = tables.bookmarks();
         let mut edit = file.native_edit(limits)?;
-        let operations = updates.len();
-        for (index, text) in updates {
-            edit.replace_text(TextTarget::FieldResult(Position::new(index)), &text)
-                .map_err(Error::from)?;
+        // The native edit addresses results by number only when every
+        // main-story field is top level and has a result.
+        if tables.len() == 0
+            && fields
+                .iter()
+                .all(|field| field.field.nesting_depth == 0 && field.field.has_separator)
+        {
+            for (index, text) in updates {
+                edit.replace_text(TextTarget::FieldResult(Position::new(index)), &text)
+                    .map_err(Error::from)?;
+            }
+        } else {
+            // Last first, so that no change moves a field still to come.
+            for (index, text) in updates.into_iter().rev() {
+                let start = fields[index].field.start_cp;
+                tables.write_after(start, file, &mut edit, options.marks_dirty())?;
+                edit.set_field(start, None, Some(&text))?;
+            }
+            tables.write_after(0, file, &mut edit, options.marks_dirty())?;
         }
-        Ok((Some(file.publish(edit, operations, limits)?), summary))
+        Ok((Some(file.publish(edit, targets, limits)?), summary))
     })()
     .map_err(|error: Error| error.with_format(FileFormat::Doc));
     file.check_source()?;

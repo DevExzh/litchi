@@ -24,7 +24,8 @@ pub(crate) const FIELD_PROPS: &[PropSpec] = &[
 
 /// A table of contents, from its `TOC` field's switches.
 pub(crate) const TOC_PROPS: &[PropSpec] = &[
-    read("levels", ValueType::Text),
-    read("hyperlinks", ValueType::Bool),
-    read("pageNumbers", ValueType::Bool),
+    prop("levels", ValueType::Text, READ_SET_ADD),
+    prop("hyperlinks", ValueType::Bool, READ_SET_ADD),
+    prop("pageNumbers", ValueType::Bool, READ_SET_ADD),
+    prop("title", ValueType::Text, ADD_ONLY),
 ];

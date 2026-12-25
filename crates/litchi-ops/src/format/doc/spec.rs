@@ -1146,6 +1146,7 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "toc",
     "field",
     "header",
     "footer",
@@ -1171,6 +1172,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "toc",
     "field",
     "header",
     "footer",
@@ -1187,6 +1189,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "toc",
     "field",
     "header",
     "footer",

@@ -21,6 +21,7 @@
 )]
 
 mod character;
+mod contents;
 mod definition;
 mod effects;
 mod equations;
@@ -28,6 +29,7 @@ mod index;
 mod lists;
 use character::append_fill;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
+pub use contents::{CONTENTS_INDENT, CONTENTS_TITLE, Contents, ContentsEntry};
 pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;

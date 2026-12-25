@@ -185,4 +185,31 @@ impl<S: DeferredOpenState> Edit<'_, S> {
         let (start, end) = self.inner_mut()?.body_paragraph_range(position)?;
         Ok(CpRange { start, end })
     }
+
+    /// Replace the entries of the main-story table of contents whose field
+    /// begins at the document character position `start`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no field begins there, when the table is
+    /// in a table cell or crosses a section, and when its result holds
+    /// tracked text or the end of another range.
+    pub fn set_contents(&mut self, start: u32, contents: &body_text::Contents<'_>) -> Result<()> {
+        self.inner_mut()?
+            .set_contents(start, contents)
+            .map_err(Error::from)
+    }
+
+    /// Remove the paragraphs of the main-story table of contents whose field
+    /// begins at the document character position `start`, and its title: a
+    /// paragraph above it in the style `TOC Heading`.
+    ///
+    /// # Errors
+    ///
+    /// As for [`set_contents`](Self::set_contents).
+    pub fn remove_contents(&mut self, start: u32) -> Result<()> {
+        self.inner_mut()?
+            .remove_contents(start)
+            .map_err(Error::from)
+    }
 }

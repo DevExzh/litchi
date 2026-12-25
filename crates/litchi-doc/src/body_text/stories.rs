@@ -203,7 +203,7 @@ impl Edit {
         })
     }
 
-    fn refuse_tracked(&self, start: u32, end: u32) -> Result<()> {
+    pub(super) fn refuse_tracked(&self, start: u32, end: u32) -> Result<()> {
         if start < end && super::text_revision_intersects(&self.editor, start, end)? {
             return Err(Error::Refused(Refusal::TrackedText));
         }
@@ -710,7 +710,7 @@ struct HeaderStory {
     range: (u32, u32),
 }
 
-fn anchored(error: crate::package::Error) -> Error {
+pub(super) fn anchored(error: crate::package::Error) -> Error {
     match error {
         crate::package::Error::Corrupted(message)
             if message.contains("anchored") || message.contains("drawing") =>

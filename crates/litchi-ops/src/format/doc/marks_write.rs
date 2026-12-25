@@ -7,6 +7,7 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+mod contents;
 pub(super) mod field;
 pub(crate) mod section;
 pub(super) mod table;
@@ -340,6 +341,7 @@ impl Doc {
                 | Kind::Revision
                 | Kind::Picture
                 | Kind::Field
+                | Kind::Toc
         ) {
             return Ok(None);
         }
@@ -353,6 +355,9 @@ impl Doc {
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
         if kind == Kind::Field {
             return field::set(&node, props, limits).map(Some);
+        }
+        if kind == Kind::Toc {
+            return contents::set(&node, props, limits).map(Some);
         }
         if kind == Kind::Section {
             let section = node.own_position().unwrap_or(Position::new(0));
@@ -509,6 +514,9 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if let Some(added) = self.add_toc(parent, node, limits)? {
+            return Ok(Some(added));
+        }
         if let Some(added) = self.add_field(parent, node, limits)? {
             return Ok(Some(added));
         }
@@ -804,7 +812,7 @@ impl Doc {
             Kind::Header | Kind::Footer => {
                 return super::edit::headers::remove(&node, limits).map(Some);
             },
-            Kind::Hyperlink | Kind::Bookmark | Kind::Tab | Kind::Field => {
+            Kind::Hyperlink | Kind::Bookmark | Kind::Tab | Kind::Field | Kind::Toc => {
                 self.native_edit(limits)?
             },
             _ => return Ok(None),
@@ -813,6 +821,7 @@ impl Doc {
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
             Item::Field(field) => edit.remove_field(field.field.start_cp)?,
+            Item::Toc(field) => edit.remove_contents(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,
             Item::Tab(stop) => {
                 let Some(paragraph) = node.body_paragraph_of() else {
