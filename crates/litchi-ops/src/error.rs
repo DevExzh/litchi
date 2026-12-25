@@ -670,9 +670,17 @@ impl Error {
     /// source.
     #[must_use]
     pub fn new(code: Code, message: impl Into<Cow<'static, str>>) -> Self {
+        Self::build(code, message.into())
+    }
+
+    // Errors are raised at very many places. One copy of the allocations
+    // keeps each of them small.
+    #[cold]
+    #[inline(never)]
+    fn build(code: Code, message: Cow<'static, str>) -> Self {
         Self(Box::new(Inner {
             code,
-            message: message.into(),
+            message,
             suggestion: None,
             remedy: None,
             format: None,
@@ -768,9 +776,15 @@ impl Error {
     /// any [`Remedy`] the previous suggestion described.
     #[must_use]
     pub fn with_suggestion(mut self, suggestion: impl Into<Cow<'static, str>>) -> Self {
-        self.0.suggestion = Some(suggestion.into());
-        self.0.remedy = None;
+        self.set_suggestion(suggestion.into());
         self
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_suggestion(&mut self, suggestion: Cow<'static, str>) {
+        self.0.suggestion = Some(suggestion);
+        self.0.remedy = None;
     }
 
     /// Sets the suggestion that a read-only document converts to `target`
@@ -935,8 +949,14 @@ impl Error {
     /// Sets a property key received from an external command or document.
     #[must_use]
     pub fn with_property_wire<'a>(mut self, property: impl Into<Cow<'a, str>>) -> Self {
-        self.0.property = Some(Cow::Owned(property.into().into_owned()));
+        self.set_property(property.into());
         self
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_property(&mut self, property: Cow<'_, str>) {
+        self.0.property = Some(Cow::Owned(property.into_owned()));
     }
 
     /// Sets a typed vocabulary property key that failed.
