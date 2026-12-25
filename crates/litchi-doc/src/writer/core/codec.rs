@@ -32,17 +32,31 @@ use crate::sprm_operations::{
     SPRM_P_TTWO, SPRM_P_W_ALIGN_FONT, SPRM_P_W_HEIGHT_ABS, SPRM_P_WALL, SPRM_P_WR,
 };
 use crate::writer::font_table::FontTableBuilder;
+use crate::writer::piece_table::Piece;
 use crate::writer::revisions::TextRevision;
 
 use super::model::{
     CharacterFormatting, ParagraphFormatting, RevisionWriterData, TextStream, WriteError, pack_dttm,
 };
-pub(super) fn write_textbox_story_text(
+
+/// Write a text box story: its text, one PAPX entry for each paragraph and
+/// its piece. Returns the start of each text and the story length, in CPs.
+pub(super) fn write_textbox_story(
     texts: &[&str],
+    text_fc_start: u32,
     text_stream: &mut TextStream,
+    chpx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+    papx_entries: &mut Vec<(u32, u32, Vec<u8>)>,
+    pieces: &mut Vec<Piece>,
     current_cp: &mut u32,
 ) -> Result<(Vec<u32>, u32), WriteError> {
     let story_start_cp = *current_cp;
+    let fc_story_start = text_fc_start + text_stream.text_len() as u32;
+    let mut fc = fc_story_start;
+    let mut end_paragraph = |units: u32| {
+        papx_entries.push((fc, fc + units * 2, Vec::new()));
+        fc += units * 2;
+    };
     let mut start_cps = Vec::with_capacity(texts.len());
     for text in texts {
         start_cps.push(*current_cp - story_start_cp);
@@ -50,14 +64,25 @@ pub(super) fn write_textbox_story_text(
             let para_len = text_stream.append_utf16le(paragraph)?;
             text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
             *current_cp += para_len + 1;
+            end_paragraph(para_len + 1);
         }
         // Trailing CR of this text box's text, as Word writes.
         text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
         *current_cp += 1;
+        end_paragraph(1);
     }
     // Story-final CR, included in the ccp count.
     text_stream.extend_from_slice(&0x000Du16.to_le_bytes());
     *current_cp += 1;
+    end_paragraph(1);
+    let fc_story_end = text_fc_start + text_stream.text_len() as u32;
+    chpx_entries.push((fc_story_start, fc_story_end, Vec::new()));
+    pieces.push(Piece::new(
+        story_start_cp,
+        *current_cp,
+        fc_story_start,
+        true,
+    ));
     Ok((start_cps, *current_cp - story_start_cp))
 }
 

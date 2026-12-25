@@ -152,6 +152,7 @@ impl RevisionEditor {
             });
             cursor += length;
         }
+        let run_end = candidate.end_appended_text();
         insert_piece(&mut candidate.pieces, at, added, fc)?;
         candidate.shift_cp_tables(at, 0, added)?;
         candidate.main_ccp = candidate
@@ -167,7 +168,7 @@ impl RevisionEditor {
         }
         candidate.rewrite_chpx()?;
         if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc as usize, cursor as usize, paragraph)?;
+            candidate.cover_appended_text(fc as usize, run_end, paragraph)?;
         }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
