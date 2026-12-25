@@ -755,11 +755,11 @@ fn set_name(
 /// An ODF cell range address from an Excel-style one (`Sheet1!$A$1:$B$2`
 /// becomes `$Sheet1.$A$1:.$B$2`); an ODF address is kept as written.
 fn range_address(text: &str) -> String {
-    let Some((sheet, cells)) = text.split_once('!') else {
+    let Some((sheet, cells)) = text.rsplit_once('!') else {
         return text.to_owned();
     };
-    let sheet = sheet.trim_matches('\'');
-    let mut out = format!("${sheet}.");
+    let name = sheet.trim_matches('\'').replace("''", "'");
+    let mut out = litchi_sheet::formula::open::sheet_name(&name) + ".";
     match cells.split_once(':') {
         Some((first, last)) => {
             out.push_str(first);
@@ -1681,7 +1681,7 @@ mod tests {
     #[test]
     fn excel_range_addresses_become_odf_addresses() {
         assert_eq!(range_address("Sheet1!$A$1:$B$2"), "$Sheet1.$A$1:.$B$2");
-        assert_eq!(range_address("'My Sheet'!$C$3"), "$My Sheet.$C$3");
+        assert_eq!(range_address("'My Sheet'!$C$3"), "$'My Sheet'.$C$3");
         assert_eq!(range_address("$Sheet1.$A$1"), "$Sheet1.$A$1");
     }
 }

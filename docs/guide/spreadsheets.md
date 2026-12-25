@@ -15,10 +15,21 @@ Before sharing an edited XLS workbook, see
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's
 `Sheet1!B2` form is accepted too). Cells take `value` and `formula`
-properties. ODS formulas use the OpenFormula syntax, with `;` between
-arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`. A reference written as
-`Sheet2!B1` is converted if the workbook has that sheet and no named range of
-the same name; otherwise `!` is the intersection of two ranges.
+properties.
+
+ODS files store formulas in the OpenFormula syntax, with brackets around
+references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
+You can write a formula in this syntax or the way Excel shows it:
+
+- A formula in OpenFormula syntax is stored as written.
+- A formula in Excel syntax is translated. `SUM(A1:A3,Sheet2!B1)` is stored as
+  `SUM([.A1:.A3];[$Sheet2.B1])`, and `get` returns the stored form. The
+  arguments can be separated by `,` or `;`.
+- `!` after the name of a sheet belongs to the reference. After any other name
+  it is the intersection of two ranges, as in OpenFormula. A named range wins
+  over a sheet of the same name, unless the sheet name is in quotes or the
+  formula has another mark of the Excel syntax, such as a `,`.
+- References to tables, such as `Sales[Total]`, are not translated.
 
 ```rust
 use litchi::{FileFormat, NewNode, props};
