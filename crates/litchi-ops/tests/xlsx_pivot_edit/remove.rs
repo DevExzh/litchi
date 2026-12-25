@@ -263,3 +263,47 @@ fn a_refused_removal_names_its_item_and_the_others_are_applied() {
         Some("after")
     );
 }
+
+#[test]
+fn byte_order_marks_do_not_move_what_is_removed() {
+    let second = PIVOT
+        .replace("\"B2\"", "\"B20\"")
+        .replace("Sheet1!A1:E6", "Sheet1!A1:D6");
+    let file = run(&sales(), &format!("[{PIVOT},{second}]"));
+    let sheet = "/xl/worksheets/sheet2.xml";
+    let rule = r#"</sheetData><conditionalFormatting pivot="1" sqref="C6:D8"><cfRule type="cellIs" priority="1" operator="lessThan"><formula>5</formula></cfRule></conditionalFormatting>"#;
+    let [plain, marked] = [false, true].map(|marked| {
+        let mut package =
+            litchi_opc::OpcPackage::from_bytes(&file.to_bytes().unwrap(), Default::default())
+                .unwrap();
+        let names: Vec<_> = package
+            .iter_parts()
+            .map(|part| part.partname().clone())
+            .filter(|name| name.as_str().ends_with(".xml"))
+            .collect();
+        for name in names {
+            let part = package.get_part_mut(&name).unwrap();
+            let mut text = String::from_utf8(part.blob().to_vec()).unwrap();
+            if name.as_str() == sheet {
+                text = text.replace("</sheetData>", rule);
+            }
+            if marked {
+                text.insert(0, '\u{feff}');
+            }
+            part.set_blob(text.into_bytes());
+        }
+        litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap()
+    });
+    for path in ["/Report/pivottable[1]", "/Report/pivottable[2]", "/Report"] {
+        let [plain, marked] = [&plain, &marked].map(|file| file.remove(path).unwrap());
+        assert_eq!(parts(&plain, "/xl/"), parts(&marked, "/xl/"), "{path}");
+        for name in parts(&plain, "/xl/") {
+            let text = part(&marked, &name);
+            assert_eq!(
+                text.trim_start_matches('\u{feff}'),
+                part(&plain, &name),
+                "{path} {name}"
+            );
+        }
+    }
+}

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
-use super::{Existing, refused, tree::Element, uses};
+use super::{Existing, refused, tree::Element, tree::mark, uses};
 use crate::error::{Result, invalid, malformed};
 use crate::merge::overlaps;
 use crate::part_edit::{Staged, is_referenced, remove_unreferenced};
@@ -182,10 +182,12 @@ fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
     if !marked(&xml) {
         return Ok(xml);
     }
-    let layout = crate::part_edit::WorksheetLayout::for_settings(&xml)?;
+    let mark = mark(&xml);
+    let layout = crate::part_edit::WorksheetLayout::for_settings(&xml[mark..])?;
     let mut spans = Vec::new();
     for child in &layout.children {
-        let body = &xml[child.span.clone()];
+        let span = mark + child.span.start..mark + child.span.end;
+        let body = &xml[span.clone()];
         if child.name == b"extLst" && marked(body) {
             return Err(refused(
                 "an extended conditional format belongs to a pivot table; remove the format first",
@@ -201,7 +203,7 @@ fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
                 Rect::from_a1(range).is_ok_and(|r| areas.iter().any(|area| overlaps(*area, r)))
             })
         {
-            spans.push(child.span.clone());
+            spans.push(span);
         }
     }
     for span in spans.into_iter().rev() {
@@ -212,10 +214,11 @@ fn without_rules(mut xml: Vec<u8>, areas: &[Rect]) -> Result<Vec<u8>> {
 
 /// Remove the elements `name` whose relationship is `id`.
 fn without_reference(xml: &[u8], name: &[u8], id: &str) -> Result<Vec<u8>> {
-    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mark = mark(xml);
+    let mut reader = quick_xml::Reader::from_reader(&xml[mark..]);
     let mut spans: Vec<Range<usize>> = Vec::new();
     loop {
-        let start = reader.buffer_position() as usize;
+        let start = mark + reader.buffer_position() as usize;
         let event = reader.read_event().map_err(malformed)?;
         let (tag, open) = match event {
             Event::Start(tag) => (tag, true),
@@ -235,7 +238,7 @@ fn without_reference(xml: &[u8], name: &[u8], id: &str) -> Result<Vec<u8>> {
             if open {
                 reader.read_to_end(tag.name()).map_err(malformed)?;
             }
-            spans.push(start..reader.buffer_position() as usize);
+            spans.push(start..mark + reader.buffer_position() as usize);
         }
     }
     let mut out = xml.to_vec();

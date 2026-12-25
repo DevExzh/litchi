@@ -14,15 +14,25 @@ pub(super) struct Element {
     pub span: Range<usize>,
 }
 
+/// The length of the byte order mark, which the positions of a reader leave out.
+pub(super) fn mark(xml: &[u8]) -> usize {
+    if xml.starts_with(b"\xEF\xBB\xBF") {
+        3
+    } else {
+        0
+    }
+}
+
 impl Element {
     /// Read the one root element of a part.
     pub(super) fn parse(xml: &[u8]) -> Result<Self> {
-        let mut reader = Reader::from_reader(xml);
+        let mark = mark(xml);
+        let mut reader = Reader::from_reader(&xml[mark..]);
         let mut open: Vec<Self> = Vec::new();
         loop {
-            let start = reader.buffer_position() as usize;
+            let start = mark + reader.buffer_position() as usize;
             let event = reader.read_event().map_err(malformed)?;
-            let end = reader.buffer_position() as usize;
+            let end = mark + reader.buffer_position() as usize;
             let done = match event {
                 Event::Start(ref tag) | Event::Empty(ref tag) => {
                     let mut attrs = Vec::new();
