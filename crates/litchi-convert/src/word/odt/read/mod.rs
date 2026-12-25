@@ -7,6 +7,7 @@ mod drawings;
 mod fidelity;
 mod layout;
 mod levels;
+mod paragraph;
 mod styles;
 
 use std::collections::HashMap;
