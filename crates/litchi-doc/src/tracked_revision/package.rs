@@ -48,6 +48,7 @@ mod advisory;
 mod equation;
 mod layout;
 mod lists;
+mod paragraph_ends;
 mod pictures;
 mod properties;
 mod styles;
@@ -1743,9 +1744,10 @@ impl RevisionEditor {
                     end: fc_end,
                     grpprl: formatting,
                 });
+                let run_end = candidate.end_appended_text();
                 if let Some(mut run) = paragraph {
                     run.start = fc;
-                    run.end = fc_end;
+                    run.end = run_end;
                     appended_runs.push(run);
                 }
             }
@@ -1992,9 +1994,9 @@ impl RevisionEditor {
         None
     }
 
-    /// Give text appended to `WordDocument` at `fc..fc_end` the paragraph
+    /// Give text appended to `WordDocument` at `fc..run_end` the paragraph
     /// properties of `paragraph`, the run of the paragraph it was written
-    /// into.
+    /// into. `run_end` comes from [`Self::end_appended_text`].
     ///
     /// MS-DOC 2.4.6.1 reads a paragraph's properties at its mark, but Word
     /// writes PAPX FKP entries over every text FC, and LibreOffice relies on
@@ -2003,10 +2005,10 @@ impl RevisionEditor {
     /// appended ranges are added after the existing pages, which keep their
     /// bytes, and `PlcfBtePapx` is extended with them; each page's entry is
     /// the first FC of that page ([MS-DOC] 2.8.6).
-    fn cover_appended_text(&mut self, fc: usize, fc_end: usize, paragraph: PapxRun) -> Result<()> {
+    fn cover_appended_text(&mut self, fc: usize, run_end: u32, paragraph: PapxRun) -> Result<()> {
         let mut run = paragraph;
         run.start = u32::try_from(fc).map_err(|_| corrupted("appended text FC exceeds u32"))?;
-        run.end = u32::try_from(fc_end).map_err(|_| corrupted("appended text FC exceeds u32"))?;
+        run.end = run_end;
         self.cover_appended_runs(vec![run])
     }
 
@@ -2018,6 +2020,7 @@ impl RevisionEditor {
             return Ok(());
         }
         runs.sort_by_key(|run| run.start);
+        runs[0].start = self.papx_coverage_end(runs[0].start)?;
         // One page describes consecutive FCs; alignment padding between two
         // appended ranges belongs to the later run, so that every run still
         // ends at its paragraph mark.
@@ -3016,6 +3019,7 @@ impl RevisionEditor {
             })?,
             grpprl,
         });
+        let run_end = candidate.end_appended_text();
         candidate.shift_cp_tables(start, removed, 1)?;
         candidate.main_ccp = candidate
             .main_ccp
@@ -3024,7 +3028,7 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("picture replacement CP overflow"))?;
         candidate.rewrite_chpx()?;
         if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc, fc + 2, paragraph)?;
+            candidate.cover_appended_text(fc, run_end, paragraph)?;
         }
         candidate.append_clx_and_cp_tables()?;
         if let Some(spa) = graph.spa {
@@ -3134,7 +3138,6 @@ impl RevisionEditor {
         delete_piece_range(&mut candidate.pieces, start, end)?;
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
-        let units_bytes = units.len() * 2;
         for unit in units {
             candidate.word.extend_from_slice(&unit.to_le_bytes());
         }
@@ -3147,6 +3150,7 @@ impl RevisionEditor {
                 .map_err(|error| corrupted(format!("restored text end FC exceeds u32: {error}")))?,
             grpprl: formatting.clone(),
         });
+        let run_end = candidate.end_appended_text();
         if graph.floating {
             candidate.cp_tables.retain(|table| table.index != 40);
             put_fib_pair(&mut candidate.word, 40, 0, 0)?;
@@ -3160,7 +3164,7 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("picture reversal CP overflow"))?;
         candidate.rewrite_chpx()?;
         if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc, fc + units_bytes, paragraph)?;
+            candidate.cover_appended_text(fc, run_end, paragraph)?;
         }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
@@ -3465,10 +3469,11 @@ impl RevisionEditor {
             end: fc_end,
             grpprl,
         });
+        let run_end = candidate.end_appended_text();
         candidate.chpx.sort_by_key(|run| run.start);
         candidate.rewrite_chpx()?;
         if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc, fc_end as usize, paragraph)?;
+            candidate.cover_appended_text(fc, run_end, paragraph)?;
         }
         candidate.enable_tracking()?;
         candidate.append_clx_and_cp_tables()?;
@@ -3955,6 +3960,7 @@ impl RevisionEditor {
 
     fn rewrite_papx(&mut self) -> Result<()> {
         self.papx.sort_by_key(|r| r.start);
+        self.sync_final_mark();
         let pages = build_papx_pages(&self.papx)?;
         let base = align512(self.word.len())?;
         self.word.resize(base, 0);
@@ -4189,11 +4195,12 @@ impl RevisionEditor {
     }
 
     fn publish_streams(&mut self, consuming: bool) -> Result<()> {
+        let settled = self.settle_paragraph_ends()?;
         self.flush_pending_chpx()?;
         self.protection_policy.authorize(self.protection)?;
         // Deferred CHPX pages may have grown the stream since the SEPX
         // was appended. Both FIBs must describe the final stream.
-        if self.section_bounds == SectionBounds::Rewritten {
+        if settled || self.section_bounds == SectionBounds::Rewritten {
             self.patch_sizes()?;
         }
         self.sync_attached_glossary_fib()?;
