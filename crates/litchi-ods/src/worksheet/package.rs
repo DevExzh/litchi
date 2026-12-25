@@ -762,7 +762,9 @@ pub(crate) fn try_replace_changed_rows_spliced(
         let fragment = if edit.replacement.is_empty() {
             AuthoredXmlFragment::deletion()
         } else {
-            AuthoredXmlFragment::markup(edit.replacement.into_bytes())?
+            // Only the changed body element is a start tag.
+            AuthoredXmlFragment::markup(edit.replacement.as_bytes())
+                .or_else(|_| AuthoredXmlFragment::start_tag(edit.replacement))?
         };
         publication.replace(proof, fragment)?;
     }
@@ -1007,23 +1009,33 @@ fn changed_row_edits(
     Ok((Some(edits), owned_layout))
 }
 
-/// Declare the prefix of new `of:=` formulas on the document element. Without
-/// it, LibreOffice reads such a formula as an error.
+/// Declare the prefix of new `of:=` formulas on the body, because the root of
+/// a flat document must not change. Without the declaration, LibreOffice reads
+/// such a formula as an error. A start tag that cannot be published, such as
+/// one with line breaks, stays as it is.
 fn declare_formula_prefix(xml: &str, spans: &[Span], edits: &mut Vec<RowEdit>) {
-    let Some(root) = spans.first() else { return };
-    let tag = &xml[root.start..root.tag_end];
-    let name = tag
-        .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '>'))
-        .unwrap_or(tag.len());
-    if !tag.contains("xmlns:of=")
-        && edits
+    let Some(body) = spans.iter().find(|span| span.local == "body") else {
+        return;
+    };
+    let tag = &xml[body.start..body.tag_end];
+    if tag.contains("xmlns:of=")
+        || xml[spans[0].start..spans[0].tag_end].contains("xmlns:of=")
+        || !edits
             .iter()
             .any(|edit| edit.replacement.contains(" table:formula=\"of:"))
     {
+        return;
+    }
+    let mut replacement = tag.to_owned();
+    replacement.insert_str(
+        1 + body.qname.len(),
+        r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#,
+    );
+    if AuthoredXmlFragment::start_tag(replacement.as_bytes()).is_ok() {
         edits.push(RowEdit {
-            start: root.start + name,
-            end: root.start + name,
-            replacement: r#" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2""#.to_owned(),
+            start: body.start,
+            end: body.tag_end,
+            replacement,
         });
     }
 }

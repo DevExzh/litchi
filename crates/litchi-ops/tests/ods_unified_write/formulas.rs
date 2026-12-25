@@ -60,3 +60,20 @@ fn a_reference_with_an_exclamation_mark_is_stored_as_open_formula() {
         assert!(cell.contains("bold"), "{cell}");
     }
 }
+
+#[test]
+fn a_formula_in_a_flat_document_declares_its_prefix() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/odf/ods/rich-text-hyperlinks.fods");
+    let source = std::fs::read_to_string(path).unwrap();
+    let file = litchi_ops::open_bytes(source.into_bytes()).must();
+    let edited = file
+        .set("/sheet[1]/B9", props! {Key::wire("formula") => "[.A1]*2"})
+        .must();
+    let again = edited
+        .set("/sheet[1]/B8", props! {Key::wire("formula") => "[.A1]*3"})
+        .must();
+    let saved = String::from_utf8(again.to_bytes().must()).unwrap();
+    assert!(saved.contains(r#"table:formula="of:=[.A1]*2""#));
+    assert_eq!(saved.matches(PREFIX).count(), 1, "{saved}");
+}
