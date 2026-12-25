@@ -105,6 +105,42 @@ fn headers_of_every_type_are_added_changed_and_removed() {
 }
 
 #[test]
+fn a_section_takes_a_header_of_its_own() {
+    let source = open_bytes(
+        std::fs::read(format!(
+            "{}/../../test-data/poi/test-data/document/Bug53453Section.doc",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(source.get("/section[2]").is_ok() && source.get("/header[1]").is_err());
+    let file = run(
+        &source,
+        r#"[
+        {"command":"add","parent":"/section[2]","type":"header","props":{"text":"Second"}},
+        {"command":"add","parent":"/section[1]","type":"header","props":{"text":"First"}},
+        {"command":"add","parent":"/section[2]","type":"footer","props":{"type":"first","text":"Title"}}
+    ]"#,
+    );
+    assert_eq!(text(&file, "/header[1]"), "First");
+    assert_eq!(text(&file, "/header[2]"), "Second");
+    assert_eq!(text(&file, "/body"), text(&source, "/body"));
+    let title = |file: &File, section| prop(file, section, "titlePage");
+    assert_eq!(title(&file, "/section[1]"), title(&source, "/section[1]"));
+    assert_eq!(title(&file, "/section[2]").as_deref(), Some("true"));
+    let commands =
+        br#"[{"command":"add","parent":"/section[2]","type":"header","props":{"text":"x"}}]"#;
+    let commands = batch::from_bytes(commands, &batch::SourceLimits::default()).unwrap();
+    let error = file.batch(&commands, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.code(), Code::DuplicateName);
+
+    let file = run(&file, r#"[{"command":"remove","path":"/header[1]"}]"#);
+    assert_eq!(text(&file, "/header[1]"), "Second");
+    assert!(file.get("/header[2]").is_err());
+}
+
+#[test]
 fn a_value_that_a_header_has_changes_no_byte() {
     for name in [
         "HeaderFooterUnicode.doc",
