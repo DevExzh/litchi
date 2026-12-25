@@ -147,6 +147,9 @@ pub struct Node<'f> {
     pub(super) kind: Kind,
     pub(super) target: Target<'f>,
     pub(super) address: Address,
+    // Query results retain their original projection. The frame already
+    // reports the geometry of its children in a recursive query.
+    pub(super) query_result: bool,
     /// Text the node spells out on first use (kept in one slot so the
     /// node stays small).
     spelled: OnceLock<Spelled>,
@@ -168,8 +171,14 @@ impl<'f> Node<'f> {
             kind,
             target,
             address,
+            query_result: false,
             spelled: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn into_match(mut self) -> crate::node::Node<'f> {
+        self.query_result = true;
+        crate::node::Node::Odt(self)
     }
 
     pub(super) fn style(odt: &'f Odt, style: Style<'f>, ordinal: u32) -> Self {
@@ -398,6 +407,8 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Cell => spec::CELL_PROPS,
             Kind::Section => spec::SECTION_PROPS,
             Kind::Frame => spec::FRAME_PROPS,
+            Kind::Picture if self.query_result => &spec::PICTURE_PROPS[..1],
+            Kind::TextBox if self.query_result => return Ok(Format::empty()),
             Kind::Picture => spec::PICTURE_PROPS,
             Kind::TextBox => spec::TEXT_BOX_PROPS,
             Kind::Footnote | Kind::Endnote => spec::NOTE_PROPS,

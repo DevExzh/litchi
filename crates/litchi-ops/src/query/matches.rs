@@ -380,7 +380,7 @@ impl<'f> Iterator for Matches<'f, '_> {
             #[cfg(feature = "xls")]
             Inner::Xls(walk) => walk.next_map(Node::Xls),
             #[cfg(feature = "odt")]
-            Inner::Odt(walk) => walk.next_map(Node::Odt),
+            Inner::Odt(walk) => walk.next_map(crate::format::odt::Node::into_match),
             #[cfg(feature = "rtf")]
             Inner::Rtf(walk) => walk.next_map(Node::Rtf),
             #[cfg(feature = "ods")]
@@ -415,7 +415,7 @@ impl<'f> Matches<'f, '_> {
             #[cfg(feature = "xls")]
             Inner::Xls(walk) => walk.next_fast_map(Node::Xls),
             #[cfg(feature = "odt")]
-            Inner::Odt(walk) => walk.next_fast_map(Node::Odt),
+            Inner::Odt(walk) => walk.next_fast_map(crate::format::odt::Node::into_match),
             #[cfg(feature = "rtf")]
             Inner::Rtf(walk) => walk.next_fast_map(Node::Rtf),
             #[cfg(feature = "ods")]

@@ -3,7 +3,7 @@
 mod charts;
 pub use charts::{append_charts, is_chart, remove_chart_parts, replace_chart_content};
 mod pictures;
-pub use pictures::append_pictures;
+pub use pictures::{append_pictures, prune_pictures};
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},

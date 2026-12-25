@@ -122,6 +122,9 @@ impl Doc {
                     super::edit::decoration::tabs(key.as_str(), value, &mut layout)?;
                     continue;
                 }
+                if super::edit::lists::collect(&mut layout, key.as_str(), value)? {
+                    continue;
+                }
                 let Some(setting) = super::edit::paragraph_value(key.as_str(), value)? else {
                     return Ok(None);
                 };
