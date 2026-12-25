@@ -65,6 +65,16 @@ fn destination(value: &PropValue<'_>, current: usize, count: usize) -> Result<us
     n.checked_sub(1).filter(|&n| n < count).ok_or_else(invalid)
 }
 
+/// `name[ordinal]`, counted from zero here.
+pub(super) fn numbered(name: &'static str, ordinal: usize) -> Step<'static> {
+    Step::new(name).with(Predicate::Index(Position::new(ordinal)))
+}
+
+pub(super) fn push(path: &mut Path<'static>, step: Step<'static>) -> Result<()> {
+    path.push(step)
+        .map_err(|_| error(Code::OutOfRange, "the path of the drawing is too deep"))
+}
+
 fn arrange(
     original: &Pptx,
     first: Option<Commit>,
@@ -251,11 +261,12 @@ impl Pptx {
         drop(item);
         let (commit, ordinal) = arrange(self, Some(first), &tree, order, limits)
             .map_err(|e| super::write::request::spelled(node.props(), e))?;
+        let mut moved = Path::root();
         let steps = path.steps();
-        let path =
-            Path::from_steps(steps[..steps.len() - 1].iter().cloned().chain([
-                Step::new(tree.kind.name()).with(Predicate::Index(Position::new(ordinal))),
-            ]));
-        Ok((commit, path))
+        for step in &steps[..steps.len() - 1] {
+            push(&mut moved, step.clone())?;
+        }
+        push(&mut moved, numbered(tree.kind.name(), ordinal))?;
+        Ok((commit, moved))
     }
 }

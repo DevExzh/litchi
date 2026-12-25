@@ -6,14 +6,14 @@
 //! which cannot be in a group.
 use std::borrow::Cow;
 
-use litchi_core::Position;
-use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::selector::Path;
 
 use super::node::{Item, is_content};
 use super::spec::Kind;
+use super::stacking::{numbered, push};
 use super::structure::error;
 use super::write::request::Request;
-use super::write::{Commit, canonical_noop, native_snapshot_budget, opened_edit_options};
+use super::write::{Commit, canonical_noop, native_snapshot_budget};
 use super::{Nav, Pptx};
 use crate::path::PathArg;
 use crate::target::{IntoTarget as _, TargetArg};
@@ -122,15 +122,16 @@ impl Pptx {
             if name.eq_ignore_ascii_case("shapes") {
                 shapes = references(value);
             } else if name.eq_ignore_ascii_case("name") {
-                let text = value
-                    .with_coerced(ValueType::Text, |value| match value {
-                        Some(Scalar::Text(text)) if !text.is_empty() => {
-                            super::frame::identity(text, limits)
-                        },
-                        _ => Err(error(Code::InvalidValue, "a group name is not empty")),
-                    })
-                    .map_err(|e| e.with_property_wire(name))?;
-                title = Some(text);
+                let text = match value {
+                    PropValue::Text(text) => Cow::Borrowed(&**text),
+                    other => other.to_string().into(),
+                };
+                let text = if text.is_empty() {
+                    Err(error(Code::InvalidValue, "a group name is not empty"))
+                } else {
+                    super::frame::identity(&text, limits)
+                };
+                title = Some(text.map_err(|e| e.with_property_wire(name))?);
             } else if is_ungroup(name) {
                 return Err(error(
                     Code::UnsupportedProperty,
@@ -192,9 +193,7 @@ impl Pptx {
             ));
         }
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native =
-            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
+        let mut native = self.native_edit(&source, limits)?;
         let (id, position) = native
             .group_drawings(slide as usize, &members, title.as_deref())
             .map_err(|e| match e.refusal() {
@@ -210,15 +209,14 @@ impl Pptx {
             .and_then(|scene| scene.shape(position).ok().flatten())
             .filter(|h| h.view().id() == Some(id))
             .ok_or_else(|| error(Code::InternalError, "expected a new group"))?;
-        let mut path = match &within {
-            Some(_) => parent.path().clone().into_owned(),
-            None => Path::from_steps([
-                Step::new("slide").with(Predicate::Index(Position::new(slide as usize)))
-            ]),
-        };
+        let mut path = Path::root();
+        if within.is_some() {
+            path = parent.path().clone().into_owned();
+        } else {
+            push(&mut path, numbered("slide", slide as usize))?;
+        }
         let ordinal = super::steps::ordinal(&group, Kind::Group) as usize;
-        path.push(Step::new("group").with(Predicate::Index(Position::new(ordinal))))
-            .map_err(|_| error(Code::OutOfRange, "the group path is too deep"))?;
+        push(&mut path, numbered("group", ordinal))?;
         // A click and a frame of a group are separate requests.
         for props in [frame, click] {
             if !props.is_empty() {
@@ -277,9 +275,7 @@ impl Pptx {
             ))
         })?;
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native =
-            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
+        let mut native = self.native_edit(&source, limits)?;
         native
             .ungroup_drawing(slide as usize, tree.handle.position())
             .map_err(|e| match e.refusal() {

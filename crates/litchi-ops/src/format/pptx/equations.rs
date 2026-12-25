@@ -40,13 +40,11 @@ use litchi_core::selector::Path;
 use litchi_core::selector::{Predicate, Step};
 use litchi_pptx::shape::math::{Equation, OleEquation};
 
-use super::Editable;
 use super::node::{Item, TreeItem};
 use super::spec::{EQUATION_WRITE_TABLE, EquationKey, EquationSetter};
 use super::structure::{bound, error};
 use super::write::Commit;
 use super::write::request::{Owner, Request};
-use super::write::{Proof, native_snapshot_budget, opened_edit_options};
 use super::{Nav, Pptx, PptxOwner};
 use crate::node::Value;
 use crate::path::PathArg;
@@ -637,10 +635,7 @@ impl Pptx {
                 .with_suggestion("omit progId to add an Equation Editor 3.0 object"));
             }
             let source = self.editable_owner()?;
-            let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-            let mut edit = base
-                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                .map_err(super::write::native_error)?;
+            let mut edit = self.native_edit(&source, limits)?;
             let origin = (input.axes[0].unwrap_or(0), input.axes[1].unwrap_or(0));
             let (written, offset) = if input.ole {
                 let written = edit
@@ -670,25 +665,14 @@ impl Pptx {
             if input.axes[2..] != [None; 2] {
                 edit.place_drawing(slide, written.shape_id, input.axes)?;
             }
-            let (target, patch) = edit.commit()?.into_parts();
-            let target = Arc::new(target);
-            let after = self.adopt_eager(Arc::clone(&target));
+            let commit = self.commit_native(source, edit)?;
             let path = Path::from_steps([
                 Step::new("slide").with(Predicate::Index(Position::new(slide))),
                 Step::new("equation").with(Predicate::Index(Position::new(
                     written.index.saturating_add(offset),
                 ))),
             ]);
-            Ok((
-                Commit::new(
-                    after,
-                    source,
-                    Editable::Eager(target),
-                    Proof::Eager(patch),
-                    1,
-                ),
-                path,
-            ))
+            Ok((commit, path))
         }
     }
 
@@ -742,10 +726,7 @@ impl Pptx {
             return Err(unavailable());
         }
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let slide = item.slide as usize;
         #[cfg(feature = "equation")]
         if let Some(content) = input.content.as_ref() {
@@ -763,21 +744,7 @@ impl Pptx {
         if let Some((id, axes)) = place {
             edit.place_drawing(slide, id, axes)?;
         }
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let changed = !patch.is_noop();
-        let after = if changed {
-            self.adopt_eager(Arc::clone(&target))
-        } else {
-            self.clone()
-        };
-        Ok(Some(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            usize::from(changed),
-        )))
+        self.commit_native(source, edit).map(Some)
     }
 
     /// A `remove` of an equation with its shape and picture, or of an OLE
@@ -799,25 +766,14 @@ impl Pptx {
         #[cfg(feature = "equation")]
         {
             let source = self.editable_owner()?;
-            let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-            let mut edit = base
-                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                .map_err(super::write::native_error)?;
+            let mut edit = self.native_edit(&source, limits)?;
             let (slide, ordinal) = (item.slide as usize, item.ordinal as usize);
             match item.content {
                 Content::Omml(_) => edit.remove_equation(slide, ordinal)?,
                 Content::Ole(_) => edit.remove_ole_equation(slide, ordinal)?,
             };
-            let (target, patch) = edit.commit()?.into_parts();
-            let target = Arc::new(target);
-            let after = self.adopt_eager(Arc::clone(&target));
-            Ok(Some(Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            )))
+            let commit = self.commit_native(source, edit)?;
+            Ok(Some(commit))
         }
     }
 }

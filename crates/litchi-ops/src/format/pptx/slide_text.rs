@@ -11,7 +11,7 @@
 use super::node::Item;
 use super::spec::{Kind, PLACEHOLDER_ADD_TABLE, PLACEHOLDER_TYPE, PlaceholderSetter};
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
+use super::write::{Commit, Proof, validate_text};
 use super::{Editable, Nav, Pptx, steps};
 use crate::path::PathArg;
 use crate::registry::Operation;
@@ -156,16 +156,12 @@ impl Pptx {
             .with_suggestion("set the existing title placeholder's text instead"));
         }
         let source = self.editable_owner()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let (inserted, id) =
             edit.add_placeholder_located(slide as usize, kind, text.as_deref().unwrap_or(""))?;
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
-        let published = after
+        let commit = self.commit_native(source, edit)?;
+        let published = commit
+            .after
             .slide_scene(slide as usize)?
             .ok_or_else(|| error(Code::PathNotFound, "the slide is missing"))?;
         let handle = published
@@ -182,17 +178,10 @@ impl Pptx {
             Step::new("slide").with(Predicate::Index(Position::new(slide as usize))),
             Step::new("shape").with(Predicate::Index(Position::new(ordinal))),
         ]);
-        after.verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::Shape, id, 0)?;
+        Ok((commit, path))
     }
 
     pub(super) fn add_notes(
@@ -207,10 +196,7 @@ impl Pptx {
         let values =
             super::write::NotesValues::admit(node.props(), "text", Operation::Add, limits)?;
         let source = self.editable_owner()?;
-        let base = self.eager_base(&source)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let changed = values.stage(&mut edit, slide, node.props())?;
         let (target, patch) = edit.commit()?.into_parts();
         let changed = changed && !patch.is_noop();

@@ -327,9 +327,7 @@ impl Pptx {
             height.unwrap_or(defaults.3),
         );
         let source = self.editable_owner()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native =
-            base.edit_with_options(opened_edit_options(native_snapshot_budget(limits)))?;
+        let mut native = self.native_edit(&source, limits)?;
         let (id, shape, ordinal) =
             native.add_connector(slide, preset.unwrap_or(Preset::StraightConnector1), bounds)?;
         endpoints.attach(&mut native, slide, shape)?;
