@@ -6,6 +6,7 @@
 //! streams its references; the caller-owned raw payload remains authoritative
 //! for the focused order-preserving rewrite.
 
+use litchi_iwa_archive::locality::zip_local_header_length;
 use std::path::Path;
 use std::{collections::HashMap, fmt, path::Component as PathComponent, sync::Arc};
 
@@ -2071,18 +2072,6 @@ fn selected_local_record_preserved(
         before_fields,
         after_fields,
     )
-}
-
-fn zip_local_header_length(record: &[u8]) -> Option<usize> {
-    if record.get(..4)? != b"PK\x03\x04" {
-        return None;
-    }
-    let name_length = usize::from(u16::from_le_bytes(record.get(26..28)?.try_into().ok()?));
-    let extra_length = usize::from(u16::from_le_bytes(record.get(28..30)?.try_into().ok()?));
-    30usize
-        .checked_add(name_length)?
-        .checked_add(extra_length)
-        .filter(|length| *length <= record.len())
 }
 
 fn local_header_fields(record: &[u8]) -> Option<ZipEntryFields> {

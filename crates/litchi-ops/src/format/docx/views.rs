@@ -15,6 +15,7 @@
 //! | text | `[path] text` per paragraph, `[path] [Table: N rows]`, `[path] [Equation] text`; `start`/`end` count listed elements, section breaks included |
 //! | annotated | per run `[path] 「text」 ← style \| format`, `[path] [Image: …] ← style`, `[path] [] <- style \| empty paragraph`, `[path] [Table: R×C]`, `[path] [Equation: "text"] ← display` |
 //! | outline | the counts line, then the heading tree: `├── [N] "text" (style)` |
+//! | forms | per content control and legacy form field `[path] type name value` |
 //! | stats | paragraph, word and character counts, then the style, font and font-size distributions, empty paragraphs and consecutive spaces |
 //!
 //! Departures from OfficeCLI, all from reading local properties only
@@ -38,6 +39,8 @@
     allow(dead_code, reason = "the views are exposed through File::view")
 )]
 
+mod form_list;
+
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::ops::ControlFlow;
@@ -54,6 +57,7 @@ use super::node::{Node, Value};
 use super::props;
 use super::spec::Kind;
 use crate::error::{Code, Error, Result};
+use crate::format::forms;
 use crate::path::navigate::KindSet;
 use crate::view::mode::{Mode, Options};
 
@@ -88,6 +92,7 @@ fn view_to_checked<W: fmt::Write>(
         Mode::Annotated => annotated(docx, options, &mut out),
         Mode::Outline => outline(docx)?.write(&mut out).map_err(sink),
         Mode::Stats => stats(docx)?.write(&mut out).map_err(sink),
+        Mode::Forms => forms::write(form_list::list(docx)?, &mut out).map_err(sink),
         _ => Err(mode.unsupported()),
     }
 }
@@ -117,6 +122,9 @@ fn view_json_checked(docx: &Docx, mode: Mode, options: &Options) -> Result<Json>
         },
         Mode::Outline => Json::Outline(outline(docx)?.json()),
         Mode::Stats => Json::Stats(stats(docx)?.json()),
+        Mode::Forms => Json::Forms {
+            forms: form_list::list(docx)?,
+        },
         _ => return Err(mode.unsupported()),
     })
 }
@@ -971,6 +979,8 @@ pub(crate) enum Json {
     Outline(OutlineJson),
     /// `{"paragraphs","words","totalCharacters",...,"styleDistribution",...}`.
     Stats(StatsJson),
+    /// `{"forms":[{"path","type","name","value","checked"}]}`.
+    Forms { forms: Vec<forms::Form> },
 }
 
 #[derive(Debug, Clone, Serialize)]

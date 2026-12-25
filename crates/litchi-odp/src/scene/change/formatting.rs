@@ -270,7 +270,8 @@ impl Planner<'_> {
                     (Some(self.object(object)?), properties)
                 },
                 Change::SetPageSettings { .. } => continue,
-                Change::InsertStyledTextBox { properties, .. } => (None, properties),
+                Change::InsertStyledTextBox { properties, .. }
+                | Change::InsertConnector { properties, .. } => (None, properties),
                 _ => unreachable!("only styled drawings are deferred"),
             };
             let style = self.prefix(self.scene.prefixes.style.as_ref(), "style")?;
@@ -360,6 +361,11 @@ impl Planner<'_> {
                         graphic,
                     );
                 }
+            } else if let Change::InsertConnector {
+                page, connector, ..
+            } = drawing
+            {
+                self.connector(*page, None, connector, graphic.as_deref())?;
             } else if let Change::InsertStyledTextBox {
                 page,
                 text_box,

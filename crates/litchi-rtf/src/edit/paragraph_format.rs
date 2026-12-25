@@ -59,14 +59,39 @@ impl super::RunTables {
         overrides: &[(usize, super::ParagraphAppearance)],
         options: super::EditOptions,
     ) -> Result<Commit, Error> {
+        self.commit_body_with_tables(
+            paragraphs,
+            runs,
+            overrides,
+            options,
+            super::BodyTables::default(),
+        )
+    }
+
+    /// Populate a blank body with formatted text and interleaved tables.
+    ///
+    /// # Errors
+    /// Refuses invalid table positions and the same inconsistencies as
+    /// [Self::commit_body_with_appearance].
+    pub fn commit_body_with_tables(
+        self,
+        paragraphs: &[(Option<crate::Alignment>, super::ParagraphLayoutPatch)],
+        runs: &[super::RunTextInsertion],
+        overrides: &[(usize, super::ParagraphAppearance)],
+        options: super::EditOptions,
+        tables: super::BodyTables,
+    ) -> Result<Commit, Error> {
         let before = self.source.clone();
         super::ensure_changed_publication_allowed(&before)?;
-        if before.paragraph_count() != 0 || paragraphs.is_empty() {
+        if before.paragraph_count() != 0 || (paragraphs.is_empty() && tables.is_empty()) {
             return Err(Error::unsupported_source(
                 "RTF body creation requires a blank document",
             ));
         }
-        let count = paragraphs.len().saturating_add(runs.len());
+        let count = paragraphs
+            .len()
+            .saturating_add(runs.len())
+            .saturating_add(tables.len());
         before
             .edit_with_options(options)
             .ensure_operation_room_for(count)?;
@@ -140,6 +165,9 @@ impl super::RunTables {
             let mut edit = snapshot.edit_with_options(options);
             edit.insert_body_runs(runs)?;
             snapshot = edit.commit()?.into_package();
+        }
+        if !tables.is_empty() {
+            snapshot = tables.insert(&snapshot, at)?;
         }
         Ok(Commit::new(before, snapshot, count, Vec::new()))
     }

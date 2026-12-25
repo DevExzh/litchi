@@ -1,6 +1,7 @@
 //! Detached composition of ordinary presentation-domain edits.
 
 mod action_extras;
+pub(super) mod animation;
 mod background;
 mod comments;
 mod drawing_order;
@@ -23,6 +24,7 @@ mod text;
 mod theme;
 
 pub use background::BackgroundEdit;
+use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;
 pub use modern_comments::ModernCommentChange;
 pub(crate) use notes::{rewrite_notes_body, verify_notes_text};
@@ -1608,6 +1610,7 @@ impl Edit {
         )?;
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
+        let has_timing = memchr::memmem::rfind(blob, b"timing").is_some();
         let retained_relationships = shape_relationship_ids(&xml, owner.rels())?;
         let mut candidate = self.working.clone();
         let mut dependency_roots = Vec::new();
@@ -1628,6 +1631,9 @@ impl Edit {
         }
         remove_unreferenced_dependencies(&mut candidate, dependency_roots)?;
         self.working = candidate;
+        if has_timing {
+            self.preserve_timing(&selected.part_name);
+        }
         Ok(true)
     }
 
@@ -1856,6 +1862,12 @@ impl Edit {
                 plain,
             )?;
         }
+        let copied_timing = animation::copy(
+            source_owner.blob(),
+            &mut xml,
+            &shape_id_mapping,
+            self.semantic_limits().animations(),
+        )?;
         if plain {
             // Check every copied root and descendant in source order. An ID
             // alone cannot prove the destination still recognizes the text body.
@@ -1887,6 +1899,9 @@ impl Edit {
             .get_part_mut(&destination.part_name)?
             .set_blob(xml);
         self.working = candidate;
+        if copied_timing {
+            self.preserve_timing(&destination.part_name);
+        }
         Ok(shape_id)
     }
 
@@ -3492,26 +3507,7 @@ fn remove_unreferenced_dependencies(package: &mut OpcPackage, roots: Vec<PackURI
             Err(litchi_opc::OpcError::PartNotFound(_)) => continue,
             Err(error) => return Err(error.into()),
         }
-        if package
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-            .any(|relationship| {
-                relationship
-                    .target_partname()
-                    .is_ok_and(|target| target == name)
-            })
-            || package.iter_parts().any(|part| {
-                part.rels()
-                    .iter()
-                    .filter(|relationship| !relationship.is_external())
-                    .any(|relationship| {
-                        relationship
-                            .target_partname()
-                            .is_ok_and(|target| target == name)
-                    })
-            })
-        {
+        if package.inbound(&name).any() {
             continue;
         }
         let dependencies: Vec<_> = package
@@ -4028,7 +4024,7 @@ fn validate_shape_text(text: &str, limits: super::Limits, label: &str) -> Result
             maximum: limits.max_text_bytes(),
         });
     }
-    if !text.chars().all(is_xml_char) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid(format!(
             "opened-presentation {label} contains an invalid XML character"
         )));
@@ -4302,10 +4298,6 @@ fn table_fragment(
     }
     xml.push_str("</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
     Ok(xml)
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 fn plan_transfer(

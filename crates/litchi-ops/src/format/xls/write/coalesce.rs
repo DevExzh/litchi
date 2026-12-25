@@ -25,6 +25,7 @@ pub(crate) use split::Parts;
 #[derive(Debug, Clone)]
 enum Action {
     Set(NativeValue),
+    Rich(super::super::runs::Runs),
     NewRow(layout::LayoutAssignments),
     Merge(Vec<Area>, bool),
     Prefix(Vec<CellTarget>, bool),
@@ -259,6 +260,25 @@ impl Xls {
                 ));
             }
             let changed = match &admitted.assignment {
+                CellAssignment::Runs(runs) if target.present || signed || runs.format.is_some() => {
+                    return Ok(None);
+                },
+                CellAssignment::Runs(runs) => {
+                    // A color absent from this workbook must reach the
+                    // individual handler for warning-mode retries.
+                    if runs.spans.iter().any(|(_, font)| font.color.is_some()) {
+                        let palette = super::super::node::styles(self)?.palette;
+                        if runs
+                            .spans
+                            .iter()
+                            .filter_map(|(_, f)| f.color)
+                            .any(|c| !palette.palette_colors().contains(&c))
+                        {
+                            return Ok(None);
+                        }
+                    }
+                    true
+                },
                 CellAssignment::Value(value) => !target.present || current.as_ref() != Some(value),
                 CellAssignment::Clear => {
                     target.present && current.as_ref() != Some(&NativeValue::Blank)
@@ -269,6 +289,7 @@ impl Xls {
             };
             let action = match admitted.assignment {
                 CellAssignment::Value(value) => Action::Set(value),
+                CellAssignment::Runs(runs) => Action::Rich(runs),
                 CellAssignment::Clear => Action::Clear,
                 CellAssignment::Formula(_) | CellAssignment::Format(_) | CellAssignment::Noop => {
                     return Ok(None);
@@ -511,6 +532,14 @@ impl Run {
                     plan.target.reference.row(),
                 )?
             },
+            Action::Rich(_) => self
+                .edit
+                .insert_cell(
+                    plan.target.sheet,
+                    plan.target.reference,
+                    NativeValue::Text(String::new()),
+                )
+                .map_err(native_edit_error)?,
             Action::Set(value) => {
                 let selector = Selector::Position(Position::new(plan.target.sheet));
                 if plan.target.present {
@@ -623,7 +652,7 @@ impl Run {
         }
         let result = native
             .map_err(native_edit_error)
-            .and_then(|native| finish_commit(&base, native, items.len(), &snapshot_limits))
+            .and_then(|native| publish_values(&base, native, &items, &snapshot_limits))
             .and_then(|commit| {
                 if logical_noop {
                     let staged_snapshot_bytes = commit.snapshot_bytes;
@@ -662,7 +691,11 @@ fn logical_noop(items: &[Item]) -> bool {
             .or_insert_with(|| plan.original.clone());
         let state = final_values.entry(key).or_insert_with(|| original.clone());
         match &plan.action {
-            Action::NewRow(_) | Action::Column(_) | Action::Prefix(..) | Action::Merge(..) => {
+            Action::Rich(_)
+            | Action::NewRow(_)
+            | Action::Column(_)
+            | Action::Prefix(..)
+            | Action::Merge(..) => {
                 return false;
             },
             Action::Set(value) => *state = CellProofState::Present(value.clone()),
@@ -688,6 +721,13 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
                 item.plan.target.reference.row(),
             )?;
         },
+        Action::Rich(_) => edit
+            .insert_cell(
+                item.plan.target.sheet,
+                item.plan.target.reference,
+                NativeValue::Text(String::new()),
+            )
+            .map_err(native_edit_error)?,
         Action::Set(value) => {
             let selector = Selector::Position(Position::new(item.plan.target.sheet));
             if item.plan.target.present {
@@ -721,13 +761,51 @@ fn apply_item(edit: &mut litchi_xls::package::edit::Edit, item: &Item) -> Result
     Ok(())
 }
 
+// The scalar edit makes all missing LabelSst records together. Install
+// their text and fonts before publishing the single reversible patch.
+fn publish_values(
+    base: &Xls,
+    native: litchi_xls::Commit,
+    items: &[Item],
+    limits: &SemanticLimits,
+) -> Result<super::WriteCommit> {
+    let mut cells = Vec::new();
+    let mut key = "runs";
+    for item in items {
+        if let Action::Rich(runs) = &item.plan.action {
+            key = &runs.key;
+            cells.push(litchi_xls::sheet_features::edit::RichCell {
+                sheet: item.plan.target.sheet,
+                cell: item.plan.target.reference,
+                runs: &runs.spans,
+            });
+        }
+    }
+    if cells.is_empty() {
+        return finish_commit(base, native, items.len(), limits);
+    }
+    let mut result = super::super::runs::publish(base, native, &cells, None, key, limits)?;
+    result.operations = items.len();
+    Ok(result)
+}
+
 fn replay(base: &Xls, source: &Package, items: &[Item]) -> Result<Package> {
     base.check_source_for_write()?;
     let mut edit = source.edit().map_err(native_edit_error)?;
     for item in items {
         apply_item(&mut edit, item).map_err(|error| error.with_item(item.index))?;
     }
-    let package = edit.commit().map_err(native_edit_error)?.into_package();
+    let native = edit.commit().map_err(native_edit_error)?;
+    let package = if items
+        .iter()
+        .any(|i| matches!(i.plan.action, Action::Rich(_)))
+    {
+        publish_values(base, native, items, &SemanticLimits::default())?
+            .after
+            .editable_package()?
+    } else {
+        native.into_package()
+    };
     base.check_source_for_write()?;
     Ok(package)
 }

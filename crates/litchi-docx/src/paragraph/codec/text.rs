@@ -19,6 +19,7 @@ use quick_xml::reader::Reader;
 use std::io::Write;
 
 use super::super::model::Paragraph;
+use super::symbol::{is_removed, run_symbol, symbol};
 use super::xml::is_fragment_word_local_name;
 #[cfg(test)]
 use super::xml::is_fragment_word_name;
@@ -33,7 +34,7 @@ const MAX_TEXT_DECODE_CHUNK_BYTES: usize = 4096;
 const MAX_TEXT_REFERENCE_BYTES: usize = 64 * 1024;
 
 pub(crate) fn extract_word_text(xml_bytes: &[u8]) -> Result<String> {
-    collect_word_text::<false, false>(xml_bytes, "", &[])
+    collect_word_text::<false, false>(xml_bytes, "", &[], false)
 }
 
 // Retained semantic owners know their root namespace. Only an unresolved
@@ -43,25 +44,42 @@ pub(crate) fn extract_word_text_with_bindings(
     xml_bytes: &[u8],
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<false, true>(xml_bytes, "", bindings)
+    collect_word_text::<false, true>(xml_bytes, "", bindings, false)
+}
+
+/// [`extract_word_text_with_bindings`] of a run; the symbols of a `removed`
+/// run, one inside a tracked deletion or the source of a move, are left out.
+pub(super) fn extract_run_text(
+    xml_bytes: &[u8],
+    bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
+) -> Result<String> {
+    collect_word_text::<false, true>(xml_bytes, "", bindings, removed)
 }
 
 fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
     xml_bytes: &[u8],
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
 ) -> Result<String> {
     let mut result = String::new();
-    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(xml_bytes, separator, bindings, |chunk| {
-        result
-            .try_reserve(chunk.len())
-            .map_err(|source| Error::Allocation {
-                resource: "Word paragraph text",
-                source,
-            })?;
-        result.push_str(chunk);
-        Ok::<(), Error>(())
-    })?;
+    scan_word_text::<PARAGRAPHS, ROOT_ONLY, _, _>(
+        xml_bytes,
+        separator,
+        bindings,
+        removed,
+        |chunk| {
+            result
+                .try_reserve(chunk.len())
+                .map_err(|source| Error::Allocation {
+                    resource: "Word paragraph text",
+                    source,
+                })?;
+            result.push_str(chunk);
+            Ok::<(), Error>(())
+        },
+    )?;
     Ok(result)
 }
 
@@ -76,7 +94,7 @@ fn collect_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool>(
 /// paragraph texts joined by `separator`; malformed XML fails exactly as
 /// [`extract_word_text`] fails.
 pub(crate) fn extract_word_paragraph_text(xml_bytes: &[u8], separator: &str) -> Result<String> {
-    collect_word_text::<true, false>(xml_bytes, separator, &[])
+    collect_word_text::<true, false>(xml_bytes, separator, &[], false)
 }
 
 /// Visible paragraphs in a fragment whose ancestors may bind more than
@@ -86,7 +104,7 @@ pub(crate) fn extract_word_paragraph_text_with_bindings(
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
 ) -> Result<String> {
-    collect_word_text::<true, true>(xml_bytes, separator, bindings)
+    collect_word_text::<true, true>(xml_bytes, separator, bindings, false)
 }
 
 pub(crate) fn for_each_word_text_chunk<F, E>(
@@ -97,7 +115,7 @@ where
     F: FnMut(&str) -> std::result::Result<(), E>,
     E: From<Error>,
 {
-    scan_word_text::<false, false, F, E>(xml_bytes, "", &[], append)
+    scan_word_text::<false, false, F, E>(xml_bytes, "", &[], false, append)
 }
 
 /// The visible-text scanner behind [`for_each_word_text_chunk`] and
@@ -108,6 +126,7 @@ fn scan_word_text<const PARAGRAPHS: bool, const ROOT_ONLY: bool, F, E>(
     xml_bytes: &[u8],
     separator: &str,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    removed: bool,
     mut append: F,
 ) -> std::result::Result<(), E>
 where
@@ -154,6 +173,8 @@ where
     let mut nodes = 0usize;
     let mut text_depth = None;
     let mut tabs_depth = None;
+    // Depth 0 lies outside the root, so nothing in the fragment ends it.
+    let mut deleted_depth = removed.then_some(0);
     // The element depth of the open top-level `w:p` (0 when none is open,
     // since every element is at depth 1 or more), and whether a paragraph has
     // started; read only with `PARAGRAPHS`. Elements inside an open
@@ -185,11 +206,14 @@ where
                 let (prefix, local) = split_qualified_name(element.name().into_inner());
                 let paragraph = PARAGRAPHS && paragraph_depth == 0 && local == b"p";
                 let character = word_control_character(local);
+                // `w:delText` is no visible text, and neither is a symbol in
+                // the same deletion.
+                let is_symbol = local == b"sym" && deleted_depth.is_none();
                 let discover_prefix =
                     !empty && (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none();
                 let reads_word = paragraph
-                    || (character.is_some() && tabs_depth.is_none())
-                    || (!empty && matches!(local, b"t" | b"tabs"));
+                    || ((character.is_some() || is_symbol) && tabs_depth.is_none())
+                    || (!empty && (matches!(local, b"t" | b"tabs") || is_removed(local)));
                 let is_word = if discover_prefix || reads_word {
                     let namespace = tracker.resolve_prefix_bytes(prefix);
                     if discover_prefix && !matches!(namespace, ResolveResult::Bound(_)) {
@@ -244,10 +268,23 @@ where
                 }
                 if !empty && local == b"tabs" {
                     tabs_depth = Some(depth);
+                } else if !empty && is_removed(local) {
+                    deleted_depth.get_or_insert(depth);
                 } else if !empty && local == b"t" && text_depth.is_none() {
                     text_depth = Some(depth);
                 } else if tabs_depth.is_none()
-                    && let Some(character) = character
+                    && let Some(character) = character.or_else(|| {
+                        let shown = is_symbol.then_some(element)?;
+                        symbol(shown, &|attr| {
+                            let namespace = tracker.resolve_prefix_bytes(attr);
+                            is_fragment_word_local_name(
+                                &namespace,
+                                b"char",
+                                b"char",
+                                &fragment_prefix,
+                            )
+                        })
+                    })
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -270,6 +307,9 @@ where
                 pending_pop = true;
                 if tabs_depth == Some(depth) {
                     tabs_depth = None;
+                }
+                if deleted_depth == Some(depth) {
+                    deleted_depth = None;
                 }
                 // The reader checks end names. At this depth it is closing
                 // exactly the text element that set text_depth.
@@ -912,17 +952,7 @@ fn is_word_control_name(namespace: &ResolveResult<'_>, name: QName<'_>) -> bool 
 }
 
 fn validate_xml_characters(value: &str) -> Result<()> {
-    if value.chars().all(|character| {
-        matches!(
-            character,
-            '\u{9}'
-                | '\u{a}'
-                | '\u{d}'
-                | '\u{20}'..='\u{d7ff}'
-                | '\u{e000}'..='\u{fffd}'
-                | '\u{10000}'..='\u{10ffff}'
-        )
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::InvalidFormat(
@@ -958,6 +988,8 @@ struct SemanticTextParser {
     text_box_depth: Option<usize>,
     text_box_paragraph_depth: Option<usize>,
     tabs_depth: Option<usize>,
+    /// Depth of the outermost open `w:del` or `w:moveFrom`, whose symbols are no visible text.
+    deleted_depth: Option<usize>,
     text_depth: Option<usize>,
     /// Depth of the outermost open foreign `*:t` element (OMML `m:t`,
     /// DrawingML `a:t`). While set, the subtree is opaque: its events are
@@ -1053,6 +1085,12 @@ impl SemanticTextParser {
         if is_word_element(namespace, name, b"tabs") {
             self.tabs_depth = Some(self.budget.depth);
         }
+        if self.deleted_depth.is_none()
+            && (is_word_element(namespace, name, b"del")
+                || is_word_element(namespace, name, b"moveFrom"))
+        {
+            self.deleted_depth = Some(self.budget.depth);
+        }
         if self.tabs_depth.is_none()
             && is_word_control_name(namespace, name)
             && self.paragraph.is_none()
@@ -1095,6 +1133,14 @@ impl SemanticTextParser {
             tolerance.record(TextDefect::SkippedForeignMarkup, element_offset);
             self.foreign_text_depth = Some(self.budget.depth);
             return Ok(());
+        }
+        if self.tabs_depth.is_none()
+            && self.deleted_depth.is_none()
+            && self.paragraph.is_some()
+            && is_word_element(namespace, name, b"sym")
+            && let Some(c) = run_symbol(element)
+        {
+            self.append_control(c)?;
         }
         if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             let character = if is_word_element(namespace, name, b"tab") {
@@ -1152,6 +1198,14 @@ impl SemanticTextParser {
                     "semantic DOCX w:t appears outside a paragraph".into(),
                 )));
             }
+        } else if self.tabs_depth.is_none()
+            && self.deleted_depth.is_none()
+            && self.paragraph.is_some()
+            && is_word_element(namespace, name, b"sym")
+            && let Some(c) = run_symbol(element)
+        {
+            self.append_control(c)
+                .map_err(SemanticTextFailure::Document)?;
         } else if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             if self.paragraph.is_none() {
                 return Err(SemanticTextFailure::Document(Error::InvalidFormat(
@@ -1184,6 +1238,9 @@ impl SemanticTextParser {
         let name = element.name();
         if self.tabs_depth == Some(self.budget.depth) {
             self.tabs_depth = None;
+        }
+        if self.deleted_depth == Some(self.budget.depth) {
+            self.deleted_depth = None;
         }
         if self.text_box_depth == Some(self.budget.depth) {
             self.text_box_depth = None;
@@ -1518,6 +1575,32 @@ fn word_special_character(
     }
 }
 
+/// The character of a `w:sym` for the differential oracles, resolved with
+/// quick-xml's own resolver.
+#[cfg(test)]
+#[expect(
+    clippy::ref_option,
+    clippy::option_option,
+    reason = "the differential oracle uses the original fragment-prefix representation"
+)]
+fn oracle_symbol(
+    resolver: &quick_xml::name::NamespaceResolver,
+    namespace: &ResolveResult<'_>,
+    element: &quick_xml::events::BytesStart<'_>,
+    fragment_prefix: &Option<Option<Vec<u8>>>,
+) -> Option<char> {
+    if !is_fragment_word_name(namespace, element.name(), b"sym", fragment_prefix) {
+        return None;
+    }
+    symbol(element, &|prefix| {
+        let mut name = prefix.map_or_else(Vec::new, |prefix| [prefix, b":"].concat());
+        name.extend_from_slice(b"char");
+        let name = QName(&name);
+        let (namespace, _) = resolver.resolve_element(name);
+        is_fragment_word_name(&namespace, name, b"char", fragment_prefix)
+    })
+}
+
 impl Paragraph {
     /// Get the text content of this paragraph.
     ///
@@ -1556,6 +1639,7 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut nodes = 0usize;
     let mut text_depth = None;
     let mut tabs_depth = None;
+    let mut deleted_depth = None;
 
     loop {
         let event = reader
@@ -1604,6 +1688,13 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
                     tabs_depth = Some(depth);
                 }
+                if deleted_depth.is_none()
+                    && [&b"del"[..], b"moveFrom"].iter().any(|local| {
+                        is_fragment_word_name(&namespace, element.name(), local, &fragment_prefix)
+                    })
+                {
+                    deleted_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1611,6 +1702,11 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 } else if tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
+                            .or_else(|| {
+                                let resolver = reader.resolver();
+                                let shown = deleted_depth.is_none().then_some(&element)?;
+                                oracle_symbol(resolver, &namespace, shown, &fragment_prefix)
+                            })
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -1628,6 +1724,11 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 if tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
+                            .or_else(|| {
+                                let resolver = reader.resolver();
+                                let shown = deleted_depth.is_none().then_some(&element)?;
+                                oracle_symbol(resolver, &namespace, shown, &fragment_prefix)
+                            })
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -1648,6 +1749,9 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
             Event::End(element) => {
                 if tabs_depth == Some(depth) {
                     tabs_depth = None;
+                }
+                if deleted_depth == Some(depth) {
+                    deleted_depth = None;
                 }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
@@ -1687,11 +1791,13 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut nodes = 0usize;
     let mut text_depth = None;
     let mut tabs_depth = None;
+    let mut deleted_depth = None;
 
     loop {
-        let (namespace, event) = reader
-            .read_resolved_event()
+        let event = reader
+            .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        let (namespace, event) = reader.resolver().resolve_event(event);
 
         if fragment_prefix.is_none()
             && let Event::Start(element) = &event
@@ -1726,6 +1832,13 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
                     tabs_depth = Some(depth);
                 }
+                if deleted_depth.is_none()
+                    && [&b"del"[..], b"moveFrom"].iter().any(|local| {
+                        is_fragment_word_name(&namespace, element.name(), local, &fragment_prefix)
+                    })
+                {
+                    deleted_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1733,6 +1846,11 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 } else if tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
+                            .or_else(|| {
+                                let resolver = reader.resolver();
+                                let shown = deleted_depth.is_none().then_some(&element)?;
+                                oracle_symbol(resolver, &namespace, shown, &fragment_prefix)
+                            })
                 {
                     result.push(character);
                 }
@@ -1749,6 +1867,11 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 if tabs_depth.is_none()
                     && let Some(character) =
                         word_special_character(&namespace, element.name(), &fragment_prefix)
+                            .or_else(|| {
+                                let resolver = reader.resolver();
+                                let shown = deleted_depth.is_none().then_some(&element)?;
+                                oracle_symbol(resolver, &namespace, shown, &fragment_prefix)
+                            })
                 {
                     result.push(character);
                 }
@@ -1773,6 +1896,9 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
             Event::End(element) => {
                 if tabs_depth == Some(depth) {
                     tabs_depth = None;
+                }
+                if deleted_depth == Some(depth) {
+                    deleted_depth = None;
                 }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)

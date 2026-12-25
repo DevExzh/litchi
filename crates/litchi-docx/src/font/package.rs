@@ -230,11 +230,14 @@ pub(crate) fn put_checked(
         None => next_named_relationship_id(package.get_part(&main_name)?, "rIdTable")?,
     };
     if let Some(existing) = &old_table_name {
-        let replaced = old_table_relationship_id
-            .iter()
-            .cloned()
-            .collect::<HashSet<_>>();
-        if has_inbound_outside_relationships(package, existing, &main_name, &replaced)? {
+        if package
+            .inbound(existing)
+            .excluding(litchi_opc::Exclude::Relationship(
+                &main_name,
+                &table_relationship_id,
+            ))
+            .try_any()?
+        {
             return Err(invalid(format!(
                 "shared font-table part '{existing}' cannot be overwritten"
             )));
@@ -337,13 +340,14 @@ pub(crate) fn put_checked(
                 }
                 if part.blob() != data.as_slice()
                     && old_table_name.as_ref().is_some_and(|table| {
-                        has_inbound_outside_relationships(
-                            package,
-                            &uri,
-                            table,
-                            &old_relationship_ids,
-                        )
-                        .unwrap_or(true)
+                        package
+                            .inbound(&uri)
+                            .excluding(litchi_opc::Exclude::Relationships(
+                                table,
+                                &old_relationship_ids,
+                            ))
+                            .try_any()
+                            .unwrap_or(true)
                     })
                 {
                     return Err(invalid(format!(
@@ -423,7 +427,7 @@ pub(crate) fn put_checked(
         .map(ToString::to_string)
         .collect::<HashSet<_>>();
     for uri in old_part_uris {
-        if !retained.contains(uri.as_str()) && !part_is_referenced(package, &uri)? {
+        if !retained.contains(uri.as_str()) && !package.inbound(&uri).try_any()? {
             package.remove_part(&uri);
         }
     }
@@ -481,18 +485,14 @@ fn remove_graph(
             "font table with unknown outbound relationships cannot be removed safely",
         ));
     }
-    let font_relationship_ids = table_part
-        .rels()
-        .iter()
-        .map(|relationship| relationship.r_id().to_owned())
-        .collect::<HashSet<_>>();
-    let replaced_table_relationship = HashSet::from([table_relationship_id.to_owned()]);
-    if has_inbound_outside_relationships(
-        package,
-        table_name,
-        main_name,
-        &replaced_table_relationship,
-    )? {
+    if package
+        .inbound(table_name)
+        .excluding(litchi_opc::Exclude::Relationship(
+            main_name,
+            table_relationship_id,
+        ))
+        .try_any()?
+    {
         return Err(invalid(format!(
             "shared font-table part '{table_name}' cannot be removed"
         )));
@@ -508,7 +508,11 @@ fn remove_graph(
     let mut resources_to_remove = Vec::with_capacity(resource_names.len());
     for name in resource_names {
         let uri = PackURI::new(name).map_err(Error::Uri)?;
-        if !has_inbound_outside_relationships(package, &uri, table_name, &font_relationship_ids)? {
+        if !package
+            .inbound(&uri)
+            .excluding(litchi_opc::Exclude::Owners(&[table_name]))
+            .try_any()?
+        {
             resources_to_remove.push(uri);
         }
     }
@@ -807,68 +811,12 @@ fn reject_orphan_font_parts(package: &OpcPackage, targets: &HashSet<String>) -> 
     for part in package.iter_parts() {
         if (part.content_type() == FONT_CT || part.partname().as_str().starts_with("/word/fonts/"))
             && !targets.contains(part.partname().as_str())
-            && !part_is_referenced(package, part.partname())?
+            && !package.inbound(part.partname()).try_any()?
         {
             return Err(invalid(format!("orphan font part '{}'", part.partname())));
         }
     }
     Ok(())
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == *target {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
-fn has_inbound_outside_relationships(
-    package: &OpcPackage,
-    target: &PackURI,
-    table: &PackURI,
-    replaced_relationships: &HashSet<String>,
-) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == *target
-                && (part.partname() != table
-                    || !replaced_relationships.contains(relationship.r_id()))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn validate_all_internal_relationship_targets(package: &OpcPackage) -> Result<()> {

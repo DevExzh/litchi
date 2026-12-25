@@ -59,7 +59,7 @@ pub use producer_paragraphs::appearance::{LineRule, ParagraphAppearance};
 pub use resources::RunTables;
 pub use run_format::{RunFormatPatch, Script};
 use run_format::{byte_offsets, run_transport, slot};
-pub use table::{TableFormat, TableTarget};
+pub use table::{BodyTables, TableChange, TableFormat, TableTarget};
 pub use transfer::TransferPlan;
 
 /// Finite step and retained-weight bounds for [`History`].
@@ -139,7 +139,11 @@ impl History {
 
 mod limits;
 pub use limits::{EditOptions, SemanticLimitKind, SemanticLimits, SemanticLimitsBuilder};
-pub use marks::{SectionValue, picture::PicturePatch};
+pub use marks::{
+    SectionValue,
+    inline::{InlineChange, InlineKind, InlineObject, InlinePlace, InlinePlaces},
+    picture::PicturePatch,
+};
 
 /// Exact bytes inserted for a raw ordinary-paragraph split.
 const PARAGRAPH_SPLIT_BYTES: &[u8] = br"\par ";

@@ -65,6 +65,18 @@ impl Document {
     pub fn text_boxes(&self) -> Result<Vec<crate::textbox::TextBox>> {
         crate::textbox::load_text_boxes(self.part.xml_bytes())
     }
+
+    /// The boxes of [`Self::text_boxes`], each with its story.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the drawing markup is malformed.
+    pub fn text_box_stories(
+        &self,
+    ) -> Result<Vec<(crate::textbox::TextBox, Option<crate::textbox::Story>)>> {
+        crate::textbox::load_with_stories(self.part.xml())
+    }
+
     /// Get all headers in the document.
     ///
     /// Returns header stories in `WordprocessingML` section-reference order.

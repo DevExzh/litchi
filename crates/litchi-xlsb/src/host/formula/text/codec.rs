@@ -7,8 +7,9 @@
 
 //! XLSB formula-text token codec.
 
-use super::super::{ArrayValue, BinaryOperator, Error, Result, UnaryOperator, ptg_types};
+use super::super::{ArrayValue, Error, Result, ptg_types};
 use super::ast::CompileExpr;
+use super::builtin::BuiltinFunction;
 use super::compiler::Compiler;
 use super::model::FormulaEncoding;
 use super::references::{
@@ -50,13 +51,8 @@ impl<'a> Compiler<'a> {
                 output.push(ptg_types::PTG_ERR);
                 output.push(*error);
             },
-            CompileExpr::MissingArg => output.push(ptg_types::PTG_MISSING_ARG),
-            CompileExpr::Parenthesized(expression) => {
-                Self::emit(expression, output, extra, encoding)?;
-                output.push(ptg_types::PTG_PAREN);
-            },
             CompileExpr::Array { rows, cols, values } => {
-                if matches!(encoding, FormulaEncoding::Shared { .. }) {
+                if matches!(encoding, FormulaEncoding::Offset { shared: true, .. }) {
                     return Err(Error::InvalidFormula(
                         "shared formulas cannot contain PtgArray",
                     ));
@@ -90,9 +86,9 @@ impl<'a> Compiler<'a> {
             },
             CompileExpr::Ref(reference) => match encoding {
                 FormulaEncoding::Cell => emit_reference(output, 0x44, *reference),
-                FormulaEncoding::Shared { base_row, base_col } => {
-                    emit_shared_reference(output, 0x4C, *reference, base_row, base_col)?
-                },
+                FormulaEncoding::Offset {
+                    base_row, base_col, ..
+                } => emit_shared_reference(output, 0x4C, *reference, base_row, base_col)?,
             },
             CompileExpr::Area(first, last) => {
                 match encoding {
@@ -103,7 +99,9 @@ impl<'a> Compiler<'a> {
                         output.extend_from_slice(&reference_column_bits(*first).to_le_bytes());
                         output.extend_from_slice(&reference_column_bits(*last).to_le_bytes());
                     },
-                    FormulaEncoding::Shared { base_row, base_col } => {
+                    FormulaEncoding::Offset {
+                        base_row, base_col, ..
+                    } => {
                         output.push(0x2D); // PtgAreaN, REFERENCE class
                         let (first_row, first_col) =
                             encode_shared_reference(*first, base_row, base_col)?;
@@ -141,115 +139,70 @@ impl<'a> Compiler<'a> {
                 output.extend_from_slice(&token);
                 extra.extend_from_slice(&payload);
             },
-            CompileExpr::Unary(operator, operand) => {
-                Self::emit(operand, output, extra, encoding)?;
-                output.push(match operator {
-                    UnaryOperator::Plus => ptg_types::PTG_UPLUS,
-                    UnaryOperator::Minus => ptg_types::PTG_UMINUS,
-                    UnaryOperator::Percent => ptg_types::PTG_PERCENT,
-                });
-            },
-            CompileExpr::Binary(operator, left, right) => {
-                Self::emit(left, output, extra, encoding)?;
-                Self::emit(right, output, extra, encoding)?;
-                output.push(match operator {
-                    BinaryOperator::Add => ptg_types::PTG_ADD,
-                    BinaryOperator::Subtract => ptg_types::PTG_SUB,
-                    BinaryOperator::Multiply => ptg_types::PTG_MUL,
-                    BinaryOperator::Divide => ptg_types::PTG_DIV,
-                    BinaryOperator::Power => ptg_types::PTG_POWER,
-                    BinaryOperator::Concat => ptg_types::PTG_CONCAT,
-                    BinaryOperator::LessThan => ptg_types::PTG_LT,
-                    BinaryOperator::LessEqual => ptg_types::PTG_LE,
-                    BinaryOperator::Equal => ptg_types::PTG_EQ,
-                    BinaryOperator::GreaterEqual => ptg_types::PTG_GE,
-                    BinaryOperator::GreaterThan => ptg_types::PTG_GT,
-                    BinaryOperator::NotEqual => ptg_types::PTG_NE,
-                    BinaryOperator::Intersection => ptg_types::PTG_ISECT,
-                    BinaryOperator::Union => ptg_types::PTG_UNION,
-                    BinaryOperator::Range => ptg_types::PTG_RANGE,
-                });
-            },
-            CompileExpr::Function(function, arguments) => {
-                if function.index == 1 {
-                    return Self::emit_if(arguments, output, extra, encoding);
-                }
-                if function.index == 100 {
-                    return Self::emit_choose(arguments, output, extra, encoding);
-                }
-                if function.index == 480 {
-                    return Self::emit_iferror(arguments, output, extra, encoding);
-                }
-                for argument in arguments {
-                    Self::emit(argument, output, extra, encoding)?;
-                }
-                if function.min_args == function.max_args {
-                    output.push(0x41); // PtgFunc, VALUE class
-                    output.extend_from_slice(&function.index.to_le_bytes());
-                } else {
-                    output.push(0x42); // PtgFuncVar, VALUE class
-                    output.push(arguments.len() as u8);
-                    output.extend_from_slice(&function.index.to_le_bytes());
-                }
-            },
+            CompileExpr::Function(_) => return Err(Error::InvalidFormula("expected operand")),
         }
         Ok(())
     }
 
-    fn emit_if(
-        arguments: &[CompileExpr],
+    // Argument ends are offsets into the emitted stream. Only the branching
+    // functions need attributes inserted between their argument tokens.
+    pub(super) fn emit_call(
+        function: BuiltinFunction,
+        ends: &[usize],
         output: &mut Vec<u8>,
-        extra: &mut Vec<u8>,
-        encoding: FormulaEncoding,
     ) -> Result<()> {
-        debug_assert!(matches!(arguments.len(), 2 | 3));
-        Self::emit(&arguments[0], output, extra, encoding)?;
-        let attr_if = append_attribute(output, 0x02, 0);
-        Self::emit(&arguments[1], output, extra, encoding)?;
-        let goto_true = append_attribute(output, 0x08, 0);
-        let goto_false = if arguments.len() == 3 {
-            Self::emit(&arguments[2], output, extra, encoding)?;
-            Some(append_attribute(output, 0x08, 0))
+        let count = u8::try_from(ends.len())
+            .map_err(|_| Error::InvalidFormula("has more than 255 arguments"))?;
+        if !function.accepts_arg_count(count) {
+            return Err(Error::InvalidFormula("does not accept arguments (range)"));
+        }
+        if matches!(function.index, 1 | 100 | 480) {
+            let start = ends[0];
+            let branches = output.split_off(start);
+            let arguments = ends
+                .windows(2)
+                .map(|pair| &branches[pair[0] - start..pair[1] - start]);
+            if function.index == 100 {
+                return Self::emit_choose(arguments, output, count);
+            }
+            let selector = if function.index == 1 { 0x02 } else { 0x80 };
+            let attr = append_attribute(output, selector, 0);
+            let mut first = 0;
+            let mut last = 0;
+            for (i, argument) in arguments.enumerate() {
+                output.extend_from_slice(argument);
+                last = append_attribute(output, 0x08, 0);
+                if i == 0 {
+                    first = last;
+                }
+            }
+            if function.index == 1 {
+                output.extend_from_slice(&[0x42, count, 0x01, 0x00]);
+            } else {
+                output.extend_from_slice(&[0x41, 0xE0, 0x01]);
+            }
+            patch_attribute_offset(output, attr, first - attr)?;
+            patch_skip_to_end(output, first)?;
+            if first != last {
+                patch_skip_to_end(output, last)?;
+            }
         } else {
-            None
-        };
-        output.extend_from_slice(&[0x42, arguments.len() as u8, 0x01, 0x00]);
-
-        patch_attribute_offset(output, attr_if, goto_true + 4 - (attr_if + 4))?;
-        patch_skip_to_end(output, goto_true)?;
-        if let Some(position) = goto_false {
-            patch_skip_to_end(output, position)?;
+            if function.min_args == function.max_args {
+                output.push(0x41); // PtgFunc, VALUE class
+            } else {
+                output.extend_from_slice(&[0x42, count]); // PtgFuncVar, VALUE class
+            }
+            output.extend_from_slice(&function.index.to_le_bytes());
         }
         Ok(())
     }
 
-    fn emit_iferror(
-        arguments: &[CompileExpr],
+    fn emit_choose<'b>(
+        arguments: impl Iterator<Item = &'b [u8]>,
         output: &mut Vec<u8>,
-        extra: &mut Vec<u8>,
-        encoding: FormulaEncoding,
+        count: u8,
     ) -> Result<()> {
-        debug_assert_eq!(arguments.len(), 2);
-        Self::emit(&arguments[0], output, extra, encoding)?;
-        let attr_if_error = append_attribute(output, 0x80, 0);
-        Self::emit(&arguments[1], output, extra, encoding)?;
-        let goto = append_attribute(output, 0x08, 0);
-        output.extend_from_slice(&[0x41, 0xE0, 0x01]);
-
-        patch_attribute_offset(output, attr_if_error, goto + 4 - (attr_if_error + 4))?;
-        patch_skip_to_end(output, goto)?;
-        Ok(())
-    }
-
-    fn emit_choose(
-        arguments: &[CompileExpr],
-        output: &mut Vec<u8>,
-        extra: &mut Vec<u8>,
-        encoding: FormulaEncoding,
-    ) -> Result<()> {
-        debug_assert!((2..=255).contains(&arguments.len()));
-        Self::emit(&arguments[0], output, extra, encoding)?;
-        let choice_count = arguments.len() - 1;
+        let choice_count = usize::from(count) - 1;
         let attr_choose = output.len();
         output.extend_from_slice(&[ptg_types::PTG_ATTR, 0x04]);
         output.extend_from_slice(&(choice_count as u16).to_le_bytes());
@@ -263,8 +216,8 @@ impl<'a> Compiler<'a> {
         )?;
 
         let mut gotos = Vec::with_capacity(choice_count);
-        for (index, argument) in arguments[1..].iter().enumerate() {
-            Self::emit(argument, output, extra, encoding)?;
+        for (index, argument) in arguments.enumerate() {
+            output.extend_from_slice(argument);
             gotos.push(append_attribute(output, 0x08, 0));
             let cumulative = output.len() - (attr_choose + attr_size);
             patch_u16(
@@ -274,7 +227,7 @@ impl<'a> Compiler<'a> {
                 "PtgAttrChoose branch offset",
             )?;
         }
-        output.extend_from_slice(&[0x42, arguments.len() as u8, 0x64, 0x00]);
+        output.extend_from_slice(&[0x42, count, 0x64, 0x00]);
         for goto in gotos {
             patch_skip_to_end(output, goto)?;
         }

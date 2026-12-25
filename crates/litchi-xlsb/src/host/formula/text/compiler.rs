@@ -1,6 +1,6 @@
 //! Public formula-text compiler facade implementation.
 
-use super::super::{Error, MAX_CELL_FORMULA_BYTES, ParsedFormula, Result};
+use super::super::{Error, ParsedFormula, Result};
 use super::model::{CompilationContext, FormulaEncoding};
 
 /// Compiles standards-defined Excel formula text to XLSB RPN tokens.
@@ -54,7 +54,30 @@ impl<'a> Compiler<'a> {
         }
         Self::compile_with_encoding(
             formula,
-            FormulaEncoding::Shared { base_row, base_col },
+            FormulaEncoding::Offset {
+                base_row,
+                base_col,
+                shared: true,
+            },
+            context,
+        )
+    }
+
+    /// Validation operands use offsets from the first target, but unlike
+    /// shared cell formulas they can contain array constants.
+    pub(crate) fn compile_validation(
+        formula: &'a str,
+        base_row: u32,
+        base_col: u32,
+        context: Option<&'a CompilationContext<'a>>,
+    ) -> Result<ParsedFormula> {
+        Self::compile_with_encoding(
+            formula,
+            FormulaEncoding::Offset {
+                base_row,
+                base_col,
+                shared: false,
+            },
             context,
         )
     }
@@ -73,19 +96,20 @@ impl<'a> Compiler<'a> {
             offset: 0,
             context,
         };
-        let expression = compiler.parse_comparison()?;
-        compiler.skip_spaces();
-        if compiler.offset != compiler.input.len() {
-            return Err(compiler.error("unexpected trailing input"));
+        if let Some(formula) = compiler.compile_rpn(encoding, false)? {
+            return Ok(formula);
         }
-
-        let mut rgce = Vec::new();
-        let mut rgcb = Vec::new();
-        Self::emit(&expression, &mut rgce, &mut rgcb, encoding)?;
-        if rgce.len() > MAX_CELL_FORMULA_BYTES {
-            return Err(Error::InvalidFormula("compiled formula is bytes; maximum"));
+        // The reader groups each operation for display. Near the wire limit
+        // these extra PtgParen tokens alone can prevent replay.
+        if input.contains('(') {
+            compiler.offset = 0;
+            if let Some(formula) = compiler.compile_rpn(encoding, true)? {
+                return Ok(formula);
+            }
         }
-        Ok(ParsedFormula { rgce, rgcb })
+        Err(Error::InvalidFormula(
+            "formula exceeds the XLSB token limit",
+        ))
     }
 }
 
@@ -113,5 +137,44 @@ fn powers_associate_left_and_signs_bind_before_percent() {
             expected,
             "{text}"
         );
+    }
+}
+
+#[test]
+fn deep_formulas_are_limited_by_the_encoded_length() {
+    for (prefix, suffix, token_bytes) in [
+        ("(", ")", 1),
+        ("SUM(", ")", 4),
+        ("-", "", 1),
+        ("", "%", 1),
+        ("1+", "", 4),
+    ] {
+        let formula = |n| format!("{}1{}", prefix.repeat(n), suffix.repeat(n));
+        assert_eq!(
+            Compiler::compile(&formula(4000)).unwrap().rgce.len(),
+            3 + token_bytes * 4000
+        );
+        assert!(matches!(
+            Compiler::compile(&formula(100_000)),
+            Err(Error::InvalidFormula(_))
+        ));
+    }
+}
+
+#[test]
+fn displayed_grouping_still_fits_the_original_token_budget() {
+    use crate::formula::{Compiler as Display, Parser};
+
+    for text in [
+        "1+".repeat(4000) + "1",
+        "-".repeat(9000) + "1",
+        "1".to_owned() + &"%".repeat(9000),
+    ] {
+        let original = Compiler::compile(&text).unwrap();
+        let tokens = Parser::new(&original.rgce, crate::raw::Limits::DEFAULT)
+            .parse()
+            .unwrap();
+        let rendered = Display::try_tokens_to_string(&tokens).unwrap();
+        assert_eq!(Compiler::compile(&rendered).unwrap(), original);
     }
 }

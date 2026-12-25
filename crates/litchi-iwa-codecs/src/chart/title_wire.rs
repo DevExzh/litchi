@@ -4,6 +4,7 @@
 )]
 
 use super::{Budget, DecodeError, DecodeErrorKind, DecodeLimit};
+use crate::input::{StrictValue, take_varint};
 
 pub(super) fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
     match value {
@@ -11,15 +12,6 @@ pub(super) fn require_canonical_bool(value: u64) -> Result<bool, DecodeError> {
         1 => Ok(true),
         _ => Err(DecodeError::noncanonical("bool scalar is not zero or one")),
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum StrictValue<'source> {
-    Varint(u64),
-    Fixed64,
-    LengthDelimited(&'source [u8]),
-    Group,
-    Fixed32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -93,35 +85,14 @@ pub(super) fn parse_strict_field<'source>(
         return Err(DecodeError::noncanonical("protobuf field key"));
     }
     budget.field()?;
-    let raw_tag =
-        u32::try_from(encoded_tag).map_err(|_error| buffa::DecodeError::InvalidFieldNumber)?;
-    let field_number = raw_tag >> 3;
-    if field_number == 0 || field_number > buffa::encoding::MAX_FIELD_NUMBER {
-        return Err(buffa::DecodeError::InvalidFieldNumber.into());
-    }
-    let raw_wire_type = raw_tag & 7;
-    let wire_type = buffa::encoding::WireType::from_u32(raw_wire_type)?;
-    let value = match wire_type {
-        buffa::encoding::WireType::Varint => {
-            let (value, canonical) = take_varint(source)?;
-            if !canonical {
-                return Err(DecodeError::noncanonical("protobuf varint value"));
-            }
-            StrictValue::Varint(value)
-        },
-        buffa::encoding::WireType::Fixed64 => {
-            take_exact(source, 8)?;
-            StrictValue::Fixed64
-        },
-        buffa::encoding::WireType::LengthDelimited => {
-            let (encoded_length, canonical) = take_varint(source)?;
-            if !canonical {
-                return Err(DecodeError::noncanonical("length-delimited size"));
-            }
-            let length = usize::try_from(encoded_length)
-                .map_err(|_error| buffa::DecodeError::MessageTooLarge)?;
-            StrictValue::LengthDelimited(take_exact(source, length)?)
-        },
+    let crate::input::Field {
+        number: field_number,
+        wire_type,
+        value,
+        ..
+    } = crate::input::parse_strict_field(source, encoded_tag, crate::input::Canonicality::Strict)
+        .map_err(|error| error.into_codec(DecodeError::noncanonical))?;
+    match wire_type {
         buffa::encoding::WireType::StartGroup => {
             let child_depth = depth.checked_add(1).ok_or(DecodeError {
                 kind: DecodeErrorKind::Resource(DecodeLimit::Nesting {
@@ -133,15 +104,10 @@ pub(super) fn parse_strict_field<'source>(
             // its child depth before scanning the first child/end tag.
             budget.observe_depth(child_depth)?;
             skip_strict_group(source, field_number, child_depth, budget)?;
-            StrictValue::Group
         },
         buffa::encoding::WireType::EndGroup => return Ok(Some(ParseItem::EndGroup(field_number))),
-        buffa::encoding::WireType::Fixed32 => {
-            take_exact(source, 4)?;
-            StrictValue::Fixed32
-        },
-        _ => return Err(buffa::DecodeError::InvalidWireType(raw_wire_type).into()),
-    };
+        _ => {},
+    }
     Ok(Some(ParseItem::Field(StrictField {
         number: field_number,
         wire_type,
@@ -165,45 +131,4 @@ fn skip_strict_group(
             None => return Err(buffa::DecodeError::UnexpectedEof.into()),
         }
     }
-}
-
-fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original
-            .get(index)
-            .ok_or(buffa::DecodeError::UnexpectedEof)?;
-        if index == 9 && byte > 1 {
-            return Err(buffa::DecodeError::VarintTooLong.into());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *source = &original[consumed..];
-            return Ok((value, canonical_varint_len(value) == consumed));
-        }
-    }
-    Err(buffa::DecodeError::VarintTooLong.into())
-}
-
-fn canonical_varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
-fn take_exact<'source>(
-    source: &mut &'source [u8],
-    length: usize,
-) -> Result<&'source [u8], DecodeError> {
-    if source.len() < length {
-        return Err(buffa::DecodeError::UnexpectedEof.into());
-    }
-    let (selected, remaining) = source.split_at(length);
-    *source = remaining;
-    Ok(selected)
 }

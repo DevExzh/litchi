@@ -42,7 +42,7 @@ pub(super) fn set_cells_with_limits(
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
     if spec::has_link(props) {
-        let targets = resolve_cell_targets(file, &target, limits, None)?;
+        let targets = resolve_cell_targets(file, &target, limits, None, super::Nav::new(file))?;
         let [cell] = targets.as_slice() else {
             return Err(
                 Error::new(Code::InvalidArgument, "a hyperlink edit needs one cell")
@@ -51,12 +51,33 @@ pub(super) fn set_cells_with_limits(
         };
         return file.set_cell_link(cell.sheet, cell.reference, props, limits);
     }
-    let plan = admit_cell_property(props, limits)?;
+    let range_path = target
+        .path()
+        .and_then(|p| p.path().steps().last())
+        .is_some_and(|s| s.name().contains(':'));
+    let plan = admit_cell_property(props, limits).map_err(|e| {
+        if range_path
+            && let Some(name) = e.property_wire()
+            && let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(name))
+        {
+            return e.with_property_wire(key.as_str());
+        }
+        e
+    })?;
     let expression = match &plan.assignment {
         CellAssignment::Formula(text) => Some(text.as_str()),
         _ => None,
     };
-    let targets = resolve_cell_targets(file, &target, limits, expression)?;
+    // Range formatting needs coordinates only. The native XF writer already
+    // locates the target cells, including any packed blanks, in one pass.
+    let range_format = range_path
+        && matches!(&plan.assignment, CellAssignment::Format(c) if c.format.quote_prefix.is_none());
+    let nav = if range_format {
+        super::Nav::coordinates(file)
+    } else {
+        super::Nav::new(file)
+    };
+    let targets = resolve_cell_targets(file, &target, limits, expression, nav)?;
     let staged = targets
         .len()
         .checked_mul(plan.staged_bytes)
@@ -77,20 +98,31 @@ pub(super) fn set_cells_with_limits(
         file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
         if change.number_format.is_some() || change.font != Default::default() {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-            return file.set_appearance(&cells, change, limits);
+            return file.set_appearance(&cells, change, limits).map_err(|e| {
+                if range_format {
+                    range_error(e, props)
+                } else {
+                    e
+                }
+            });
         }
         if change.format.quote_prefix.is_some() {
             return super::prefix::set(file, &targets, change, limits);
         }
         // Large sets of stored cells can use the same XF remap as a font
         // change. Keep the scalar path for layouts it cannot represent.
-        if targets.len() > 4096
-            && change.format.fill_foreground.is_some()
-            && targets.iter().all(|cell| cell.present)
+        if range_format
+            || (targets.len() > 4096
+                && change.format.fill_foreground.is_some()
+                && targets.iter().all(|cell| cell.present))
         {
             let cells: Vec<_> = targets.iter().map(|t| (t.sheet, t.reference)).collect();
-            if let Ok(commit) = file.set_appearance(&cells, change, limits) {
-                return Ok(commit);
+            match file.set_appearance(&cells, change, limits) {
+                Ok(commit) => return Ok(commit),
+                Err(e) if range_format && e.property_wire() == Some("fill") => {
+                    return Err(range_error(e, props));
+                },
+                Err(_) => {},
             }
         }
         let native = format_cells(file, &targets, false, change, limits)?;
@@ -101,6 +133,57 @@ pub(super) fn set_cells_with_limits(
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
         .edit()
         .map_err(native_edit_error)?;
+    if let CellAssignment::Runs(runs) = &plan.assignment {
+        if runs.format.is_none()
+            && let Some(path) = target.path()
+        {
+            let node = crate::path::resolve::get(&super::Nav::new(file), path)?;
+            // Excel can omit the first marker for an inherited font.
+            // Compare the admitted spans before rebuilding that encoding.
+            if node.has_runs()
+                && let Some(current) = super::super::runs::json(file, node.cell_state()?, None)
+                && (props.as_slice()[0].1.as_text() == Some(current.as_str())
+                    || super::super::runs::Runs::parse("runs", &current, limits)
+                        .is_ok_and(|original| original.spans == runs.spans))
+            {
+                return no_op(file, limits);
+            }
+        }
+        let [target] = targets.as_slice() else {
+            return Err(
+                Error::new(Code::UnsupportedProperty, "set runs on one XLS cell")
+                    .with_property_wire(&runs.key),
+            );
+        };
+        let sheet = target.sheet;
+        let cell = target.reference;
+        let empty = NativeValue::Text(String::new());
+        if !target.present {
+            edit.insert_cell(sheet, cell, empty)
+                .map_err(native_edit_error)?;
+        } else if edit
+            .source_cell(sheet, cell)
+            .map_err(native_edit_error)?
+            .is_none_or(|c| c.storage() != litchi_xls::cell_values::Storage::LabelSst)
+        {
+            edit.set_value(sheet, cell, empty)
+                .map_err(native_edit_error)?;
+        }
+        let native = edit.commit().map_err(native_edit_error)?;
+        let target = litchi_xls::sheet_features::edit::RichCell {
+            sheet,
+            cell,
+            runs: &runs.spans,
+        };
+        return super::super::runs::publish(
+            file,
+            native,
+            &[target],
+            runs.format.as_deref(),
+            &runs.key,
+            limits,
+        );
+    }
     if let CellAssignment::Formula(expression) = &plan.assignment {
         // Each coordinate is written once: an absent cell gains a Formula,
         // and a scalar cell is replaced with one keeping its XF.
@@ -130,7 +213,9 @@ pub(super) fn set_cells_with_limits(
         let value = match &plan.assignment {
             CellAssignment::Value(value) => value.clone(),
             CellAssignment::Clear => unreachable!("clear handled above"),
-            CellAssignment::Formula(_) => unreachable!("formula handled above"),
+            CellAssignment::Runs(_) | CellAssignment::Formula(_) => {
+                unreachable!("formula handled above")
+            },
             CellAssignment::Format(_) => unreachable!("format handled above"),
             CellAssignment::Noop => unreachable!("no-op handled above"),
         };
@@ -144,6 +229,31 @@ pub(super) fn set_cells_with_limits(
     }
     let native = edit.commit().map_err(native_edit_error)?;
     finish_commit(file, native, 1, limits)
+}
+
+// A color accepted by admission can still be missing from this workbook's
+// palette. Name that assignment so warning mode can keep the other formats.
+fn range_error(e: Error, props: &Props<'_>) -> Error {
+    let wanted = if e.property_wire() == Some("fill") && e.code() == Code::InvalidValue {
+        "fill"
+    } else if e.code() == Code::UnsupportedCapability {
+        if props
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("font.bold"))
+        {
+            "font.bold"
+        } else {
+            "numberformat"
+        }
+    } else {
+        return e;
+    };
+    let Some((key, _)) = props.iter().find(|(k, _)| k.eq_ignore_ascii_case(wanted)) else {
+        return e;
+    };
+    Error::new(Code::UnsupportedProperty, e.message().to_owned())
+        .with_format(FileFormat::Xls)
+        .with_property_wire(key.as_str())
 }
 
 pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
@@ -177,6 +287,47 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
     }
     let mut assignment = CellAssignment::Noop;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
+    if let Some((key, value)) = props
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("runs"))
+    {
+        let name = key.as_str();
+        let raw = value.as_text().ok_or_else(|| {
+            Error::new(Code::InvalidValue, "runs requires JSON text").with_property_wire(name)
+        })?;
+        let mut runs = super::super::runs::Runs::parse(name, raw, limits)?;
+        if props.len() != 1 {
+            let rest: Props<'_> = props
+                .iter()
+                .filter(|(k, _)| !k.eq_ignore_ascii_case("runs"))
+                .map(|(k, v)| (k.reborrow(), v.reborrow()))
+                .collect();
+            for (key, _) in rest.iter() {
+                CELL_WRITE_TABLE
+                    .resolve(key.as_str())
+                    .map_err(|e| e.with_property_wire(key.as_str()))?;
+            }
+            if rest.len() + 1 != props.len()
+                || !rest.iter().all(|(k, _)| is_format_field(k.as_str()))
+            {
+                return Err(
+                    Error::new(Code::UnsupportedProperty, "runs replaces the cell value")
+                        .with_property_wire(name),
+                );
+            }
+            let format = admit_cell_property(&rest, limits)?;
+            let CellAssignment::Format(change) = format.assignment else {
+                return Err(duplicate_cell_property("runs"));
+            };
+            runs.format = Some(Box::new(change));
+            staged_bytes += format.staged_bytes;
+        }
+        staged_bytes += runs.bytes();
+        return Ok(CellPlan {
+            assignment: CellAssignment::Runs(runs),
+            staged_bytes,
+        });
+    }
     for (key, value) in props.iter() {
         let (_, entry) = CELL_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
@@ -217,6 +368,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
                 CellSetter::Merge => unreachable!("merge is staged separately"),
+                CellSetter::Runs => unreachable!("runs are parsed separately"),
                 CellSetter::Reference => unreachable!("ref is add-only"),
                 CellSetter::Value => {
                     let native = match value {
@@ -288,6 +440,7 @@ pub(super) fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) ->
                         },
                         CellAssignment::Format(change) => change,
                         CellAssignment::Value(_)
+                        | CellAssignment::Runs(_)
                         | CellAssignment::Clear
                         | CellAssignment::Formula(_) => {
                             return Err(mixed_format());
@@ -372,7 +525,7 @@ fn is_format_field(key: &str) -> bool {
     matches!(
         CELL_WRITE_TABLE.lookup(key).map(|(_, entry)| entry.access),
         Some(Access::SetAndAdd(setter)) if !matches!(setter,
-            CellSetter::Formula | CellSetter::Merge | CellSetter::Value | CellSetter::Clear
+            CellSetter::Runs | CellSetter::Formula | CellSetter::Merge | CellSetter::Value | CellSetter::Clear
         )
     )
 }

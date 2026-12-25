@@ -6,6 +6,7 @@
 //! locality checks stay private to the package adapter. A caller supplies its
 //! own aggregate budget; no public API exposes IDs or wire objects.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::collections::HashSet;
 
 use litchi_core::Position;
@@ -347,38 +348,8 @@ pub(super) fn validate_canonical_object_length_prefixes_with_budget(
             .checked_mul(10)
             .ok_or(AxisSupportError::InvalidSource)?,
     )?;
-    validate_canonical_object_length_prefixes_unbudgeted(source, archive)
-}
-
-fn validate_canonical_object_length_prefixes_unbudgeted(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), AxisSupportError> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_| AxisSupportError::InvalidSource)?;
-        let remaining = source
-            .get(offset..)
-            .ok_or(AxisSupportError::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_| AxisSupportError::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(AxisSupportError::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_| AxisSupportError::InvalidSource)?)
-            .ok_or(AxisSupportError::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(AxisSupportError::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(AxisSupportError::InvalidSource);
-        }
-    }
-    Ok(())
+    validate_canonical_object_length_prefixes(source, &archive.objects)
+        .ok_or(AxisSupportError::InvalidSource)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

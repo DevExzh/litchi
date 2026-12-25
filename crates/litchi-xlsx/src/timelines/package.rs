@@ -57,21 +57,9 @@ impl IntegrationXml {
     }
 
     fn escape(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.append(b"&amp;")?,
-                '<' => self.append(b"&lt;")?,
-                '"' => self.append(b"&quot;")?,
-                '\t' => self.append(b"&#x9;")?,
-                '\n' => self.append(b"&#xA;")?,
-                '\r' => self.append(b"&#xD;")?,
-                _ => {
-                    let mut bytes = [0; 4];
-                    self.append(character.encode_utf8(&mut bytes).as_bytes())?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::MINIMAL
+            .pieces(value)
+            .try_for_each(|piece| self.append(piece.as_bytes()))
     }
 
     fn finish(self) -> Vec<u8> {
@@ -175,7 +163,12 @@ pub(crate) fn load_timeline_caches_limited(
         .iter_parts()
         .filter(|part| super::is_cache_content(part.content_type()))
     {
-        if !targets.contains(part.partname().as_str()) {
+        if !targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!(
                 "orphan View Cache part '{}'",
                 part.partname()
@@ -556,7 +549,12 @@ pub(crate) fn load_timelines_limited(
         .iter_parts()
         .filter(|part| super::is_views_content(part.content_type()))
     {
-        if !targets.contains(part.partname().as_str()) {
+        if !targets.contains(part.partname().as_str())
+            && !package
+                .inbound(part.partname())
+                .excluding(litchi_opc::Exclude::Owners(&[part.partname()]))
+                .any()
+        {
             return Err(invalid(format!("orphan Views part '{}'", part.partname())));
         }
     }

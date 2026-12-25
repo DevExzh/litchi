@@ -17,6 +17,8 @@ use super::model::{
 };
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
+pub(crate) mod sort;
+
 trait XmlSink {
     fn append(&mut self, bytes: &[u8]) -> Result<()>;
 
@@ -213,7 +215,7 @@ fn write_auto_filter_to<S: XmlSink>(x: &mut S, value: &Definition, namespace: &[
                 },
                 ChildOrder::SortState if !sort_written => {
                     if let Some(state) = value.sort_state.as_ref() {
-                        write_state(x, state)?;
+                        write_state(x, state, b"x:")?;
                         sort_written = true;
                     }
                 },
@@ -236,7 +238,7 @@ fn write_auto_filter_to<S: XmlSink>(x: &mut S, value: &Definition, namespace: &[
         }
     }
     if !sort_written && let Some(state) = value.sort_state.as_ref() {
-        write_state(x, state)?;
+        write_state(x, state, b"x:")?;
     }
     x.append(b"</x:autoFilter>")?;
     Ok(())
@@ -406,8 +408,10 @@ fn write_column<S: XmlSink>(x: &mut S, value: &Column) -> Result<()> {
     Ok(())
 }
 
-fn write_state<S: XmlSink>(x: &mut S, value: &State) -> Result<()> {
-    x.append(b"<x:sortState")?;
+fn write_state<S: XmlSink>(x: &mut S, value: &State, prefix: &[u8]) -> Result<()> {
+    x.append(b"<")?;
+    x.append(prefix)?;
+    x.append(b"sortState")?;
     a(x, "ref", value.reference.as_str())?;
     if value.column_sort {
         a(x, "columnSort", "1")?;
@@ -431,7 +435,7 @@ fn write_state<S: XmlSink>(x: &mut S, value: &State) -> Result<()> {
                 ChildOrder::Condition(index)
                     if index < value.conditions.len() && !written[index] =>
                 {
-                    write_condition(x, value, &value.conditions[index])?;
+                    write_condition(x, value, &value.conditions[index], prefix)?;
                     written[index] = true;
                 },
                 ChildOrder::Unknown(index) => write_unknown_index(x, opaque, index)?,
@@ -446,14 +450,21 @@ fn write_state<S: XmlSink>(x: &mut S, value: &State) -> Result<()> {
     }
     for (index, condition) in value.conditions.iter().enumerate() {
         if !written[index] {
-            write_condition(x, value, condition)?;
+            write_condition(x, value, condition, prefix)?;
         }
     }
-    x.append(b"</x:sortState>")?;
+    x.append(b"</")?;
+    x.append(prefix)?;
+    x.append(b"sortState>")?;
     Ok(())
 }
 
-fn write_condition<S: XmlSink>(x: &mut S, state: &State, value: &Condition) -> Result<()> {
+fn write_condition<S: XmlSink>(
+    x: &mut S,
+    state: &State,
+    value: &Condition,
+    prefix: &[u8],
+) -> Result<()> {
     validate_sort_condition(
         state.reference.as_str(),
         state.column_sort,
@@ -464,7 +475,9 @@ fn write_condition<S: XmlSink>(x: &mut S, state: &State, value: &Condition) -> R
         value.icon_set,
         value.icon_id,
     )?;
-    x.append(b"<x:sortCondition")?;
+    x.append(b"<")?;
+    x.append(prefix)?;
+    x.append(b"sortCondition")?;
     a(x, "ref", value.reference.as_str())?;
     if value.descending {
         a(x, "descending", "1")?;
@@ -495,7 +508,9 @@ fn write_condition<S: XmlSink>(x: &mut S, state: &State, value: &Condition) -> R
                 )
             }),
         )?;
-        x.append(b"</x:sortCondition>")?;
+        x.append(b"</")?;
+        x.append(prefix)?;
+        x.append(b"sortCondition>")?;
     } else {
         x.append(b"/>")?;
     }

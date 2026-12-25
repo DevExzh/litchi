@@ -845,7 +845,8 @@ impl ReadAt for MutatingSource {
 #[test]
 fn part_validation_reports_dangling_targets_and_malformed_xml() {
     let clean = package_bytes(CONTENT_TYPES, ROOT_RELS, b"<document/>");
-    let package = litchi_opc::OpcPackage::from_bytes(&clean, SourceLimits::default()).unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&clean, SourceLimits::default()).unwrap();
+    package.relate_to("WORD/./DOCUMENT.xml#keep", "urn:shared");
     let report = litchi_opc::validate_parts(&package, ValidationLimits::default()).unwrap();
     assert!(report.is_complete());
     assert!(report.issues().is_empty());

@@ -47,6 +47,8 @@
 //! as `warning[unsupported_property]: ...` with its `property` line (and in
 //! the item's `warnings` with `--json`), and the run exits 9. Invalid values
 //! and every other failure still refuse the command (`batch::Unsupported`).
+//! DOCX, XLSX and PPTX chart defaults that a chart type ignores can also
+//! produce an advisory warning under the default policy, with exit 0.
 //! A command that still fails after skipping prints the skipped properties
 //! as `warning[...]` blocks before its `error[...]` (with `--json`, the
 //! error's `warnings`), and exits with the failure's own status: the failure

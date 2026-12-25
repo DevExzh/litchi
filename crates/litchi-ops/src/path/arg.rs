@@ -148,7 +148,13 @@ impl<'p> PathArg<'p> {
             ));
         }
         if text.starts_with('/') {
-            return Ok(Self::parsed(Path::parse(text)?, Origin::Text(text)));
+            return match Path::parse(text) {
+                Ok(path) => Ok(Self::parsed(path, Origin::Text(text))),
+                Err(error) => match first_level(text) {
+                    Some(path) => Ok(Self::parsed(path, Origin::Typed)),
+                    None => Err(error.into()),
+                },
+            };
         }
         if let Some((sheet, rest)) = split_sheet(text) {
             return sheet_path(text, sheet, rest);
@@ -415,6 +421,25 @@ fn sheet_path<'p>(text: &'p str, sheet: Cow<'p, str>, rest: usize) -> Result<Pat
     let arg = PathArg::parsed(path, Origin::Sheet { text, rest });
     canonical_bound(arg.path())?;
     Ok(arg)
+}
+
+/// `/numbering/abstractNum[@id=N]/level[0]`: OfficeCLI counts these levels from
+/// zero, which no other step does. Read only when the text does not parse.
+#[cold]
+fn first_level(text: &str) -> Option<Path<'static>> {
+    let (definition, level) = text.rsplit_once('/')?;
+    let (numbering, id) = definition.split_once("[@id=")?;
+    if !numbering.eq_ignore_ascii_case("/numbering/abstractNum")
+        || id.contains('/')
+        || !["level[0]", "lvl[0]"]
+            .iter()
+            .any(|name| level.eq_ignore_ascii_case(name))
+    {
+        return None;
+    }
+    Path::parse(&format!("{definition}/level[@ilvl=0]"))
+        .ok()
+        .map(Path::into_owned)
 }
 
 /// `N:N` or `L:L`: the same run of bytes on both sides of one `:` (letters

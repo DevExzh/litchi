@@ -291,7 +291,7 @@ fn preserves_unrelated_references_when_removing_xml_maps() {
         ct::XML.into(),
         b"<reference/>".to_vec(),
     );
-    referring_part.relate_to("xmlMaps.xml", "urn:litchi:test:xml-maps-reference");
+    referring_part.relate_to("./XMLMAPS.xml", "urn:litchi:test:xml-maps-reference");
     package.add_part(Box::new(referring_part));
 
     assert!(remove_from_package(&mut package).unwrap());

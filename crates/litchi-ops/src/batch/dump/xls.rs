@@ -1,18 +1,25 @@
 //! XLS workbook settings and document properties in replay order.
 
+pub(super) mod filters;
+
 #[cfg(test)]
 mod tests;
 
 type Sheet = (String, Props<'static>);
 
+use super::sheet::XlsLayout;
 use super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, Props, Result};
+use crate::format::xls::Xls;
 
 pub(super) fn workbook(
     out: &mut Out,
     root: &Node<'_>,
     sheet_settings: Vec<Sheet>,
     source: usize,
-) -> Result<(usize, usize)> {
+    mut layout: XlsLayout,
+    book: &Xls,
+    sheets: usize,
+) -> Result<()> {
     let format = FileFormat::Xls;
     // Select the active tab after creating and hiding sheets, before
     // applying protection. OLE metadata uses a separate transaction.
@@ -67,34 +74,75 @@ pub(super) fn workbook(
             );
         }
     }
-    let start = out.items.len();
-    let keys = plan(out, source, settings, metadata, sheet_settings);
-    Ok((out.items.len() - start, keys))
+    if let Some((trailing, keys)) = plan(
+        out,
+        source,
+        settings,
+        metadata,
+        sheet_settings,
+        &mut layout,
+        Some((book, sheets)),
+    ) {
+        layout.finish(out, source);
+        if !out.xls_runs.present {
+            super::xls_pictures::emit(out, book, sheets, source, trailing, keys);
+        }
+    }
+    Ok(())
 }
 
+/// Return the trailing settings and metadata counts if layout and pictures
+/// still need to be finalized. A complete rich replay needs no trimming.
 fn plan(
     out: &mut Out,
     source: usize,
     mut settings: Props<'static>,
     mut metadata: Props<'static>,
     sheets: Vec<Sheet>,
-) -> usize {
+    layout: &mut XlsLayout,
+    pictures: Option<(&Xls, usize)>,
+) -> Option<(usize, usize)> {
     let added = settings
         .iter()
         .any(|(k, _)| k.as_str() != "workbook.date1904")
         || metadata
             .iter()
             .any(|(k, _)| k.as_str().starts_with("extended."));
-    if added {
-        // The candidate includes split commands for protected sheets.
-        // Discard only this suffix on overflow, leaving the earlier column
-        // formats, quote prefixes, merges and their layout slots intact.
+    if added || out.xls_runs.present {
+        // Include every trailing edit, including print names split from
+        // protection. Run formatting yields before any existing settings.
         let start = out.items.len();
         append(out, settings.clone(), metadata.clone(), sheets.clone());
-        let Some(limit) = super::replay_cost::exceeded(&out.items, source, metadata.len()) else {
-            return metadata.len();
+        let trailing = out.items.len() - start;
+        let limit = |out: &mut Out| {
+            super::replay_cost::exceeded(
+                &out.items,
+                source,
+                metadata.len(),
+                &mut out.xls_runs.estimate,
+            )
         };
-        out.items.truncate(start);
+        let mut exceeded = limit(out);
+        if out.xls_runs.present {
+            // Pictures reserve more headroom than settings. Try them before
+            // discarding any layout or settings that the plain dump keeps.
+            let over = exceeded.is_some()
+                && super::replay_cost::over_history(&out.items, source, &mut out.xls_runs.estimate);
+            if over
+                || pictures.is_some_and(|(book, count)| {
+                    super::xls_pictures::emit(out, book, count, source, trailing, metadata.len())
+                })
+            {
+                layout.remap(&plain_values(out));
+                exceeded = limit(out);
+            } else if exceeded.is_none() {
+                return None;
+            }
+        }
+        let Some(limit) = exceeded.filter(|_| added) else {
+            return Some((trailing, metadata.len()));
+        };
+        out.items.truncate(out.items.len() - trailing);
         settings = settings
             .into_iter()
             .filter(|(k, _)| k.as_str() == "workbook.date1904")
@@ -112,8 +160,9 @@ fn plan(
         );
     }
     let keys = metadata.len();
+    let start = out.items.len();
     append(out, settings, metadata, sheets);
-    keys
+    Some((out.items.len() - start, keys))
 }
 
 fn append(
@@ -157,4 +206,59 @@ fn append(
     for (path, settings) in sheet_settings {
         out.set(&path, settings);
     }
+}
+
+/// Workbook-local state for projecting rich cells.
+#[derive(Default)]
+pub(super) struct Runs {
+    pub(super) present: bool,
+    // A sheet often uses one cell XF and a handful of run fonts. Each
+    // font fragment depends on that XF through the inherited defaults.
+    pub(super) xf: Option<u16>,
+    pub(super) props: Props<'static>,
+    pub(super) fonts: crate::format::xls::ReplayFonts,
+    pub(super) skipped: bool,
+    pub(super) estimate: super::replay_cost::Memo,
+}
+
+/// Restore the ordinary XLS dump shape without walking the workbook again.
+/// A formatted cell needs a value command followed by its XF assignments.
+fn plain_values(out: &mut Out) -> Vec<usize> {
+    let mut slots = Vec::with_capacity(out.items.len() + 1);
+    for mut item in std::mem::take(&mut out.items) {
+        slots.push(out.items.len());
+        if let Some(props) = &mut item.props
+            && let Some(raw) = props
+                .get(crate::Key::wire("runs"))
+                .and_then(crate::PropValue::as_text)
+            && let Ok(list) = serde_json::from_str::<Vec<Props<'_>>>(raw)
+        {
+            let text: String = list
+                .iter()
+                .filter_map(|p| p.get(crate::Key::wire("text"))?.as_text())
+                .collect();
+            let plain = Props::with_capacity(1).with(crate::Key::wire("value"), text);
+            if props.len() == 1 {
+                *props = plain;
+            } else if let Some(path) = item.path.as_deref() {
+                out.set(path, plain);
+                *props = std::mem::take(props)
+                    .into_iter()
+                    .filter(|(key, _)| key.as_str() != "runs")
+                    .collect();
+            }
+        }
+        out.items.push(item);
+    }
+    slots.push(out.items.len());
+    out.xls_runs.present = false;
+    out.xls_runs.estimate = None;
+    out.warnings.push(
+        Error::new(
+            Code::UnsupportedProperty,
+            "dump skipped XLS rich text at the replay history limit",
+        )
+        .with_property_wire("runs"),
+    );
+    slots
 }

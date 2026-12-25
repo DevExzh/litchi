@@ -13,18 +13,9 @@ fn invalid(message: impl Into<String>) -> Error {
 /// Escape an attribute value for double quotes.
 pub fn escape_attribute(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN
+        .decimal()
+        .write_string(&mut out, text);
     out
 }
 

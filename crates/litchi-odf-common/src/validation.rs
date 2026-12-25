@@ -7,6 +7,7 @@
 //! with a separate repair ID; execution belongs to the bounded `repair`
 //! module.
 
+use litchi_core::xml::is_xml_char;
 use std::{collections::HashSet, error::Error, fmt, str};
 
 use crate::package::MAX_MANIFEST_ENTRIES;
@@ -1148,7 +1149,7 @@ fn decode_manifest_attribute(raw: &[u8]) -> Result<String, ValidationManifestErr
                     .resolve_char_ref()
                     .ok()
                     .flatten()
-                    .filter(|value| xml10_character(*value))
+                    .filter(|value| is_xml_char(*value))
                     .ok_or(ValidationManifestError::Invalid {
                         diagnostic: "manifest attribute reference",
                     })?,
@@ -1166,7 +1167,7 @@ fn decode_manifest_attribute(raw: &[u8]) -> Result<String, ValidationManifestErr
                     decoded.push(' ');
                 },
                 '\n' | '\t' => decoded.push(' '),
-                value if xml10_character(value) => decoded.push(value),
+                value if is_xml_char(value) => decoded.push(value),
                 _ => {
                     return Err(ValidationManifestError::Invalid {
                         diagnostic: "manifest attribute character",
@@ -1176,11 +1177,6 @@ fn decode_manifest_attribute(raw: &[u8]) -> Result<String, ValidationManifestErr
         }
     }
     Ok(decoded)
-}
-
-fn xml10_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(value as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 fn inspect_manifest_encryption(xml: &[u8]) -> Result<EncryptionPresence, XmlInspectionError> {

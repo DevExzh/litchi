@@ -4785,19 +4785,7 @@ fn append_escaped_prechecked(
     output
         .try_reserve_exact(encoded_len)
         .map_err(|source| allocation(resource, source))?;
-    for byte in value.bytes() {
-        match byte {
-            b'<' => output.extend_from_slice(b"&lt;"),
-            b'>' => output.extend_from_slice(b"&gt;"),
-            b'&' => output.extend_from_slice(b"&amp;"),
-            b'\'' => output.extend_from_slice(b"&apos;"),
-            b'"' => output.extend_from_slice(b"&quot;"),
-            b'\t' => output.extend_from_slice(b"&#x9;"),
-            b'\n' => output.extend_from_slice(b"&#xA;"),
-            b'\r' => output.extend_from_slice(b"&#xD;"),
-            byte => output.push(byte),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(output, value);
     Ok(())
 }
 
@@ -5700,19 +5688,7 @@ fn escape_bounded(value: &str, limits: Limits, resource: &'static str) -> Result
     output
         .try_reserve_exact(encoded_len)
         .map_err(|source| allocation(resource, source))?;
-    for byte in value.bytes() {
-        match byte {
-            b'<' => output.extend_from_slice(b"&lt;"),
-            b'>' => output.extend_from_slice(b"&gt;"),
-            b'&' => output.extend_from_slice(b"&amp;"),
-            b'\'' => output.extend_from_slice(b"&apos;"),
-            b'"' => output.extend_from_slice(b"&quot;"),
-            b'\t' => output.extend_from_slice(b"&#x9;"),
-            b'\n' => output.extend_from_slice(b"&#xA;"),
-            b'\r' => output.extend_from_slice(b"&#xD;"),
-            byte => output.push(byte),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(&mut output, value);
     Ok(output)
 }
 

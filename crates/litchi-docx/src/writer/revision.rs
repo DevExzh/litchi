@@ -303,8 +303,10 @@ fn validate_nonempty_xml(label: &str, value: &str) -> Result<()> {
     if value.trim().is_empty() {
         return Err(Error::InvalidFormat(format!("{label} must not be empty")));
     }
-    if value.chars().any(|ch| !matches!(ch, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')) {
-        return Err(Error::InvalidFormat(format!("{label} contains a character forbidden by XML 1.0")));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(Error::InvalidFormat(format!(
+            "{label} contains a character forbidden by XML 1.0"
+        )));
     }
     Ok(())
 }

@@ -251,10 +251,7 @@ fn ordinary_reports_hide_native_selection_fields() {
             | "endnote" => (true, true, true),
             "tab" | "ptab" | "permStart" => (true, true, true),
             "break" | "bookmarkEnd" | "permEnd" => (false, true, true),
-            // Bookmarks and tables of contents are set, added
-            // and removed; fields are set and added.
-            "bookmark" | "formfield" | "toc" => (true, true, true),
-            "field" => (true, true, false),
+            "bookmark" | "formfield" | "field" | "toc" | "watermark" => (true, true, true),
             _ => (false, false, false),
         };
         assert_eq!(operations.set, set, "{} set", element.name());
@@ -311,7 +308,17 @@ fn ordinary_reports_hide_native_selection_fields() {
                     assert!(!property.get(), "{}", property.name());
                     assert_eq!(
                         property.set(),
-                        property.name() == "font",
+                        matches!(
+                            property.name(),
+                            "font"
+                                | "size"
+                                | "bold"
+                                | "italic"
+                                | "underline"
+                                | "strike"
+                                | "highlight"
+                                | "color"
+                        ),
                         "{}",
                         property.name()
                     );
@@ -1035,7 +1042,15 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                         | "printTitleCols"
                 );
             let autofit = element.name() == "column" && property.name() == "autofit";
-            let write_only = layout_write
+            let sort = matches!(element.name(), "sheet" | "range")
+                && matches!(property.name(), "sort" | "sortHeader");
+            let dimension_add = matches!(
+                (element.name(), property.name()),
+                ("row", "height" | "hidden" | "cols") | ("column", "width" | "hidden" | "name")
+            );
+            let write_only = (dimension_add && matches!(property.name(), "cols" | "name"))
+                || (sort && property.name() == "sortHeader")
+                || layout_write
                 || autofit
                 || (cell_write
                     && ((element.name() == "range" && property.name() != "merge")
@@ -1062,7 +1077,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 );
             assert_eq!(
                 property.set(),
-                (cell_write && property.name() != "ref")
+                sort || (cell_write && property.name() != "ref")
                     || sheet_write
                     || dimension_write
                     || autofit
@@ -1080,7 +1095,10 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
                 property.add(),
-                (sheet_write && property.name() != "visibility") || cell_add || sheet_add,
+                (sheet_write && property.name() != "visibility")
+                    || cell_add
+                    || sheet_add
+                    || dimension_add,
                 "{}",
                 property.name()
             );
@@ -1101,9 +1119,9 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             property.name()
         );
     }
-    // Table settings are editable; tables are not added through the facade.
+    // Worksheet tables support both structural and property edits.
     let table = caps.element(litchi_ops::ElementKind::Table).unwrap();
-    assert!(table.operations().set);
+    assert!(table.operations().set && table.operations().add && table.operations().remove);
     for key in [
         "name",
         "displayName",
@@ -1117,15 +1135,32 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         "lastCol",
     ] {
         let property = table.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(property.get() && property.set(), "table.{key}");
+        assert!(
+            property.get() && property.set() && property.add(),
+            "table.{key}"
+        );
     }
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let operations = pivot.operations();
     assert!(operations.get && operations.query && operations.set);
-    assert!(!operations.add && !operations.remove);
+    assert!(operations.add && !operations.remove);
     for property in pivot.properties() {
-        assert_eq!(property.get(), property.name() != "defaultSubtotal");
-        assert!(!property.add());
+        assert_eq!(
+            property.get(),
+            !matches!(
+                property.name(),
+                "defaultSubtotal" | "position" | "aggregate" | "showDrill"
+            )
+        );
+        assert_eq!(
+            property.add(),
+            match property.name() {
+                "source" | "position" | "rows" | "cols" | "filters" | "values" | "aggregate"
+                | "showDrill" => true,
+                "blankRows" | "repeatLabels" => false,
+                _ => property.set(),
+            }
+        );
         assert_eq!(
             property.set(),
             matches!(
@@ -1515,6 +1550,7 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
                         | "vmerge"
                 )
         },
+        "shape" => property == "animation",
         "slide" => matches!(property, "notes" | "title" | "text"),
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
@@ -1580,12 +1616,16 @@ fn pptx_reports_selection_and_structural_writes() {
                 "{}",
                 property.name()
             );
+            let animation =
+                element.name() == "animation" && !matches!(property.name(), "order" | "shapeId");
             let shape_geometry_write = matches!(element.name(), "shape" | "placeholder")
                 && matches!(property.name(), "x" | "y" | "width" | "height");
             assert_eq!(
                 property.set(),
                 text_write
                     || shape_geometry_write
+                    || animation
+                    || (element.name() == "shape" && property.name() == "animation")
                     || pptx_text_format_set(element.name(), property.name())
                     || (element.name() == "slide"
                         && matches!(property.name(), "name" | "hidden" | "layout"))
@@ -1637,6 +1677,7 @@ fn pptx_reports_selection_and_structural_writes() {
             assert_eq!(
                 property.add(),
                 slide_add
+                    || animation
                     || (element.name() == "connector"
                         && pptx_text_format_set("connector", property.name()))
                     || shape_add
@@ -2069,8 +2110,10 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
-        let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
-            || pptx_text_format_set("shape", property.name());
+        let set = matches!(
+            property.name(),
+            "text" | "x" | "y" | "width" | "height" | "animation"
+        ) || pptx_text_format_set("shape", property.name());
         assert_eq!(property.set(), set, "{}", property.name());
     }
     // Placeholder insertion follows shape insertion.
@@ -2135,6 +2178,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "comment"
                     | "modernComment"
                     | "reply"
+                    | "animation"
                     | "equation"
             ),
             "{}",
@@ -2194,6 +2238,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "comment"
                     | "modernComment"
                     | "reply"
+                    | "animation"
                     | "equation"
             ),
             "{}",
@@ -2222,8 +2267,10 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
     {
         let add = pptx_shape_add(property.name());
         assert_eq!(property.add(), add, "{}", property.name());
-        let set = matches!(property.name(), "text" | "x" | "y" | "width" | "height")
-            || pptx_text_format_set("shape", property.name());
+        let set = matches!(
+            property.name(),
+            "text" | "x" | "y" | "width" | "height" | "animation"
+        ) || pptx_text_format_set("shape", property.name());
         assert_eq!(property.set(), set, "{}", property.name());
     }
     assert!(

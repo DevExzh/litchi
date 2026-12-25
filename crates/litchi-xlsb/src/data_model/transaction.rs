@@ -802,7 +802,7 @@ fn validate_table_rename_name(
     if new_name.is_empty() {
         return Err(invalid("Data Model table name must not be empty"));
     }
-    if !new_name.chars().all(valid_xml10_char) {
+    if !litchi_core::xml::is_xml_text(new_name) {
         return Err(invalid(
             "Data Model table name contains an XML 1.0-forbidden character",
         ));
@@ -826,16 +826,6 @@ fn validate_table_rename_name(
         ));
     }
     Ok(())
-}
-
-fn valid_xml10_char(character: char) -> bool {
-    matches!(
-        character,
-        '\u{0009}' | '\u{000A}' | '\u{000D}'
-            | '\u{0020}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 fn invalid(message: &'static str) -> Error {

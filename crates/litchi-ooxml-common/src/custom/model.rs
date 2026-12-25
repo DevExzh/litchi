@@ -3,6 +3,7 @@
 use crate::leniency::ToleranceReport;
 use caseless::Caseless;
 use jiff::Timestamp;
+use litchi_core::xml::is_xml_char;
 use std::collections::BTreeMap;
 use unicode_normalization::UnicodeNormalization;
 
@@ -505,18 +506,13 @@ pub(crate) fn validate_name(name: &str) -> Result<()> {
 }
 
 pub(crate) fn validate_xml_text(value: &str, label: &str) -> Result<()> {
-    if let Some(character) = value.chars().find(|character| !is_xml_10_char(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(invalid(format!(
             "{label} contains XML 1.0-forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(u32::from(character), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 pub(crate) fn fold_name(name: &str) -> String {

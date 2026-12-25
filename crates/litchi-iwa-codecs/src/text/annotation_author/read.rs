@@ -8,6 +8,7 @@ use super::{
     MAX_RECURSION_LIMIT, MIN_SIGN_EXTENDED_INT32, REFERENCE_DEPRECATED_EXTERNAL_FIELD,
     REFERENCE_DEPRECATED_TYPE_FIELD, REFERENCE_IDENTIFIER_FIELD, STORAGE_AUTHOR_FIELD, str,
 };
+use crate::input::{take_exact, take_varint};
 use litchi_iwa_protos::buffa_annotation_author_generated::LitchiIwaAnnotationAuthorProjection as projection;
 
 /// Decode one annotation-author payload.
@@ -667,47 +668,6 @@ fn skip_group(
             None => return Err(buffa::DecodeError::UnexpectedEof.into()),
         }
     }
-}
-
-fn take_exact<'source>(
-    source: &mut &'source [u8],
-    amount: usize,
-) -> Result<&'source [u8], DecodeError> {
-    if source.len() < amount {
-        return Err(buffa::DecodeError::UnexpectedEof.into());
-    }
-    let (selected, remaining) = source.split_at(amount);
-    *source = remaining;
-    Ok(selected)
-}
-
-fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original
-            .get(index)
-            .ok_or(buffa::DecodeError::UnexpectedEof)?;
-        if index == 9 && byte > 1 {
-            return Err(buffa::DecodeError::VarintTooLong.into());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index.checked_add(1).ok_or_else(DecodeError::invalid)?;
-            *source = &original[consumed..];
-            return Ok((value, encoded_varint_len(value) == consumed));
-        }
-    }
-    Err(buffa::DecodeError::VarintTooLong.into())
-}
-
-const fn encoded_varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
 }
 
 fn canonical_bool(value: u64) -> Result<bool, DecodeError> {

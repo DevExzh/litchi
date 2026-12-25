@@ -245,6 +245,7 @@ struct ShapeBuilder {
     in_run_properties: bool,
     in_text: bool,
     in_content: bool,
+    stories: Vec<Span>,
 }
 
 impl ShapeBuilder {
@@ -310,10 +311,70 @@ pub fn load_text_boxes(xml_bytes: &[u8]) -> Result<Vec<TextBox>> {
     if processed.len() > MAX_DOCUMENT_XML {
         return Err(limit("processed document XML bytes"));
     }
-    parse_text_boxes(processed.as_ref())
+    Ok(parse_text_boxes(processed.as_ref())?
+        .into_iter()
+        .map(|(text_box, _)| text_box)
+        .collect())
 }
 
-fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
+/// The text boxes of the visible main document `xml`, each with the place of
+/// its story, from one walk.
+pub(crate) fn load_with_stories(
+    xml: &std::sync::Arc<Vec<u8>>,
+) -> Result<Vec<(TextBox, Option<Story>)>> {
+    if xml.len() > MAX_DOCUMENT_XML {
+        return Err(limit("document XML bytes"));
+    }
+    Ok(parse_text_boxes(xml)?
+        .into_iter()
+        .map(|(text_box, spans)| {
+            let story = (!spans.is_empty()).then(|| Story {
+                xml: std::sync::Arc::clone(xml),
+                spans,
+            });
+            (text_box, story)
+        })
+        .collect())
+}
+
+/// The story of a text box: its place in the main document, indexed when
+/// [`Self::blocks`] asks for it. `WordArt` may have no story; a grouped
+/// drawing holds the stories of all its shapes.
+#[derive(Clone, Debug)]
+pub struct Story {
+    xml: std::sync::Arc<Vec<u8>>,
+    spans: Vec<Span>,
+}
+
+impl Story {
+    /// The paragraphs and tables of the story, for a grouped drawing those
+    /// of each shape in document order.
+    ///
+    /// # Errors
+    /// Returns an error for malformed markup.
+    pub fn blocks(&self) -> Result<crate::Blocks> {
+        crate::Blocks::index_all(
+            &self.xml,
+            self.spans
+                .iter()
+                .map(|span| (span.start, span.length, &span.scope)),
+            crate::document::ContainerRoot::Element {
+                names: &[b"txbxContent"],
+                properties: None,
+            },
+        )
+    }
+}
+
+/// A `w:txbxContent` element and the namespaces in scope before it.
+#[derive(Clone, Debug)]
+struct Span {
+    start: u32,
+    length: u32,
+    scope: crate::namespace::NamespaceBindings,
+}
+
+fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().trim_text(false);
     let mut stack: Vec<ShapeBuilder> = Vec::new();
@@ -321,14 +382,18 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
     let mut total_text = 0usize;
     let mut depth = 0usize;
     let mut nodes = 0usize;
+    let mut removed = crate::paragraph::Removed::default();
+    let mut scopes = crate::namespace::NamespaceCapture::default();
 
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
     loop {
+        let at = reader.buffer_position();
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
-        let resolver = reader.resolver().clone();
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        removed.observe(&event);
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
 
         match event {
@@ -338,14 +403,28 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
                 if nodes > MAX_NODES || depth > MAX_DEPTH {
                     return Err(limit("XML structure"));
                 }
-                handle_element(&namespace, &element, decoder, &resolver, &mut stack, false)?;
+                handle_element(
+                    &namespace, &element, decoder, resolver, &removed, &mut stack, false,
+                )?;
+                if element.local_name().as_ref() == b"txbxContent"
+                    && is_wordprocessing_namespace(&namespace)
+                    && let Some(builder) = stack.last_mut()
+                {
+                    builder.stories.push(Span {
+                        start: offset(origin.offset(at))?,
+                        length: 0,
+                        scope: scopes.capture(resolver)?,
+                    });
+                }
             },
             Event::Empty(element) => {
                 nodes = nodes.checked_add(1).ok_or_else(|| limit("XML structure"))?;
                 if nodes > MAX_NODES {
                     return Err(limit("XML structure"));
                 }
-                handle_element(&namespace, &element, decoder, &resolver, &mut stack, true)?;
+                handle_element(
+                    &namespace, &element, decoder, resolver, &removed, &mut stack, true,
+                )?;
             },
             Event::Text(text) => {
                 if let Some(builder) = stack.last_mut()
@@ -410,16 +489,21 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
                         b"txbxContent" => {
                             if let Some(builder) = stack.last_mut() {
                                 builder.in_content = false;
+                                if let Some(story) = builder.stories.last_mut() {
+                                    let end = offset(origin.offset(reader.buffer_position()))?;
+                                    story.length = end - story.start;
+                                }
                             }
                         },
                         b"drawing" | b"pict" => {
-                            if let Some(builder) = stack.pop()
-                                && let Some(text_box) = builder.finish()
-                            {
-                                if text_boxes.len() >= MAX_TEXT_BOXES {
-                                    return Err(limit("text box count"));
+                            if let Some(mut builder) = stack.pop() {
+                                let stories = std::mem::take(&mut builder.stories);
+                                if let Some(text_box) = builder.finish() {
+                                    if text_boxes.len() >= MAX_TEXT_BOXES {
+                                        return Err(limit("text box count"));
+                                    }
+                                    text_boxes.push((text_box, stories));
                                 }
-                                text_boxes.push(text_box);
                             }
                         },
                         _ => {},
@@ -442,6 +526,11 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<TextBox>> {
     Ok(text_boxes)
 }
 
+fn offset(at: Option<usize>) -> Result<u32> {
+    at.and_then(|at| u32::try_from(at).ok())
+        .ok_or_else(|| limit("offset"))
+}
+
 /// Dispatch one element (start or empty) against the builder stack top.
 ///
 /// `empty` distinguishes leaf handling: container elements (`drawing`,
@@ -451,6 +540,7 @@ fn handle_element(
     element: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
     resolver: &quick_xml::name::NamespaceResolver,
+    removed: &crate::paragraph::Removed,
     stack: &mut Vec<ShapeBuilder>,
     empty: bool,
 ) -> Result<()> {
@@ -501,6 +591,13 @@ fn handle_element(
                     && builder.run.is_some()
                 {
                     builder.in_text = true;
+                }
+            },
+            b"sym" => {
+                if let Some(builder) = stack.last_mut()
+                    && let Some(run) = builder.run.as_mut()
+                {
+                    run.text.extend(removed.symbol(element));
                 }
             },
             b"tab" | b"br" | b"cr" => {

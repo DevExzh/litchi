@@ -808,18 +808,9 @@ fn resolve(bindings: &[(String, String)], prefix: &str) -> Result<String> {
 }
 
 fn escape_attribute(output: &mut BoundedString, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;")?,
-            '<' => output.push_str("&lt;")?,
-            '"' => output.push_str("&quot;")?,
-            '\r' => output.push_str("&#xD;")?,
-            '\n' => output.push_str("&#xA;")?,
-            '\t' => output.push_str("&#x9;")?,
-            _ => output.push(character)?,
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| output.push_str(piece))
 }
 
 fn escape_text(output: &mut BoundedString, value: &str) -> Result<()> {

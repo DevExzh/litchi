@@ -8,6 +8,7 @@ pub mod stylesheet;
 /// The DrawingML theme resource associated with a workbook.
 pub mod theme;
 
+use litchi_core::xml::is_xml_char;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::mem::size_of;
@@ -1327,20 +1328,13 @@ fn validate_font_name(value: &str) -> Result<Arc<str>> {
             scope: Arc::from("font name staged bytes"),
         }));
     }
-    if let Some(character) = value
-        .chars()
-        .find(|character| !is_xml_10_character(*character))
-    {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(invalid(format!(
             "font name contains an XML 1.0-forbidden character U+{:04X}",
             character as u32
         )));
     }
     Ok(Arc::<str>::from(value))
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character as u32, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 /// Opaque style identity used by semantic patch states.

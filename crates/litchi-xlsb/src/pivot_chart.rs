@@ -1,6 +1,7 @@
 //! XLSB-owned pivot-source resolution for authored charts.
 
 use crate::package::error::{Error, Result};
+use litchi_sheet::names::split_pivot_source_name;
 
 /// Validate and canonicalize an authored pivot-table source name.
 pub(crate) fn resolve_authored_pivot_source_name(
@@ -64,30 +65,6 @@ mod tests {
         let resolved = resolve_authored_pivot_source_name("Sales", "Host", &tables);
 
         assert!(matches!(resolved.as_deref(), Ok("Other!Sales")));
-    }
-}
-
-fn split_pivot_source_name(name: &str) -> (Option<String>, String) {
-    let Some(bang) = name.rfind('!') else {
-        return (None, name.to_string());
-    };
-    let mut sheet = &name[..bang];
-    if let Some(rest) = sheet.strip_prefix('[')
-        && let Some(end) = rest.find(']')
-    {
-        sheet = &rest[end + 1..];
-    }
-    (
-        Some(unquote_sheet_name(sheet)),
-        name[bang + 1..].to_string(),
-    )
-}
-
-fn unquote_sheet_name(sheet: &str) -> String {
-    if sheet.len() >= 2 && sheet.starts_with('\'') && sheet.ends_with('\'') {
-        sheet[1..sheet.len() - 1].replace("''", "'")
-    } else {
-        sheet.to_string()
     }
 }
 

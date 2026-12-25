@@ -5,6 +5,7 @@
 //! it never resolves a driver, asks for a password, opens a socket, or runs a
 //! command.
 
+use litchi_core::xml::is_alphanumeric_name_with_marks;
 use litchi_core::{Error, Result};
 use quick_xml::{
     XmlVersion,
@@ -2472,7 +2473,10 @@ fn parse_namespaced_token(reader: &NsReader<&[u8]>, value: &str, kind: &str) -> 
     let mut parts = value.split(':');
     let prefix = parts.next().unwrap_or_default();
     let local = parts.next().unwrap_or_default();
-    if !is_ncname(prefix) || !is_ncname(local) || parts.next().is_some() {
+    if !is_alphanumeric_name_with_marks(prefix)
+        || !is_alphanumeric_name_with_marks(local)
+        || parts.next().is_some()
+    {
         return Err(invalid(&format!("invalid ODB {kind}")));
     }
     match reader
@@ -2484,24 +2488,6 @@ fn parse_namespaced_token(reader: &NsReader<&[u8]>, value: &str, kind: &str) -> 
             Err(invalid(&format!("ODB {kind} prefix is not bound")))
         },
     }
-}
-
-fn is_ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first == '_' || first.is_alphabetic()) {
-        return false;
-    }
-    chars.all(|character| {
-        character == '_'
-            || character == '-'
-            || character == '.'
-            || character.is_alphanumeric()
-            || character == '\u{b7}'
-            || matches!(character as u32, 0x0300..=0x036f | 0x203f..=0x2040)
-    })
 }
 
 fn parse_boolean_comparison_mode(value: &str) -> Result<BooleanComparisonMode> {

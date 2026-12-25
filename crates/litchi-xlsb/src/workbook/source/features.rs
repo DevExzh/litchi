@@ -45,6 +45,66 @@ impl SourceBackedWorksheet {
         })
     }
 
+    pub(super) fn read_table(&self, name: &litchi_opc::PackURI) -> Result<super::Table> {
+        let _ = preflight_package(&self.inner.package)?;
+        let part = self.inner.package.part(name)?;
+        require_content_type(&part, super::XLSB_TABLE_CONTENT_TYPE)?;
+        let data = part.data()?;
+        let table =
+            crate::package::table::parse_table_part(data.as_bytes(), self.inner.raw_limits)?;
+        postflight_package(&self.inner.package)?;
+        Ok(table)
+    }
+
+    // Relationship iteration is unordered. Only a sheet with multiple
+    // tables needs its BrtListPart sequence to resolve positional paths.
+    pub(super) fn read_ordered_tables(
+        &self,
+        tables: &mut Vec<super::Table>,
+        count: usize,
+    ) -> Result<()> {
+        let part = self.inner.package.part(self.physical_partname()?)?;
+        let ids = crate::package::table::parse_table_part_rel_ids(
+            part.data()?.as_bytes(),
+            self.inner.raw_limits,
+        )?;
+        if ids.len() != count {
+            return Err(Error::InvalidRelationship(
+                "worksheet table count differs from its relationships",
+            ));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in &ids {
+            if !seen.insert(id.as_str()) {
+                return Err(Error::InvalidRelationship(
+                    "duplicate worksheet table reference",
+                ));
+            }
+            let rel = part.rels().get(id).ok_or(Error::InvalidRelationship(
+                "BrtListPart relationship on sheet is missing",
+            ))?;
+            tables.push(self.read_table(&rel.target_partname()?)?);
+        }
+        Ok(())
+    }
+
+    /// Whether the worksheet has any table relationships. Uses only the
+    /// catalog collected at open, without inflating a table or worksheet.
+    #[must_use]
+    pub fn has_tables(&self) -> bool {
+        !self.inner.table_parts.is_empty()
+            && self
+                .inner
+                .worksheet_positions
+                .binary_search(&self.catalog_position)
+                .is_ok_and(|ordinal| {
+                    self.inner
+                        .table_parts
+                        .binary_search_by_key(&ordinal, |p| p.worksheet_position)
+                        .is_ok()
+                })
+    }
+
     /// Whether the worksheet stream contains a sparkline collection.
     pub fn has_sparklines(&self) -> Result<bool> {
         self.fenced(|| {
@@ -233,6 +293,26 @@ impl SourceBackedWorksheet {
         self.fenced(|| {
             let partname = self.physical_partname()?.clone();
             crate::drawing::edit::source_elements(&self.inner.package, &partname)
+        })
+    }
+
+    /// Inspect unresolved drawing links, probing only small parts for an empty root.
+    ///
+    /// # Errors
+    /// Returns an error on a source failure or an unresolved drawing.
+    pub fn drawing_links(&self) -> Result<crate::drawing::DrawingLinks> {
+        use crate::drawing::DrawingLinks;
+        self.fenced(|| {
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            let Some(uri) = litchi_spreadsheet_drawing::objects::drawing_of(sheet.rels())? else {
+                return Ok(DrawingLinks::default());
+            };
+            let part = self.inner.package.part(&uri)?;
+            let mut links = DrawingLinks::inspect(part.rels());
+            if !links.images && !links.charts && part.declared_uncompressed_size()? <= 4096 {
+                links.present = memchr::memmem::find(part.data()?.as_bytes(), b"Anchor").is_some();
+            }
+            Ok(links)
         })
     }
 

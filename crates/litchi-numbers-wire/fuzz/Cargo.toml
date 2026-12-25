@@ -63,7 +63,7 @@ bench = false
 [dependencies]
 litchi-iwa-common = { path = "../../litchi-iwa-common" }
 libfuzzer-sys = "0.4.13"
-litchi-iwa-protos = { path = "../../litchi-iwa-protos" }
+litchi-iwa-codecs = { path = "../../litchi-iwa-codecs" }
 litchi-numbers-wire = { path = ".." }
 
 [profile.release]

@@ -6,11 +6,48 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 pub mod chart;
+#[doc(hidden)]
+pub mod edit;
 pub mod objects;
 pub mod shape;
 pub mod vml;
 
 use thiserror::Error;
+
+/// Media and chart relationships attached to a worksheet drawing. Image
+/// relationships can also supply a shape fill or fallback image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DrawingLinks {
+    /// The sheet has drawing content or a part too large for the empty-root probe.
+    pub present: bool,
+    /// The drawing refers to an image.
+    pub images: bool,
+    /// The drawing refers to an ordinary or extended chart.
+    pub charts: bool,
+}
+
+impl DrawingLinks {
+    /// Inspect only relationship types, without reading chart or image payloads.
+    pub fn inspect(relationships: &litchi_opc::Relationships) -> Self {
+        use litchi_opc::constants::relationship_type as rt;
+        let mut links = Self {
+            present: true,
+            ..Self::default()
+        };
+        for link in relationships.iter() {
+            links.images |= matches!(link.reltype(), rt::IMAGE | rt::STRICT_IMAGE);
+            links.charts |= matches!(
+                link.reltype(),
+                rt::CHART | rt::STRICT_CHART | litchi_drawingml::chart::chartex::RELATIONSHIP_TYPE
+            );
+            if links.images && links.charts {
+                break;
+            }
+        }
+        links
+    }
+}
 
 /// Result of a shared `SpreadsheetML` drawing operation.
 pub type Result<T> = std::result::Result<T, Error>;

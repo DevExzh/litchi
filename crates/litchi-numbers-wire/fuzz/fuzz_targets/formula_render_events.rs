@@ -3,13 +3,13 @@
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_common::formula::render::FormulaRenderBudget;
-use litchi_iwa_protos::numbers_formula_codec::{
+use litchi_iwa_codecs::table::formula::{
     BinaryOperator, FormulaRenderAxis, FormulaRenderCategoryReference, FormulaRenderCellReference,
     FormulaRenderCfuuid, FormulaRenderColonTract, FormulaRenderCoordinatePair,
     FormulaRenderCrossTableCellReference, FormulaRenderEvent, FormulaRenderLocalCellReference,
     FormulaRenderRangeSummary, FormulaRenderStickyBits, FormulaRenderUuid,
 };
+use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_numbers_wire::formula_render::{
     CompatibilityFormulaVisitor, FormulaCategoryId, FormulaEventRenderBudget, FormulaTablePrefix,
     ReferenceResolver,

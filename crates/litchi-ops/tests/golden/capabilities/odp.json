@@ -69,10 +69,7 @@
       "supported": true
     },
     "dump": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "follow-up: dump plans for the remaining formats",
-      "reason": "this format's write verbs cannot yet rebuild its node tree on a created document"
+      "supported": true
     },
     "raw": {
       "supported": true
@@ -2023,7 +2020,7 @@
         "connection"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2037,7 +2034,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2078,10 +2075,81 @@
           "get": true
         },
         "shape": {
-          "type": "string",
-          "add": false,
-          "set": false,
+          "type": "enum",
+          "values": [
+            "straightConnector1",
+            "bentConnector3",
+            "curvedConnector3"
+          ],
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "from": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "to": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fromIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "toIdx": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "x": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "y": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {

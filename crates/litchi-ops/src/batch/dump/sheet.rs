@@ -172,13 +172,25 @@ impl XlsLayout {
         self.late_slots.end = out.items.len();
     }
 
+    /// Rebase layout positions when plain values and their formats become
+    /// separate commands. The last entry maps the old end of the list.
+    pub(super) fn remap(&mut self, slots: &[usize]) {
+        for extra in &mut self.extras {
+            extra.slot = slots[extra.slot];
+        }
+        for column in &mut self.unformatted {
+            column.slot = slots[column.slot];
+        }
+        self.late_slots = slots[self.late_slots.start]..slots[self.late_slots.end];
+    }
+
     /// Drop the late items when they take the replay beyond its item or history
     /// limit. What the dump writes without them has priority.
     fn fit_late(&mut self, out: &mut Out, source: usize) {
         if self.late_slots.is_empty() {
             return;
         }
-        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0) else {
+        let Some(limit) = super::replay_cost::exceeded(&out.items, source, 0, &mut None) else {
             return;
         };
         let kept = self.extras.len() - self.late_slots.len();

@@ -37,10 +37,20 @@ pub fn load(
     let objects = load_slide(package, slide_index, slide, &mut limits)?;
     validate_slide_relationships(slide, &objects)?;
     let parts = capture_parts(package, slide, &objects)?;
-    for part in package.iter_parts() {
-        if matches!(part.content_type(), ct::OFC_OLE_OBJECT | ct::OFC_PACKAGE)
-            && inbound_count(package, part.partname())? == 0
-        {
+    let mut payloads = package
+        .iter_parts()
+        .filter(|part| matches!(part.content_type(), ct::OFC_OLE_OBJECT | ct::OFC_PACKAGE))
+        .peekable();
+    let mut incoming = None;
+    while let Some(part) = payloads.next() {
+        if incoming.is_none() && payloads.peek().is_some() {
+            incoming = Some(package.inbound_index(litchi_opc::BrokenTarget::Report)?);
+        }
+        let count = match &incoming {
+            Some(index) => index.count(part.partname()).unwrap_or_default(),
+            None => package.inbound(part.partname()).try_count()?,
+        };
+        if count == 0 {
             return Err(Error::Relationship(format!(
                 "OLE payload part '{}' is orphaned",
                 part.partname()
@@ -155,7 +165,7 @@ fn install(package: &mut OpcPackage, patch: &Change) -> Result<()> {
             if actual_relationships != desired.relationships.as_ref().clone() {
                 return Err(invalid("OLE payload part relationships are stale"));
             }
-            if changed && inbound_count(package, &desired.part_name)? > 1 {
+            if changed && package.inbound(&desired.part_name).try_count()? > 1 {
                 return Err(invalid(
                     "cannot replace a shared OLE payload through one slide",
                 ));
@@ -180,7 +190,7 @@ fn install(package: &mut OpcPackage, patch: &Change) -> Result<()> {
         .map(|part| part.part_name.clone())
         .collect();
     for part_name in before_parts.keys() {
-        if !after_names.contains(part_name) && !has_inbound_relationship(package, part_name)? {
+        if !after_names.contains(part_name) && package.inbound(part_name).try_count()? == 0 {
             package.remove_part(part_name);
         }
     }
@@ -295,25 +305,4 @@ fn is_ole_relationship(value: &str) -> bool {
         value,
         rt::OLE_OBJECT | rt::PACKAGE | rt::STRICT_OLE_OBJECT | rt::STRICT_PACKAGE
     )
-}
-
-fn inbound_count(package: &OpcPackage, target: &PackURI) -> Result<usize> {
-    let mut count = 0usize;
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()? == *target {
-            count += 1;
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external() && relationship.target_partname()? == *target {
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
-}
-
-fn has_inbound_relationship(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    Ok(inbound_count(package, target)? != 0)
 }

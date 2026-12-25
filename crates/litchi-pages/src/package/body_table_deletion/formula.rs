@@ -10,13 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::num::NonZeroU64;
 
-use litchi_iwa_core::RawMessage;
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency;
-use litchi_iwa_protos::numbers_table_cell_dependency_codec::{
+use litchi_iwa_codecs::table::cells::dependency;
+use litchi_iwa_codecs::table::cells::dependency::{
     DecodeError, DecodeLimit, DecodeOptions, DecodeReport, DependencyVisitor,
     ExpandedEdgeComponent, ExpandedEdgeKind, FormulaDependencyFact,
     FormulaOwnerDependenciesSnapshot, ReferenceRecord,
 };
+use litchi_iwa_core::RawMessage;
 
 use super::{
     DeletionObjectLocation, Error, FormulaPlan, GraphPlan, MessageEdit, ObjectRemoval, RemovalPlan,

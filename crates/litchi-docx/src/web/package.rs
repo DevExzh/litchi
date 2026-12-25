@@ -380,29 +380,13 @@ fn copy_relationships(source: &dyn Part, target: &mut dyn Part) {
 }
 
 fn has_other_inbound(package: &OpcPackage, owner: &Owner) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == owner.target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == owner.target
-                && (part.partname() != &owner.main || relationship.r_id() != owner.relationship_id)
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
+    Ok(package
+        .inbound(&owner.target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            &owner.main,
+            &owner.relationship_id,
+        ))
+        .try_any()?)
 }
 
 fn validate_internal_targets(package: &OpcPackage) -> Result<()> {

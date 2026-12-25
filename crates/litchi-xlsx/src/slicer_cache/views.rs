@@ -682,7 +682,7 @@ pub(crate) fn validate_package_graph(package: &OpcPackage) -> Result<()> {
         .filter(|part| part.content_type() == SLICERS_CONTENT_TYPE)
     {
         if !relationship_targets.contains(part.partname().as_str())
-            && !has_inbound_reference(package, part.partname())
+            && !package.inbound(part.partname()).any()
         {
             return Err(invalid(format!(
                 "orphan Slicers part '{}'",
@@ -691,22 +691,6 @@ pub(crate) fn validate_package_graph(package: &OpcPackage) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn has_inbound_reference(package: &OpcPackage, target: &PackURI) -> bool {
-    package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|candidate| candidate == *target)
-    }) || package.iter_parts().any(|source| {
-        source.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|candidate| candidate == *target)
-        })
-    })
 }
 
 fn parse_slicer_start(element: &BytesStart<'_>, decoder: Decoder) -> Result<Slicer> {
@@ -965,7 +949,7 @@ fn validate_required_string(value: &str, name: &str) -> Result<()> {
 fn validate_string(value: &str, name: &str) -> Result<()> {
     if value.len() > MAX_TEXT_BYTES {
         Err(limit(name))
-    } else if value.chars().any(|character| !is_xml_character(character)) {
+    } else if !litchi_core::xml::is_xml_text(value) {
         Err(invalid(format!("{name} contains an invalid XML character")))
     } else {
         Ok(())
@@ -1061,26 +1045,10 @@ fn exact(namespace: &ResolveResult<'_>, value: &str) -> bool {
     })
 }
 
-fn is_xml_character(character: char) -> bool {
-    matches!(character as u32, 0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x0010_FFFF)
-}
-
 fn escape(output: &mut BoundedXml, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => output.append(b"&amp;")?,
-            '<' => output.append(b"&lt;")?,
-            '"' => output.append(b"&quot;")?,
-            '\t' => output.append(b"&#x9;")?,
-            '\n' => output.append(b"&#xA;")?,
-            '\r' => output.append(b"&#xD;")?,
-            _ => {
-                let mut bytes = [0; 4];
-                output.append(character.encode_utf8(&mut bytes).as_bytes())?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| output.append(piece.as_bytes()))
 }
 
 fn xml_error(error: impl std::fmt::Display) -> Error {

@@ -6,12 +6,12 @@
 
 use core::{fmt, mem::size_of};
 
+use litchi_iwa_codecs::table::cells::dependency;
 use litchi_iwa_common::{
     WireLimits,
     varint::{encode_varint_into, encoded_len},
     wire::{NestedFieldEdit, NestedFieldReplacement, WireView, patch_nested_fields_batched},
 };
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency;
 
 const ENGINE_COUNT_PATH: [u32; 2] = [2, 5];
 const OWNER_CELL_PATH: [u32; 1] = [4];
@@ -4066,7 +4066,7 @@ mod tests {
     mod mixed_tiles;
     mod preflight;
 
-    use litchi_iwa_protos::numbers_formula_codec::{
+    use litchi_iwa_codecs::table::formula::{
         self as formula, BinaryOperator, DecodeError, FormulaWriteCellReference,
         FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteDependencyVisitor,
         FormulaWriteNode, FormulaWriteOwnerUid, FormulaWritePrecedent, FormulaWriteRange,

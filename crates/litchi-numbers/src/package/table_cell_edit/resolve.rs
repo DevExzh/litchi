@@ -5,11 +5,10 @@
 //! graph, and calculation-engine roots have all been proved.  The transaction
 //! retains physical coordinates rather than publishing native object IDs.
 
+use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
 use litchi_iwa_core::ArchiveObject;
-use litchi_iwa_protos::{
-    numbers_table_cell_dependency_codec as dependency_codec,
-    numbers_table_cell_storage_codec as storage_codec, tst::table_data_list::ListType,
-};
+use litchi_iwa_protos::tst::table_data_list::ListType;
 
 use super::super::{Package, table_headers};
 use crate::{

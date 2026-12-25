@@ -2029,12 +2029,7 @@ fn value_span(xml: &[u8], raw: &[u8]) -> Result<Range<usize>> {
 fn validate_xml_characters(xml: &[u8]) -> Result<()> {
     let xml = xml.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(xml);
     let text = std::str::from_utf8(xml).map_err(xml_error)?;
-    if text.chars().any(|character| {
-        !matches!(
-            character,
-            '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid("invalid XML character"));
     }
     Ok(())

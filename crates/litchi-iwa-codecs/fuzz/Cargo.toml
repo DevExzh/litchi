@@ -211,6 +211,118 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "numbers_formula_archive"
+path = "fuzz_targets/numbers_formula_archive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_custom_format_codec"
+path = "fuzz_targets/numbers_table_cell_custom_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_control_codec"
+path = "fuzz_targets/numbers_table_cell_control_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_currency_format_codec"
+path = "fuzz_targets/numbers_table_cell_currency_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_date_time_format_codec"
+path = "fuzz_targets/numbers_table_cell_date_time_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_duration_format_codec"
+path = "fuzz_targets/numbers_table_cell_duration_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_fraction_format_codec"
+path = "fuzz_targets/numbers_table_cell_fraction_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_number_format_codec"
+path = "fuzz_targets/numbers_table_cell_number_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_percentage_format_codec"
+path = "fuzz_targets/numbers_table_cell_percentage_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_pop_up_menu_codec"
+path = "fuzz_targets/numbers_table_cell_pop_up_menu_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_scientific_format_codec"
+path = "fuzz_targets/numbers_table_cell_scientific_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_cell_text_format_codec"
+path = "fuzz_targets/numbers_table_cell_text_format_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_data_list"
+path = "fuzz_targets/numbers_table_data_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_table_model"
+path = "fuzz_targets/numbers_table_model.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "numbers_tile_storage"
+path = "fuzz_targets/numbers_tile_storage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "table_dimension"
+path = "fuzz_targets/table_dimension.rs"
+test = false
+doc = false
+bench = false
+
 [profile.release]
 debug = 1
 codegen-units = 1

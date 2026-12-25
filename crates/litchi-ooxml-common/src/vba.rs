@@ -2679,16 +2679,14 @@ fn ensure_replacement_targets_available(
 /// Returns an error when input violates OOXML constraints, exceeds a configured
 /// bound, or an underlying XML or package operation fails.
 pub fn ensure_no_inbound_reference(package: &OpcPackage, target: &PackURI) -> Result<()> {
-    let package_relationship = package.rels().iter().any(|relationship| {
-        !relationship.is_external() && relationship.target_partname().ok().as_ref() == Some(target)
-    });
-    let part_relationship = package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship.target_partname().ok().as_ref() == Some(target)
-        })
-    });
-    if package_relationship || part_relationship {
+    // This checks a proposed name before creation. Preserve admission of
+    // dangling aliases when no existing part is being replaced.
+    if package
+        .inbound(target)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .flatten()
+        .any(|(_, rel)| rel.target_partname().is_ok_and(|name| name == *target))
+    {
         return Err(Error::Invalid(format!(
             "VBA graph target '{}' already has an inbound relationship",
             target.as_str()
@@ -2707,28 +2705,14 @@ pub fn ensure_exclusive_inbound_reference(
     expected_source: &PackURI,
     expected_relationship_id: &str,
 ) -> Result<()> {
-    let mut unexpected = false;
-    for relationship in package.rels().iter() {
-        if !relationship.is_external()
-            && relationship.target_partname().ok().as_ref() == Some(target)
-        {
-            unexpected = true;
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if relationship.is_external()
-                || relationship.target_partname().ok().as_ref() != Some(target)
-            {
-                continue;
-            }
-            if part.partname() != expected_source || relationship.r_id() != expected_relationship_id
-            {
-                unexpected = true;
-            }
-        }
-    }
-    if unexpected {
+    if package
+        .inbound(target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            expected_source,
+            expected_relationship_id,
+        ))
+        .any()
+    {
         return Err(Error::Invalid(format!(
             "VBA graph part '{}' has an unexpected inbound relationship",
             target.as_str()

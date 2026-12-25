@@ -2992,13 +2992,6 @@ fn is_xml_whitespace(value: &[u8]) -> bool {
         .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
 }
 
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
-
 fn validate_xml_text(bytes: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(bytes).map_err(|error| Error::Invalid(error.to_string()))?;
     if bytes.windows(3).any(|window| window == b"]]>") {
@@ -3006,7 +2999,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
             "DOCX XML text contains the forbidden ]]> delimiter",
         ));
     }
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("DOCX XML text contains an invalid XML character"))
@@ -3015,7 +3008,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
 
 fn validate_xml_characters(bytes: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(bytes).map_err(|error| Error::Invalid(error.to_string()))?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("DOCX XML value contains an invalid XML character"))

@@ -2508,7 +2508,7 @@ fn reconstruct_source(
             continue;
         }
         let name = PackURI::new(record.name.clone()).map_err(Error::Uri)?;
-        if has_incoming(package, &name)? || !package.remove_part(&name) {
+        if package.inbound(&name).any() || !package.remove_part(&name) {
             return invalid("Web Extensions source reconstruction leaves an incoming edge".into());
         }
     }
@@ -2547,30 +2547,6 @@ fn is_xml_content(content_type: &str, name: &PackURI) -> bool {
         || name.as_str().rsplit('/').next().is_some_and(|part| {
             part.len() >= 4 && part[part.len() - 4..].eq_ignore_ascii_case(".xml")
         })
-}
-
-fn has_incoming(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name.is_equivalent_to(target))
-        {
-            return Ok(true);
-        }
-    }
-    for owner in package.iter_parts() {
-        for relationship in owner.rels().iter() {
-            if !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name.is_equivalent_to(target))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn exact_proof_package(

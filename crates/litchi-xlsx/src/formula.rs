@@ -3,6 +3,7 @@
 /// Shared-formula expansion and reference translation.
 pub mod shared;
 
+use litchi_core::xml::is_xml_char;
 use std::fmt;
 
 use crate::cell::{Text, Value};
@@ -30,10 +31,7 @@ impl Formula {
                 "formula expression must be non-empty and omit the leading '='",
             ));
         }
-        if let Some(character) = text
-            .chars()
-            .find(|&character| !is_xml_10_character(character))
-        {
+        if let Some(character) = text.chars().find(|&character| !is_xml_char(character)) {
             return Err(invalid(format!(
                 "formula contains XML 1.0-forbidden character U+{:04X}",
                 character as u32
@@ -87,13 +85,6 @@ impl Formula {
     pub fn cached(&self) -> Option<&Cache> {
         self.cached.as_ref()
     }
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || (character >= '\u{20}' && character <= '\u{D7FF}')
-        || (character >= '\u{E000}' && character <= '\u{FFFD}')
-        || (character >= '\u{10000}' && character <= '\u{10FFFF}')
 }
 
 /// Semantic formula form.

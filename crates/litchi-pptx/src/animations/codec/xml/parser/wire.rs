@@ -8,8 +8,8 @@ use super::super::super::super::{
 };
 use super::semantic::TimingParser;
 use super::validation::{
-    TimingValue, attribute, check_attribute_count, is_presentationml_name, parse_shape_id,
-    parse_timing_value, parse_xml_bool,
+    TimingValue, attribute, bool_attribute, check_attribute_count, is_presentationml_name,
+    parse_shape_id, parse_timing_value,
 };
 use crate::animations::Limits;
 use crate::{Error, Result};
@@ -101,10 +101,9 @@ pub(super) fn parse_recursive_timing_tree(xml: &str, limits: Limits) -> Result<T
                             return Err(invalid("animation time container cannot be empty"));
                         }
                         let kind = if local.as_ref() == b"seq" {
-                            let concurrent = attribute(element, b"concurrent", reader.decoder())?
-                                .map(|v| parse_xml_bool(&v))
-                                .transpose()?
-                                .unwrap_or(false);
+                            let concurrent =
+                                bool_attribute(element, b"concurrent", reader.decoder())?
+                                    .unwrap_or(false);
                             let next_action = match attribute(element, b"nextAc", reader.decoder())?
                                 .as_deref()
                                 .unwrap_or("none")
@@ -425,6 +424,15 @@ pub(super) fn parse_processed_timing(
     require_valid_targets: bool,
     limits: Limits,
 ) -> Result<Sequence> {
+    read_effects(xml, require_valid_targets, limits, true)
+}
+
+pub(in crate::animations) fn read_effects(
+    xml: &[u8],
+    require_valid_targets: bool,
+    limits: Limits,
+    preserve: bool,
+) -> Result<Sequence> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(true);
@@ -541,5 +549,5 @@ pub(super) fn parse_processed_timing(
     if depth != 0 {
         return Err(invalid("incomplete animation XML"));
     }
-    parser.finish(xml, limits)
+    parser.finish(xml, limits, preserve)
 }

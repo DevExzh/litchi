@@ -272,7 +272,7 @@ fn removal_retains_volatile_dependencies_part_referenced_elsewhere() {
         b"<reference/>".to_vec(),
     );
     referring_part.relate_to(
-        "volatileDependencies.xml",
+        "VOLATILEDEPENDENCIES.xml",
         "urn:litchi:test:volatile-dependencies-reference",
     );
     package.add_part(Box::new(referring_part));

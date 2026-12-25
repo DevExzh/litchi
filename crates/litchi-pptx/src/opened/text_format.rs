@@ -50,6 +50,7 @@ pub(super) mod background;
 mod background_attributes;
 #[path = "character_format.rs"]
 mod character_format;
+pub(super) mod inheritance;
 #[path = "paragraph_format.rs"]
 mod paragraph_format;
 mod table_edges;
@@ -1329,9 +1330,7 @@ fn validate(edit: &TextAssignment<'_>) -> Result<()> {
 }
 
 fn check_characters(value: &str) -> Result<()> {
-    if value.chars().all(|ch| {
-        matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
-    }) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(Error::Invalid(

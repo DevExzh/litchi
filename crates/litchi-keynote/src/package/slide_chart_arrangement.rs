@@ -13,6 +13,7 @@
 //! temporary Snappy streams are reserved locally from their exact archive
 //! bounds before decompression.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::fmt;
 use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
@@ -1390,7 +1391,8 @@ fn rewrite_chart_arrangement(
     budget.allocations(1)?;
     budget.retained(stream.as_bytes().len())?;
     let mut archive = Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)?;
     let (message_index, message_data) = {
         let object = archive
             .object(selection.chart_identifier)
@@ -1699,34 +1701,6 @@ fn exactly_one_message(object: &ArchiveObject, message_type: u32) -> Result<&Raw
         }
     }
     selected.ok_or(Error::InvalidSource)
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset = usize::try_from(object.header_offset).map_err(|_| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) = litchi_iwa_common::decode_varint_from_bytes(remaining)
-            .map_err(|_| Error::InvalidSource)?;
-        if prefix_bytes != litchi_iwa_common::varint::encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 fn arrangement_decode_options(source: &[u8], limits: WireLimits) -> Result<DecodeOptions, Error> {

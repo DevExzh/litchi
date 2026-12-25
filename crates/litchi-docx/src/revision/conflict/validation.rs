@@ -78,10 +78,10 @@ pub(crate) fn validate_date(date: &str) -> Result<()> {
 
 /// Reject XML-forbidden scalar values before they can become emitted markup.
 pub(crate) fn validate_xml_characters(value: &str, field: &str) -> Result<()> {
-    if value.chars().any(|ch| {
-        !matches!(ch, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
-        return Err(Error::Invalid(format!("{field} contains an XML-forbidden character")));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(Error::Invalid(format!(
+            "{field} contains an XML-forbidden character"
+        )));
     }
     Ok(())
 }

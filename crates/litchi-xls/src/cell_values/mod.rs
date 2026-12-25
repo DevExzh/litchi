@@ -28,7 +28,7 @@ pub(crate) use layout::{STANDARD_WIDTH, default_column_width};
 pub(crate) use structural::gutters::sync_guts;
 mod record_group;
 mod structural;
-pub(crate) use structural::{references_name_from, write_run_string};
+pub(crate) use structural::{references_name_from, write_run_strings};
 mod tabs;
 
 pub use format::FormatChange;
@@ -4796,6 +4796,22 @@ impl Edit {
             }
             write_cell_value(&mut workbook_bytes, entry, change, &shared_strings)?;
         }
+        // A fixed numeric commit carries the source inventory and may only
+        // change the number fields. Other edits can relocate the SST now
+        // that the fixed fields have been written at their source offsets.
+        let fixed_numeric = fixed_cells != 0
+            && self.structural_changes.is_empty()
+            && self.resource_changes.is_empty()
+            && layout.is_empty()
+            && changes_are_fixed_numeric(&self.source, &self.changes);
+        let repaired = if fixed_numeric {
+            None
+        } else {
+            crate::sheet_features::repair_legacy_index(&workbook_bytes)
+        };
+        if let Some(bytes) = &repaired {
+            workbook_bytes.clone_from(bytes);
+        }
         let fixed_sst_change = self
             .changes
             .iter()
@@ -4831,7 +4847,9 @@ impl Edit {
         // survived publication; do not validate the transient resource ledger
         // as if it were part of the exact no-op. Canonicalize this path for
         // both unsigned and signed owners so the patch is genuinely empty.
-        if workbook_bytes.as_slice() == self.source.inner.workbook_stream.as_ref() {
+        if workbook_bytes.as_slice() == self.source.inner.workbook_stream.as_ref()
+            || (fixed_cells == 0 && repaired.as_ref() == Some(&workbook_bytes))
+        {
             verify_readback(&self.source, &self.changes)?;
             verify_structural_readback(
                 &self.source,
@@ -4891,12 +4909,7 @@ impl Edit {
         let mut editor = package.edit()?;
         editor.put_stream_shared(&self.source.inner.workbook_path, workbook)?;
         let package = editor.commit()?.into_package();
-        let snapshot = if fixed_cells != 0
-            && self.structural_changes.is_empty()
-            && self.resource_changes.is_empty()
-            && layout.is_empty()
-            && changes_are_fixed_numeric(&self.source, &self.changes)
-        {
+        let snapshot = if fixed_numeric {
             Snapshot::from_fixed_numeric_package_editor(package, &self.source, &self.changes)?
         } else {
             Snapshot::open_package(package, None, self.source.inner.external_link_limits)?

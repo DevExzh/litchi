@@ -903,18 +903,9 @@ fn bool_attr(xml: &mut BoundedXml, name: &str, value: bool) -> Result<()> {
     Ok(())
 }
 fn escape_attr(out: &mut BoundedXml, value: &str) -> Result<()> {
-    for c in value.chars() {
-        match c {
-            '&' => out.push_str("&amp;")?,
-            '<' => out.push_str("&lt;")?,
-            '"' => out.push_str("&quot;")?,
-            '\r' => out.push_str("&#xD;")?,
-            '\n' => out.push_str("&#xA;")?,
-            '\t' => out.push_str("&#x9;")?,
-            _ => out.push_char(c)?,
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| out.push_str(piece))
 }
 fn xml_error(e: impl std::fmt::Display) -> crate::Error {
     invalid(e.to_string())
@@ -1427,20 +1418,7 @@ fn binding_fragment(binding: &DataBindingRef<'_>, limits: &XmlMapLimits) -> Resu
 
 fn escape_source_attribute(value: &str) -> Vec<u8> {
     let mut result = Vec::with_capacity(value.len());
-    for character in value.chars() {
-        match character {
-            '&' => result.extend_from_slice(b"&amp;"),
-            '<' => result.extend_from_slice(b"&lt;"),
-            '"' => result.extend_from_slice(b"&quot;"),
-            '\r' => result.extend_from_slice(b"&#xD;"),
-            '\n' => result.extend_from_slice(b"&#xA;"),
-            '\t' => result.extend_from_slice(b"&#x9;"),
-            _ => {
-                let mut encoded = [0; 4];
-                result.extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(&mut result, value);
     result
 }
 

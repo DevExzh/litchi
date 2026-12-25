@@ -364,6 +364,103 @@ impl Globals {
     }
 }
 
+/// Older book writers emitted a zero-filled entry for every eight strings,
+/// split into full 8,224-byte records. A subsequent edit could relocate
+/// the entries or replace just the first record, leaving its tail behind.
+pub(crate) fn repair_legacy_index(bytes: &[u8]) -> Option<Vec<u8>> {
+    // The writer's fixed WriteAccess record follows the interface records.
+    if bytes.get(36..49)? != b"\x5c\x00\x70\x00\x06\x00\x00Litchi" {
+        return None;
+    }
+    let globals = Globals::parse(bytes).ok()?;
+    let records = &globals.records;
+    let sst = globals.first(SST)?;
+    let ext = globals.first(EXT_SST)?;
+    let first = records[sst];
+    let unique = u32_at(first.payload(bytes), 4);
+    if unique == 0
+        || records
+            .get(sst + 1..ext)?
+            .iter()
+            .any(|r| r.kind != CONTINUE)
+        || records[ext + 1..]
+            .iter()
+            .any(|r| matches!(r.kind, SST | EXT_SST))
+    {
+        return None;
+    }
+    const MAX_PAYLOAD: usize = 8_224;
+    let expected = 2 + usize::try_from(unique).ok()?.div_ceil(8).checked_mul(8)?;
+    let head = records[ext];
+    let data = head.payload(bytes);
+    // A tab edit could shift every placeholder's absolute position by
+    // the same amount. The relative offsets and reserved words stay zero.
+    let mut pattern = [0u8; 8];
+    let mut size = 0usize;
+    let orphan = expected > MAX_PAYLOAD && data.len() < MAX_PAYLOAD;
+    if orphan {
+        if records.get(ext + 1)?.kind != CONTINUE {
+            return None;
+        }
+        size = MAX_PAYLOAD;
+    } else {
+        pattern[..4].copy_from_slice(data.get(2..6)?);
+    }
+    let mut end = head.end;
+    for record in &records[ext + usize::from(orphan)..] {
+        if !matches!(record.kind, EXT_SST | CONTINUE) {
+            break;
+        }
+        let data = record.payload(bytes);
+        if !size.is_multiple_of(MAX_PAYLOAD) || !(2..=MAX_PAYLOAD).contains(&data.len()) {
+            return None;
+        }
+        // Each full record splits an entry before its reserved word.
+        let prefix = if record.kind == EXT_SST {
+            [8, 0]
+        } else {
+            [0, 0]
+        };
+        if data[..2] != prefix
+            || data[2..]
+                .chunks(8)
+                .any(|chunk| chunk != &pattern[..chunk.len()])
+        {
+            return None;
+        }
+        end = record.end;
+        size += data.len();
+    }
+    // Strings appended since then need not have grown the old tail.
+    if size > expected || (size != expected && !orphan) || size % 8 != 2 {
+        return None;
+    }
+    let start = head.start;
+    let frames = litchi_biff::Records::new(&bytes[first.start..start], Default::default())
+        .ok()?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .ok()?;
+    let mut report = crate::ToleranceReport::default();
+    let scan = crate::records::scan_shared_string_records(&frames, &mut report).ok()?;
+    if !report.is_clean() {
+        return None;
+    }
+    let index = scan.index(first.start).ok()?.to_record_bytes().ok()?;
+    // Only discard a zero tail after a byte-exact, recomputed index.
+    // The old index covered at most size - 2 strings. The editor starts
+    // each appended string in its own Continue record.
+    let mut appended = scan.entries.iter().skip(size - 2);
+    if orphan
+        && (head.bytes(bytes) != index
+            || !appended.all(|entry| scan.position(entry).is_ok_and(|(_, offset)| offset == 4)))
+    {
+        return None;
+    }
+    let mut repaired = bytes.to_vec();
+    splice(&mut repaired, start, end, &index).ok()?;
+    Some(repaired)
+}
+
 /// One worksheet substream and the landmarks the feature families use.
 #[derive(Debug, Clone)]
 pub(super) struct Sheet {
@@ -605,6 +702,198 @@ pub(super) fn u32_at(bytes: &[u8], at: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn indexed_stream(count: u32) -> Vec<u8> {
+        use crate::writer::book::{self, Book, Cell, RichText, Value};
+
+        let mut sheet = book::Sheet::new("Data");
+        for row in 0..count {
+            sheet.cells.push(Cell {
+                row,
+                column: 0,
+                xf: 0,
+                value: Value::Text(RichText::plain(format!("row-{row}"))),
+                formula: None,
+            });
+        }
+        sheet.cells.push(Cell {
+            row: count,
+            column: 1,
+            xf: 0,
+            value: Value::Number(0.123456789),
+            formula: None,
+        });
+        let package = book::write(&Book {
+            sheets: vec![sheet],
+            ..Book::default()
+        })
+        .unwrap()
+        .package;
+        package.workbook_stream().unwrap().to_vec()
+    }
+
+    fn placeholder(count: u32, position: u32) -> Vec<u8> {
+        let mut placeholder = 8u16.to_le_bytes().to_vec();
+        for _ in 0..count.div_ceil(8) {
+            placeholder.extend(position.to_le_bytes());
+            placeholder.extend([0; 4]);
+        }
+        let mut old = Vec::new();
+        for (i, chunk) in placeholder.chunks(8_224).enumerate() {
+            old.extend(record(if i == 0 { EXT_SST } else { CONTINUE }, chunk).unwrap());
+        }
+        old
+    }
+
+    fn old_package(count: u32, position: u32) -> crate::Package {
+        let mut stream = indexed_stream(count);
+        let g = Globals::parse(&stream).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        splice(
+            &mut stream,
+            ext.start,
+            ext.end,
+            &placeholder(count, position),
+        )
+        .unwrap();
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&["Workbook"], &stream).unwrap();
+        let mut out = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut out).unwrap();
+        crate::Package::from_bytes(&out.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn fixed_numbers_then_mixed_edits_keep_cell_offsets() {
+        use crate::cell_values::{Reference, Value};
+        for count in [12, 1_024, 3_000] {
+            let original = old_package(count, 0);
+            let number = Reference::new(count, 1).unwrap();
+            let text = Reference::new(0, 0).unwrap();
+            let mut edit = original.edit().unwrap();
+            edit.set_value("Data", number, Value::Number(17.0)).unwrap();
+            let saved = edit.commit().unwrap();
+            let restored = saved.package().apply(&saved.patch().inverse()).unwrap();
+            assert_eq!(
+                restored.package().to_bytes().unwrap(),
+                original.to_bytes().unwrap()
+            );
+            assert!(
+                saved
+                    .package()
+                    .reader_ref()
+                    .unwrap()
+                    .shared_string_index()
+                    .is_err()
+            );
+            for text_first in [false, true] {
+                let mut changes = [
+                    (number, Value::Number(18.0)),
+                    (text, Value::Text("new".into())),
+                ];
+                if text_first {
+                    changes.reverse();
+                }
+                let mut edit = saved.package().edit().unwrap();
+                for (cell, value) in changes {
+                    edit.set_value("Data", cell, value).unwrap();
+                }
+                let repaired = edit.commit().unwrap().into_package();
+                let index = repaired
+                    .reader_ref()
+                    .unwrap()
+                    .shared_string_index()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(index.unique_string_count(), count + 1);
+                let mut edit = repaired.edit().unwrap();
+                edit.set_value("Data", number, Value::Number(19.0)).unwrap();
+                edit.commit().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn shifted_placeholders_allow_rename_then_formatting() {
+        use crate::cell_values::Reference;
+        use crate::sheet_features::edit::CellAppearance;
+        let original = old_package(1_024, 17);
+        let mut edit = original.edit().unwrap();
+        edit.rename_sheet("Data", "S").unwrap();
+        let renamed = edit.commit().unwrap().into_package();
+        let mut edit = renamed.edit_sheet_features().unwrap();
+        let mut change = CellAppearance::default();
+        change.font.bold = Some(true);
+        edit.set_cell_appearance(&[(0, Reference::new(0, 0).unwrap())], &change)
+            .unwrap();
+        let saved = edit.commit().unwrap().into_package();
+        let bytes = saved.workbook_stream().unwrap();
+        let g = Globals::parse(&bytes).unwrap();
+        assert!(
+            g.ext_sst_buckets(&bytes, g.records[g.first(EXT_SST).unwrap()])
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn repairs_only_the_exact_continued_placeholder() {
+        let correct = indexed_stream(20_000);
+        let g = Globals::parse(&correct).unwrap();
+        let ext = g.records[g.first(EXT_SST).unwrap()];
+        let old = placeholder(20_000, 17);
+        let mut stream = correct.clone();
+        splice(&mut stream, ext.start, ext.end, &old).unwrap();
+        assert_eq!(repair_legacy_index(&stream).unwrap(), correct);
+        for at in [ext.start + 4, ext.start + 6, ext.start + old.len() - 1] {
+            stream[at] ^= 1;
+            assert!(repair_legacy_index(&stream).is_none());
+            stream[at] ^= 1;
+        }
+        let end = ext.start + old.len();
+        stream.splice(end..end, record(CONTINUE, &[0; 8]).unwrap());
+        assert!(repair_legacy_index(&stream).is_none());
+    }
+
+    #[test]
+    fn an_old_index_tail_requires_a_valid_replacement_and_exact_zero_chunks() {
+        use crate::cell_values::{Reference, Value};
+
+        let count = 20_000;
+        let old = old_package(count, 0);
+        let appended = |texts: u32| {
+            let mut edit = old.edit().unwrap();
+            for row in 0..texts {
+                let cell = Reference::new(row, 0).unwrap();
+                edit.set_value("Data", cell, Value::Text(format!("new {row}")))
+                    .unwrap();
+            }
+            let saved = edit.commit().unwrap().into_package();
+            saved.workbook_stream().unwrap().to_vec()
+        };
+        let placeholder = placeholder(count, 0);
+        let tail = &placeholder[4 + 8_224..];
+        for correct in [indexed_stream(count), appended(1), appended(2), appended(9)] {
+            let g = Globals::parse(&correct).unwrap();
+            let ext = g.records[g.first(EXT_SST).unwrap()];
+            let mut stream = correct.clone();
+            splice(&mut stream, ext.end, ext.end, tail).unwrap();
+            assert_eq!(repair_legacy_index(&stream).unwrap(), correct);
+            for at in [ext.start + 6, ext.end + 4, ext.end + tail.len() - 1] {
+                stream[at] ^= 1;
+                assert!(repair_legacy_index(&stream).is_none());
+                stream[at] ^= 1;
+            }
+            splice(
+                &mut stream,
+                ext.end,
+                ext.end + tail.len(),
+                &record(CONTINUE, &[0; 2]).unwrap(),
+            )
+            .unwrap();
+            // Far too short for the strings that were not appended.
+            assert!(repair_legacy_index(&stream).is_none());
+        }
+    }
 
     #[test]
     fn drawing_scan_validates_every_record_and_skips_embedded_charts() {

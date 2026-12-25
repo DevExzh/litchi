@@ -244,13 +244,6 @@ impl Xlsx {
     }
 }
 
-pub(super) static TABLE_PROPS: &[PropSpec] = &{
-    let mut fields = *crate::format::workbook::table::PROPS;
-    fields[0].access.set = true;
-    fields[1].access.set = true;
-    fields
-};
-
 type Rename<'a> = Option<(&'a str, &'a str)>;
 
 pub(super) fn table_changes<'a>(
@@ -261,11 +254,14 @@ pub(super) fn table_changes<'a>(
     let mut rest = Props::new();
     for (key, value) in props.iter() {
         let spelling = key.as_str();
-        let Some(index) = TABLE_PROPS[..2]
+        let Some(index) = super::tables::PROPS[..2]
             .iter()
             .position(|prop| spelling.eq_ignore_ascii_case(prop.name))
         else {
-            rest.push(key.reborrow(), value.reborrow());
+            rest.push(
+                crate::Key::wire(super::tables::canonical(spelling)),
+                value.reborrow(),
+            );
             continue;
         };
         if names[index].is_some() {
@@ -280,6 +276,12 @@ pub(super) fn table_changes<'a>(
         names[index] = Some((spelling, name));
     }
     let [name, display] = names;
+    let current = |(_, value): (&str, &str), stored: &str| value == stored;
+    if name.is_some_and(|v| current(v, &before.name))
+        && display.is_some_and(|v| current(v, &before.display_name))
+    {
+        return Ok((None, crate::format::workbook::table::Change::read(&rest)?));
+    }
     if let (Some((_, a)), Some((key, b))) = (name, display)
         && a != b
     {

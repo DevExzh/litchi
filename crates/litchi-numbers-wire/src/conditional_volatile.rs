@@ -14,7 +14,7 @@
 //! publishes. Unlike the host, whose global-name owner takes a random UUID,
 //! the caller supplies a deterministic one.
 
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency;
+use litchi_iwa_codecs::table::cells::dependency;
 
 use crate::{
     Limits, formula_graph,

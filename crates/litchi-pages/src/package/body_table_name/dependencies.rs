@@ -13,9 +13,9 @@
 
 use std::collections::HashSet;
 
+use litchi_iwa_codecs::table::cells::dependency as dependency_codec;
 use litchi_iwa_common::wire::{RawWireFields, RawWireLimits};
 use litchi_iwa_core::{ArchiveObject, MessageInfo, RawMessage};
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency_codec;
 
 use super::{Error, Package, TABLE_MODEL_MESSAGE_TYPE};
 use crate::package::{page_layout, table_lock};

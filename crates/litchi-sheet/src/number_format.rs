@@ -6,6 +6,8 @@ use litchi_core::sheet::CellValue;
 
 mod date;
 mod numeric;
+#[doc(hidden)]
+pub mod wire;
 
 /// The en-US code of a built-in number-format identifier, as Excel en-US
 /// displays it (identifier 14 is `m/d/yyyy`, not the `mm-dd-yy` listed in

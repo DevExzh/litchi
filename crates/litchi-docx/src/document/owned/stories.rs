@@ -12,7 +12,7 @@ use super::super::transaction::GraphChange;
 use super::super::{BlockReadback, Error, Refusal, Result};
 use super::Edit;
 use crate::Package;
-use crate::document::{TransferPart, TransferRelationship};
+use crate::document::TransferRelationship;
 use crate::header_footer::catalog::Entry;
 use crate::header_footer::{Kind, Role};
 use crate::part_scan::{self, Child, Tree, escape, qualified, splice_error};
@@ -229,7 +229,7 @@ impl Edit<Package> {
         self.inner_ref(|inner| {
             for (change, forward) in inner.staged_graph_changes() {
                 if !forward {
-                    removed.extend(change.parts.iter().map(|part| part.name.clone()));
+                    removed.extend(change.relationships.iter().map(|rel| rel.id.clone()));
                     continue;
                 }
                 for (relationship, part) in change.relationships.iter().zip(change.parts.iter()) {
@@ -243,7 +243,7 @@ impl Edit<Package> {
                     entries.push(Entry::new(role, relationship.id.clone(), part.name.clone()));
                 }
             }
-            entries.retain(|entry| !removed.iter().any(|name| name == entry.name()));
+            entries.retain(|entry| !removed.iter().any(|id| id == entry.relationship_id()));
             entries
         })
     }
@@ -423,35 +423,8 @@ impl Edit<Package> {
             external: false,
         };
         let uri = litchi_opc::PackURI::new(name.to_owned()).map_err(crate::Error::Uri)?;
-        let part = self
-            .package
-            .opc_package()
-            .get_part(&uri)
-            .map_err(crate::Error::from)?;
-        let part_relationships: Vec<TransferRelationship> = part
-            .rels()
-            .iter()
-            .map(|relationship| TransferRelationship {
-                id: relationship.r_id().to_owned(),
-                relationship_type: relationship.reltype().to_owned(),
-                target: relationship.target_ref().to_owned(),
-                external: relationship.is_external(),
-            })
-            .collect();
-        let transfer_part = TransferPart {
-            name: name.to_owned(),
-            content_type: part.content_type().to_owned(),
-            blob: part.blob_arc(),
-            relationships: part_relationships.into(),
-        };
-        // The parts only the story reaches (its images) leave with it.
         let dropped = std::collections::BTreeSet::from([relationship_id.clone()]);
-        let mut parts = vec![transfer_part];
-        parts.extend(
-            self.unreachable_parts(std::slice::from_ref(&uri), &dropped, true)?
-                .into_iter()
-                .filter(|part| part.name != name),
-        );
+        let parts = self.unreachable_parts(std::slice::from_ref(&uri), &dropped)?;
         let total = count_references(self.inner_mut()?.main_xml(), &relationship_id)?;
         let section = self.inner_mut()?.body_section()?;
         let in_section = match &section {
@@ -630,7 +603,15 @@ const fn local_of(role: Role) -> &'static str {
     }
 }
 
-const fn relationships_namespace(strict: bool) -> &'static str {
+pub(super) const fn word_namespace(strict: bool) -> &'static str {
+    if strict {
+        STRICT_WORD_NAMESPACE
+    } else {
+        WORD_NAMESPACE
+    }
+}
+
+pub(super) const fn relationships_namespace(strict: bool) -> &'static str {
     if strict {
         STRICT_RELATIONSHIPS_NAMESPACE
     } else {
@@ -747,7 +728,7 @@ fn count_references(xml: &[u8], id: &str) -> Result<usize> {
 }
 
 /// A `w:sectPr` fragment without its references to relationship `id`.
-fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
+pub(super) fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
     let mut output = xml.to_vec();
     let mut found = references(xml)?;
     found.retain(|reference| reference.id == id);
@@ -760,7 +741,7 @@ fn without_references(xml: &[u8], id: &str) -> Result<Vec<u8>> {
 
 /// A `w:sectPr` fragment with `markup` after its last header or footer
 /// reference, or as its first child.
-fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn insert_reference(xml: &[u8], tree: &Tree, markup: &[u8]) -> Result<Vec<u8>> {
     let root = tree.root().map_err(Error::Document)?;
     if root.empty {
         let mut replacement = xml[root.start..root.tag_end - 2].to_vec();
@@ -975,6 +956,15 @@ fn story_with_text(
         .iter()
         .copied()
         .filter(|run| !field_runs.contains(run))
+        // A watermark belongs to the page, not to the header's text.
+        .filter(|run| {
+            let run = &tree.elements[*run];
+            !super::watermark::may_hold(&xml[run.start..run.end])
+                || tree
+                    .elements
+                    .iter()
+                    .any(|e| e.is(b"t") && run.start < e.start && e.end < run.end)
+        })
         .collect();
     let run_properties = static_runs.first().and_then(|run| {
         tree.child(*run, b"rPr").map(|child| {

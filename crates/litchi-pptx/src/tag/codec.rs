@@ -8,6 +8,7 @@ use super::{
     ROOT_CLOSE, ROOT_EMPTY_CLOSE, ROOT_OPEN, Result, STRICT, STRICT_TEXT, TAG_CLOSE, TAG_OPEN,
     XML_DECL, allocation, invalid,
 };
+use litchi_core::xml::is_alphanumeric_name_with_marks;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesStart, Event};
@@ -335,21 +336,9 @@ fn write_attr(out: &mut Vec<u8>, name: &str, value: &str) -> Result<()> {
 }
 
 fn escape(out: &mut Vec<u8>, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => append(out, b"&amp;")?,
-            '<' => append(out, b"&lt;")?,
-            '"' => append(out, b"&quot;")?,
-            '\t' => append(out, b"&#x9;")?,
-            '\n' => append(out, b"&#xA;")?,
-            '\r' => append(out, b"&#xD;")?,
-            _ => {
-                let mut encoded = [0; 4];
-                append(out, character.encode_utf8(&mut encoded).as_bytes())?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| append(out, piece.as_bytes()))
 }
 
 fn append(out: &mut Vec<u8>, bytes: &[u8]) -> Result<()> {
@@ -382,8 +371,8 @@ pub(crate) fn validate_qname(value: &str) -> Result<()> {
         return Err(invalid("tag attribute QName is empty"));
     };
     let second = parts.next();
-    let valid = valid_ncname(first)
-        && second.is_none_or(valid_ncname)
+    let valid = is_alphanumeric_name_with_marks(first)
+        && second.is_none_or(is_alphanumeric_name_with_marks)
         && parts.next().is_none()
         && value.len() <= MAX_TEXT_BYTES;
     if valid {
@@ -391,22 +380,6 @@ pub(crate) fn validate_qname(value: &str) -> Result<()> {
     } else {
         Err(invalid(format!("invalid tag attribute QName '{value}'")))
     }
-}
-
-fn valid_ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first == '_' || first.is_alphabetic())
-        && chars.all(|character| {
-            character == '_'
-                || character == '-'
-                || character == '.'
-                || character == '\u{B7}'
-                || character.is_alphanumeric()
-                || matches!(character, '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}')
-        })
 }
 
 pub(crate) fn bounded_text(value: &str, resource: &'static str) -> Result<()> {
@@ -417,17 +390,13 @@ pub(crate) fn bounded_text(value: &str, resource: &'static str) -> Result<()> {
             maximum: MAX_TEXT_BYTES,
         });
     }
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(format!(
             "{resource} contains a character forbidden by XML 1.0"
         )))
     }
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 pub(crate) fn pml(namespace: &ResolveResult<'_>) -> Option<Conformance> {

@@ -2702,30 +2702,13 @@ fn has_unexpected_incoming_relationship(
     expected_id: &str,
     expected_target: &str,
 ) -> bool {
-    if package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .ok()
-                .is_some_and(|candidate| candidate.is_equivalent_to(target))
-    }) {
-        return true;
-    }
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            if relationship.is_external()
-                || !relationship
-                    .target_partname()
-                    .ok()
-                    .is_some_and(|candidate| candidate.is_equivalent_to(target))
-            {
-                return false;
-            }
-            !(part.partname().is_equivalent_to(expected_source)
-                && relationship.r_id() == expected_id
-                && relationship.target_ref() == expected_target)
+    package
+        .inbound(target)
+        .matches(litchi_opc::BrokenTarget::Skip)
+        .any(|edge| {
+            !matches!(edge, Ok((Some(owner), rel)) if owner.is_equivalent_to(expected_source)
+            && rel.r_id() == expected_id && rel.target_ref() == expected_target)
         })
-    })
 }
 
 fn apply_snapshot(package: &mut OpcPackage, snapshot: &Snapshot) -> Result<()> {

@@ -715,6 +715,9 @@ impl<'a> Props<'a> {
                 12 if !print.header.is_empty() => Some(Value::Text(print.header.clone().into())),
                 13 if !print.footer.is_empty() => Some(Value::Text(print.footer.clone().into())),
                 super::spec::TAB_COLOR => print.tab_color.map(super::style::color),
+                super::spec::AUTO_FILTER => settings
+                    .auto_filter
+                    .map(|area| Value::Text(super::features::area_label(area).into())),
                 _ => None,
             },
             Self::Sheet {
@@ -949,10 +952,9 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Workbook => super::nav::tab_count(self.file)?,
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
-                Item::Column(_) => 0,
                 Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
                 Item::Cell(_) => 0,
-                Item::Range(_) => Children::count(self, options)?,
+                Item::Column(_) | Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(sheet)
                     if options.depth == 0
                         && sheet.grid.get().is_none()

@@ -12,6 +12,7 @@ use crate::packuri::PackURI;
 use crate::pkgreader::is_xml_id;
 use crate::source_backed::{PartData, SourceLineage, SourceSnapshot};
 use crate::xml_attributes::BytesStartExt as _;
+pub(crate) use litchi_core::xml::is_xml_char as xml10_character;
 use litchi_core::{ExecutionContext, ExecutionError, Reservation, Resource, SourceVersion};
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesDecl, BytesStart, Event, attributes::Attribute};
@@ -1550,20 +1551,13 @@ pub(crate) fn validate_namespace_binding(name: &str, value: &str) -> Result<()> 
 }
 
 fn validate_xml_string(value: &str) -> Result<()> {
-    if value.chars().all(xml10_character) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid_source(
             "source XML contains a forbidden XML 1.0 character",
         ))
     }
-}
-
-pub(crate) fn xml10_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{a}' | '\u{d}')
-        || ('\u{20}'..='\u{d7ff}').contains(&value)
-        || ('\u{e000}'..='\u{fffd}').contains(&value)
-        || ('\u{10000}'..='\u{10ffff}').contains(&value)
 }
 
 fn is_xml_whitespace(value: char) -> bool {

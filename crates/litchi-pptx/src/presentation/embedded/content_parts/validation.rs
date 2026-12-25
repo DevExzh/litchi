@@ -284,15 +284,7 @@ pub(crate) fn validate_package_graph(
         }
     }
     for target in referenced {
-        let has_inbound = package.iter_parts().any(|source| {
-            source.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|value| value.is_equivalent_to(&target))
-            })
-        });
-        if !has_inbound {
+        if !package.inbound(&target).any() {
             return Err(Error::Relationship(format!(
                 "content-part payload '{}' has no inbound relationship",
                 target.as_str()

@@ -70,6 +70,7 @@ pub mod family;
 mod generated_xml;
 /// ODF manifest parsing
 mod manifest;
+mod manifest_version;
 /// ODF metadata parsing
 pub mod metadata;
 /// ODF package handling
@@ -80,6 +81,7 @@ pub mod resolved_reader;
 pub mod source_publication;
 /// Fixed-window XML scanning for source-backed publication.
 mod stream_xml;
+mod streaming;
 /// ODF package writing
 pub mod writer;
 /// ODF XML utilities
@@ -99,6 +101,10 @@ pub mod private {
         ContentDocumentValidator, neutralize_prologue_doctype, neutralize_prologue_doctype_bytes,
     };
     pub use super::stream_xml::{XmlStreamEvent, XmlStreamLimits, XmlStreamReport, scan_xml};
+    pub use super::streaming::{
+        BudgetedOutput, Format as StreamingFormat, LocalLimit, MAX_PLAIN_TEXT_SPAN_BYTES,
+        PlainSpanResult, ProducerFailure, StreamError, write_plain_span,
+    };
     pub use super::xml_offsets::XmlOffsets;
 }
 

@@ -154,3 +154,48 @@ impl<'a> Edit<'a> {
         Ok(())
     }
 }
+
+/// Attach only replayable direct outline values to a shape's add command.
+pub(crate) fn dump_outline(
+    file: &Odp,
+    xml: &str,
+    object: &litchi_odp::scene::Object,
+    props: &mut crate::Props<'static>,
+) {
+    use crate::{Key, PropValue, value::LengthContext};
+    let Some(style) = file
+        .scene()
+        .ok()
+        .and_then(|scene| scene.graphic_properties(xml, file.automatic_styles().ok()?, object))
+    else {
+        return;
+    };
+    let mut disabled = false;
+    for &(attr, ref spec) in super::OUTLINE {
+        let Some(value) = read(file, &style, attr) else {
+            continue;
+        };
+        let value = match value {
+            Value::Text(text) if attr == Attr::Stroke => {
+                disabled = text == "none";
+                PropValue::Text(text)
+            },
+            Value::Text(text) if matches!(text.as_ref(), "round" | "bevel" | "miter") => {
+                PropValue::Text(text)
+            },
+            Value::Token(token)
+                if !disabled
+                    || !matches!(attr, Attr::MarkerStart | Attr::MarkerEnd)
+                    || token == "none" =>
+            {
+                token.into()
+            },
+            Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
+                PropValue::Length(l)
+            },
+            Value::Number(n) => PropValue::Number(n),
+            _ => continue,
+        };
+        props.push(Key::canonical(spec.name), value);
+    }
+}

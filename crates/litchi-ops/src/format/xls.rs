@@ -54,6 +54,7 @@ fn map_text_output_error<E: Into<Error>>(error: TextOutputError<E>) -> TextOutpu
 pub(crate) mod calc;
 mod children;
 mod feature_write;
+pub(crate) use feature_write::filter::criteria::render as filter_value;
 mod features;
 mod layout;
 mod links;
@@ -65,7 +66,7 @@ mod runs;
 mod series;
 pub(crate) use feature_write::workbook::default_setting;
 pub(crate) use features::{CHART_TABLE, PICTURE_TABLE, picture_props};
-pub(crate) use runs::TABLE as RUN_WRITE_TABLE;
+pub(crate) use runs::{ReplayFonts, TABLE as RUN_WRITE_TABLE};
 pub(crate) use series::ALIASES as SERIES_ALIASES;
 mod spec;
 mod structure;

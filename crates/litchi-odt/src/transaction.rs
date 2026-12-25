@@ -6985,7 +6985,7 @@ fn numeric_reference_projection(xml: &[u8]) -> CoreResult<Vec<u8>> {
                 std::str::from_utf8(digits).map_err(|_error| invalid_numeric_reference())?;
             let scalar =
                 u32::from_str_radix(digits, radix).map_err(|_error| invalid_numeric_reference())?;
-            if !is_xml_scalar(scalar) {
+            if !char::from_u32(scalar).is_some_and(litchi_core::xml::is_xml_char) {
                 return Err(invalid_numeric_reference());
             }
             // The shared compactness checker intentionally accepts only
@@ -6999,13 +6999,6 @@ fn numeric_reference_projection(xml: &[u8]) -> CoreResult<Vec<u8>> {
         }
     }
     Ok(output)
-}
-
-fn is_xml_scalar(value: u32) -> bool {
-    matches!(
-        value,
-        0x9 | 0xa | 0xd | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff
-    )
 }
 
 fn invalid_numeric_reference() -> CoreError {

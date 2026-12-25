@@ -339,7 +339,7 @@ fn prepare_writer_material(
 
 struct ClearWorkbookPlan {
     filepass_offset: usize,
-    boundsheet_payloads: Vec<usize>,
+    absolute_offsets: Vec<usize>,
 }
 
 /// Where FILEPASS will be inserted into a generated workbook-globals
@@ -371,6 +371,7 @@ fn inspect_clear_workbook(workbook: &[u8]) -> Result<ClearWorkbookPlan> {
     let mut position = 0usize;
     let mut record_positions = std::collections::HashSet::new();
     let mut boundsheet_payloads = Vec::new();
+    let mut absolute_offsets = Vec::new();
     let mut filepass_slot = FilepassSlotState::Unopened;
     let mut codepage_seen = false;
     let mut globals_eof = None;
@@ -457,6 +458,13 @@ fn inspect_clear_workbook(workbook: &[u8]) -> Result<ClearWorkbookPlan> {
             }
             boundsheet_payloads.push(header_end);
         }
+        // FilePass moves every absolute Workbook position. DBCell
+        // deltas and ExtSST offsets within a record remain relative.
+        if in_globals && sid == crate::shared_string_index::EXT_SST_RECORD_TYPE {
+            absolute_offsets.extend((header_end + 2..record_end.saturating_sub(7)).step_by(8));
+        } else if !in_globals && sid == 0x020b {
+            absolute_offsets.extend((header_end + 12..record_end.saturating_sub(3)).step_by(4));
+        }
         if in_globals && sid == EOF_SID {
             globals_eof = Some(record_end);
         }
@@ -502,9 +510,10 @@ fn inspect_clear_workbook(workbook: &[u8]) -> Result<ClearWorkbookPlan> {
             ));
         }
     }
+    absolute_offsets.extend(boundsheet_payloads);
     Ok(ClearWorkbookPlan {
         filepass_offset,
-        boundsheet_payloads,
+        absolute_offsets,
     })
 }
 
@@ -524,13 +533,16 @@ pub(crate) fn encrypt_workbook_for_write(
         .len()
         .checked_add(4)
         .ok_or_else(|| Error::InvalidData("FILEPASS record size overflow".to_string()))?;
-    for payload in plan.boundsheet_payloads {
+    for payload in plan.absolute_offsets {
         let target = u32::from_le_bytes(workbook[payload..payload + 4].try_into().unwrap());
+        if target == 0 {
+            continue;
+        }
         let shifted = target
             .checked_add(u32::try_from(shift).map_err(|_error| {
                 Error::InvalidData("FILEPASS record size exceeds u32".to_string())
             })?)
-            .ok_or_else(|| Error::InvalidData("BOUNDSHEET8 offset overflow".to_string()))?;
+            .ok_or_else(|| Error::InvalidData("Workbook offset overflow".to_string()))?;
         workbook[payload..payload + 4].copy_from_slice(&shifted.to_le_bytes());
     }
     let mut record = Vec::with_capacity(shift);

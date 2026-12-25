@@ -124,8 +124,10 @@ pub(super) fn validate_color(value: &str) -> Result<()> {
 
 pub(super) fn validate_text(value: &str, limits: Limits) -> Result<()> {
     super::super::check_string(value, limits, "handout placeholder text")?;
-    if value.chars().any(|c| !matches!(c, '\u{9}' | '\u{a}' | '\u{d}' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')) {
-        return Err(Error::Invalid("handout text contains an invalid XML character".into()));
+    if !litchi_core::xml::is_xml_text(value) {
+        return Err(Error::Invalid(
+            "handout text contains an invalid XML character".into(),
+        ));
     }
     Ok(())
 }

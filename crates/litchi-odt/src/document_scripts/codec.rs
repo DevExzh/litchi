@@ -1075,15 +1075,7 @@ fn namespace_attribute(output: &mut String, prefix: Option<&str>, uri: &str) {
 }
 
 fn escape_attribute(output: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '"' => output.push_str("&quot;"),
-            '\r' => output.push_str("&#13;"),
-            '\n' => output.push_str("&#10;"),
-            '\t' => output.push_str("&#9;"),
-            _ => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .decimal()
+        .write_string(output, value);
 }

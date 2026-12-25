@@ -222,6 +222,7 @@ enum Mode {
 /// Admit an equation's `add` or `set` properties: exactly one of `latex`,
 /// `omml` and `mtef`, and, for `add`, the `mode` and the `progId`.
 fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
+    let props = crate::format::equation::inputs(props, cfg!(feature = "markdown-equations"))?;
     let mut mode = None;
     let mut source = None;
     let mut prog_id = None;
@@ -302,7 +303,7 @@ fn no_mtef_for_office_math() -> Error {
 
 /// One `m:oMath` from LaTeX, refused when the converter reports that the
 /// conversion drops formatting.
-#[cfg(feature = "equation")]
+#[cfg(feature = "markdown-equations")]
 fn from_latex(latex: &str) -> Result<OfficeMath> {
     // Every conversion failure is a property of the given LaTeX: it does
     // not parse, nests too deeply, is too large, or holds characters XML
@@ -330,7 +331,7 @@ fn from_latex(latex: &str) -> Result<OfficeMath> {
     Ok(math)
 }
 
-#[cfg(not(feature = "equation"))]
+#[cfg(not(feature = "markdown-equations"))]
 fn from_latex(_latex: &str) -> Result<OfficeMath> {
     Err(Error::new(
         Code::UnsupportedCapability,

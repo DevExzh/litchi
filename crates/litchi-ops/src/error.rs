@@ -670,9 +670,17 @@ impl Error {
     /// source.
     #[must_use]
     pub fn new(code: Code, message: impl Into<Cow<'static, str>>) -> Self {
+        Self::build(code, message.into())
+    }
+
+    // Errors are raised at very many places. One copy of the allocations
+    // keeps each of them small.
+    #[cold]
+    #[inline(never)]
+    fn build(code: Code, message: Cow<'static, str>) -> Self {
         Self(Box::new(Inner {
             code,
-            message: message.into(),
+            message,
             suggestion: None,
             remedy: None,
             format: None,
@@ -688,6 +696,8 @@ impl Error {
     /// format detection recognized, or is `None` when no Office format was
     /// recognized.
     #[must_use]
+    #[cold]
+    #[inline(never)]
     pub fn unsupported_format(detected: Option<FileFormat>) -> Self {
         let message: Cow<'static, str> = match detected {
             Some(format) => {
@@ -766,9 +776,15 @@ impl Error {
     /// any [`Remedy`] the previous suggestion described.
     #[must_use]
     pub fn with_suggestion(mut self, suggestion: impl Into<Cow<'static, str>>) -> Self {
-        self.0.suggestion = Some(suggestion.into());
-        self.0.remedy = None;
+        self.set_suggestion(suggestion.into());
         self
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_suggestion(&mut self, suggestion: Cow<'static, str>) {
+        self.0.suggestion = Some(suggestion);
+        self.0.remedy = None;
     }
 
     /// Sets the suggestion that a read-only document converts to `target`
@@ -817,6 +833,8 @@ impl Error {
     /// error it reports for malformed file content, so only the call site that
     /// received the argument can tell the two apart.
     #[cfg(any(
+        feature = "docx",
+        feature = "pptx",
         feature = "xlsx",
         feature = "xlsb",
         feature = "ods",
@@ -931,8 +949,14 @@ impl Error {
     /// Sets a property key received from an external command or document.
     #[must_use]
     pub fn with_property_wire<'a>(mut self, property: impl Into<Cow<'a, str>>) -> Self {
-        self.0.property = Some(Cow::Owned(property.into().into_owned()));
+        self.set_property(property.into());
         self
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_property(&mut self, property: Cow<'_, str>) {
+        self.0.property = Some(Cow::Owned(property.into_owned()));
     }
 
     /// Sets a typed vocabulary property key that failed.
@@ -1812,6 +1836,7 @@ impl Classify for litchi_docx::document::Error {
                 reason: FormRefusal::Complex,
                 ..
             } => Class::of(Code::UnsupportedType),
+            Self::Watermark(_) => Class::of(Code::UnsupportedProperty),
             Self::FormField { .. } => Class::of(Code::InvalidValue),
             Self::Document(error) => error.classify(),
             Self::OutOfBounds { .. } => Class::of(Code::OutOfRange),
@@ -1949,6 +1974,7 @@ fn classify_xlsx_join_source(source: Option<&litchi_xlsx::Error>) -> Class {
 impl Classify for litchi_xlsx::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::UncalculatedSortKey(_) | Self::PartialTableSort(_) => Class::of(Code::UnsupportedProperty),
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => classify_equation(error),
@@ -1996,6 +2022,8 @@ impl Classify for litchi_xlsx::Error {
             // limits.
             Self::Refused(refusal) => refusal.classify(),
             Self::InvalidSparklineProperty { .. } => Class::of(Code::InvalidValue),
+            Self::TableFormulaReference(_) => Class::of(Code::UnsupportedCapability),
+            Self::UnreadableFormulas { .. } => Class::of(Code::UnsupportedProperty),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::Signed => Class::suggest(Code::DocumentProtected, SIGNED_SUGGESTION),

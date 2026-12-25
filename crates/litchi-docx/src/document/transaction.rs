@@ -13,6 +13,7 @@ pub(crate) use formatting::{
 };
 #[cfg(feature = "equation")]
 pub(crate) use formatting::{ObjectMarkup, ObjectRewrite};
+use litchi_core::xml::is_xml_char as is_legal_revision_xml_character;
 pub(super) use paragraph_index::ParagraphIndex;
 pub(crate) mod fields;
 #[cfg(test)]
@@ -204,6 +205,8 @@ pub enum Refusal {
     DrawingRevision,
     /// A drawing belongs to a text-box story.
     DrawingInTextBox,
+    /// The two stored copies of a text box hold different paragraphs.
+    TextBoxCopies,
     /// The selected frame contains a drawing group.
     DrawingGroup,
     /// The stored drawing position is relative to a percentage of its reference.
@@ -280,6 +283,7 @@ impl Refusal {
             | Self::DrawingHyperlink
             | Self::DrawingRevision
             | Self::DrawingInTextBox
+            | Self::TextBoxCopies
             | Self::DrawingGroup
             | Self::DrawingPercentagePosition
             | Self::AlternateContentText => RefusalKind::UnsupportedContent,
@@ -335,6 +339,7 @@ impl std::fmt::Display for Refusal {
             Self::DrawingHyperlink => "cannot edit a drawing inside a hyperlink",
             Self::DrawingRevision => "cannot edit a drawing inside a tracked change",
             Self::DrawingInTextBox => "cannot edit a drawing nested inside a text box",
+            Self::TextBoxCopies => "the two stored copies of the text box differ",
             Self::DrawingPercentagePosition => "cannot replace a percentage position with an offset or alignment",
             Self::DrawingGroup => "cannot edit a grouped drawing",
             Self::AlternateContentText => {
@@ -749,6 +754,9 @@ pub enum Error {
         /// Stable refusal category.
         reason: Refusal,
     },
+    /// The named property cannot be applied to every watermark copy.
+    #[error("cannot change watermark property {0} in all stored representations")]
+    Watermark(&'static str),
     /// A legacy form field could not be created or edited.
     #[error("{} edit refused because {reason}", .index.map_or_else(|| "new form field".to_owned(), |i| format!("/formfield[{}]", i.saturating_add(1))))]
     FormField {
@@ -4841,7 +4849,8 @@ impl Edit {
     }
 
     /// Replace only the first direct `w:t` child of one run while preserving
-    /// its attributes and every other run child byte-for-byte. Unlike
+    /// its attributes and every other run child byte-for-byte. The text the
+    /// whole run already shows changes nothing. Unlike
     /// [`Self::replace_run_text`], authored tabs, line feeds, and carriage
     /// returns remain literal text-node characters; carriage returns are
     /// written as numeric XML references so XML line-ending normalization
@@ -4899,6 +4908,10 @@ impl Edit {
         let run_start = checked_relative_start(paragraph_start, run_range)?;
         let run_end = checked_relative_end(paragraph_start, run_range)?;
         let run_xml = checked_slice(self.projected.xml_bytes(), run_start, run_end, "run")?;
+        if crate::paragraph::extract_word_text_with_bindings(run_xml, inherited_namespaces)? == text
+        {
+            return Ok(self);
+        }
         let Some(text_range) =
             first_direct_text_node(run_xml, inherited_namespaces).map_err(|reason| {
                 Error::Refused {
@@ -8360,6 +8373,8 @@ struct TextSlot {
     prefix: Vec<u8>,
     local_name: Vec<u8>,
     characters: usize,
+    /// The character of a `w:sym`, whose markup also names its font.
+    symbol: Option<char>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -10419,13 +10434,6 @@ fn validate_revision_element_attributes(
     Ok(())
 }
 
-fn is_legal_revision_xml_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
-
 fn inspect_revision_descendant(
     namespace: &ResolveResult<'_>,
     name: quick_xml::name::QName<'_>,
@@ -11123,6 +11131,7 @@ fn scan_text_owner_with_policy(
     let mut run_depth = None;
     let mut slots = Vec::new();
     let mut open_text = None::<(usize, Vec<u8>, Vec<u8>)>;
+    let mut open_symbol = None::<usize>;
     let mut text = String::new();
     let mut depth = 0usize;
     let mut saw_root = false;
@@ -11206,6 +11215,16 @@ fn scan_text_owner_with_policy(
                             .map_or_else(Vec::new, |value| value.into_inner().to_vec());
                         open_text =
                             Some((event_start, prefix, element.local_name().as_ref().to_vec()));
+                    } else if let Some(slot) = symbol_slot(
+                        &namespace,
+                        &element,
+                        &fragment_prefix,
+                        event_start,
+                        event_end,
+                    ) {
+                        text.extend(slot.symbol);
+                        slots.push(slot);
+                        open_symbol = Some(depth);
                     } else if is_structural_run_text(&namespace, element.name(), &fragment_prefix) {
                         return Err(Refusal::ComplexRun);
                     }
@@ -11251,6 +11270,7 @@ fn scan_text_owner_with_policy(
                             prefix,
                             local_name: element.local_name().as_ref().to_vec(),
                             characters: 0,
+                            symbol: None,
                         });
                     } else if let Some(character) =
                         structural_run_character(&namespace, element.name(), &fragment_prefix)
@@ -11266,7 +11286,17 @@ fn scan_text_owner_with_policy(
                             prefix,
                             local_name: element.local_name().as_ref().to_vec(),
                             characters: 1,
+                            symbol: None,
                         });
+                    } else if let Some(slot) = symbol_slot(
+                        &namespace,
+                        &element,
+                        &fragment_prefix,
+                        event_start,
+                        event_end,
+                    ) {
+                        text.extend(slot.symbol);
+                        slots.push(slot);
                     } else if is_structural_run_text(&namespace, element.name(), &fragment_prefix) {
                         return Err(Refusal::ComplexRun);
                     }
@@ -11327,7 +11357,13 @@ fn scan_text_owner_with_policy(
                         prefix,
                         local_name,
                         characters,
+                        symbol: None,
                     });
+                } else if let Some(slot) = slots.last_mut()
+                    && open_symbol.is_some_and(|open| open == depth)
+                {
+                    slot.end = event_end;
+                    open_symbol = None;
                 }
                 if run_depth == Some(depth)
                     && is_transaction_fragment_word_name(
@@ -11513,10 +11549,6 @@ fn decode_text_fragment(xml: &[u8]) -> std::result::Result<String, Refusal> {
 
 fn rewrite_text_owner(xml: &[u8], owner: &TextOwner, text: &str) -> Result<Vec<u8>> {
     let _ = preflight_text_owner_rewrite(xml, owner, text)?;
-    let total_characters = text.chars().count();
-    let mut characters = text.char_indices();
-    let mut character_cursor = 0usize;
-    let mut byte_cursor = 0usize;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(owner.slots.len())
@@ -11526,44 +11558,65 @@ fn rewrite_text_owner(xml: &[u8], owner: &TextOwner, text: &str) -> Result<Vec<u
                 source,
             })
         })?;
-    for (index, slot) in owner.slots.iter().enumerate() {
-        let remaining = total_characters
-            .checked_sub(character_cursor)
-            .ok_or_else(|| {
-                Error::Document(crate::Error::InvalidFormat(
-                    "paragraph text slot cursor exceeded authored text".into(),
-                ))
-            })?;
-        let count = if index + 1 == owner.slots.len() {
-            remaining
-        } else {
-            slot.characters.min(remaining)
-        };
-        let value_start = byte_cursor;
-        for _ in 0..count {
-            let (_, character) = characters.next().ok_or_else(|| {
-                Error::Document(crate::Error::InvalidFormat(
-                    "paragraph text slot is outside authored text".into(),
-                ))
-            })?;
-            byte_cursor = byte_cursor
-                .checked_add(character.len_utf8())
-                .ok_or(Error::Limit {
-                    kind: crate::document::LimitKind::ReplacementTextBytes,
-                    maximum: MAX_REPLACEMENT_TEXT_BYTES,
-                    observed: usize::MAX,
-                })?;
-        }
-        character_cursor = character_cursor.checked_add(count).ok_or(Error::Limit {
-            kind: crate::document::LimitKind::ReplacementTextCharacters,
-            maximum: MAX_REPLACEMENT_TEXT_BYTES,
-            observed: usize::MAX,
-        })?;
-        let value = &text[value_start..byte_cursor];
+    for (slot, value) in slot_values(owner, text) {
+        let Some(value) = value else { continue };
         let fragment = try_run_content_fragment(&slot.prefix, &slot.local_name, value)?;
         replacements.push((slot.start, slot.end, fragment));
     }
     replace_ranges(xml, &replacements)
+}
+
+/// The part of `text` that each slot takes, or `None` for a slot that keeps
+/// its markup. Slots take as many characters as they hold now, and the last
+/// one takes the rest. A symbol keeps its markup where the new text has the
+/// same character in its place; otherwise it takes nothing, because its run
+/// may be formatted with the symbol font.
+fn slot_values<'a>(
+    owner: &'a TextOwner,
+    text: &'a str,
+) -> impl Iterator<Item = (&'a TextSlot, Option<&'a str>)> {
+    let slots = &owner.slots;
+    let last = slots
+        .iter()
+        .rposition(|slot| slot.symbol.is_none())
+        .unwrap_or(slots.len() - 1);
+    // Symbols after the last text keep their place at the end of the text.
+    let mut body = text;
+    let mut kept = slots.len();
+    for (index, slot) in slots.iter().enumerate().skip(last + 1).rev() {
+        let Some(rest) = slot.symbol.and_then(|symbol| body.strip_suffix(symbol)) else {
+            break;
+        };
+        body = rest;
+        kept = index;
+    }
+    let mut rest = body;
+    slots.iter().enumerate().map(move |(index, slot)| {
+        if index >= kept {
+            return (slot, None);
+        }
+        if let Some(symbol) = slot.symbol {
+            if let Some(after) = rest.strip_prefix(symbol)
+                && (index != last || after.is_empty())
+            {
+                rest = after;
+                return (slot, None);
+            }
+            if index != last {
+                return (slot, Some(""));
+            }
+        }
+        let end = if index == last {
+            rest.len()
+        } else {
+            rest.char_indices()
+                .nth(slot.characters)
+                .map_or(rest.len(), |(at, _)| at)
+        };
+        let (value, after) = rest.split_at(end);
+        rest = after;
+        (slot, Some(value))
+    })
 }
 
 fn preflight_text_owner_rewrite(
@@ -11571,46 +11624,10 @@ fn preflight_text_owner_rewrite(
     owner: &TextOwner,
     text: &str,
 ) -> Result<(usize, usize)> {
-    let total_characters = text.chars().count();
-    let mut characters = text.char_indices();
-    let mut character_cursor = 0usize;
-    let mut byte_cursor = 0usize;
     let mut output_len = xml.len();
     let mut fragment_bytes = 0usize;
-    for (index, slot) in owner.slots.iter().enumerate() {
-        let remaining = total_characters
-            .checked_sub(character_cursor)
-            .ok_or_else(|| {
-                Error::Document(crate::Error::InvalidFormat(
-                    "paragraph text slot cursor exceeded authored text".into(),
-                ))
-            })?;
-        let count = if index + 1 == owner.slots.len() {
-            remaining
-        } else {
-            slot.characters.min(remaining)
-        };
-        let value_start = byte_cursor;
-        for _ in 0..count {
-            let (_, character) = characters.next().ok_or_else(|| {
-                Error::Document(crate::Error::InvalidFormat(
-                    "paragraph text slot is outside authored text".into(),
-                ))
-            })?;
-            byte_cursor = byte_cursor
-                .checked_add(character.len_utf8())
-                .ok_or(Error::Limit {
-                    kind: crate::document::LimitKind::ReplacementTextBytes,
-                    maximum: MAX_REPLACEMENT_TEXT_BYTES,
-                    observed: usize::MAX,
-                })?;
-        }
-        character_cursor = character_cursor.checked_add(count).ok_or(Error::Limit {
-            kind: crate::document::LimitKind::ReplacementTextCharacters,
-            maximum: MAX_REPLACEMENT_TEXT_BYTES,
-            observed: usize::MAX,
-        })?;
-        let value = &text[value_start..byte_cursor];
+    for (slot, value) in slot_values(owner, text) {
+        let Some(value) = value else { continue };
         let replacement_len = run_content_fragment_len(&slot.prefix, &slot.local_name, value)?;
         fragment_bytes = fragment_bytes
             .checked_add(replacement_len)
@@ -11765,6 +11782,31 @@ fn structural_run_character(
     .find_map(|(local, character)| {
         is_transaction_fragment_word_name(namespace, name, local, fragment_prefix)
             .then_some(character)
+    })
+}
+
+/// The slot of a `w:sym` whose code the text of a run shows.
+fn symbol_slot(
+    namespace: &ResolveResult<'_>,
+    element: &quick_xml::events::BytesStart<'_>,
+    fragment_prefix: &FragmentPrefix,
+    start: usize,
+    end: usize,
+) -> Option<TextSlot> {
+    let name = element.name();
+    if !is_transaction_fragment_word_name(namespace, name, b"sym", fragment_prefix) {
+        return None;
+    }
+    let symbol = crate::paragraph::run_symbol(element)?;
+    Some(TextSlot {
+        start,
+        end,
+        prefix: name
+            .prefix()
+            .map_or_else(Vec::new, |value| value.into_inner().to_vec()),
+        local_name: b"sym".to_vec(),
+        characters: 1,
+        symbol: Some(symbol),
     })
 }
 
@@ -13822,9 +13864,7 @@ fn validate_authored_text(text: &str) -> std::result::Result<(), Refusal> {
 }
 
 fn validate_authored_run_content(text: &str) -> std::result::Result<(), Refusal> {
-    if text.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-    }) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(Refusal::StructuralText);
     }
     Ok(())

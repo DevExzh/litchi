@@ -28,7 +28,7 @@ use crate::{
     BncCell, BncCellView, CachedScalar, Limits, StoredValue,
     table_write::{self, CellInput, WriteError},
 };
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency;
+use litchi_iwa_codecs::table::cells::dependency;
 
 const TABLE_OWNER_KIND: u32 = 1;
 const DEFAULT_TILE_ROWS: u64 = 256;

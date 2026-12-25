@@ -234,22 +234,3 @@ fn reserve_new_part(
     reserved.insert(uri.clone());
     Ok(())
 }
-
-pub(super) fn part_has_inbound_relationship(
-    package: &OpcPackage,
-    target: &PackURI,
-) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external() && relationship.target_partname()? == *target {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}

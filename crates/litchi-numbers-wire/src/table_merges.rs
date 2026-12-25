@@ -8,12 +8,13 @@ use core::fmt;
 use core::mem::size_of;
 use std::str;
 
+use litchi_iwa_codecs::table::formula::{
+    self as numbers_formula_codec, FormulaRenderCfuuid, FormulaRenderColonTract,
+    FormulaRenderEvent, FormulaRenderVisitor,
+};
 use litchi_iwa_common::table::merge::Region;
 use litchi_iwa_common::wire::{RawWireField, RawWireFields, RawWireLimits};
 use litchi_iwa_common::{Error, LimitKind, WireLimits};
-use litchi_iwa_protos::numbers_formula_codec::{
-    self, FormulaRenderCfuuid, FormulaRenderColonTract, FormulaRenderEvent, FormulaRenderVisitor,
-};
 
 mod writer;
 pub use writer::{
@@ -1053,7 +1054,7 @@ fn map_formula_error(error: numbers_formula_codec::DecodeError) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use litchi_iwa_protos::numbers_formula_codec::{
+    use litchi_iwa_codecs::table::formula::{
         FormulaRenderCrossTableExtra, FormulaRenderRangeSummary, FormulaRenderStickyBits,
     };
 

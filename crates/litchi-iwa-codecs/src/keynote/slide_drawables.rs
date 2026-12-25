@@ -7,13 +7,10 @@
 //! snapshot owns only scalar identifiers; source bytes and generated views do
 //! not escape this boundary.
 
+use crate::input::{take_exact, take_varint};
 use std::{cell::Cell, fmt};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
-
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
 
 use litchi_iwa_protos::buffa_keynote_slide_drawables_generated::LitchiIwaProjection as projection;
 

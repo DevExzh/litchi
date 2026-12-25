@@ -30,6 +30,22 @@
 | `numbers_table_title_codec` | Read and rewrite table-title settings. |
 | `numbers_table_sort_order_codec` | Read and rewrite a table's persisted sort order. |
 | `keynote_table_physical_sort_codec` | Read and rewrite a Keynote table's physical sort. |
+| `numbers_formula_archive` | Decode and rewrite stored Numbers formulas. |
+| `numbers_table_cell_custom_format_codec` | Read and rewrite the custom cell-format registry. |
+| `numbers_table_cell_control_codec` | Read and rewrite interactive cell controls and pop-up menus. |
+| `numbers_table_cell_currency_format_codec` | Read and write currency format in Numbers cells. |
+| `numbers_table_cell_date_time_format_codec` | Read and write date time format in Numbers cells. |
+| `numbers_table_cell_duration_format_codec` | Read and write duration format in Numbers cells. |
+| `numbers_table_cell_fraction_format_codec` | Read and write fraction format in Numbers cells. |
+| `numbers_table_cell_number_format_codec` | Read and write number format in Numbers cells. |
+| `numbers_table_cell_percentage_format_codec` | Read and write percentage format in Numbers cells. |
+| `numbers_table_cell_pop_up_menu_codec` | Read and rewrite interactive cell controls and pop-up menus. |
+| `numbers_table_cell_scientific_format_codec` | Read and write scientific format in Numbers cells. |
+| `numbers_table_cell_text_format_codec` | Read and write text format in Numbers cells. |
+| `numbers_table_data_list` | Decode and rewrite Numbers table data lists. |
+| `numbers_table_model` | Read Numbers table models and their cell storage. |
+| `numbers_tile_storage` | Decode Numbers cell-storage tiles and row offsets. |
+| `table_dimension` | Decode table row and column header storage. |
 
 ```sh
 cargo +nightly fuzz run <target>

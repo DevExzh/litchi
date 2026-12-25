@@ -10,9 +10,7 @@ pub(super) fn bad(message: impl Into<String>) -> Error {
 pub(super) fn safe(value: &str, name: &str, empty: bool) -> Result<()> {
     if (!empty && value.is_empty())
         || value.len() > MAX_VALUE
-        || value.chars().any(
-            |c| matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'),
-        )
+        || !litchi_core::xml::is_xml_text(value)
     {
         return Err(bad(format!("invalid {name}")));
     }

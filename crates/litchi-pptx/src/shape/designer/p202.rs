@@ -541,21 +541,9 @@ impl Output {
     }
 
     fn push_escaped(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.push(b"&amp;")?,
-                '<' => self.push(b"&lt;")?,
-                '"' => self.push(b"&quot;")?,
-                '\t' => self.push(b"&#x9;")?,
-                '\n' => self.push(b"&#xA;")?,
-                '\r' => self.push(b"&#xD;")?,
-                _ => {
-                    let mut encoded = [0u8; 4];
-                    self.push(character.encode_utf8(&mut encoded).as_bytes())?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::MINIMAL
+            .pieces(value)
+            .try_for_each(|piece| self.push(piece.as_bytes()))
     }
 
     fn finish(self) -> Vec<u8> {

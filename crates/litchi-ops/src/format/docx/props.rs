@@ -49,7 +49,7 @@ pub(super) fn text<'n>(node: &'n Node<'_>) -> Result<Option<Cow<'n, str>>> {
         Value::Cell(cell) => Some(Cow::Owned(cell.text()?)),
         Value::Hyperlink(link) => Some(Cow::Borrowed(link.link().text())),
         Value::Sdt(block) => match block.indexed()?.content_control() {
-            Some(control) => Some(Cow::Owned(super::control::text(&control)?)),
+            Some(control) => Some(Cow::Owned(control.text()?)),
             None => None,
         },
         Value::Equation(block) => equation_latex(block)?.map(Cow::Owned),
@@ -133,6 +133,8 @@ pub(super) fn child_count(node: &Node<'_>) -> Result<Option<u32>> {
                 + usize::from(super::nav::has_comments(node.docx)?)
         },
         Value::Part(value) => super::parts::child_count(node.docx, *value)?,
+        Value::Mark(_) if node.kind == Kind::TextBox => super::nav::container_of(node)?
+            .map_or(0, |blocks| blocks.count(litchi_docx::BlockKind::Paragraph)),
         Value::Mark(_) => 0,
         Value::Comments => super::nav::comments(node.docx)?.len(),
         Value::Body(lock) => match lock.get() {
@@ -1174,7 +1176,7 @@ fn picture_value<'a>(
 
 /// A comment's text: its paragraphs' text, one per line, as the document
 /// text separates body paragraphs.
-fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
+pub(super) fn comment_text(comment: &litchi_docx::comment::Comment) -> Result<String> {
     let blocks = comment.blocks()?;
     let mut text = String::new();
     for (index, paragraph) in blocks

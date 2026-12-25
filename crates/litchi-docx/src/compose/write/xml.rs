@@ -1,16 +1,12 @@
 //! A minimal XML writer for the WordprocessingML parts.
 
+use litchi_core::xml::is_xml_char;
 use std::fmt::Write as _;
 
 /// An XML document under construction.
 #[derive(Debug, Default)]
 pub(super) struct Xml {
     out: String,
-}
-
-/// Characters XML 1.0 cannot carry, even escaped.
-fn is_xml_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }
 
 fn escape_into(out: &mut String, text: &str, attribute: bool) {

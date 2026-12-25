@@ -8,6 +8,7 @@ pub mod sparklines;
 /// Changes to worksheet display and print settings.
 pub mod settings;
 
+use litchi_core::xml::is_xml_char;
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
@@ -217,18 +218,11 @@ pub(crate) fn validate_str(value: &str) -> Result<(), NameError> {
         ) {
             return Err(NameError::Forbidden { character });
         }
-        if !is_xml_10_character(character) {
+        if !is_xml_char(character) {
             return Err(NameError::XmlCharacter { character });
         }
     }
     Ok(())
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{a}' | '\u{d}')
-        || (character >= '\u{20}' && character <= '\u{d7ff}')
-        || (character >= '\u{e000}' && character <= '\u{fffd}')
-        || (character >= '\u{10000}' && character <= '\u{10ffff}')
 }
 
 #[cfg(test)]

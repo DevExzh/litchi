@@ -10,6 +10,7 @@ mod validation;
 mod values;
 
 use super::element::{Element, ElementBase, try_owned_string, try_prefixed_name};
+use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result, SequentialTextWriter, TextObjectKind, TextOutputError};
 use litchi_odf_common::core::private::BindingTracker;
 use memchr::memmem;
@@ -481,53 +482,12 @@ fn validate_numbered_paragraph_attributes(element: &Element) -> Result<()> {
 
 fn validate_ncname(value: &str, attribute: &str, decode_references: bool) -> Result<()> {
     let value = decode_and_collapse_xml_schema_whitespace(value, decode_references)?;
-    let mut characters = value.chars();
-    let Some(first) = characters.next() else {
-        return Err(Error::InvalidFormat(format!(
-            "{attribute} must be an XML NCName"
-        )));
-    };
-    if !is_ncname_start(first) || !characters.all(is_ncname_continue) {
+    if !litchi_core::xml::is_ncname(&value) {
         return Err(Error::InvalidFormat(format!(
             "{attribute} must be an XML NCName"
         )));
     }
     Ok(())
-}
-
-fn is_ncname_start(character: char) -> bool {
-    let codepoint = character as u32;
-    character == '_'
-        || matches!(
-            codepoint,
-            0x41..=0x5A
-                | 0x61..=0x7A
-                | 0xC0..=0xD6
-                | 0xD8..=0xF6
-                | 0xF8..=0x2FF
-                | 0x370..=0x37D
-                | 0x37F..=0x1FFF
-                | 0x200C..=0x200D
-                | 0x2070..=0x218F
-                | 0x2C00..=0x2FEF
-                | 0x3001..=0xD7FF
-                | 0xF900..=0xFDCF
-                | 0xFDF0..=0xFFFD
-                | 0x10000..=0xEFFFF
-        )
-}
-
-fn is_ncname_continue(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character,
-            '0'..='9'
-                | '-'
-                | '.'
-                | '\u{b7}'
-                | '\u{300}'..='\u{36f}'
-                | '\u{203f}'..='\u{2040}'
-        )
 }
 
 fn validate_integer_attribute(
@@ -653,7 +613,7 @@ fn decode_numbered_paragraph_character_reference(reference: &str) -> Result<char
             })?
         },
     };
-    if !is_xml_1_0_char(character) {
+    if !is_xml_char(character) {
         return Err(Error::InvalidFormat(
             "invalid XML character in numbered paragraph attribute".to_string(),
         ));
@@ -662,19 +622,12 @@ fn decode_numbered_paragraph_character_reference(reference: &str) -> Result<char
 }
 
 fn validate_xml_text(value: &str) -> Result<()> {
-    if value.chars().all(is_xml_1_0_char) {
+    if litchi_core::xml::is_xml_text(value) {
         return Ok(());
     }
     Err(Error::InvalidFormat(
         "text:numbered-paragraph text contains an invalid XML 1.0 character".to_string(),
     ))
-}
-
-fn is_xml_1_0_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || ('\u{20}'..='\u{D7FF}').contains(&character)
-        || ('\u{E000}'..='\u{FFFD}').contains(&character)
-        || ('\u{10000}'..='\u{10FFFF}').contains(&character)
 }
 
 impl From<NumberedParagraph> for Element {

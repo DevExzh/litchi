@@ -222,3 +222,53 @@ fn copy_properties(
     }
     Ok(())
 }
+
+// Give the ordinary paragraph operations a temporary body with this branch's
+// own namespace scope. Only the edited body contents go back into the source.
+pub(super) fn edit_content(
+    xml: &[u8],
+    tree: &Tree,
+    owner: usize,
+    w: &str,
+    edit: super::StoryEdit<'_>,
+    edits: &mut Edits,
+) -> Result<Vec<String>> {
+    let story = only_child(tree, owner, b"txbxContent", w)?;
+    let e = &tree.elements[story];
+    if e.empty {
+        return Err(unsupported());
+    }
+    for child in tree.children(story) {
+        if !tree.elements[child].is(b"p") {
+            return Err(unsupported());
+        }
+        check(tree, child, w)?;
+    }
+    let range = e.tag_end..e.close;
+    let body = wrap(&e.prefix, "body", &xml[range.clone()]);
+    let wrapper = wrap(&e.prefix, "document", &body);
+    let source = scoped(tree.bindings(story), &wrapper)?;
+    let snapshot = crate::document::Snapshot::from_xml(source.into_owned())?;
+    let mut staged = snapshot.edit();
+    edit(&mut staged)?;
+    let output = staged.projected();
+    let text = (0..output.paragraph_count())
+        .map(|i| {
+            Ok(output
+                .paragraph(litchi_core::Position::new(i))
+                .ok_or_else(unsupported)?
+                .text()?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if text.is_empty() {
+        return Err(unsupported());
+    }
+    let after = output.xml_bytes();
+    let scan = crate::part_scan::scan(after, 1).map_err(Error::Document)?;
+    let inner = &scan.elements[only_child(&scan, 0, b"body", w)?];
+    let bytes = &after[inner.tag_end..inner.close];
+    if xml[range.clone()] != *bytes {
+        edits.push((range, bytes.to_vec()));
+    }
+    Ok(text)
+}

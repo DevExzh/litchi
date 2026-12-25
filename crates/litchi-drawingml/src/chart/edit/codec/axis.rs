@@ -11,7 +11,9 @@ use crate::chart::edit::AxisChange;
 fn validate(change: &AxisChange) -> Result<()> {
     use AxisChange as C;
     let text_ok = |text: &str| {
-        !text.is_empty() && text.len() <= crate::chart::Limits::DEFAULT.max_text_bytes && !text.chars().any(|ch|matches!(ch, '\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}'))
+        !text.is_empty()
+            && text.len() <= crate::chart::Limits::DEFAULT.max_text_bytes
+            && litchi_core::xml::is_xml_text(text)
     };
     let valid = match change {
         C::Format(text) => text_ok(text) && text.encode_utf16().take(256).count() <= 255,

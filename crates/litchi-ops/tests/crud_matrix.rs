@@ -520,10 +520,40 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
         element: "cell",
         fixture: "create()",
         parent: "/sheet[1]",
         props: &[("ref", "H8"), ("value", "added"), ("font.bold", "true")],
+        start: false,
+    },
+    // A table names its range, a header row included.
+    Recipe {
+        format: "xlsx",
+        element: "table",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("ref", "A1:B3")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
         start: false,
     },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
@@ -658,6 +688,56 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    // Exercise a root-level tab definition even when the first paragraph
+    // candidates are grouped runs containing inline objects.
+    Recipe {
+        format: "rtf",
+        element: "tab",
+        fixture: "unified-ops/acceptance-fixtures/parts.rtf",
+        parent: "/body/p[1]",
+        props: &[("pos", "2880"), ("val", "decimal")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "picture",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "field",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("fieldType", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "hyperlink",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "bookmark",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Intro")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "table",
+        fixture: "create()",
+        parent: "/body",
+        props: &[("rows", "2"), ("cols", "2"), ("data", "a,b;c,d")],
         start: false,
     },
     Recipe {
@@ -915,6 +995,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/Sheet1",
         props: &[("col", "4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "table",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("ref", "A1:B4"), ("columns", "Product,Quantity")],
         start: false,
     },
     // The XLSB worksheet features take the XLSX recipes.
@@ -1222,6 +1310,22 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     Recipe {
+        format: "xlsx",
+        element: "row",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("height", "24pt")],
+        start: true,
+    },
+    Recipe {
+        format: "xlsx",
+        element: "column",
+        fixture: "create()",
+        parent: "/sheet[1]",
+        props: &[("width", "14")],
+        start: true,
+    },
+    Recipe {
         format: "xls",
         element: "row",
         fixture: "create()",
@@ -1246,6 +1350,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
     Recipe {
@@ -1911,6 +2023,11 @@ fn try_set(
         for value in values {
             let props = Props::new().with(litchi_ops::Key::wire(property.name()), value.as_str());
             match guarded(|| file.set(path, &props)).and_then(|file| republish(&file)) {
+                // Another spelling of the present value (a layout by its
+                // position instead of its name) changes nothing.
+                Ok(file)
+                    if changed && now.is_some() && current(&file, path, property.name()) == now => {
+                },
                 Ok(_) => {
                     let unchanged = now.as_deref() == Some(value.as_str());
                     return Some((property.name().to_owned(), value, unchanged));
@@ -2210,7 +2327,13 @@ fn run_format(spec: &Spec) -> Report {
                     Some(again) => again.file,
                     None => added.file,
                 };
-                walked.push(walk_one(&file, 3000));
+                let mut nodes = walk_one(&file, 3000);
+                // DOC styles are absent from the body walk. Try the added
+                // style before the fixed slots that cannot be removed.
+                if spec.format == FileFormat::Doc && element.name() == "style" {
+                    nodes.insert(0, ("style", added.path));
+                }
+                walked.push(nodes);
                 fixtures.push(Fixture { label, file });
             },
             None => {
@@ -2702,7 +2825,11 @@ fn transaction_atomic(
         // rolls a real change back.
         let alone = guarded(|| origin.batch([first.clone()], BatchMode::Atomic))?;
         if guarded(|| alone.file().to_bytes())? == before {
-            return Err("item 0 alone does not change the document".to_owned());
+            return Err(format!(
+                "item 0 alone does not change the document ({} {})",
+                candidate.path,
+                candidate.json()
+            ));
         }
         let code = match attempt(|| origin.batch([first, second], BatchMode::Atomic)) {
             Ok(_) => {

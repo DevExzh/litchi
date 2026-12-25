@@ -190,7 +190,7 @@ pub fn remove_slicer(
             .get_part_mut(worksheet_name)?
             .rels_mut()
             .remove(&removed.relationship_id);
-        if !part_is_referenced(package, &uri) {
+        if !package.inbound(&uri).any() {
             package.remove_part(&uri);
         }
     } else {
@@ -365,7 +365,7 @@ pub fn remove_slicer_cache(
         .rels_mut()
         .remove(&removed.relationship_id);
     let uri = uri(&removed.part_name)?;
-    if !part_is_referenced(package, &uri) {
+    if !package.inbound(&uri).any() {
         package.remove_part(&uri);
     }
     Ok(true)
@@ -567,7 +567,7 @@ pub fn remove_timeline_cache(
         .rels_mut()
         .remove(&removed.relationship_id);
     let uri = uri(&removed.part_name)?;
-    if !part_is_referenced(package, &uri) {
+    if !package.inbound(&uri).any() {
         package.remove_part(&uri);
     }
     Ok(true)
@@ -780,7 +780,7 @@ pub fn remove_timeline(
             .rels_mut()
             .remove(&removed.relationship_id);
         let uri = uri(&removed.part_name)?;
-        if !part_is_referenced(package, &uri) {
+        if !package.inbound(&uri).any() {
             package.remove_part(&uri);
         }
     } else {
@@ -1345,22 +1345,6 @@ fn next_relationship_id(owner: &dyn Part, prefix: &str) -> Result<String> {
         }
     }
     Err(invalid("no free relationship ID"))
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name == *target)
-    })
 }
 
 fn xml_escape(value: &str) -> String {

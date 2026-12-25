@@ -18,12 +18,10 @@ use crate::slide::table::number_format::{
 };
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::table::cells::number_format as number_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
 use litchi_iwa_common::{decode_varint_from_bytes, wire::WireView};
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    numbers_table_cell_number_format_codec as number_codec,
-    numbers_table_cell_storage_codec as storage_codec,
-};
 use litchi_numbers_wire::BncCell;
 use thiserror::Error as ThisError;
 

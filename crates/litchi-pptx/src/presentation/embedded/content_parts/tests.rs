@@ -267,6 +267,28 @@ fn removal_collects_orphan_payload_and_inverse_restores_it() {
 }
 
 #[test]
+fn removal_and_inverse_preserve_a_payload_shared_with_the_package() {
+    let (mut package, _) = package_with_internal_payload(b"opaque");
+    package.relate_to("ppt/CUSTOM/OPAQUE.xml", "urn:keep");
+    let name = PackURI::new("/ppt/custom/opaque.xml").unwrap();
+    let source = snapshot(&package);
+    let mut edit = source.edit();
+    edit.remove(0).unwrap();
+    let commit = edit.commit().unwrap();
+    apply_patch(&mut package, commit.patch()).unwrap();
+    assert!(snapshot(&package).parts().is_empty());
+    assert_eq!(package.get_part(&name).unwrap().blob(), b"opaque");
+    let mut stale = package.clone();
+    stale
+        .get_part_mut(&name)
+        .unwrap()
+        .set_blob(b"changed".to_vec());
+    assert!(apply_patch(&mut stale, &commit.patch().inverse()).is_err());
+    apply_patch(&mut package, &commit.patch().inverse()).unwrap();
+    assert!(snapshot(&package).same_source(&source));
+}
+
+#[test]
 fn stale_source_rejection_is_atomic() {
     let (mut package, _) = package_with_internal_payload(b"opaque");
     let source = snapshot(&package);

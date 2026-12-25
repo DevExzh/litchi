@@ -11,7 +11,7 @@ use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
 
 pub(super) fn first_formula(
     xml: &[u8],
-    mut matches: impl FnMut(&str) -> bool,
+    mut matches: impl FnMut(Cell, &str) -> bool,
 ) -> Result<Option<Cell>> {
     find(xml, Search::Formula(&mut matches))
 }
@@ -20,21 +20,29 @@ pub(crate) fn occupied(xml: &[u8], area: Rect) -> Result<bool> {
     Ok(find(xml, Search::Occupied(area))?.is_some())
 }
 
-pub(crate) fn new_merge_overlap(xml: &[u8], area: Rect, before: Rect) -> Result<bool> {
-    Ok(find(xml, Search::Merge(area, before))?.is_some())
+/// Whether the area meets merged cells, a spilled array formula or a data
+/// table that the area before the change did not already meet.
+pub(crate) fn new_overlap(xml: &[u8], area: Rect, before: Option<Rect>) -> Result<bool> {
+    let has = |text: &[u8]| memchr::memmem::find(xml, text).is_some();
+    let spills = has(b"dataTable") || has(b"\"array\"") || has(b"'array'");
+    if !spills && !has(b"mergeCell") {
+        return Ok(false);
+    }
+    Ok(find(xml, Search::Overlap(area, before, spills))?.is_some())
 }
 
 enum Search<'a> {
-    Formula(&'a mut dyn FnMut(&str) -> bool),
+    Formula(&'a mut dyn FnMut(Cell, &str) -> bool),
     Occupied(Rect),
-    Merge(Rect, Rect),
+    Overlap(Rect, Option<Rect>, bool),
 }
 
 fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
     let area = match &search {
-        Search::Occupied(area) | Search::Merge(area, _) => Some(*area),
+        Search::Occupied(area) | Search::Overlap(area, ..) => Some(*area),
         Search::Formula(_) => None,
     };
+    let overlap = matches!(search, Search::Overlap(..));
     let mut reader = NsReader::from_reader(xml);
     let decoder = reader.decoder();
     let mut next_row = 0;
@@ -87,7 +95,9 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     }
                     root_seen = true;
                 } else if depth == 1 {
-                    data = !empty && !matches!(search, Search::Merge(..)) && is(b"sheetData");
+                    data = !empty
+                        && !matches!(search, Search::Overlap(_, _, false))
+                        && is(b"sheetData");
                     merges = !empty && area.is_some() && is(b"mergeCells");
                 } else if merges && depth == 2 && is(b"mergeCell") {
                     let reference = unqualified_attribute_value(&e, b"ref", decoder)?
@@ -95,7 +105,7 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     let merged = Rect::from_a1(&reference)?;
                     if let Some(area) = area
                         && crate::merge::overlaps(area, merged)
-                        && !matches!(search, Search::Merge(_, old) if crate::merge::overlaps(old, merged))
+                        && !matches!(search, Search::Overlap(_, Some(old), _) if crate::merge::overlaps(old, merged))
                     {
                         return Ok(Some(area.start()));
                     }
@@ -109,15 +119,18 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                         .ok_or_else(|| invalid("worksheet row overflow"))?;
                     col = 0;
                     in_row = !empty
-                        && area.is_none_or(|a| (a.start().row().get()..a.end().0).contains(&row));
+                        && (overlap
+                            || area
+                                .is_none_or(|a| (a.start().row().get()..a.end().0).contains(&row)));
                 } else if in_row && depth == 3 && is(b"c") {
                     let at = match unqualified_attribute_value(&e, b"r", decoder)? {
                         Some(r) => Cell::from_a1(&r)?,
                         None => Cell::at(row, col)?,
                     };
                     col = at.column().get() + 1;
-                    let selected = area.is_none_or(|a| a.contains(at));
+                    let selected = overlap || area.is_none_or(|a| a.contains(at));
                     if area.is_some()
+                        && !overlap
                         && selected
                         && let Some(kind) = unqualified_attribute_value(&e, b"t", decoder)?
                         && !matches!(kind.as_str(), "n" | "s" | "inlineStr" | "b" | "d" | "e")
@@ -128,7 +141,20 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                     }
                     cell = (!empty && selected).then_some(at);
                 } else if cell.is_some() && depth == 4 {
-                    if area.is_some() {
+                    if let Search::Overlap(area, before, _) = search {
+                        if is(b"f")
+                            && let Some(kind) = unqualified_attribute_value(&e, b"t", decoder)?
+                            && matches!(kind.as_str(), "array" | "dataTable")
+                            && let Some(result) = unqualified_attribute_value(&e, b"ref", decoder)?
+                            && let Ok(result) = Rect::from_a1(&result)
+                            // Excel allows an array formula of one cell in a table.
+                            && (kind == "dataTable" || result.rows() > 1 || result.columns() > 1)
+                            && crate::merge::overlaps(area, result)
+                            && before.is_none_or(|old| !crate::merge::overlaps(old, result))
+                        {
+                            return Ok(cell);
+                        }
+                    } else if area.is_some() {
                         if is(b"is") || is(b"f") {
                             return Ok(cell);
                         }
@@ -172,9 +198,9 @@ fn find(xml: &[u8], mut search: Search<'_>) -> Result<Option<Cell>> {
                 match depth {
                     4 => {
                         value = false;
-                        if let (Some(text), Search::Formula(matches)) =
-                            (formula.take(), &mut search)
-                            && matches(&text)
+                        if let (Some(at), Some(text), Search::Formula(matches)) =
+                            (cell, formula.take(), &mut search)
+                            && matches(at, &text)
                         {
                             return Ok(cell);
                         }

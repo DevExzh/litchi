@@ -361,7 +361,7 @@ pub(crate) fn apply_items(
         .collect::<Vec<_>>();
     obsolete.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     for name in obsolete {
-        if !part_is_referenced(package, &name)? {
+        if !package.inbound(&name).try_any()? {
             package.remove_part(&name);
         }
     }
@@ -443,30 +443,6 @@ fn validate_destinations(
         }
     }
     Ok(())
-}
-
-fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == *target {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn validate_new_part_name(package: &OpcPackage, name: &PackURI) -> Result<()> {

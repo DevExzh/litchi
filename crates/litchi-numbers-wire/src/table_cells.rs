@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
+use litchi_iwa_codecs::table::cells::storage;
 
 use crate::cell_value::{self, CachedValueSource, CellValueSource};
 pub use crate::table_data_list::Message;

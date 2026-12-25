@@ -69,7 +69,17 @@ pub(crate) fn aggregate_numbers(
     Ok(None)
 }
 
-pub(crate) fn eval_sum(ctx: EvalCtx<'_>, current_sheet: &str, args: &[Expr]) -> Result<CellValue> {
+pub(crate) fn eval_sum(
+    ctx: EvalCtx<'_>,
+    current_sheet: &str,
+    mut args: &[Expr],
+) -> Result<CellValue> {
+    // A sum produces a number or an error, both unchanged by a unary SUM.
+    while let [Expr::FunctionCall { name, args: inner }] = args
+        && name == "SUM"
+    {
+        args = inner;
+    }
     let mut total = 0.0;
     let error = for_each_number(ctx, current_sheet, args, |n| total += n)?;
     Ok(error.unwrap_or(CellValue::Float(total)))

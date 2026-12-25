@@ -473,11 +473,7 @@ fn validate_typed_field_instruction_text(
 }
 
 fn validate_typed_field_result_text(value: &str) -> Result<()> {
-    if value.len() > MAX_TYPED_FIELD_TEXT_BYTES
-        || value
-            .chars()
-            .any(|character| matches!(character, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'))
-    {
+    if value.len() > MAX_TYPED_FIELD_TEXT_BYTES || !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(
             "invalid cached field result".to_string(),
         ));

@@ -57,9 +57,7 @@ impl Date {
                 limit: MAX_DATE_BYTES,
             });
         }
-        if value.chars().any(|ch| {
-            !matches!(ch, '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
-        }) {
+        if !litchi_core::xml::is_xml_text(value) {
             return Err(DateError::InvalidXml);
         }
         OffsetDateTime::parse(value).ok_or(DateError::InvalidLexical)?;

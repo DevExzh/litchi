@@ -2,12 +2,12 @@
 
 use core::{fmt, mem::size_of};
 
+use litchi_iwa_codecs::table::cells::storage;
 use litchi_iwa_common::{
     WireLimits,
     varint::{encode_varint_into, encoded_len},
     wire::{WireView, parse_wire_fields},
 };
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 
 const FORMULA_LIST_TYPE: i32 = 3;
 const ENTRY_FIELD: u32 = 3;
@@ -1986,7 +1986,7 @@ mod tests {
     }
 
     fn formula(value: u64) -> Vec<u8> {
-        use litchi_iwa_protos::numbers_formula_codec::{
+        use litchi_iwa_codecs::table::formula::{
             DecodeOptions, FormulaWriteContext, FormulaWriteDependencyLimits, FormulaWriteNode,
             execute_formula_archive_plan, plan_resolved_formula_archive,
         };

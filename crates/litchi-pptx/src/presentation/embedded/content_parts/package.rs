@@ -299,6 +299,25 @@ fn install_patch(package: &mut OpcPackage, patch: &Change) -> Result<()> {
     for payload in after.payloads.iter() {
         if package.contains_part(payload.part_name()) {
             if !before_payloads.contains(payload.part_name()) {
+                // Undo can reattach an unchanged payload retained by another owner.
+                let existing = package.get_part(payload.part_name())?;
+                if package
+                    .inbound(payload.part_name())
+                    .excluding(litchi_opc::Exclude::Owners(&[&slide_name]))
+                    .any()
+                    && existing.blob() == payload.bytes()
+                    && existing.content_type() == payload.content_type()
+                    && existing.rels().len() == payload.relationships().len()
+                    && payload.relationships().iter().all(|expected| {
+                        existing.rels().get(expected.id()).is_some_and(|rel| {
+                            rel.reltype() == expected.relationship_type()
+                                && rel.target_ref() == expected.target_ref()
+                                && rel.target_mode() == expected.target_mode()
+                        })
+                    })
+                {
+                    continue;
+                }
                 return Err(invalid(format!(
                     "content-part payload '{}' conflicts with an unrelated package part",
                     payload.part_name().as_str()
@@ -322,7 +341,7 @@ fn install_patch(package: &mut OpcPackage, patch: &Change) -> Result<()> {
     }
 
     for part_name in before_payloads.difference(&after_payloads) {
-        if !has_inbound_relationship(package, part_name)? {
+        if !package.inbound(part_name).any() {
             package.remove_part(part_name);
         }
     }
@@ -367,21 +386,6 @@ fn sync_payload_relationships(part: &mut dyn Part, desired: &[RelationshipMetada
         )?;
     }
     Ok(())
-}
-
-fn has_inbound_relationship(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for source in package.iter_parts() {
-        for relationship in source.rels().iter() {
-            if !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|value| value.is_equivalent_to(target))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn make_payload(part: &dyn Part, maximum_relationships: usize) -> Result<Payload> {

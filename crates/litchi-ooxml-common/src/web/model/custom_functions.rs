@@ -15,6 +15,7 @@ use crate::Error;
 use crate::web::LimitKind;
 use crate::xml::attributes::BytesStartExt as _;
 use litchi_core::xml::ReaderOrigin;
+use litchi_core::xml::is_xml_char;
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
@@ -790,7 +791,7 @@ fn resolve_xml_reference(value: &str) -> Result<String> {
     let Some(character) = code_point.and_then(char::from_u32) else {
         return invalid("custom-function XML has an unknown entity reference".into());
     };
-    if !is_xml10_character(character) {
+    if !is_xml_char(character) {
         return invalid("custom-function XML entity resolves to an invalid XML character".into());
     }
     Ok(character.to_string())
@@ -817,22 +818,10 @@ fn is_drawingml_namespace(namespace: &ResolveResult<'_>) -> bool {
 }
 
 fn validate_xml_string(label: &str, value: &str) -> Result<()> {
-    if value
-        .chars()
-        .any(|character| !is_xml10_character(character))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid(format!("{label} contains a character forbidden by XML 1.0"));
     }
     Ok(())
-}
-
-fn is_xml10_character(character: char) -> bool {
-    matches!(
-        character,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

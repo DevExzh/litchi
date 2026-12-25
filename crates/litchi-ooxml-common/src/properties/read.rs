@@ -8,6 +8,7 @@ use super::{
 };
 use crate::leniency::{CorePropertiesDefect, ToleranceReport};
 use crate::{Error, Result};
+use litchi_core::xml::is_xml_char;
 use litchi_opc::{OpcPackage, SourceBackedPackage};
 
 use crate::xml::attributes::BytesStartExt as _;
@@ -902,18 +903,13 @@ fn append_bounded(text: &mut String, value: &str) -> Result<()> {
 }
 
 fn validate_source_text(value: &str, property: &str) -> Result<()> {
-    if let Some(character) = value.chars().find(|character| !is_xml_10_char(*character)) {
+    if let Some(character) = value.chars().find(|character| !is_xml_char(*character)) {
         return Err(Error::Invalid(format!(
             "{property} contains XML 1.0-forbidden character U+{:04X}",
             u32::from(character)
         )));
     }
     Ok(())
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(u32::from(character), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 fn apply_property(

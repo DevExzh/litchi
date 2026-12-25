@@ -2,7 +2,7 @@
 //! Text settings. The active family changes with the value. The same
 //! atomic edit must update the modern format list and the tile.
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec::{
+use litchi_iwa_codecs::table::cells::storage::{
     self as storage, TableDataListEntryAppend as Append, TableDataListEntryMutation as Mutation,
     TableDataListEntryRefCountEdit as Count, TableDataListEntryRemovalSpec as Removal,
 };

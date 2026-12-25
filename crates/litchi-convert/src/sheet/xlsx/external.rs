@@ -48,15 +48,14 @@ pub(super) fn prepare(book: &Workbook) -> Option<ExternalLink> {
     let mut names = Vec::new();
     for name in &book.defined_names {
         let body = name.refers_to.as_deref()?;
-        let Expr::Reference(reference) =
-            text::parse(body.strip_prefix('=').unwrap_or(body)).ok()?
-        else {
+        let expr = text::parse(body.strip_prefix('=').unwrap_or(body)).ok()?;
+        let Expr::Reference(reference) = &expr else {
             return None;
         };
         names.push((
             name.name.clone(),
             name.sheet_id.map(|v| v as usize),
-            reference,
+            reference.clone(),
         ));
     }
     ExternalLink::prepare(&book.target.target, sheets, names)

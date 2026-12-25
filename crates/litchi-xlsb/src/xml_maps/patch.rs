@@ -1,6 +1,6 @@
 //! Reversible, source-checked publication for XLSB XML Maps.
 
-use litchi_opc::{BlobPart, OpcPackage, Part, TargetMode};
+use litchi_opc::{BlobPart, OpcPackage, Part};
 
 use super::snapshot::{SourcePart, SourceRelationship};
 use super::{SemanticLimits, Snapshot};
@@ -153,36 +153,16 @@ fn restore_relationships(part: &mut dyn Part, source: &[SourceRelationship]) -> 
 }
 
 fn refuse_inbound(package: &OpcPackage, target_part: &litchi_opc::PackURI) -> Result<()> {
-    for relationship in package.rels().iter() {
-        if relationship_targets(relationship, target_part)? {
-            return Err(invalid(
-                "cannot remove XML Maps part while another part references it",
-            ));
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if relationship_targets(relationship, target_part)? {
-                return Err(invalid(
-                    "cannot remove XML Maps part while another part references it",
-                ));
-            }
-        }
+    if package
+        .inbound(target_part)
+        .try_any()
+        .map_err(|_error| invalid("an XML maps relationship target is not a valid part name"))?
+    {
+        return Err(invalid(
+            "cannot remove XML Maps part while another part references it",
+        ));
     }
     Ok(())
-}
-
-fn relationship_targets(
-    relationship: &litchi_opc::Relationship,
-    target_part: &litchi_opc::PackURI,
-) -> Result<bool> {
-    if relationship.target_mode() != TargetMode::Internal {
-        return Ok(false);
-    }
-    let target = relationship
-        .target_partname()
-        .map_err(|_error| invalid("an XML maps relationship target is not a valid part name"))?;
-    Ok(target.is_equivalent_to(target_part))
 }
 
 fn invalid(message: &'static str) -> Error {

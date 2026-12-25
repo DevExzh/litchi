@@ -35,16 +35,22 @@ pub(super) fn print_ranges(book: &Workbook, index: usize) -> Option<String> {
     let def = book.names.iter().find(|n| {
         n.scope == NameScope::Sheet(index) && n.builtin == Some(BuiltinName::PrintArea)
     })?;
-    fn ranges(expr: &Expr, base: &str) -> Option<String> {
+    let base = sheet_name(&book.sheets[index].name);
+    let mut out = String::new();
+    let mut pending = vec![def.formula.as_ref()?];
+    while let Some(expr) = pending.pop() {
         match expr {
-            Expr::Binary(BinaryOp::Union, a, b) => {
-                Some(format!("{} {}", ranges(a, base)?, ranges(b, base)?))
+            Expr::Binary(BinaryOp::Union, left, right) => pending.extend([&**right, &**left]),
+            Expr::Paren(inner) => pending.push(inner),
+            expr => {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(&address(expr, &base)?);
             },
-            Expr::Paren(expr) => ranges(expr, base),
-            expr => address(expr, base),
         }
     }
-    ranges(def.formula.as_ref()?, &sheet_name(&book.sheets[index].name))
+    Some(out)
 }
 
 pub(super) fn write_names(

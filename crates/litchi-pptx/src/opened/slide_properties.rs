@@ -143,7 +143,7 @@ fn stage_rooted_properties(
 ) -> Result<Option<Vec<u8>>> {
     let document = parse_rooted(xml, root)?;
     if let Some(value) = name
-        && !value.chars().all(is_xml_char)
+        && !litchi_core::xml::is_xml_text(value)
     {
         return Err(invalid(
             "opened-presentation slide name contains an invalid XML character",
@@ -434,22 +434,9 @@ fn escape_attribute(value: &str, maximum: usize) -> Result<Vec<u8>> {
             resource: PROPERTY_RESOURCE,
             source,
         })?;
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '\'' => output.extend_from_slice(b"&apos;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#9;"),
-            '\n' => output.extend_from_slice(b"&#10;"),
-            '\r' => output.extend_from_slice(b"&#13;"),
-            character => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_bytes(&mut output, value);
     Ok(output)
 }
 
@@ -531,7 +518,7 @@ fn parse_rooted(xml: &[u8], root: &[u8]) -> Result<Document> {
                     slide_name = target_value(&element, b"name", reader.decoder())?;
                     if slide_name
                         .as_deref()
-                        .is_some_and(|value| !value.chars().all(is_xml_char))
+                        .is_some_and(|value| !litchi_core::xml::is_xml_text(value))
                     {
                         return Err(invalid(
                             "opened-presentation slide name contains an invalid XML character",
@@ -773,13 +760,6 @@ fn is_xml_space(value: u8) -> bool {
 
 fn is_name_delimiter(value: u8) -> bool {
     is_xml_space(value) || matches!(value, b'>' | b'/')
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 #[cfg(test)]

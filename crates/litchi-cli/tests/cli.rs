@@ -18,8 +18,12 @@ mod docx_shapes;
 mod merge_onto_template;
 #[path = "cli/ppt_chart.rs"]
 mod ppt_chart;
+#[path = "cli/xls_cell_runs.rs"]
+mod xls_cell_runs;
 #[path = "cli/xls_picture.rs"]
 mod xls_picture;
+#[path = "cli/xls_string_index.rs"]
+mod xls_string_index;
 #[path = "cli/xlsb_conversion.rs"]
 mod xlsb_conversion;
 
@@ -607,9 +611,10 @@ fn markdown_keeps_existing_cell_text_for_a_chart_without_pictures() {
     <text:p>x</text:p><draw:frame><draw:object/><svg:title>ctitle</svg:title><svg:desc>cdesc</svg:desc></draw:frame>
     </table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#).unwrap();
     let md = expect(0, ["markdown", arg(&file)]).stdout;
-    // Calc keeps the title and description of an object apart from the cell text.
+    // Calc keeps the title and description of an object apart from the cell
+    // text. The description names the object, as it does a picture.
     assert!(md.contains("| x |"), "{md}");
-    assert!(md.contains("![Embedded object]"), "{md}");
+    assert!(md.contains("![cdesc]"), "{md}");
     assert!(!md.contains("xctitle"), "{md}");
 }
 
@@ -2337,6 +2342,8 @@ fn inline_ppt_titles_preserve_the_unknown_property_policy() {
     }
 }
 
+#[path = "cli/equation_inputs.rs"]
+mod equation_inputs;
 #[path = "cli/xlsx_effects.rs"]
 mod xlsx_effects;
 
@@ -3002,8 +3009,8 @@ fn dump_and_raw_layer_verbs() {
             "/slide[1]",
         ],
     );
-    // PPT has no dump plan: unsupported_capability.
-    expect(5, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
+    let ppt = expect(0, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
+    assert_eq!(ppt.json()[1]["props"]["title"], "Title of the first slide");
 }
 
 #[test]

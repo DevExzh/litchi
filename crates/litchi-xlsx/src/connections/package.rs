@@ -272,21 +272,6 @@ fn next_connections_relationship_id(package: &OpcPackage, workbook: &PackURI) ->
     Err(invalid("no free connections relationship ID"))
 }
 
-fn package_part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name.is_equivalent_to(target))
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name.is_equivalent_to(target))
-    })
-}
 pub fn load_from_package(
     package: &OpcPackage,
     limits: &SourceLimits,
@@ -1333,7 +1318,7 @@ fn apply_connections(
                 .get_part_mut(&workbook_name)?
                 .rels_mut()
                 .remove(&relationship_id);
-            if !package_part_is_referenced(package, &part_name) {
+            if !package.inbound(&part_name).any() {
                 package.remove_part(&part_name);
             }
         },

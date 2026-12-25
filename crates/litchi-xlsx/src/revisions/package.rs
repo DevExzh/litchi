@@ -266,9 +266,10 @@ fn remove_workbook_revisions_inner(package: &mut OpcPackage, value: &Revisions) 
 
     let mut names = vec![users_uri, headers_uri];
     names.extend(log_uris);
+    let incoming = package.inbound_index(litchi_opc::BrokenTarget::Skip)?;
     for name in &names {
         let actual = package.get_part(name)?.partname().clone();
-        if incoming_references(package, &actual)? != 1 {
+        if incoming.count(&actual) != Some(1) {
             return Err(invalid(format!(
                 "revision part '{actual}' has unexpected incoming relationships"
             )));
@@ -338,9 +339,10 @@ fn update_in_place(
     value: &Revisions,
     conformance: RevisionConformance,
 ) -> Result<()> {
+    let incoming = package.inbound_index(litchi_opc::BrokenTarget::Skip)?;
     for name in [&current.users_part_name, &current.headers_part_name] {
         let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
-        if incoming_references(package, &uri)? != 1 {
+        if incoming.count(&uri) != Some(1) {
             return Err(invalid(format!(
                 "revision part '{uri}' has unexpected incoming relationships"
             )));
@@ -402,7 +404,7 @@ fn update_in_place(
         .filter(|log| !value_logs.contains_key(log.relationship_id.as_str()))
     {
         let uri = PackURI::new(&old.part_name).map_err(crate::Error::Uri)?;
-        if incoming_references(package, &uri)? != 1 {
+        if incoming.count(&uri) != Some(1) {
             return Err(invalid(format!(
                 "revision log part '{uri}' has unexpected incoming relationships"
             )));
@@ -591,9 +593,10 @@ fn validate_owner_references(package: &OpcPackage, value: &Revisions) -> Result<
     names.push(value.users_part_name.as_str());
     names.push(value.headers_part_name.as_str());
     names.extend(value.logs.iter().map(|log| log.part_name.as_str()));
+    let incoming = package.inbound_index(litchi_opc::BrokenTarget::Skip)?;
     for name in names {
         let uri = PackURI::new(name).map_err(crate::Error::Uri)?;
-        if incoming_references(package, &uri)? != 1 {
+        if incoming.count(&uri) != Some(1) {
             return Err(invalid(format!(
                 "revision part '{uri}' has unexpected incoming relationships"
             )));
@@ -621,35 +624,6 @@ fn validate_physical_value(value: &Revisions) -> Result<()> {
 
 pub(super) fn validate_value(value: &Revisions) -> Result<()> {
     validate_physical_value(value)
-}
-
-fn incoming_references(package: &OpcPackage, target: &PackURI) -> Result<usize> {
-    let mut count = 0;
-    for relationship in package.rels().iter() {
-        if !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|candidate| same_uri(&candidate, target))
-        {
-            count += 1;
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|candidate| same_uri(&candidate, target))
-            {
-                count += 1;
-            }
-        }
-    }
-    Ok(count)
-}
-
-fn same_uri(a: &PackURI, b: &PackURI) -> bool {
-    a.as_str().eq_ignore_ascii_case(b.as_str())
 }
 
 pub(crate) fn is_revision_relationship(value: &str) -> bool {

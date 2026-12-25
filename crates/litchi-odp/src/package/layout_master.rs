@@ -1211,17 +1211,9 @@ fn replace_range(xml: &str, start: usize, end: usize, replacement: &str) -> Resu
 
 fn escape_attr(value: &str) -> String {
     let mut output = String::new();
-    for c in value.chars() {
-        match c {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '"' => output.push_str("&quot;"),
-            '\r' => output.push_str("&#13;"),
-            '\n' => output.push_str("&#10;"),
-            '\t' => output.push_str("&#9;"),
-            _ => output.push(c),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .decimal()
+        .write_string(&mut output, value);
     output
 }
 

@@ -331,6 +331,9 @@ impl Xlsx {
                 Some(node.props()),
                 limits,
             ),
+            Kind::PivotTable if parent.reference.is_none() => {
+                self.add_pivot(parent.sheet, node.props(), limits)
+            },
             Kind::Comment => self.add_comment(&parent, node.props(), limits),
             Kind::Hyperlink => self.add_hyperlink(&parent, node.props(), limits),
             Kind::Picture => self
@@ -461,19 +464,27 @@ impl Xlsx {
                 change.total,
             )
             .map_err(|err| {
-                if matches!(err, xlsx::Error::Unsupported { .. }) {
-                    let field = if change.reference.is_some() {
-                        "ref"
-                    } else {
-                        "totalRow"
-                    };
-                    let key = props
-                        .iter()
-                        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(field));
-                    return error(Code::UnsupportedProperty, err.to_string())
-                        .with_property_wire(key.map_or(field, |(k, _)| k.as_str()));
+                let total =
+                    matches!(&err, xlsx::Error::Refused(r) if r.operation() == "table_total_row");
+                let moved = |r| before.range().ok() != Some(r);
+                let field = if !total && change.reference.is_some_and(moved) {
+                    "ref"
+                } else if total || change.header.is_none() {
+                    "totalRow"
+                } else {
+                    "headerRow"
+                };
+                let key = props.iter().find(|(k, _)| {
+                    super::tables::canonical(k.as_str()).eq_ignore_ascii_case(field)
+                });
+                match err {
+                    xlsx::Error::Unsupported { .. } => {
+                        error(Code::UnsupportedProperty, err.to_string())
+                    },
+                    xlsx::Error::Refused(r) => error(Code::UnsupportedProperty, r.reason()),
+                    err => authored(err),
                 }
-                authored(err)
+                .with_property_wire(key.map_or(field, |(k, _)| k.as_str()))
             })?;
         }
         let commit = edit.commit()?;
@@ -1007,29 +1018,8 @@ fn commit_file(commit: &Commit) -> &Xlsx {
 // ---------------------------------------------------------------------------
 // Hyperlinks
 
-/// Unsafe link schemes OfficeCLI refuses.
-fn check_url(key: &'static str, url: &str) -> Result<()> {
-    let lower = url.trim().to_ascii_lowercase();
-    if ["javascript:", "vbscript:", "data:", "file:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-    {
-        return Err(invalid(key, "the link scheme is not allowed"));
-    }
-    Ok(())
-}
-
-/// A link value as (location, external target): `#Sheet!A1` and `Sheet!A1`
-/// are internal, anything else an external target.
 fn link_target(key: &'static str, value: &str) -> Result<(Option<String>, Option<String>)> {
-    if let Some(location) = value.strip_prefix('#') {
-        return Ok((Some(location.to_owned()), None));
-    }
-    if !value.contains("://") && !value.contains(':') && value.contains('!') {
-        return Ok((Some(value.to_owned()), None));
-    }
-    check_url(key, value)?;
-    Ok((None, Some(value.to_owned())))
+    crate::format::workbook::links::target(key, value, FileFormat::Xlsx)
 }
 
 /// The hyperlink properties of one cell `set` (`link`, `tooltip`,

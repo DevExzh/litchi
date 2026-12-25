@@ -45,6 +45,7 @@ use crate::header_footer::Kind;
 use crate::leniency::{SectionDefect, ToleranceReport};
 use crate::namespace::is_wordprocessing_namespace;
 use litchi_core::xml::ReaderOrigin;
+use litchi_core::xml::is_ncname as is_xml_id;
 use litchi_drawingml::coordinate::{Coordinate, ParseError as CoordinateParseError, Unit};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::attributes::SeenNames;
@@ -1221,40 +1222,6 @@ fn parse_reference(
         kind,
         relationship_id,
     })
-}
-
-fn is_xml_id(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters.next().is_some_and(is_ncname_start) && characters.all(is_ncname_char)
-}
-
-fn is_ncname_start(character: char) -> bool {
-    matches!(
-        character,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{00c0}'..='\u{00d6}'
-            | '\u{00d8}'..='\u{00f6}'
-            | '\u{00f8}'..='\u{02ff}'
-            | '\u{0370}'..='\u{037d}'
-            | '\u{037f}'..='\u{1fff}'
-            | '\u{200c}'..='\u{200d}'
-            | '\u{2070}'..='\u{218f}'
-            | '\u{2c00}'..='\u{2fef}'
-            | '\u{3001}'..='\u{d7ff}'
-            | '\u{f900}'..='\u{fdcf}'
-            | '\u{fdf0}'..='\u{fffd}'
-            | '\u{10000}'..='\u{effff}'
-    )
-}
-
-fn is_ncname_char(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character,
-            '-' | '.' | '0'..='9' | '\u{00b7}' | '\u{0300}'..='\u{036f}' | '\u{203f}'..='\u{2040}'
-        )
 }
 
 fn validate_references(references: &[Reference]) -> Result<()> {

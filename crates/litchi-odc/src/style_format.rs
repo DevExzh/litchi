@@ -7,6 +7,7 @@
 //! a time, leaving comments, unknown elements, prefixes, and lexical choices
 //! outside that span untouched.
 
+use litchi_core::xml::is_ncname_start as is_ncname_start_char;
 use litchi_core::{Error, Result};
 use quick_xml::{
     XmlVersion,
@@ -1622,33 +1623,8 @@ fn validate_style_name(style_name: &str, limits: crate::Limits) -> Result<()> {
     Ok(())
 }
 
-fn is_ncname_start_char(character: char) -> bool {
-    let codepoint = character as u32;
-    character == '_'
-        || (b'A' as u32..=b'Z' as u32).contains(&codepoint)
-        || (b'a' as u32..=b'z' as u32).contains(&codepoint)
-        || (0xC0..=0xD6).contains(&codepoint)
-        || (0xD8..=0xF6).contains(&codepoint)
-        || (0xF8..=0x2FF).contains(&codepoint)
-        || (0x370..=0x37D).contains(&codepoint)
-        || (0x37F..=0x1FFF).contains(&codepoint)
-        || (0x200C..=0x200D).contains(&codepoint)
-        || (0x2070..=0x218F).contains(&codepoint)
-        || (0x2C00..=0x2FEF).contains(&codepoint)
-        || (0x3001..=0xD7FF).contains(&codepoint)
-        || (0xF900..=0xFDCF).contains(&codepoint)
-        || (0xFDF0..=0xFFFD).contains(&codepoint)
-        || (0x10000..=0xEFFFF).contains(&codepoint)
-}
-
 fn is_ncname_char(character: char) -> bool {
-    let codepoint = character as u32;
-    is_ncname_start_char(character)
-        || character == '-'
-        || character == '.'
-        || character == '\u{B7}'
-        || (0x300..=0x36F).contains(&codepoint)
-        || (0x203F..=0x2040).contains(&codepoint)
+    !character.is_ascii_digit() && litchi_core::xml::is_ncname_char(character)
 }
 
 fn schema_whitespace(value: &str) -> &str {
@@ -1692,10 +1668,7 @@ fn encode_double(value: f64) -> String {
 }
 
 fn is_forbidden_xml_character(character: char) -> bool {
-    !matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
+    !litchi_core::xml::is_xml_char(character)
 }
 
 fn checked_depth(depth: usize, limit: usize) -> Result<usize> {

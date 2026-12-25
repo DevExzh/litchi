@@ -572,6 +572,14 @@ fn threaded_graph_removal_uses_the_resolved_root_workbook() {
         .get_or_add(PERSONS_RELATIONSHIP_TYPE, "persons/person1.xml");
 
     super::package::validate_graph(&package).unwrap();
+    // The persons part must have a workbook owner. Keeping an opaque reference
+    // therefore prevents the entire removal, including the workbook edge.
+    let mut shared = package.clone();
+    shared.relate_to("XL/PERSONS/person1.xml", "urn:opaque");
+    assert!(remove_graph(&mut shared).is_err());
+    assert!(shared.get_part(&persons).is_ok());
+    super::package::validate_graph(&shared).unwrap();
+
     assert!(remove_graph(&mut package).unwrap());
     assert!(package.get_part(&persons).is_err());
     assert!(

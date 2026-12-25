@@ -2343,31 +2343,11 @@ fn add_len(total: &mut usize, value: usize) -> Result<()> {
 }
 
 fn push_escaped_attr(out: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => out.extend_from_slice(b"&amp;"),
-            '<' => out.extend_from_slice(b"&lt;"),
-            '>' => out.extend_from_slice(b"&gt;"),
-            '"' => out.extend_from_slice(b"&quot;"),
-            '\'' => out.extend_from_slice(b"&apos;"),
-            '\t' => out.extend_from_slice(b"&#x9;"),
-            '\n' => out.extend_from_slice(b"&#xA;"),
-            '\r' => out.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut encoded = [0; 4];
-                out.extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_bytes(out, value);
 }
 
 fn validate_xml_chars(value: &str) -> Result<()> {
-    if value.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(Error::Xml(
             "custom XML contains a character forbidden by XML 1.0".into(),
         ));

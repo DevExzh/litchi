@@ -1872,6 +1872,10 @@ pub mod equation {
     pub use super::Mode;
 }
 
+pub mod field {
+    pub use super::VertAlign;
+}
+
 pub mod footer {
     pub use super::Align;
     pub use super::Direction;

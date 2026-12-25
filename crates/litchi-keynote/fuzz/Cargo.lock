@@ -410,6 +410,7 @@ version = "0.1.0"
 dependencies = [
  "buffa",
  "litchi-iwa-protos",
+ "ryu",
 ]
 
 [[package]]
@@ -460,7 +461,6 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "ryu",
  "sha2",
 ]
 

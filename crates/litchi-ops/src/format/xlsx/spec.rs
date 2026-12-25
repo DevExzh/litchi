@@ -13,7 +13,8 @@ pub(super) use crate::format::xlsb::print;
 #[path = "../xlsx_print.rs"]
 pub(super) mod print;
 pub(crate) static SHEET_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("", ValueType::Text); print::SHEET.len() + print::DETAILS.len()];
+    let mut props =
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + print::DETAILS.len() + 1];
     let mut i = 0;
     while i < print::SHEET.len() {
         props[i] = print::SHEET[i];
@@ -24,6 +25,7 @@ pub(crate) static SHEET_PROPS: &[PropSpec] = &{
         props[i + j] = print::DETAILS[j];
         j += 1;
     }
+    props[i + j] = super::sort::TABLE.readable()[0];
     props
 };
 pub(crate) use workbook::{
@@ -92,7 +94,7 @@ const fn cell_read_props() -> [PropSpec; workbook::CELL_PROPS.len() + 3] {
     props
 }
 
-/// The one readable property on an XLSX range.
+/// Readable properties on an XLSX range.
 ///
 /// The shared workbook table leaves this property as a gap because the XLSB
 /// adapter does not yet project range merge state.  XLSX resolves it from its
@@ -100,17 +102,21 @@ const fn cell_read_props() -> [PropSpec; workbook::CELL_PROPS.len() + 3] {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RangeKey {
     Merge,
+    Sort,
 }
 
 impl RangeKey {
-    const ALL: &'static [Self] = &[Self::Merge];
+    const ALL: &'static [Self] = &[Self::Merge, Self::Sort];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
     }
 }
 
-pub(crate) const RANGE_PROPS: &[PropSpec] = &[PropSpec::new("merge", ValueType::Bool)];
+pub(crate) const RANGE_PROPS: &[PropSpec] = &[
+    PropSpec::new("merge", ValueType::Bool),
+    super::sort::TABLE.readable()[0],
+];
 
 /// Merge assignment admission is shared by cell, range and sheet targets.
 /// `Scalar` admits typed booleans for range true/false and text for range
@@ -1025,9 +1031,9 @@ const fn same_name(left: &str, right: &str) -> bool {
 
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &cell_capability_array();
 
-const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] {
+const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_PROPS.len() + 1] {
     let mut props =
-        [PropSpec::new("", ValueType::Text); RANGE_PROPS.len() + CELL_WRITE_PROPS.len()];
+        [PropSpec::new("", ValueType::Text); RANGE_PROPS.len() + CELL_WRITE_PROPS.len() + 1];
     let mut index = 0;
     while index < RANGE_PROPS.len() {
         let mut prop = RANGE_PROPS[index];
@@ -1049,6 +1055,7 @@ const fn range_capability_array() -> [PropSpec; RANGE_PROPS.len() + CELL_WRITE_P
         props[RANGE_PROPS.len() + write_index] = prop;
         write_index += 1;
     }
+    props[RANGE_PROPS.len() + CELL_WRITE_PROPS.len()] = super::sort::TABLE.readable()[1];
     props
 }
 
@@ -1062,10 +1069,10 @@ pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array(
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
 const fn sheet_capability_array()
--> [PropSpec; SHEET_PROPS.len() + 1 + super::layout::TABLE.readable().len()] {
+-> [PropSpec; SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()] {
     let extra = super::layout::TABLE.readable();
     let mut props = [PropSpec::new("", ValueType::Text);
-        SHEET_PROPS.len() + 1 + super::layout::TABLE.readable().len()];
+        SHEET_PROPS.len() + 2 + super::layout::TABLE.readable().len()];
     let mut j = 0;
     while j < extra.len() {
         props[SHEET_PROPS.len() + 1 + j] = extra[j];
@@ -1090,6 +1097,7 @@ const fn sheet_capability_array()
     let mut merge = MERGE_WRITE_PROPS[0];
     merge.access.get = false;
     props[SHEET_PROPS.len()] = merge;
+    props[SHEET_PROPS.len() + 1 + extra.len()] = super::sort::TABLE.readable()[1];
     let settings = crate::format::workbook::settings::TABLE.readable();
     let mut i = 0;
     while i < settings.len() {
@@ -1309,7 +1317,20 @@ use crate::format::workbook::dimensions;
 pub(crate) use dimensions::COLUMN_WRITE_TABLE;
 pub(crate) static ROW_WRITE_TABLE: Table<dimensions::Setter, 4, 2> =
     dimensions::rows(Length::from_points(409));
-pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &dimensions::row_props(&ROW_WRITE_TABLE);
+pub(crate) static ROW_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut p = dimensions::row_props(&ROW_WRITE_TABLE);
+    p[0].access.add = true;
+    p[1].access.add = true;
+    [
+        p[0],
+        p[1],
+        p[2],
+        p[3],
+        p[4],
+        p[5],
+        super::structure::grid::COLS.readable(),
+    ]
+};
 
 const fn with_props(
     element: &'static ElementSpec<Kind>,
@@ -1460,7 +1481,7 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 28] = [
         &workbook::SPEC.elements[5],
         workbook::SPEC.elements[5].props,
     ),
-    with_props(&workbook::SPEC.elements[6], super::names::TABLE_PROPS),
+    with_props(&workbook::SPEC.elements[6], super::tables::PROPS),
     with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),
     XLSX_CHART,
@@ -1567,7 +1588,8 @@ mod tests {
         assert_eq!(cell.ty, crate::value::ValueType::Text);
         assert!(cell.access.get && cell.access.set && cell.access.add);
 
-        assert_eq!(RANGE_PROPS.len(), 1);
+        assert_eq!(RANGE_PROPS.len(), 2);
+        assert_eq!(RANGE_PROPS[1].name, "sort");
         assert_eq!(RANGE_PROPS[0].name, "merge");
         assert_eq!(RANGE_PROPS[0].ty, crate::value::ValueType::Bool);
         let range = RANGE_CAPABILITY_PROPS

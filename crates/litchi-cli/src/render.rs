@@ -509,6 +509,13 @@ impl Report<'_> {
                     item.code.unwrap_or("internal_error"),
                     item.error.unwrap_or_default()
                 );
+                if item.code == Some(Code::InvalidValue.as_str())
+                    && let Some(key) = item.property
+                {
+                    line.push_str(" (property ");
+                    line.push_str(key);
+                    line.push(')');
+                }
                 warning_summary(&mut line, &item.warnings, "after skipping");
                 line
             };

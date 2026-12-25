@@ -9,7 +9,7 @@ use p256::ecdsa::{Signature as EcSignature, VerifyingKey as EcVerifyingKey};
 use p256::pkcs8::DecodePublicKey as _;
 use quick_xml::{
     Reader,
-    events::{BytesRef, BytesStart, Event},
+    events::{BytesStart, Event},
 };
 use rsa::pkcs1v15::{Signature as RsaSignature, VerifyingKey as RsaVerifyingKey};
 use rsa::traits::PublicKeyParts as _;
@@ -356,21 +356,9 @@ impl XmlBuf {
     }
 
     fn attr(&mut self, value: &str) -> Result<()> {
-        for character in value.chars() {
-            match character {
-                '&' => self.push("&amp;")?,
-                '<' => self.push("&lt;")?,
-                '"' => self.push("&quot;")?,
-                '\t' => self.push("&#x9;")?,
-                '\n' => self.push("&#xA;")?,
-                '\r' => self.push("&#xD;")?,
-                value => {
-                    let mut buffer = [0_u8; 4];
-                    self.push(value.encode_utf8(&mut buffer))?;
-                },
-            }
-        }
-        Ok(())
+        litchi_core::xml::AttributeEscapes::MINIMAL
+            .pieces(value)
+            .try_for_each(|piece| self.push(piece))
     }
 
     fn text(&mut self, value: &str) -> Result<()> {
@@ -1333,7 +1321,8 @@ impl Document {
                 },
                 Ok(Event::Decl(_)) => {},
                 Ok(Event::GeneralRef(reference)) => {
-                    let value = decode_xml_reference(&reference)?;
+                    let value = xml_minifier::xml_reference::decode_xml_reference(&reference)
+                        .map_err(|error| Error::Xml(error.into_message()))?;
                     Self::push_text(&mut elements, &stack, value)?;
                 },
                 Ok(Event::DocType(_) | Event::PI(_)) => {
@@ -1723,23 +1712,6 @@ fn xml_error(error: impl std::fmt::Display) -> Error {
     Error::Xml(error.to_string())
 }
 
-fn decode_xml_reference(reference: &BytesRef<'_>) -> Result<String> {
-    if let Some(character) = reference.resolve_char_ref().map_err(xml_error)? {
-        return Ok(character.to_string());
-    }
-    let name = reference.decode().map_err(xml_error)?;
-    match name.as_ref() {
-        "amp" => Ok("&".to_owned()),
-        "lt" => Ok("<".to_owned()),
-        "gt" => Ok(">".to_owned()),
-        "quot" => Ok("\"".to_owned()),
-        "apos" => Ok("'".to_owned()),
-        _ => Err(Error::Xml(format!(
-            "unsupported XML entity reference '&{name};'"
-        ))),
-    }
-}
-
 fn expanded(qualified: &str, namespaces: &BTreeMap<String, String>, element: bool) -> Result<Name> {
     if qualified.is_empty() || qualified.matches(':').count() > 1 {
         return Err(Error::Xml(format!("invalid XML name {qualified}")));
@@ -1768,21 +1740,9 @@ fn expanded(qualified: &str, namespaces: &BTreeMap<String, String>, element: boo
 }
 
 fn escape_attr_bytes(output: &mut ByteBuf, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => output.push(b"&amp;")?,
-            '<' => output.push(b"&lt;")?,
-            '"' => output.push(b"&quot;")?,
-            '\t' => output.push(b"&#x9;")?,
-            '\n' => output.push(b"&#xA;")?,
-            '\r' => output.push(b"&#xD;")?,
-            value => {
-                let mut buffer = [0_u8; 4];
-                output.push(value.encode_utf8(&mut buffer).as_bytes())?;
-            },
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(value)
+        .try_for_each(|piece| output.push(piece.as_bytes()))
 }
 
 fn escape_text_bytes(output: &mut ByteBuf, value: &str) -> Result<()> {

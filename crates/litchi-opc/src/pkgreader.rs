@@ -18,6 +18,7 @@ use crate::payload::{DeferredPartSource, PartPayload};
 use crate::phys_pkg::PhysPkgReader;
 use crate::rel::{TargetMode, relationship_target_components};
 use crate::xml_attributes::BytesStartExt as _;
+pub(crate) use litchi_core::xml::is_ncname as is_xml_id;
 use quick_xml::XmlVersion;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, ResolveResult};
@@ -2619,40 +2620,6 @@ pub(crate) fn admit_relationship_id(
 /// an XML ID; authored ones must be.
 pub(crate) fn admissible_source_relationship_id(id: &str) -> bool {
     !id.is_empty() && !id.chars().any(char::is_control)
-}
-
-pub(crate) fn is_xml_id(value: &str) -> bool {
-    let mut characters = value.chars();
-    characters.next().is_some_and(is_ncname_start) && characters.all(is_ncname_char)
-}
-
-fn is_ncname_start(character: char) -> bool {
-    matches!(
-        character,
-        'A'..='Z'
-            | '_'
-            | 'a'..='z'
-            | '\u{00c0}'..='\u{00d6}'
-            | '\u{00d8}'..='\u{00f6}'
-            | '\u{00f8}'..='\u{02ff}'
-            | '\u{0370}'..='\u{037d}'
-            | '\u{037f}'..='\u{1fff}'
-            | '\u{200c}'..='\u{200d}'
-            | '\u{2070}'..='\u{218f}'
-            | '\u{2c00}'..='\u{2fef}'
-            | '\u{3001}'..='\u{d7ff}'
-            | '\u{f900}'..='\u{fdcf}'
-            | '\u{fdf0}'..='\u{fffd}'
-            | '\u{10000}'..='\u{effff}'
-    )
-}
-
-fn is_ncname_char(character: char) -> bool {
-    is_ncname_start(character)
-        || matches!(
-            character,
-            '-' | '.' | '0'..='9' | '\u{00b7}' | '\u{0300}'..='\u{036f}' | '\u{203f}'..='\u{2040}'
-        )
 }
 
 fn is_core_properties_relationship(relationship_type: &str) -> bool {

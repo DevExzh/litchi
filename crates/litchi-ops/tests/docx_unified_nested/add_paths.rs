@@ -1,0 +1,227 @@
+//! An added node's path must select it in the visible story.
+use super::{File, NewNode, PNG_URI, Placement, Position, open, package, property, reopen, text};
+use litchi_ops::{BatchMode, ItemResult, Key, props};
+
+fn mixed(eager: bool) -> File {
+    open(
+        eager,
+        package(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>
+        <w:p><m:oMathPara><m:oMath><m:r><m:t>q</m:t></m:r></m:oMath></m:oMathPara></w:p>
+        <w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>
+        <w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt>
+        <w:p><w:pPr><w:sectPr/></w:pPr><w:ins w:id="5" w:author="Ann"><w:r><w:t>Tracked</w:t></w:r></w:ins></w:p>
+        <w:p><w:r><w:t>Pa</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Pb</w:t></w:r><w:r><w:t>tail</w:t></w:r></w:p>
+        <w:sectPr/></w:body></w:document>"#,
+        ),
+    )
+}
+
+#[test]
+fn read_back_added_body_blocks_and_inlines_at_each_supported_placement() {
+    let math = "<m:oMath><m:r><m:t>NEW</m:t></m:r></m:oMath>";
+    let named = |kind| NewNode::wire(kind).prop(Key::wire("text"), "NEW");
+    let bookmark = named("bookmark").prop(Key::wire("name"), "NEW");
+    let field = named("field").prop(Key::wire("fieldType"), "PAGE");
+    let equation = NewNode::wire("equation").prop(Key::wire("omml"), math);
+    let list = named("paragraph").prop(Key::wire("listStyle"), "bullet");
+    let table = NewNode::wire("table")
+        .prop(Key::wire("rows"), 2)
+        .prop(Key::wire("cols"), 2);
+    let toc = NewNode::wire("toc")
+        .prop(Key::wire("levels"), "1-2")
+        .prop(Key::wire("title"), "Title");
+    let link = named("hyperlink").prop(Key::wire("url"), "https://example.org/");
+    let picture = NewNode::wire("picture")
+        .prop(Key::wire("src"), PNG_URI)
+        .prop(Key::wire("alt"), "NEW");
+    let column = NewNode::wire("break").prop(Key::wire("type"), "column");
+    let section = NewNode::wire("section").prop(Key::wire("orientation"), "landscape");
+    let shape = NewNode::wire("shape").prop(Key::wire("alt"), "NEW");
+    let chart = NewNode::wire("chart")
+        .prop(Key::wire("title"), "NEW")
+        .prop(Key::wire("chartType"), "column")
+        .prop(Key::wire("categories"), "A,B")
+        .prop(Key::wire("data"), "East:1,2");
+    let paragraph = "/body/p[3]";
+    let cases = [
+        ("/body", named("paragraph"), "text", "NEW"),
+        ("/body", list, "text", "NEW"),
+        ("/body", table, "rows", "2"),
+        ("/body", equation.clone(), "omml", ">NEW<"),
+        ("/body", field.clone(), "text", "NEW"),
+        ("/body", bookmark.clone(), "name", "NEW"),
+        ("/body", toc, "levels", "1-2"),
+        (paragraph, named("run"), "text", "NEW"),
+        (paragraph, field, "text", "NEW"),
+        (paragraph, bookmark, "name", "NEW"),
+        (paragraph, equation, "omml", ">NEW<"),
+        (paragraph, link, "text", "NEW"),
+        (paragraph, column, "breakType", "column"),
+        (paragraph, picture, "alt", "NEW"),
+        ("/body", named("sdt"), "text", "NEW"),
+        ("/body", named("textbox"), "text", "NEW"),
+        ("/body", shape, "alt", "NEW"),
+        ("/body", section, "orientation", "landscape"),
+        (paragraph, named("sdt"), "text", "NEW"),
+        (paragraph, chart, "title", "NEW"),
+    ];
+    for eager in [false, true] {
+        let file = mixed(eager);
+        for (parent, node, key, wanted) in cases.clone() {
+            let append_only = matches!(
+                node.kind_name(),
+                "sdt" | "textbox" | "shape" | "section" | "chart"
+            );
+            let (sibling, index) = if parent == "/body" {
+                ("/body/p[2]", 3)
+            } else {
+                ("/body/p[3]/r[1]", 1)
+            };
+            for place in [
+                Placement::End,
+                Placement::before(sibling).unwrap(),
+                Placement::after(sibling).unwrap(),
+                Placement::Position(Position::new(index)),
+            ] {
+                if append_only && !matches!(place, Placement::End) {
+                    continue;
+                }
+                let case = format!("{parent} {} {place:?}", node.kind_name());
+                let added = file
+                    .add(parent, node.clone().at(place))
+                    .unwrap_or_else(|e| panic!("{case}: {e}"));
+                let path = added.path.to_string();
+                let saved = reopen(&added.file, eager);
+                let value = if key == "text" {
+                    text(&saved, &path)
+                } else {
+                    property(&saved, &path, key).unwrap_or_default()
+                };
+                if key == "omml" {
+                    assert!(
+                        value.contains(wanted),
+                        "{case} returned {path} with {value}"
+                    );
+                } else {
+                    assert_eq!(value, wanted, "{case} returned {path}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_batch_can_address_new_paragraphs_and_runs_beside_equations() {
+    let items = litchi_ops::batch::from_bytes(br#"[
+        {"command":"add","parent":"/body","type":"paragraph","before":"/body/p[2]","props":{"text":"NEW"}},
+        {"command":"add","parent":"/body/p[2]","type":"run","props":{"text":"!"}},
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"Last"}},
+        {"command":"add","parent":"/body/p[5]","type":"run","props":{"text":"?"}},
+        {"command":"set","path":"/body/p[5]/r[2]","props":{"text":"."}}
+    ]"#, &Default::default()).unwrap();
+    for eager in [false, true] {
+        let file = mixed(eager);
+        let commit = file.batch(&items, BatchMode::Atomic).unwrap();
+        let saved = reopen(commit.file(), eager);
+        for (item, wanted) in commit.value().iter().zip(["NEW!", "!", "Last.", "."]) {
+            let ItemResult::Applied(result) = item else {
+                panic!("{item:?}")
+            };
+            assert_eq!(
+                text(&saved, &result.path.as_ref().unwrap().to_string()),
+                wanted
+            );
+        }
+        assert_eq!(text(&saved, "/body/p[3]"), "Pa");
+        assert_eq!(text(&saved, "/body/p[4]"), "Pbtail");
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+        let changed = file
+            .edit(|tx| {
+                let path = tx.add(
+                    "/body",
+                    NewNode::wire("paragraph").prop(Key::wire("text"), "Extra"),
+                )?;
+                let run = tx.add(&path, NewNode::wire("run").prop(Key::wire("text"), "A"))?;
+                tx.set(&run, props! { Key::wire("text") => "B" })?;
+                Ok(path)
+            })
+            .unwrap();
+        assert_eq!(text(changed.file(), &changed.value().to_string()), "ExtraB");
+    }
+}
+
+#[test]
+fn wrappers_and_tracked_insertions_count_only_on_the_visible_axis() {
+    let file = open(
+        false,
+        package(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+        <w:p><w:ins w:id="3" w:author="Ann"><w:r><w:t>A</w:t></w:r></w:ins><w:r><w:t>B</w:t></w:r></w:p>
+        <w:customXml><w:p><w:r><w:t>Wrapped</w:t></w:r></w:p></w:customXml><w:p/><w:sectPr/>
+    </w:body></w:document>"#,
+        ),
+    );
+    for (parent, kind, sibling) in [
+        ("/body", "p", "/body/p[1]"),
+        ("/body/p[1]", "r", "/body/p[1]/r[2]"),
+    ] {
+        for place in [
+            Placement::before(sibling).unwrap(),
+            Placement::after(sibling).unwrap(),
+            Placement::Position(Position::new(0)),
+            Placement::End,
+        ] {
+            let added = file
+                .add(
+                    parent,
+                    NewNode::wire(kind).prop(Key::wire("text"), "NEW").at(place),
+                )
+                .unwrap();
+            assert_eq!(
+                text(&added.file, &added.path.to_string()),
+                "NEW",
+                "{}",
+                added.path
+            );
+        }
+    }
+}
+
+#[test]
+fn inserting_a_second_identical_toc_returns_its_own_ordinal() {
+    let file = mixed(false)
+        .add("/body", NewNode::wire("toc"))
+        .unwrap()
+        .file;
+    let added = file
+        .add(
+            "/body",
+            NewNode::wire("toc").at(Placement::before("/body/p[2]").unwrap()),
+        )
+        .unwrap();
+    assert_eq!(added.path.to_string(), "/toc[1]");
+    let changed = added
+        .file
+        .set(&added.path, props! { Key::wire("levels") => "1-2" })
+        .unwrap();
+    assert_eq!(
+        property(&changed, "/toc[1]", "levels").as_deref(),
+        Some("1-2")
+    );
+    assert_eq!(
+        property(&changed, "/toc[2]", "levels").as_deref(),
+        Some("1-3")
+    );
+}

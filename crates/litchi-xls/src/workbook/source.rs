@@ -2102,17 +2102,44 @@ impl SourceBackedWorkbook {
         text: &'a str,
         xf: u16,
     ) -> Result<Vec<(&'a str, u16)>> {
-        self.metadata(|inner| {
-            let rich = &inner.sst.rich;
-            let Ok(pos) = rich.binary_search_by_key(&index, |entry| entry.0) else {
-                return Vec::new();
-            };
-            let base = inner
-                .formatting
-                .effective_extended_format(xf)
-                .map_or(0, |xf| xf.font_index());
-            crate::records::split_runs(&rich[pos].1, text, base, false).unwrap_or_default()
-        })
+        self.metadata(|inner| Self::split_string(inner, index, text, xf))
+    }
+
+    /// Split text already read from a worksheet using the retained SST.
+    ///
+    /// This operation uses only immutable metadata and performs no source
+    /// check for a materialized workbook. Callers that need to detect a
+    /// change to the underlying file must check the source after their walk.
+    ///
+    /// # Errors
+    /// A deferred workbook can fail to materialize its edited globals.
+    pub fn retained_string_runs<'a>(
+        &self,
+        index: u32,
+        text: &'a str,
+        xf: u16,
+    ) -> Result<Vec<(&'a str, u16)>> {
+        if self.inner.deferred {
+            return self.shared_string_runs(index, text, xf);
+        }
+        Ok(Self::split_string(&self.inner, index, text, xf))
+    }
+
+    fn split_string<'a>(
+        inner: &SourceInner,
+        index: u32,
+        text: &'a str,
+        xf: u16,
+    ) -> Vec<(&'a str, u16)> {
+        let rich = &inner.sst.rich;
+        let Ok(pos) = rich.binary_search_by_key(&index, |entry| entry.0) else {
+            return Vec::new();
+        };
+        let base = inner
+            .formatting
+            .effective_extended_format(xf)
+            .map_or(0, |xf| xf.font_index());
+        crate::records::split_runs(&rich[pos].1, text, base, false).unwrap_or_default()
     }
 
     /// The workbook's number formats and XF table.

@@ -115,6 +115,15 @@ class GeneratedVocabularyTests(unittest.TestCase):
             highlight = typing.get_type_hints(props)["highlight"]
             self.assertIn(L.RGBColor, typing.get_args(highlight))
 
+    def test_filter_criteria_have_a_key_for_every_xls_column(self) -> None:
+        from litchi_py import vocabulary
+
+        props = typing.get_type_hints(vocabulary.AutofilterProps)
+        keys = typing.get_args(vocabulary.PropertyKey)
+        for column in (0, 1, 255):
+            self.assertIs(props[f"criteria{column}"], str)
+            self.assertIn(f"criteria{column}", keys)
+
     def test_generated_files_match_the_registry(self) -> None:
         module = generator()
         stub = module.NATIVE_STUB.read_text(encoding="utf-8")

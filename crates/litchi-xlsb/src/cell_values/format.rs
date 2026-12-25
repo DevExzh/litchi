@@ -579,7 +579,7 @@ pub fn validate_number_format(code: &str) -> Result<()> {
             "a number format must hold 1..=255 UTF-16 units",
         ));
     }
-    if code.chars().any(|c| matches!(c, '\0'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}')) {
+    if !litchi_core::xml::is_xml_text(code) {
         return Err(Error::InvalidFormat("invalid character in number format"));
     }
     let mut chars = code.chars();

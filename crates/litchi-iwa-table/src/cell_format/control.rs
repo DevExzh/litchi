@@ -9,20 +9,18 @@ use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
 use litchi_iwa_archive::ComponentCatalog;
+use litchi_iwa_codecs::table::cells::control as control_codec;
+use litchi_iwa_codecs::table::cells::currency_format as currency_format_codec;
+use litchi_iwa_codecs::table::cells::duration_format as duration_format_codec;
+use litchi_iwa_codecs::table::cells::number_format as number_format_codec;
+use litchi_iwa_codecs::table::cells::pop_up_menu as popup_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
+use litchi_iwa_codecs::table::cells::text_format as text_format_codec;
 use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceVisitor, Limits as ArchiveLimits, SnappyStream,
 };
-use litchi_iwa_protos::{
-    numbers_table_cell_control_codec as control_codec,
-    numbers_table_cell_currency_format_codec as currency_format_codec,
-    numbers_table_cell_duration_format_codec as duration_format_codec,
-    numbers_table_cell_number_format_codec as number_format_codec,
-    numbers_table_cell_pop_up_menu_codec as popup_codec,
-    numbers_table_cell_storage_codec as storage_codec,
-    numbers_table_cell_text_format_codec as text_format_codec,
-    package_metadata_codec::RewriteOptions as MetadataRewriteOptions,
-};
+use litchi_iwa_protos::package_metadata_codec::RewriteOptions as MetadataRewriteOptions;
 use litchi_numbers_wire::{BncCell, BncCellView, CellDataFormatKind, InferredFormat};
 
 use super::pop_up_menu_native::NativePopUpError;

@@ -7,26 +7,11 @@
 //! `P1`, `T2` or `ce3`. One [`Names`] allocator per package keeps every
 //! name unique.
 
+use litchi_core::xml::is_ncname_char as is_name_char;
+use litchi_core::xml::is_ncname_start as is_name_start;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::Hash;
-
-/// Whether `character` may start an XML `NCName`.
-fn is_name_start(character: char) -> bool {
-    matches!(character,
-        'A'..='Z' | '_' | 'a'..='z'
-        | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
-        | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}'
-        | '\u{2070}'..='\u{218F}' | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}'
-        | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}' | '\u{10000}'..='\u{EFFFF}')
-}
-
-/// Whether `character` may continue an XML `NCName`.
-fn is_name_char(character: char) -> bool {
-    is_name_start(character)
-        || matches!(character,
-            '-' | '.' | '0'..='9' | '\u{B7}' | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
-}
 
 /// Encodes a display name as a `style:name`: every character an `NCName`
 /// cannot hold at its position, and every `_`, becomes `_<hex>_`, the

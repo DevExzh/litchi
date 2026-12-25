@@ -753,9 +753,7 @@ fn validate_string(label: &str, value: &str, limit: usize) -> Result<()> {
     if value.len() > limit {
         return invalid(format!("{label} exceeds {limit} bytes"));
     }
-    if value.chars().any(
-        |ch| !matches!(ch as u32, 9 | 10 | 13 | 32..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF),
-    ) {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid(format!("{label} contains invalid XML characters"));
     }
     Ok(())

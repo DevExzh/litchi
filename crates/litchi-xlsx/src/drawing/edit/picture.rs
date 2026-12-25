@@ -1,6 +1,7 @@
 //! Worksheet picture insertion and updates to a drawing part and its relationships.
 
 use litchi_opc::constants::content_type as ct;
+use litchi_spreadsheet_drawing::edit::DrawingParts;
 
 use super::{
     BlobPart, Edit, ElementKind, Limits, PackURI, PictureFormat, PictureSpec, Result, objects, rt,
@@ -127,7 +128,7 @@ impl Edit {
         self.staged.touch(&media);
         self.staged.touch(&drawing);
         let fragment = objects::picture_fragment(spec, id, &relationship_id, &limits)?;
-        Ok(self.append(
+        Ok(self.staged.append(
             &drawing,
             &picture_markup(fragment, strict),
             ElementKind::Picture,

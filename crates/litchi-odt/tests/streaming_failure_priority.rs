@@ -254,6 +254,10 @@ fn cancellation_from_the_paragraph_source_outranks_an_earlier_sink_failure() {
         stream_plain_paragraphs_to(&mut sink, paragraphs, &context, StreamingLimits::default())
             .expect_err("cancellation stops the stream");
     assert!(sink.interrupted, "the sink failure was recorded first");
+    assert_eq!(
+        error.to_string(),
+        "ODT paragraph stream stopped after 118 byte(s): operation cancelled"
+    );
     match error {
         StreamingError::Execution {
             written,
@@ -332,4 +336,42 @@ fn a_sink_that_stops_accepting_bytes_is_reported_before_its_own_cancellation() {
         },
         other => panic!("expected a sink failure, got {other:?}"),
     }
+}
+
+#[test]
+fn short_sink_keeps_the_accepted_prefix() {
+    let (budget, _source, context) = context_with(unlimited());
+    let mut bytes = [0; 11];
+    let sink: &mut dyn Write = &mut bytes.as_mut_slice();
+    let error = stream_plain_paragraphs_to(sink, ["a😀bbb"], &context, StreamingLimits::default())
+        .expect_err("the first ZIP header does not fit");
+    let StreamingError::Publication(error) = error else {
+        panic!("expected a sink failure, got {error:?}");
+    };
+    assert_eq!(error.kind(), PublicationFailureKind::Sink);
+    assert_eq!(error.written(), 11);
+    assert_eq!(budget.used(Resource::OutputBytes), 11);
+    assert_eq!(
+        error.to_string(),
+        "ODT paragraph publication failed after 11 byte(s): incomplete ODF output after 11 byte(s): failed to write whole buffer"
+    );
+}
+
+#[test]
+fn paragraph_limit_preserves_the_first_refused_scalar_and_work_charge() {
+    let (budget, _source, context) = context_with(unlimited());
+    let mut bytes = Vec::new();
+    let error = stream_plain_paragraphs_to(
+        &mut bytes,
+        ["a😀bbb"],
+        &context,
+        limits_with(8, 1024, 10, u64::MAX),
+    )
+    .expect_err("the text span crosses the fragment limit");
+    assert_eq!(
+        error.to_string(),
+        "ODT paragraph limit for paragraph XML bytes exceeded: 13 > 10 after 140 byte(s)"
+    );
+    assert_eq!(budget.used(Resource::Work), 1460);
+    assert_eq!(bytes.len(), 140);
 }

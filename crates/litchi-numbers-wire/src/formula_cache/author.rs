@@ -16,15 +16,13 @@
 //! need a new cell-record tile object is refused, and so is a reference to
 //! another table, which `FormulaExpression` names by native identifier.
 
-use litchi_iwa_common::formula::{FormulaBinaryOperator, FormulaExpression};
-use litchi_iwa_protos::{
-    numbers_formula_codec::{
-        self as codec, BinaryOperator as WireBinary, DecodeOptions, FormulaWriteAxisReference,
-        FormulaWriteCellReference, FormulaWriteContext, FormulaWriteDependencyLimits,
-        FormulaWriteDependencyVisitor, FormulaWriteNode, FormulaWritePrecedent, FormulaWriteRange,
-    },
-    numbers_table_cell_dependency_codec as dependency,
+use litchi_iwa_codecs::table::cells::dependency;
+use litchi_iwa_codecs::table::formula::{
+    self as codec, BinaryOperator as WireBinary, DecodeOptions, FormulaWriteAxisReference,
+    FormulaWriteCellReference, FormulaWriteContext, FormulaWriteDependencyLimits,
+    FormulaWriteDependencyVisitor, FormulaWriteNode, FormulaWritePrecedent, FormulaWriteRange,
 };
+use litchi_iwa_common::formula::{FormulaBinaryOperator, FormulaExpression};
 
 use super::refresh::{TableStorage, geometry, map_write, push, reference, tiled_references};
 use super::{Error, LimitKind, TableIdentity, Unsupported, decode_options, map_decode_failure};

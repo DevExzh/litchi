@@ -663,20 +663,7 @@ fn attr(o: &mut Vec<u8>, n: &str, v: &str) {
     o.push(b'\"');
 }
 fn esc(o: &mut Vec<u8>, v: &str) {
-    for c in v.chars() {
-        match c {
-            '&' => o.extend_from_slice(b"&amp;"),
-            '<' => o.extend_from_slice(b"&lt;"),
-            '"' => o.extend_from_slice(b"&quot;"),
-            '\t' => o.extend_from_slice(b"&#x9;"),
-            '\n' => o.extend_from_slice(b"&#xA;"),
-            '\r' => o.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut b = [0; 4];
-                o.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_bytes(o, v);
 }
 
 fn extension_namespaces(root: &Node) -> Result<Vec<raw::Attr>> {

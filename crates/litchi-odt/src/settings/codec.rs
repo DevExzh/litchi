@@ -1,6 +1,7 @@
 //! Bounded, namespace-aware XML codec for ODF configuration settings.
 
 use base64::Engine as _;
+use litchi_core::xml::is_xml_char;
 use litchi_core::{Error, Result};
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
@@ -749,14 +750,9 @@ fn resolve_reference(name: &str) -> Result<String> {
         }
         .map_err(|_error| Error::InvalidFormat("invalid XML character reference".to_string()))?;
     let character = char::from_u32(codepoint)
-        .filter(|character| is_xml_character(*character))
+        .filter(|character| is_xml_char(*character))
         .ok_or_else(|| Error::InvalidFormat("invalid XML character reference".to_string()))?;
     Ok(character.to_string())
-}
-
-fn is_xml_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{a}' | '\u{d}')
-        || matches!(character as u32, 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff)
 }
 
 fn is_namespace(result: &ResolveResult<'_>, expected: &[u8]) -> bool {

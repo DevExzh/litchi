@@ -244,12 +244,13 @@ pub(super) fn put_raw(
                     return Err(invalid(format!("font part '{uri}' data collision")));
                 }
                 if !same_data
-                    && has_inbound_outside_relationships(
-                        package,
-                        &uri,
-                        &presentation_name,
-                        &old_relationship_ids,
-                    )?
+                    && package
+                        .inbound(&uri)
+                        .excluding(litchi_opc::Exclude::Relationships(
+                            &presentation_name,
+                            &old_relationship_ids,
+                        ))
+                        .try_any()?
                 {
                     return Err(invalid(format!(
                         "shared font part '{uri}' cannot be overwritten"
@@ -308,7 +309,7 @@ pub(super) fn put_raw(
     for old_part in old_part_names {
         if !retained.contains(&old_part) {
             let uri = PackURI::new(&old_part).map_err(Error::Uri)?;
-            if !part_is_referenced(&candidate, &uri)? {
+            if !candidate.inbound(&uri).try_any()? {
                 candidate.remove_part(&uri);
             }
         }
@@ -1171,7 +1172,7 @@ pub(super) fn reject_orphan_font_parts(
     for part in package.iter_parts() {
         if is_font_content_type(part.content_type())
             && !targets.contains(part.partname().as_str())
-            && !part_is_referenced(package, part.partname())?
+            && !package.inbound(part.partname()).try_any()?
         {
             return Err(invalid(format!("orphan font part '{}'", part.partname())));
         }
@@ -1206,60 +1207,4 @@ pub(super) fn metadata_only(value: &RawFonts) -> RawFonts {
         }
     }
     value
-}
-
-pub(super) fn part_is_referenced(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == *target {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
-}
-
-pub(super) fn has_inbound_outside_relationships(
-    package: &OpcPackage,
-    target: &PackURI,
-    presentation: &PackURI,
-    replaced_relationships: &HashSet<String>,
-) -> Result<bool> {
-    for relationship in package
-        .rels()
-        .iter()
-        .filter(|relationship| !relationship.is_external())
-    {
-        if relationship.target_partname()? == *target {
-            return Ok(true);
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part
-            .rels()
-            .iter()
-            .filter(|relationship| !relationship.is_external())
-        {
-            if relationship.target_partname()? == *target
-                && (part.partname() != presentation
-                    || !replaced_relationships.contains(relationship.r_id()))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }

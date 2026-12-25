@@ -6,6 +6,10 @@
 //! projects only the three semantic Image inspector controls and delegates
 //! wire validation and rewriting to the strict Buffa codec.
 
+use litchi_iwa_core::rewrite::{
+    archive_clone_requirements, archive_header_rewrite_requirements,
+    archive_object_clone_requirements, archive_serialization_requirements,
+};
 use std::fmt;
 use std::mem::size_of;
 use std::sync::Arc;
@@ -1914,10 +1918,12 @@ fn rewrite_image(
     budget.preflight_output(compressed_bound)?;
     budget.preflight_work(encoded_bound.saturating_add(compressed_bound))?;
     let (clone_allocations, clone_retained) =
-        archive_clone_requirements(source_archive, source_encoded_len)?;
-    let (header_allocations, header_retained) = archive_header_rewrite_requirements(object)?;
+        archive_clone_requirements(source_archive, source_encoded_len)
+            .ok_or(Error::InvalidSource)?;
+    let (header_allocations, header_retained) =
+        archive_header_rewrite_requirements(object).ok_or(Error::InvalidSource)?;
     let (serialization_allocations, serialization_retained) =
-        archive_serialization_requirements(source_archive)?;
+        archive_serialization_requirements(source_archive).ok_or(Error::InvalidSource)?;
     let total_allocations = clone_allocations
         .checked_add(header_allocations)
         .and_then(|amount| amount.checked_add(serialization_allocations))
@@ -2038,7 +2044,8 @@ fn verify_locality(
             source_object,
             candidate_object,
             candidate_message.data.len(),
-        )?;
+        )
+        .ok_or(Error::InvalidSource)?;
         budget.preflight_allocations(clone_allocations)?;
         budget.preflight_retained(clone_retained)?;
         budget.allocations(clone_allocations)?;
@@ -2092,254 +2099,6 @@ fn rewritten_archive_bound(
         .and_then(|value| value.checked_add(replacement_len))
         .and_then(|value| value.checked_add(MAX_REWRITE_FRAMING_GROWTH))
         .ok_or(Error::InvalidSource)
-}
-
-fn archive_header_rewrite_requirements(
-    object: &litchi_iwa_core::ArchiveObject,
-) -> Result<(usize, usize), Error> {
-    let header = usize::try_from(object.header_length).map_err(|_| Error::InvalidSource)?;
-    let retained = header
-        .checked_add(64)
-        .and_then(|header| header.checked_mul(3))
-        .ok_or(Error::InvalidSource)?;
-    // The core header-preserving replacement stages canonical, rewritten, and
-    // post-mutation header buffers before publishing the object. Reserve that
-    // bounded work before cloning the archive so a later allocation failure
-    // cannot leave a partially admitted transaction.
-    Ok((3, retained))
-}
-
-fn archive_serialization_requirements(archive: &Archive) -> Result<(usize, usize), Error> {
-    let mut retained = 0usize;
-    for object in &archive.objects {
-        let header = usize::try_from(object.header_length).map_err(|_| Error::InvalidSource)?;
-        retained = retained
-            .checked_add(header)
-            .and_then(|amount| amount.checked_add(64))
-            .ok_or(Error::InvalidSource)?;
-    }
-    // Archive serialization allocates output and Snappy staging vectors plus
-    // one temporary encoded header per object. Snappy's own physical limits
-    // remain enforced by the core operation and its compressed result is
-    // charged separately after it returns.
-    let allocations = archive
-        .objects
-        .len()
-        .checked_add(2)
-        .ok_or(Error::InvalidSource)?;
-    Ok((allocations, retained))
-}
-
-fn archive_clone_requirements(
-    archive: &Archive,
-    encoded_len: usize,
-) -> Result<(usize, usize), Error> {
-    // `encoded_len` covers the source payload and its retained physical
-    // framing. The remaining accounting covers every decoded container and
-    // metadata vector cloned by the core archive materialization.
-    let mut allocations = 0usize;
-    let mut retained = encoded_len;
-    add_clone_vec::<litchi_iwa_core::ArchiveObject>(
-        archive.objects.len(),
-        &mut allocations,
-        &mut retained,
-    )?;
-    for object in &archive.objects {
-        add_clone_vec::<RawMessage>(object.messages.len(), &mut allocations, &mut retained)?;
-        add_clone_vec::<litchi_iwa_core::MessageInfo>(
-            object.archive_info.message_infos.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        if object.header_length != 0 {
-            allocations = allocations.checked_add(2).ok_or(Error::InvalidSource)?;
-            retained = retained
-                .checked_add(
-                    usize::try_from(object.header_length)
-                        .map_err(|_| Error::InvalidSource)?
-                        .checked_mul(2)
-                        .ok_or(Error::InvalidSource)?,
-                )
-                .ok_or(Error::InvalidSource)?;
-        }
-        for message in &object.messages {
-            add_clone_bytes(message.data.len(), &mut allocations, &mut retained)?;
-        }
-        for info in &object.archive_info.message_infos {
-            add_clone_vec::<u32>(info.versions.len(), &mut allocations, &mut retained)?;
-            add_clone_vec::<litchi_iwa_core::FieldInfo>(
-                info.field_infos.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            add_clone_vec::<u64>(
-                info.object_references.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            add_clone_vec::<u64>(info.data_references.len(), &mut allocations, &mut retained)?;
-            add_clone_vec::<u32>(
-                info.diff_merge_version.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            if let Some(path) = info.diff_field_path.as_ref() {
-                add_clone_vec::<u32>(path.path.len(), &mut allocations, &mut retained)?;
-            }
-            add_clone_vec::<litchi_iwa_core::FieldPath>(
-                info.fields_to_remove.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            for path in &info.fields_to_remove {
-                add_clone_vec::<u32>(path.path.len(), &mut allocations, &mut retained)?;
-            }
-            add_clone_vec::<u32>(
-                info.diff_read_version.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            for field in &info.field_infos {
-                add_clone_vec::<u32>(field.path.path.len(), &mut allocations, &mut retained)?;
-                add_clone_vec::<u64>(
-                    field.object_references.len(),
-                    &mut allocations,
-                    &mut retained,
-                )?;
-                add_clone_vec::<u64>(field.data_references.len(), &mut allocations, &mut retained)?;
-                add_clone_vec::<u32>(
-                    field.known_field_version.len(),
-                    &mut allocations,
-                    &mut retained,
-                )?;
-                if let Some(identifier) = field.known_field_feature_identifier.as_ref() {
-                    add_clone_bytes(identifier.len(), &mut allocations, &mut retained)?;
-                }
-            }
-        }
-    }
-    Ok((allocations, retained))
-}
-
-fn add_clone_vec<T>(
-    length: usize,
-    allocations: &mut usize,
-    retained: &mut usize,
-) -> Result<(), Error> {
-    if length == 0 {
-        return Ok(());
-    }
-    *allocations = allocations.checked_add(1).ok_or(Error::InvalidSource)?;
-    *retained = retained
-        .checked_add(
-            length
-                .checked_mul(size_of::<T>())
-                .ok_or(Error::InvalidSource)?,
-        )
-        .ok_or(Error::InvalidSource)?;
-    Ok(())
-}
-
-fn add_clone_bytes(
-    length: usize,
-    allocations: &mut usize,
-    retained: &mut usize,
-) -> Result<(), Error> {
-    add_clone_vec::<u8>(length, allocations, retained)
-}
-
-fn archive_object_clone_requirements(
-    source: &litchi_iwa_core::ArchiveObject,
-    candidate: &litchi_iwa_core::ArchiveObject,
-    replacement_len: usize,
-) -> Result<(usize, usize), Error> {
-    let mut allocations = 0usize;
-    let mut retained = size_of::<litchi_iwa_core::ArchiveObject>();
-    add_clone_vec::<RawMessage>(source.messages.len(), &mut allocations, &mut retained)?;
-    add_clone_vec::<litchi_iwa_core::MessageInfo>(
-        source.archive_info.message_infos.len(),
-        &mut allocations,
-        &mut retained,
-    )?;
-    for message in &source.messages {
-        add_clone_bytes(message.data.len(), &mut allocations, &mut retained)?;
-    }
-    for info in &source.archive_info.message_infos {
-        add_clone_vec::<u32>(info.versions.len(), &mut allocations, &mut retained)?;
-        add_clone_vec::<litchi_iwa_core::FieldInfo>(
-            info.field_infos.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        add_clone_vec::<u64>(
-            info.object_references.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        add_clone_vec::<u64>(info.data_references.len(), &mut allocations, &mut retained)?;
-        add_clone_vec::<u32>(
-            info.diff_merge_version.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        if let Some(path) = info.diff_field_path.as_ref() {
-            add_clone_vec::<u32>(path.path.len(), &mut allocations, &mut retained)?;
-        }
-        add_clone_vec::<litchi_iwa_core::FieldPath>(
-            info.fields_to_remove.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        for path in &info.fields_to_remove {
-            add_clone_vec::<u32>(path.path.len(), &mut allocations, &mut retained)?;
-        }
-        add_clone_vec::<u32>(
-            info.diff_read_version.len(),
-            &mut allocations,
-            &mut retained,
-        )?;
-        for field in &info.field_infos {
-            add_clone_vec::<u32>(field.path.path.len(), &mut allocations, &mut retained)?;
-            add_clone_vec::<u64>(
-                field.object_references.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            add_clone_vec::<u64>(field.data_references.len(), &mut allocations, &mut retained)?;
-            add_clone_vec::<u32>(
-                field.known_field_version.len(),
-                &mut allocations,
-                &mut retained,
-            )?;
-            if let Some(identifier) = field.known_field_feature_identifier.as_ref() {
-                add_clone_bytes(identifier.len(), &mut allocations, &mut retained)?;
-            }
-        }
-    }
-    if source.header_length != 0 {
-        allocations = allocations.checked_add(2).ok_or(Error::InvalidSource)?;
-        retained = retained
-            .checked_add(
-                usize::try_from(source.header_length)
-                    .map_err(|_| Error::InvalidSource)?
-                    .checked_mul(2)
-                    .ok_or(Error::InvalidSource)?,
-            )
-            .ok_or(Error::InvalidSource)?;
-    }
-    add_clone_bytes(replacement_len, &mut allocations, &mut retained)?;
-    let source_header = usize::try_from(source.header_length).map_err(|_| Error::InvalidSource)?;
-    let candidate_header =
-        usize::try_from(candidate.header_length).map_err(|_| Error::InvalidSource)?;
-    let header_scratch = source_header
-        .checked_add(candidate_header)
-        .and_then(|bytes| bytes.checked_mul(3))
-        .ok_or(Error::InvalidSource)?;
-    allocations = allocations.checked_add(3).ok_or(Error::InvalidSource)?;
-    retained = retained
-        .checked_add(header_scratch)
-        .ok_or(Error::InvalidSource)?;
-    Ok((allocations, retained))
 }
 
 fn package_reopen_requirements(
@@ -2400,7 +2159,8 @@ fn package_reopen_requirements(
             .encoded_len(archive_limits)
             .map_err(map_core_error)?;
         let (archive_allocations, archive_retained) =
-            archive_clone_requirements(component.archive(), encoded_len)?;
+            archive_clone_requirements(component.archive(), encoded_len)
+                .ok_or(Error::InvalidSource)?;
         allocations = allocations
             .checked_add(archive_allocations)
             .ok_or(Error::InvalidSource)?;
@@ -2595,7 +2355,7 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
 #[cfg(test)]
 mod graph_tests {
     use litchi_iwa_common::WireLimits;
-    use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, MessageInfo, RawMessage};
+    use litchi_iwa_core::{ArchiveObject, FieldInfo, MessageInfo, RawMessage};
 
     use super::{
         Error, ImageAdjustment, ImageAdjustments, ImageBudget, codec, image_data_metadata_is_owned,
@@ -2985,51 +2745,7 @@ mod graph_tests {
     }
 
     #[test]
-    fn rewrite_preflight_covers_archive_clone_headers_and_codec_candidate() {
-        let source_object = ArchiveObject::new(
-            7,
-            vec![RawMessage {
-                type_: super::IMAGE_MESSAGE_TYPE,
-                data: vec![0x0a, 0x00],
-            }],
-            Default::default(),
-        )
-        .unwrap();
-        let candidate_object = ArchiveObject::new(
-            7,
-            vec![RawMessage {
-                type_: super::IMAGE_MESSAGE_TYPE,
-                data: vec![0x0a, 0x02, 0x72, 0x00],
-            }],
-            Default::default(),
-        )
-        .unwrap();
-        let archive = Archive {
-            objects: vec![source_object.clone()],
-        };
-        let (archive_allocations, archive_retained) =
-            super::archive_clone_requirements(&archive, 128).unwrap();
-        assert!(archive_allocations >= 4);
-        assert!(archive_retained >= 128);
-
-        let (header_allocations, header_retained) =
-            super::archive_header_rewrite_requirements(&source_object).unwrap();
-        let (serialization_allocations, serialization_retained) =
-            super::archive_serialization_requirements(&archive).unwrap();
-        assert_eq!(header_allocations, 3);
-        assert!(header_retained >= 192);
-        assert!(serialization_allocations >= 3);
-        assert!(serialization_retained >= 64);
-
-        let (object_allocations, object_retained) = super::archive_object_clone_requirements(
-            &source_object,
-            &candidate_object,
-            candidate_object.messages[0].data.len(),
-        )
-        .unwrap();
-        assert!(object_allocations >= 5);
-        assert!(object_retained >= candidate_object.messages[0].data.len());
-
+    fn rewrite_preflight_covers_codec_candidate() {
         let after = ImageAdjustments::new().with_exposure(Some(ImageAdjustment::new(0.5).unwrap()));
         let options = codec::DecodeOptions::new(64, 64, 512, 8).with_max_output_bytes(64);
         let prepared = codec::prepare_image_adjustments_rewrite(

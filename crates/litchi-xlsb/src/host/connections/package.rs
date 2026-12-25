@@ -361,23 +361,10 @@ fn ensure_no_orphan_parts(package: &OpcPackage, expected: Option<&PackURI>) -> R
 }
 
 fn ensure_no_inbound_relationship(package: &OpcPackage, target: &PackURI) -> Result<()> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()?.is_equivalent_to(target) {
-            return Err(invalid(
-                "canonical connections part name has a dangling inbound relationship",
-            ));
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external()
-                && relationship.target_partname()?.is_equivalent_to(target)
-            {
-                return Err(invalid(
-                    "canonical connections part name has a dangling inbound relationship",
-                ));
-            }
-        }
+    if package.inbound(target).try_any()? {
+        return Err(invalid(
+            "canonical connections part name has a dangling inbound relationship",
+        ));
     }
     Ok(())
 }
@@ -388,28 +375,21 @@ fn ensure_exclusive_inbound_relationship(
     expected_source: &PackURI,
     expected_relationship_id: &str,
 ) -> Result<()> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()?.is_equivalent_to(target) {
-            return Err(invalid(
-                "connections part has an unexpected package-level relationship",
-            ));
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if relationship.is_external()
-                || !relationship.target_partname()?.is_equivalent_to(target)
-            {
-                continue;
-            }
-            if !part.partname().is_equivalent_to(expected_source)
-                || relationship.r_id() != expected_relationship_id
-            {
-                return Err(invalid(
-                    "connections part has an unexpected inbound relationship",
-                ));
-            }
-        }
+    if let Some((owner, _)) = package
+        .inbound(target)
+        .excluding(litchi_opc::Exclude::Relationship(
+            expected_source,
+            expected_relationship_id,
+        ))
+        .matches(litchi_opc::BrokenTarget::Report)
+        .next()
+        .transpose()?
+    {
+        return Err(invalid(if owner.is_none() {
+            "connections part has an unexpected package-level relationship"
+        } else {
+            "connections part has an unexpected inbound relationship"
+        }));
     }
     Ok(())
 }

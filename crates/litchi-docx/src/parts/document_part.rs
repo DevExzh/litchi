@@ -1458,6 +1458,10 @@ impl<'a> DocumentPart<'a> {
         self.xml.as_slice()
     }
 
+    pub(crate) const fn xml(&self) -> &Arc<Vec<u8>> {
+        &self.xml
+    }
+
     /// Extract all paragraph text from the document.
     ///
     /// This performs a quick extraction of all text content by finding

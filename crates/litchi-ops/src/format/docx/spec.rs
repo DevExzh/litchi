@@ -854,10 +854,8 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
     mark!("lang.ea"),
     mark!("lang.cs"),
     write_only("text", ValueType::Text, Setter::ParagraphText),
-    // A paragraph may carry one initial run.  Its direct run formatting is
-    // add-only metadata: it is accepted by `add paragraph`, but is not a
-    // paragraph property for `get`, `query` or `set`.  Keep paragraph-owned
-    // `direction`, `style` and `text` authoritative above.
+    // Character properties seed the initial run on add. The settable
+    // subset formats all runs without changing the paragraph read view.
     write_set_add("font", ValueType::Text, Setter::Character(C::Font), Constraint::NotEmpty),
     add_only_run("rtl", ValueType::Bool, Setter::Character(C::Rtl), Constraint::None),
     add_only_run("vertAlign", ValueType::Token(&character::ALIGN), Setter::Character(C::Vertical), Constraint::None),
@@ -873,18 +871,18 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
     add_only_run("lang.latin", ValueType::Text, Setter::RunLanguageLatin, Constraint::NotEmpty),
     add_only_run("lang.ea", ValueType::Text, Setter::RunLanguageEastAsia, Constraint::NotEmpty),
     add_only_run("lang.cs", ValueType::Text, Setter::RunLanguageComplexScript, Constraint::NotEmpty),
-    add_only_run("size", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSize, Constraint::None),
-    add_only_run("bold", ValueType::Bool, Setter::RunBold, Constraint::None),
-    add_only_run("italic", ValueType::Bool, Setter::RunItalic, Constraint::None),
+    write_set_add("size", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSize, Constraint::None),
+    write_set_add("bold", ValueType::Bool, Setter::RunBold, Constraint::None),
+    write_set_add("italic", ValueType::Bool, Setter::RunItalic, Constraint::None),
     add_only_run("font.cs", ValueType::Text, Setter::RunFontComplexScript, Constraint::NotEmpty),
     add_only_run("size.cs", ValueType::Length(LengthSpec::FONT_SIZE), Setter::RunSizeComplexScript, Constraint::None),
     add_only_run("bold.cs", ValueType::Bool, Setter::RunBoldComplexScript, Constraint::None),
     add_only_run("italic.cs", ValueType::Bool, Setter::RunItalicComplexScript, Constraint::None),
-    add_only_run("color", ValueType::Color(ColorContext::Word), Setter::RunColor, Constraint::None),
-    add_only_run("underline", ValueType::Token(&UNDERLINE), Setter::RunUnderline, Constraint::None),
+    write_set_add("color", ValueType::Color(ColorContext::Word), Setter::RunColor, Constraint::None),
+    write_set_add("underline", ValueType::Token(&UNDERLINE), Setter::RunUnderline, Constraint::None),
     add_only_run("underline.color", ValueType::Color(ColorContext::Word), Setter::RunUnderlineColor, Constraint::None),
-    add_only_run("strike", ValueType::Bool, Setter::RunStrike, Constraint::None),
-    add_only_run("highlight", ValueType::Token(&HIGHLIGHT), Setter::RunHighlight, Constraint::None),
+    write_set_add("strike", ValueType::Bool, Setter::RunStrike, Constraint::None),
+    write_set_add("highlight", ValueType::Token(&HIGHLIGHT), Setter::RunHighlight, Constraint::None),
     add_only_run("caps", ValueType::Bool, Setter::RunCaps, Constraint::None),
     add_only_run("smallcaps", ValueType::Bool, Setter::RunSmallCaps, Constraint::None),
     add_only_run("dstrike", ValueType::Bool, Setter::RunDoubleStrike, Constraint::None),
@@ -1532,7 +1530,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Paragraph,
                     "paragraph",
                     &["p", "paragraph"],
-                    CONTAINERS,
+                    &[K::Body, K::Cell, K::Sdt, K::TextBox],
                     &[
                         K::Run,
                         K::Hyperlink,
@@ -1554,6 +1552,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         "/body/p[@paraId=X]",
                         "/body/tbl[N]/tr[M]/tc[K]/p[J]",
                         "/body/sdt[N]/p[M]",
+                        "/body/textbox[N]/p[M]",
                         "/header[N]/p[M]",
                         "/footnote[N]/p[M]",
                     ],
@@ -1912,6 +1911,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 "textbox",
                 &["textbox"],
                 &[K::Body],
+                // As for headers, enter this story only through its explicit scope.
                 &[],
                 &["/body/textbox[N]"],
                 super::marks::TEXT_BOX_PROPS,

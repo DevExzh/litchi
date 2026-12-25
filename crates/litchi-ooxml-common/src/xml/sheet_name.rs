@@ -2042,11 +2042,7 @@ fn write_insert_title(
             limit: MAX_CAPTURED_TEXT_BYTES,
         }));
     }
-    if value.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{a}' | '\u{d}'
-            | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}'
-            | '\u{10000}'..='\u{10ffff}')
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(
             "inserted title contains a character forbidden by XML 1.0",
         ));

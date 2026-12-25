@@ -212,6 +212,13 @@ impl ElementRule {
     }
 }
 
+/// A tracked change on an ordinary DOCX path, which can also name its author.
+pub(crate) static DOCX_REVISION: ElementRule = ElementRule::new("revision").ids(&[
+    Identity::new("id", Exact),
+    Identity::new("type", Ascii),
+    Identity::new("author", Exact),
+]);
+
 /// The element vocabulary of one format family.
 #[derive(Debug)]
 pub(crate) struct Vocabulary {

@@ -13,6 +13,7 @@ use litchi_xls::cell_values::{Reference, Selector, Value as NativeValue};
 use litchi_xls::sheet_features::edit::{CellAppearance, Edit as SheetEdit, PageChange};
 use litchi_xls::writer::FrozenPanes;
 
+use super::feature_write::filter::SheetFilter;
 use super::node::{CellState, Item, Node};
 use super::spec::{CELL_WRITE_TABLE, CellSetter, Kind, SHEET_WRITE_TABLE, SheetSetter};
 use super::{Nav, Xls};
@@ -48,6 +49,8 @@ pub(crate) enum StepPatch {
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
     Features(litchi_xls::sheet_features::edit::Patch),
+    /// A worksheet filter, with the number of rows it could not judge.
+    Filtered(litchi_xls::sheet_features::edit::Patch, usize),
     /// One operation followed by its worksheet features, such as tab color or merged cells.
     WithFeatures(Box<StepPatch>, litchi_xls::sheet_features::edit::Patch),
 }
@@ -58,7 +61,7 @@ impl StepPatch {
             Self::Visibility(patch) => patch.before(),
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
-            Self::Features(patch) => patch.before(),
+            Self::Features(patch) | Self::Filtered(patch, _) => patch.before(),
             Self::WithFeatures(insert, _) => insert.before(),
         }
     }
@@ -68,7 +71,9 @@ impl StepPatch {
             Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
-            Self::Features(patch) | Self::WithFeatures(_, patch) => patch.after(),
+            Self::Features(patch) | Self::Filtered(patch, _) | Self::WithFeatures(_, patch) => {
+                patch.after()
+            },
         }
     }
 }
@@ -85,6 +90,7 @@ pub(crate) struct WriteCommit {
 #[derive(Debug, Clone)]
 enum CellAssignment {
     Value(NativeValue),
+    Runs(super::runs::Runs),
     Clear,
     /// A formula expression without its leading `=`.
     Formula(String),
@@ -138,6 +144,7 @@ struct SheetSettings {
     rtl: Option<bool>,
     freeze: Option<FrozenPanes>,
     page: Option<PageChange>,
+    filter: Option<(String, SheetFilter)>,
 }
 
 impl SheetSettings {
@@ -150,8 +157,16 @@ impl SheetSettings {
         if let Some(panes) = self.freeze {
             edit.set_frozen_panes(sheet, panes).map_err(native)?;
         }
-        if let Some(page) = &self.page {
-            edit.set_sheet_page(sheet, page).map_err(native)?;
+        // A filter needs an unprotected sheet, in either order of the keys.
+        let unprotect = (self.page.as_ref()).is_some_and(|page| page.protect == Some(false));
+        for page in [unprotect, !unprotect] {
+            if page {
+                if let Some(page) = &self.page {
+                    edit.set_sheet_page(sheet, page).map_err(native)?;
+                }
+            } else if let Some((key, value)) = &self.filter {
+                value.stage(edit, sheet, key)?;
+            }
         }
         Ok(())
     }
@@ -343,6 +358,23 @@ fn set_sheet_with_limits(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if let Some((key, value)) = props
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("autoFilter"))
+        && props.iter().any(|(k, _)| {
+            ["name", "hidden", "visibility"]
+                .iter()
+                .any(|n| k.eq_ignore_ascii_case(n))
+        })
+    {
+        admit_sheet_property(&[(key.reborrow(), value.reborrow())], limits)?;
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "set the XLS filter separately from a tab rename or visibility change",
+        )
+        .with_property_wire(key.as_str())
+        .with_format(FileFormat::Xls));
+    }
     let (assignment, staged_bytes) = admit_sheet_property(props.as_slice(), limits)?;
     let positions = resolve_sheet_targets(file, &target, limits)?;
     let staged = positions
@@ -505,6 +537,14 @@ fn admit_sheet_property(
                     if std::mem::replace(&mut seen[i], true) {
                         return Err(duplicate_sheet_property().with_property_wire(entry.spec.name));
                     }
+                    if i == super::spec::AUTO_FILTER {
+                        let raw = value.map_or_else(String::new, |v| v.to_string());
+                        settings(&mut assignment)?.filter = Some((
+                            key.as_str().to_owned(),
+                            SheetFilter::parse(key.as_str(), &raw)?,
+                        ));
+                        return Ok(());
+                    }
                     let page = settings(&mut assignment)?.page.get_or_insert_default();
                     let invalid = || {
                         Error::new(Code::InvalidValue, "invalid XLS page setting")
@@ -650,7 +690,14 @@ fn admit_sheet_property(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Xls))?;
+            .map_err(|error| {
+                let error = error.with_format(FileFormat::Xls);
+                if key.eq_ignore_ascii_case("autoFilter") {
+                    error.with_property_wire(key.as_str())
+                } else {
+                    error
+                }
+            })?;
     }
     let Some(assignment) = assignment else {
         return Err(Error::new(
@@ -715,20 +762,10 @@ pub(super) fn validate_cell_text(value: &str) -> Result<()> {
         .with_format(FileFormat::Xls)
         .with_property_wire("value"));
     }
-    if value
-        .chars()
-        .any(|character| !is_xml_10_character(character))
-    {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid_scalar());
     }
     Ok(())
-}
-
-const fn is_xml_10_character(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{a}' | '\u{d}')
-        || (character >= '\u{20}' && character <= '\u{d7ff}')
-        || (character >= '\u{e000}' && character <= '\u{fffd}')
-        || (character >= '\u{10000}' && character <= '\u{10ffff}')
 }
 
 fn native_value_bytes(value: &NativeValue) -> usize {
@@ -802,12 +839,13 @@ fn resolve_cell_targets(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
     formula: Option<&str>,
+    nav: Nav<'_>,
 ) -> Result<Vec<CellTarget>> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
     let mut non_cell = false;
     if let Some(path) = target.path() {
-        let node = crate::path::resolve::get(&Nav::new(file), path)?;
+        let node = crate::path::resolve::get(&nav, path)?;
         append_cell_node(
             &mut targets,
             &mut seen,
@@ -850,7 +888,7 @@ fn resolve_removal_targets(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<CellTarget>> {
-    resolve_cell_targets(file, target, limits, None).map_err(|error| {
+    resolve_cell_targets(file, target, limits, None, Nav::new(file)).map_err(|error| {
         if error.code() == Code::UnsupportedElement {
             Error::new(
                 Code::UnsupportedCapability,
@@ -1201,7 +1239,7 @@ pub(super) fn staged_limit(observed: usize, maximum: usize) -> Error {
     .with_format(FileFormat::Xls)
 }
 
-fn snapshot_limit(observed: usize, maximum: usize) -> Error {
+pub(super) fn snapshot_limit(observed: usize, maximum: usize) -> Error {
     Error::from(TransactionError::Limit {
         kind: LimitKind::SnapshotBytes,
         observed,

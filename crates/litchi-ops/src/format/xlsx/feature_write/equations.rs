@@ -50,8 +50,9 @@ impl Input {
 }
 
 fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Input> {
+    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
     let mut input = Input::default();
-    for (key, name, arg) in admit(&features::EQUATION_TABLE, operation, props)? {
+    for (key, name, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {
         match key {
             EquationKey::Latex | EquationKey::Omml | EquationKey::Mtef => {
                 let text = arg.text().unwrap_or_default();

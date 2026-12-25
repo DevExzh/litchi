@@ -50,6 +50,7 @@ pub mod members;
 pub mod package;
 pub mod packuri;
 pub mod part;
+pub mod patch;
 mod payload;
 pub mod phys_pkg;
 pub mod pkgreader;
@@ -73,12 +74,13 @@ pub use execution::OpenSession;
 pub use limits::{SourceLimitKind, SourceLimits, SourceLimitsBuilder};
 pub use members::{NonPartMember, NonPartReason};
 pub use package::{
-    CanonicalRelationshipsPlan, CompressedPartTransfer, ContentTypeEdit, ContentTypeFragment,
-    ContentTypeFragmentEdit, ContentTypeFragmentKey, ContentTypeFragmentPlan, ContentTypeFragments,
-    ContentTypesEditPlan, FontEmbedding, OpcPackage, OwnedContentTypes, OwnedRelationships,
-    PackageIdentity, RelationshipEdit, RelationshipFragment, RelationshipFragmentEdit,
-    RelationshipFragmentPlan, RelationshipFragments, RelationshipSourcePlan, RelationshipsEditPlan,
-    RetainedArchiveMetrics, SaveOptions,
+    BrokenTarget, CanonicalRelationshipsPlan, CompressedPartTransfer, ContentTypeEdit,
+    ContentTypeFragment, ContentTypeFragmentEdit, ContentTypeFragmentKey, ContentTypeFragmentPlan,
+    ContentTypeFragments, ContentTypesEditPlan, Exclude, FontEmbedding, Inbound, InboundIndex,
+    OpcPackage, OwnedContentTypes, OwnedRelationships, PackageIdentity, RelationshipEdit,
+    RelationshipFragment, RelationshipFragmentEdit, RelationshipFragmentPlan,
+    RelationshipFragments, RelationshipSourcePlan, RelationshipsEditPlan, RetainedArchiveMetrics,
+    SaveOptions,
 };
 pub use packuri::{PackURI, PackUriError, PackUriErrorKind};
 pub use part::{BlobPart, Part, PartMetadata, XmlPart};
@@ -103,6 +105,7 @@ pub use source_backed::{
 #[cfg(feature = "performance-diagnostics")]
 pub use source_backed::{CacheState, DiagnosticSnapshot, FlightState, Operation};
 pub use validation::{validate_parts, validate_read_at};
+pub use xml_minifier::xml_reference::{ReferenceError, decode_xml_reference};
 pub use xml_splice::{
     AuthoredXmlFragment, OwnedAttributeUpdate, OwnedChildElement, OwnedElementEdit,
     OwnedElementUpdate, OwnedXmlPart, SourceXmlPart, XmlSourceRange, XmlSplicePublication,

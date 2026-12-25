@@ -123,7 +123,7 @@ pub(super) fn parse_field<'source>(
         return Ok(None);
     }
     let original = *source;
-    let (tag, canonical_key) = take_varint(source)?;
+    let (tag, canonical_key) = read_varint(source)?;
     if !canonical_key {
         return Err(DecodeError::invalid("protobuf field key is not canonical"));
     }
@@ -136,7 +136,7 @@ pub(super) fn parse_field<'source>(
     let wire = u8::try_from(raw_tag & 7).map_err(|_| DecodeError::wire("wire type overflow"))?;
     let (payload, value, canonical_value) = match wire {
         0 => {
-            let (value, canonical) = take_varint(source)?;
+            let (value, canonical) = read_varint(source)?;
             (None, Some(value), canonical)
         },
         1 => {
@@ -144,7 +144,7 @@ pub(super) fn parse_field<'source>(
             (None, None, true)
         },
         2 => {
-            let (length, canonical) = take_varint(source)?;
+            let (length, canonical) = read_varint(source)?;
             if !canonical {
                 return Err(DecodeError::invalid(
                     "length-delimited size is not canonical",
@@ -196,7 +196,7 @@ fn skip_group(
             return Err(DecodeError::wire("unterminated protobuf group"));
         }
         let original = *source;
-        let (tag, canonical_key) = take_varint(source)?;
+        let (tag, canonical_key) = read_varint(source)?;
         if !canonical_key {
             return Err(DecodeError::invalid("protobuf group key is not canonical"));
         }
@@ -207,13 +207,13 @@ fn skip_group(
             u8::try_from(raw_tag & 7).map_err(|_| DecodeError::wire("group wire overflow"))?;
         match wire {
             0 => {
-                let _ = take_varint(source)?;
+                let _ = read_varint(source)?;
             },
             1 => {
                 take_exact(source, 8)?;
             },
             2 => {
-                let (length, canonical) = take_varint(source)?;
+                let (length, canonical) = read_varint(source)?;
                 if !canonical {
                     return Err(DecodeError::invalid("group length is not canonical"));
                 }
@@ -247,45 +247,19 @@ fn skip_group(
     }
 }
 
-fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original
-            .get(index)
-            .ok_or_else(|| DecodeError::wire("truncated protobuf varint"))?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::wire("protobuf varint is too long"));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *source = &original[consumed..];
-            return Ok((value, canonical_varint_len(value) == consumed));
-        }
-    }
-    Err(DecodeError::wire("protobuf varint is too long"))
+fn read_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
+    crate::input::take_varint(source).map_err(|error| match error {
+        buffa::DecodeError::UnexpectedEof => DecodeError::wire("truncated protobuf varint"),
+        _ => DecodeError::wire("protobuf varint is too long"),
+    })
 }
 
 fn take_exact<'source>(
     source: &mut &'source [u8],
     length: usize,
 ) -> Result<&'source [u8], DecodeError> {
-    if source.len() < length {
-        return Err(DecodeError::wire("truncated protobuf field"));
-    }
-    let (selected, remaining) = source.split_at(length);
-    *source = remaining;
-    Ok(selected)
-}
-
-pub(super) fn canonical_varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
+    crate::input::take_exact(source, length)
+        .map_err(|_| DecodeError::wire("truncated protobuf field"))
 }
 
 pub(super) fn reserve_output(amount: usize) -> Result<Vec<u8>, DecodeError> {

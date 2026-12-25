@@ -50,7 +50,7 @@ use super::super::transaction::{FontHint, GraphChange, PartRelationship, object_
 use super::super::{ElementPath, Error, Refusal, Result};
 use super::{Edit, StoryTarget};
 use crate::Package;
-use crate::document::{TransferPart, TransferRelationship};
+use crate::document::TransferRelationship;
 use crate::object::EquationSpan;
 
 const OLE_OBJECT_RELATIONSHIP: &str =
@@ -291,7 +291,7 @@ fn with_ole_header(mtef: &[u8]) -> litchi_equation::Result<Vec<u8>> {
 /// document, or a header, footer or note story with the part that holds
 /// it, whose relationships its objects use.
 #[derive(Clone)]
-enum Owner<'a> {
+pub(super) enum Owner<'a> {
     Main,
     Story {
         target: StoryTarget<'a>,
@@ -352,7 +352,7 @@ impl Edit<Package> {
 
     /// The owner part's relationships as this edit leaves them: (id, type,
     /// target part name for an internal one).
-    fn owner_relationships(
+    pub(super) fn owner_relationships(
         &self,
         owner: &Owner<'_>,
     ) -> Result<Vec<(String, String, Option<String>)>> {
@@ -435,73 +435,13 @@ impl Edit<Package> {
         content_type: &str,
         payload: Vec<u8>,
     ) -> Result<String> {
-        let part = match owner {
-            Owner::Main => {
-                return Ok(self
-                    .add_related_part(
-                        relationship_type,
-                        directory,
-                        stem,
-                        extension,
-                        content_type,
-                        payload,
-                    )?
-                    .1);
-            },
-            Owner::Story { part, .. } => part.clone(),
-        };
-        let folder = part[..=part.rfind('/').unwrap_or(0)].to_owned();
-        let used = self.part_names()?;
-        let mut index = 1usize;
-        let (name, target) = loop {
-            let target = format!("{directory}{stem}{index}{extension}");
-            let name = format!("{folder}{target}");
-            if !used.contains(&name) {
-                break (name, target);
-            }
-            index += 1;
-        };
-        PackURI::new(name.clone()).map_err(crate::Error::Uri)?;
-        let ids: BTreeSet<String> = self
-            .owner_relationships(owner)?
-            .into_iter()
-            .map(|(id, _, _)| id)
-            .collect();
-        let mut number = ids.len() + 1;
-        let id = loop {
-            let candidate = format!("rId{number}");
-            if !ids.contains(&candidate) {
-                break candidate;
-            }
-            number += 1;
-        };
-        self.inner_mut()?.stage_graph_change(
-            Arc::new(GraphChange {
-                relationships: Arc::new([]),
-                parts: Arc::new([TransferPart {
-                    name,
-                    content_type: content_type.to_owned(),
-                    blob: Arc::new(payload),
-                    relationships: Arc::new([]),
-                }]),
-                replaced: Arc::new([]),
-                part_relationships: Arc::new([PartRelationship {
-                    part,
-                    relationship: TransferRelationship {
-                        id: id.clone(),
-                        relationship_type: relationship_type.to_owned(),
-                        target,
-                        external: false,
-                    },
-                }]),
-            }),
-            true,
-        )?;
-        Ok(id)
+        let name = (directory, stem, extension);
+        self.stage_part_of(owner, relationship_type, name, false, content_type, payload)
+            .map(|(_, id)| id)
     }
 
     /// The owner relationships an attribute of the owner part names.
-    fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
+    pub(super) fn owner_referenced(&mut self, owner: &Owner<'_>) -> Result<BTreeSet<String>> {
         if matches!(owner, Owner::Main) {
             return self.referenced_main_relationships();
         }
@@ -537,7 +477,11 @@ impl Edit<Package> {
 
     /// Stage the removal of the owner relationships in `before` the owner
     /// part no longer names, with the parts only they reach.
-    fn drop_released(&mut self, owner: &Owner<'_>, before: &BTreeSet<String>) -> Result<()> {
+    pub(super) fn drop_released(
+        &mut self,
+        owner: &Owner<'_>,
+        before: &BTreeSet<String>,
+    ) -> Result<()> {
         let part = match owner {
             Owner::Main => return self.drop_released_relationships(before),
             Owner::Story { part, .. } => part.clone(),
@@ -579,7 +523,7 @@ impl Edit<Package> {
         let mut parts = if relationships.is_empty() {
             Vec::new()
         } else {
-            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, false)?
+            self.unreachable_parts_without(&roots, &BTreeSet::new(), &dropped, true)?
         };
         // A relationship this edit added and no longer needs goes with the
         // part it added, so nothing it staged survives.
@@ -621,31 +565,21 @@ impl Edit<Package> {
     /// relationship `id` once: through another relationship of any part, or
     /// through `id` named more than once in the owner part.
     fn shared_beyond(&mut self, owner: &Owner<'_>, name: &str, id: &str) -> Result<bool> {
+        let package = self.package.opc_package();
         let owner_name = match owner {
-            Owner::Main => self
-                .package
-                .opc_package()
+            Owner::Main => package
                 .main_document_part()
                 .map_err(crate::Error::from)?
-                .partname()
-                .as_str()
-                .to_owned(),
-            Owner::Story { part, .. } => part.clone(),
+                .partname(),
+            Owner::Story { part, .. } => &PackURI::new(part.as_str()).map_err(crate::Error::Uri)?,
         };
-        for part in self.package.opc_package().iter_parts() {
-            for relationship in part.rels().iter() {
-                if relationship.is_external()
-                    || (part.partname().as_str() == owner_name && relationship.r_id() == id)
-                {
-                    continue;
-                }
-                if relationship
-                    .target_partname()
-                    .is_ok_and(|target| target.as_str() == name)
-                {
-                    return Ok(true);
-                }
-            }
+        let target = PackURI::new(name).map_err(crate::Error::Uri)?;
+        if package
+            .inbound(&target)
+            .excluding(litchi_opc::Exclude::Relationship(owner_name, id))
+            .any()
+        {
+            return Ok(true);
         }
         let quoted = format!("\"{id}\"");
         let named = self

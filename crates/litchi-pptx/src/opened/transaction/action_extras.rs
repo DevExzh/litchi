@@ -39,10 +39,7 @@ fn malformed() -> crate::Error {
 }
 
 fn valid_text(value: &str) -> bool {
-    value.len() <= 4_096
-        && value.chars().all(|ch| {
-            matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
-        })
+    value.len() <= 4_096 && litchi_core::xml::is_xml_text(value)
 }
 
 /// Whether `data` is a RIFF WAVE file, the only audio `a:snd` embeds.

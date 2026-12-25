@@ -5,6 +5,7 @@
 //! native chart drawable, title stand-in, non-style object, component name,
 //! and generated extension remain private to this adapter.
 
+use litchi_iwa_core::rewrite::validate_canonical_object_length_prefixes;
 use std::collections::HashMap;
 use std::fmt;
 use std::mem::size_of;
@@ -21,7 +22,7 @@ use litchi_iwa_codecs::chart::title::{
     rewrite_chart_title as rewrite_chart_title_payload,
 };
 use litchi_iwa_common::{
-    WireLimits, decode_varint_from_bytes, encode_varint_into,
+    WireLimits, encode_varint_into,
     varint::encoded_len,
     wire::{WireField, WireView, parse_wire_fields},
 };
@@ -2910,7 +2911,8 @@ fn rewrite_chart_title(
     )?;
     let stream = SnappyStream::decompress(entry.data(), snappy_limits).map_err(map_core_error)?;
     let mut archive = Archive::parse(stream.as_bytes(), archive_limits).map_err(map_core_error)?;
-    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive)?;
+    validate_canonical_object_length_prefixes(stream.as_bytes(), &archive.objects)
+        .ok_or(Error::InvalidSource)?;
     let (message_index, message_data) = {
         let object = archive
             .object(selection.non_style_identifier)
@@ -2987,35 +2989,6 @@ fn rewrite_chart_title(
         selected_message,
         deleted_previews: previews.len(),
     })
-}
-
-fn validate_canonical_object_length_prefixes(
-    source: &[u8],
-    archive: &Archive,
-) -> Result<(), Error> {
-    for object in &archive.objects {
-        let offset =
-            usize::try_from(object.header_offset).map_err(|_error| Error::InvalidSource)?;
-        let remaining = source.get(offset..).ok_or(Error::InvalidSource)?;
-        let (header_bytes, prefix_bytes) =
-            decode_varint_from_bytes(remaining).map_err(|_error| Error::InvalidSource)?;
-        if prefix_bytes != encoded_len(header_bytes) {
-            return Err(Error::InvalidSource);
-        }
-        let framed_header_bytes = header_bytes
-            .checked_add(u64::try_from(prefix_bytes).map_err(|_error| Error::InvalidSource)?)
-            .ok_or(Error::InvalidSource)?;
-        if framed_header_bytes != object.header_length
-            || object
-                .header_offset
-                .checked_add(object.header_length)
-                .ok_or(Error::InvalidSource)?
-                != object.data_offset
-        {
-            return Err(Error::InvalidSource);
-        }
-    }
-    Ok(())
 }
 
 fn read_chart_title(data: &[u8], limits: WireLimits) -> Result<Option<String>, Error> {

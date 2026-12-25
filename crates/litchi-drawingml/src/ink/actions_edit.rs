@@ -2874,21 +2874,7 @@ fn emit_attr(output: &mut Vec<u8>, name: &[u8], value: &str) {
     output.push(b' ');
     output.extend_from_slice(name);
     output.extend_from_slice(b"=\"");
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\'' => output.extend_from_slice(b"&apos;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut buffer = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_APOSTROPHE.write_bytes(output, value);
     output.push(b'"');
 }
 
@@ -5830,21 +5816,7 @@ fn attr_len_value(name: &[u8], value: &str) -> Result<usize> {
 }
 
 fn emit_escaped(output: &mut Vec<u8>, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\'' => output.extend_from_slice(b"&apos;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_APOSTROPHE.write_bytes(output, value);
 }
 
 #[derive(Clone, Copy)]

@@ -9,9 +9,9 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use litchi_iwa_archive::{LimitKind as ArchiveLimitKind, package::EntryEdit};
+use litchi_iwa_codecs::table::dimension as codec;
 use litchi_iwa_core::LimitKind as CoreLimitKind;
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::table_dimension_codec as codec;
 use thiserror::Error as ThisError;
 
 use super::{Package, PackageError, page_layout, table_lock};

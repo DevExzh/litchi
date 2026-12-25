@@ -128,19 +128,7 @@ fn escape_xml_fallible(value: &str) -> Result<String> {
             resource: "generated slide layout escaped XML bytes",
             source,
         })?;
-    for character in value.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&apos;"),
-            '\t' => escaped.push_str("&#x9;"),
-            '\n' => escaped.push_str("&#xA;"),
-            '\r' => escaped.push_str("&#xD;"),
-            _ => escaped.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL.write_string(&mut escaped, value);
     Ok(escaped)
 }
 

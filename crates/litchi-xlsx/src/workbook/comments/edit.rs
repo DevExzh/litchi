@@ -39,7 +39,7 @@ use std::ops::Range;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, PackURI};
 use litchi_spreadsheet_drawing::vml::{
-    Limits as VmlLimits, SHAPE_TYPE, contains, note_shape, rfind, shapes,
+    Limits as VmlLimits, SHAPE_TYPE, contains, note_shape, rfind, shapes, unambiguous_note_names,
 };
 use quick_xml::events::Event;
 
@@ -52,6 +52,8 @@ use super::validation;
 use crate::Package;
 use crate::error::{Result, invalid};
 use crate::part_edit::{Staged, WorksheetLayout, family};
+
+pub(crate) mod relocate;
 
 family!("comment");
 
@@ -665,29 +667,13 @@ impl Edit {
         }
         let drawing = self.staged.blob(&vml_uri)?;
         let limits = VmlLimits::from_source_limits(self.staged.opc().read_limits());
-        let boxes = shapes(drawing, &limits)?;
-        if !unambiguous_note_names(drawing) {
-            return Err(unsupported());
-        }
-        let moved = litchi_sheet::note::retarget_vml(
+        let moved = relocate::boxes(
             drawing,
-            boxes.iter().map(|s| (s.span.clone(), s.note)),
-            from,
-            to,
+            &limits,
+            &|at| if at == from { to } else { at },
+            Some(to),
         )
-        .ok_or_else(unsupported)?;
-        // Verify the same physical box changed, with every other binding intact.
-        let coordinate = |cell: litchi_sheet::Cell| Some((cell.row().get(), cell.column().get()));
-        let after = shapes(&moved, &limits).map_err(|_error| unsupported())?;
-        if !after.iter().map(|s| s.note).eq(boxes.iter().map(|s| {
-            if s.note == coordinate(from) {
-                coordinate(to)
-            } else {
-                s.note
-            }
-        })) {
-            return Err(unsupported());
-        }
+        .map_err(|_| unsupported())?;
         let mut candidate = self.staged.clone();
         candidate.replace_blob(&vml_uri, moved)?;
         candidate.replace_blob(&name, updated)?;
@@ -1098,36 +1084,6 @@ fn note_ref_span(xml: &[u8], opening: Range<usize>, source: &str) -> Option<Rang
         }
     }
     found
-}
-
-// The VML splicer supports the ordinary Excel ClientData spelling.
-// Resolve every binding first, including declarations inside the shape.
-fn unambiguous_note_names(drawing: &[u8]) -> bool {
-    use quick_xml::{NsReader, events::Event, name::ResolveResult};
-    let mut reader = NsReader::from_reader(drawing);
-    loop {
-        match reader.read_resolved_event() {
-            Ok((ns, Event::Start(e) | Event::Empty(e))) => {
-                let expected: &[u8] = match e.local_name().as_ref() {
-                    b"AlternateContent" => return false,
-                    b"shape" => b"urn:schemas-microsoft-com:vml",
-                    b"ClientData" | b"Row" | b"Column" => {
-                        if !e.name().as_ref().starts_with(b"x:") {
-                            return false;
-                        }
-                        b"urn:schemas-microsoft-com:office:excel"
-                    },
-                    _ => continue,
-                };
-                if !matches!(ns,ResolveResult::Bound(uri) if uri.as_ref()==expected) {
-                    return false;
-                }
-            },
-            Ok((_, Event::Eof)) => return true,
-            Err(_) | Ok((_, Event::DocType(_))) => return false,
-            Ok(_) => {},
-        }
-    }
 }
 
 #[cfg(test)]

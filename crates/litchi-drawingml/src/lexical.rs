@@ -68,19 +68,9 @@ fn domain(element: &[u8], name: &[u8]) -> Domain {
 /// delimiter. Character references retain tabs and line endings on readback.
 pub fn escape_attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\'' => out.push_str("&apos;"),
-            '"' => out.push_str("&quot;"),
-            '\t' => out.push_str("&#9;"),
-            '\n' => out.push_str("&#10;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(ch),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .write_string(&mut out, value);
     out
 }
 

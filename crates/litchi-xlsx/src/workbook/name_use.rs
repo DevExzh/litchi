@@ -1,5 +1,6 @@
 //! Compare the bindings of unchanged formula text across a proposed catalog edit.
 
+mod columns;
 mod parts;
 
 use super::{
@@ -11,6 +12,7 @@ use crate::data_validation::ListSource;
 use crate::error::{Result, invalid};
 use crate::raw::{self, DefinedName};
 use crate::source_payload::SourcePayload;
+pub(crate) use columns::ColumnUse;
 use litchi_opc::{
     OpcPackage, PackURI, Relationships, SourceBackedPackage, constants::relationship_type as rt,
 };
@@ -52,7 +54,9 @@ pub(crate) struct CatalogChange<'a> {
     old: &'a [DefinedName],
     new: &'a [DefinedName],
     table_names: &'a [&'a str],
+    columns: Option<&'a ColumnUse>,
 }
+
 impl<'a> CatalogChange<'a> {
     pub(crate) fn new(old: &'a [DefinedName], new: &'a [DefinedName]) -> Self {
         Self {
@@ -61,6 +65,7 @@ impl<'a> CatalogChange<'a> {
             old,
             new,
             table_names: &[],
+            columns: None,
         }
     }
 
@@ -80,10 +85,41 @@ impl<'a> CatalogChange<'a> {
             // The requested spelling has already been validated. A rule the
             // dependency scan cannot interpret prevents only the rename.
             crate::Error::Invalid(_) => crate::Error::Unsupported {
-                feature: "renaming a table with unreadable formula dependencies",
+                feature: "changing a table with unreadable formula dependencies",
             },
             err => err,
         })
+    }
+
+    /// Mark every column that a formula of the package names, in one scan.
+    #[cold]
+    pub(crate) fn column_dependency(
+        package: &OpcPackage,
+        names: &'a [DefinedName],
+        columns: &'a ColumnUse,
+    ) -> Result<()> {
+        let mut change = Self::new(names, names);
+        change.columns = Some(columns);
+        change
+            .in_package(package)
+            .map(|_| ())
+            .map_err(|error| columns.unreadable(&error))
+    }
+
+    /// Tell the column scan which formulas are read next.
+    #[inline(never)]
+    fn enter(&self, what: &str, sheet: Option<usize>) {
+        if let Some(columns) = self.columns {
+            let place = sheet.map_or_else(String::new, |i| format!("/sheet[{}]", i + 1));
+            columns.enter(what, &place);
+        }
+    }
+
+    #[inline(never)]
+    fn enter_part(&self, uri: &PackURI) {
+        if let Some(columns) = self.columns {
+            columns.enter_part(uri.as_str());
+        }
     }
 
     // A name-typed attribute can have the spelling of a constant or a cell
@@ -196,6 +232,10 @@ impl<'a> CatalogChange<'a> {
                 .position(|s| s.name.to_lowercase() == name.to_lowercase())
         };
         let changed = |from: NameScope, to: NameScope, formula: &str| {
+            if let Some(columns) = self.columns {
+                columns.note(formula);
+                return false;
+            }
             if !self.table_names.is_empty() {
                 return formula
                     .split(|c: char| {
@@ -235,9 +275,19 @@ impl<'a> CatalogChange<'a> {
             let xml = payload.as_bytes();
             let scope = NameScope::Sheet(i);
             let used = |f: &str| changed(scope, scope, f);
-            if let Some(address) = cell_search::first_formula(xml, used)? {
+            // Say what is read, for a formula that cannot be.
+            let enter = |what| self.enter(what, Some(i));
+            enter("the cells of ");
+            let cell = |at, f: &str| {
+                if let Some(columns) = self.columns {
+                    columns.enter_cell(i, at);
+                }
+                used(f)
+            };
+            if let Some(address) = cell_search::first_formula(xml, cell)? {
                 return Ok(Some(format!("/sheet[{}]/{address}", i + 1)));
             }
+            enter("the conditional formatting of ");
             for (n, rule) in
                 crate::conditional_formatting::parse_conditional_formattings(xml, usize::MAX)?
                     .iter()
@@ -248,6 +298,7 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(format!("/sheet[{}]/cf[{}]", i + 1, n + 1)));
                 }
             }
+            enter("the data validation of ");
             for (n, v) in crate::data_validation::parse_data_validation_collections(xml)?
                 .iter()
                 .flat_map(|g| g.validations())
@@ -259,6 +310,7 @@ impl<'a> CatalogChange<'a> {
                     return Ok(Some(format!("/sheet[{}]/validation[{}]", i + 1, n + 1)));
                 }
             }
+            enter("the sparklines, controls or links of ");
             // Sparkline, control and internal hyperlink operands can live
             // outside the grid and the ordinary CF/DV collections.
             if parts::changed(self, Surface::Xml, xml, index, used)? {
@@ -283,6 +335,7 @@ impl<'a> CatalogChange<'a> {
             if !visited.insert(part_key(&uri)) {
                 continue;
             }
+            self.enter_part(&uri);
             if let Some(payload) = read(&uri, false)?
                 && parts::changed(self, Surface::Cache, payload.as_bytes(), index, |f| {
                     changed(NameScope::Workbook, NameScope::Workbook, f)
@@ -305,7 +358,14 @@ impl<'a> CatalogChange<'a> {
             if visited.contains(&key) {
                 continue;
             }
+            self.enter_part(&uri);
             if surface == Surface::Opaque {
+                if let Some(columns) = self.columns {
+                    if let Some(payload) = read(&uri, false)? {
+                        columns.slicer(payload.as_bytes());
+                    }
+                    continue;
+                }
                 return Err(refused(
                     "the workbook has opaque data model, query table, slicer or timeline bindings",
                 ));
@@ -332,6 +392,7 @@ impl<'a> CatalogChange<'a> {
                 return Ok(Some(uri.to_string()));
             }
         }
+        self.enter("the defined names", None);
         for (i, name) in self.old.iter().enumerate() {
             let entry = &self.before.entries()[i];
             // Follow retained aliases across insertion, removal or reordering.

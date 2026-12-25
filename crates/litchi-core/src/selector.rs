@@ -50,7 +50,9 @@ mod text;
 #[cfg(test)]
 mod grammar_tests;
 
-pub use axis::{Axis, CellRange, CellRef, column_number};
+#[doc(hidden)]
+pub use axis::column_letters_usize;
+pub use axis::{Axis, CellRange, CellRef, column_letters, column_number};
 pub use error::{ErrorCode, ErrorKind, Expected, Found, Grammar, Limit, ParseError};
 pub use path::{Path, Step};
 pub use predicate::{CompareOp, Condition, Expr, Key, Predicate, Value};

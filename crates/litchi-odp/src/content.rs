@@ -1201,17 +1201,7 @@ fn validate_text(value: &str) -> Result<()> {
     if value.len() > MAX_TEXT_BYTES {
         return invalid("ODP authored text exceeds the 16 MiB limit");
     }
-    if value.chars().any(|character| {
-        !matches!(
-            character,
-            '\u{9}'
-                | '\u{A}'
-                | '\u{D}'
-                | '\u{20}'..='\u{D7FF}'
-                | '\u{E000}'..='\u{FFFD}'
-                | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid("ODP authored text contains a character forbidden by XML 1.0");
     }
     Ok(())

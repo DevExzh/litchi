@@ -4,6 +4,7 @@
 use litchi_core::FileFormat;
 use litchi_core::sheet::WorkbookTrait as _;
 
+use super::super::feature_write::table::headers::Headers;
 use super::super::node::{Grid, Item};
 use super::super::owner::SheetHandle;
 use super::super::{Nav, Xlsb};
@@ -83,10 +84,32 @@ pub(crate) fn import(
                 )
                 .with_format(FileFormat::Xlsb)
             })?;
+        let mut headers = Headers::read(file, sheet)?;
         let mut summary = Summary::at(origin, table);
         for field in table.fields() {
             let (at_row, at_column) = (row + field.row, column + field.column);
             let reference = Reference::new(at_row, at_column).map_err(native_error)?;
+            if let Some(headers) = &mut headers
+                && headers.holds(reference)
+            {
+                // A header cell takes the text of the field as written.
+                let mut value = match &field.value {
+                    Value::Empty => Some(NativeScalar::Blank),
+                    Value::Text(text)
+                    | Value::Number { lexical: text, .. }
+                    | Value::Date { text, .. } => {
+                        Some(NativeScalar::Text(table.text(text).to_owned()))
+                    },
+                    Value::Bool(value) => Some(NativeScalar::Boolean(*value)),
+                    Value::Formula(_) => None,
+                };
+                headers.take(file, reference, value.as_mut(), None, None)?;
+                if let Some(value) = value {
+                    edit.set_scalar(reference, value).map_err(native_error)?;
+                }
+                summary.count(Written::Text);
+                continue;
+            }
             let written = match &field.value {
                 Value::Empty => {
                     let grid = match &mut existing {
@@ -161,7 +184,7 @@ pub(crate) fn import(
         let retained_snapshot = cell_patch_container_bytes()
             .checked_add(patch.retained_bytes())
             .ok_or_else(|| super::snapshot_limit(usize::MAX, limits.max_snapshot_bytes()))?;
-        let commit = Commit::from_cell_parts(
+        let mut commit = Commit::from_cell_parts(
             file,
             next,
             vec![patch],
@@ -170,6 +193,11 @@ pub(crate) fn import(
             limits.max_snapshot_bytes(),
             table.fields().len(),
         )?;
+        if let Some(headers) = headers {
+            headers.check(None)?;
+            commit = headers.finish(file, commit, limits.max_snapshot_bytes())?;
+            commit.operations = table.fields().len();
+        }
         Ok((commit, summary))
     })();
     let freshness = file.check_source();

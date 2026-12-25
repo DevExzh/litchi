@@ -1,5 +1,6 @@
 //! Unified, source-checked ODB package transactions.
 
+use litchi_core::xml::is_alphanumeric_name_with_marks;
 use litchi_core::{Error, Result};
 use litchi_odf_common::package::edit::Addition;
 use quick_xml::{
@@ -5714,28 +5715,13 @@ fn validate_namespaced_token(value: &str, kind: &str) -> Result<()> {
     let mut parts = value.split(':');
     let prefix = parts.next().unwrap_or_default();
     let local = parts.next().unwrap_or_default();
-    if !is_ncname(prefix) || !is_ncname(local) || parts.next().is_some() {
+    if !is_alphanumeric_name_with_marks(prefix)
+        || !is_alphanumeric_name_with_marks(local)
+        || parts.next().is_some()
+    {
         return invalid(&format!("invalid ODB {kind}"));
     }
     validate_value(value, kind)
-}
-
-fn is_ncname(value: &str) -> bool {
-    let mut chars = value.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first == '_' || first.is_alphabetic()) {
-        return false;
-    }
-    chars.all(|character| {
-        character == '_'
-            || character == '-'
-            || character == '.'
-            || character.is_alphanumeric()
-            || character == '\u{b7}'
-            || matches!(character as u32, 0x0300..=0x036f | 0x203f..=0x2040)
-    })
 }
 
 #[derive(Default)]
@@ -6093,15 +6079,8 @@ fn xml_escape(value: &str) -> String {
 }
 
 fn xml_attribute_escape(value: &str) -> String {
-    let mut output = String::new();
-    for character in quick_xml::escape::escape(value).chars() {
-        match character {
-            '\t' => output.push_str("&#x9;"),
-            '\n' => output.push_str("&#xA;"),
-            '\r' => output.push_str("&#xD;"),
-            _ => output.push(character),
-        }
-    }
+    let mut output = String::with_capacity(value.len());
+    litchi_core::xml::AttributeEscapes::ALL.write_string(&mut output, value);
     output
 }
 

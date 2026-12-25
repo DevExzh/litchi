@@ -6,10 +6,12 @@
 //! round trip may normalize unrelated markup.  The lifecycle therefore uses
 //! this scanner for both selection and every byte range which is later edited.
 
+use litchi_core::xml::is_xml_char;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use litchi_core::xml::ReaderOrigin;
+use litchi_ooxml_common::xml::prefix::{Binding, XML_NAMESPACE, XMLNS_NAMESPACE, resolve_prefix};
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
 use quick_xml::events::{BytesDecl, BytesRef, BytesStart, Event};
@@ -26,8 +28,6 @@ const STRICT_DRAWINGML: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/main";
 const MCE: &[u8] = b"http://schemas.openxmlformats.org/markup-compatibility/2006";
 const SVG_BLIP_NAMESPACE: &[u8] = b"http://schemas.microsoft.com/office/drawing/2016/SVG/main";
 const SVG_EXTENSION_URI: &[u8] = b"{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
-const XML_NAMESPACE: &[u8] = b"http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &[u8] = b"http://www.w3.org/2000/xmlns/";
 
 // These are intentionally local to the owner scanner.  The source package
 // loader already limits the slide member, but keeping the parser's own cap
@@ -93,13 +93,6 @@ struct Frame {
     namespace_declarations: usize,
     context_before: Arc<NamespaceContext>,
     source_start: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Binding {
-    prefix: Vec<u8>,
-    uri: Vec<u8>,
-    depth: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -323,7 +316,7 @@ impl Namespaces {
         let (local, prefix) = name.decompose();
         let _ = local;
         match prefix {
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), true),
+            Some(prefix) => resolve_prefix(&self.by_prefix, prefix.as_ref(), true).map_err(invalid),
             None => Ok(self
                 .by_prefix
                 .get(&[][..])
@@ -336,23 +329,10 @@ impl Namespaces {
         let (_, prefix) = name.decompose();
         match prefix {
             None => Ok(None),
-            Some(prefix) => self.resolve_prefix(prefix.as_ref(), false),
+            Some(prefix) => {
+                resolve_prefix(&self.by_prefix, prefix.as_ref(), false).map_err(invalid)
+            },
         }
-    }
-
-    fn resolve_prefix(&self, prefix: &[u8], prefixed: bool) -> Result<Option<&[u8]>> {
-        if prefix == b"xml" {
-            return Ok(Some(XML_NAMESPACE));
-        }
-        let Some(binding) = self.by_prefix.get(prefix).and_then(|stack| stack.last()) else {
-            return Err(invalid("XML name uses an unbound namespace prefix"));
-        };
-        if binding.uri.is_empty() && prefixed {
-            return Err(invalid(
-                "a prefixed XML name cannot use an empty namespace binding",
-            ));
-        }
-        Ok((!binding.uri.is_empty()).then_some(binding.uri.as_slice()))
     }
 }
 
@@ -1537,7 +1517,7 @@ fn validate_xml_text(bytes: &[u8]) -> Result<()> {
 
 fn validate_xml_characters(bytes: &[u8]) -> Result<()> {
     let value = std::str::from_utf8(bytes).map_err(|error| Error::Xml(error.to_string()))?;
-    if value.chars().all(is_xml_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid("XML value contains an invalid XML character"))
@@ -1677,13 +1657,6 @@ fn validate_processing_instruction(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn is_xml_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
-}
-
 fn is_xml_whitespace(bytes: &[u8]) -> bool {
     bytes
         .iter()
@@ -1706,21 +1679,7 @@ fn namespace_uri_escaped_len(value: &str) -> Result<usize> {
 }
 
 fn push_namespace_uri(output: &mut Vec<u8>, value: &str) -> Result<()> {
-    for character in value.chars() {
-        match character {
-            '&' => output.extend_from_slice(b"&amp;"),
-            '<' => output.extend_from_slice(b"&lt;"),
-            '>' => output.extend_from_slice(b"&gt;"),
-            '"' => output.extend_from_slice(b"&quot;"),
-            '\t' => output.extend_from_slice(b"&#x9;"),
-            '\n' => output.extend_from_slice(b"&#xA;"),
-            '\r' => output.extend_from_slice(b"&#xD;"),
-            _ => {
-                let mut bytes = [0u8; 4];
-                output.extend_from_slice(character.encode_utf8(&mut bytes).as_bytes());
-            },
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_bytes(output, value);
     Ok(())
 }
 

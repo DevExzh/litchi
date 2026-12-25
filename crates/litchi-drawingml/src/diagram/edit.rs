@@ -1079,9 +1079,7 @@ fn tree(
 
 /// Check that `text` holds only XML characters.
 fn check_text(text: &str, limits: &Limits) -> Result<()> {
-    if text.chars().any(|character| {
-        !matches!(character, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-    }) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(invalid("diagram text holds a character XML cannot carry"));
     }
     let max_text = limits.node_text_bytes_value().min(1024 * 1024);

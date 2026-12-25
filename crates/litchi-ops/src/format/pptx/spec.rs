@@ -12,6 +12,9 @@
 //! Only keys the leaf answers are declared; the others are listed in
 //! [`SPEC`]'s gaps.
 
+mod keys;
+mod shape;
+
 use super::super::outline::{LINE_DASH, LINE_END};
 use super::properties::Properties;
 use crate::Code;
@@ -19,6 +22,7 @@ use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, che
 use crate::path::navigate::ElementKind;
 use crate::path::vocabulary::{self, Vocabulary};
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
+pub(super) use shape::SHAPE_WRITE_TABLE;
 
 /// The element kinds of a PPTX presentation; each one's discriminant is its
 /// index in [`SPEC`].
@@ -86,7 +90,7 @@ pub(crate) enum Kind {
     Reply,
     /// A hyperlink (gap).
     Hyperlink,
-    /// An animation (gap).
+    /// A slide timing effect.
     Animation,
     /// A chart series (gap).
     Series,
@@ -638,11 +642,10 @@ props! {
     /// A `p:sp` (`ShapeToNode`): semantic name, placeholder kind and geometry,
     /// then the first run's character properties and the first paragraph's.
     ///
-    /// The placeholder index remains raw. Drawing IDs are read-only.
+    /// Drawing IDs and placeholder indices are read-only.
     SHAPE_PROPS, ShapeKey {
         Name = "name": ValueType::Text,
         PhType = "phType": ValueType::Token(&PLACEHOLDER_TYPE),
-        PhIndex = "phIndex": ValueType::Int; raw,
         Alt = "alt": ValueType::Text,
         Id = "id": ValueType::Int,
         IsTitle = "isTitle": ValueType::Bool,
@@ -866,7 +869,7 @@ props! {
 
 props! {
     /// A run (`RunToNode`).
-    RUN_PROPS, RunKey {
+    RUN_FIELDS, RunKey {
         FontLatin = "font.latin": ValueType::Text,
         FontEa = "font.ea": ValueType::Text,
         FontCs = "font.cs": ValueType::Text,
@@ -1071,7 +1074,7 @@ props! {
     /// The presentation theme (`PowerPointHandler.Theme.cs` `GetThemeNode`):
     /// the color scheme's twelve slots, the major and minor
     /// fonts, and the color scheme's name.
-    THEME_PROPS, ThemeKey {
+    THEME_FIELDS, ThemeKey {
         Dark1 = "dk1": DRAWING_COLOR,
         Light1 = "lt1": DRAWING_COLOR,
         Dark2 = "dk2": DRAWING_COLOR,
@@ -1166,8 +1169,8 @@ pub(super) const SETTINGS: crate::registry::Table<RootKey, SETTINGS_COUNT, 11> =
 };
 pub(crate) const SETTINGS_ALIASES: &[crate::registry::PropAlias] = &SETTINGS.prop_aliases();
 
-pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
-    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len()];
+pub(super) static ROOT_READ: &[PropSpec] = &{
+    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len() + keys::ROOT.len()];
     let mut i = 0;
     while i < ROOT_PROPS.len() {
         entries[i] = if i < SETTINGS_COUNT {
@@ -1185,8 +1188,17 @@ pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
         entries[i + j] = prop;
         j += 1;
     }
-    entries
+    let mut k = 0;
+    while k < keys::ROOT.len() {
+        entries[i + j + k] = keys::ROOT[k];
+        k += 1;
+    }
+    crate::format::metadata::root_capability::<
+        { ROOT_PROPS.len() + ROOT_THEME.len() + keys::ROOT.len() },
+    >(&entries)
 };
+pub(super) static PRESENTATION_PROPS: &[PropSpec] =
+    ROOT_READ.split_at(ROOT_READ.len() - keys::ROOT.len()).0;
 
 pub(super) fn root_theme_at(index: usize) -> Option<ThemeKey> {
     ROOT_THEME
@@ -1218,16 +1230,7 @@ const NOTES_PARTS: &str =
 
 static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
-pub(super) const ANIMATION_PROPS: &[PropSpec] = &[
-    PropSpec::new("effect", ValueType::Text),
-    PropSpec::new("class", ValueType::Text),
-    PropSpec::new("presetId", ValueType::Int),
-    PropSpec::new("trigger", ValueType::Text),
-    PropSpec::new("order", ValueType::Int),
-    PropSpec::new("shapeId", ValueType::Int),
-    PropSpec::new("duration", ValueType::Int),
-    PropSpec::new("delay", ValueType::Int),
-];
+pub(super) use super::animation::KEYS as ANIMATION_PROPS;
 pub(super) const SECTION_PROPS: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("id", ValueType::Text),
@@ -1377,7 +1380,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Slide, SlideMaster, Theme, NotesMaster, Section],
             &[],
             &["/"],
-            PRESENTATION_PROPS,
+            ROOT_READ,
         ),
         element(
             Slide,
@@ -1423,7 +1426,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@name=NAME]",
                 "/slide[N]/group[@id=ID]/shape[@id=ID]",
             ],
-            SHAPE_READ_PROPS,
+            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 1).0,
         ),
         element(
             Placeholder,
@@ -1437,14 +1440,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/placeholder[TYPE]",
                 "/slide[N]/placeholder[@type=TYPE][@idx=K]",
             ],
-            PLACEHOLDER_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0,
+            SHAPE_FIELDS.split_at(SHAPE_FIELDS.len() - 1).0,
         ),
         element(
             Picture,
             "picture",
             &["image", "img", "pic", "picture"],
             TREE_PARENTS,
-            &[],
+            &[Animation],
             SHAPE_IDS,
             &["/slide[N]/picture[@id=ID]", "/slide[N]/picture[N]"],
             PICTURE_PROPS,
@@ -1477,7 +1480,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[Paragraph],
             &[],
             &["/slide[N]/table[N]/tr[N]/tc[N]"],
-            CELL_PROPS,
+            CELL_READ_PROPS,
         ),
         element(
             Chart,
@@ -1541,7 +1544,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/table[N]/tr[N]/tc[N]/paragraph[N]",
                 "/slide[N]/notes/paragraph[N]",
             ],
-            PARAGRAPH_PROPS,
+            PARAGRAPH_READ_PROPS,
         ),
         element(
             Run,
@@ -1554,7 +1557,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@id=ID]/paragraph[N]/run[N]",
                 "/slide[N]/shape[@id=ID]/run[N]",
             ],
-            RUN_PROPS,
+            RUN_CAPABILITY_PROPS
+                .split_at(RUN_CAPABILITY_PROPS.len() - 2)
+                .0,
         ),
         element(
             LineBreak,
@@ -1716,13 +1721,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             Animation,
             "animation",
             &["animate", "animation"],
-            &[Slide, Shape, Chart],
+            &[Slide, Shape, Picture, Chart],
             &[],
             &[],
             &[
                 "/slide[N]/animation[N]",
                 "/slide[N]/shape[N]/animation[N]",
                 "/slide[N]/chart[N]/animation[N]",
+                "/slide[N]/picture[N]/animation[N]",
             ],
             ANIMATION_PROPS,
         ),
@@ -2078,13 +2084,13 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-const RUN_WRITE_COUNT: usize = RUN_PROPS.len() + 2;
+const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 2;
 const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_COUNT] {
     use crate::registry::Entry;
-    let mut entries = [Entry::read(RUN_PROPS[0]); RUN_WRITE_COUNT];
+    let mut entries = [Entry::read(RUN_FIELDS[0]); RUN_WRITE_COUNT];
     let mut index = 0;
-    while index < RUN_PROPS.len() {
-        let spec = RUN_PROPS[index];
+    while index < RUN_FIELDS.len() {
+        let spec = RUN_FIELDS[index];
         entries[index] = if index == RunKey::FontLatin as usize {
             text_add_entry(spec, TextSetter::FontLatin)
         } else if index == RunKey::Size as usize {
@@ -2124,16 +2130,16 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
         };
         index += 1;
     }
-    entries[RUN_PROPS.len()] =
+    entries[RUN_FIELDS.len()] =
         text_add_entry(write_only("text", ValueType::Text), TextSetter::Text);
-    entries[RUN_PROPS.len() + 1] =
+    entries[RUN_FIELDS.len() + 1] =
         text_add_entry(write_only("font", ValueType::Text), TextSetter::Font);
     entries
 }
 /// OfficeCLI's run aliases of writable properties (`run.json`).
 const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
     use crate::registry::Alias;
-    let font = RUN_PROPS.len() + 1;
+    let font = RUN_FIELDS.len() + 1;
     [
         Alias {
             name: "fontname",
@@ -2151,7 +2157,14 @@ const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
 };
 pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 3> =
     crate::registry::Table::new(run_write_entries(), RUN_WRITE_ALIASES);
-pub(crate) const RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
+    &keys::extend::<{ RUN_WRITE_COUNT + keys::TEXT.len() - 2 }>(
+        &RUN_WRITE_TABLE.readable(),
+        RUN_FIELDS.len(),
+        keys::TEXT,
+    );
+
+pub(super) static RUN_PROPS: &[PropSpec] = RUN_CAPABILITY_PROPS.split_at(RUN_FIELDS.len()).0;
 
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 7;
 const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAGRAPH_WRITE_COUNT] {
@@ -2220,7 +2233,9 @@ pub(super) static PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     5,
 > = crate::registry::Table::new(paragraph_write_entries(), PARAGRAPH_WRITE_ALIASES);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(super) static PARAGRAPH_READ_PROPS: &[PropSpec] =
+    PARAGRAPH_CAPABILITY_PROPS.split_at(PARAGRAPH_PROPS.len()).0;
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 12;
 const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE_COUNT] {
@@ -2364,7 +2379,8 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
 };
 pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
-pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
+pub(super) static CELL_READ_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS.split_at(CELL_PROPS.len()).0;
 const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
@@ -2598,37 +2614,48 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
         },
     ]
 };
-pub(super) static SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
+const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
-// Navigation and the registry share each completed table. Only the
-// trailing write-only text entry has no corresponding ShapeKey.
-pub(crate) static SHAPE_CAPABILITY_PROPS: &[PropSpec] =
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_WRITE_TABLE.readable());
-pub(crate) const SHAPE_READ_PROPS: &[PropSpec] =
-    SHAPE_CAPABILITY_PROPS.split_at(SHAPE_PROPS.len()).0;
+// Shapes and placeholders share one read table. The last three entries
+// are the two placeholder-only fields and the write-only text assignment.
+static SHAPE_FIELDS: &[PropSpec] = &keys::extend::<{ SHAPE_WRITE_COUNT + keys::TEXT.len() }>(
+    &super::frame::properties::<SHAPE_WRITE_COUNT>(Shape, &SHAPE_DEFINITIONS.readable()),
+    SHAPE_PROPS.len(),
+    keys::TEXT,
+);
+pub(crate) const SHAPE_READ_PROPS: &[PropSpec] = SHAPE_FIELDS.split_at(SHAPE_PROPS.len()).0;
+
 /// The schema export's per-property aliases of shapes, paragraphs and runs.
 pub(crate) const SHAPE_PROP_ALIASES: &[crate::registry::PropAlias] =
-    &SHAPE_WRITE_TABLE.prop_aliases();
+    &SHAPE_DEFINITIONS.prop_aliases();
 pub(crate) const PARAGRAPH_PROP_ALIASES: &[crate::registry::PropAlias] =
     &PARAGRAPH_WRITE_TABLE.prop_aliases();
 pub(crate) const CELL_PROP_ALIASES: &[crate::registry::PropAlias] =
     &CELL_WRITE_TABLE.prop_aliases();
 pub(crate) const RUN_PROP_ALIASES: &[crate::registry::PropAlias] = &RUN_WRITE_TABLE.prop_aliases();
 
-/// The placeholder's capability rows: the shape's, with `add` only for the
-/// keys a new placeholder takes, `phType` and `text`.
-const fn placeholder_capability_props() -> [PropSpec; SHAPE_WRITE_COUNT] {
-    let mut props = SHAPE_WRITE_TABLE.readable();
-    props[ShapeKey::Id as usize].raw = true;
-    let mut index = 0;
-    while index < props.len() {
-        let mut access = props[index].access;
-        access.add = const_eq(props[index].name, "phType") || const_eq(props[index].name, "text");
-        props[index].access = access;
-        index += 1;
-    }
-    props
-}
+// Only schema and capability consumers need the two different add
+// policies. Keep one shared projection of each for the whole process.
+pub(super) static SHAPE_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =
+    std::sync::LazyLock::new(|| {
+        let mut props = SHAPE_FIELDS.to_vec();
+        props.drain(props.len() - 3..props.len() - 1);
+        // The short form of the shape's effects is only ever assigned.
+        let mut animation = write_only("animation", ValueType::Text);
+        animation.access.set = true;
+        props.push(animation);
+        props
+    });
+pub(super) static PLACEHOLDER_CAPABILITY_PROPS: std::sync::LazyLock<Vec<PropSpec>> =
+    std::sync::LazyLock::new(|| {
+        let mut props = SHAPE_FIELDS.to_vec();
+        props[ShapeKey::Id as usize].raw = true;
+        props[ShapeKey::Zorder as usize] = SHAPE_PROPS[ShapeKey::Zorder as usize];
+        for prop in &mut props {
+            prop.access.add = matches!(prop.name, "phType" | "text");
+        }
+        props
+    });
 
 pub(super) const fn const_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
@@ -2672,9 +2699,6 @@ pub(super) const PLACEHOLDER_ADD_TABLE: crate::registry::Table<PlaceholderSetter
             entry: 0,
         }],
     );
-pub(crate) static PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
-    &super::frame::properties::<SHAPE_WRITE_COUNT>(Placeholder, &placeholder_capability_props());
-
 #[derive(Clone, Copy)]
 pub(super) enum SlideProperty {
     Layout,
@@ -3518,14 +3542,14 @@ pub(crate) const NODE_CAPABILITY_PROPS: &[PropSpec] = &NODE_WRITE_TABLE.readable
 
 /// Theme assignments: every theme property is settable; the
 /// setter is the key it writes.
-const fn theme_write_entries() -> [crate::registry::Entry<ThemeKey>; THEME_PROPS.len()] {
+const fn theme_write_entries() -> [crate::registry::Entry<ThemeKey>; THEME_FIELDS.len()] {
     use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(THEME_PROPS[0]); THEME_PROPS.len()];
+    let mut entries = [Entry::read(THEME_FIELDS[0]); THEME_FIELDS.len()];
     let mut index = 0;
-    while index < THEME_PROPS.len() {
+    while index < THEME_FIELDS.len() {
         let key = ThemeKey::ALL[index];
         entries[index] = Entry {
-            spec: THEME_PROPS[index],
+            spec: THEME_FIELDS[index],
             access: Access::Set(key),
             constraint: if matches!(key, ThemeKey::Name) {
                 Constraint::NotEmpty
@@ -3564,9 +3588,10 @@ const THEME_WRITE_ALIASES: [crate::registry::Alias; 14] = {
         alias("minorFont.cs", ThemeKey::BodyFontComplexScript),
     ]
 };
-pub(super) const THEME_WRITE_TABLE: crate::registry::Table<ThemeKey, { THEME_PROPS.len() }, 14> =
-    crate::registry::Table::new(theme_write_entries(), THEME_WRITE_ALIASES);
-pub(crate) const THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.readable();
+pub(super) static THEME_WRITE_TABLE: Properties<ThemeKey, { THEME_FIELDS.len() }, 14> =
+    Properties::new(theme_write_entries(), THEME_WRITE_ALIASES);
+pub(crate) static THEME_CAPABILITY_PROPS: &[PropSpec] = &THEME_WRITE_TABLE.props;
+pub(super) use THEME_CAPABILITY_PROPS as THEME_PROPS;
 
 const fn background_constraint(field: usize) -> crate::registry::Constraint {
     use crate::registry::Constraint;

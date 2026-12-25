@@ -65,6 +65,8 @@ pub struct SeriesDetails {
 /// A chart and its series records, without materializing the linked worksheets.
 pub struct SeriesSource {
     package: Package,
+    /// Shared pie explosion percentage, excluding mixed point overrides.
+    pub explosion: Option<u32>,
     entry: super::Entry,
     range: std::ops::Range<usize>,
 }
@@ -86,6 +88,9 @@ impl Package {
                 // A query can retain every chart at once. Formatting and label
                 // payloads are already available in the shared workbook bytes.
                 let chart = &mut c.entry.chart;
+                let explosion = super::plot::explosion(chart)
+                    .filter(|(_, uniform)| *uniform)
+                    .map(|(v, _)| v);
                 chart.formatting = Vec::new();
                 chart.data_labels = Vec::new();
                 chart
@@ -95,6 +100,7 @@ impl Package {
                 (
                     SeriesSource {
                         package: self.clone(),
+                        explosion,
                         entry: c.entry,
                         range: c.start..c.end,
                     },

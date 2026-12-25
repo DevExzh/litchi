@@ -1,5 +1,7 @@
 //! Typed XLSX failures.
 
+mod debug;
+
 use std::collections::TryReserveError;
 
 use thiserror::Error;
@@ -31,7 +33,7 @@ pub(crate) fn panic_error_invariant(message: &str, error: impl std::fmt::Display
 }
 
 /// Failure to open, inspect, or edit an XLSX document.
-#[derive(Debug, Error)]
+#[derive(Error)]
 #[non_exhaustive]
 pub enum Error {
     /// Runtime-neutral OOXML managed-package encryption failed.
@@ -97,6 +99,12 @@ pub enum Error {
     /// A staging or apply operation refused a well-formed request.
     #[error("XLSX {} refused ({}): {}", .0.operation(), .0.kind(), .0.reason())]
     Refused(litchi_core::edit::Refusal),
+    /// A sort key depends on a formula that has not been calculated.
+    #[error("sort key {0} has no cached formula result. Recalculate the workbook before sorting")]
+    UncalculatedSortKey(Address),
+    /// A table's header, totals or only some of its data would move.
+    #[error("select exactly the table's data range {0} to sort its rows")]
+    PartialTableSort(Rect),
     /// An invalid assignment to a worksheet sparkline or its group.
     #[error("invalid sparkline property {property}: {reason}")]
     InvalidSparklineProperty {
@@ -276,6 +284,18 @@ pub enum Error {
     /// behavior such as recalculation, refresh, or rendering.
     #[error("unsupported XLSX operation: {feature}")]
     Unsupported { feature: &'static str },
+    /// A structural edit would leave a formula on another sheet stale.
+    #[error("{0} has a formula referencing the edited sheet")]
+    TableFormulaReference(String),
+    /// A table heading cannot be renamed because formulas that may use its
+    /// column cannot be read.
+    #[error("{place} may use this table column but cannot be read: {reason}")]
+    UnreadableFormulas {
+        /// The object or part that holds the formulas.
+        place: String,
+        /// Why they cannot be read.
+        reason: String,
+    },
     /// Removing this storage requires an explicit connection disposition.
     #[error("Custom Data storage '{id}' is referenced by {connections} connections")]
     CustomDataReferenced { id: String, connections: usize },
@@ -328,7 +348,7 @@ impl From<litchi_ooxml_common::Error> for Error {
 ///
 /// Each variant wraps the typed `LimitKind` of the family that owns the
 /// bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LimitKind {
     /// The primary workbook transaction ([`crate::workbook::edit::LimitKind`]).

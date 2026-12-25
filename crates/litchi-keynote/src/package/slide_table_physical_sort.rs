@@ -21,10 +21,10 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::ExactArtifacts;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
 use litchi_iwa_codecs::table::physical_sort as physical_codec;
 use litchi_iwa_common::{decode_varint_from_bytes, varint::encoded_len};
 use litchi_iwa_core::{ArchiveObject, RawMessage};
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage_codec;
 use litchi_iwa_table::sort as sort_engine;
 use litchi_numbers_wire::{BncCellView, CachedScalar, StoredValue};
 

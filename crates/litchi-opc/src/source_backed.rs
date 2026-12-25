@@ -25,6 +25,7 @@ use crate::xml_splice::SourceXmlPart;
 #[cfg(any(unix, windows))]
 use litchi_core::FileSource;
 use litchi_core::xml::ReaderOrigin;
+use litchi_core::xml::is_xml_char as relationship_xml10_character;
 use litchi_core::{
     ExecutionContext, ExecutionError, OwnedSource, ReadAt, Reservation, Resource, SourceVersion,
 };
@@ -709,13 +710,6 @@ fn validate_relationship_qname(
         ));
     }
     Ok(name.into_owned())
-}
-
-fn relationship_xml10_character(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{a}' | '\u{d}')
-        || ('\u{20}'..='\u{d7ff}').contains(&value)
-        || ('\u{e000}'..='\u{fffd}').contains(&value)
-        || ('\u{10000}'..='\u{10ffff}').contains(&value)
 }
 
 fn validate_relationship_comment(

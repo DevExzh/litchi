@@ -177,13 +177,7 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
             (font?.escapement() == FontEscapement::Superscript).then_some(Value::Bool(true))
         },
         CellKey::Strike => font?.is_struck_out().then_some(Value::Bool(true)),
-        CellKey::Underline => match font?.underline() {
-            FontUnderline::None => None,
-            FontUnderline::Single => Some(Value::Token("single")),
-            FontUnderline::Double => Some(Value::Token("double")),
-            FontUnderline::SingleAccounting => Some(Value::Token("singleAccounting")),
-            FontUnderline::DoubleAccounting => Some(Value::Token("doubleAccounting")),
-        },
+        CellKey::Underline => underline(font?.underline()),
         CellKey::FontColor => palette.color(font?.color_index()).map(color),
         CellKey::FontSize => custom_font.then(|| {
             Value::Length(crate::value::Length::from_emu(
@@ -267,6 +261,7 @@ pub(super) fn value(style: &CellStyle<'_>, key: CellKey) -> Option<Value<'static
             Some(Value::Text(code))
         },
         CellKey::Type
+        | CellKey::Runs
         | CellKey::Formula
         | CellKey::CachedValue
         | CellKey::Empty
@@ -403,5 +398,15 @@ impl super::node::CellProps<'_> {
         } else if font.name() != FRESH.name {
             props.push(Key::wire("font.name"), font.name().to_owned());
         }
+    }
+}
+
+pub(super) fn underline(underline: FontUnderline) -> Option<Value<'static>> {
+    match underline {
+        FontUnderline::None => None,
+        FontUnderline::Single => Some(Value::Token("single")),
+        FontUnderline::Double => Some(Value::Token("double")),
+        FontUnderline::SingleAccounting => Some(Value::Token("singleAccounting")),
+        FontUnderline::DoubleAccounting => Some(Value::Token("doubleAccounting")),
     }
 }

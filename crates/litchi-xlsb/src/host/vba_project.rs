@@ -67,6 +67,21 @@ pub struct VbaProject {
 }
 
 impl VbaProject {
+    fn owned_parts(&self) -> impl Iterator<Item = (&PackURI, &PackURI, &str)> {
+        std::iter::once((
+            &self.project_part_name,
+            &self.source_part_name,
+            self.relationship_id.as_str(),
+        ))
+        .chain(self.signatures.iter().map(|s| {
+            (
+                &s.part_name,
+                &self.project_part_name,
+                s.relationship_id.as_str(),
+            )
+        }))
+    }
+
     /// Return the Workbook part that owns the VBA-project relationship.
     pub fn source_part_name(&self) -> &PackURI {
         &self.source_part_name
@@ -189,19 +204,18 @@ pub(crate) fn discover_vba_project(
         signatures,
     };
     ensure_graph_parts_are_unique(package, &project)?;
-    ensure_exclusive_inbound_reference(
-        package,
-        &project.project_part_name,
-        &project.source_part_name,
-        &project.relationship_id,
-    )?;
-    for signature in &project.signatures {
-        ensure_exclusive_inbound_reference(
-            package,
-            &signature.part_name,
-            &project.project_part_name,
-            &signature.relationship_id,
-        )?;
+    // Discovery historically admitted aliases. Keep these packages readable,
+    // then check all equivalent names before deleting or replacing the graph.
+    for (target, owner, id) in project.owned_parts() {
+        if package
+            .inbound(target)
+            .excluding(litchi_opc::Exclude::Relationship(owner, id))
+            .matches(litchi_opc::BrokenTarget::Skip)
+            .flatten()
+            .any(|(_, rel)| rel.target_partname().is_ok_and(|name| name == *target))
+        {
+            ensure_exclusive_inbound_reference(package, target, owner, id)?;
+        }
     }
     Ok(Some(project))
 }
@@ -288,6 +302,9 @@ fn remove_vba_project_in_place(package: &mut OpcPackage, project: &VbaProject) -
 }
 
 fn remove_discovered_graph(package: &mut OpcPackage, project: &VbaProject) -> Result<()> {
+    for (target, owner, id) in project.owned_parts() {
+        ensure_exclusive_inbound_reference(package, target, owner, id)?;
+    }
     package
         .get_part_mut(&project.source_part_name)?
         .rels_mut()
@@ -463,6 +480,16 @@ mod tests {
             project.signatures()[1].part_name().as_str(),
             "/xl/vbaProjectSignatureAgile.bin"
         );
+    }
+
+    #[test]
+    fn an_aliased_shared_project_remains_readable_and_cannot_be_deleted() {
+        let mut package = package_with_vba_project(false, false);
+        package.relate_to("xl/VBAPROJECT.bin", "urn:opaque");
+        let workbook = package.main_document_part().unwrap();
+        let project = discover_vba_project(&package, workbook).unwrap().unwrap();
+        assert!(remove_vba_project(&mut package, &project.source_part_name).is_err());
+        assert!(package.contains_part(&project.project_part_name));
     }
 
     #[test]

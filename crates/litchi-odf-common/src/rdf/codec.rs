@@ -389,11 +389,7 @@ pub(super) fn validate_iri(value: &str) -> Result<()> {
 }
 
 pub(super) fn validate_value(value: &str) -> Result<()> {
-    if value.len() > MAX_VALUE
-        || value
-            .chars()
-            .any(|ch| matches!(ch as u32, 0..=8 | 11 | 12 | 14..=31 | 0xFFFE | 0xFFFF))
-    {
+    if value.len() > MAX_VALUE || !litchi_core::xml::is_xml_text(value) {
         invalid("RDF value exceeds limits or contains XML-prohibited characters")
     } else {
         Ok(())

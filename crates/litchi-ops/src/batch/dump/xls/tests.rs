@@ -1,8 +1,26 @@
 //! Workbook commands yield to the original replay when its limits are tight.
 
-use super::{Out, Props, Sheet, plan};
+use super::{Out, Props, Sheet};
 use crate::{Key, transaction::SemanticLimits};
 use litchi_core::FileFormat;
+
+fn plan(
+    out: &mut Out,
+    source: usize,
+    settings: Props<'static>,
+    metadata: Props<'static>,
+    sheets: Vec<Sheet>,
+) {
+    super::plan(
+        out,
+        source,
+        settings,
+        metadata,
+        sheets,
+        &mut super::XlsLayout::default(),
+        None,
+    );
+}
 
 fn with_values(count: usize) -> Out {
     let mut out = Out::new(FileFormat::Xls);
@@ -148,7 +166,233 @@ fn split_print_settings_cannot_displace_layout_at_the_history_limit() {
     let original = out.items.len();
     plan(&mut out, 0, lock(), Props::new(), sheets);
     assert_eq!(out.items.len(), original + 52);
-    assert!(super::super::replay_cost::exceeded(&out.items, 0, 0).is_none());
+    assert!(super::super::replay_cost::exceeded(&out.items, 0, 0, &mut None).is_none());
     assert_eq!(out.warnings.len(), 1);
     assert!(out.warnings[0].message().contains("replay history"));
+}
+
+#[test]
+fn runs_yield_to_print_names_protection_and_workbook_properties() {
+    use super::super::replay_cost::{assigns, exceeded};
+    let mut out = Out::new(FileFormat::Xls);
+    let mut sheets = Vec::new();
+    let runs = format!("[{}]", vec![r#"{"text":"x","bold":true}"#; 132].join(","));
+    for i in 1..=100 {
+        let path = format!("/sheet[{i}]");
+        if i > 1 {
+            out.add(
+                "/",
+                crate::ElementKind::Sheet,
+                Props::new().with(Key::wire("name"), format!("S{i}")),
+            );
+        }
+        let mut cell = Props::new().with(Key::wire("runs"), runs.clone());
+        if i == 1 {
+            cell.push(Key::wire("font.bold"), true);
+        }
+        out.set(&format!("{path}/A1"), cell);
+        sheets.push((path, print_settings(true)));
+    }
+    out.xls_runs.present = true;
+    out.set(
+        "/sheet[1]/col[D]",
+        Props::new().with(Key::wire("numberformat"), "0.00"),
+    );
+    out.set("/sheet[1]", Props::new().with(Key::wire("merge"), "E1:F1"));
+    assert!(exceeded(&out.items, 0, 0, &mut None).is_none());
+    let metadata = Props::new().with(Key::wire("extended.company"), "Company");
+    let (trailing, keys) = super::plan(
+        &mut out,
+        0,
+        lock(),
+        metadata,
+        sheets,
+        &mut super::XlsLayout::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!((trailing, keys), (202, 1));
+    assert_eq!(out.warnings.len(), 1);
+    assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+    assert!(exceeded(&out.items, 0, keys, &mut None).is_none());
+    let count = |key| out.items.iter().filter(|item| assigns(item, key)).count();
+    assert_eq!(count("runs"), 0);
+    for key in ["value", "printArea", "protect"] {
+        assert_eq!(count(key), 100, "{key}");
+    }
+    for key in [
+        "workbook.lockStructure",
+        "extended.company",
+        "merge",
+        "numberformat",
+        "font.bold",
+    ] {
+        assert_eq!(count(key), 1, "{key}");
+    }
+    assert_eq!(
+        out.items[0]
+            .props
+            .as_ref()
+            .unwrap()
+            .get(Key::wire("value"))
+            .unwrap()
+            .as_text(),
+        Some("x".repeat(132).as_str())
+    );
+}
+
+#[test]
+fn without_optional_workbook_keys_the_sheet_settings_still_count() {
+    let mut out = Out::new(FileFormat::Xls);
+    let mut sheets = Vec::new();
+    for i in 1..=100 {
+        let path = format!("/sheet[{i}]");
+        out.add(
+            "/",
+            crate::ElementKind::Sheet,
+            Props::new().with(Key::wire("name"), format!("S{i}")),
+        );
+        out.set(
+            &format!("{path}/A1"),
+            Props::new().with(
+                Key::wire("runs"),
+                format!(r#"[{{"text":"{}","italic":true}}]"#, "y".repeat(3100)),
+            ),
+        );
+        sheets.push((path, print_settings(true)));
+    }
+    out.xls_runs.present = true;
+    plan(&mut out, 0, Props::new(), Props::new(), sheets);
+    assert_eq!(out.warnings.len(), 1);
+    assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+}
+
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+
+#[test]
+fn runs_yield_to_pictures_before_sheet_protection() {
+    use super::super::replay_cost::assigns;
+    use crate::{File, NewNode};
+
+    let mut file = crate::create(FileFormat::Xls).unwrap();
+    for anchor in ["D1", "D2"] {
+        file = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("picture")
+                    .prop(Key::wire("src"), PNG)
+                    .prop(Key::wire("anchor"), anchor),
+            )
+            .unwrap()
+            .file;
+    }
+    let File::Xls(book) = &file else { panic!() };
+    let runs = format!("[{}]", vec![r#"{"text":"x","bold":true}"#; 100].join(","));
+    // With 275 individually formatted cells only the first picture fits
+    // alongside the runs. Its command must not survive the retry.
+    for (rows, fallback) in [(1, false), (275, true)] {
+        let mut out = Out::new(FileFormat::Xls);
+        for row in 1..=rows {
+            out.set(
+                &format!("/sheet[1]/A{row}"),
+                Props::new()
+                    .with(Key::wire("runs"), runs.clone())
+                    .with(Key::wire("font.italic"), true),
+            );
+        }
+        out.xls_runs.present = true;
+        super::workbook(
+            &mut out,
+            &file.root().unwrap(),
+            for_print(true),
+            0,
+            super::XlsLayout::default(),
+            book,
+            1,
+        )
+        .unwrap();
+        assert_eq!(out.warnings.len(), usize::from(fallback));
+        if fallback {
+            assert_eq!(out.warnings[0].property_wire(), Some("runs"));
+        }
+        let count = |key| out.items.iter().filter(|item| assigns(item, key)).count();
+        assert_eq!(count(if fallback { "value" } else { "runs" }), rows);
+        assert_eq!(count("font.italic"), rows);
+        assert_eq!(count("src"), 2);
+        let end = out.items.len();
+        assert!(assigns(&out.items[end - 1], "protect"));
+        assert!(assigns(&out.items[end - 2], "src"));
+        assert!(assigns(&out.items[end - 3], "src"));
+    }
+}
+
+#[test]
+fn oversized_picture_does_not_displace_runs() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==").unwrap();
+    png.resize(3 * 1024 * 1024, 0);
+    let file = crate::create(FileFormat::Xls)
+        .unwrap()
+        .add(
+            "/Sheet1",
+            crate::NewNode::wire("picture")
+                .prop(
+                    Key::wire("src"),
+                    format!("data:image/png;base64,{}", STANDARD.encode(png)),
+                )
+                .prop(Key::wire("anchor"), "C2"),
+        )
+        .unwrap()
+        .file;
+    let crate::File::Xls(book) = &file else {
+        panic!()
+    };
+    let mut out = Out::new(FileFormat::Xls);
+    out.xls_runs.present = true;
+    assert!(!super::super::xls_pictures::emit(
+        &mut out, book, 1, 0, 0, 0
+    ));
+    assert_eq!(out.warnings.len(), 1);
+    assert!(
+        out.warnings[0]
+            .message()
+            .contains("pictures beyond replay limits")
+    );
+}
+
+#[test]
+fn retrying_pictures_without_cell_runs_warns_once_per_chart_sheet() {
+    use super::super::xls_pictures;
+    use crate::{File, NewNode};
+
+    let file = crate::open(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/xls/SimpleChart.xls"),
+    )
+    .unwrap();
+    let File::Xls(book) = file
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("src"), PNG),
+        )
+        .unwrap()
+        .file
+    else {
+        panic!()
+    };
+    let mut out = Out::new(FileFormat::Xls);
+    // Reserve all command slots so the picture forces a plain-cell retry.
+    let slots = SemanticLimits::default().max_operations();
+    out.xls_runs.present = true;
+    assert!(xls_pictures::emit(&mut out, &book, 1, 0, 0, slots));
+    assert!(out.warnings.is_empty());
+    out.xls_runs.present = false;
+    assert!(!xls_pictures::emit(&mut out, &book, 1, 0, 0, slots));
+    assert_eq!(
+        out.warnings
+            .iter()
+            .filter(|w| w.message() == "dump skipped charts on /sheet[1]")
+            .count(),
+        1
+    );
 }

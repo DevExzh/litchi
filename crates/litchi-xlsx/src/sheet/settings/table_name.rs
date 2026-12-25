@@ -1,9 +1,10 @@
 //! Rename a worksheet table without changing its formula bindings.
 
-use super::{Edit, Event, Result, attrs, invalid, malformed, splice};
-use crate::sheet::equivalent;
+use super::{Edit, Result, attrs, invalid, splice, table_root};
+use crate::sheet::key;
 use crate::workbook::name_use::CatalogChange;
 use litchi_opc::constants::content_type::SML_TABLE;
+use litchi_opc::{OpcPackage, PackURI};
 use unicode_normalization::char::is_combining_mark;
 
 fn r1c1(name: &str) -> bool {
@@ -18,7 +19,7 @@ fn r1c1(name: &str) -> bool {
     upper.strip_prefix('C').is_some_and(digits)
 }
 
-fn valid(name: &str) -> bool {
+pub(super) fn valid(name: &str) -> bool {
     let mut chars = name.chars();
     name.encode_utf16().count() <= 255
         && chars
@@ -31,6 +32,29 @@ fn valid(name: &str) -> bool {
             .any(|v| name.eq_ignore_ascii_case(v))
         && litchi_sheet::formula::text::parse_range(name).is_none()
         && crate::raw::strings::decode_spreadsheet_text(name).is_ok_and(|text| text == name)
+}
+
+/// The folded names of all defined names and of the tables other than
+/// `except`, and the highest table identifier.
+#[cold]
+pub(super) fn taken_names(
+    package: &OpcPackage,
+    except: Option<&PackURI>,
+) -> Result<(Vec<Box<str>>, u32)> {
+    let catalog =
+        crate::raw::parse_catalog(package.main_document_part()?.blob(), &package.read_limits())?;
+    let mut names: Vec<_> = catalog.defined_names.iter().map(|n| key(&n.name)).collect();
+    let mut highest = 0;
+    for part in package.iter_parts() {
+        if part.content_type() == SML_TABLE && Some(part.partname()) != except {
+            let table = crate::table::parse_table_xml(package.get_part(part.partname())?.blob())?
+                .ok_or_else(|| invalid("missing table"))?;
+            highest = highest.max(table.id);
+            names.push(key(&table.name));
+            names.push(key(&table.display_name));
+        }
+    }
+    Ok((names, highest))
 }
 
 impl Edit {
@@ -62,26 +86,10 @@ impl Edit {
             package.main_document_part()?.blob(),
             &package.read_limits(),
         )?;
-        if catalog
-            .defined_names
-            .iter()
-            .any(|n| equivalent(name, &n.name))
-        {
+        if taken_names(package, Some(&uri))?.0.contains(&key(name)) {
             return Err(crate::Error::Unsupported {
-                feature: "a table name already used by a defined name",
+                feature: "a table name already used by a defined name or another table",
             });
-        }
-        for part in package
-            .iter_parts()
-            .filter(|p| p.content_type() == SML_TABLE && p.partname() != &uri)
-        {
-            let other = crate::table::parse_table_xml(self.staged.blob(part.partname())?)?
-                .ok_or_else(|| invalid("missing table"))?;
-            if equivalent(&other.name, name) || equivalent(&other.display_name, name) {
-                return Err(crate::Error::Unsupported {
-                    feature: "a name already used by another table",
-                });
-            }
         }
         if CatalogChange::table_dependency(
             package,
@@ -94,15 +102,7 @@ impl Edit {
                 feature: "renaming a table used in a formula or linked data source",
             });
         }
-        let mut reader = quick_xml::Reader::from_reader(xml);
-        let start = loop {
-            let pos = reader.buffer_position() as usize;
-            match reader.read_event().map_err(malformed)? {
-                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
-                Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
-                _ => return Err(invalid("missing table root")),
-            }
-        };
+        let start = table_root(xml)?.0;
         let body = attrs(
             &xml[start..],
             &[

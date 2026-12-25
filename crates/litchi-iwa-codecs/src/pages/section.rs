@@ -764,22 +764,28 @@ fn parse_field<'source>(
     }
     budget.observe_depth(depth)?;
     budget.charge_field()?;
-    let tag = take_varint(source)?;
+    let tag = crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?;
     let number = u32::try_from(tag >> 3).map_err(|_conversion| DecodeError::invalid())?;
     let wire_type = u8::try_from(tag & 7).map_err(|_conversion| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
         return Err(DecodeError::invalid());
     }
     let value = match wire_type {
-        0 => StrictValue::Varint(take_varint(source)?),
+        0 => StrictValue::Varint(
+            crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?,
+        ),
         1 => {
-            take(source, 8)?;
+            crate::input::take_exact(source, 8).map_err(|_| DecodeError::invalid())?;
             StrictValue::Other
         },
         2 => {
-            let length = usize::try_from(take_varint(source)?)
-                .map_err(|_conversion| DecodeError::invalid())?;
-            StrictValue::LengthDelimited(take(source, length)?)
+            let length = usize::try_from(
+                crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?,
+            )
+            .map_err(|_conversion| DecodeError::invalid())?;
+            StrictValue::LengthDelimited(
+                crate::input::take_exact(source, length).map_err(|_| DecodeError::invalid())?,
+            )
         },
         3 => {
             let child_depth = depth.checked_add(1).ok_or_else(DecodeError::invalid)?;
@@ -788,7 +794,7 @@ fn parse_field<'source>(
         },
         4 => return Ok(Some(ParseItem::EndGroup(number))),
         5 => {
-            take(source, 4)?;
+            crate::input::take_exact(source, 4).map_err(|_| DecodeError::invalid())?;
             StrictValue::Other
         },
         _ => return Err(DecodeError::invalid()),
@@ -812,44 +818,6 @@ fn skip_group(
             Some(ParseItem::EndGroup(number)) if number == expected_number => return Ok(()),
             Some(ParseItem::EndGroup(_)) | None => return Err(DecodeError::invalid()),
         }
-    }
-}
-
-fn take<'source>(source: &mut &'source [u8], amount: usize) -> Result<&'source [u8], DecodeError> {
-    if source.len() < amount {
-        return Err(DecodeError::invalid());
-    }
-    let (selected, remaining) = source.split_at(amount);
-    *source = remaining;
-    Ok(selected)
-}
-
-fn take_varint(source: &mut &[u8]) -> Result<u64, DecodeError> {
-    let original = *source;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original.get(index).ok_or_else(DecodeError::invalid)?;
-        if index == 9 && byte > 1 {
-            return Err(DecodeError::invalid());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            if encoded_varint_len(value) != consumed {
-                return Err(DecodeError::invalid());
-            }
-            *source = &original[consumed..];
-            return Ok(value);
-        }
-    }
-    Err(DecodeError::invalid())
-}
-
-const fn encoded_varint_len(value: u64) -> usize {
-    if value == 0 {
-        1
-    } else {
-        (64usize - value.leading_zeros() as usize).div_ceil(7)
     }
 }
 

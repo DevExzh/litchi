@@ -15,9 +15,9 @@ use std::mem::size_of;
 #[cfg(test)]
 use std::cell::Cell;
 
+use litchi_iwa_codecs::table::cells::storage;
 use litchi_iwa_common::formula::FormulaCachedValue;
 use litchi_iwa_common::wire::WireView;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
 
 use crate::cell::{
     FiniteF64,

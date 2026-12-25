@@ -1121,6 +1121,7 @@ dependencies = [
  "litchi-drawingml",
  "litchi-ooxml-common",
  "litchi-opc",
+ "litchi-sheet",
  "quick-xml",
  "thiserror",
 ]

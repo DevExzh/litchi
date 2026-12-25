@@ -170,14 +170,21 @@ pub fn serialize_content(definition: &Definition) -> Result<String> {
     Ok(out)
 }
 
+// Chart, plot and series elements use the same string growth path.
+/// Append fixed chart markup or a validated XML name.
+#[inline(never)]
+fn markup(out: &mut String, value: &str) {
+    out.push_str(value);
+}
+
 fn write_definition(out: &mut String, chart: &Definition, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:chart");
+    markup(out, "<chart:chart");
     attr(out, "chart:class", chart.class.lexical())?;
     opt_attr(out, "chart:style-name", chart.style_name.as_deref())?;
     opt_value(out, "svg:width", chart.width)?;
     opt_value(out, "svg:height", chart.height)?;
     write_extension_attributes(out, &chart.extensions.attributes, ns)?;
-    out.push('>');
+    markup(out, ">");
     if let Some(value) = &chart.title {
         write_text_element(out, "title", value, ns)?;
     }
@@ -195,7 +202,7 @@ fn write_definition(out: &mut String, chart: &Definition, ns: &NamespaceMap) -> 
         write_table(out, table, ns)?;
     }
     write_extension_children(out, &chart.extensions.children, ns)?;
-    out.push_str("</chart:chart>");
+    markup(out, "</chart:chart>");
     Ok(())
 }
 
@@ -205,26 +212,26 @@ fn write_text_element(
     value: &Text,
     ns: &NamespaceMap,
 ) -> Result<()> {
-    out.push_str("<chart:");
-    out.push_str(local);
+    markup(out, "<chart:");
+    markup(out, local);
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     opt_attr(out, "table:cell-range", value.cell_range.as_deref())?;
     opt_value(out, "svg:x", value.x)?;
     opt_value(out, "svg:y", value.y)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
-    out.push('>');
-    out.push_str("<text:p>");
+    markup(out, ">");
+    markup(out, "<text:p>");
     escape_text(out, &value.text)?;
-    out.push_str("</text:p>");
+    markup(out, "</text:p>");
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:");
-    out.push_str(local);
-    out.push('>');
+    markup(out, "</chart:");
+    markup(out, local);
+    markup(out, ">");
     Ok(())
 }
 
 fn write_legend(out: &mut String, value: &LegendSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:legend");
+    markup(out, "<chart:legend");
     attr(
         out,
         "chart:legend-position",
@@ -241,22 +248,22 @@ fn write_legend(out: &mut String, value: &LegendSpec, ns: &NamespaceMap) -> Resu
     )?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.title.is_none() && value.extensions.children.is_empty() {
-        out.push_str("/>");
+        markup(out, "/>");
         return Ok(());
     }
-    out.push('>');
+    markup(out, ">");
     if let Some(title) = &value.title {
-        out.push_str("<text:p>");
+        markup(out, "<text:p>");
         escape_text(out, title)?;
-        out.push_str("</text:p>");
+        markup(out, "</text:p>");
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:legend>");
+    markup(out, "</chart:legend>");
     Ok(())
 }
 
 fn write_plot_area(out: &mut String, value: &PlotAreaSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:plot-area");
+    markup(out, "<chart:plot-area");
     opt_attr(
         out,
         "table:cell-range-address",
@@ -275,7 +282,7 @@ fn write_plot_area(out: &mut String, value: &PlotAreaSpec, ns: &NamespaceMap) ->
     opt_value(out, "svg:width", value.width)?;
     opt_value(out, "svg:height", value.height)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
-    out.push('>');
+    markup(out, ">");
     for axis in &value.axes {
         write_axis(out, axis, ns)?;
     }
@@ -298,45 +305,45 @@ fn write_plot_area(out: &mut String, value: &PlotAreaSpec, ns: &NamespaceMap) ->
         write_style_element(out, "floor", v, ns)?;
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:plot-area>");
+    markup(out, "</chart:plot-area>");
     Ok(())
 }
 
 fn write_axis(out: &mut String, value: &AxisSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:axis");
+    markup(out, "<chart:axis");
     attr(out, "chart:dimension", axis_dimension(value.dimension))?;
     opt_attr(out, "chart:name", value.name.as_deref())?;
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
-    out.push('>');
+    markup(out, ">");
     if let Some(title) = &value.title {
         write_text_element(out, "title", title, ns)?;
     }
     if let Some(range) = &value.categories_cell_range_address {
-        out.push_str("<chart:categories");
+        markup(out, "<chart:categories");
         attr(out, "table:cell-range-address", range)?;
-        out.push_str("/>");
+        markup(out, "/>");
     }
     for grid in &value.grids {
-        out.push_str("<chart:grid");
+        markup(out, "<chart:grid");
         attr(out, "chart:class", grid_class(grid.class))?;
         opt_attr(out, "chart:style-name", grid.style_name.as_deref())?;
         write_extension_attributes(out, &grid.extensions.attributes, ns)?;
         if grid.extensions.children.is_empty() {
-            out.push_str("/>");
+            markup(out, "/>");
         } else {
-            out.push('>');
+            markup(out, ">");
             write_extension_children(out, &grid.extensions.children, ns)?;
-            out.push_str("</chart:grid>");
+            markup(out, "</chart:grid>");
         }
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:axis>");
+    markup(out, "</chart:axis>");
     Ok(())
 }
 
 fn write_series(out: &mut String, value: &SeriesSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:series");
+    markup(out, "<chart:series");
     opt_attr(out, "xml:id", value.xml_id.as_deref())?;
     if let Some(class) = &value.class {
         attr(out, "chart:class", class.lexical())?;
@@ -354,17 +361,17 @@ fn write_series(out: &mut String, value: &SeriesSpec, ns: &NamespaceMap) -> Resu
     opt_attr(out, "chart:attached-axis", value.attached_axis.as_deref())?;
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
-    out.push('>');
+    markup(out, ">");
     for domain in &value.domains {
-        out.push_str("<chart:domain");
+        markup(out, "<chart:domain");
         attr(out, "table:cell-range-address", &domain.cell_range_address)?;
         write_extension_attributes(out, &domain.extensions.attributes, ns)?;
         if domain.extensions.children.is_empty() {
-            out.push_str("/>");
+            markup(out, "/>");
         } else {
-            out.push('>');
+            markup(out, ">");
             write_extension_children(out, &domain.extensions.children, ns)?;
-            out.push_str("</chart:domain>");
+            markup(out, "</chart:domain>");
         }
     }
     if let Some(label) = &value.data_label {
@@ -383,7 +390,7 @@ fn write_series(out: &mut String, value: &SeriesSpec, ns: &NamespaceMap) -> Resu
         write_regression(out, curve, ns)?;
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:series>");
+    markup(out, "</chart:series>");
     Ok(())
 }
 
@@ -444,57 +451,57 @@ fn add_fragment_namespaces(
 }
 
 fn write_data_point(out: &mut String, value: &DataPointSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:data-point");
+    markup(out, "<chart:data-point");
     if value.repeated != 1 {
         attr(out, "chart:repeated", &value.repeated.to_string())?;
     }
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.label.is_none() && value.extensions.children.is_empty() {
-        out.push_str("/>");
+        markup(out, "/>");
         return Ok(());
     }
-    out.push('>');
+    markup(out, ">");
     if let Some(label) = &value.label {
         write_data_label(out, label, ns)?;
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:data-point>");
+    markup(out, "</chart:data-point>");
     Ok(())
 }
 
 fn write_data_label(out: &mut String, value: &DataLabelSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:data-label");
+    markup(out, "<chart:data-label");
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     opt_value(out, "svg:x", value.x)?;
     opt_value(out, "svg:y", value.y)?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.text.is_none() && value.extensions.children.is_empty() {
-        out.push_str("/>");
+        markup(out, "/>");
         return Ok(());
     }
-    out.push('>');
+    markup(out, ">");
     if let Some(text) = &value.text {
-        out.push_str("<text:p>");
+        markup(out, "<text:p>");
         escape_text(out, text)?;
-        out.push_str("</text:p>");
+        markup(out, "</text:p>");
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:data-label>");
+    markup(out, "</chart:data-label>");
     Ok(())
 }
 
 fn write_regression(out: &mut String, value: &RegressionSpec, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<chart:regression-curve");
+    markup(out, "<chart:regression-curve");
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.equation.is_none() && value.extensions.children.is_empty() {
-        out.push_str("/>");
+        markup(out, "/>");
         return Ok(());
     }
-    out.push('>');
+    markup(out, ">");
     if let Some(eq) = &value.equation {
-        out.push_str("<chart:equation");
+        markup(out, "<chart:equation");
         attr(out, "chart:display-equation", bool_xml(eq.display_equation))?;
         attr(out, "chart:display-r-square", bool_xml(eq.display_r_square))?;
         opt_attr(out, "chart:style-name", eq.style_name.as_deref())?;
@@ -502,15 +509,15 @@ fn write_regression(out: &mut String, value: &RegressionSpec, ns: &NamespaceMap)
         opt_value(out, "svg:y", eq.y)?;
         write_extension_attributes(out, &eq.extensions.attributes, ns)?;
         if eq.extensions.children.is_empty() {
-            out.push_str("/>");
+            markup(out, "/>");
         } else {
-            out.push('>');
+            markup(out, ">");
             write_extension_children(out, &eq.extensions.children, ns)?;
-            out.push_str("</chart:equation>");
+            markup(out, "</chart:equation>");
         }
     }
     write_extension_children(out, &value.extensions.children, ns)?;
-    out.push_str("</chart:regression-curve>");
+    markup(out, "</chart:regression-curve>");
     Ok(())
 }
 
@@ -520,29 +527,29 @@ fn write_style_element(
     value: &StyleElement,
     ns: &NamespaceMap,
 ) -> Result<()> {
-    out.push_str("<chart:");
-    out.push_str(local);
+    markup(out, "<chart:");
+    markup(out, local);
     opt_attr(out, "chart:style-name", value.style_name.as_deref())?;
     write_extension_attributes(out, &value.extensions.attributes, ns)?;
     if value.extensions.children.is_empty() {
-        out.push_str("/>");
+        markup(out, "/>");
     } else {
-        out.push('>');
+        markup(out, ">");
         write_extension_children(out, &value.extensions.children, ns)?;
-        out.push_str("</chart:");
-        out.push_str(local);
-        out.push('>');
+        markup(out, "</chart:");
+        markup(out, local);
+        markup(out, ">");
     }
     Ok(())
 }
 
 fn write_table(out: &mut String, table: &CachedTable, ns: &NamespaceMap) -> Result<()> {
-    out.push_str("<table:table");
+    markup(out, "<table:table");
     attr(out, "table:name", &table.name)?;
     write_extension_attributes(out, &table.extensions.attributes, ns)?;
-    out.push('>');
+    markup(out, ">");
     if table.header_columns > 0 {
-        out.push_str("<table:table-header-columns><table:table-column");
+        markup(out, "<table:table-header-columns><table:table-column");
         if table.header_columns != 1 {
             attr(
                 out,
@@ -550,11 +557,11 @@ fn write_table(out: &mut String, table: &CachedTable, ns: &NamespaceMap) -> Resu
                 &table.header_columns.to_string(),
             )?;
         }
-        out.push_str("/></table:table-header-columns>");
+        markup(out, "/></table:table-header-columns>");
     }
     let regular_columns = table.columns - table.header_columns;
     if regular_columns > 0 {
-        out.push_str("<table:table-columns><table:table-column");
+        markup(out, "<table:table-columns><table:table-column");
         if regular_columns != 1 {
             attr(
                 out,
@@ -562,40 +569,40 @@ fn write_table(out: &mut String, table: &CachedTable, ns: &NamespaceMap) -> Resu
                 &regular_columns.to_string(),
             )?;
         }
-        out.push_str("/></table:table-columns>");
+        markup(out, "/></table:table-columns>");
     }
     if !table.header_rows.is_empty() {
-        out.push_str("<table:table-header-rows>");
+        markup(out, "<table:table-header-rows>");
         for row in &table.header_rows {
             write_row(out, row)?;
         }
-        out.push_str("</table:table-header-rows>");
+        markup(out, "</table:table-header-rows>");
     }
-    out.push_str("<table:table-rows>");
+    markup(out, "<table:table-rows>");
     for row in &table.rows {
         write_row(out, row)?;
     }
-    out.push_str("</table:table-rows>");
+    markup(out, "</table:table-rows>");
     write_extension_children(out, &table.extensions.children, ns)?;
-    out.push_str("</table:table>");
+    markup(out, "</table:table>");
     Ok(())
 }
 
 fn write_row(out: &mut String, row: &CachedRow) -> Result<()> {
-    out.push_str("<table:table-row");
+    markup(out, "<table:table-row");
     if row.repeated != 1 {
         attr(out, "table:number-rows-repeated", &row.repeated.to_string())?;
     }
-    out.push('>');
+    markup(out, ">");
     for cell in &row.cells {
         write_cell(out, cell)?;
     }
-    out.push_str("</table:table-row>");
+    markup(out, "</table:table-row>");
     Ok(())
 }
 
 fn write_cell(out: &mut String, cell: &CachedCell) -> Result<()> {
-    out.push_str("<table:table-cell");
+    markup(out, "<table:table-cell");
     if cell.repeated != 1 {
         attr(
             out,
@@ -643,11 +650,11 @@ fn write_cell(out: &mut String, cell: &CachedCell) -> Result<()> {
         },
     };
     if let Some(text) = cell_text {
-        out.push_str("><text:p>");
+        markup(out, "><text:p>");
         escape_text(out, text)?;
-        out.push_str("</text:p></table:table-cell>");
+        markup(out, "</text:p></table:table-cell>");
     } else {
-        out.push_str("/>");
+        markup(out, "/>");
     }
     Ok(())
 }
@@ -868,6 +875,7 @@ fn validate_extension_element(value: &ExtensionElement, depth: usize) -> Result<
     Ok(())
 }
 
+#[inline(never)]
 fn validate_optional_range(value: Option<&str>, kind: &str) -> Result<()> {
     if let Some(range) = value {
         validate_range(range, kind)?;
@@ -901,6 +909,7 @@ fn validate_range(value: &str, kind: &str) -> Result<()> {
     Ok(())
 }
 
+#[inline(never)]
 fn validate_optional_name(value: Option<&str>, kind: &str) -> Result<()> {
     if let Some(name) = value {
         validate_name(name, kind)?;
@@ -922,12 +931,14 @@ fn validate_local_name(value: &str, kind: &str) -> Result<()> {
     }
     Ok(())
 }
+#[inline(never)]
 fn validate_optional_length(value: Option<Length>, kind: &str) -> Result<()> {
     match value {
         Some(length) if !length.value().is_finite() => invalid(format!("{kind} must be finite")),
         _ => Ok(()),
     }
 }
+#[inline(never)]
 fn validate_scalar(value: &str, kind: &str) -> Result<()> {
     if value.trim().is_empty() {
         return invalid(format!("{kind} cannot be empty"));
@@ -935,17 +946,13 @@ fn validate_scalar(value: &str, kind: &str) -> Result<()> {
     validate_xml_chars(value, kind)
 }
 fn validate_xml_chars(value: &str, kind: &str) -> Result<()> {
-    if value.chars().any(|ch| {
-        !matches!(
-            ch as u32,
-            0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x0010_FFFF
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return invalid(format!("{kind} contains a character forbidden by XML 1.0"));
     }
     Ok(())
 }
 
+#[cold]
 fn invalid<T>(message: impl Into<String>) -> Result<T> {
     Err(Error::InvalidFormat(message.into()))
 }
@@ -1013,6 +1020,7 @@ fn collect_plot_extensions(value: &PlotAreaSpec, uris: &mut BTreeSet<String>) {
         collect_extensions(&v.extensions, uris);
     }
 }
+#[inline(never)]
 fn collect_extensions(value: &Extensions, uris: &mut BTreeSet<String>) {
     for a in &value.attributes {
         if let Some(uri) = &a.namespace_uri {
@@ -1037,6 +1045,7 @@ fn collect_extension_element(value: &ExtensionElement, uris: &mut BTreeSet<Strin
     }
 }
 
+#[inline(never)]
 fn write_extension_attributes(
     out: &mut String,
     values: &[ExtensionAttribute],
@@ -1055,6 +1064,7 @@ fn write_extension_attributes(
     }
     Ok(())
 }
+#[inline(never)]
 fn write_extension_children(
     out: &mut String,
     values: &[ExtensionElement],
@@ -1094,6 +1104,7 @@ fn write_extension_element(
     Ok(())
 }
 
+#[inline(never)]
 fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {
     out.push(' ');
     out.push_str(name);
@@ -1102,12 +1113,14 @@ fn attr(out: &mut String, name: &str, value: &str) -> Result<()> {
     out.push('"');
     Ok(())
 }
+#[inline(never)]
 fn opt_value(out: &mut String, name: &str, value: Option<impl fmt::Display>) -> Result<()> {
     if let Some(attribute_value) = value {
         attr(out, name, &attribute_value.to_string())?;
     }
     Ok(())
 }
+#[inline(never)]
 fn opt_attr(out: &mut String, name: &str, value: Option<&str>) -> Result<()> {
     if let Some(attribute_value) = value {
         attr(out, name, attribute_value)?;

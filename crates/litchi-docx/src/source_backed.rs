@@ -40,6 +40,7 @@ pub mod svg;
 pub mod tail_append;
 pub mod tail_append_stream;
 
+use litchi_core::xml::is_xml_char as is_legal_xml_character;
 pub use litchi_opc::{SourceReadDiagnostics, SourceReadPolicy, SourceReadPolicyError};
 
 use crate::document::{Result as TransactionResult, Snapshot};
@@ -3425,13 +3426,6 @@ fn is_mce_namespace(namespace: &ResolveResult<'_>) -> bool {
     )
 }
 
-fn is_legal_xml_character(value: char) -> bool {
-    matches!(
-        value as u32,
-        0x0009 | 0x000a | 0x000d | 0x0020..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff
-    )
-}
-
 #[derive(Clone)]
 #[allow(
     clippy::large_enum_variant,
@@ -3811,6 +3805,21 @@ impl Document {
             unreachable!("managed document payload rejected above")
         };
         crate::textbox::load_text_boxes(xml)
+    }
+
+    /// The boxes of [`Self::text_boxes`], each with its story.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the drawing markup is malformed.
+    pub fn text_box_stories(
+        &self,
+    ) -> Result<Vec<(crate::textbox::TextBox, Option<crate::textbox::Story>)>> {
+        self.check_selective_operation("document text boxes")?;
+        let DocumentPayload::Owned(xml) = &self.xml else {
+            unreachable!("managed document payload rejected above")
+        };
+        crate::textbox::load_with_stories(xml)
     }
 
     /// Return the drawing objects of the main-story paragraphs in document

@@ -10,6 +10,7 @@
 
 pub mod functions;
 pub mod text;
+mod tree;
 
 /// The largest zero-based row of an Excel 2007+ worksheet.
 pub const MAX_ROW: u32 = crate::ROWS - 1;
@@ -312,7 +313,7 @@ impl BinaryOp {
 }
 
 /// A formula expression.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum Expr {
     /// A number constant.
     Number(f64),
@@ -342,81 +343,6 @@ pub enum Expr {
     Percent(Box<Expr>),
     /// Parentheses kept as written.
     Paren(Box<Expr>),
-}
-
-impl Expr {
-    /// Calls `visit` on this node and every node below it.
-    pub fn walk(&self, visit: &mut impl FnMut(&Self)) {
-        visit(self);
-        match self {
-            Self::Call(_, arguments) => {
-                for argument in arguments {
-                    argument.walk(visit);
-                }
-            },
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                operand.walk(visit);
-            },
-            Self::Binary(_, left, right) => {
-                left.walk(visit);
-                right.walk(visit);
-            },
-            _ => {},
-        }
-    }
-
-    /// Calls `visit` mutably on every node, children first.
-    pub fn walk_mut(&mut self, visit: &mut impl FnMut(&mut Self)) {
-        match self {
-            Self::Call(_, arguments) => {
-                for argument in arguments {
-                    argument.walk_mut(visit);
-                }
-            },
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                operand.walk_mut(visit);
-            },
-            Self::Binary(_, left, right) => {
-                left.walk_mut(visit);
-                right.walk_mut(visit);
-            },
-            _ => {},
-        }
-        visit(self);
-    }
-
-    /// Rewrites areas spanning every row (or column) of the Excel 2007+
-    /// grid as whole-column (or whole-row) references.
-    #[must_use]
-    pub fn whole_lines(mut self) -> Self {
-        self.walk_mut(&mut |node| {
-            if let Self::Reference(reference) = node
-                && let Target::Area(first, last) = reference.target
-            {
-                if first.row == 0 && last.row == MAX_ROW {
-                    reference.target = Target::Columns(first, last);
-                } else if first.column == 0 && last.column == MAX_COLUMN {
-                    reference.target = Target::Rows(first, last);
-                }
-            }
-        });
-        self
-    }
-
-    /// The largest nesting depth of function calls.
-    #[must_use]
-    pub fn call_depth(&self) -> usize {
-        match self {
-            Self::Call(_, arguments) => {
-                1 + arguments.iter().map(Self::call_depth).max().unwrap_or(0)
-            },
-            Self::Unary(_, operand) | Self::Percent(operand) | Self::Paren(operand) => {
-                operand.call_depth()
-            },
-            Self::Binary(_, left, right) => left.call_depth().max(right.call_depth()),
-            _ => 0,
-        }
-    }
 }
 
 #[cfg(test)]

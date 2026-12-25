@@ -640,17 +640,7 @@ fn write_bool_attribute(xml: &mut String, name: &str, value: bool) {
 }
 
 fn escape_attribute(xml: &mut String, value: &str) {
-    for character in value.chars() {
-        match character {
-            '&' => xml.push_str("&amp;"),
-            '<' => xml.push_str("&lt;"),
-            '"' => xml.push_str("&quot;"),
-            '\t' => xml.push_str("&#x9;"),
-            '\n' => xml.push_str("&#xA;"),
-            '\r' => xml.push_str("&#xD;"),
-            _ => xml.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_string(xml, value);
 }
 
 fn wire_len(chain: &Chain, conformance: Conformance) -> Result<usize> {

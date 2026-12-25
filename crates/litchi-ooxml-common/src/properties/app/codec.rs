@@ -1,6 +1,7 @@
 //! Strict decoding, lossless splicing and canonical encoding of the
 //! extended-properties part.
 
+use litchi_core::xml::is_xml_char;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -501,11 +502,6 @@ fn lexical_len(field: Field, value: Value<'_>) -> Result<usize> {
         Value::Int(value) => Ok(value.to_string().len()),
         Value::Bool(value) => Ok(if value { 4 } else { 5 }),
     }
-}
-
-fn is_xml_char(character: char) -> bool {
-    matches!(character, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(u32::from(character), 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF)
 }
 
 /// Keep the original tag until its source offsets are known. Only the two

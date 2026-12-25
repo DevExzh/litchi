@@ -9,6 +9,10 @@ pub(crate) mod detected;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod dimensions;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod drawing;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod feature;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod fill;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -17,7 +21,7 @@ pub(crate) mod links;
 pub(crate) mod merge;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
-#[cfg(any(feature = "xlsx", feature = "ods"))]
+#[cfg(any(feature = "xlsx", feature = "ods", feature = "xls"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;

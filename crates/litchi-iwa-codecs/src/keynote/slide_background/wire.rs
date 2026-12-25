@@ -2,6 +2,7 @@ use super::{
     DecodeError, DecodeErrorKind, DecodeOptions, DecodeReport, MAX_FIELD_NUMBER,
     MIN_SIGN_EXTENDED_INT32, WireResourceLimit,
 };
+use crate::input::{take_exact, take_varint};
 
 pub(super) struct Budget {
     pub(super) fields: usize,
@@ -204,47 +205,6 @@ pub(super) fn next_field<'source>(
         value,
         canonical_key,
     }))
-}
-
-fn take_varint(input: &mut &[u8]) -> Result<(u64, bool), DecodeError> {
-    let original = *input;
-    let mut value = 0u64;
-    for index in 0..10usize {
-        let byte = *original
-            .get(index)
-            .ok_or(buffa::DecodeError::UnexpectedEof)?;
-        if index == 9 && byte > 1 {
-            return Err(buffa::DecodeError::VarintTooLong.into());
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let consumed = index + 1;
-            *input = &original[consumed..];
-            return Ok((value, canonical_varint_len(value) == consumed));
-        }
-    }
-    Err(buffa::DecodeError::VarintTooLong.into())
-}
-
-fn canonical_varint_len(mut value: u64) -> usize {
-    let mut length = 1usize;
-    while value >= 0x80 {
-        value >>= 7;
-        length += 1;
-    }
-    length
-}
-
-fn take_exact<'source>(
-    input: &mut &'source [u8],
-    length: usize,
-) -> Result<&'source [u8], DecodeError> {
-    if input.len() < length {
-        return Err(buffa::DecodeError::UnexpectedEof.into());
-    }
-    let (selected, remaining) = input.split_at(length);
-    *input = remaining;
-    Ok(selected)
 }
 
 pub(super) fn unique_bit(seen: &mut u16, bit: u8, field: &'static str) -> Result<(), DecodeError> {

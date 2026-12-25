@@ -10,7 +10,7 @@
 
 use core::{fmt, mem::size_of};
 
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
 
 #[cfg(test)]
 use std::cell::Cell as TestCell;

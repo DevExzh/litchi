@@ -11,6 +11,8 @@
 
 use litchi_core::FileFormat;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+use litchi_core::selector::column_letters;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use litchi_core::sheet::{Cell as CoreCell, CellValue, Worksheet as CoreWorksheet};
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use litchi_core::text_output::{SheetTextLayout, TextOutputOptions};
@@ -250,22 +252,6 @@ pub(crate) fn sheet_text_limit(
     )
     .with_format(format)
     .with_suggestion(STORED_CELLS_SUGGESTION)
-}
-
-/// `A`, `B`, ..., `AA` for a zero-based column.
-#[cfg(any(feature = "xlsx", feature = "xlsb"))]
-fn column_letters(mut column: u32) -> String {
-    let mut letters = Vec::new();
-    loop {
-        letters.push(char::from(
-            b'A' + u8::try_from(column % 26).unwrap_or_default(),
-        ));
-        if column < 26 {
-            break;
-        }
-        column = column / 26 - 1;
-    }
-    letters.iter().rev().collect()
 }
 
 /// Append one worksheet's dense text: `row_count` lines of `column_count`

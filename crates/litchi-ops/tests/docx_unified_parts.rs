@@ -222,6 +222,10 @@ fn numbering_definitions_instances_and_levels_round_trip() {
             property(&file, &definition, "name").as_deref(),
             Some("Dots")
         );
+        assert_eq!(
+            property(&file, "/numbering/abstractNum[@id=77]", "name").as_deref(),
+            Some("Dots")
+        );
         let raw = litchi_ops::path::raw::path("/numbering/abstractNum[@id=77]").unwrap();
         assert_eq!(
             file.get(raw).expect("raw id").view().path().to_string(),

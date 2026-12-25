@@ -406,22 +406,10 @@ pub(super) fn has_foreign_incoming(
     target: &PackURI,
     allowed: Option<(&PackURI, &str)>,
 ) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()?.is_equivalent_to(target) {
-            return Ok(true);
-        }
-    }
-    for owner in package.iter_parts() {
-        for relationship in owner.rels().iter() {
-            if !relationship.is_external()
-                && relationship.target_partname()?.is_equivalent_to(target)
-                && allowed != Some((owner.partname(), relationship.r_id()))
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
+    let exclude = allowed.map_or(litchi_opc::Exclude::None, |(owner, id)| {
+        litchi_opc::Exclude::Relationship(owner, id)
+    });
+    Ok(package.inbound(target).excluding(exclude).try_any()?)
 }
 
 fn connection_name(value: &str) -> Result<String> {

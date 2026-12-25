@@ -196,6 +196,15 @@ impl Docx {
                 ]),
             ));
         }
+        if node.kind_name().eq_ignore_ascii_case("watermark") {
+            if !matches!(parent.element_kind(), Kind::Body | Kind::Document)
+                || !matches!(placement, None | Some(Placement::End))
+            {
+                return Err(refusal("a watermark belongs to the document"));
+            }
+            let commit = self.watermark(editor, Some(node.props()), None)?;
+            return Ok((commit, Path::from_steps([Step::new("watermark")])));
+        }
         let kind = new_kind(node.kind_name())?;
         let (planned, anchor) = match (kind, parent.element_kind()) {
             (NewKind::Paragraph, Kind::Body) => {
@@ -225,21 +234,31 @@ impl Docx {
                         ));
                     },
                 };
-                // Hyperlink runs make the addressable run axis differ from
-                // the direct runs the body route counts.
-                if let Value::Paragraph {
+                let Value::Paragraph {
                     paragraph: value, ..
                 } = &parent.value
-                    && super::element::run_locations(self, value)
-                        .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
+                else {
+                    return Err(internal("a run parent has no paragraph"));
+                };
+                if super::nav::inlines(self, value).is_ok_and(|inlines| {
+                    inlines
+                        .iter()
+                        .any(|inline| matches!(inline, litchi_docx::Inline::Hyperlink(_)))
+                }) && super::element::run_locations(self, value)
+                    .is_ok_and(|locations| locations.iter().any(|location| location.len() != 1))
                 {
                     return self.add_nested(editor, &parent, kind, &node);
                 }
                 let run = new_run(node.props())?;
                 let at = run_position(self, &parent, placement.as_ref())?;
+                let ordinal = value.run_insertion_ordinal(at)?;
                 (
                     PlannedNode::Run(Box::new(run)),
-                    PlannedAnchor::Run { paragraph, at },
+                    PlannedAnchor::Run {
+                        paragraph,
+                        at,
+                        ordinal,
+                    },
                 )
             },
             (NewKind::Run, _) => {
@@ -293,11 +312,18 @@ impl Docx {
                         list,
                     )?;
                 }
-                paragraph_path(position)
+                paragraph_path(super::story::body_paragraph(self, anchor)?)
             },
-            (PlannedNode::Run(run), PlannedAnchor::Run { paragraph, at }) => {
-                let position = edit.insert_run(paragraph, at, &run)?;
-                run_path(paragraph, position)
+            (
+                PlannedNode::Run(run),
+                PlannedAnchor::Run {
+                    paragraph,
+                    at,
+                    ordinal,
+                },
+            ) => {
+                edit.insert_run(paragraph, at, &run)?;
+                super::element::path_with(&parent, Some((Kind::Run, ordinal)))
             },
             _ => return Err(internal("DOCX add plan does not match its parent")),
         };
@@ -324,6 +350,9 @@ impl Docx {
     fn remove_inner<'p>(&self, target: TargetArg<'p>, snapshot_budget: usize) -> Result<Commit> {
         let editor = self.edit_with_snapshot_budget(snapshot_budget)?;
         let nodes = self.resolve_targets(&target)?;
+        if nodes.iter().any(super::write::text_box::inside) {
+            return self.edit_box_paragraphs(editor, &nodes, None);
+        }
         // Equations, in every story.
         if !nodes.is_empty()
             && nodes
@@ -549,6 +578,7 @@ enum PlannedAnchor {
     Run {
         paragraph: Position,
         at: Option<Position>,
+        ordinal: Position,
     },
 }
 
@@ -659,15 +689,21 @@ fn insert_command_paragraphs(
 /// A new paragraph that takes no list: `listStyle` and `start` are refused
 /// (headers, footers and notes, as on `set`).
 pub(super) fn new_paragraph(props: &Props<'_>) -> Result<NewParagraph> {
-    let (paragraph, list) = new_paragraph_with_list(props)?;
-    if list.is_some() {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "list styles are not written in headers, footers and notes",
-        )
-        .with_property_wire("listStyle")
-        .with_format(FileFormat::Docx));
+    // Name each list key as given, so that a caller may leave it out.
+    if let Some((key, _)) = props.iter().find(|(key, _)| {
+        PARAGRAPH_REGISTRY
+            .lookup(key.as_str())
+            .is_some_and(|(_, entry)| super::lists::list_setter(entry.access).is_some())
+    }) {
+        return Err(property_error(
+            Error::new(
+                Code::UnsupportedProperty,
+                "a list can only start in the document body or a table cell",
+            ),
+            key,
+        ));
     }
+    let (paragraph, _) = new_paragraph_with_list(props)?;
     Ok(paragraph)
 }
 
@@ -711,7 +747,8 @@ pub(super) fn new_paragraph_with_list(
                         Ok(())
                     })
                 },
-                (Access::Add(_) | Access::SetAndAdd(Setter::Character(_)), None) => {
+                (Access::Add(_), None) => prepare_run_entry(entry, value, &mut run, &mut has_run),
+                (Access::SetAndAdd(setter), None) if setter.paragraph_run() => {
                     prepare_run_entry(entry, value, &mut run, &mut has_run)
                 },
                 _ => prepare_paragraph_entry(entry, value, &mut paragraph, &mut run, &mut has_run),
@@ -769,15 +806,17 @@ fn prepare_run_entry(
     run: &mut NewRun,
     has_run: &mut bool,
 ) -> Result<()> {
-    entry.prepare(Operation::Add, value, |setter, value| {
-        if setter.is_text() {
-            run_text(run, value)?;
-        } else {
-            setter.apply_run(run.properties_mut(), value)?;
-        }
-        *has_run = true;
-        Ok(())
-    })
+    entry
+        .prepare(Operation::Add, value, |setter, value| {
+            if setter.is_text() {
+                run_text(run, value)?;
+            } else {
+                setter.apply_run(run.properties_mut(), value)?;
+            }
+            *has_run = true;
+            Ok(())
+        })
+        .map_err(|error| super::write::foreign_value(error, entry, value))
 }
 
 fn run_text(run: &mut NewRun, value: Option<crate::value::Scalar<'_>>) -> Result<()> {

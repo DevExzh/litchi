@@ -403,24 +403,12 @@ pub(crate) fn validate_text(label: &str, value: Option<&str>, required: bool) ->
             "{label} exceeds {MAX_DATABASE_VALUE_BYTES} bytes"
         )));
     }
-    if !value.chars().all(is_xml_text_char) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(Error::InvalidFormat(format!(
             "{label} contains an XML 1.0 control character"
         )));
     }
     Ok(())
-}
-
-fn is_xml_text_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}'
-            | '\u{a}'
-            | '\u{d}'
-            | '\u{20}'..='\u{d7ff}'
-            | '\u{e000}'..='\u{fffd}'
-            | '\u{10000}'..='\u{10ffff}'
-    )
 }
 
 fn too_many(label: &str) -> Result<()> {

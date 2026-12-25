@@ -195,6 +195,8 @@ fn column_names_follow_spreadsheet_order() {
     assert_eq!(column_name(26), "AA");
     assert_eq!(column_name(701), "ZZ");
     assert_eq!(column_name(702), "AAA");
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(column_name(usize::MAX), "GKGWBYLWRXTLPP");
 }
 
 #[test]

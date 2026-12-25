@@ -7,11 +7,13 @@ use super::spec::{CellSetter, Kind};
 use super::write::{self, WriteCommit};
 use super::{Nav, Xls};
 use crate::error::{Code, Error, Result};
+pub(crate) use crate::format::workbook::runs::RUN_WRITE_TABLE as TABLE;
+use crate::format::workbook::runs::RunSetter as K;
 use crate::node::{Value, spec::PropSpec};
-use crate::registry::{Access, Alias, Constraint, Entry, Operation, Table};
+use crate::registry::{Access, Constraint, Operation};
 use crate::transaction::SemanticLimits;
-use crate::value::{Color, ColorContext, Length, LengthSpec, Scalar, ValueType};
-use crate::{NewNode, Placement, Props};
+use crate::value::{Color, Length, Scalar};
+use crate::{NewNode, Placement, PropValue, Props};
 use litchi_core::Position;
 use litchi_core::selector::{CellRef, Path, Predicate, Step};
 use litchi_core::sheet::CellValue;
@@ -20,58 +22,22 @@ use litchi_xls::sheet_features::edit::{CellAppearance, FontChange, RunEdit};
 use litchi_xls::{Font, FontEscapement};
 use std::borrow::Cow;
 
-const fn prop(name: &'static str, ty: ValueType) -> Entry<&'static str> {
-    Entry {
-        spec: PropSpec::new(name, ty),
-        access: Access::SetAndAdd(name),
-        constraint: Constraint::None,
-        clear: matches!(ty, ValueType::Bool),
-    }
-}
+mod cell;
+pub(crate) use cell::ReplayFonts;
+pub(super) use cell::{Runs, json, publish};
 
-pub(crate) const TABLE: Table<&str, 8, 7> = Table::new(
-    [
-        prop("text", ValueType::Text),
-        prop("bold", ValueType::Bool),
-        prop("italic", ValueType::Bool),
-        prop("superscript", ValueType::Bool),
-        prop("subscript", ValueType::Bool),
-        prop("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-        prop("color", ValueType::Color(ColorContext::Spreadsheet)),
-        prop("font", ValueType::Text),
-    ],
-    [
-        Alias {
-            name: "font.bold",
-            entry: 1,
-        },
-        Alias {
-            name: "font.italic",
-            entry: 2,
-        },
-        Alias {
-            name: "font.size",
-            entry: 5,
-        },
-        Alias {
-            name: "fontsize",
-            entry: 5,
-        },
-        Alias {
-            name: "font.color",
-            entry: 6,
-        },
-        Alias {
-            name: "font.name",
-            entry: 7,
-        },
-        Alias {
-            name: "fontname",
-            entry: 7,
-        },
-    ],
-);
-pub(super) const PROPS: &[PropSpec] = &TABLE.readable();
+// BIFF exposes text as a property as well as the node text and allows
+// font heights through 8191 twips.
+pub(super) static PROPS: &[PropSpec] = &{
+    let mut props = TABLE.readable();
+    props[K::Text as usize].access.get = true;
+    props[K::Size as usize].admission.constraint = Constraint::None;
+    props[K::Size as usize].admission.clear = false;
+    props[K::Font as usize].admission.clear = false;
+    props[K::Font as usize].admission.constraint = Constraint::None;
+    props[K::Color as usize].admission.clear = false;
+    props
+};
 
 #[derive(Clone)]
 pub(crate) struct Run {
@@ -87,26 +53,32 @@ impl Run {
     }
 
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
-        let key = PROPS.get(index)?.name;
-        if key == "text" {
+        let Access::SetAndAdd(key) = TABLE.access(index)? else {
+            return None;
+        };
+        if key == K::Text {
             return Some(Value::Text(Cow::Borrowed(&self.text)));
         }
-        let f = self.font.as_ref()?;
-        Some(match key {
-            "bold" => return f.is_bold().then_some(Value::Bool(true)),
-            "italic" => return f.is_italic().then_some(Value::Bool(true)),
-            "superscript" => {
-                return (f.escapement() == FontEscapement::Superscript)
-                    .then_some(Value::Bool(true));
-            },
-            "subscript" => {
-                return (f.escapement() == FontEscapement::Subscript).then_some(Value::Bool(true));
-            },
-            "font" => Value::Text(Cow::Borrowed(f.name())),
-            "size" => Value::Length(Length::from_emu(i64::from(f.height_twips()) * 635)),
-            "color" => Value::Color(self.color?),
-            _ => return None,
-        })
+        font_value(self.font.as_ref()?, self.color, key)
+    }
+}
+
+fn font_value(f: &Font, color: Option<Color>, key: K) -> Option<Value<'_>> {
+    match key {
+        K::Text => None,
+        K::Bold => f.is_bold().then_some(Value::Bool(true)),
+        K::Italic => f.is_italic().then_some(Value::Bool(true)),
+        K::Strike => f.is_struck_out().then_some(Value::Bool(true)),
+        K::Underline => super::style::underline(f.underline()),
+        K::Superscript => {
+            (f.escapement() == FontEscapement::Superscript).then_some(Value::Bool(true))
+        },
+        K::Subscript => (f.escapement() == FontEscapement::Subscript).then_some(Value::Bool(true)),
+        K::Font => Some(Value::Text(Cow::Borrowed(f.name()))),
+        K::Size => Some(Value::Length(Length::from_emu(
+            i64::from(f.height_twips()) * 635,
+        ))),
+        K::Color => color.map(Value::Color),
     }
 }
 
@@ -117,9 +89,18 @@ pub(super) fn spans<'a>(node: &'a Node<'_>) -> Result<Vec<(&'a str, u16)>> {
     let CellValue::String(text) = cell.value else {
         return Ok(Vec::new());
     };
-    let book = node.file().owner();
+    cell_spans(node.file(), cell, text)
+}
+
+fn cell_spans<'a>(
+    file: &Xls,
+    cell: super::node::CellFields<'_>,
+    text: &'a str,
+) -> Result<Vec<(&'a str, u16)>> {
+    let book = file.owner();
     if let Some(source) = book.source_workbook() {
-        return Ok(source.shared_string_runs(cell.sst, text, cell.xf)?);
+        // The node checks the source at the end of the enclosing read.
+        return Ok(source.retained_string_runs(cell.sst, text, cell.xf)?);
     }
     let reader = book.reader_ref()?;
     let Some(props) = reader
@@ -173,49 +154,83 @@ fn admit(
 ) -> Result<(Option<String>, FontChange)> {
     let mut text = None;
     let mut change = CellAppearance::default();
+    let mut seen = [false; 10];
     for (key, value) in props.iter() {
-        let (_, entry) = TABLE.resolve(key.as_str())?;
-        if entry.spec.name == "size" && !write::exact_font_size(value) {
+        let name = key.as_str();
+        let (i, entry) = TABLE
+            .resolve(name)
+            .map_err(|e| e.with_property_wire(name))?;
+        let mut entry = *entry;
+        entry.constraint = PROPS[i].admission.constraint;
+        entry.clear = PROPS[i].admission.clear;
+        if !entry.clear && i != K::Text as usize && matches!(value, PropValue::Null) {
             return Err(Error::new(
-                Code::InvalidValue,
-                "XLS size must be in whole twips",
-            ));
+                Code::UnsupportedProperty,
+                "an XLS run needs an explicit font value",
+            )
+            .with_property_wire(name));
         }
-        entry.prepare(op, value, |key, scalar| {
-            let scalar = scalar.unwrap_or(Scalar::Bool(false));
-            let setter = match (key, &scalar) {
-                ("text", Scalar::Text(s)) if text.is_none() => {
-                    write::validate_cell_text(s)?;
-                    text = Some((*s).to_owned());
-                    return Ok(());
-                },
-                ("superscript" | "subscript", Scalar::Bool(on))
-                    if change.font.escapement.is_none() =>
+        entry
+            .prepare(op, value, |key, scalar| {
+                if std::mem::replace(&mut seen[i], true)
+                    || seen[K::Superscript as usize] && seen[K::Subscript as usize]
                 {
-                    change.font.escapement = Some(if !on {
-                        FontEscapement::Normal
-                    } else if key == "superscript" {
-                        FontEscapement::Superscript
-                    } else {
-                        FontEscapement::Subscript
-                    });
-                    return Ok(());
-                },
-                ("bold", _) => CellSetter::Bold,
-                ("italic", _) => CellSetter::Italic,
-                ("size", _) => CellSetter::FontSize,
-                ("color", _) => CellSetter::FontColor,
-                ("font", _) => CellSetter::FontName,
-                _ => {
                     return Err(Error::new(
-                        Code::InvalidArgument,
+                        Code::UnsupportedProperty,
                         "duplicate or conflicting XLS run properties",
-                    )
-                    .with_property_wire(key));
-                },
-            };
-            write::stage_format(&mut change, setter, Some(scalar))
-        })?;
+                    ));
+                }
+                let setter = match key {
+                    K::Text => {
+                        let Some(Scalar::Text(s)) = scalar else {
+                            return Err(Error::new(Code::InvalidValue, "a run needs text"));
+                        };
+                        if s.is_empty() {
+                            return Err(Error::new(Code::InvalidValue, "a BIFF8 run needs nonempty text"));
+                        }
+                        write::validate_cell_text(s)?;
+                        text = Some(s.to_owned());
+                        return Ok(());
+                    },
+                    K::Superscript => CellSetter::Superscript,
+                    K::Subscript => CellSetter::Subscript,
+                    K::Bold => CellSetter::Bold,
+                    K::Italic => CellSetter::Italic,
+                    K::Strike => CellSetter::Strike,
+                    K::Underline => CellSetter::Underline,
+                    K::Size if !write::exact_font_size(value) => {
+                        let code = match scalar {
+                            Some(Scalar::Length(n)) if (1.0..=409.55).contains(&n.points()) => {
+                                Code::UnsupportedProperty
+                            },
+                            _ => Code::InvalidValue,
+                        };
+                        return Err(Error::new(code, "XLS size must be in whole twips"));
+                    },
+                    K::Size => CellSetter::FontSize,
+                    K::Color if super::style::rgb(scalar).is_none() => {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "an XLS run needs a palette color",
+                        ));
+                    },
+                    K::Color => CellSetter::FontColor,
+                    K::Font if matches!(scalar, Some(Scalar::Text(s)) if s.encode_utf16().count() > 31) => {
+                        return Err(Error::new(
+                            Code::UnsupportedProperty,
+                            "an XLS font name holds at most 31 UTF-16 units",
+                        ));
+                    },
+                    K::Font => CellSetter::FontName,
+                };
+                let value = match scalar {
+                    Some(Scalar::Token("none")) | None if key == K::Underline => None,
+                    None => Some(Scalar::Bool(false)),
+                    _ => scalar,
+                };
+                write::stage_format(&mut change, setter, value)
+            })
+            .map_err(|e| e.with_property_wire(name))?;
     }
     let bytes = size_of::<Run>()
         + text.as_ref().map_or(0, String::len)
@@ -224,6 +239,30 @@ fn admit(
         return Err(write::staged_limit(bytes, limits.max_staged_bytes()));
     }
     Ok((text, change.font))
+}
+
+fn refusal(err: litchi_xls::sheet_features::edit::Error, props: &Props<'_>) -> Error {
+    let error = native(err);
+    let failed = if error.message().contains("font color is outside") {
+        Some(K::Color)
+    } else if error.message().contains("phonetic text") {
+        Some(K::Text)
+    } else {
+        None
+    };
+    if let Some((key, _)) = props.iter().find(|(k, _)| {
+        let Some((i, _)) = TABLE.lookup(k.as_str()) else {
+            return false;
+        };
+        match failed {
+            Some(key) => i == key as usize,
+            None => error.code() == Code::UnsupportedCapability && i != K::Text as usize,
+        }
+    }) {
+        return Error::new(Code::UnsupportedProperty, error.message().to_owned())
+            .with_property_wire(key.as_str());
+    }
+    error
 }
 
 pub(super) fn set(
@@ -245,7 +284,7 @@ pub(super) fn set(
             font: &font,
         },
     )
-    .map_err(native)?;
+    .map_err(|e| refusal(e, props))?;
     file.publish_features(edit.commit().map_err(native)?, limits)
 }
 
@@ -299,7 +338,7 @@ pub(super) fn add(
                 font: &font,
             },
         )
-        .map_err(native)?;
+        .map_err(|e| refusal(e, node.props()))?;
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet))),
         Step::new(cell.label().as_str().to_owned()),

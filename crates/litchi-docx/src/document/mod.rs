@@ -65,8 +65,8 @@ pub mod substitute {
 /// applies [`fields::Update`]s planned over it. Nothing is evaluated here.
 pub mod fields {
     pub use super::transaction::fields::{
-        Bookmark, Field, Fields, FormChange, FormField, FormRefusal, Outcome, Paragraph, TocEntry,
-        Update,
+        Bookmark, Field, FieldOptions, Fields, FormChange, FormField, FormRefusal, Outcome,
+        Paragraph, TocEntry, Update,
     };
 }
 
@@ -75,7 +75,7 @@ pub(crate) use owned::story_parts_of;
 pub use owned::{
     CommentChange, Commit, Edit, HyperlinkTarget, NewChart, NewComment, NewNote, NewPicture,
     NewSmartArt, NewStory, NoteFormat, NoteKind, ParagraphAppends, PictureChange, SmartArtParts,
-    StoryTarget, chart_workbook,
+    StoryTarget, WatermarkEdit, WatermarkShape, chart_workbook,
 };
 #[cfg(feature = "equation")]
 pub use owned::{EquationContent, EquationSource};

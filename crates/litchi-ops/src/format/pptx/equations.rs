@@ -527,9 +527,10 @@ impl Pptx {
         };
         bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let available = limits.with_staged_budget(limits.max_staged_bytes() - geometry);
-        let request = Request::for_add(super::spec::Kind::Equation, node.props(), &available)?;
+        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "equation"))?;
+        let request = Request::for_add(super::spec::Kind::Equation, &props, &available)?;
         let input = input(
-            node.props(),
+            &props,
             Operation::Add,
             &request.limits(Owner::Body, &available),
         )?;
@@ -637,7 +638,11 @@ impl Pptx {
             return Ok(None);
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let input = input(props, Operation::Set, limits)?;
+        let input = input(
+            crate::format::equation::inputs(props, cfg!(feature = "equation"))?.as_ref(),
+            Operation::Set,
+            limits,
+        )?;
         let Some(content) = input.content.as_ref() else {
             return Err(error(
                 Code::InvalidArgument,

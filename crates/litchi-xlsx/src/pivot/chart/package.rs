@@ -11,6 +11,7 @@ use crate::pivot::{PivotTable, read_pivot_tables};
 use crate::raw::parse_catalog;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, PackURI, Part};
+use litchi_sheet::names::split_pivot_source_name;
 
 use super::codec::{parse_binding, xml_error};
 
@@ -191,7 +192,7 @@ fn resolve_table<'a>(
     sheet: &crate::raw::Sheet,
     tables: &'a [PivotTable],
 ) -> Result<&'a PivotTable> {
-    let (sheet_prefix, table_name) = split_source_name(&source.name);
+    let (sheet_prefix, table_name) = split_pivot_source_name(&source.name);
     if table_name.is_empty() {
         return Err(invalid(format!(
             "pivot chart '{chart_uri}' has an empty pivot-table name"
@@ -230,34 +231,8 @@ fn resolve_table<'a>(
     }
 }
 
-/// Split a `c:pivotSource` name into its optional sheet qualifier and the
-/// pivot-table name, stripping any `[workbook]` prefix and sheet quoting.
-pub(crate) fn split_source_name(name: &str) -> (Option<String>, String) {
-    let Some(bang) = name.rfind('!') else {
-        return (None, name.to_string());
-    };
-    let mut sheet = &name[..bang];
-    if let Some(rest) = sheet.strip_prefix('[')
-        && let Some(end) = rest.find(']')
-    {
-        sheet = &rest[end + 1..];
-    }
-    (
-        Some(unquote_sheet_name(sheet)),
-        name[bang + 1..].to_string(),
-    )
-}
-
-fn unquote_sheet_name(sheet: &str) -> String {
-    if sheet.len() >= 2 && sheet.starts_with('\'') && sheet.ends_with('\'') {
-        sheet[1..sheet.len() - 1].replace("''", "'")
-    } else {
-        sheet.to_string()
-    }
-}
-
 /// Quote a sheet name for use in a qualified pivot-source reference,
-/// doubling embedded single quotes (the inverse of `unquote_sheet_name`).
+/// doubling embedded single quotes.
 #[cfg(test)]
 fn quote_sheet_name(sheet: &str) -> String {
     let needs_quotes = sheet.is_empty()
@@ -282,7 +257,7 @@ pub(crate) fn resolve_source_name(
     host_sheet_name: &str,
     pivot_tables: &[(String, String)],
 ) -> Result<String> {
-    let (sheet_prefix, table_name) = split_source_name(source_name);
+    let (sheet_prefix, table_name) = split_pivot_source_name(source_name);
     if table_name.is_empty() {
         return Err(invalid(
             "authored pivot chart has an empty pivot-table name",

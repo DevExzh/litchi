@@ -1330,10 +1330,7 @@ fn adapter_defaults_and_bugs_never_panic() {
 #[test]
 fn ordinary_paths_use_semantic_names_and_raw_paths_opt_into_native_ids() {
     let nav = Fake::<Word>::new();
-    for text in [
-        "/body/p[@paraId=1A2B3C4D]",
-        "/numbering/abstractNum[1]/level[@ilvl=0]",
-    ] {
+    for text in ["/body/p[@textId=77AA0001]", "/body/sdt[@sdtId=1]"] {
         let error = resolve::get(&nav, &PathArg::parse(text).unwrap()).unwrap_err();
         assert_eq!(error.code(), Code::InvalidPath);
         assert!(error.message().contains("raw"));

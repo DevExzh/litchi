@@ -8,6 +8,7 @@
 //! streams itself.
 
 mod add_shape;
+pub(crate) mod add_slide;
 mod chart;
 mod presentation;
 mod ruler;
@@ -15,7 +16,7 @@ use add_shape::add_shape;
 use presentation::{dimension_plan, master_id};
 use ruler::ruler_plans;
 pub(crate) mod coalesce;
-mod elements;
+pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(super) mod picture;
@@ -788,64 +789,7 @@ pub(crate) fn add_with_limits(
         },
     );
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
-    let mut name = None;
-    let mut duplicate = None;
-    for (key, value) in node.props().iter() {
-        if key.eq_ignore_ascii_case("duplicateFrom") {
-            if node.props().len() != 1 {
-                return Err(invalid_geometry(
-                    "use duplicateFrom alone, without a slide name or layout",
-                ));
-            }
-            let (_, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str())?;
-            duplicate = Some(
-                entry
-                    .prepare(Operation::Add, value, |_, scalar| {
-                        let Some(Scalar::Int(n)) = scalar else {
-                            return Err(invalid_geometry(
-                                "expected a one-based source slide number",
-                            ));
-                        };
-                        Ok(Position::new(usize::try_from(n - 1).map_err(|_| {
-                            invalid_geometry("invalid source slide number")
-                        })?))
-                    })
-                    .map_err(|e| e.with_format(FileFormat::Ppt))?,
-            );
-            continue;
-        }
-        if key.eq_ignore_ascii_case("name") {
-            if name.is_some() {
-                return Err(invalid_geometry("duplicate slide name"));
-            }
-            name = Some(
-                value
-                    .as_text()
-                    .ok_or_else(|| invalid_geometry("expected a slide name"))?,
-            );
-            continue;
-        }
-        if !key.as_str().eq_ignore_ascii_case("layout") {
-            return Err(Error::new(
-                Code::UnsupportedProperty,
-                "a new PPT slide accepts layout and name, or duplicateFrom",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire(key.as_str().to_owned()));
-        }
-        if !value
-            .as_text()
-            .is_some_and(|layout| layout.eq_ignore_ascii_case("blank"))
-        {
-            return Err(Error::new(
-                Code::UnsupportedCapability,
-                "PPT slide insertion creates blank-layout slides only",
-            )
-            .with_format(FileFormat::Ppt)
-            .with_property_wire("layout")
-            .with_suggestion("use layout \"blank\" and add content with later edits"));
-        }
-    }
+    let slide = add_slide::Slide::parse(node.props())?;
     let count = file.slide_count()?;
     let position = match node.placement() {
         None | Some(Placement::End) => count,
@@ -872,22 +816,18 @@ pub(crate) fn add_with_limits(
             "the PPT slide insertion position is outside the presentation",
         ));
     }
-    let native = stage_structural(file, 1, limits, move |edit| {
-        if let Some(source) = duplicate {
-            edit.duplicate_slide(source, Position::new(position))
-        } else if let Some(name) = name {
-            edit.insert_named_slide(Position::new(position), name)
-        } else {
-            edit.insert_slide(Position::new(position))
-        }
-    })?;
+    let native = stage_structural(file, 1, limits, |edit| {
+        slide.insert(edit, Position::new(position))
+    })
+    .map_err(|e| text::authored_key(e, node.props()))?;
     file.check_source_for_write()?;
     let commit = finish_commit(file, native, limits)?;
-    Ok((
-        commit,
-        crate::path::Path::from_steps([crate::path::Step::new("slide")
-            .with(crate::path::Predicate::Index(Position::new(position)))]),
-    ))
+    Ok((commit, slide_path(position)))
+}
+
+pub(crate) fn slide_path(position: usize) -> crate::path::Path<'static> {
+    crate::path::Path::from_steps([crate::path::Step::new("slide")
+        .with(crate::path::Predicate::Index(Position::new(position)))])
 }
 
 /// Move one slide to a final sibling position or relative to another slide.
@@ -1586,9 +1526,13 @@ fn build_plans(
         }
         let values = admit_slide_props(&nodes, props, limits)?;
         if values.title.is_some() && props.len() != 1 {
-            return Err(unsupported_target(
+            let error = Error::new(
+                Code::UnsupportedProperty,
                 "set the slide title separately from slide settings",
-            ));
+            )
+            .with_format(FileFormat::Ppt)
+            .with_property_wire("title");
+            return Err(text::authored_key(error, props));
         }
         let per_target = values
             .notes
@@ -1939,10 +1883,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
                 ShapeSetter::Border(edge) => {
-                    values.drawing.push(
-                        super::styles::border(edge, value)
-                            .map_err(|e| e.with_property_wire(entry.spec.name))?,
-                    );
+                    values.drawing.push(super::styles::border(edge, value)?);
                     Ok(())
                 },
                 ShapeSetter::Drawing => {
@@ -1955,7 +1896,6 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         value,
                         limits.max_staged_bytes(),
                     )
-                    .map_err(|e| e.with_property_wire(entry.spec.name))
                 },
                 ShapeSetter::Text => {
                     let text = match value {
@@ -1998,7 +1938,11 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     for change in &values.drawing {
         use litchi_ppt::slide_order::DrawingChange;
@@ -2125,7 +2069,7 @@ fn admit_slide_props(
                     value,
                     limits.max_staged_bytes(),
                 ),
-                SlideSetter::DuplicateFrom => {
+                SlideSetter::Body | SlideSetter::DuplicateFrom => {
                     return Err(invalid_geometry("duplicateFrom requires slide insertion"));
                 },
                 SlideSetter::Layout => {

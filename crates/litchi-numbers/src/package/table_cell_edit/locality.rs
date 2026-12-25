@@ -5,6 +5,7 @@
 //! changed only the IWA messages it planned to change without materialising a
 //! second catalogue, a member-name map, or an object-location set.
 
+use litchi_iwa_archive::locality::zip_local_header_length;
 use litchi_iwa_archive::{ComponentCatalog, SourceCatalog, package::Entry};
 use litchi_iwa_core::{Archive, ArchiveObject, MessageInfo, RawMessage};
 
@@ -1028,18 +1029,6 @@ fn selected_local_record_preserved(
         limits,
         report,
     )
-}
-
-fn zip_local_header_length(record: &[u8]) -> Option<usize> {
-    if record.get(..4)? != b"PK\x03\x04" {
-        return None;
-    }
-    let name = usize::from(u16::from_le_bytes(record.get(26..28)?.try_into().ok()?));
-    let extra = usize::from(u16::from_le_bytes(record.get(28..30)?.try_into().ok()?));
-    30usize
-        .checked_add(name)?
-        .checked_add(extra)
-        .filter(|length| *length <= record.len())
 }
 
 fn selected_local_suffix_preserved(

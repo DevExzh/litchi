@@ -295,21 +295,7 @@ impl Package {
         let Some(target) = target else {
             return Ok(());
         };
-        let package_reference = self.opc.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|part| &part == target)
-        });
-        let part_reference = self.opc.iter_parts().any(|part| {
-            part.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|part| &part == target)
-            })
-        });
-        if !package_reference && !part_reference {
+        if !self.opc.inbound(target).any() {
             self.opc.remove_part(target);
         }
         Ok(())

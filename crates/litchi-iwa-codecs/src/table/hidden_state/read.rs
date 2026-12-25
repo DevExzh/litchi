@@ -9,8 +9,8 @@ use super::{
     parse_hidden_state_formula_owner, parse_owner, parse_row_state, parse_table_info,
     parse_table_model, validate_input,
 };
+use crate::table::cells::{dependency, storage};
 use crate::table::physical_sort;
-use litchi_iwa_protos as proto;
 
 /// Decode a table-info hidden-state projection.
 pub fn decode_table_info(
@@ -178,7 +178,7 @@ pub fn decode_formula_owner_dependencies_with_report(
     // this bounded identity pass so a Pages router cannot silently fall back
     // to a complete generated message for ownership discovery.
     let (_dependency_snapshot, dependency_report) =
-        proto::numbers_table_cell_dependency_codec::decode_formula_owner_dependencies_with_report(
+        dependency::decode_formula_owner_dependencies_with_report(
             source,
             dependency_options(options),
         )
@@ -228,10 +228,8 @@ pub fn decode_filter_set_with_report(
     Ok((parsed, budget.report(source.len(), source.len())))
 }
 
-fn dependency_options(
-    options: DecodeOptions,
-) -> proto::numbers_table_cell_storage_codec::DecodeOptions {
-    proto::numbers_table_cell_storage_codec::DecodeOptions::new(
+fn dependency_options(options: DecodeOptions) -> storage::DecodeOptions {
+    storage::DecodeOptions::new(
         options.max_input_bytes,
         options.max_fields,
         options.max_work_bytes,
@@ -241,41 +239,33 @@ fn dependency_options(
     )
 }
 
-fn map_dependency_error(
-    error: proto::numbers_table_cell_dependency_codec::DecodeError,
-) -> DecodeError {
+fn map_dependency_error(error: dependency::DecodeError) -> DecodeError {
     let Some(limit) = error.resource_limit() else {
         return DecodeError::invalid("formula-dependency strict codec rejected payload");
     };
     match limit {
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Bytes { observed, maximum } => {
+        dependency::DecodeLimit::Bytes { observed, maximum } => {
             DecodeError::limit(DecodeLimit::InputBytes { observed, maximum })
         },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::References {
-            observed,
-            maximum,
-        } => DecodeError::limit(DecodeLimit::States { observed, maximum }),
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Text { observed, maximum } => {
+        dependency::DecodeLimit::References { observed, maximum } => {
+            DecodeError::limit(DecodeLimit::States { observed, maximum })
+        },
+        dependency::DecodeLimit::Text { observed, maximum } => {
             DecodeError::limit(DecodeLimit::RetainedBytes { observed, maximum })
         },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Fields { observed, maximum } => {
+        dependency::DecodeLimit::Fields { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Fields { observed, maximum })
         },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Work { observed, maximum } => {
+        dependency::DecodeLimit::Work { observed, maximum } => {
             DecodeError::limit(DecodeLimit::WorkBytes { observed, maximum })
         },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Nesting { observed, maximum } => {
+        dependency::DecodeLimit::Nesting { observed, maximum } => {
             DecodeError::limit(DecodeLimit::Nesting { observed, maximum })
         },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Allocation { requested } => {
-            DecodeError::allocation(requested)
-        },
-        proto::numbers_table_cell_dependency_codec::DecodeLimit::Retained { observed, maximum } => {
+        dependency::DecodeLimit::Allocation { requested } => DecodeError::allocation(requested),
+        dependency::DecodeLimit::Retained { observed, maximum } => {
             DecodeError::limit(DecodeLimit::RetainedBytes { observed, maximum })
         },
-        // The dependency limit is non-exhaustive outside the schema crate.
-        // Map new variants explicitly when the dependency codec moves here.
-        _ => DecodeError::invalid("formula-dependency strict codec rejected payload"),
     }
 }
 

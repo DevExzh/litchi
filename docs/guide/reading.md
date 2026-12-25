@@ -197,7 +197,9 @@ and explicit line break. To read just the first paragraph, append
 
 `Issues` works for every format with a structural validator (OOXML, the legacy
 binary formats, RTF and OpenDocument) and fails with `unsupported_capability`
-for iWork. Litchi does not render documents: the `Forms`, `Html`, `Svg`,
+for iWork. `Forms` lists the legacy form fields of DOC and DOCX files, and the
+content controls of DOCX files, with their paths, names and values. Other
+formats refuse it. Litchi does not render documents: the `Html`, `Svg`,
 `Screenshot` and `Pdf` modes exist so that requests for them fail with
 `unsupported_capability`.
 
@@ -275,7 +277,7 @@ verbs (`set`, `add`, `remove`, `move_to`, `swap`, transactions, batches,
 | Refresh | DOC, DOCX, ODT, OTH, ODM, PPTX, ODP, XLS, XLSX, XLSB |
 | CSV/TSV import | XLS, XLSX, XLSB, ODS |
 | Formula evaluation | XLS, XLSX, XLSB |
-| Dump as a batch | DOC, DOCX, RTF, ODT, PPTX, XLS, XLSX, XLSB, ODS |
+| Dump as a batch | DOC, DOCX, RTF, ODT, PPT, PPTX, XLS, XLSX, XLSB, ODS |
 | Raw part reads | DOCX, PPTX, XLSX, XLSB, packaged OpenDocument |
 | Raw part writes (`raw_set`, `add_part`) | DOCX, PPTX, XLSX, XLSB |
 | Package validation | every format except Pages, Keynote and Numbers |

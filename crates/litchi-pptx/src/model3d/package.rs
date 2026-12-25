@@ -555,39 +555,17 @@ fn cleanup_relationship(
         .rels_mut()
         .remove(relationship_id);
     if let Some(target) = target
-        && !has_inbound(package, &target, source_name, relationship_id)?
+        && !package
+            .inbound(&target)
+            .excluding(litchi_opc::Exclude::Relationship(
+                source_name,
+                relationship_id,
+            ))
+            .try_any()?
     {
         package.remove_part(&target);
     }
     Ok(())
-}
-
-fn has_inbound(
-    package: &OpcPackage,
-    target: &PackURI,
-    selected_source: &PackURI,
-    selected_relationship: &str,
-) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() && relationship.target_partname()?.is_equivalent_to(target) {
-            return Ok(true);
-        }
-    }
-    for source in package.iter_parts() {
-        for relationship in source.rels().iter() {
-            if source.partname().is_equivalent_to(selected_source)
-                && relationship.r_id() == selected_relationship
-            {
-                continue;
-            }
-            if !relationship.is_external()
-                && relationship.target_partname()?.is_equivalent_to(target)
-            {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn invalid(message: impl Into<String>) -> Error {

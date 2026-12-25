@@ -10,15 +10,10 @@ use core::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../scalar.rs"]
-mod scalar;
-use scalar::{canonical_bool, encoded_varint_len};
+use crate::scalar::canonical_bool;
 #[path = "../reference.rs"]
 mod reference;
 use reference::canonical_int32;
-#[path = "strict_input.rs"]
-mod input;
-use input::{take, take_varint};
 
 use litchi_iwa_protos::buffa_numbers_sheet_order_generated::LitchiIwaProjection as reference_projection;
 use litchi_iwa_protos::buffa_numbers_table_title_generated::LitchiIwaProjection as title_projection;
@@ -301,7 +296,8 @@ fn strict_root<'source>(
                 if snapshot.table_name_enabled.is_some() {
                     return Err(DecodeError::invalid());
                 }
-                snapshot.table_name_enabled = Some(canonical_bool(field.varint()?)?);
+                snapshot.table_name_enabled =
+                    Some(canonical_bool(field.varint()?).ok_or_else(DecodeError::invalid)?);
             },
             TABLE_NAME_STYLE_FIELD => {
                 if table_name_style.is_some() {
@@ -335,7 +331,8 @@ fn strict_root<'source>(
                 if snapshot.table_name_border_enabled.is_some() {
                     return Err(DecodeError::invalid());
                 }
-                snapshot.table_name_border_enabled = Some(canonical_bool(field.varint()?)?);
+                snapshot.table_name_border_enabled =
+                    Some(canonical_bool(field.varint()?).ok_or_else(DecodeError::invalid)?);
             },
             _ => {},
         }
@@ -378,7 +375,8 @@ fn strict_reference(
                 if deprecated_is_external.is_some() {
                     return Err(DecodeError::invalid());
                 }
-                deprecated_is_external = Some(canonical_bool(field.varint()?)?);
+                deprecated_is_external =
+                    Some(canonical_bool(field.varint()?).ok_or_else(DecodeError::invalid)?);
             },
             _ => {},
         }
@@ -490,23 +488,30 @@ fn parse_field<'source>(
     }
     budget.observe_depth(depth)?;
     budget.charge_field()?;
-    let tag = take_varint(source)?;
+    let tag = crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?;
     let number = u32::try_from(tag >> 3).map_err(|_conversion| DecodeError::invalid())?;
     let wire_type = u8::try_from(tag & 7).map_err(|_conversion| DecodeError::invalid())?;
     if number == 0 || number > MAX_FIELD_NUMBER {
         return Err(DecodeError::invalid());
     }
     let value = match wire_type {
-        0 => StrictValue::Varint(take_varint(source)?),
+        0 => StrictValue::Varint(
+            crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?,
+        ),
         1 => StrictValue::Fixed64(u64::from_le_bytes(
-            take(source, 8)?
+            crate::input::take_exact(source, 8)
+                .map_err(|_| DecodeError::invalid())?
                 .try_into()
                 .map_err(|_length| DecodeError::invalid())?,
         )),
         2 => {
-            let length = usize::try_from(take_varint(source)?)
-                .map_err(|_conversion| DecodeError::invalid())?;
-            StrictValue::LengthDelimited(take(source, length)?)
+            let length = usize::try_from(
+                crate::input::take_canonical_varint(source).ok_or_else(DecodeError::invalid)?,
+            )
+            .map_err(|_conversion| DecodeError::invalid())?;
+            StrictValue::LengthDelimited(
+                crate::input::take_exact(source, length).map_err(|_| DecodeError::invalid())?,
+            )
         },
         3 => {
             let child_depth = depth.checked_add(1).ok_or_else(DecodeError::invalid)?;
@@ -515,7 +520,7 @@ fn parse_field<'source>(
         },
         4 => return Ok(Some(ParseItem::EndGroup(number))),
         5 => {
-            take(source, 4)?;
+            crate::input::take_exact(source, 4).map_err(|_| DecodeError::invalid())?;
             StrictValue::Fixed32
         },
         _ => return Err(DecodeError::invalid()),

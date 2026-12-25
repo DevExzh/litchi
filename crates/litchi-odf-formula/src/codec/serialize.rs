@@ -173,19 +173,5 @@ fn escape_text(text: &str, output: &mut String) {
 }
 
 fn escape_attribute(value: &str, output: &mut String) {
-    for character in value.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            '"' => output.push_str("&quot;"),
-            // Attribute values are normalized on parse; keep serialization
-            // stable by escaping literal whitespace that XML attribute-value
-            // normalization would otherwise collapse on re-read.
-            '\t' => output.push_str("&#x9;"),
-            '\n' => output.push_str("&#xA;"),
-            '\r' => output.push_str("&#xD;"),
-            _ => output.push(character),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::WITH_GREATER_THAN.write_string(output, value);
 }

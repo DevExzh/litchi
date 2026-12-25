@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_iwa_archive::package::{EntryEdit, ExactArtifacts};
+use litchi_iwa_codecs::table::dimension as codec;
 use litchi_iwa_codecs::table::info as table_info_codec;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
@@ -22,7 +23,7 @@ use litchi_iwa_core::{
     Archive, ArchiveObject, ArchiveReferenceKind, ArchiveReferenceOccurrence,
     ArchiveReferencePolicy, ArchiveReferenceVisitor, FieldType, RawMessage, SnappyStream,
 };
-use litchi_iwa_protos::{package_metadata_codec, table_dimension_codec as codec};
+use litchi_iwa_protos::package_metadata_codec;
 use thiserror::Error as ThisError;
 
 use super::slide_table_core::{MetadataTarget, StrictPackageMetadataVisitor};

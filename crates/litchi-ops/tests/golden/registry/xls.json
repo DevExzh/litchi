@@ -430,6 +430,13 @@
           "set": true,
           "get": true
         },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "clearable": true,
@@ -948,6 +955,12 @@
           "set": true,
           "get": true
         },
+        "runs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -1104,6 +1117,45 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "font.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.horizontal": {
+          "type": "enum",
+          "values": [
+            "general",
+            "left",
+            "center",
+            "right",
+            "fill",
+            "justify",
+            "centerContinuous",
+            "distributed"
+          ],
+          "valueAliases": {
+            "centeracrossselection": "centerContinuous"
+          },
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -1633,6 +1685,72 @@
           "get": true
         },
         "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend.overlay": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "chartFill": {
+          "type": "string",
+          "aliases": [
+            "chartareafill"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "plotFill": {
+          "type": "string",
+          "aliases": [
+            "plotareafill"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapdepth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstSliceAngle": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "explosion": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "holeSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bubbleScale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dispBlanksAs": {
           "type": "string",
           "add": false,
           "set": true,
@@ -2492,14 +2610,15 @@
         },
         "criteria0": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": false,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLS auto-filter column criteria",
-            "reason": "XLS auto-filter column criteria (AutoFilter/AutoFilter12 records) are kept but not authored; the filter range is"
-          }
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "reapply": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -3316,6 +3435,46 @@
           "aliases": [
             "font.italic"
           ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "aliases": [
+            "font.strike"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "aliases": [
+            "font.underline"
+          ],
+          "values": [
+            "single",
+            "double",
+            "singleAccounting",
+            "doubleAccounting",
+            "none"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dbl": "double",
+            "doubleacct": "doubleAccounting",
+            "false": "none",
+            "no": "none",
+            "off": "none",
+            "on": "single",
+            "singleacct": "singleAccounting",
+            "true": "single",
+            "yes": "single"
+          },
           "clearable": true,
           "add": true,
           "set": true,

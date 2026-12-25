@@ -5,6 +5,7 @@ mod guard;
 mod order;
 mod scalar;
 mod snapshot;
+pub(crate) mod table_heading;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, btree_map::Entry};
 use std::mem::size_of;
@@ -374,6 +375,8 @@ pub struct Edit {
     pub(in crate::workbook::edit) svg_base_part_bytes: Option<usize>,
     #[allow(dead_code, reason = "the facade consumes the native capture budget")]
     capture_budget: Option<CaptureBudget>,
+    /// Table headings that [`Self::check_table_heading`] projected.
+    headings: table_heading::Headings,
 }
 
 #[derive(Debug, Clone)]
@@ -1380,7 +1383,28 @@ impl Edit {
             svg_staged_payload_bytes: 0,
             svg_base_part_bytes: None,
             capture_budget,
+            headings: table_heading::Headings::default(),
         })
+    }
+
+    /// Check content before it is staged in a cell that may be the heading
+    /// of a table column; `None` stands for clearing the cell. Commit checks
+    /// all headings again, as a whole. This tells a caller that joins
+    /// separate commands which of them cannot be applied.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a heading that is empty, too long, a formula, equal to
+    /// another heading of the table, or renamed while a formula uses it.
+    #[doc(hidden)]
+    #[inline(never)]
+    pub fn check_table_heading(
+        &mut self,
+        position: usize,
+        address: Address,
+        content: Option<&Content>,
+    ) -> Result<bool> {
+        self.headings.check(&self.base, position, address, content)
     }
 
     /// Reserve the native capture needed by one worksheet operation before
@@ -4103,6 +4127,7 @@ impl Edit {
             svg_staged_payload_bytes: _,
             svg_base_part_bytes,
             capture_budget,
+            mut headings,
         } = self;
         let has_svg_lifecycle = !svg_intents.is_empty();
         ensure_defined_name_edit_is_composable(
@@ -4124,6 +4149,7 @@ impl Edit {
         let mut drawing_graph = Vec::new();
         let mut svg_parts = Vec::new();
         let mut content_types = None;
+        headings.lower(&base, &mut sheets, &mut parts)?;
         let (styles_part_changed, projected_style_count) =
             lower_style_requests(&base, &mut sheets, &mut added, &mut parts)?;
 
@@ -6960,6 +6986,8 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Equation(_) => JoinNormalization::Invalid,
         Error::Allocation { .. } => JoinNormalization::Allocation,
         Error::Refused(_)
+        | Error::UncalculatedSortKey(_)
+        | Error::PartialTableSort(_)
         | Error::FormControl(_)
         | Error::SheetNameConflict { .. }
         | Error::Ambiguous { .. }
@@ -6987,6 +7015,9 @@ fn join_normalization(error: &Error) -> JoinNormalization {
         Error::Internal(_) => JoinNormalization::Other,
         #[cfg(feature = "encryption")]
         Error::Encryption(_) | Error::EncryptionPolicy { .. } => JoinNormalization::Other,
+        Error::TableFormulaReference(_) | Error::UnreadableFormulas { .. } => {
+            JoinNormalization::Other
+        },
     }
 }
 

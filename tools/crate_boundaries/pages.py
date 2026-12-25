@@ -7515,7 +7515,7 @@ IWA_PAGES_BODY_TABLE_DELETION_CHILD_MARKER_GROUPS = {
         "object_uuid",
     ),
     "formula dependency pruning": (
-        "numbers_table_cell_dependency_codec",
+        "table::cells::dependency",
         "dependency_wire",
         "formula_engine",
         "CalculationEngine",

@@ -26460,50 +26460,41 @@
       ]
     },
     {
-      "id": "iwa-protos-wire-codecs",
-      "package": "litchi-iwa-protos",
-      "default_features": true,
-      "features": [],
-      "banned_names": [
-        {
-          "name": "PreparedDataStoreControlCellSpecTableReferenceRewrite",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use PreparedDataStoreControlCellSpecTableRewrite"
-        },
-        {
-          "name": "prepare_data_store_control_cell_spec_table_reference_rewrite",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use prepare_data_store_control_cell_spec_table_rewrite"
-        },
-        {
-          "name": "rewrite_data_store_control_cell_spec_table_reference",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use rewrite_data_store_control_cell_spec_table"
-        },
-        {
-          "name": "PreparedTableModelControlCellSpecTableReferenceRewrite",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use PreparedTableModelControlCellSpecTableRewrite"
-        },
-        {
-          "name": "prepare_table_model_control_cell_spec_table_reference_rewrite",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use prepare_table_model_control_cell_spec_table_rewrite"
-        },
-        {
-          "name": "rewrite_table_model_control_cell_spec_table_reference",
-          "scope": "litchi_iwa_protos::numbers_table_cell_storage_codec",
-          "replacement": "use rewrite_table_model_control_cell_spec_table"
-        }
-      ],
-      "families": []
-    },
-    {
       "id": "iwa-wire-codecs",
       "package": "litchi-iwa-codecs",
       "default_features": true,
       "features": [],
       "banned_names": [
+        {
+          "name": "PreparedDataStoreControlCellSpecTableReferenceRewrite",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use PreparedDataStoreControlCellSpecTableRewrite"
+        },
+        {
+          "name": "prepare_data_store_control_cell_spec_table_reference_rewrite",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use prepare_data_store_control_cell_spec_table_rewrite"
+        },
+        {
+          "name": "rewrite_data_store_control_cell_spec_table_reference",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use rewrite_data_store_control_cell_spec_table"
+        },
+        {
+          "name": "PreparedTableModelControlCellSpecTableReferenceRewrite",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use PreparedTableModelControlCellSpecTableRewrite"
+        },
+        {
+          "name": "prepare_table_model_control_cell_spec_table_reference_rewrite",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use prepare_table_model_control_cell_spec_table_rewrite"
+        },
+        {
+          "name": "rewrite_table_model_control_cell_spec_table_reference",
+          "scope": "litchi_iwa_codecs::table::cells::storage",
+          "replacement": "use rewrite_table_model_control_cell_spec_table"
+        },
         {
           "name": "encode_checked",
           "scope": "litchi_iwa_codecs::keynote::theme",

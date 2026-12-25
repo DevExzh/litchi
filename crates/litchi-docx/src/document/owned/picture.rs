@@ -578,7 +578,21 @@ impl Edit<Package> {
     /// representable in both formats. Other changes remove the legacy shape.
     pub fn set_shape(&mut self, id: u32, change: &crate::drawing::ShapeChange) -> Result<()> {
         validate_shape(change)?;
-        self.inner_mut()?.rewrite_shape(id, change)
+        self.inner_mut()?.rewrite_shape(id, change, None)
+    }
+
+    /// Apply a paragraph edit to the text box with this drawing identifier.
+    /// The callback runs on each representation, including the VML fallback.
+    ///
+    /// # Errors
+    /// Refuses ambiguous drawings, mismatched stories and unsupported edits.
+    pub fn edit_text_box(
+        &mut self,
+        id: u32,
+        edit: &mut dyn FnMut(&mut crate::document::raw::Tree) -> Result<()>,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .rewrite_shape(id, &crate::drawing::ShapeChange::default(), Some(edit))
     }
 
     /// Append an anchored shape to a paragraph. Supplying text creates a text box.

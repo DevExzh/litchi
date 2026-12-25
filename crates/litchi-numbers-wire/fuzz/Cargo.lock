@@ -272,6 +272,7 @@ version = "0.1.0"
 dependencies = [
  "buffa",
  "litchi-iwa-protos",
+ "ryu",
 ]
 
 [[package]]
@@ -293,7 +294,6 @@ dependencies = [
  "heck",
  "proc-macro2",
  "quote",
- "ryu",
  "sha2",
 ]
 
@@ -312,8 +312,8 @@ name = "litchi-numbers-wire-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
+ "litchi-iwa-codecs",
  "litchi-iwa-common",
- "litchi-iwa-protos",
  "litchi-numbers-wire",
 ]
 

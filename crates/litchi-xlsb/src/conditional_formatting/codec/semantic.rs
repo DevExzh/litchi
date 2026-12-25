@@ -12,6 +12,8 @@
 //! cross-record relationships. It deliberately does not write or consume
 //! Brt* payloads.
 
+mod expression;
+
 use crate::formula::{
     ArrayValue, Compiler, MAX_CELL_FORMULA_BYTES, ParsedFormula, Parser, Resolution,
 };
@@ -74,7 +76,7 @@ impl TextCompiler {
         }
         let mut rgce = Vec::new();
         let mut rgcb = Vec::new();
-        compile_formula_expression(input, &mut rgce, &mut rgcb)?;
+        expression::compile(input, &mut rgce, &mut rgcb)?;
         if rgce.is_empty() || rgce.len() > MAX_CELL_FORMULA_BYTES {
             return Err(Error::InvalidFormula(
                 "compiled conditional-format formula length is outside its allowed range",
@@ -84,66 +86,7 @@ impl TextCompiler {
     }
 }
 
-fn compile_formula_expression(input: &str, rgce: &mut Vec<u8>, rgcb: &mut Vec<u8>) -> Result<()> {
-    let input = input.trim();
-    if input.is_empty() {
-        return Err(Error::InvalidFormula(
-            "conditional-format formula has an empty operand",
-        ));
-    }
-    if let Some(inner) = strip_outer_parentheses(input) {
-        compile_formula_expression(inner, rgce, rgcb)?;
-        rgce.push(crate::formula::ptg_types::PTG_PAREN);
-        return Ok(());
-    }
-
-    for operators in [
-        ["<>", "<=", ">=", "=", "<", ">"].as_slice(),
-        ["&"].as_slice(),
-        ["+", "-"].as_slice(),
-        ["*", "/"].as_slice(),
-        ["^"].as_slice(),
-    ] {
-        if let Some((offset, operator)) = find_formula_operator(input, operators) {
-            let (left, right) = input.split_at(offset);
-            let right = &right[operator.len()..];
-            compile_formula_expression(left, rgce, rgcb)?;
-            compile_formula_expression(right, rgce, rgcb)?;
-            rgce.push(match operator {
-                "<>" => crate::formula::ptg_types::PTG_NE,
-                "<=" => crate::formula::ptg_types::PTG_LE,
-                ">=" => crate::formula::ptg_types::PTG_GE,
-                "=" => crate::formula::ptg_types::PTG_EQ,
-                "<" => crate::formula::ptg_types::PTG_LT,
-                ">" => crate::formula::ptg_types::PTG_GT,
-                "&" => crate::formula::ptg_types::PTG_CONCAT,
-                "+" => crate::formula::ptg_types::PTG_ADD,
-                "-" => crate::formula::ptg_types::PTG_SUB,
-                "*" => crate::formula::ptg_types::PTG_MUL,
-                "/" => crate::formula::ptg_types::PTG_DIV,
-                "^" => crate::formula::ptg_types::PTG_POWER,
-                _ => unreachable!("operator was selected from the fixed table"),
-            });
-            return Ok(());
-        }
-    }
-
-    if let Some(rest) = input.strip_prefix('+') {
-        compile_formula_expression(rest, rgce, rgcb)?;
-        rgce.push(crate::formula::ptg_types::PTG_UPLUS);
-        return Ok(());
-    }
-    if let Some(rest) = input.strip_prefix('-') {
-        compile_formula_expression(rest, rgce, rgcb)?;
-        rgce.push(crate::formula::ptg_types::PTG_UMINUS);
-        return Ok(());
-    }
-    if let Some(rest) = input.strip_suffix('%') {
-        compile_formula_expression(rest, rgce, rgcb)?;
-        rgce.push(crate::formula::ptg_types::PTG_PERCENT);
-        return Ok(());
-    }
-
+fn compile_atom(input: &str, rgce: &mut Vec<u8>, rgcb: &mut Vec<u8>) -> Result<()> {
     if input.starts_with('{') && input.ends_with('}') {
         return compile_formula_array(&input[1..input.len() - 1], rgce, rgcb);
     }

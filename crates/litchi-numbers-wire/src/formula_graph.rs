@@ -9,11 +9,11 @@
 use core::fmt;
 use std::mem::size_of;
 
+use litchi_iwa_codecs::table::cells::dependency;
 use litchi_iwa_common::{
     WireLimits, decode_varint_from_bytes,
     wire::{WireDescent, WireField, preflight_wire_tree},
 };
-use litchi_iwa_protos::numbers_table_cell_dependency_codec as dependency;
 
 use crate::formula_owner::Uuid as FormulaOwnerUuid;
 

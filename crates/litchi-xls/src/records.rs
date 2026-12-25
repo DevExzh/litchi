@@ -575,7 +575,7 @@ pub(crate) fn split_runs<'a>(
 }
 
 /// A BIFF8 `FormatRun` entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SharedStringFormatRun {
     pub character_index: u16,
     pub font_index: u16,
@@ -2538,7 +2538,7 @@ mod sst_measure_tests {
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`, and
         // POI's two date-windowing workbooks, whose container now opens.
-        const CORPUS_DIGEST: u64 = 0x9bf0_2e3f_1bf2_b5a4;
+        const CORPUS_DIGEST: u64 = 0xb924_aa78_1b63_2f06;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();

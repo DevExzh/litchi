@@ -23,18 +23,18 @@
 //! The source may be polled once beyond `max_slides` to distinguish exact
 //! exhaustion from excess input; no further items are requested after refusal.
 
-use std::{
-    error::Error as StdError,
-    fmt,
-    io::{self, Write},
-    marker::PhantomData,
-    result::Result,
-};
+mod slide;
+
+use slide::{PlainTextFailure, SlideWriter, emit_slide, validate_plain_text};
+use std::{error::Error as StdError, fmt, io::Write, marker::PhantomData, result::Result};
 
 use litchi_core::{Error, ExecutionContext, ExecutionError, Resource};
+use litchi_odf_common::core::private::{
+    BudgetedOutput, LocalLimit, ProducerFailure, StreamError, StreamingFormat,
+};
 use litchi_odf_common::core::{
     GeneratedXmlEnvelope, GeneratedXmlLimits, PackageWriter, PackageWriterError,
-    PackageWriterLimitResource, StreamingArchiveLimits,
+    StreamingArchiveLimits,
 };
 
 const ODP_MIME: &str = "application/vnd.oasis.opendocument.presentation";
@@ -58,7 +58,6 @@ const DEFAULT_MAX_CONTENT_XML_BYTES: usize = 32 << 20;
 const DEFAULT_MAX_OUTPUT_BYTES: u64 = 512 << 20;
 const COMMON_METADATA_RESERVATION: usize = 64 * 1024;
 const MAX_MEMBER_NAME_BYTES: u64 = 32;
-const MAX_PLAIN_TEXT_SPAN_BYTES: usize = 256;
 
 // This is the exact no-animation root emitted by Builder::generate_content_xml
 // for a plain titled slide sequence. The prelude includes the balanced dp1
@@ -584,11 +583,13 @@ where
     I: IntoIterator<Item = litchi_core::Result<PlainSlide<S>>>,
     S: AsRef<str>,
 {
-    context.check().map_err(|error| execution(error, 0))?;
+    context
+        .check()
+        .map_err(|error| StreamingError::execution(error, 0))?;
     let memory = limits.required_memory_bytes()?;
     let _memory = context
         .reserve(Resource::Memory, memory)
-        .map_err(|error| execution(error, 0))?;
+        .map_err(|error| StreamingError::execution(error, 0))?;
 
     let envelope = GeneratedXmlEnvelope::try_new_with_prelude(CONTENT_PREFIX, CONTENT_SUFFIX)
         .map_err(|error| StreamingError::Invalid { error, written: 0 })?;
@@ -628,18 +629,20 @@ where
     let shell_work = u64::try_from(shell_work)
         .map_err(|_| invalid("ODP content shell work length exceeds u64"))?;
     if let Err(error) = context.consume(Resource::Work, shell_work) {
-        return Err(execution(error, 0));
+        return Err(StreamingError::execution(error, 0));
     }
 
-    let mut budgeted = BudgetedOutput::new(output, context, limits.max_output_bytes);
+    let mut sink = output;
+    let mut budgeted = BudgetedOutput::new(
+        &mut sink,
+        context,
+        limits.max_output_bytes,
+        StreamingFormat::Odp,
+    );
     let mut package = PackageWriter::with_writer(&mut budgeted, archive_limits);
     if let Err(error) = package.set_mimetype_streaming(ODP_MIME) {
         drop(package);
-        return Err(map_package_error(
-            error,
-            PublicationFailureKind::Preflight,
-            &budgeted,
-        ));
+        return Err(budgeted.map_package_error(error, PublicationFailureKind::Preflight));
     }
 
     let mut producer = ProducerState::new(slides.into_iter(), context, limits);
@@ -654,11 +657,11 @@ where
         Ok(report) => report,
         Err(error) => {
             drop(package);
-            return Err(producer.map_error(
+            return Err(budgeted.map_error(
                 error,
+                producer.failure.take(),
                 PublicationFailureKind::Producer,
                 PublicationFailureKind::Archive,
-                &budgeted,
             ));
         },
     };
@@ -671,7 +674,7 @@ where
     ] {
         if let Err(error) = context.check() {
             drop(package);
-            return Err(execution(error, budgeted.accepted()));
+            return Err(StreamingError::execution(error, budgeted.accepted()));
         }
         let work = match u64::try_from(bytes.len()) {
             Ok(value) => value,
@@ -685,15 +688,11 @@ where
         };
         if let Err(error) = context.consume(Resource::Work, work) {
             drop(package);
-            return Err(execution(error, budgeted.accepted()));
+            return Err(StreamingError::execution(error, budgeted.accepted()));
         }
         if let Err(error) = package.add_authored_xml(path, bytes, CONTENT_MEDIA_TYPE) {
             drop(package);
-            return Err(map_package_error(
-                error,
-                PublicationFailureKind::Archive,
-                &budgeted,
-            ));
+            return Err(budgeted.map_package_error(error, PublicationFailureKind::Archive));
         }
     }
 
@@ -706,15 +705,15 @@ where
         content_xml_bytes: generated.bytes(),
     };
     if let Err(error) = package.finish_to_writer() {
-        return Err(producer.map_error(
+        return Err(budgeted.map_error(
             error,
+            producer.failure.take(),
             PublicationFailureKind::Finalization,
             PublicationFailureKind::Finalization,
-            &budgeted,
         ));
     }
     if let Err(error) = budgeted.final_check() {
-        return Err(execution(error, budgeted.accepted()));
+        return Err(StreamingError::execution(error, budgeted.accepted()));
     }
     Ok(report)
 }
@@ -945,648 +944,48 @@ where
         }
         Ok(true)
     }
-
-    /// Resolves the error the caller receives once the package writer has
-    /// failed: the producer's own typed cause first, then whatever the sink
-    /// adapter recorded. `untyped` names an archive error that follows an
-    /// untyped producer refusal, `fallback` one the producer cannot explain.
-    fn map_error<W: ?Sized>(
-        &mut self,
-        error: PackageWriterError,
-        untyped: PublicationFailureKind,
-        fallback: PublicationFailureKind,
-        output: &BudgetedOutput<'_, W>,
-    ) -> StreamingError {
-        let written = output.accepted();
-        match self.failure.take() {
-            Some(ProducerFailure::Source(source)) => StreamingError::Producer {
-                written,
-                source: Box::new(source),
-            },
-            Some(ProducerFailure::Invalid(message)) => StreamingError::Invalid {
-                error: Error::InvalidFormat(message),
-                written,
-            },
-            Some(ProducerFailure::Limit(limit)) => limit.as_error(written),
-            Some(ProducerFailure::CounterOverflow(resource)) => {
-                StreamingError::CounterOverflow { resource, written }
-            },
-            Some(ProducerFailure::Execution(error)) => execution(error, written),
-            Some(ProducerFailure::Untyped) => map_package_error(error, untyped, output),
-            None => map_package_error(error, fallback, output),
-        }
-    }
 }
 
-/// Why the slide producer stopped, in decreasing priority.
-/// `ProducerState::failure` and `SlideWriter::failure` hold the highest-priority
-/// cause seen so far; `None` means no slide was refused.
-///
-/// ```text
-/// None --any cause--> Some(cause)
-/// Some(lower-priority cause) --higher-priority cause--> Some(higher-priority cause)
-/// ```
-///
-/// A later cause of the same priority replaces the earlier one.
-enum ProducerFailure {
-    /// The fallible source returned its own error.
-    Source(Error),
-    /// The source text is not representable in the generated XML.
-    Invalid(String),
-    /// A provider ceiling rejected the next slide or its text.
-    Limit(LocalLimit),
-    /// A progress counter could not represent its next value.
-    CounterOverflow(&'static str),
-    /// Cancellation or a shared budget stopped the slide.
-    Execution(ExecutionError),
-    /// The slide was refused without one of the typed causes above.
-    Untyped,
-}
+impl StreamError for StreamingError {
+    type Kind = PublicationFailureKind;
+    const SINK: Self::Kind = PublicationFailureKind::Sink;
 
-impl ProducerFailure {
-    const fn priority(&self) -> u8 {
-        match self {
-            Self::Source(_) => 5,
-            Self::Invalid(_) => 4,
-            Self::Limit(_) => 3,
-            Self::CounterOverflow(_) => 2,
-            Self::Execution(_) => 1,
-            Self::Untyped => 0,
+    fn source_error(error: Error, written: u64) -> Self {
+        Self::Producer {
+            written,
+            source: Box::new(error),
         }
     }
 
-    fn record(slot: &mut Option<Self>, failure: Self) {
-        if slot
-            .as_ref()
-            .is_none_or(|current| failure.priority() >= current.priority())
-        {
-            *slot = Some(failure);
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct LocalLimit {
-    resource: &'static str,
-    observed: usize,
-    limit: usize,
-}
-
-impl LocalLimit {
-    const fn new(resource: &'static str, observed: usize, limit: usize) -> Self {
-        Self {
-            resource,
-            observed,
-            limit,
-        }
-    }
-
-    fn as_error(self, written: u64) -> StreamingError {
-        StreamingError::LimitExceeded {
-            resource: self.resource,
-            observed: u64::try_from(self.observed).unwrap_or(u64::MAX),
-            limit: u64::try_from(self.limit).unwrap_or(u64::MAX),
+    fn invalid_text(message: String, written: u64) -> Self {
+        Self::Invalid {
+            error: Error::InvalidFormat(message),
             written,
         }
     }
-}
 
-struct SlideWriter<'a> {
-    output: &'a mut dyn Write,
-    context: &'a ExecutionContext,
-    maximum: usize,
-    content_before: usize,
-    content_maximum: usize,
-    bytes: usize,
-    failure: Option<ProducerFailure>,
-}
-
-impl<'a> SlideWriter<'a> {
-    fn new(
-        output: &'a mut dyn Write,
-        context: &'a ExecutionContext,
-        maximum: usize,
-        content_before: usize,
-        content_maximum: usize,
-    ) -> Self {
-        Self {
-            output,
-            context,
-            maximum,
-            content_before,
-            content_maximum,
-            bytes: 0,
-            failure: None,
+    fn limit(limit: LocalLimit, written: u64) -> Self {
+        Self::LimitExceeded {
+            resource: limit.resource,
+            observed: limit.observed,
+            limit: limit.limit,
+            written,
         }
     }
 
-    fn fail(&mut self, failure: ProducerFailure) {
-        ProducerFailure::record(&mut self.failure, failure);
+    fn counter_overflow(resource: &'static str, written: u64) -> Self {
+        Self::CounterOverflow { resource, written }
     }
 
-    fn check(&mut self) -> litchi_core::Result<()> {
-        if let Err(error) = self.context.check() {
-            self.fail(ProducerFailure::Execution(error.clone()));
-            return Err(Error::Other(error.to_string()));
-        }
-        Ok(())
+    fn execution(error: ExecutionError, written: u64) -> Self {
+        Self::Execution { written, error }
     }
 
-    fn write_bytes(&mut self, bytes: &[u8]) -> litchi_core::Result<()> {
-        self.check()?;
-        let next = self.bytes.checked_add(bytes.len()).ok_or_else(|| {
-            self.fail(ProducerFailure::Limit(LocalLimit::new(
-                "slide XML bytes",
-                usize::MAX,
-                self.maximum,
-            )));
-            Error::InvalidFormat("slide XML byte counter overflow".to_string())
-        })?;
-        let content_next = self.content_before.checked_add(next).ok_or_else(|| {
-            self.fail(ProducerFailure::Limit(LocalLimit::new(
-                "content XML bytes",
-                usize::MAX,
-                self.content_maximum,
-            )));
-            Error::InvalidFormat("content XML byte counter overflow".to_string())
-        })?;
-        if content_next > self.content_maximum {
-            self.fail(ProducerFailure::Limit(LocalLimit::new(
-                "content XML bytes",
-                content_next,
-                self.content_maximum,
-            )));
-            return Err(Error::InvalidFormat(
-                "content XML exceeds max_content_xml_bytes".to_string(),
-            ));
-        }
-        if next > self.maximum {
-            self.fail(ProducerFailure::Limit(LocalLimit::new(
-                "slide XML bytes",
-                next,
-                self.maximum,
-            )));
-            return Err(Error::InvalidFormat(
-                "slide XML exceeds max_slide_xml_bytes".to_string(),
-            ));
-        }
-        let amount = u64::try_from(bytes.len())
-            .map_err(|_| Error::InvalidFormat("slide XML length exceeds u64".to_string()))?;
-        if let Err(error) = self.context.consume(Resource::Work, amount) {
-            self.fail(ProducerFailure::Execution(error.clone()));
-            return Err(Error::Other(error.to_string()));
-        }
-        self.output.write_all(bytes)?;
-        self.bytes = next;
-        Ok(())
+    fn publication(source: PackageWriterError, kind: Self::Kind, written: u64) -> Self {
+        Self::Publication(PublicationError {
+            written,
+            kind,
+            source: Box::new(source),
+        })
     }
-
-    /// Attempt one borrowed ordinary-text span. A resource-limit Work refusal
-    /// falls back to scalar writes so the first failing scalar and accepted
-    /// prefix remain observable; cancellation and sink errors remain failures.
-    fn write_plain_span(&mut self, bytes: &[u8]) -> litchi_core::Result<PlainSpanResult> {
-        self.check()?;
-        let Some(next) = self.bytes.checked_add(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        let Some(content_next) = self.content_before.checked_add(next) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if content_next > self.content_maximum || next > self.maximum {
-            return Ok(PlainSpanResult::Fallback);
-        }
-        let Ok(amount) = u64::try_from(bytes.len()) else {
-            return Ok(PlainSpanResult::Fallback);
-        };
-        if let Err(error) = self.context.consume(Resource::Work, amount) {
-            if matches!(&error, ExecutionError::ResourceLimit(_)) {
-                return Ok(PlainSpanResult::Fallback);
-            }
-            self.fail(ProducerFailure::Execution(error.clone()));
-            return Err(Error::Other(error.to_string()));
-        }
-        self.output.write_all(bytes)?;
-        self.bytes = next;
-        Ok(PlainSpanResult::Written)
-    }
-}
-
-fn emit_slide(
-    output: &mut SlideWriter<'_>,
-    index: usize,
-    title: Option<&str>,
-    body: &str,
-) -> litchi_core::Result<()> {
-    output.write_bytes(b"<draw:page draw:name=\"page")?;
-    let mut ordinal = [0_u8; 20];
-    output.write_bytes(write_usize(
-        &mut ordinal,
-        index
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidFormat("slide page name index overflow".to_string()))?,
-    ))?;
-    output.write_bytes(b"\" draw:style-name=\"dp1\" draw:master-page-name=\"Default\">")?;
-
-    if let Some(title) = title {
-        output.write_bytes(
-            br#"<draw:frame draw:style-name="gr1" draw:text-style-name="P1" draw:layer="layout" presentation:class="title" svg:width="25.199cm" svg:height="3.506cm" svg:x="1.4cm" svg:y="0.962cm"><draw:text-box>"#,
-        )?;
-        emit_text_paragraphs(output, title, "P1")?;
-        output.write_bytes(b"</draw:text-box></draw:frame>")?;
-    }
-
-    if !body.is_empty() {
-        let y = if title.is_some() { "5.0cm" } else { "2.0cm" };
-        output.write_bytes(
-            br#"<draw:frame draw:style-name="gr2" draw:text-style-name="P2" draw:layer="layout" presentation:class="object" svg:width="25.199cm" svg:height="10cm" svg:x="1.4cm" svg:y=""#,
-        )?;
-        output.write_bytes(y.as_bytes())?;
-        output.write_bytes(b"\"><draw:text-box>")?;
-        emit_text_paragraphs(output, body, "P2")?;
-        output.write_bytes(b"</draw:text-box></draw:frame>")?;
-    }
-
-    output.write_bytes(b"</draw:page>")
-}
-
-fn emit_text_paragraphs(
-    output: &mut SlideWriter<'_>,
-    value: &str,
-    style: &str,
-) -> litchi_core::Result<()> {
-    for paragraph in value.split('\n') {
-        output.write_bytes(b"<text:p text:style-name=\"")?;
-        output.write_bytes(style.as_bytes())?;
-        output.write_bytes(b"\">")?;
-        emit_text_content(output, paragraph)?;
-        output.write_bytes(b"</text:p>")?;
-    }
-    Ok(())
-}
-
-// Match the builder's whitespace encoding while writing bounded spans.
-fn emit_text_content(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::Result<()> {
-    let mut chars = value.char_indices().peekable();
-    while let Some((start, character)) = chars.next() {
-        match character {
-            ' ' => {
-                let mut count = 1usize;
-                while let Some(&(_, ' ')) = chars.peek() {
-                    chars.next();
-                    count = count.checked_add(1).ok_or_else(|| {
-                        Error::InvalidFormat("space-run counter overflow".to_string())
-                    })?;
-                    output.check()?;
-                }
-                if count == 1 && crate::authoring::builder::literal_space(value, start) {
-                    output.write_bytes(b" ")?;
-                } else if count == 1 {
-                    output.write_bytes(b"<text:s/>")?;
-                } else {
-                    output.write_bytes(b"<text:s text:c=\"")?;
-                    let mut lexical = [0_u8; 20];
-                    output.write_bytes(write_usize(&mut lexical, count))?;
-                    output.write_bytes(b"\"/>")?;
-                }
-            },
-            '\t' => {
-                output.write_bytes(b"<text:tab/>")?;
-            },
-            '\r' => {
-                output.write_bytes(b"<text:line-break/>")?;
-            },
-            '&' => {
-                output.write_bytes(b"&amp;")?;
-            },
-            '<' => {
-                output.write_bytes(b"&lt;")?;
-            },
-            '>' => {
-                output.write_bytes(b"&gt;")?;
-            },
-            '"' => {
-                output.write_bytes(b"&quot;")?;
-            },
-            '\'' => {
-                output.write_bytes(b"&apos;")?;
-            },
-            character => {
-                if !is_plain_text_character(character) {
-                    let mut encoded = [0_u8; 4];
-                    output.write_bytes(character.encode_utf8(&mut encoded).as_bytes())?;
-                    continue;
-                }
-                let mut end = start + character.len_utf8();
-                while let Some(&(next, next_character)) = chars.peek() {
-                    if !is_plain_text_character(next_character) {
-                        break;
-                    }
-                    let next_length = next_character.len_utf8();
-                    let span_length = next - start;
-                    if span_length > MAX_PLAIN_TEXT_SPAN_BYTES.saturating_sub(next_length) {
-                        break;
-                    }
-                    output.check()?;
-                    chars.next();
-                    end = next + next_length;
-                    if end - start == MAX_PLAIN_TEXT_SPAN_BYTES {
-                        break;
-                    }
-                }
-                write_plain_span_or_scalars(output, &value[start..end])?;
-            },
-        }
-    }
-    Ok(())
-}
-
-fn write_plain_span_or_scalars(
-    output: &mut SlideWriter<'_>,
-    bytes: &str,
-) -> litchi_core::Result<()> {
-    match output.write_plain_span(bytes.as_bytes())? {
-        PlainSpanResult::Written => Ok(()),
-        PlainSpanResult::Fallback => write_plain_scalars(output, bytes),
-    }
-}
-
-fn write_plain_scalars(output: &mut SlideWriter<'_>, value: &str) -> litchi_core::Result<()> {
-    for character in value.chars() {
-        let mut encoded = [0_u8; 4];
-        output.write_bytes(character.encode_utf8(&mut encoded).as_bytes())?;
-    }
-    Ok(())
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum PlainSpanResult {
-    Written,
-    Fallback,
-}
-
-const fn is_plain_text_character(character: char) -> bool {
-    !matches!(
-        character,
-        ' ' | '\t' | '\n' | '\r' | '&' | '<' | '>' | '"' | '\''
-    )
-}
-
-fn write_usize(buffer: &mut [u8; 20], mut value: usize) -> &[u8] {
-    let mut cursor = buffer.len();
-    if value == 0 {
-        cursor -= 1;
-        buffer[cursor] = b'0';
-    } else {
-        while value != 0 {
-            cursor -= 1;
-            buffer[cursor] = b'0' + (value % 10) as u8;
-            value /= 10;
-        }
-    }
-    &buffer[cursor..]
-}
-
-fn validate_plain_text(
-    value: &str,
-    context: &ExecutionContext,
-) -> std::result::Result<(), PlainTextFailure> {
-    for character in value.chars() {
-        if let Err(error) = context.check() {
-            return Err(PlainTextFailure::Execution(error));
-        }
-        if !is_xml10_character(character) {
-            return Err(PlainTextFailure::Invalid(Error::InvalidFormat(
-                "ODP plain slide contains an XML 1.0-incompatible character".to_string(),
-            )));
-        }
-    }
-    Ok(())
-}
-
-const fn is_xml10_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
-
-enum PlainTextFailure {
-    Invalid(Error),
-    Execution(ExecutionError),
-}
-
-struct BudgetedOutput<'a, W: ?Sized> {
-    sink: &'a mut W,
-    context: &'a ExecutionContext,
-    maximum: u64,
-    accepted: u64,
-    failure: Option<SinkFailure>,
-}
-
-/// Why the caller-sink adapter refused or lost a write, in decreasing
-/// priority. `BudgetedOutput::failure` holds the highest-priority cause seen
-/// so far; `None` means every write and flush succeeded.
-///
-/// ```text
-/// None --any cause--> Some(cause)
-/// Some(Sink) --limit or execution refusal--> Some(Limit | Execution)
-/// Some(Limit) --execution refusal--> Some(Execution)
-/// ```
-///
-/// A later cause of the same priority replaces the earlier one. A retried
-/// `Interrupted` write leaves `Sink` recorded for the rest of the stream.
-enum SinkFailure {
-    /// Cancellation or a shared budget refused the write or flush.
-    Execution(ExecutionError),
-    /// The write would have passed `maximum`, or the byte counter overflowed.
-    Limit { observed: u64 },
-    /// The caller sink returned an error, accepted nothing, or over-reported.
-    Sink,
-}
-
-impl SinkFailure {
-    const fn priority(&self) -> u8 {
-        match self {
-            Self::Execution(_) => 2,
-            Self::Limit { .. } => 1,
-            Self::Sink => 0,
-        }
-    }
-
-    fn record(slot: &mut Option<Self>, failure: Self) {
-        if slot
-            .as_ref()
-            .is_none_or(|current| failure.priority() >= current.priority())
-        {
-            *slot = Some(failure);
-        }
-    }
-}
-
-impl<'a, W: ?Sized> BudgetedOutput<'a, W> {
-    fn new(sink: &'a mut W, context: &'a ExecutionContext, maximum: u64) -> Self {
-        Self {
-            sink,
-            context,
-            maximum,
-            accepted: 0,
-            failure: None,
-        }
-    }
-
-    fn accepted(&self) -> u64 {
-        self.accepted
-    }
-
-    fn final_check(&self) -> Result<(), ExecutionError> {
-        self.context.check()
-    }
-}
-
-#[derive(Debug)]
-struct BudgetedIoError(ExecutionError);
-
-impl fmt::Display for BudgetedIoError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(formatter)
-    }
-}
-
-impl StdError for BudgetedIoError {}
-
-impl<W: Write + ?Sized> Write for BudgetedOutput<'_, W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.is_empty() {
-            return Ok(0);
-        }
-        self.context.check().map_err(|error| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-            io::Error::other(BudgetedIoError(error))
-        })?;
-        let amount = u64::try_from(bytes.len())
-            .map_err(|_| io::Error::other("ODP output write exceeds u64"))?;
-        let next = self.accepted.checked_add(amount).ok_or_else(|| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Limit { observed: u64::MAX });
-            io::Error::other("ODP accepted output counter overflow")
-        })?;
-        if next > self.maximum {
-            SinkFailure::record(&mut self.failure, SinkFailure::Limit { observed: next });
-            return Err(io::Error::other("ODP output byte limit exceeded"));
-        }
-        let reservation = self
-            .context
-            .reserve(Resource::OutputBytes, amount)
-            .map_err(|error| {
-                SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-                io::Error::other(BudgetedIoError(error))
-            })?;
-        match self.sink.write(bytes) {
-            Ok(written) => {
-                if written == 0 {
-                    SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                }
-                let written_u64 = u64::try_from(written)
-                    .map_err(|_| io::Error::other("ODP sink count exceeds u64"))?;
-                if !reservation.commit(written_u64) {
-                    SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                    return Err(io::Error::other("ODP output reservation commit failed"));
-                }
-                self.accepted = self.accepted.checked_add(written_u64).ok_or_else(|| {
-                    // An earlier limit refusal keeps the usage it observed.
-                    if !matches!(self.failure, Some(SinkFailure::Limit { .. })) {
-                        SinkFailure::record(
-                            &mut self.failure,
-                            SinkFailure::Limit { observed: u64::MAX },
-                        );
-                    }
-                    io::Error::other("ODP accepted output counter overflow")
-                })?;
-                Ok(written)
-            },
-            Err(error) => {
-                SinkFailure::record(&mut self.failure, SinkFailure::Sink);
-                drop(reservation);
-                Err(error)
-            },
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.context.check().map_err(|error| {
-            SinkFailure::record(&mut self.failure, SinkFailure::Execution(error.clone()));
-            io::Error::other(BudgetedIoError(error))
-        })?;
-        self.sink
-            .flush()
-            .inspect_err(|_| SinkFailure::record(&mut self.failure, SinkFailure::Sink))
-    }
-}
-
-fn execution(error: ExecutionError, written: u64) -> StreamingError {
-    StreamingError::Execution { written, error }
-}
-
-fn map_package_error<W: ?Sized>(
-    error: PackageWriterError,
-    kind: PublicationFailureKind,
-    output: &BudgetedOutput<'_, W>,
-) -> StreamingError {
-    let sink_failed = match &output.failure {
-        Some(SinkFailure::Execution(error)) => {
-            return execution(error.clone(), output.accepted());
-        },
-        Some(SinkFailure::Limit { observed }) => {
-            return StreamingError::LimitExceeded {
-                resource: "output bytes",
-                observed: *observed,
-                limit: output.maximum,
-                written: output.accepted(),
-            };
-        },
-        Some(SinkFailure::Sink) => true,
-        None => false,
-    };
-    if let Some(limit) = error.limit() {
-        return StreamingError::LimitExceeded {
-            resource: match limit.resource() {
-                PackageWriterLimitResource::FileCount => "file count",
-                PackageWriterLimitResource::MemberNameBytes => "member name bytes",
-                PackageWriterLimitResource::MetadataBytes => "metadata bytes",
-                PackageWriterLimitResource::CompressedSize => "compressed member size",
-                PackageWriterLimitResource::EntrySize => "member bytes",
-                PackageWriterLimitResource::TotalSize => "total member bytes",
-                PackageWriterLimitResource::OutputBytes => "output bytes",
-                PackageWriterLimitResource::Other => "archive resource",
-            },
-            observed: limit.actual(),
-            limit: limit.maximum(),
-            written: output.accepted(),
-        };
-    }
-    if let Some(limit) = error.xml_limit() {
-        use litchi_odf_common::GeneratedXmlLimitResource as XmlResource;
-        return StreamingError::LimitExceeded {
-            resource: match limit.resource() {
-                XmlResource::Attributes => "XML attributes",
-                XmlResource::Bytes => "XML bytes",
-                XmlResource::Depth => "XML depth",
-                XmlResource::Events => "XML events",
-                XmlResource::TextBytes => "XML text bytes",
-                XmlResource::TokenBytes => "XML token bytes",
-                _ => "XML resource",
-            },
-            observed: u64::try_from(limit.actual()).unwrap_or(u64::MAX),
-            limit: u64::try_from(limit.maximum()).unwrap_or(u64::MAX),
-            written: output.accepted(),
-        };
-    }
-    StreamingError::Publication(PublicationError {
-        written: output.accepted(),
-        kind: if sink_failed {
-            PublicationFailureKind::Sink
-        } else {
-            kind
-        },
-        source: Box::new(error),
-    })
 }

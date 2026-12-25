@@ -15,20 +15,40 @@
 mod biff_chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod cell_text;
-#[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
+#[cfg(any(
+    feature = "pptx",
+    feature = "xlsx",
+    feature = "docx",
+    feature = "xlsb",
+    feature = "ods"
+))]
 pub(crate) mod chart;
 #[cfg(any(
     feature = "pptx",
     feature = "xlsx",
     feature = "docx",
     feature = "xlsb",
-    feature = "xls"
+    feature = "xls",
+    feature = "ods"
 ))]
 mod chart_attr;
 #[cfg(feature = "doc")]
 pub mod doc;
 #[cfg(feature = "docx")]
 pub mod docx;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "ppt",
+    feature = "pptx",
+    feature = "xls",
+    feature = "xlsx"
+))]
+mod equation;
+#[cfg(any(feature = "docx", feature = "rtf"))]
+mod field_code;
+#[cfg(any(feature = "doc", feature = "docx"))]
+mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 pub(crate) mod group_space;
 #[cfg(iwork_adapter)]
@@ -64,9 +84,9 @@ pub mod pptx;
 
 #[cfg(any(feature = "pptx", feature = "odp"))]
 mod outline;
-#[cfg(any(feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 mod paint;
-#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 #[path = "ppt/values.rs"]
 mod presentation_values;
 

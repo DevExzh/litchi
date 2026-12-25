@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::hint::black_box;
 
 use libfuzzer_sys::fuzz_target;
-use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;
+use litchi_iwa_codecs::table::cells::storage;
 use litchi_numbers_wire::table_data_list::{
     Candidate, CoordinatorIssue, EntryBounds, KeyRange, ListDecoder, ListReadPolicy, Message,
     NATIVE_TABLE_DATA_LIST_MESSAGE_KIND, OverflowPolicy, RootOrSegment,

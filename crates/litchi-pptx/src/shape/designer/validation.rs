@@ -26,20 +26,13 @@ pub(super) fn validate_tag_text(
             maximum: limits.string_bytes(),
         });
     }
-    if value.chars().all(is_xml_10_char) {
+    if litchi_core::xml::is_xml_text(value) {
         Ok(())
     } else {
         Err(invalid(format!(
             "{resource} contains a character forbidden by XML 1.0"
         )))
     }
-}
-
-fn is_xml_10_char(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 pub(super) fn count_node(nodes: &mut usize) -> Result<()> {

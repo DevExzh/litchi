@@ -2,6 +2,7 @@
 
 use super::{
     Xlsb,
+    feature_write::table::headers::Headers,
     features::{Data, Feature},
     node::{CellState, Node},
     owner::SheetHandle,
@@ -108,6 +109,34 @@ fn spans(
         .collect()
 }
 
+/// A count needs the UTF-16 run boundaries, but no font or text copies.
+pub(super) fn count(node: &Node<'_>) -> Result<usize> {
+    let Some(CellState::Stored(cell)) = node.cell_state()? else {
+        return Ok(0);
+    };
+    if let Some(s) = cell.rich_string() {
+        return Ok(s.text_runs()?.len());
+    }
+    let Some(index) = cell.shared_string_index() else {
+        return Ok(0);
+    };
+    let Some(handle) = SheetHandle::at(node.file(), node.sheet_position())? else {
+        return Ok(0);
+    };
+    let shared;
+    let string = match &handle {
+        SheetHandle::Eager { .. } => handle.eager()?.shared_strings().get(index),
+        SheetHandle::Source { sheet, .. } => {
+            shared = sheet.shared_strings()?;
+            shared.get(index)
+        },
+    };
+    Ok(string
+        .map(SharedString::text_runs)
+        .transpose()?
+        .map_or(0, |runs| runs.len()))
+}
+
 pub(super) fn list(node: &Node<'_>) -> Result<Vec<Feature>> {
     let Some(CellState::Stored(cell)) = node.cell_state()? else {
         return Ok(Vec::new());
@@ -196,12 +225,14 @@ impl Xlsb {
             return Ok(None);
         };
         let mut change = None;
+        let mut spelling = "text";
         let mut font = crate::Props::new();
         for (k, v) in props.iter() {
             if !k.as_str().eq_ignore_ascii_case("text") {
                 font.push(k.reborrow(), v.reborrow());
                 continue;
             }
+            spelling = k.as_str();
             if change
                 .replace(
                     v.as_text().ok_or_else(|| {
@@ -245,14 +276,18 @@ impl Xlsb {
         if let Some(text) = change {
             edit.set_run_text(reference, f.index as usize, text)?;
         }
-        super::write::Commit::from_cell_native(
+        let maximum = limits.max_snapshot_bytes();
+        let commit = super::write::Commit::from_cell_native(
             self,
             edit.commit()?,
             sheet,
             native_limits,
-            limits.max_snapshot_bytes(),
+            maximum,
             1,
-        )
-        .map(Some)
+        )?;
+        if change.is_none() {
+            return Ok(Some(commit));
+        }
+        Headers::follow(self, commit, (sheet, reference), spelling, maximum).map(Some)
     }
 }

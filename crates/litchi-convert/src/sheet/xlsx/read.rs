@@ -1117,7 +1117,18 @@ fn read_sheet(
                         }
                         text::parse(text).ok().map(|expr| Formula { expr, kind })
                     });
-                    if parsed.is_none() && (unsupported || !source.text().is_empty()) {
+                    // The native compiler can encode deeper expressions without
+                    // a tree. Only bypass name resolution for a self-contained
+                    // scalar that compiles without any workbook context.
+                    if parsed.is_none()
+                        && rules.to_xlsb
+                        && matches!(source.kind(), litchi_xlsx::formula::Kind::Scalar)
+                        && litchi_xlsb::package::formula::text::Compiler::compile(source.text())
+                            .is_ok()
+                    {
+                        data.binary_formulas
+                            .push((sheet.cells.len(), source.text().to_owned()));
+                    } else if parsed.is_none() && (unsupported || !source.text().is_empty()) {
                         crate::sheet::names::lost_formula(
                             recorder,
                             Location::Cell {

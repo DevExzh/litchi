@@ -11,7 +11,10 @@
 
 use litchi_core::selector::Path;
 use litchi_core::{FileFormat, Position};
-use litchi_docx::document::{ElementAnchor, ElementPath, ElementStep, StoryTarget};
+use litchi_docx::BlockKind;
+use litchi_docx::document::{
+    BodyAnchor, BodyBlock, ElementAnchor, ElementPath, ElementStep, StoryTarget,
+};
 
 use super::element::{StoryKey, path_with, run_locations, story_path};
 use super::node::{Node, Value};
@@ -52,6 +55,49 @@ pub(super) fn story_key(node: &Node<'_>) -> Result<StoryKey> {
     Ok(super::parts::story_of(node.docx, step.kind, step.ordinal as usize)?.0)
 }
 
+/// The path position of a block just added to `parent`, a story as it was
+/// before. `direct` counts elements: a paragraph that holds a display equation
+/// counts there, but is no `p` of a path.
+pub(super) fn added_position(parent: &Node<'_>, kind: Kind, direct: Position) -> Result<Position> {
+    let count = super::nav::container_of(parent)?.map_or(0, |blocks| {
+        blocks
+            .iter()
+            .filter(|block| Kind::of_block(block.kind()) == Some(kind))
+            .take_while(|block| block.direct_position().is_none_or(|at| at < direct))
+            .count()
+    });
+    Ok(Position::new(count))
+}
+
+/// Count visible paragraphs up to the insertion point in the original body.
+/// A wrapped paragraph counts in a path but has no direct position. Stop at
+/// the actual anchor so a wrapper just after it stays after the new paragraph.
+pub(super) fn body_paragraph(docx: &Docx, anchor: BodyAnchor) -> Result<Position> {
+    let blocks = super::nav::load_body(docx)?;
+    let (BodyAnchor::Before(target) | BodyAnchor::After(target)) = anchor else {
+        return Ok(Position::new(blocks.count(BlockKind::Paragraph)));
+    };
+    let mut count = 0;
+    for block in blocks.iter() {
+        let here = block.direct_position().is_some_and(|at| match target {
+            BodyBlock::Paragraph(p) => {
+                at == p && matches!(block.kind(), BlockKind::Paragraph | BlockKind::Equation)
+            },
+            BodyBlock::Table(t) => at == t && block.kind() == BlockKind::Table,
+            BodyBlock::ContentControl(c) => at == c && block.kind() == BlockKind::ContentControl,
+            _ => false,
+        });
+        if here && matches!(anchor, BodyAnchor::Before(_)) {
+            break;
+        }
+        count += usize::from(block.kind() == BlockKind::Paragraph);
+        if here {
+            break;
+        }
+    }
+    Ok(Position::new(count))
+}
+
 impl Docx {
     fn story_edit(&self, editor: DocxEditor) -> Result<WorkEdit> {
         self.owner().check_source()?;
@@ -69,6 +115,9 @@ impl Docx {
         let kind = node.kind_name();
         let paragraph = kind.eq_ignore_ascii_case("p") || kind.eq_ignore_ascii_case("paragraph");
         let run = kind.eq_ignore_ascii_case("r") || kind.eq_ignore_ascii_case("run");
+        if paragraph && parent.element_kind() == Kind::TextBox {
+            return self.add_box_paragraph(editor, parent, node).map(Ok);
+        }
         let table = kind.eq_ignore_ascii_case("tbl") || kind.eq_ignore_ascii_case("table");
         if (paragraph || table) && is_story(parent.element_kind()) {
             let kind = if table { Kind::Table } else { Kind::Paragraph };
@@ -142,6 +191,7 @@ impl Docx {
             Ok(raw)
         })?;
         let commit = edit.commit(self)?;
+        let position = added_position(parent, kind, position)?;
         Ok((commit, path_with(parent, Some((kind, position)))))
     }
 
@@ -155,7 +205,7 @@ impl Docx {
             .ok_or_else(|| error(Code::InternalError, "a story holds no blocks"))?;
         let paragraph_at = |ordinal: usize| -> Result<Option<ElementStep>> {
             blocks
-                .nth(litchi_docx::BlockKind::Paragraph, Position::new(ordinal))
+                .nth(BlockKind::Paragraph, Position::new(ordinal))
                 .map(|block| {
                     block
                         .direct_position()
@@ -300,7 +350,7 @@ impl Docx {
                 .map(|(_, node)| *node)
                 .ok_or_else(|| error(Code::InternalError, "a story target vanished"))?;
             let total = super::parts::story_blocks(self, story_value(parent)?)?
-                .map_or(0, |blocks| blocks.count(litchi_docx::BlockKind::Paragraph));
+                .map_or(0, |blocks| blocks.count(BlockKind::Paragraph));
             if paragraphs > 0 && paragraphs >= total {
                 return Err(error(
                     Code::InvalidArgument,

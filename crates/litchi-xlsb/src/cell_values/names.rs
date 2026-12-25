@@ -305,11 +305,7 @@ fn area_formula(
     }
     if setting == Some(BuiltinName::PrintTitles) && ranges.len() == 2 {
         // Excel wraps the union of two PtgArea3d tokens in PtgMemFunc.
-        let length = u16::try_from(rgce.len()).map_err(|_error| {
-            Error::InvalidFormula("print titles exceed the memory token length")
-        })?;
-        let [lo, hi] = length.to_le_bytes();
-        rgce.splice(..0, [crate::formula::ptg_types::PTG_MEM_FUNC, lo, hi]);
+        crate::formula::wrap_reference(&mut rgce, false)?;
     }
     Ok(ParsedFormula {
         rgce,

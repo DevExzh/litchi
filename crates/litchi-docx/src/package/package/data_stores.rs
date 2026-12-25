@@ -413,10 +413,10 @@ impl Package {
                     .rels_mut()
                     .remove(item.rel_id());
             }
-            if !part_is_referenced_in(candidate, &data_part)? {
+            if !candidate.inbound(&data_part).try_any()? {
                 candidate.remove_part(&data_part);
                 if let Some(props_part) = props_part
-                    && !part_is_referenced_in(candidate, &props_part)?
+                    && !candidate.inbound(&props_part).try_any()?
                 {
                     candidate.remove_part(&props_part);
                 }
@@ -718,32 +718,6 @@ impl Package {
         }
         Ok(())
     }
-
-    pub(super) fn part_is_referenced(&self, target: &PackURI) -> Result<bool> {
-        part_is_referenced_in(&self.opc, target)
-    }
-}
-
-fn part_is_referenced_in(package: &OpcPackage, target: &PackURI) -> Result<bool> {
-    for relationship in package.rels().iter() {
-        if !relationship.is_external() {
-            let part = relationship.target_partname()?;
-            if &part == target {
-                return Ok(true);
-            }
-        }
-    }
-    for part in package.iter_parts() {
-        for relationship in part.rels().iter() {
-            if !relationship.is_external() {
-                let target_part = relationship.target_partname()?;
-                if &target_part == target {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-    Ok(false)
 }
 
 fn visit_bindings(

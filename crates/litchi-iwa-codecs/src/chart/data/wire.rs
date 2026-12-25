@@ -2,6 +2,14 @@ use super::{
     DecodeError, DecodeErrorKind, DecodeLimit, DecodeOptions, DecodeReport, MAX_RECURSION_LIMIT,
 };
 
+use crate::input::{take_exact, take_varint_consuming as take_varint};
+
+impl From<buffa::DecodeError> for DecodeErrorKind {
+    fn from(error: buffa::DecodeError) -> Self {
+        Self::Wire(error)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Budget {
     pub(super) options: DecodeOptions,
@@ -288,37 +296,6 @@ fn skip_group(
             None => return Err(DecodeErrorKind::Wire(buffa::DecodeError::UnexpectedEof)),
         }
     }
-}
-
-fn take_varint(source: &mut &[u8]) -> Result<(u64, bool), DecodeErrorKind> {
-    let mut value = 0u64;
-    for index in 0..10 {
-        let byte = *source
-            .first()
-            .ok_or(DecodeErrorKind::Wire(buffa::DecodeError::UnexpectedEof))?;
-        *source = &source[1..];
-        if index == 9 && byte > 1 {
-            return Err(DecodeErrorKind::Wire(buffa::DecodeError::VarintTooLong));
-        }
-        value |= u64::from(byte & 0x7f) << (index * 7);
-        if byte & 0x80 == 0 {
-            let canonical = index == 0 || value >= (1u64 << (index * 7));
-            return Ok((value, canonical));
-        }
-    }
-    Err(DecodeErrorKind::Wire(buffa::DecodeError::VarintTooLong))
-}
-
-fn take_exact<'source>(
-    source: &mut &'source [u8],
-    length: usize,
-) -> Result<&'source [u8], DecodeErrorKind> {
-    if source.len() < length {
-        return Err(DecodeErrorKind::Wire(buffa::DecodeError::UnexpectedEof));
-    }
-    let (head, tail) = source.split_at(length);
-    *source = tail;
-    Ok(head)
 }
 
 pub(super) fn parse_unchecked_field<'source>(

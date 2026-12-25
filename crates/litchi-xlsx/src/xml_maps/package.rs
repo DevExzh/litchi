@@ -135,7 +135,7 @@ pub(crate) fn remove_from_package(package: &mut OpcPackage) -> Result<bool> {
         .get_part_mut(&workbook_uri)?
         .rels_mut()
         .remove(&existing.relationship_id);
-    if !package_part_is_referenced(package, &existing.part_name) {
+    if !package.inbound(&existing.part_name).any() {
         package.remove_part(&existing.part_name);
     }
     Ok(true)
@@ -317,20 +317,4 @@ fn next_xml_maps_relationship_id(package: &OpcPackage, workbook_uri: &PackURI) -
         }
     }
     Err(invalid("no free custom XML maps relationship ID"))
-}
-
-fn package_part_is_referenced(package: &OpcPackage, target: &PackURI) -> bool {
-    package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|part_name| part_name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|part_name| part_name == *target)
-    })
 }

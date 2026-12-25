@@ -318,7 +318,7 @@ fn calculated_cache_formulas_keep_their_operands_and_item_rules() {
         .formula_expression(&decoded)
         .unwrap()
         .unwrap();
-    assert!(matches!(expr, litchi_sheet::formula::Expr::Name(n) if n.name == "X"));
+    assert!(matches!(&expr, litchi_sheet::formula::Expr::Name(n) if n.name == "X"));
     let mut item = inline_cache(0, 0);
     let directory = item.split_off(24);
     let mut ext = [0; 12];

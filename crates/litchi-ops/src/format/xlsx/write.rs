@@ -29,6 +29,7 @@ use crate::value::Scalar;
 /// semantic equality without serializing and reopening the workbook.
 pub(crate) struct Commit {
     pub(crate) check_settings_ownership: bool,
+    pub(crate) skipped_anchors: bool,
     after_xlsx: Xlsx,
     source: xlsx::Package,
     target: xlsx::Package,
@@ -91,6 +92,7 @@ impl Commit {
             };
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx,
                 source,
                 target,
@@ -145,6 +147,7 @@ impl Commit {
             }
             let commit = Self {
                 check_settings_ownership: false,
+                skipped_anchors: false,
                 after_xlsx: base.clone(),
                 source: original,
                 target,
@@ -160,6 +163,7 @@ impl Commit {
             .saturating_add(native_patch_bytes);
         let commit = Self {
             check_settings_ownership: false,
+            skipped_anchors: false,
             after_xlsx,
             source,
             target,
@@ -326,9 +330,9 @@ impl CellAssignments {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct CellTarget {
-    sheet: usize,
-    address: Address,
+pub(super) struct CellTarget {
+    pub(super) sheet: usize,
+    pub(super) address: Address,
 }
 
 // The write registries omit read-only keys. Consult the complete property
@@ -432,6 +436,12 @@ impl Xlsx {
         if let Some(link) = link {
             return self.set_cell_link(&target, &props, &link, limits);
         }
+        if props
+            .iter()
+            .any(|(key, _)| super::sort::TABLE.lookup(key.as_str()).is_some())
+        {
+            return super::sort::set(self, target, props, limits);
+        }
         if let Some(commit) = self.try_set_merge(&target, &props, limits)? {
             return Ok(commit);
         }
@@ -452,7 +462,9 @@ impl Xlsx {
         let cells = PreparedCells::new(self, &target, &props, limits, Some(&source))?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
         cells.apply(&mut edit)?;
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit
+            .commit()
+            .map_err(|error| payload_error(native_error(error), &props))?;
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 }
@@ -512,7 +524,9 @@ impl Xlsx {
             cells.apply(&mut edit)?;
         }
         self.stage_cell_link(&mut edit, sheet, at, link)?;
-        let native = edit.commit().map_err(native_error)?;
+        let native = edit
+            .commit()
+            .map_err(|error| payload_error(native_error(error), props))?;
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 }
@@ -566,7 +580,7 @@ impl PreparedCells {
     }
 }
 
-fn admit_targets(
+pub(super) fn admit_targets(
     file: &Xlsx,
     target: &TargetArg<'_>,
     per_target_charge: usize,
@@ -2782,12 +2796,7 @@ fn unsupported_fill(key: &'static str, message: &'static str) -> Error {
 }
 
 fn validate_xml_text(value: &str, key: &str) -> Result<()> {
-    if value.chars().any(|character| {
-        !matches!(character, '\u{9}' | '\u{A}' | '\u{D}'
-            | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}')
-    }) {
+    if !litchi_core::xml::is_xml_text(value) {
         return Err(invalid_property(
             key,
             "the text contains an XML-forbidden character",
@@ -3016,6 +3025,30 @@ pub(super) fn native_error(error: xlsx::Error) -> Error {
     Error::from(error).with_format(FileFormat::Xlsx)
 }
 
+/// Name the key that supplies the content of a cell whose content is refused.
+#[cold]
+pub(crate) fn payload_error(error: Error, props: &Props<'_>) -> Error {
+    if error.code() != Code::UnsupportedProperty || error.property_wire().is_some() {
+        return error;
+    }
+    let rank = |key: &str| match CELL_WRITE_TABLE
+        .lookup(key)
+        .map_or("", |(_, entry)| entry.spec.name)
+    {
+        "value" | "formula" | "clear" | "runs" => 2,
+        "type" => 1,
+        _ => 0,
+    };
+    match props
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .max_by_key(|key| rank(key))
+    {
+        Some(key) if rank(key) > 0 => error.with_property_wire(key.to_owned()),
+        _ => error,
+    }
+}
+
 pub(super) fn native_property_error(error: xlsx::Error, key: &str) -> Error {
     native_error(error)
         .caused_by_argument(Code::InvalidValue)
@@ -3203,6 +3236,8 @@ pub(crate) mod coalesce {
         max_staged_bytes: usize,
         max_snapshot_bytes: usize,
         allow_repeated: bool,
+        /// Whether a staged formula may name a table column.
+        structured: bool,
     }
 
     impl Xlsx {
@@ -3381,6 +3416,7 @@ pub(crate) mod coalesce {
                 max_staged_bytes: limits.max_staged_bytes(),
                 max_snapshot_bytes: remaining_snapshot,
                 allow_repeated: base.signature() == Signature::Signed,
+                structured: false,
             })
         }
 
@@ -3407,7 +3443,7 @@ pub(crate) mod coalesce {
         /// Whether staging this plan would cross the run's disjoint-target or
         /// cumulative staged-byte boundary.  The plan itself has already
         /// passed the per-cell admission bound.
-        pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
+        pub(crate) fn requires_barrier(&mut self, plan: &Plan, limits: &SemanticLimits) -> bool {
             let staged = self.charges.get(&plan.key()).copied();
             let previous = staged.unwrap_or(0);
             staged.is_some() && !self.allow_repeated
@@ -3416,6 +3452,21 @@ pub(crate) mod coalesce {
                     .saturating_sub(previous)
                     .checked_add(plan.charge())
                     .is_none_or(|bytes| bytes > limits.max_staged_bytes())
+                // A renamed heading depends on the formulas that name it, so
+                // the staged ones must be in the workbook first.
+                || self
+                    .check_heading(plan)
+                    .map_or(true, |heading| heading && self.structured)
+        }
+
+        #[inline(never)]
+        fn check_heading(&mut self, plan: &Plan) -> xlsx::Result<bool> {
+            let content = match &plan.operation {
+                CellOperation::Set(content) => Some(content),
+                _ => None,
+            };
+            self.edit
+                .check_table_heading(plan.target.sheet, plan.target.address, content)
         }
 
         /// Stage a plan if it remains in this run's narrow family.
@@ -3441,6 +3492,11 @@ pub(crate) mod coalesce {
                 .with_format(FileFormat::Xlsx));
             }
             self.base.check_source_for_replay()?;
+            self.check_heading(&plan).map_err(native_error)?;
+            self.structured |= matches!(
+                &plan.operation,
+                CellOperation::Set(xlsx::Content::Formula(formula)) if formula.text().contains('[')
+            );
             self.items
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
@@ -3591,6 +3647,7 @@ pub(crate) mod coalesce {
                         base.clone(),
                         Commit {
                             check_settings_ownership: false,
+                            skipped_anchors: false,
                             after_xlsx: base.clone(),
                             source: original.clone(),
                             target,

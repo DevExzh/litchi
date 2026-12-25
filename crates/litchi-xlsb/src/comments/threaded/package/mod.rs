@@ -621,20 +621,7 @@ fn choose_relationship_id(
 }
 
 fn remove_if_unreferenced(package: &mut OpcPackage, target: &PackURI) {
-    let referenced = package.iter_parts().any(|part| {
-        part.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|name| name == *target)
-        })
-    }) || package.rels().iter().any(|relationship| {
-        !relationship.is_external()
-            && relationship
-                .target_partname()
-                .is_ok_and(|name| name == *target)
-    });
-    if !referenced {
+    if !package.inbound(target).any() {
         package.remove_part(target);
     }
 }

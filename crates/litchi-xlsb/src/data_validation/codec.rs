@@ -6,6 +6,8 @@
 
 //! BIFF12 wire codecs for XLSB data-validation records.
 
+use litchi_core::selector::column_letters;
+
 use super::model::{FormulaBinary, RecordKind, Settings, Validation};
 use super::{Error, Result};
 use crate::formula::{Compiler, MAX_CELL_FORMULA_BYTES, Parser, Resolution};
@@ -462,20 +464,8 @@ fn read_u32_le_at(data: &[u8], offset: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
-fn column_name(mut column: u32) -> String {
-    let mut value = String::new();
-    loop {
-        value.insert(0, char::from(b'A' + (column % 26) as u8));
-        if column < 26 {
-            break;
-        }
-        column = column / 26 - 1;
-    }
-    value
-}
-
 fn cell_reference(row: u32, column: u32) -> String {
-    format!("{}{}", column_name(column), row + 1)
+    format!("{}{}", column_letters(column), row + 1)
 }
 
 struct ValidationCursor<'a> {

@@ -1,14 +1,10 @@
-//! Structural XLSX sheet verbs.
-//!
-//! The unified structural surface is intentionally limited to workbook sheet
-//! tabs.  Sheet names, tab order and removal dependencies remain owned by the
-//! native workbook transaction; this adapter only resolves the public path and
-//! property contracts and hands the native commit to the ordinary XLSX write
-//! result.  No XML is rebuilt by the unified layer.
+//! Structural XLSX edits through native workbook transactions.
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsx as xlsx;
+
+pub(super) mod grid;
 
 use super::node::Node;
 use super::spec::Kind;
@@ -65,6 +61,9 @@ impl Xlsx {
         // The element kind first: a kind the
         // workbook cannot add is `unsupported_element` whatever its parent;
         // an addable kind under the wrong parent is `unsupported_type`.
+        if super::tables::is_table(node.kind_name()) {
+            return self.add_table(&resolve_path(self, &parent)?, node, source, limits);
+        }
         if node.kind_name().eq_ignore_ascii_case("namedrange") {
             let parent = resolve_path(self, &parent)?;
             return self.add_name(&parent, node, limits);
@@ -72,6 +71,11 @@ impl Xlsx {
         if crate::format::chart::series_kind(node.kind_name()) {
             let selected = resolve_path(self, &parent)?;
             return self.add_series(&selected, node, limits);
+        }
+        if let Some(kind @ ("row" | "col")) =
+            crate::path::vocabulary::WORKBOOK.canonical(node.kind_name())
+        {
+            return self.add_line(source, &parent, &node, kind == "row", limits);
         }
         let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
@@ -168,12 +172,12 @@ impl Xlsx {
         Ok((result, path))
     }
 
-    /// Remove one worksheet selected by a structural path.
+    /// Remove worksheet tabs or stored cells.
     pub(crate) fn remove<'p>(&self, target: TargetArg<'p>) -> Result<Commit> {
         self.remove_with_limits(target, &SemanticLimits::default())
     }
 
-    /// Remove one or more sheet tabs selected by a bounded structural path or
+    /// Remove sheets or cells selected by a bounded path or
     /// scoped query in one native workbook transaction.
     pub(crate) fn remove_with_limits<'p>(
         &self,
@@ -187,6 +191,15 @@ impl Xlsx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
+        if let Some(path) = target.path()
+            && path
+                .path()
+                .steps()
+                .last()
+                .is_some_and(|s| super::tables::is_table(s.name()))
+        {
+            return self.remove_table(&resolve_path(self, path)?, limits);
+        }
         if let Some(commit) = self.edit_name(&target, None, limits)? {
             return Ok(commit);
         }
@@ -200,21 +213,32 @@ impl Xlsx {
             return Ok(commit);
         }
         let source = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        let positions = super::sheet_write::resolve_sheet_targets(self, &target, limits)?
-            .ok_or_else(unsupported_removal_target)?;
-        check_removal_limits(positions.len(), limits)?;
-        self.check_source()?;
-        let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        for position in positions {
-            if edit.remove(position).map_err(native_error)?.is_none() {
-                return Err(Error::new(
-                    Code::NotFound,
-                    "the XLSX sheet was not available for removal",
-                )
-                .with_format(FileFormat::Xlsx));
-            }
+        if let Some(commit) = self.remove_lines(&source, &target, limits)? {
+            return Ok(commit);
         }
-        let native = edit.commit().map_err(native_error)?;
+        let budget = limits.max_snapshot_bytes();
+        let native = if let Some(positions) =
+            super::sheet_write::resolve_sheet_targets(self, &target, limits)?
+        {
+            check_grid_limits(positions.len(), limits)?;
+            self.check_source()?;
+            let mut edit = edit_with_snapshot_limit(&source, budget)?;
+            for position in positions {
+                edit.remove(position)
+                    .map_err(native_error)?
+                    .ok_or_else(|| not_found("the XLSX sheet was not available for removal"))?;
+            }
+            edit.commit().map_err(native_error)?
+        } else {
+            let cells = super::write::admit_targets(
+                self,
+                &target,
+                REMOVE_ENTRY_OVERHEAD,
+                limits,
+                Some(&source),
+            )?;
+            remove_cells(&source, &cells, budget)?
+        };
         Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())
     }
 
@@ -573,7 +597,7 @@ fn native_error(error: xlsx::Error) -> Error {
 
 const REMOVE_ENTRY_OVERHEAD: usize = 64;
 
-fn check_removal_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
+fn check_grid_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
     if count > limits.max_expanded_targets() {
         return Err(Error::from(TransactionError::Limit {
             kind: LimitKind::ExpandedTargets,
@@ -594,14 +618,6 @@ fn check_removal_limits(count: usize, limits: &SemanticLimits) -> Result<()> {
     Ok(())
 }
 
-fn unsupported_removal_target() -> Error {
-    Error::new(
-        Code::UnsupportedElement,
-        "the XLSX sheet removal target must be a sheet",
-    )
-    .with_format(FileFormat::Xlsx)
-}
-
 fn refusal(message: &'static str) -> Error {
     Error::new(Code::UnsupportedCapability, message).with_format(FileFormat::Xlsx)
 }
@@ -612,4 +628,17 @@ fn out_of_range(message: &'static str) -> Error {
 
 fn not_found(message: &'static str) -> Error {
     Error::new(Code::NotFound, message).with_format(FileFormat::Xlsx)
+}
+
+fn remove_cells(
+    source: &xlsx::Package,
+    cells: &[super::write::CellTarget],
+    budget: usize,
+) -> Result<xlsx::Commit> {
+    source
+        .remove_cells(
+            cells.iter().map(|c| (c.sheet, c.address)),
+            xlsx::EditOptions::default().with_max_retained_bytes(budget),
+        )
+        .map_err(super::write::native_error)
 }

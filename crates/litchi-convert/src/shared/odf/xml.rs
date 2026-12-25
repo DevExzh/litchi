@@ -1,10 +1,6 @@
 //! Escaping text for the XML of an `OpenDocument` package.
 
-/// Whether XML 1.0 admits `character` in content (XML 1.0, 2.2 `Char`).
-pub(crate) const fn is_xml_char(character: char) -> bool {
-    matches!(character,
-        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
+pub(crate) use litchi_core::xml::is_xml_char;
 
 /// Appends `text` to `out` escaped for element content or a double- or
 /// single-quoted attribute value, leaving out every character XML 1.0 does

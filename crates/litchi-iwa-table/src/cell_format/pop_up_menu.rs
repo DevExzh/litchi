@@ -1,6 +1,11 @@
 //! The Pop-Up Menu and control reads, native graph rewrite and metadata
 //! transition of one resolved cell.
 
+use litchi_iwa_codecs::table::cells::control as control_codec;
+use litchi_iwa_codecs::table::cells::number_format as number_codec;
+use litchi_iwa_codecs::table::cells::pop_up_menu as popup_codec;
+use litchi_iwa_codecs::table::cells::storage as storage_codec;
+use litchi_iwa_codecs::table::cells::text_format as text_codec;
 use litchi_iwa_common::table::cell::data_format::{
     CellControl, Checkbox, Currency, CurrencyStyle, Fraction, Number, NumeralSystem, Percentage,
     PopUpMenu, Scientific, Slider, StarRating, Stepper,
@@ -12,16 +17,9 @@ use litchi_iwa_common::table::cell::data_format::{
     numeral_system::{Base, FixedPlaces, NegativeStyle as NumeralNegativeStyle, Places},
 };
 use litchi_iwa_core::{Archive, ArchiveObject, RawMessage, SnappyStream};
-use litchi_iwa_protos::{
-    numbers_table_cell_control_codec as control_codec,
-    numbers_table_cell_number_format_codec as number_codec,
-    numbers_table_cell_pop_up_menu_codec as popup_codec,
-    numbers_table_cell_storage_codec as storage_codec,
-    numbers_table_cell_text_format_codec as text_codec,
-    package_metadata_codec::{
-        AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
-        RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
-    },
+use litchi_iwa_protos::package_metadata_codec::{
+    AdditionSaveTokenBatch, Batch as MetadataBatch, CombinedSaveTokenBatch, RemovalBatch,
+    RemovalSaveTokenBatch, RewriteOptions as MetadataRewriteOptions, SaveTokenBatch,
 };
 use litchi_numbers_wire::BncCellView;
 

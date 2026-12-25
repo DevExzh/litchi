@@ -18,6 +18,7 @@ pub(crate) enum Setter {
     /// `draw:name` of an object or page.
     Name,
     Page(super::slide::Setting),
+    Connector(u8),
     Alt,
     Source,
     Crop(u8),
@@ -254,6 +255,7 @@ pub(super) fn property_entry(
     use super::Kind;
     let (specs, setters): (&[PropSpec], &[Option<Setter>]) = match kind {
         Kind::Picture => (&PICTURE.specs, &PICTURE.setters),
+        Kind::Connector => (&CONNECTOR.specs, &CONNECTOR.setters),
         Kind::Slide => (&SLIDE.specs, &SLIDE.setters),
         Kind::Cell => (&CELL.specs, &CELL.setters),
         Kind::Table => (&TABLE.specs, &TABLE.setters),
@@ -262,8 +264,16 @@ pub(super) fn property_entry(
         _ => (&SHAPE.specs, &SHAPE.setters),
     };
     let name = |i: usize| specs[i].name;
+    let key = if kind == Kind::Connector && key.eq_ignore_ascii_case("startIdx") {
+        "fromIdx"
+    } else if kind == Kind::Connector && key.eq_ignore_ascii_case("endIdx") {
+        "toIdx"
+    } else {
+        key
+    };
     let index = match kind {
         Kind::Picture => PICTURE.index.resolve(key, &name),
+        Kind::Connector => CONNECTOR.index.resolve(key, &name),
         Kind::Slide => SLIDE.index.resolve(key, &name),
         Kind::Cell => CELL.index.resolve(key, &name),
         Kind::Table => TABLE.index.resolve(key, &name),
@@ -495,10 +505,73 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
-static CONNECTOR_CAPABILITY_PROPS: &[PropSpec] = &super::spec::extend::<
-    _,
-    { super::spec::CONNECTOR_PROPS.len() },
->(GROUP_CAPABILITY_PROPS, super::spec::ENDPOINTS);
+static CONNECTOR: Properties<20, 1> = {
+    use crate::value::LengthSpec;
+    use litchi_odf_common::drawing::GraphicAttribute as A;
+    let mut entries = write_entries::<20>(GROUP_PROPS, &["name"]);
+    entries[0].access = Access::SetAndAdd(Setter::Name);
+    let extra = [
+        ("startShape", ValueType::Text, None),
+        ("endShape", ValueType::Text, None),
+        ("startIdx", ValueType::Int, None),
+        ("endIdx", ValueType::Int, None),
+        (
+            "shape",
+            ValueType::Token(&super::connector::PRESETS),
+            Some(Setter::Connector(4)),
+        ),
+        ("from", ValueType::Text, Some(Setter::Connector(0))),
+        ("to", ValueType::Text, Some(Setter::Connector(1))),
+        ("fromIdx", ValueType::Int, Some(Setter::Connector(2))),
+        ("toIdx", ValueType::Int, Some(Setter::Connector(3))),
+        (
+            "x",
+            ValueType::Length(LengthSpec::POSITION),
+            Some(Setter::Connector(5)),
+        ),
+        (
+            "y",
+            ValueType::Length(LengthSpec::POSITION),
+            Some(Setter::Connector(6)),
+        ),
+        (
+            "width",
+            ValueType::Length(LengthSpec::EXTENT),
+            Some(Setter::Connector(7)),
+        ),
+        (
+            "height",
+            ValueType::Length(LengthSpec::EXTENT),
+            Some(Setter::Connector(8)),
+        ),
+        ("color", ValueType::Text, Some(Setter::Graphic(A::Stroke))),
+        (
+            "lineWidth",
+            ValueType::Length(LengthSpec::LINE_WIDTH),
+            Some(Setter::Graphic(A::StrokeWidth)),
+        ),
+    ];
+    let mut i = 0;
+    while i < extra.len() {
+        let (key, ty, setter) = extra[i];
+        let entry = &mut entries[GROUP_PROPS.len() + i];
+        *entry = Entry::read(PropSpec::new(key, ty));
+        if let Some(setter) = setter {
+            entry.access = Access::SetAndAdd(setter);
+        }
+        i += 1;
+    }
+    entries[19].access = Access::SetAndAdd(Setter::Text);
+    compact(
+        entries,
+        [Alias {
+            name: "line.width",
+            entry: 18,
+        }],
+    )
+};
+pub(super) static CONNECTOR_PROPS: &[PropSpec] =
+    CONNECTOR.specs.split_at(CONNECTOR.specs.len() - 1).0;
 
 /// The capability property table of an element, by canonical name.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
@@ -510,7 +583,7 @@ pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {
         "chart" | "ole" | "media" => FRAME_CAPABILITY_PROPS,
         "table" => TABLE_PROPS,
         "group" => GROUP_CAPABILITY_PROPS,
-        "connector" => CONNECTOR_CAPABILITY_PROPS,
+        "connector" => &CONNECTOR.specs,
         "paragraph" => PARAGRAPH_CAPABILITY_PROPS,
         "run" => RUN_CAPABILITY_PROPS,
         "tc" => &CELL.specs,
@@ -543,6 +616,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 pub(crate) const ADDABLE: &[&str] = &[
     "slide",
     "shape",
+    "connector",
     "picture",
     "paragraph",
     "hyperlink",

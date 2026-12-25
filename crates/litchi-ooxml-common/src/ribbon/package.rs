@@ -637,27 +637,11 @@ fn remove_part_state(package: &OpcPackage, before: &GraphState, after: &GraphSta
         if find_part(&after.parts, &part.name).is_some() {
             continue;
         }
-        let root_inbound = package.rels().iter().any(|relationship| {
-            !relationship.is_external()
-                && relationship
-                    .target_partname()
-                    .is_ok_and(|target| same_name(&target, &part.name))
-        });
-        let part_inbound = package.iter_parts().any(|source| {
-            if removed
-                .iter()
-                .any(|removed_name| same_name(removed_name, source.partname()))
-            {
-                return false;
-            }
-            source.rels().iter().any(|relationship| {
-                !relationship.is_external()
-                    && relationship
-                        .target_partname()
-                        .is_ok_and(|target| same_name(&target, &part.name))
-            })
-        });
-        if root_inbound || part_inbound {
+        if package
+            .inbound(&part.name)
+            .excluding(litchi_opc::Exclude::Owners(&removed))
+            .any()
+        {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::UnsupportedContent,
                 "ribbon.apply",

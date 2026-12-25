@@ -45,6 +45,7 @@
 
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI};
+use litchi_spreadsheet_drawing::edit::{self as drawing_edit, DrawingParts, eager_elements};
 use litchi_spreadsheet_drawing::objects;
 
 use crate::package::Package;
@@ -63,9 +64,9 @@ pub use litchi_drawingml::line::PresetDash;
 pub use litchi_drawingml::text::Underline;
 pub use litchi_spreadsheet_drawing::LimitKind;
 pub use objects::{
-    Align, COLUMN_EMU, Change, ElementKind, Image, Limits, MAX_DRAWING_BYTES, MAX_ELEMENTS,
-    MAX_IMAGE_BYTES, Marker, PictureSpec, Placement, ROW_EMU, SCHEME_COLORS, VerticalAlign,
-    canonical,
+    Align, COLUMN_EMU, Change, Effects, ElementKind, Image, Limits, MAX_DRAWING_BYTES,
+    MAX_ELEMENTS, MAX_IMAGE_BYTES, Marker, PictureFormat, PictureSpec, Placement, ROW_EMU,
+    SCHEME_COLORS, VerticalAlign, canonical,
 };
 
 fn unsupported_drawing() -> PackageError {
@@ -95,68 +96,7 @@ fn drawing_layout(
     limits: &Limits,
     read_text: bool,
 ) -> Result<litchi_sheet::drawing::Layout> {
-    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-    use quick_xml::XmlVersion;
-    use quick_xml::events::Event;
-    if xml.len() > limits.max_drawing_bytes {
-        return Err(unsupported_drawing());
-    }
-    let mut reader = quick_xml::Reader::from_reader(xml);
-    let mut layout = litchi_sheet::drawing::Layout::default();
-    loop {
-        let start =
-            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
-        let event = reader
-            .read_event()
-            .map_err(|_error| unsupported_drawing())?;
-        let end =
-            usize::try_from(reader.buffer_position()).map_err(|_error| unsupported_drawing())?;
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let name = std::str::from_utf8(tag.name().as_ref())
-                    .map_err(|_error| unsupported_drawing())?
-                    .to_owned();
-                let mut attrs = Vec::new();
-                for attribute in tag.checked_attributes() {
-                    let attribute = attribute.map_err(|_error| unsupported_drawing())?;
-                    let key = std::str::from_utf8(attribute.key.as_ref())
-                        .map_err(|_error| unsupported_drawing())?;
-                    let value = attribute
-                        .decoded_and_normalized_value(XmlVersion::Implicit1_0, reader.decoder())
-                        .map_err(|_error| unsupported_drawing())?;
-                    attrs.push((key.to_owned(), value.into_owned()));
-                }
-                layout
-                    .open(start..end, name, attrs, empty)
-                    .map_err(|_error| unsupported_drawing())?;
-            },
-            Event::End(_) => layout
-                .close(start..end)
-                .map_err(|_error| unsupported_drawing())?,
-            Event::DocType(_) => return Err(unsupported_drawing()),
-            Event::Eof => break,
-            Event::Text(value) if read_text => layout.characters(
-                &value
-                    .xml_content(XmlVersion::Implicit1_0)
-                    .map_err(|_error| unsupported_drawing())?,
-            ),
-            Event::CData(value) if read_text => {
-                layout.characters(&value.decode().map_err(|_error| unsupported_drawing())?)
-            },
-            Event::GeneralRef(value) if read_text => layout.characters(
-                &litchi_ooxml_common::xml::decode_xml_reference(&value)
-                    .map_err(|_error| unsupported_drawing())?,
-            ),
-            Event::Text(_)
-            | Event::CData(_)
-            | Event::GeneralRef(_)
-            | Event::Comment(_)
-            | Event::Decl(_)
-            | Event::PI(_) => {},
-        }
-    }
-    Ok(layout)
+    drawing_edit::drawing_layout(xml, limits, read_text).map_err(|_error| unsupported_drawing())
 }
 
 /// A shape fill.
@@ -204,6 +144,7 @@ impl Rgb {
 }
 
 impl objects::Color for Rgb {
+    const READ_EFFECTS: bool = true;
     const BLACK: Self = Self::new(0, 0, 0);
 
     fn from_hex(value: &str) -> Option<Self> {
@@ -215,22 +156,19 @@ impl objects::Color for Rgb {
     }
 }
 
-/// The elements of a worksheet part's drawing in an eager package.
-pub(crate) fn eager_elements(package: &OpcPackage, worksheet: &PackURI) -> Result<Vec<Element>> {
-    let Some(drawing) = objects::drawing_of(package.get_part(worksheet)?.rels())? else {
-        return Ok(Vec::new());
-    };
-    let part = package.get_part(&drawing)?;
-    let limits = Limits::from_source_limits(package.read_limits());
-    Ok(objects::read(
-        part.blob(),
-        part.rels(),
-        |target| {
-            let image = package.get_part(target).ok()?;
-            Some((image.content_type().to_owned(), image.blob().len() as u64))
-        },
-        &limits,
-    )?)
+impl DrawingParts for Staged {
+    type Error = PackageError;
+
+    fn drawing_xml(&self, drawing: &PackURI) -> Result<(&[u8], Limits)> {
+        Ok((
+            self.blob(drawing)?,
+            Limits::from_source_limits(self.opc().read_limits()),
+        ))
+    }
+
+    fn replace_drawing(&mut self, drawing: &PackURI, xml: Vec<u8>) -> Result<bool> {
+        self.replace_blob(drawing, xml)
+    }
 }
 
 /// The elements of a worksheet part's drawing in a source-backed package:
@@ -255,8 +193,7 @@ pub(crate) fn source_elements(
         ));
     }
     let data = part.data()?;
-    Ok(objects::read(
-        data.as_bytes(),
+    Ok(objects::DrawingSource::Source(data).read(
         part.rels(),
         |target| {
             let image = package.part(target).ok()?;
@@ -653,15 +590,6 @@ impl Edit {
         self.staged.replace_blob(&chart, updated)
     }
 
-    /// Append `fragment` to `drawing` and count its elements of `kind`.
-    fn append(&mut self, drawing: &PackURI, fragment: &str, kind: ElementKind) -> Result<usize> {
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        let xml = objects::append(self.staged.blob(drawing)?, fragment, &limits)?;
-        let count = objects::count(&xml, kind, &limits)?;
-        self.staged.replace_blob(drawing, xml)?;
-        Ok(count)
-    }
-
     /// Add a picture; returns its index among the worksheet's pictures.
     ///
     /// # Errors
@@ -688,7 +616,10 @@ impl Edit {
             .relate_to(&media.relative_ref(drawing.base_uri()), rt::IMAGE);
         self.staged.touch(&drawing);
         let fragment = objects::picture_fragment(spec, id, &relationship_id, &limits)?;
-        Ok(self.append(&drawing, &fragment, ElementKind::Picture)? - 1)
+        Ok(self
+            .staged
+            .append(&drawing, &fragment, ElementKind::Picture)?
+            - 1)
     }
 
     /// Add a preset shape; returns its index among the worksheet's shapes.
@@ -704,7 +635,10 @@ impl Edit {
         let limits = Limits::from_source_limits(self.staged.opc().read_limits());
         let id = objects::next_id(self.staged.blob(&drawing)?, &limits)?;
         let fragment = objects::shape_fragment(spec, id, &limits)?;
-        Ok(self.append(&drawing, &fragment, ElementKind::Shape)? - 1)
+        Ok(self
+            .staged
+            .append(&drawing, &fragment, ElementKind::Shape)?
+            - 1)
     }
 
     /// The worksheet's drawing part, which an element edit needs.
@@ -765,11 +699,7 @@ impl Edit {
         change: &Change,
     ) -> Result<bool> {
         let drawing = self.existing_drawing(sheet)?;
-        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
-        match objects::change(self.staged.blob(&drawing)?, kind, index, change, &limits)? {
-            Some(xml) => self.staged.replace_blob(&drawing, xml),
-            None => Ok(false),
-        }
+        self.staged.set(&drawing, kind, index, change)
     }
 
     /// Remove the element at `index` among the worksheet's elements of

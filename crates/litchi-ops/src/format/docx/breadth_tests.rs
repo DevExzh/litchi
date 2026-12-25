@@ -363,6 +363,13 @@ fn equation_cell_markdown_keeps_only_inline_tabs() {
 fn revision_ids_are_readable_and_queryable() {
     let file = open(&format!("<w:p>{REV}</w:p>"), false);
     assert_eq!(values(&file, "/revision[1]")["id"], "8");
+    assert_eq!(values(&file, "/revision[@author=Ada]")["id"], "8");
+    assert_eq!(values(&file, "/revision[@id=9]")["author"], "Bob");
+    let mixed = open(&format!("<w:p>{REV}</w:p>").replace("Bob", "Ada"), false);
+    assert_eq!(
+        mixed.get("/revision[@author=Ada]").err().unwrap().code(),
+        crate::Code::InvalidPath
+    );
     assert_eq!(file.query("revision[id=9]").unwrap().count(), 1);
     assert!(
         file.capabilities()
@@ -1847,6 +1854,9 @@ fn document_settings_are_ordered_and_round_trip() {
         );
     }
 }
+
+#[path = "watermark/tests.rs"]
+mod watermark;
 
 #[path = "picture/tests.rs"]
 mod picture;

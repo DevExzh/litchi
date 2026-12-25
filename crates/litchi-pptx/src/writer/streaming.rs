@@ -986,19 +986,12 @@ fn validate_text(text: &str, maximum: usize) -> Result<()> {
             maximum,
         });
     }
-    if !text.chars().all(is_xml_char) {
+    if !litchi_core::xml::is_xml_text(text) {
         return Err(Error::Invalid(
             "streaming PPTX text contains an invalid XML character".into(),
         ));
     }
     Ok(())
-}
-
-fn is_xml_char(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 fn validate_geometry(spec: TextBoxSpec<'_>, options: StreamingPresentationOptions) -> Result<()> {

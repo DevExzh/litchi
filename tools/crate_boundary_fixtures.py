@@ -200,7 +200,7 @@ def add_iwa_numbers_wire_formula_render_scaffold(
         else (
             "use litchi_iwa_common::formula::render::{FormulaExpr, "
             "FormulaRenderBudget, FormulaRenderer};\n"
-            "use litchi_iwa_protos::numbers_formula_codec;\n"
+            "use litchi_iwa_codecs::table::formula as numbers_formula_codec;\n"
             "pub trait FormulaEventRenderBudget: FormulaRenderBudget {}\n"
             "pub trait ReferenceResolver {}\n"
             "pub fn render_scalar_formula_nodes() {}\n"
@@ -245,7 +245,7 @@ def add_iwa_numbers_wire_formula_envelope_scaffold(
         if envelope_source is not None
         else (
             "use litchi_iwa_common::wire::{WireDescent, WireLimits};\n"
-            "use litchi_iwa_protos::numbers_formula_codec;\n"
+            "use litchi_iwa_codecs::table::formula as numbers_formula_codec;\n"
             "pub struct FormulaEnvelopeLimits;\n"
             "pub struct AttemptedFormulaEnvelopeCost;\n"
             "pub struct FormulaEnvelopeReport;\n"
@@ -323,7 +323,7 @@ def add_iwa_table_cell_read_scaffold(
         cells_source
         if cells_source is not None
         else (
-            "use litchi_iwa_protos::numbers_table_cell_storage_codec as storage;\n"
+            "use litchi_iwa_codecs::table::cells::storage;\n"
             "use crate::cell_value::decode_cell_value_with_cache;\n"
             "pub struct TableDimensions;\n"
             "pub struct TileReference;\n"
@@ -1517,9 +1517,14 @@ def add_numbers_table_cell_custom_format_canonical_scaffold(root: Path) -> None:
     public.parent.mkdir(parents=True, exist_ok=True)
     public.write_text(
         "#[doc(hidden)]\n"
-        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n"
+        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_MODULE};\n",
+        encoding="utf-8",
+    )
+    schema = root / boundaries.IWA_PROTOS_FACADE_SOURCE
+    schema.parent.mkdir(parents=True, exist_ok=True)
+    schema.write_text(
         "#[doc(hidden)]\n"
-        f"mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
+        f"pub mod {boundaries.NUMBERS_TABLE_CELL_CUSTOM_FORMAT_CODEC_GENERATED_MODULE} {{\n"
         "    include!(concat!(env!(\"OUT_DIR\"), "
         "\"/buffa-numbers-table-cell-custom-format/generated.rs\"));\n"
         "}\n",
@@ -2839,7 +2844,7 @@ def add_keynote_slide_table_dimension_canonical_scaffold(root: Path) -> None:
             for name in boundaries.KEYNOTE_SLIDE_TABLE_DIMENSION_CANONICAL_TYPES
         )
         + "struct DimensionBudget;\n"
-        + "fn strict() { table_dimension_codec; ExactArtifacts; }\n"
+        + "fn strict() { litchi_iwa_codecs::table::dimension; ExactArtifacts; }\n"
         + "fn transaction() { budget; residual; prepare; execute; candidate; reopen; verify_locality; inverse; let deleted_previews: usize = 0; }\n"
         + "impl Package {\n"
         + "pub fn slide_table_dimension_size<'slide>(&self, slide: impl Into<SlideSelector<'slide>>, table: impl Into<TableSelector>, dimension: Dimension) -> Result<Size, Error> { let _ = (slide, table, dimension); todo!() }\n"

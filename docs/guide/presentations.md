@@ -89,6 +89,18 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+In PowerPoint 97 and later binary files, add a `slide` under `/` with
+`title` and `text` for the title and body. A newline starts a paragraph.
+With either property, the default layout is Title and Content. Otherwise,
+the default is Blank. The `layout` property accepts
+a name, type or binary layout number. For example, `Title Slide`,
+`titleSlide` and `0` select a centered title and subtitle. Set `title`
+separately on an existing slide with an editable outline title. PPT dumps
+restore the slide size, slide names, layouts and backgrounds, and the first
+title and body with their positions, names, visibility, hyperlinks and
+uniform text formatting. The dump's warnings name the kinds of content that
+a replay leaves out.
+
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
 controls manual advance. You can set both in one edit. Text shapes and
@@ -303,8 +315,8 @@ and `autoFit=none` turns that off. These are the two supported modes.
 Set an offset shadow on a shape, line or picture with
 `shadow=#336699-0-30-5-40` for zero blur, a 30-degree angle, a distance of
 5 points and 40 percent opacity. Only zero blur is supported. Use `shadow=none`
-to remove it. A color alone can be `RRGGBB`, `RRGGBBAA` or a slide scheme
-name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
+to remove it. A color alone can be `RRGGBB`, `#RRGGBBAA`, `AARRGGBB` or a slide
+scheme name such as `accent1`. An explicit opacity percentage overrides the alpha byte.
 
 ### Shape fills in PPT
 
@@ -475,8 +487,18 @@ and a null assignment restores its inherited style.
 
 A PPTX slide's effects are listed in build order at `/slide[N]/animation[K]`.
 A shape's effects are also available at `/slide[N]/shape[M]/animation[K]`.
-Read `effect`, `class`, `presetId` and `trigger` to identify an effect.
-Finite `duration` and `delay` are in milliseconds. `/section[N]` exposes
+Use `add --type animation` on a shape, picture, chart or shape paragraph
+to append an effect. For example, `--prop effect=fade --prop class=exit
+--prop trigger=afterPrevious --prop duration=400` makes the object fade
+out after the preceding effect. Finite `duration` and `delay` are in
+milliseconds. Use `set` or `remove` at the effect path to change or
+delete one main-sequence effect. On a shape, `set` with
+`--prop animation=fly-in-left-500-after` replaces its main effects with
+one fly-in. Use `--prop animation=none` to clear them. Chart animations
+apply to the whole chart. A dump warns when a target or timing sequence
+cannot be reproduced.
+
+`/section[N]` exposes
 the section name, identifier and slide count. A slide master or layout with
 explicit header/footer settings exposes `showDate`, `showHeader`,
 `showFooter` and `showSlideNumber`.

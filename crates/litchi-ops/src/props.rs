@@ -660,7 +660,7 @@ impl<'a> PropValue<'a> {
         feature = "xlsb",
         feature = "xlsx",
         feature = "odp",
-        feature = "xlsb",
+        feature = "ods",
         iwork_adapter,
         odf_objects
     ))]
@@ -960,6 +960,13 @@ impl<'a> Props<'a> {
         self
     }
 
+    /// Drops the assignments `keep` declines. It may change the values.
+    #[cfg(feature = "doc")]
+    pub(crate) fn retain(&mut self, keep: &mut dyn FnMut(&str, &mut PropValue<'a>) -> bool) {
+        self.pairs
+            .retain_mut(|(key, value)| keep(key.as_str(), value));
+    }
+
     /// The number of assignments, repeated keys included.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -981,6 +988,16 @@ impl<'a> Props<'a> {
     #[must_use]
     pub fn as_slice(&self) -> &[(Key<'a>, PropValue<'a>)] {
         &self.pairs
+    }
+
+    /// Makes the assigned values of `key` empty texts.
+    #[cfg(feature = "ppt")]
+    pub(crate) fn empty(&mut self, key: &str) {
+        for (assigned, value) in &mut self.pairs {
+            if assigned.as_str() == key {
+                *value = PropValue::Text(Cow::Borrowed(""));
+            }
+        }
     }
 
     /// The value the last assignment of `key` gives, matching keys ASCII

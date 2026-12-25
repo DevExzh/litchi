@@ -1,6 +1,7 @@
 //! Structural, semantic, and resource-limit validation for diagram data.
 
 use crate::{Error, LimitKind, Result};
+use litchi_core::xml::is_xml_char;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -251,7 +252,7 @@ impl fmt::Write for XmlByteCount {
 fn add_xml_value(total: usize, value: &str, description: &str) -> Result<usize> {
     let mut escaped = 0usize;
     for character in value.chars() {
-        if !is_xml_character(character) {
+        if !is_xml_char(character) {
             return Err(invalid(format!(
                 "{description} contains a character forbidden by XML 1.0"
             )));
@@ -271,13 +272,6 @@ fn add_xml_value(total: usize, value: &str, description: &str) -> Result<usize> 
         .ok_or_else(|| invalid("serialized data-model value length overflows"))
 }
 
-#[inline]
-const fn is_xml_character(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
-}
 pub(super) fn xml_error(error: impl fmt::Display) -> Error {
     Error::Xml(error.to_string())
 }

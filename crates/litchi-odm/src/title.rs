@@ -176,13 +176,10 @@ pub(crate) fn validate_title(title: &str) -> Result<()> {
     if title.len() > MAX_TITLE_BYTES {
         return Err(invalid("ODM title exceeds the 16 KiB limit"));
     }
-    if title.chars().any(|value| {
-        !matches!(
-            value,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
-        return Err(invalid("ODM title contains a character forbidden by XML 1.0"));
+    if !litchi_core::xml::is_xml_text(title) {
+        return Err(invalid(
+            "ODM title contains a character forbidden by XML 1.0",
+        ));
     }
     Ok(())
 }

@@ -3,6 +3,7 @@
 mod empty_slides;
 mod single_text;
 use super::text_format::paragraphs;
+use litchi_core::xml::is_xml_char;
 pub(crate) use single_text::SingleTextCache;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -342,20 +343,9 @@ fn write_compact_start(
             .map_err(|error| Error::Xml(error.to_string()))?;
         // Literal attribute whitespace is normalized to spaces on reparse.
         // Keep whitespace that originated in character references semantic.
-        let escaped = quick_xml::escape::escape(value.as_ref());
-        let mut start = 0;
-        for (index, byte) in escaped.bytes().enumerate() {
-            let reference: &[u8] = match byte {
-                b'\t' => b"&#9;",
-                b'\n' => b"&#10;",
-                b'\r' => b"&#13;",
-                _ => continue,
-            };
-            output.extend_from_slice(&escaped.as_bytes()[start..index]);
-            output.extend_from_slice(reference);
-            start = index + 1;
-        }
-        output.extend_from_slice(&escaped.as_bytes()[start..]);
+        litchi_core::xml::AttributeEscapes::ALL
+            .decimal()
+            .write_bytes(output, &value);
         output.push(b'"');
     }
     output.extend_from_slice(if empty { b"/>" } else { b">" });
@@ -1575,7 +1565,7 @@ pub(super) fn empty_run(
 
 /// `xml` with `replaced` (inside `owner`) replaced by `replacement`, and the
 /// owner's new range.
-fn splice(
+pub(super) fn splice(
     xml: &[u8],
     owner: &Range<usize>,
     replaced: Range<usize>,
@@ -2617,8 +2607,12 @@ pub(super) fn remove_selected(
         max_output_bytes,
         reference.map(|bytes| (bytes, shape_limits)),
     )?;
-    validate_shape_removal_dependencies(&candidate, removed_identities)?;
-
+    let candidate = super::transaction::animation::remove_targets(
+        xml,
+        candidate,
+        removed_identities,
+        max_output_bytes,
+    )?;
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
     if published.is_rewritten()
         || published.len().checked_add(removed_identities.len()) != Some(original.len())
@@ -3540,11 +3534,6 @@ pub(super) fn bump(nodes: &mut usize) -> Result<()> {
         });
     }
     Ok(())
-}
-
-fn is_xml_char(value: char) -> bool {
-    matches!(value, '\u{9}' | '\u{A}' | '\u{D}')
-        || matches!(value as u32, 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x1_0000..=0x10_FFFF)
 }
 
 #[cfg(test)]

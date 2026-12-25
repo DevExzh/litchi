@@ -62,12 +62,12 @@ SEMANTIC_ROWS = {
          "litchi_iwa_codecs::keynote::media_lifecycle::BuildChunkLifecycleEdit"),
         ("litchi-iwa-codecs", "edit_type",
          "litchi_iwa_codecs::keynote::media_lifecycle::node_cache::SlideNodeBuildCacheEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::numbers_table_cell_storage_codec::TableDataListEntryRefCountEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::numbers_table_cell_storage_codec::HeaderSizeEdit"),
-        ("litchi-iwa-protos", "edit_type",
-         "litchi_iwa_protos::numbers_table_cell_storage_codec::ControlCellSpecTableReferenceEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::table::cells::storage::TableDataListEntryRefCountEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::table::cells::storage::HeaderSizeEdit"),
+        ("litchi-iwa-codecs", "edit_type",
+         "litchi_iwa_codecs::table::cells::storage::ControlCellSpecTableReferenceEdit"),
     }),
     "WIRE_SCHEMA": frozenset({
         ("litchi-iwa-protos", category, path)

@@ -147,3 +147,40 @@ fn line_conflicts_name_the_skippable_key_in_either_order() {
         );
     }
 }
+
+#[test]
+fn mixed_boxes_replay_in_order_with_only_active_presets() {
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for i in 1..=6 {
+        let mut shape = NewNode::wire("shape")
+            .prop(Key::wire("width"), "6cm")
+            .prop(Key::wire("height"), "2cm")
+            .prop(Key::wire("name"), format!("Box{i}"));
+        if i % 2 == 0 {
+            shape = shape
+                .prop(Key::wire("lineDash"), "dashDot")
+                .prop(Key::wire("headEnd"), "diamond")
+                .prop(Key::wire("lineWidth"), "2pt")
+                .prop(Key::wire("lineColor"), "#123456");
+        }
+        deck = deck.add(super::FIRST, shape).unwrap().file;
+    }
+    let deck = deck.set(B, props! {Key::wire("line")=>"none"}).unwrap();
+    let dump = deck.dump().unwrap();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for i in 1..=6 {
+        let path = format!("/slide[1]/shape[{i}]");
+        check(replay.file(), &path, "name", &format!("Box{i}"));
+        if i == 2 {
+            check(replay.file(), &path, "line", "none");
+        } else if i % 2 == 0 {
+            check(replay.file(), &path, "line", "#123456");
+            check(replay.file(), &path, "lineDash", "dashDot");
+            check(replay.file(), &path, "headEnd", "diamond");
+        }
+    }
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+}

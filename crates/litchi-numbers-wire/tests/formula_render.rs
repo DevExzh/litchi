@@ -5,14 +5,14 @@
 //! tests cover the shared renderer's output and failure boundaries independently of
 //! any archive census or semantic adapter.
 
-use litchi_iwa_common::formula::render::FormulaRenderBudget;
-use litchi_iwa_protos::numbers_formula_codec::{
+use litchi_iwa_codecs::table::formula::{
     BinaryOperator, FormulaNode, FormulaRenderAxis, FormulaRenderCategoryReference,
     FormulaRenderCellReference, FormulaRenderCfuuid, FormulaRenderColonTract,
     FormulaRenderCoordinatePair, FormulaRenderCrossTableCellReference,
     FormulaRenderCrossTableExtra, FormulaRenderEvent, FormulaRenderRangeSummary,
     FormulaRenderStickyBits, FormulaRenderUuid, FormulaRenderVisitor,
 };
+use litchi_iwa_common::formula::render::FormulaRenderBudget;
 use litchi_numbers_wire::formula_render::{
     CompatibilityFormulaVisitor, FormulaCategoryId, FormulaEventRenderBudget,
     FormulaRenderCodecVisitor, FormulaTablePrefix, ReferenceResolver, render_scalar_formula_nodes,

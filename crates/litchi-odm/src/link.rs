@@ -309,12 +309,7 @@ pub(crate) fn validate_href(href: &str) -> Result<()> {
     if href.len() > MAX_HREF_BYTES {
         return Err(invalid("ODM subdocument target exceeds the 16 KiB limit"));
     }
-    if href.chars().any(|value| {
-        !matches!(
-            value,
-            '\u{9}' | '\u{A}' | '\u{D}' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}'
-        )
-    }) {
+    if !litchi_core::xml::is_xml_text(href) {
         return Err(invalid(
             "ODM subdocument target contains a character forbidden by XML 1.0",
         ));

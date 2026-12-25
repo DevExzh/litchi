@@ -128,10 +128,10 @@ impl Edit {
         width: Option<i64>,
         text: &str,
     ) -> Result<Position> {
-        if !text.chars().all(|ch| {
-            matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
-        }) {
-            return Err(invalid("table cell text contains a character XML cannot carry"));
+        if !litchi_core::xml::is_xml_text(text) {
+            return Err(invalid(
+                "table cell text contains a character XML cannot carry",
+            ));
         }
         self.splice_grid(
             slide.into(),
@@ -222,12 +222,10 @@ impl Edit {
         height: Option<i64>,
         texts: &[&str],
     ) -> Result<Position> {
-        if !texts.iter().all(|text| {
-            text.chars().all(|ch| {
-                matches!(ch, '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
-            })
-        }) {
-            return Err(invalid("table cell text contains a character XML cannot carry"));
+        if !texts.iter().all(|text| litchi_core::xml::is_xml_text(text)) {
+            return Err(invalid(
+                "table cell text contains a character XML cannot carry",
+            ));
         }
         self.splice_grid(
             slide.into(),

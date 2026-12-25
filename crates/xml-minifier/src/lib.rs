@@ -22,5 +22,7 @@ pub mod audit;
 // Shared by the OPC, OLE, signature and data model readers.
 #[doc(hidden)]
 pub mod xml_attributes;
+#[doc(hidden)]
+pub mod xml_reference;
 
 pub use xml_minifier_macros::{minified_xml, minified_xml_format, minified_xml_str};

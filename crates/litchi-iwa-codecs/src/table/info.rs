@@ -11,10 +11,6 @@ use std::{fmt, num::NonZeroU64};
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
 
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
-
 mod read;
 use read::{Budget, decode_table_info_with_budget, validate_decode_input};
 pub use read::{decode_table_info, decode_table_info_with_parent, decode_table_model_reference};

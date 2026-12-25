@@ -13,10 +13,6 @@ use buffa::DecodeOptions as BuffaDecodeOptions;
 mod wire;
 use wire::{StrictField, decode_int32, next_strict_field, require_canonical_int32};
 
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
-
 use litchi_iwa_protos::buffa_pages_footnote_generated::LitchiIwaProjection as projection;
 
 const FOOTNOTE_SUPER_FIELD: u32 = 1;

@@ -42,6 +42,7 @@
 //! bounded-state description; event and input limits provide the aggregate
 //! bound for the stream.
 
+use litchi_core::xml::is_xml_char;
 use std::borrow::Cow;
 use std::io::{BufRead, Cursor};
 
@@ -2211,7 +2212,7 @@ impl<'a> Scanner<'a> {
         };
         let reference = BytesRef::new(name);
         let decoded = litchi_ooxml_common::xml::decode_xml_reference(&reference)?;
-        if name.starts_with('#') && decoded.chars().any(|character| !is_xml_10_char(character)) {
+        if name.starts_with('#') && decoded.chars().any(|character| !is_xml_char(character)) {
             self.mark(NotEligibleReason::GeneralReference);
             return Ok(());
         }
@@ -2366,13 +2367,6 @@ fn parse_value(kind: CellKind, value: &str) -> Result<Option<Value>> {
             Err(invalid("unsupported worksheet cell value type"))
         },
     }
-}
-
-fn is_xml_10_char(character: char) -> bool {
-    matches!(
-        character as u32,
-        0x9 | 0xA | 0xD | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
-    )
 }
 
 fn unqualified_attribute<'a>(element: &'a SemanticElement<'_>, local: &str) -> Option<&'a str> {

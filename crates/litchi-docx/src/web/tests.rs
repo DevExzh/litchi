@@ -285,7 +285,7 @@ fn graph_failures_are_atomic_and_shared_parts_are_rejected() {
     );
     other.rels_mut().add_relationship(
         "urn:shared".to_owned(),
-        "webSettings.xml".to_owned(),
+        "./WEBSETTINGS.xml".to_owned(),
         "rShared".to_owned(),
         false,
     );

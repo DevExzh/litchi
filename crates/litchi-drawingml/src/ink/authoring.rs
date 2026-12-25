@@ -7,6 +7,7 @@
 //! the canonical finite X/Y integer-pair profile emitted by this writer; it
 //! is never treated as caller supplied XML.
 
+use litchi_core::xml::is_xml_char;
 use std::{borrow::Cow, sync::Arc};
 
 use litchi_ooxml_common::xml_name::is_ncname;
@@ -2274,7 +2275,7 @@ fn validate_attribute_length(value: &str, limits: AuthoringLimits) -> Result<()>
 }
 
 fn validate_property_name(name: &BrushPropertyName) -> Result<()> {
-    if name.as_str().len() > MAX_TOKEN_BYTES || !name.as_str().chars().all(is_xml10_character) {
+    if name.as_str().len() > MAX_TOKEN_BYTES || !name.as_str().chars().all(is_xml_char) {
         return Err(invalid("InkML brush property name is not valid XML text"));
     }
     Ok(())
@@ -2380,7 +2381,7 @@ fn validate_brush_property_value(
             // The profile permits arbitrary names but ignores unknown
             // properties. Preserve their bounded lexical value without
             // pretending to know a future property's scalar type.
-            if units.is_some_and(|unit| !unit.chars().all(is_xml10_character)) {
+            if units.is_some_and(|unit| !unit.chars().all(is_xml_char)) {
                 return Err(invalid_value());
             }
         },
@@ -2478,7 +2479,7 @@ fn own_attribute_text(
     maximum: usize,
 ) -> Result<Box<str>> {
     let value = value.as_ref();
-    if value.len() > maximum || !value.chars().all(is_xml10_character) {
+    if value.len() > maximum || !litchi_core::xml::is_xml_text(value) {
         return Err(invalid(format!("InkML {field} is not valid XML text")));
     }
     own_boxed(value, field)
@@ -2487,7 +2488,7 @@ fn own_attribute_text(
 fn own_trace_text(value: impl AsRef<str>, maximum: usize) -> Result<Box<str>> {
     let value = value.as_ref();
     if value.len() > maximum
-        || !value.chars().all(is_xml10_character)
+        || !litchi_core::xml::is_xml_text(value)
         || value.contains('<')
         || value.contains('&')
     {
@@ -2585,18 +2586,6 @@ fn try_reserve_one<T>(values: &mut Vec<T>, resource: &'static str) -> Result<()>
     values
         .try_reserve(1)
         .map_err(|_| invalid(format!("{resource} allocation failed")))
-}
-
-fn is_xml10_character(value: char) -> bool {
-    matches!(
-        value,
-        '\u{9}'
-            | '\u{A}'
-            | '\u{D}'
-            | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'..='\u{10FFFF}'
-    )
 }
 
 fn invalid(message: impl Into<String>) -> Error {

@@ -192,6 +192,7 @@ pub(super) fn stage(
     target: Option<&super::Node<'_>>,
     key: Attr,
     value: Scalar<'_>,
+    outline: bool,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
     #[inline(never)]
@@ -211,7 +212,7 @@ pub(super) fn stage(
                     s
                 };
                 let unsupported = || {
-                    if key == Attr::Stroke {
+                    if key == Attr::Stroke && outline {
                         Error::new(
                             Code::UnsupportedProperty,
                             "ODP outlines require an RGB colour or none",
@@ -235,7 +236,7 @@ pub(super) fn stage(
                 let Base::Rgb(rgb) = parsed.base() else {
                     return Err(unsupported());
                 };
-                if key != Attr::Stroke && !rgb.is_opaque() || !parsed.transforms().is_empty() {
+                if !outline && !rgb.is_opaque() || !parsed.transforms().is_empty() {
                     return Err(unsupported());
                 }
                 if key != Attr::Stroke || !already_painted(target)? {

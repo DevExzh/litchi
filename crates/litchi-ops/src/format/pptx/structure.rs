@@ -19,6 +19,9 @@ impl Pptx {
     pub(super) fn layout_error(&self, cause: litchi_pptx::Error, key: &str) -> Error {
         let ambiguous = matches!(cause, litchi_pptx::Error::AmbiguousSlideLayoutName { .. });
         let err = match cause {
+            litchi_pptx::Error::Refused(r) if r.operation() == "select_slide_layout" => {
+                return error(Code::UnsupportedCapability, r.reason());
+            },
             litchi_pptx::Error::SlideLayoutNameNotFound(_) => super::write::native_error(cause),
             litchi_pptx::Error::AmbiguousSlideLayoutName { .. } => {
                 error(Code::InvalidValue, "ambiguous slide layout name")
@@ -220,6 +223,9 @@ impl Pptx {
         if crate::format::chart::series_kind(node.kind_name()) {
             return self.add_series(parent, node, limits);
         }
+        if super::animation::kind(node.kind_name()) {
+            return self.add_animation(parent, node, limits);
+        }
         if !ADDABLE
             .iter()
             .any(|kind| node.kind_name().eq_ignore_ascii_case(kind))
@@ -229,7 +235,7 @@ impl Pptx {
                 "this element kind cannot be added to a PPTX presentation yet",
             )
             .with_suggestion(
-                "addable: slide, shape (textbox), connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
+                "addable: slide, shape (textbox), animation, connector, picture, chart, equation, table (and its rows and columns), smartart (and its nodes), hyperlink, media, comment, modernComment, placeholder, notes, paragraph and run; capabilities() lists the gaps",
             ));
         }
         if ["connector", "connection"]

@@ -811,17 +811,7 @@ fn qattr(out: &mut String, name: &str, value: &str) {
     out.push('"');
 }
 fn escape_attr(out: &mut String, value: &str) {
-    for c in value.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '"' => out.push_str("&quot;"),
-            '\r' => out.push_str("&#xD;"),
-            '\n' => out.push_str("&#xA;"),
-            '\t' => out.push_str("&#x9;"),
-            _ => out.push(c),
-        }
-    }
+    litchi_core::xml::AttributeEscapes::MINIMAL.write_string(out, value);
 }
 fn escape_text(out: &mut String, value: &str) {
     for c in value.chars() {

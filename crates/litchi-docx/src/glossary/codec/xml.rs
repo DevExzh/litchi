@@ -733,18 +733,9 @@ pub(in crate::glossary) fn mapns(v: &str, s: bool) -> &str {
     }
 }
 pub(in crate::glossary) fn esc<X: XmlSink>(x: &mut X, v: &str) -> Result<()> {
-    for c in v.chars() {
-        match c {
-            '&' => x.push_str("&amp;")?,
-            '<' => x.push_str("&lt;")?,
-            '"' => x.push_str("&quot;")?,
-            '\r' => x.push_str("&#xD;")?,
-            '\n' => x.push_str("&#xA;")?,
-            '\t' => x.push_str("&#x9;")?,
-            _ => x.push_char(c)?,
-        }
-    }
-    Ok(())
+    litchi_core::xml::AttributeEscapes::MINIMAL
+        .pieces(v)
+        .try_for_each(|piece| x.push_str(piece))
 }
 pub(in crate::glossary) fn text<X: XmlSink>(x: &mut X, v: &str) -> Result<()> {
     for c in v.chars() {

@@ -53,6 +53,7 @@ pub(super) fn admit(
             | Kind::Paragraph
             | Kind::Run
             | Kind::Table
+            | Kind::Connector
             | Kind::Cell => match super::super::registry::property_entry(kind, key) {
                 Ok((index, mut entry)) => {
                     // A new slide can have an empty name. A rename cannot.
@@ -64,7 +65,7 @@ pub(super) fn admit(
                 },
                 Err(error) => Err(error),
             },
-            Kind::Group | Kind::Connector => GROUP_WRITE_TABLE.resolve(key),
+            Kind::Group => GROUP_WRITE_TABLE.resolve(key),
             Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
             _ => {
                 return Err(unsupported_target(
@@ -234,17 +235,18 @@ pub(super) fn admit(
                     Setter::Graphic(attr) => {
                         use litchi_odf_common::drawing::GraphicAttribute as Attr;
                         let before = values.graphic.len();
-                        let line = matches!(
-                            attr,
-                            Attr::Stroke
-                                | Attr::StrokeWidth
-                                | Attr::StrokeOpacity
-                                | Attr::StrokeLineCap
-                                | Attr::StrokeLineJoin
-                                | Attr::StrokeDash
-                                | Attr::MarkerStart
-                                | Attr::MarkerEnd
-                        );
+                        let line = kind != Kind::Connector
+                            && matches!(
+                                attr,
+                                Attr::Stroke
+                                    | Attr::StrokeWidth
+                                    | Attr::StrokeOpacity
+                                    | Attr::StrokeLineCap
+                                    | Attr::StrokeLineJoin
+                                    | Attr::StrokeDash
+                                    | Attr::MarkerStart
+                                    | Attr::MarkerEnd
+                            );
                         let equal = if line && let Some(node) = target {
                             values.reads_style = true;
                             agrees(&mut current, node, index, value)?
@@ -265,7 +267,25 @@ pub(super) fn admit(
                                 target,
                                 attr,
                                 value.expect("graphic properties cannot be cleared"),
-                            )?;
+                                line,
+                            )
+                            .map_err(|error| {
+                                if error.code() == Code::InvalidValue
+                                    && kind == Kind::Connector
+                                    && let Some(Scalar::Text(color)) = value
+                                    && crate::value::Color::parse(
+                                        color,
+                                        crate::value::ColorContext::Drawing,
+                                    )
+                                    .is_ok()
+                                {
+                                    return Error::new(
+                                        Code::UnsupportedProperty,
+                                        "ODP connector strokes require opaque RGB",
+                                    );
+                                }
+                                error
+                            })?;
                         }
                         if line
                             && !file.scene()?.can_write_outline(
@@ -296,9 +316,17 @@ pub(super) fn admit(
                                 return Err(style_refusal());
                             }
                             if !writable
+                                || kind == Kind::Connector
                                 || key == litchi_odf_common::drawing::GraphicAttribute::ImageOpacity
                             {
                                 values.reads_style = true;
+                                // Compare connector colors in the same spelling as get.
+                                // The stroke writer already normalized the caller's RGB.
+                                let value = if kind == Kind::Connector && key == Attr::Stroke {
+                                    values.graphic.last().map(|(_, s)| Scalar::Text(s))
+                                } else {
+                                    value
+                                };
                                 if agrees(&mut current, node, index, value)? {
                                     values.graphic.truncate(before);
                                 } else if !writable {
@@ -355,6 +383,9 @@ pub(super) fn admit(
                         {
                             return Err(style_refusal());
                         }
+                    },
+                    Setter::Connector(i) => {
+                        values.connector.get_or_insert_default().stage(i, value)?
                     },
                     Setter::Name => {
                         let Some(Scalar::Text(name)) = value else {
@@ -418,19 +449,33 @@ pub(super) fn admit(
                 Ok(())
             })
             .map_err(|error| {
-                let error =
-                    if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value) {
-                        Error::new(
-                            Code::UnsupportedProperty,
-                            "ODP opacity requires a fraction from zero to one",
-                        )
-                    } else {
-                        error
-                    };
+                use crate::vocab::{TokenEnum, tokens::connector::Shape};
+                let error = if kind == Kind::Connector
+                    && entry.spec.name == "shape"
+                    && value.as_text().is_some_and(|s| {
+                        Shape::ALL
+                            .iter()
+                            .any(|v| v.as_str().eq_ignore_ascii_case(s))
+                    }) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP cannot fix the number of bends in this connector preset",
+                    )
+                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value)
+                {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP opacity requires a fraction from zero to one",
+                    )
+                } else {
+                    error
+                };
                 error.with_format(FileFormat::Odp).with_property_wire(key)
             })?;
     }
-    if seen == 0 && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide)) {
+    if seen == 0
+        && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide | Kind::Connector))
+    {
         return Err(Error::new(
             Code::InvalidArgument,
             "the ODP write has no writable property",
@@ -541,7 +586,23 @@ fn agrees<'a>(
     Ok(current
         .as_ref()
         .and_then(|p| p.get(index))
-        .is_some_and(|v| Some(v.as_scalar()) == value))
+        .is_some_and(|v| {
+            if Some(v.as_scalar()) == value {
+                return true;
+            }
+            // A stroke reported in hundredths of a point may have a more
+            // precise metric width in the source.
+            if node.element() == Kind::Connector
+                && let (Scalar::Length(old), Some(Scalar::Length(requested))) =
+                    (v.as_scalar(), value)
+            {
+                let shown = old
+                    .display(crate::value::LengthStyle::LineWidth)
+                    .to_string();
+                return Length::parse(&shown).ok() == Some(requested);
+            }
+            false
+        }))
 }
 
 fn clears_timer(value: &PropValue<'_>) -> bool {

@@ -6,13 +6,13 @@ use litchi_iwa_archive::{
     Limits,
     package::{Catalog, EntryEdit},
 };
+use litchi_iwa_codecs::table::cells::storage::{
+    self as numbers_table_cell_storage_codec, StorageVisitor,
+};
 use litchi_iwa_common::wire::{patch_length_delimited_field, patch_nested_varint_field};
 use litchi_iwa_core::{Archive, ArchiveObject, FieldInfo, SnappyStream};
 use litchi_iwa_protos::Message as _;
-use litchi_iwa_protos::{
-    numbers_table_cell_storage_codec::{self, StorageVisitor},
-    tn, tsce, tsp, tst,
-};
+use litchi_iwa_protos::{tn, tsce, tsp, tst};
 use litchi_numbers::{
     Package,
     cell::Value,

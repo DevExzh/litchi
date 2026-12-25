@@ -1,0 +1,327 @@
+//! Replay top-level ODP drawings. Shape references must point at the new
+//! slide's positions, since its XML identifiers are allocated on attachment.
+use super::{Code, ElementKind, Error, Out, Props, Result};
+use crate::{
+    Key, PropValue,
+    format::odp::{Node, connector},
+    node::Value,
+    value::{Length, LengthContext, compare::DIMENSION_TOLERANCE},
+};
+use litchi_odp::scene::{Object, ObjectKind, parts::ConnectorRouting};
+use std::collections::HashMap;
+
+#[inline(never)]
+fn put(props: &mut Props<'static>, key: &'static str, value: PropValue<'static>) {
+    props.push(Key::canonical(key), value);
+}
+
+fn is_connector(object: &Object) -> bool {
+    matches!(object.kind(), ObjectKind::Line | ObjectKind::Connector)
+}
+
+// Only emitted boxes can be attachment targets. IDs index the compact
+// list of rectangles, independently of the slide's original drawing order.
+#[derive(Default)]
+struct Targets<'a> {
+    ids: HashMap<&'a str, usize>,
+    boxes: Vec<(usize, [i64; 4])>,
+}
+
+impl<'a> Targets<'a> {
+    fn insert(&mut self, id: &'a str, ordinal: usize, rect: [i64; 4]) {
+        self.ids.insert(id, self.boxes.len());
+        self.boxes.push((ordinal, rect));
+    }
+
+    #[inline(never)]
+    fn resolve(
+        &self,
+        id: &str,
+        route: &ConnectorRouting,
+        end: usize,
+        coords: &[i64; 4],
+    ) -> Option<(usize, Option<[i64; 2]>)> {
+        let (ordinal, rect) = self.boxes[*self.ids.get(id)?];
+        let point = match route.sites[end] {
+            Some(i) => Some(*connector::glue_points(rect).get(i as usize)?),
+            None if route.targets[1 - end].is_none() => automatic_end(rect, coords, end),
+            None => None,
+        };
+        Some((ordinal, point))
+    }
+}
+
+// Moving a shape leaves the old SVG coordinates in place. For one
+// automatic attachment, keep the free end and use a current site to
+// orient the replay box only when the stored attachment is stale.
+fn automatic_end(rect: [i64; 4], coords: &[i64; 4], end: usize) -> Option<[i64; 2]> {
+    if rect[0] >= rect[2] || rect[1] >= rect[3] {
+        return None;
+    }
+    let sites = connector::glue_points(rect);
+    let attached = 2 * end;
+    let free = 2 - attached;
+    let close = |a: i64, b: i64| i128::from(a.abs_diff(b)) <= DIMENSION_TOLERANCE;
+    if sites
+        .iter()
+        .any(|&[x, y]| close(x, coords[attached]) && close(y, coords[attached + 1]))
+    {
+        return None;
+    }
+    sites.into_iter().min_by_key(|[x, y]| {
+        x.abs_diff(coords[free])
+            .saturating_add(y.abs_diff(coords[free + 1]))
+    })
+}
+
+#[inline(never)]
+fn put_end(props: &mut Props<'static>, index: usize, target: usize, site: Option<u32>) {
+    put(props, ["from", "to"][index], target.to_string().into());
+    if let Some(site) = site {
+        put(
+            props,
+            ["fromIdx", "toIdx"][index],
+            PropValue::Int(i64::from(connector::reverse(site))),
+        );
+    }
+}
+
+pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
+    let file = root.file();
+    file.check_source()?;
+    let scene = root.scene();
+    if scene.pages().is_empty() {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            "replaying an empty ODP deck retains the template slide",
+        ));
+        return file.check_source();
+    }
+    let xml = file.content_xml()?;
+    let mut names = std::collections::HashSet::new();
+    let mut budget = Budget::default();
+    let decorations = connector::Decorations::default();
+    let outlines = xml.contains(":stroke") || xml.contains(":marker-");
+    for (index, page) in scene.pages().iter().enumerate() {
+        let path = format!("/slide[{}]", index + 1);
+        let mut lost = [false; 7];
+        let mut omitted = page.notes().is_some() || page.style_name().is_some();
+        let mut props = Props::new();
+        if let Some(name) = page
+            .name()
+            .filter(|s| !s.is_empty() && names.insert((*s).to_owned()))
+        {
+            if index != 0 || name != "page1" {
+                put(&mut props, "name", name.to_owned().into());
+            }
+        } else {
+            let mut name = format!("Slide {}", index + 1);
+            while names.contains(name.as_str()) {
+                name.push('_');
+            }
+            names.insert(name.clone());
+            put(&mut props, "name", name.into());
+            omitted = true;
+        }
+        if !budget.admit(out, &props, true) {
+            break;
+        }
+        if index == 0 {
+            out.set(&path, props)
+        } else {
+            out.add("/", ElementKind::Slide, props)
+        }
+        let mut targets = Targets::default();
+        let mut number = 0usize;
+        let mut runs = [0u8; 2];
+        // Attachments may refer to later shapes. Publish the boxes first.
+        let objects = page.objects();
+        let boxes = objects.iter().filter(|o| !is_connector(o));
+        let lines = objects.iter().filter(|o| is_connector(o));
+        for object in boxes.chain(lines) {
+            let line = is_connector(object);
+            let mut ends = [None; 2];
+            let mut shape = None;
+            let points = if line {
+                if lost[..4].contains(&false) {
+                    for (seen, active) in lost
+                        .iter_mut()
+                        .zip(decorations.get(file, scene, xml, object))
+                    {
+                        *seen |= active;
+                    }
+                }
+                let route = scene.connector_routing(xml, object);
+                lost[4] |= route.kind.as_deref() == Some("lines");
+                lost[5] |= route.skew;
+                shape = connector::preset(object, route.kind.as_deref());
+                let Some(mut coords) = connector::points(scene, xml, object) else {
+                    omitted = true;
+                    continue;
+                };
+                for (i, id) in route.targets.iter().enumerate() {
+                    let Some(id) = id else { continue };
+                    let Some((n, point)) = targets.resolve(id, &route, i, &coords) else {
+                        omitted = true;
+                        continue;
+                    };
+                    if ends[0].is_some_and(|(first, _)| n == first) {
+                        omitted = true;
+                        continue;
+                    }
+                    ends[i] = Some((n, route.sites[i]));
+                    if let Some(point) = point {
+                        coords[2 * i..2 * i + 2].copy_from_slice(&point);
+                    }
+                }
+                let [x, y, u, v] = coords;
+                lost[6] |= ends == [None; 2] && (x > u || y > v);
+                Some(coords)
+            } else if object.children().is_empty()
+                && object.table().is_none()
+                && object.href().is_none()
+            {
+                connector::rectangle(object)
+            } else {
+                None
+            };
+            let Some(bounds) = points.and_then(connector::bounds) else {
+                omitted = true;
+                continue;
+            };
+            if object.transform().is_some() || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
+            {
+                omitted = true;
+                continue;
+            }
+            let mut props = Props::with_capacity(13);
+            for (key, v) in ["x", "y", "width", "height"].into_iter().zip(bounds) {
+                put(&mut props, key, PropValue::Length(Length::from_emu(v)));
+            }
+            if let Some(name) = object.name().filter(|s| !s.is_empty()) {
+                put(&mut props, "name", name.to_owned().into());
+            }
+            let label = object.text();
+            if !label.is_empty() {
+                put(&mut props, "text", label.into());
+            }
+            if !line && outlines && object.style_name().is_some() {
+                crate::format::odp::dump_outline(file, xml, object, &mut props);
+            }
+            // The first insertion can expand an empty page or publish
+            // the preceding run. Subsequent appends of that kind share a splice.
+            let count = &mut runs[usize::from(line)];
+            if !budget.admit(out, &props, *count < 2) {
+                return file.check_source();
+            }
+            *count = count.saturating_add(1);
+            if !line {
+                number += 1;
+                if let (Some(id), Some(rect)) = (object.id(), points) {
+                    targets.insert(id, number, rect);
+                }
+                omitted |= object.kind() != ObjectKind::Frame || object.style_name().is_some();
+                out.add(&path, ElementKind::Shape, props);
+                continue;
+            }
+            let cache = connector::Properties::default();
+            for (index, key) in [
+                (connector::SHAPE, "shape"),
+                (connector::COLOR, "color"),
+                (connector::WIDTH, "lineWidth"),
+            ] {
+                let value = if index == connector::SHAPE {
+                    shape.take()
+                } else {
+                    cache.get(file, object, index)
+                };
+                let Some(value) = value else { continue };
+                match value {
+                    Value::Text(t) => put(&mut props, key, PropValue::Text(t)),
+                    Value::Length(l) if l.coerced_in(LengthContext::LineWidth).is_some() => {
+                        put(&mut props, key, PropValue::Length(l))
+                    },
+                    _ => omitted = true,
+                }
+            }
+            for (i, end) in ends.into_iter().enumerate() {
+                let Some((n, site)) = end else { continue };
+                put_end(&mut props, i, n, site);
+            }
+            out.add(&path, ElementKind::Connector, props);
+        }
+        for (skip, what) in lost.into_iter().zip([
+            "connector dash patterns",
+            "connector arrowheads",
+            "connector shadow",
+            "connector stroke opacity",
+            "connector draw:type=lines routing",
+            "connector draw:line-skew",
+            "connector free line direction",
+        ]) {
+            if skip {
+                warn(out, what, &path);
+            }
+        }
+        if omitted {
+            warn(out, "unsupported content or formatting", &path);
+        }
+    }
+    file.check_source()
+}
+
+#[inline(never)]
+fn warn(out: &mut Out, what: &str, path: &str) {
+    out.warnings.push(Error::new(
+        Code::UnsupportedProperty,
+        format!("ODP dump omitted {what} on {path}"),
+    ));
+}
+
+// Replay retains a before and after package at each splice. Charge the blank
+// ZIP, the growing document, and the expanded XML of authored text separately.
+#[derive(Default)]
+struct Budget {
+    xml: usize,
+    package: usize,
+    retained: usize,
+}
+
+impl Budget {
+    #[inline(never)]
+    fn admit(&mut self, out: &mut Out, props: &Props<'_>, new_step: bool) -> bool {
+        let limits = crate::transaction::SemanticLimits::default();
+        let mut text = 0;
+        for (_, v) in props.iter() {
+            if let Some(value) = v.as_text() {
+                for byte in value.bytes() {
+                    text += match byte {
+                        b'&' | b'<' | b'>' | b'"' => 6,
+                        b'\t' | b'\n' | b'\r' | b' ' => 24,
+                        _ => 1,
+                    };
+                }
+            }
+        }
+        // Allow for a route, references, and a new automatic style. The
+        // repeated tag and attribute names compress within the ZIP member.
+        self.xml += 1280 + text;
+        self.package += 160 + text;
+        self.retained += if new_step {
+            2 * (4096 + self.package)
+        } else {
+            2 * (160 + text)
+        };
+        if out.items.len() >= limits.max_operations()
+            || self.xml + 8192 > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
+            || self.retained > limits.max_snapshot_bytes()
+        {
+            out.warnings.push(Error::new(
+                Code::UnsupportedProperty,
+                "ODP dump omitted remaining drawings and slides to stay within replay limits",
+            ));
+            return false;
+        }
+        true
+    }
+}

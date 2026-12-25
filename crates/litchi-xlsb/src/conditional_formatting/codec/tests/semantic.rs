@@ -24,3 +24,20 @@ fn template_and_formula_cardinality_are_validated_semantically() {
     assert!(validate_formula_count(RuleType::CellIs, 0, 1, 2).is_ok());
     assert!(validate_formula_count(RuleType::CellIs, 0, 1, 1).is_err());
 }
+
+#[test]
+fn conditional_expressions_use_bounded_work_stacks() {
+    for prefix in ["(", "SUM(", "-"] {
+        let suffix = if prefix == "-" { "" } else { ")" };
+        let input = format!("{}1{}", prefix.repeat(100_000), suffix.repeat(100_000));
+        assert!(matches!(
+            TextCompiler::compile(&input),
+            Err(Error::InvalidFormula(_))
+        ));
+    }
+    let formula = TextCompiler::compile("-(1+2)*3").unwrap();
+    assert_eq!(
+        formula.rgce,
+        [0x1e, 1, 0, 0x1e, 2, 0, 3, 0x15, 0x13, 0x1e, 3, 0, 5]
+    );
+}

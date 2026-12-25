@@ -6,13 +6,10 @@
 //! reference. Unknown bytes remain in the caller-owned source and are never
 //! materialized or re-encoded here.
 
+use crate::input::{StrictValue, take_varint};
 use std::fmt;
 
 use buffa::DecodeOptions as BuffaDecodeOptions;
-
-#[path = "../input.rs"]
-mod input;
-use input::{take_exact, take_varint};
 
 #[path = "root_field.rs"]
 mod root_field;
@@ -607,15 +604,6 @@ fn require_canonical_int32(value: u64) -> Result<i32, DecodeError> {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum StrictValue<'source> {
-    Varint(u64),
-    Fixed64,
-    LengthDelimited(&'source [u8]),
-    Group,
-    Fixed32,
-}
-
-#[derive(Debug, Clone, Copy)]
 struct StrictField<'source> {
     number: u32,
     wire_type: buffa::encoding::WireType,
@@ -693,46 +681,23 @@ fn parse_strict_field<'source>(
     }
     let (encoded_tag, canonical_key) = take_varint(source)?;
     budget.charge_field()?;
-    let raw_tag =
-        u32::try_from(encoded_tag).map_err(|_error| buffa::DecodeError::InvalidFieldNumber)?;
-    let field_number = raw_tag >> 3;
-    if field_number == 0 || field_number > buffa::encoding::MAX_FIELD_NUMBER {
-        return Err(buffa::DecodeError::InvalidFieldNumber.into());
-    }
-    let raw_wire_type = raw_tag & 7;
-    let wire_type = buffa::encoding::WireType::from_u32(raw_wire_type)?;
-    let (value, canonical_value) = match wire_type {
-        buffa::encoding::WireType::Varint => {
-            let (value, canonical) = take_varint(source)?;
-            (StrictValue::Varint(value), canonical)
-        },
-        buffa::encoding::WireType::Fixed64 => {
-            let _bytes = take_exact(source, 8)?;
-            (StrictValue::Fixed64, true)
-        },
-        buffa::encoding::WireType::LengthDelimited => {
-            let (encoded_length, canonical) = take_varint(source)?;
-            let length = usize::try_from(encoded_length)
-                .map_err(|_error| buffa::DecodeError::MessageTooLarge)?;
-            (
-                StrictValue::LengthDelimited(take_exact(source, length)?),
-                canonical,
-            )
-        },
+    let crate::input::Field {
+        number: field_number,
+        wire_type,
+        value,
+        canonical: canonical_value,
+    } = crate::input::parse_strict_field(source, encoded_tag, crate::input::Canonicality::Report)
+        .map_err(|error| error.into_codec(DecodeError::noncanonical))?;
+    match wire_type {
         buffa::encoding::WireType::StartGroup => {
             let child_limit = recursion_limit
                 .checked_sub(1)
                 .ok_or_else(|| budget.nesting_limit())?;
             skip_strict_group(source, field_number, child_limit, budget)?;
-            (StrictValue::Group, true)
         },
         buffa::encoding::WireType::EndGroup => return Ok(Some(ParseItem::EndGroup(field_number))),
-        buffa::encoding::WireType::Fixed32 => {
-            let _bytes = take_exact(source, 4)?;
-            (StrictValue::Fixed32, true)
-        },
-        _ => return Err(buffa::DecodeError::InvalidWireType(raw_wire_type).into()),
-    };
+        _ => {},
+    }
     Ok(Some(ParseItem::Field(StrictField {
         number: field_number,
         wire_type,
