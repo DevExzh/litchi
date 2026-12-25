@@ -26,8 +26,8 @@ use sf::edit::{
 use std::mem::size_of;
 
 use super::features::{
-    self, AutofilterKey, BreakKey, CfKey, CommentKey, Data, EquationKey, Feature, HyperlinkKey,
-    PictureKey, ShapeKey, ValidationKey,
+    self, BreakKey, CfKey, CommentKey, Data, EquationKey, Feature, HyperlinkKey, PictureKey,
+    ShapeKey, ValidationKey,
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
@@ -195,6 +195,7 @@ macro_rules! publish {
     }};
 }
 
+pub(super) mod filter;
 #[path = "name_write.rs"]
 mod name_write;
 pub(super) mod picture;
@@ -535,7 +536,7 @@ impl Xls {
             Kind::Picture | Kind::Shape => self.set_drawing(sheet, feature, props, limits)?,
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
-            Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
+            Kind::Autofilter => self.filter(sheet, Some(&feature.data), None, props, limits)?,
             Kind::Equation => self.set_equation(sheet, feature, props, limits)?,
             Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
             _ => {
@@ -599,7 +600,7 @@ impl Xls {
                     .remove_validation(sheet, index)
                     .map_err(native)?)
             },
-            Data::Autofilter(_) => {
+            Data::Autofilter(..) => {
                 publish!(self, limits, |edit| edit
                     .set_auto_filter(sheet, None)
                     .map_err(native)?)
@@ -2835,13 +2836,28 @@ impl DvState {
             .ok_or_else(|| invalid("ref", "a validation needs a target range"))?;
         let list = self.kind == 3;
         let source = source.filter(|(old, _)| old.kind == self.kind);
+        let keep = |rule: &litchi_xls::DataValidationRule,
+                    formula: Option<&litchi_xls::DataValidationFormula>| {
+            let Some(formula) = formula else {
+                return Ok(Vec::new());
+            };
+            let first = &rule.ranges()[0];
+            formula
+                .tokens_at(
+                    (first.first_row(), first.first_column()),
+                    (origin.first_row, origin.first_column as u8),
+                )
+                .ok_or_else(|| {
+                    error(
+                        Code::UnsupportedProperty,
+                        "cannot move this validation without changing its formula",
+                    )
+                    .with_property_wire("ref")
+                })
+        };
         let (formula1, string_list) =
             if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[0]) {
-                (
-                    rule.formula1()
-                        .map_or_else(Vec::new, |f| f.tokens().to_vec()),
-                    rule.explicit_list(),
-                )
+                (keep(rule, rule.formula1())?, rule.explicit_list())
             } else {
                 match &self.formula1 {
                     Some(formula) => validation_formula("formula1", formula, list, origin)?,
@@ -2850,8 +2866,7 @@ impl DvState {
                 }
             };
         let formula2 = if let Some((_, rule)) = source.filter(|_| !self.supplied_operands[1]) {
-            rule.formula2()
-                .map_or_else(Vec::new, |f| f.tokens().to_vec())
+            keep(rule, rule.formula2())?
         } else {
             match &self.formula2 {
                 Some(formula) if !matches!(self.kind, 3 | 7) => {
@@ -2984,65 +2999,20 @@ impl Xls {
             .data_validations()
             .get(index)
             .ok_or_else(|| error(Code::PathNotFound, "the validation is missing"))?;
-        let spec = state.leaf(Some((current, rule)))?;
+        let spec = state.leaf(Some((current, rule))).map_err(|e| {
+            if e.code() == Code::UnsupportedProperty
+                && let Some((key, _)) = props.iter().find(|(key, _)| {
+                    features::VALIDATION_TABLE
+                        .lookup(key.as_str())
+                        .is_some_and(|(i, _)| i == 0)
+                })
+            {
+                return e.with_property_wire(key.as_str());
+            }
+            e
+        })?;
         let (commit, ()) = publish!(self, limits, |edit| edit
             .set_validation(sheet, index, &spec)
-            .map_err(native)?);
-        Ok(commit)
-    }
-}
-
-// ---------------------------------------------------------------------------
-// The auto-filter
-
-fn filter_range(key: &'static str, value: &str) -> Result<sf::Area> {
-    parse_area(value).ok_or_else(|| invalid(key, "the range is not an A1 range"))
-}
-
-impl Xls {
-    fn add_autofilter(
-        &self,
-        parent: &Parent,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<(WriteCommit, Path<'static>)> {
-        let mut range = parent.reference.clone();
-        for (key, _, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Add, props)? {
-            if key == AutofilterKey::Range {
-                range = arg.text();
-            }
-        }
-        let range = range.ok_or_else(|| missing("range", "an auto-filter needs a range"))?;
-        let area = filter_range("range", &range)?;
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_auto_filter(parent.sheet, Some(area))
-            .map_err(native)?);
-        Ok((commit, feature_path(parent.sheet, "autofilter", None)))
-    }
-
-    fn set_autofilter(
-        &self,
-        sheet: usize,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<WriteCommit> {
-        let current = self
-            .features_of(sheet, Kind::Autofilter)?
-            .into_iter()
-            .find_map(|feature| match feature.data {
-                Data::Autofilter(filter) => Some(filter),
-                _ => None,
-            })
-            .ok_or_else(|| error(Code::PathNotFound, "the worksheet has no auto-filter"))?;
-        let mut area = current.area;
-        for (key, name, arg) in admit(&features::AUTOFILTER_TABLE, Operation::Set, props)? {
-            if key == AutofilterKey::Range {
-                area = Some(filter_range(name, &arg.text().unwrap_or_default())?);
-            }
-        }
-        let area = area.ok_or_else(|| missing("range", "the auto-filter has no range to keep"))?;
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_auto_filter(sheet, Some(area))
             .map_err(native)?);
         Ok(commit)
     }

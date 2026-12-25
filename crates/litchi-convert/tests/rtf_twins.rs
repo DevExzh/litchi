@@ -20,6 +20,12 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
         "Word stores the RTF symbol as a SYMBOL field and the DOCX symbol as a run.",
     ),
     (
+        "word-layout-extensions",
+        "read",
+        "body",
+        "The RTF reader keeps the SYMBOL field but not the character it shows.",
+    ),
+    (
         "word-mailmerge-fields",
         "read",
         "fields",

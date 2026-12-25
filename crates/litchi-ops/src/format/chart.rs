@@ -1670,7 +1670,25 @@ fn title_text(title: Option<&TitleText>) -> Option<String> {
 
 /// The fill color of a series' shape properties.
 fn series_color(series: &litchi_drawingml::chart::Series) -> Option<String> {
-    let xml = String::from_utf8_lossy(series.shape_properties.as_ref()?.as_xml()).into_owned();
+    let bytes = series.shape_properties.as_ref()?.as_xml();
+    let xml = String::from_utf8_lossy(bytes);
+    if xml.contains("alpha") {
+        use super::chart_attr::get;
+        for (fill, alpha) in [
+            ("solidFill srgbClr", "solidFill srgbClr alpha"),
+            ("ln solidFill srgbClr", "ln solidFill srgbClr alpha"),
+        ] {
+            if let Some(rgb) = get(bytes, fill, b"val") {
+                let rgb = rgb.to_ascii_uppercase();
+                if let Some(a) = get(bytes, alpha, b"val").and_then(|s| s.parse::<u32>().ok())
+                    && a <= 100_000
+                {
+                    return Some(format!("{:02X}{rgb}", (a * 255 + 50_000) / 100_000));
+                }
+                return Some(rgb);
+            }
+        }
+    }
     let start = xml.find("srgbClr")?;
     xml[start..]
         .split("val=\"")

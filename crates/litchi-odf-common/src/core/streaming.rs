@@ -40,11 +40,17 @@ impl LocalLimit {
 
 /// A typed producer failure outranks the transport failure wrapping it.
 pub enum ProducerFailure {
+    /// The originating source error takes precedence over all later failures.
     Source(Error),
+    /// Invalid generated text outranks limits encountered while unwinding.
     Invalid(String),
+    /// Keep the provider's observed usage ahead of generic counter overflow.
     Limit(LocalLimit),
+    /// An unrepresentable count has no precise observed usage.
     CounterOverflow(&'static str),
+    /// Preserve cancellation or a shared budget error over an untyped failure.
     Execution(ExecutionError),
+    /// Consult the sink and package writer for the underlying cause.
     Untyped,
 }
 

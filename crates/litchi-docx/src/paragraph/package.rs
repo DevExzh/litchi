@@ -114,7 +114,17 @@ impl OpaqueInline {
             lease.check()?;
             &recovered
         };
-        super::codec::parse_inlines(source, inherited, root, properties)
+        let mut inlines = super::codec::parse_inlines(source, inherited, root, properties)?;
+        if self.removed || matches!(self.kind(), InlineKind::Deletion | InlineKind::MoveFrom) {
+            for inline in &mut inlines {
+                match inline {
+                    Inline::Run(run) => run.removed = true,
+                    Inline::Unknown(child) => child.removed = true,
+                    _ => {},
+                }
+            }
+        }
+        Ok(inlines)
     }
 
     /// [`Self::children`] with hyperlinks resolved, as
@@ -335,6 +345,9 @@ fn direct_hyperlink(
         for run in &mut runs {
             run.namespaces = Some(std::sync::Arc::clone(scope));
         }
+    }
+    for run in &mut runs {
+        run.removed = opaque.removed;
     }
     let hyperlink = InlineHyperlink::new(
         link,

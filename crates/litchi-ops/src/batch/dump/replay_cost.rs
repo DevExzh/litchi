@@ -21,6 +21,10 @@ const RUN: usize = 4 * 1024 * 1024;
 const TEXT_COPIES: usize = 4;
 const CHANGE: usize = 1536;
 
+/// The last estimate of a dump: the number of items it covers, their history
+/// and the size of the workbook they rebuild. Reset it when an item changes.
+pub(super) type Memo = Option<(usize, usize, usize)>;
+
 /// Items that replay in one native edit when they follow each other.
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -176,18 +180,19 @@ pub(super) fn exceeded(
     items: &[BatchItem<'_>],
     source: usize,
     metadata_keys: usize,
+    memo: &mut Memo,
 ) -> Option<&'static str> {
     let limits = SemanticLimits::default();
     if items.len().saturating_add(metadata_keys) > limits.max_operations() {
         return Some("batch item limit");
     }
-    over_history(items, source).then_some("replay history limit")
+    over_history(items, source, memo).then_some("replay history limit")
 }
 
 // Check history even if the item count will be reduced by dropping optional layout.
-pub(super) fn over_history(items: &[BatchItem<'_>], source: usize) -> bool {
+pub(super) fn over_history(items: &[BatchItem<'_>], source: usize, memo: &mut Memo) -> bool {
     // The estimate can be about a tenth low.
-    snapshot_bytes(items, source) > SemanticLimits::default().max_snapshot_bytes() / 8 * 7
+    remembered(items, source, memo).0 > SemanticLimits::default().max_snapshot_bytes() / 8 * 7
 }
 
 /// Reserve space for the existing commands first, including metadata keys.
@@ -196,9 +201,10 @@ pub(super) fn remaining(
     items: &[BatchItem<'_>],
     source: usize,
     metadata: usize,
+    memo: &mut Memo,
 ) -> (usize, usize, usize) {
     let limits = SemanticLimits::default();
-    let (history, size) = estimate(items, source);
+    let (history, size) = remembered(items, source, memo);
     (
         limits
             .max_operations()
@@ -210,7 +216,19 @@ pub(super) fn remaining(
     )
 }
 
+fn remembered(items: &[BatchItem<'_>], source: usize, memo: &mut Memo) -> (usize, usize) {
+    if let Some((count, history, size)) = *memo
+        && count == items.len()
+    {
+        return (history, size);
+    }
+    let (history, size) = estimate(items, source);
+    *memo = Some((items.len(), history, size));
+    (history, size)
+}
+
 /// The history charge of all `items`, for a source file of `source` bytes.
+#[cfg(test)]
 fn snapshot_bytes(items: &[BatchItem<'_>], source: usize) -> usize {
     estimate(items, source).0
 }
@@ -297,9 +315,9 @@ mod tests {
                 .with(Key::wire("src"), "a".repeat(40000)),
         );
         assert_eq!(cost(&picture).stored, PICTURE + 30000);
-        assert_eq!(remaining(&[], 1 << 20, 0).2, EMPTY_BOOK);
+        assert_eq!(remaining(&[], 1 << 20, 0, &mut None).2, EMPTY_BOOK);
         assert_eq!(
-            remaining(std::slice::from_ref(&picture), 1 << 20, 0).2,
+            remaining(std::slice::from_ref(&picture), 1 << 20, 0, &mut None).2,
             EMPTY_BOOK + PICTURE + 30000
         );
         assert!(snapshot_bytes(&[picture], 0) > 60000);

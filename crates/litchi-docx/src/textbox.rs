@@ -382,6 +382,7 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
     let mut total_text = 0usize;
     let mut depth = 0usize;
     let mut nodes = 0usize;
+    let mut removed = crate::paragraph::Removed::default();
     let mut scopes = crate::namespace::NamespaceCapture::default();
 
     let origin = litchi_core::xml::ReaderOrigin::of(xml);
@@ -391,6 +392,7 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        removed.observe(&event);
         let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
 
@@ -401,7 +403,9 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
                 if nodes > MAX_NODES || depth > MAX_DEPTH {
                     return Err(limit("XML structure"));
                 }
-                handle_element(&namespace, &element, decoder, resolver, &mut stack, false)?;
+                handle_element(
+                    &namespace, &element, decoder, resolver, &removed, &mut stack, false,
+                )?;
                 if element.local_name().as_ref() == b"txbxContent"
                     && is_wordprocessing_namespace(&namespace)
                     && let Some(builder) = stack.last_mut()
@@ -418,7 +422,9 @@ fn parse_text_boxes(xml: &[u8]) -> Result<Vec<(TextBox, Vec<Span>)>> {
                 if nodes > MAX_NODES {
                     return Err(limit("XML structure"));
                 }
-                handle_element(&namespace, &element, decoder, resolver, &mut stack, true)?;
+                handle_element(
+                    &namespace, &element, decoder, resolver, &removed, &mut stack, true,
+                )?;
             },
             Event::Text(text) => {
                 if let Some(builder) = stack.last_mut()
@@ -534,6 +540,7 @@ fn handle_element(
     element: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
     resolver: &quick_xml::name::NamespaceResolver,
+    removed: &crate::paragraph::Removed,
     stack: &mut Vec<ShapeBuilder>,
     empty: bool,
 ) -> Result<()> {
@@ -584,6 +591,13 @@ fn handle_element(
                     && builder.run.is_some()
                 {
                     builder.in_text = true;
+                }
+            },
+            b"sym" => {
+                if let Some(builder) = stack.last_mut()
+                    && let Some(run) = builder.run.as_mut()
+                {
+                    run.text.extend(removed.symbol(element));
                 }
             },
             b"tab" | b"br" | b"cr" => {

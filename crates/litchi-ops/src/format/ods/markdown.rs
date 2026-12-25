@@ -20,7 +20,7 @@ struct Sheet {
 enum Object {
     Image(usize),
     Chart,
-    Embedded(Option<String>),
+    Embedded(Option<String>, String),
 }
 
 #[derive(Default)]
@@ -67,8 +67,13 @@ fn invalid_xml() -> Error {
     Error::new(Code::CorruptFile, "invalid ODS worksheet or style XML")
 }
 
-/// Return whether a sheet picture contains inline bytes or a label.
-fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> Result<bool> {
+#[derive(Default)]
+struct Frames {
+    picture_text: bool,
+    cell_text: bool,
+}
+
+fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> Result<Frames> {
     let mut reader = NsReader::from_reader(xml);
     reader.config_mut().expand_empty_elements = true;
     let mut depth = 0usize;
@@ -77,24 +82,26 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
     let mut style: Option<(usize, String)> = None;
     let mut frame = None;
     let mut image_index = 0;
+    let mut labels = [String::new(), String::new()];
+    let mut label = None;
+    let mut cell = None;
     let mut frame_text = false;
-    let mut picture_text = false;
+    let mut frames = Frames::default();
     loop {
         let (uri, event) = reader.read_resolved_event().map_err(|_| invalid_xml())?;
         match event {
             Event::Start(tag) => {
                 depth += 1;
                 let name = tag.local_name();
-                if frame.is_some()
-                    && match name.as_ref() {
-                        b"title" | b"desc" => {
-                            uri == ResolveResult::Bound(Namespace(SVGNS.as_bytes()))
-                        },
-                        b"binary-data" => {
-                            uri == ResolveResult::Bound(Namespace(OFFICENS.as_bytes()))
-                        },
-                        _ => false,
-                    }
+                if frame.as_ref().is_some_and(|(d, _)| *d + 1 == depth)
+                    && matches!(name.as_ref(), b"title" | b"desc")
+                    && uri == ResolveResult::Bound(Namespace(SVGNS.as_bytes()))
+                {
+                    label = Some((depth, usize::from(name.as_ref() == b"desc")));
+                    frame_text = true;
+                } else if frame.is_some()
+                    && name.as_ref() == b"binary-data"
+                    && uri == ResolveResult::Bound(Namespace(OFFICENS.as_bytes()))
                 {
                     frame_text = true;
                 }
@@ -102,6 +109,9 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                     .into_iter()
                     .find(|name| uri == ResolveResult::Bound(Namespace(name.as_bytes())));
                 let Some(uri) = uri else { continue };
+                if uri == TABLENS && name.as_ref() == b"table-cell" && cell.is_none() {
+                    cell = Some(depth);
+                }
                 if uri == DRAWNS && name.as_ref() == b"image" {
                     image_index += 1;
                 }
@@ -155,7 +165,7 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                                     attribute(&reader, &tag, XLINKNS, b"href")?.filter(|href| {
                                         !litchi_odf_common::package::is_linked_href(href)
                                     });
-                                *kind = Some(Object::Embedded(href));
+                                *kind = Some(Object::Embedded(href, String::new()));
                             }
                         },
                         b"image" => {
@@ -169,13 +179,44 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                     }
                 }
             },
+            Event::Text(t) => {
+                if let Some((_, i)) = label {
+                    labels[i].push_str(&t.decode().map_err(|_| invalid_xml())?);
+                }
+            },
+            Event::CData(t) => {
+                if let Some((_, i)) = label {
+                    labels[i].push_str(&t.decode().map_err(|_| invalid_xml())?);
+                }
+            },
+            Event::GeneralRef(r) => {
+                if let Some((_, i)) = label {
+                    litchi_odf_common::core::xml::push_reference(&mut labels[i], &r)
+                        .map_err(|_| invalid_xml())?;
+                }
+            },
             Event::End(_) => {
+                if label.is_some_and(|(d, _)| d == depth) {
+                    label = None;
+                }
+                if cell == Some(depth) {
+                    cell = None;
+                }
                 if frame.as_ref().is_some_and(|(d, _)| *d == depth) {
-                    if let Some((_, Some(kind))) = frame.take()
+                    let [title, description] = std::mem::take(&mut labels);
+                    if let Some((_, Some(mut kind))) = frame.take()
                         && let Some((_, name)) = &sheet
                         && let Some(tab) = tabs.get_mut(name)
                     {
-                        picture_text |= frame_text && matches!(kind, Object::Image(_));
+                        if let Object::Embedded(_, alt) = &mut kind {
+                            *alt = if description.trim().is_empty() {
+                                title
+                            } else {
+                                description
+                            };
+                        }
+                        frames.picture_text |= frame_text && matches!(kind, Object::Image(_));
+                        frames.cell_text |= frame_text && cell.is_some();
                         tab.objects.push(kind);
                     }
                     frame_text = false;
@@ -191,7 +232,7 @@ fn scan(xml: &[u8], styles: &mut Styles, tabs: &mut HashMap<String, Sheet>) -> R
                 }
                 depth = depth.checked_sub(1).ok_or_else(invalid_xml)?;
             },
-            Event::Eof => return Ok(picture_text),
+            Event::Eof => return Ok(frames),
             _ => {},
         }
     }
@@ -215,13 +256,13 @@ impl Ods {
         if let Some(xml) = named_styles {
             scan(xml.as_bytes(), &mut styles, &mut tabs)?;
         }
-        let picture_text = scan(content, &mut styles, &mut tabs)? && book.exporting_images();
+        let frames = scan(content, &mut styles, &mut tabs)?;
         let mut chart_links = HashSet::new();
         if self.flat_bytes().is_none()
             && tabs
                 .values()
                 .flat_map(|tab| &tab.objects)
-                .any(|o| matches!(o, Object::Embedded(Some(_))))
+                .any(|o| matches!(o, Object::Embedded(Some(_), _)))
         {
             // The native inventory identifies chart subdocuments by their
             // manifest media type without interpreting a chart's series.
@@ -244,13 +285,12 @@ impl Ods {
         let sheets = self.worksheets()?;
         // Flat sheets with only unlabelled file references have no media
         // to load. They retain the normal placeholder policy.
-        let inventory = if picture_text
-            || (book.exporting_images()
-                && self.flat_bytes().is_none()
-                && tabs
-                    .values()
-                    .flat_map(|tab| &tab.objects)
-                    .any(|o| matches!(o, Object::Image(_))))
+        let inventory = if book.exporting_images()
+            && (frames.picture_text || self.flat_bytes().is_none())
+            && tabs
+                .values()
+                .flat_map(|tab| &tab.objects)
+                .any(|o| matches!(o, Object::Image(_)))
         {
             self.materialized()
                 .ok()
@@ -259,7 +299,9 @@ impl Ods {
         } else {
             None
         };
-        let display = if picture_text {
+        // Cell text also contains inline drawing metadata and binary data.
+        // Reproject only when it would be printed alongside a frame.
+        let display = if frames.cell_text {
             std::str::from_utf8(content).ok().and_then(|xml| {
                 litchi_ods::worksheet::display_sheets(xml, self.odf_options().xml_limits_value())
                     .ok()
@@ -321,8 +363,12 @@ impl Ods {
                     },
                     Object::Image(_) => "Image",
                     Object::Chart => "Chart",
-                    Object::Embedded(Some(href)) if chart_links.contains(&href) => "Chart",
-                    Object::Embedded(_) => "Embedded object",
+                    Object::Embedded(Some(href), _) if chart_links.contains(&href) => "Chart",
+                    Object::Embedded(_, alt) if !alt.trim().is_empty() => {
+                        book.object_label(alt)?;
+                        continue;
+                    },
+                    Object::Embedded(..) => "Embedded object",
                 })?;
             }
         }
@@ -335,6 +381,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn embedded_frame_uses_description_then_title() {
+        use litchi_markdown::ToMarkdown;
+        let xml = format!(
+            r#"<o:document xmlns:o="{OFFICENS}" xmlns:t="{TABLENS}" xmlns:d="{DRAWNS}" xmlns:s="{SVGNS}" o:mimetype="application/vnd.oasis.opendocument.spreadsheet" o:version="1.3">
+            <o:body><o:spreadsheet><t:table t:name="Data"><t:shapes>
+            <d:frame><s:title>Title</s:title><d:object/><s:desc>A &amp; B</s:desc></d:frame>
+            <d:frame><d:object-ole/><s:title>Diagram</s:title></d:frame>
+            </t:shapes></t:table></o:spreadsheet></o:body></o:document>"#
+        );
+        let file = crate::open_bytes(xml.into_bytes()).unwrap();
+        let output = file.to_markdown().unwrap();
+        assert!(output.contains(r"![A \& B]"), "{output}");
+        assert!(!output.contains("Title"));
+        assert!(output.contains("![Diagram]"), "{output}");
+    }
+
+    #[test]
     fn frame_content_takes_precedence_over_its_preview() -> Result<()> {
         let xml = format!(
             r#"<o:document xmlns:o="{OFFICENS}" xmlns:t="{TABLENS}" xmlns:d="{DRAWNS}">
@@ -343,7 +406,7 @@ mod tests {
             <d:frame><d:image/></d:frame></t:shapes></t:table></o:spreadsheet></o:body></o:document>"#
         );
         let mut tabs = HashMap::new();
-        assert!(!scan(xml.as_bytes(), &mut Styles::default(), &mut tabs)?);
+        assert!(!scan(xml.as_bytes(), &mut Styles::default(), &mut tabs)?.picture_text);
         assert!(matches!(
             tabs["Plots"].objects.as_slice(),
             [Object::Chart, Object::Image(1)]

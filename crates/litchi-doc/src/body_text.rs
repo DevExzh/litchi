@@ -30,6 +30,8 @@ pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 mod properties;
 mod segments;
+mod styles;
+pub use styles::{StyleEdits, StyleUpdate};
 
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
@@ -566,6 +568,8 @@ pub enum Refusal {
     RangeBoundary { fib_index: usize },
     /// The stylesheet has no style of the required kind at that index.
     StyleNotFound,
+    /// A style is reserved or referenced by another document object.
+    StyleRemoval(String),
     /// A property value is outside what the DOC structure can store.
     InvalidProperty,
     /// The stored DOP does not contain this setting.
@@ -639,7 +643,9 @@ impl Refusal {
             | Self::BookmarkName
             | Self::OperationLimit { .. }
             | Self::ReplacementLimit { .. } => RefusalKind::InvalidValue,
-            Self::EmptyParagraph | Self::SoleParagraph => RefusalKind::UnsupportedTarget,
+            Self::EmptyParagraph | Self::SoleParagraph | Self::StyleRemoval(_) => {
+                RefusalKind::UnsupportedTarget
+            },
             Self::LengthChange { .. }
             | Self::CrossesPieceBoundary
             | Self::CompressedPiece
@@ -807,6 +813,7 @@ impl std::fmt::Display for Refusal {
                 "the replaced text holds a {} boundary (CP-indexed FIB table {fib_index}); replacing it would collapse that range",
                 cp_table_content(*fib_index)
             ),
+            Self::StyleRemoval(reason) => formatter.write_str(reason),
             Self::StyleNotFound => formatter
                 .write_str("the DOC stylesheet has no style of the required kind at that index"),
             Self::MissingLayoutField(_) => formatter.write_str("the document properties do not contain this field"),
@@ -2663,7 +2670,7 @@ impl Edit {
     }
 
     pub(crate) fn register_fonts(&mut self, names: &[&str], current: &mut usize) -> Result<bool> {
-        use crate::parts::fonts::{FIB_INDEX, FontFamily, FontPitch, FontTable, MAX_FONTS};
+        use crate::parts::fonts::{FIB_INDEX, FontTable, MAX_FONTS};
         use crate::writer::font_table::FontDefinition;
 
         if names.is_empty() {
@@ -2689,16 +2696,9 @@ impl Edit {
             if count >= MAX_FONTS {
                 return Err(Error::Refused(Refusal::InvalidProperty));
             }
-            let record = FontDefinition {
-                name,
-                alternate: None,
-                family: FontFamily::Roman,
-                pitch: FontPitch::Variable,
-                charset: 0,
-                panose: [0; 10],
-            }
-            .encode()
-            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
+            let record = FontDefinition::plain(name)
+                .encode()
+                .ok_or(Error::Refused(Refusal::InvalidProperty))?;
             if table.is_empty() {
                 self.ensure_operation_capacity()?;
                 table.extend_from_slice(original);

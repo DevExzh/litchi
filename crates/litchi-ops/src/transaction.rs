@@ -17,12 +17,16 @@ use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 mod data_bars;
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+pub(crate) use doc::Report as DocReport;
 mod import;
 mod limits;
 mod merge;
 #[cfg(feature = "ods")]
 mod ods;
 mod options;
+#[cfg(feature = "ppt")]
+mod ppt;
 #[cfg(feature = "pptx")]
 mod pptx;
 mod refresh;
@@ -2572,6 +2576,13 @@ impl Edit {
                     Ok(Some(changed)) => {
                         self.operations += 1;
                         return Ok(Some(changed));
+                    },
+                    // The batch can retry admission without this key. The
+                    // preceding run has not consumed any part of this item.
+                    Err(error)
+                        if _spelling.is_some() && error.code() == Code::UnsupportedProperty =>
+                    {
+                        return Err(error);
                     },
                     // Resolve errors on the preceding items first. A published
                     // edit may create the target or free the staging budget.

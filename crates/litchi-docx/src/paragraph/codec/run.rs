@@ -25,7 +25,7 @@ use super::super::model::{
 };
 use super::run_contents::{MAX_RUN_CONTENT_DEPTH, MAX_RUN_CONTENT_NODES};
 use super::run_properties::{parse_run_underline, update_run_properties};
-use super::text::extract_word_text_with_bindings;
+use super::text::extract_run_text;
 use super::xml::{is_fragment_word_name, is_on, word_attribute_value};
 
 impl Run {
@@ -40,7 +40,11 @@ impl Run {
     /// Returns an error if the operation cannot be completed.
     pub fn text(&self) -> Result<String> {
         let _parser_admission = self.parser_admission()?;
-        extract_word_text_with_bindings(self.xml_bytes(), &self.inherited_namespaces()?)
+        extract_run_text(
+            self.xml_bytes(),
+            &self.inherited_namespaces()?,
+            self.removed,
+        )
     }
 
     /// Parse all explicit break elements in this run, preserving type and clear behavior.
@@ -337,6 +341,7 @@ impl Run {
                             b"br" | b"cr" => text.push('\n'),
                             b"noBreakHyphen" => text.push('\u{2011}'),
                             b"softHyphen" => text.push('\u{00ad}'),
+                            b"sym" if !self.removed => text.extend(super::symbol::run_symbol(&e)),
                             _ => {},
                         }
                         if placement == Placement::Property {
@@ -351,6 +356,7 @@ impl Run {
                         b"br" | b"cr" => text.push('\n'),
                         b"noBreakHyphen" => text.push('\u{2011}'),
                         b"softHyphen" => text.push('\u{00ad}'),
+                        b"sym" if !self.removed => text.extend(super::symbol::run_symbol(&e)),
                         _ => {},
                     }
                     if scope.empty(&e) == Placement::Property {

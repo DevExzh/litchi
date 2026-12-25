@@ -1,5 +1,5 @@
 //! Slide names, color schemes and master fills.
-use super::{Edit, Position, Result};
+use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
     /// Apply linear gradients to distinct top-level shapes on one slide.
@@ -122,6 +122,26 @@ impl Edit {
     /// As for [`Self::insert_slide`], also refusing invalid names.
     pub fn insert_named_slide(&mut self, position: Position, name: &str) -> Result<()> {
         self.stage(1, |inner| inner.insert_named_slide(position, Some(name)))
+    }
+
+    /// Insert consecutive slides, the first at `position`, with their
+    /// layouts and the text of their title and body placeholders.
+    ///
+    /// A slide that is refused is the last one taken from `slides`. No slide
+    /// is inserted then.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::insert_slide`]. Also refuses missing master placeholders,
+    /// invalid slide names and text that exceeds the binary text atom limit.
+    pub fn insert_slides<'a>(
+        &mut self,
+        position: Position,
+        mut slides: impl ExactSizeIterator<Item = NewSlide<'a>>,
+    ) -> Result<()> {
+        self.stage(slides.len(), |inner| {
+            inner.insert_slides(position, &mut slides)
+        })
     }
 
     /// Set a native slide name independently of the title placeholder.
