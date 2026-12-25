@@ -117,7 +117,9 @@ fn numeric_character_references_do_not_hide_a_formula() {
                 format!("{}{call}{}", &xml[..start], &xml[end..])
             })],
         );
-        let error = file.remove(PATH).err().expect(double);
+        let Err(error) = file.remove(PATH) else {
+            panic!("the formula with {double} was not seen");
+        };
         assert!(error.message().contains("GETPIVOTDATA"), "{error}");
     }
 }
