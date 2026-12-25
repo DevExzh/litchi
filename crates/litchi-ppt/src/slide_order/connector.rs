@@ -3,6 +3,7 @@ use super::{Error, PackageError, Position, Refusal, Result, Transaction, blank, 
 use crate::{RecordType, odraw, record_wire as wire, text_edit::Target};
 use geometry::Frame;
 use litchi_odraw::rule::{self, Connector, Rule};
+use std::collections::HashMap;
 
 mod geometry;
 
@@ -17,6 +18,8 @@ pub enum ConnectionSite {
     Auto,
     /// Move the endpoint to this zero-based site when its position is known.
     Index(u32),
+    /// Retain the previous site if available, falling back to a facing edge.
+    Carried(u32),
     /// Retain the drawn point and store this zero-based site.
     Fixed(u32),
     /// Top edge.
@@ -37,6 +40,15 @@ fn unsupported() -> Error {
         reason: "expected unique drawing identifiers, anchors and solver rules on this slide",
     })
 }
+
+fn fixed(reason: &'static str) -> Error {
+    Error::Refused(Refusal::UnsupportedElement {
+        element: "drawing removal",
+        reason,
+    })
+}
+
+const ANIMATED: &str = "remove the animations and links of this shape first";
 
 fn drawing(slide: &[u8]) -> Result<&[u8]> {
     blank::find_nested(slide, DRAWING)?.ok_or_else(unsupported)
@@ -144,23 +156,29 @@ impl Transaction {
             .ok_or_else(unsupported)?
             .id();
         let art = page.officeart_drawing()?.ok_or_else(unsupported)?;
-        let frame = |id| Frame::find(art.shapes(), id)?.ok_or_else(unsupported);
-        let line = frame(id)?;
-        let mut points = line.ends();
-        let mut targets = [None; 2];
-        for (i, end) in ends.iter().enumerate() {
-            if let Some((other, site)) = end {
-                if *other == id {
-                    return Err(unsupported());
-                }
-                if !matches!(site, ConnectionSite::Fixed(_)) {
-                    targets[i] = Some(frame(*other)?);
-                }
+        let mut frames = HashMap::new();
+        frames.insert(id, None);
+        for &(other, site) in ends.iter().flatten() {
+            if other == id {
+                return Err(unsupported());
+            }
+            if !matches!(site, ConnectionSite::Fixed(_)) {
+                frames.insert(other, None);
             }
         }
+        Frame::collect(art.shapes(), &mut frames, None)?;
+        let line = frames[&id].ok_or_else(unsupported)?;
+        let mut points = line.ends();
+        let targets = ends.map(|end| end.and_then(|(id, _)| frames.get(&id).copied().flatten()));
         let mut sites = [None; 2];
         for (i, end) in ends.into_iter().enumerate() {
             if let Some((other, site)) = end {
+                if targets[i].is_none() && !matches!(site, ConnectionSite::Fixed(_)) {
+                    return Err(Error::Refused(Refusal::UnsupportedElement {
+                        element: ["from", "to"][i],
+                        reason: "the target has no usable connection frame",
+                    }));
+                }
                 let opposite = targets[1 - i].map_or(points[1 - i], |f| f.center);
                 let (idx, point) = targets[i].unwrap_or(line).site(site, opposite);
                 if let Some(p) = point {
@@ -202,15 +220,35 @@ impl Transaction {
                     ShapeEnum::Line(_) | ShapeEnum::AutoShape(_) | ShapeEnum::TextBox(_)
                 )
         }) {
-            return Err(unsupported());
+            return Err(fixed(
+                "only lines, connectors and text shapes directly on a slide can be removed",
+            ));
         }
         let refs = super::scan_slide_relationships(page.record())?;
-        if refs.other_shape_reference_ids.contains(&id) || !refs.unsupported_dependencies.is_empty()
+        if refs.other_shape_reference_ids.contains(&id)
+            || page.animations()?.iter().any(|a| a.shape_id == id)
         {
-            return Err(unsupported());
+            return Err(fixed(ANIMATED));
         }
         self.stage_records(Some(slide), true, |view| {
             let old = view.slide.ok_or_else(unsupported)?.bytes;
+            // BuildAtom and VisualShapeAtom both carry the shape ID at
+            // offset 8 in their payload. Do not refuse unrelated animations.
+            for child in wire::children(old)? {
+                let child = child?;
+                if matches!(
+                    RecordType::from(wire::record_type(child)?),
+                    RecordType::ProgTags | RecordType::BuildList
+                ) && child.windows(20).any(|w| {
+                    w[16..] == id.to_le_bytes()
+                        && matches!(
+                            RecordType::from(u16::from_le_bytes([w[2], w[3]])),
+                            RecordType::VisualShapeAtom | RecordType::BuildAtom
+                        )
+                }) {
+                    return Err(fixed(ANIMATED));
+                }
+            }
             let dg = drawing(old)?;
             let fdg = blank::find_nested(dg, &[0xf008])?.ok_or_else(unsupported)?;
             let count = super::read_payload_u32(fdg, 8)?
@@ -246,7 +284,7 @@ pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) ->
     let Ok(Some(solver)) = blank::find_nested(dg, &[SOLVER]) else {
         return Ok(slide);
     };
-    let mut incident = std::collections::HashMap::new();
+    let mut incident = HashMap::new();
     let limits = odraw::limits_for_source(limits);
     for rule in wire::children(solver)? {
         let rule = rule?;
@@ -269,22 +307,26 @@ pub(crate) fn follow(slide: Vec<u8>, moved: u32, limits: crate::SourceLimits) ->
     let Some(target) = art.shapes().iter().find(|s| s.id() == moved) else {
         return Ok(slide);
     };
-    let mut targets = std::collections::HashMap::new();
+    let mut targets = HashMap::new();
     for (ids, _) in incident.values() {
         for &id in ids {
-            if (id == moved || !target.children().is_empty()) && !targets.contains_key(&id) {
-                targets.insert(id, Frame::find(std::slice::from_ref(target), id)?);
+            if id == moved || !target.children().is_empty() {
+                targets.insert(id, None);
             }
         }
     }
     if targets.is_empty() {
         return Ok(slide);
     }
+    Frame::collect(std::slice::from_ref(target), &mut targets, None)?;
     let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
     let mut output = Vec::with_capacity(group.len());
-    let mut lines = std::collections::HashMap::new();
+    let mut lines = HashMap::new();
     for s in art.shapes() {
-        if incident.contains_key(&s.id()) && s.kind() == odraw::Kind::Connector {
+        if incident.contains_key(&s.id())
+            && (s.kind() == odraw::Kind::Connector
+                || (s.kind() == odraw::Kind::Line && s.flags().contains(odraw::Flags::CONNECTOR)))
+        {
             lines.insert(s.id(), Frame::read(s)?);
         }
     }

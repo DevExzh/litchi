@@ -287,3 +287,61 @@ fn site_conflicts_and_detached_sites_name_the_requested_key() {
         assert_eq!(props(result.file(), LINK), props(&first, LINK), "{key}");
     }
 }
+
+#[test]
+fn connectors_use_the_child_coordinates_of_a_powerpoint_group() {
+    use litchi_ops::{Key, NewNode};
+    let file = open(super::VISUAL);
+    let page = "/slide[5]";
+    let path = "/slide[5]/connector[1]";
+    let reference = props(&file, "/slide[5]/group[1]/connector[1]");
+    let linked = file
+        .add(
+            page,
+            NewNode::wire("connector")
+                .prop(Key::wire("shape"), "elbow")
+                .prop(Key::wire("from"), "/slide[5]/group[1]/shape[1]")
+                .prop(Key::wire("to"), "/slide[5]/group[1]/shape[2]"),
+        )
+        .unwrap()
+        .file;
+    let frame = props(&linked, path);
+    for key in ["x", "y", "width", "height", "shape"] {
+        assert_eq!(frame[key], reference[key], "{key}");
+    }
+    assert_eq!(frame["startIdx"], "3");
+    assert_eq!(frame["endIdx"], "2");
+    let scaled = set(&linked, "/slide[5]/group[1]", &["x=0pt", "width=12.7cm"]);
+    let frame = props(&scaled, path);
+    assert_eq!(frame["x"], "3.81cm");
+    assert_eq!(frame["width"], "5.08cm");
+    assert_eq!(frame["height"], reference["height"]);
+}
+
+#[test]
+fn unrelated_animations_do_not_block_the_removal_of_a_connector() {
+    use litchi_ops::{Key, NewNode};
+    for name in ["45543.ppt", "44770.ppt", "datetime.ppt"] {
+        let file = open(&format!("poi/test-data/slideshow/{name}"));
+        let added = file
+            .add(
+                "/slide[1]",
+                NewNode::wire("connector").prop(Key::wire("width"), "72pt"),
+            )
+            .unwrap();
+        let path = added.path.to_string();
+        let removed = added.file.remove(path.as_str()).unwrap();
+        assert!(removed.get(path.as_str()).is_err(), "{name}");
+        assert_eq!(
+            removed.query("shape").unwrap().count(),
+            file.query("shape").unwrap().count(),
+            "{name}"
+        );
+    }
+    // The timing of the slide names this shape.
+    let file = open("unified-ops/ppt-lazy-native-fixture.ppt");
+    let error = file.remove("/slide[1]/shape[2]").unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    let reason = format!("{:?}", std::error::Error::source(&error));
+    assert!(reason.contains("animations"), "{reason}");
+}

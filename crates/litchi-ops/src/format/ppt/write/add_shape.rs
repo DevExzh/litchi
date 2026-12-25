@@ -132,7 +132,8 @@ pub(super) fn add_shape(
         }
         at = order.unwrap_or(target.shape()).get();
         Ok(())
-    })?;
+    })
+    .map_err(|e| super::connector::annotate(e, node.props()))?;
     let commit = finish_commit(file, native, limits)?;
     // A native target counts all children. Paths count only direct shape siblings.
     let page = commit

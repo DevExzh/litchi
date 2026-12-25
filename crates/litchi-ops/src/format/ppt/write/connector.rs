@@ -44,6 +44,31 @@ fn named(props: &Props<'_>, name: &str, error: Error) -> Error {
         .with_property_wire(key.map_or(name, |(k, _)| k.as_str()))
 }
 
+// Native failures can occur after other keys have been staged. Report the
+// specific request so warning mode can retry the rest of the command.
+pub(super) fn annotate(error: Error, props: &Props<'_>) -> Error {
+    use litchi_ppt::{
+        package::edit::Error::Native,
+        slide_order::{Error::Refused, Refusal},
+    };
+    use std::error::Error as _;
+    if let Some(Native(Refused(Refusal::UnsupportedElement { element, reason }))) = error
+        .source()
+        .and_then(|e| e.downcast_ref::<litchi_ppt::package::edit::Error>())
+        && matches!(*element, "from" | "to" | "connector")
+        && let Some((key, _)) = props.iter().find(|(k, _)| {
+            CONNECTOR_FRAME.lookup(k.as_str()).is_some_and(|(_, e)| {
+                !e.spec.access.get && (*element == "connector" || e.spec.name.starts_with(*element))
+            })
+        })
+    {
+        return Error::new(Code::UnsupportedProperty, *reason)
+            .with_format(litchi_core::FileFormat::Ppt)
+            .with_property_wire(key.as_str());
+    }
+    super::text::authored_key(error, props)
+}
+
 pub(super) fn parse(
     props: &Props<'_>,
     operation: Operation,
@@ -276,7 +301,11 @@ impl Request {
             } else if !different && idx == old[i].map(|e| e.1) || node.is_none() && explicit {
                 Site::Fixed(idx.unwrap_or(0))
             } else {
-                idx.map_or(Site::Auto, Site::Index)
+                match (self.indices[i], old[i]) {
+                    (Some(n), _) => Site::Index(n),
+                    (None, Some((_, n))) => Site::Carried(n),
+                    _ => Site::Auto,
+                }
             };
             ends[i] = Some((id, site));
         }

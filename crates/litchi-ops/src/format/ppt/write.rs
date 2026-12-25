@@ -411,7 +411,7 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
         limits,
         snapshot_budget,
     )
-    .map_err(|e| text::authored_key(e, &props))?;
+    .map_err(|e| connector::annotate(e, &props))?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }

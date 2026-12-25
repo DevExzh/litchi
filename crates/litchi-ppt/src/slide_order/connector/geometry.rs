@@ -49,22 +49,26 @@ impl Frame {
 
     // Map a nested target through the child rectangle of every enclosing
     // group. Keep the two basis vectors separately for non-uniform scaling.
-    pub(super) fn find(shapes: &[Shape<'_>], id: u32) -> Result<Option<Self>> {
-        let mut result = None;
+    pub(super) fn collect(
+        shapes: &[Shape<'_>],
+        frames: &mut std::collections::HashMap<u32, Option<Self>>,
+        group: Option<(Self, odraw::Bounds)>,
+    ) -> Result<()> {
         for shape in shapes {
-            let frame = if shape.id() == id {
-                Self::read(shape)?
-            } else if !shape.children().is_empty()
-                && let Some(mut child) = Self::find(shape.children(), id)?
-            {
-                let parent = Self::read(shape)?;
-                let bounds = shape.group_bounds().ok_or_else(unsupported)?;
+            let slot = frames.get_mut(&shape.id());
+            if slot.is_none() && shape.children().is_empty() {
+                continue;
+            }
+            let Ok(mut frame) = Self::read(shape) else {
+                continue;
+            };
+            if let Some((parent, bounds)) = group {
                 let scale = [
                     f64::from(bounds.right) - f64::from(bounds.left),
                     f64::from(bounds.bottom) - f64::from(bounds.top),
                 ];
                 if scale.contains(&0.) {
-                    return Err(unsupported());
+                    continue;
                 }
                 let map = |p: Point| {
                     parent.point([
@@ -72,21 +76,23 @@ impl Frame {
                         (p[1] - f64::from(bounds.top)) * 2. / scale[1] - 1.,
                     ])
                 };
-                let center = map(child.center);
-                child.basis = Some([[1., 0.], [0., 1.]].map(|p| {
-                    let q = map(child.point(p));
+                let center = map(frame.center);
+                frame.basis = Some([[1., 0.], [0., 1.]].map(|p| {
+                    let q = map(frame.point(p));
                     [q[0] - center[0], q[1] - center[1]]
                 }));
-                child.center = center;
-                child
-            } else {
-                continue;
-            };
-            if result.replace(frame).is_some() {
+                frame.center = center;
+            }
+            if let Some(slot) = slot
+                && slot.replace(frame).is_some()
+            {
                 return Err(unsupported());
             }
+            if let Some(bounds) = shape.group_bounds() {
+                Self::collect(shape.children(), frames, Some((frame, *bounds)))?;
+            }
         }
-        Ok(result)
+        Ok(())
     }
 
     fn rotate(&self, [x, y]: Point, inverse: bool) -> Point {
@@ -143,7 +149,8 @@ impl Frame {
         };
         let direction = match site {
             Fixed(i) => return (i, None),
-            Index(i) => return (i, sites.get(i as usize).map(|p| self.point(*p))),
+            Carried(i) if i as usize >= sites.len() => return self.site(Auto, other),
+            Carried(i) | Index(i) => return (i, sites.get(i as usize).map(|p| self.point(*p))),
             Center => return (0, Some(self.center)),
             Top => RECT[0],
             Left => RECT[1],
@@ -188,6 +195,14 @@ impl Frame {
         axes: [Option<i32>; 4],
         flips: [Option<bool>; 2],
     ) -> Result<Vec<u8>> {
+        // Round the points independently on unrotated lines. Rounding the
+        // extent first can displace a free end when the other site lies
+        // halfway between two native units.
+        let [a, b] = if self.angle == 0 {
+            [a.map(f64::round), b.map(f64::round)]
+        } else {
+            [a, b]
+        };
         let delta = self.rotate([b[0] - a[0], b[1] - a[1]], true);
         let mut rect = [0; 4];
         let mut flags = self.flags | Flags::CONNECTOR;
