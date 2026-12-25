@@ -303,3 +303,21 @@ fn flat_run_formatting_can_supply_a_missing_style_container() {
         xml.as_bytes()
     );
 }
+
+#[test]
+fn a_new_link_looks_like_a_link() {
+    let wire = litchi_ops::NewNode::wire;
+    let file = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .add("/body", wire("paragraph"))
+        .unwrap()
+        .file;
+    let link = wire("hyperlink")
+        .prop(litchi_ops::Key::wire("url"), "https://example.com/")
+        .prop(litchi_ops::Key::wire("text"), "site");
+    let file = file.add("/body/p[1]", link).unwrap().file;
+    let run = "/body/p[1]/hyperlink[1]/r[1]";
+    assert_eq!(text(&file, "/body/p[1]/hyperlink[1]"), "site");
+    assert_eq!(prop(&file, run, "color").as_deref(), Some("#0563C1"));
+    assert_eq!(prop(&file, run, "underline").as_deref(), Some("true"));
+}

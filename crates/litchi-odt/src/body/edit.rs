@@ -1037,14 +1037,25 @@ impl BodyEdits {
                 validate_attribute(body, Attribute::Href, Some(href))?;
                 xml::check_text(text, "hyperlink text")?;
                 require_bound(prefixes, Ns::Xlink)?;
+                // Word gives a link no look of its own and ignores a style on
+                // the link element, so its text carries the usual one.
+                let run = if text.is_empty() {
+                    String::new()
+                } else {
+                    let properties = TextPropertyUpdate {
+                        underline: Some(true),
+                        color: Some(litchi_core::style::RGBColor::new(0x05, 0x63, 0xc1)),
+                        ..Default::default()
+                    };
+                    let text = text.clone();
+                    self.render(body, parent, &NewNode::Span { text, properties })?
+                };
                 out.push('<');
                 out.push_str(t);
                 out.push_str(":a");
                 push_attribute(&mut out, prefixes, Ns::Xlink, "type", "simple");
                 push_attribute(&mut out, prefixes, Ns::Xlink, "href", href);
-                close_element(&mut out, prefixes, Ns::Text, "a", |out| {
-                    xml::encode_text(out, prefixes, text);
-                });
+                close_element(&mut out, prefixes, Ns::Text, "a", |out| out.push_str(&run));
             },
             NewNode::Bookmark { name } => {
                 validate_attribute(body, Attribute::Name, Some(name))?;
