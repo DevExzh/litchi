@@ -346,10 +346,7 @@ fn warn_adds_the_element_without_the_refused_properties() {
             .as_deref(),
         Some("/body/p[1]")
     );
-    assert_eq!(
-        commit.value().warnings[0].property_wire(),
-        Some("sparkle")
-    );
+    assert_eq!(commit.value().warnings[0].property_wire(), Some("sparkle"));
     let text = commit
         .file()
         .get("/body/p[1]")
