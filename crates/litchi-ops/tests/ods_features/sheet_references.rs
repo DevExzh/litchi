@@ -477,3 +477,44 @@ fn sheets_of_office_files_can_go() {
         assert!(!text.unwrap().contains(&format!(r#"address="{name}."#)));
     }
 }
+
+#[test]
+fn a_macro_library_does_not_name_a_sheet() {
+    let list = r#"<library:libraries><library:library library:name="Standard" library:link="false"/></library:libraries>"#;
+    let library = r#"<library:library library:name="Standard"><library:element library:name="Module1"/></library:library>"#;
+    let module = |code: &str| {
+        format!(
+            r#"<script:module script:name="Module1" script:language="StarBasic">{code}</script:module>"#
+        )
+    };
+    let events = r#"<table:shapes><draw:frame draw:name="C"><office:event-listeners><script:event-listener xlink:href="vnd.sun.star.script:Standard.Module1.Main?language=Basic"/></office:event-listeners></draw:frame></table:shapes>"#;
+    for (name, code, removed) in [
+        ("Main", "REM Basic\nSub Main\nEnd Sub\n", true),
+        ("Standard", "Sub Main\nEnd Sub\n", true),
+        ("Main", "Sub Main\nShow(&quot;Main&quot;)\nEnd Sub\n", false),
+        ("Main", "Sub Main() : Show(&quot;Main&quot;)", false),
+        ("Module1", "", false),
+    ] {
+        let code = module(code);
+        let book = Book {
+            other: events,
+            members: &[
+                ("Basic/script-lc.xml", list),
+                ("Basic/Standard/script-lb.xml", library),
+                ("Basic/Standard/Module1.xml", &code),
+            ],
+            ..PLAIN
+        };
+        let file = book.open().set("/Data", props! {Key::wire("name")=>name});
+        // A sheet that a script mentions cannot be renamed, so add it.
+        let file = file.unwrap_or_else(|_| {
+            let sheet = NewNode::wire("sheet").prop(Key::wire("name"), name);
+            book.open().add("/", sheet).must().file
+        });
+        assert_eq!(
+            file.remove(&*format!("/{name}")).is_ok(),
+            removed,
+            "{name}: {code}"
+        );
+    }
+}

@@ -11,7 +11,7 @@ pub(crate) mod print;
 mod table_name;
 mod tables;
 pub use print::{PrintAlternatives, PrintDetails};
-pub use tables::{NewTable, holds_total};
+pub use tables::{NewTable, complete_columns, holds_total};
 
 family!("worksheet settings");
 

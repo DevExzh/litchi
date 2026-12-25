@@ -487,16 +487,32 @@ impl Xlsx {
             })?;
         }
         let commit = edit.commit()?;
-        let changed = commit.diagnostics().changed();
-        let size = commit.patch().retained_bytes();
-        self.publish_with_limit(
-            base,
-            commit.into_package(),
-            changed,
-            size,
-            limits.max_snapshot_bytes(),
-        )
-        .map(Some)
+        let mut changed = commit.diagnostics().changed();
+        let mut size = commit.patch().retained_bytes();
+        let mut target = commit.into_package();
+        let header = before.header_row_count.unwrap_or(1) != 0;
+        let away = change
+            .reference
+            .is_some_and(|r| before.range().is_ok_and(|old| old.start() != r.start()));
+        if change.header.unwrap_or(header) && (away || !header) {
+            let field = if away { "ref" } else { "headerRow" };
+            let key = props
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .find(|key| super::tables::canonical(key).eq_ignore_ascii_case(field));
+            if let Some((package, retained)) = super::tables::headings::follow(
+                &target,
+                (node.sheet_position(), table.index),
+                !away,
+                key.unwrap_or(field),
+                limits,
+            )? {
+                (target, changed) = (package, true);
+                size = size.saturating_add(retained);
+            }
+        }
+        self.publish_with_limit(base, target, changed, size, limits.max_snapshot_bytes())
+            .map(Some)
     }
 
     /// A `set` on a feature path; `None` for other targets.
@@ -1723,10 +1739,9 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<CfRange>> {
     Ok(ranges)
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[CfRange]) -> String {
-    let range = ranges.first().map_or("A1", CfRange::as_str);
-    range.split(':').next().unwrap_or("A1").to_owned()
+    crate::format::workbook::rule_cell::rule_cell_of(&mut ranges.iter().map(CfRange::as_str))
 }
 
 fn quoted(text: &str) -> String {

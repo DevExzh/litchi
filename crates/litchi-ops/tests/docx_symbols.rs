@@ -384,3 +384,20 @@ fn removed_runs_hide_their_symbols_and_dumps_do_not_revive_them() {
         }
     }
 }
+
+#[test]
+fn a_dump_names_symbols_without_their_font_only_when_it_writes_them() {
+    let warned = |content: &str| {
+        let dump = body(content).dump().unwrap();
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("symbol fonts"))
+    };
+    for tag in ["del", "moveFrom"] {
+        let removed = format!(
+            r#"<w:p><w:r><w:t>i</w:t></w:r><w:{tag} w:id="9" w:author="x"><w:r>{SYMBOL}</w:r></w:{tag}></w:p>"#
+        );
+        assert!(!warned(&removed), "{tag}");
+        assert!(warned(&format!("{removed}<w:p><w:r>{SYMBOL}</w:r></w:p>")));
+    }
+}

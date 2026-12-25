@@ -129,6 +129,9 @@ pub enum Error {
     /// An unsupported direct drawing property and the reason it cannot be replaced.
     #[error("{1}")]
     ProtectedPaint(&'static str, &'static str),
+    /// A requested value that the drawing cannot take.
+    #[error("{0}")]
+    InvalidValue(&'static str),
     /// The supplied chart structure violates an OOXML invariant.
     #[error("invalid SpreadsheetML drawing structure: {0}")]
     Invalid(String),

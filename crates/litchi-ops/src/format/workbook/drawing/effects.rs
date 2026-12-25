@@ -157,6 +157,69 @@ pub(crate) fn refusal_key(operation: &'static str, format: &PictureFormat) -> Op
     }
 }
 
+fn effect_index(key: &str, picture: bool) -> Option<usize> {
+    use crate::registry::Access::SetAndAdd;
+    match super::SHAPE_TABLE.lookup(key)?.1.access {
+        SetAndAdd(ShapeKey::Glow) => Some(0),
+        SetAndAdd(ShapeKey::Shadow) => Some(1),
+        SetAndAdd(ShapeKey::Reflection) => Some(2),
+        SetAndAdd(ShapeKey::SoftEdge) => Some(3),
+        SetAndAdd(ShapeKey::GradientFill) if !picture => Some(4),
+        SetAndAdd(ShapeKey::Hyperlink) if !picture => Some(5),
+        _ => None,
+    }
+}
+
+/// Whether effects are written apart from the other properties of a drawing.
+#[cfg(feature = "xlsx")]
+pub(crate) fn is_effect(key: &str, picture: bool) -> bool {
+    effect_index(key, picture).is_some()
+}
+
+// Keep the ordinary admission rules for existing drawing properties. An
+// effect may be specified more than once only if all assignments agree.
+// Warning mode removes all assignments of a conflicting key together.
+pub(crate) fn coalesce<'a>(props: &'a Props<'_>, picture: bool) -> Result<Option<Props<'a>>> {
+    if props.len() < 2 {
+        return Ok(None);
+    }
+    let mut seen = [None; 6];
+    let mut unique = Props::with_capacity(props.len());
+    for (key, value) in props.iter() {
+        if let Some(slot) = effect_index(key.as_str(), picture)
+            && let Some(previous) = seen[slot].replace(value)
+        {
+            if previous != value {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "conflicting drawing assignments",
+                )
+                .with_property_wire(key.as_str()));
+            }
+            continue;
+        }
+        unique.push(key.reborrow(), value.reborrow());
+    }
+    Ok((unique.len() < props.len()).then_some(unique))
+}
+
+/// Name the replacement fill when its combination with a placement is
+/// refused. Appearance and placement still use separate writers.
+pub(crate) fn fill_refusal(error: Error, props: &Props<'_>) -> Error {
+    match props
+        .iter()
+        .find(|(k, _)| k.as_str().eq_ignore_ascii_case("fill"))
+    {
+        Some((key, _))
+            if error.code() == Code::InvalidArgument && error.property_wire().is_none() =>
+        {
+            let refused = Error::new(Code::UnsupportedProperty, error.message().to_owned());
+            refused.with_property_wire(key.as_str())
+        },
+        _ => error,
+    }
+}
+
 // The registry uses canonical names. Warning-mode retries and diagnostics
 // must identify the actual assignment, including the caller's capitalization.
 pub(crate) fn spelled(error: Error, props: &Props<'_>) -> Error {
