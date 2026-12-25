@@ -108,7 +108,8 @@ impl<'a> Key<'a> {
     /// registry matches a key.
     #[must_use]
     pub fn eq_ignore_ascii_case(&self, other: &str) -> bool {
-        self.as_str().eq_ignore_ascii_case(other)
+        let key = self.as_str();
+        key.len() == other.len() && same_letters(key, other)
     }
 
     /// The same key, borrowing from this one: no allocation.
@@ -129,6 +130,13 @@ impl<'a> Key<'a> {
             KeyRepr::Canonical(name) => Key(KeyRepr::Canonical(name)),
         }
     }
+}
+
+/// Many call sites compare keys. The compiler unrolls the loop, so they
+/// share one copy of it.
+#[inline(never)]
+fn same_letters(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
 }
 
 impl PartialEq for Key<'_> {

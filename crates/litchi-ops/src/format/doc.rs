@@ -185,6 +185,7 @@ impl Doc {
     /// Fence a source-backed read or edit against a change made after open.
     /// Retained-source payload reads perform before/after version checks; an
     /// already released source has no external revision to fence.
+    #[inline(never)]
     pub(crate) fn check_source(&self) -> Result<()> {
         if let DocSource::Retained(package) = &self.0.source {
             package.source_version()?;

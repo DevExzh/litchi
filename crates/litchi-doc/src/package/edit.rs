@@ -172,6 +172,8 @@ impl From<PackageError> for Error {
 }
 
 impl From<body_text::Error> for Error {
+    #[cold]
+    #[inline(never)]
     fn from(error: body_text::Error) -> Self {
         match error {
             body_text::Error::Refused(body_text::Refusal::OperationLimit { observed, limit }) => {
