@@ -189,73 +189,78 @@ fn build(file: &Ods, sheet: u32, props: &Props<'_>, limits: &SemanticLimits) -> 
             )
             .with_property_wire(raw.to_owned()));
         }
-        let value = val
+        let input = &mut source.input;
+        let assigned = val
             .with_coerced(spec.ty, |v| {
                 v.map(|s| s.to_string())
                     .ok_or_else(|| invalid(spec.name, "expected a chart value"))
             })
-            .map_err(|e| e.with_property_wire(raw.to_owned()))?;
-        let input = &mut source.input;
-        let result = match i {
-            0 => shared::parse_variant(&value).and_then(|variant| {
-                if variant.three_d || variant.kind.is_extended() {
-                    return Err(unsupported(raw, "ODF has no such chart type"));
+            .and_then(|value| {
+                match i {
+                    0 => {
+                        let variant = shared::parse_variant(&value)?;
+                        if variant.three_d || variant.kind.is_extended() {
+                            return Err(unsupported(raw, "ODF has no such chart type"));
+                        }
+                        input.variant = Some(variant);
+                    },
+                    1 => source.range = Some(value),
+                    2 => input.data = Some(shared::parse_data(&value)?),
+                    3 => input.categories = Some(shared::parse_list(&value, "categories")?),
+                    4 => {
+                        let (r, c, end, last) = parse_rect(&value)
+                            .ok_or_else(|| invalid("anchor", "expected an A1 range"))?;
+                        anchor = Some([c, r, last - c + 1, end - r + 1]);
+                    },
+                    5..=8 => {
+                        cells[i - 5] = value
+                            .parse()
+                            .map_err(|_| invalid(spec.name, "expected a nonnegative cell count"))?;
+                    },
+                    9 if value.chars().any(char::is_control) => {
+                        return Err(invalid("name", "the name contains a control character"));
+                    },
+                    9 => name = Some(value),
+                    NUMBERED..DOTTED => {
+                        let number = i - NUMBERED + 1;
+                        source.numbers[number - 1] = true;
+                        input.numbered_series(number, &value)?;
+                    },
+                    _ => {
+                        let number = (i - DOTTED) / 3 + 1;
+                        let field = shared::SERIES_FIELDS[(i - DOTTED) % 3];
+                        if field != shared::SeriesField::Color {
+                            source.numbers[number - 1] = true;
+                        }
+                        if field == shared::SeriesField::Values
+                            && shared::is_range_reference(&value)
+                        {
+                            source.references[number - 1] = Some(value);
+                        } else {
+                            input.dotted_series(number, field, &value)?;
+                        }
+                    },
                 }
-                input.variant = Some(variant);
                 Ok(())
-            }),
-            1 => {
-                source.range = Some(value);
-                Ok(())
-            },
-            2 => shared::parse_data(&value).map(|data| input.data = Some(data)),
-            3 => shared::parse_list(&value, "categories").map(|c| input.categories = Some(c)),
-            4 => parse_rect(&value)
-                .ok_or_else(|| invalid("anchor", "expected an A1 range"))
-                .map(|(r, c, end, last)| anchor = Some([c, r, last - c + 1, end - r + 1])),
-            5..=8 => value
-                .parse()
-                .map_err(|_| invalid(spec.name, "expected a nonnegative cell count"))
-                .map(|count| cells[i - 5] = count),
-            9 if value.chars().any(char::is_control) => {
-                Err(invalid("name", "the name contains a control character"))
-            },
-            9 => {
-                name = Some(value);
-                Ok(())
-            },
-            NUMBERED..DOTTED => input.numbered_series(i - NUMBERED + 1, &value),
-            _ => {
-                let number = (i - DOTTED) / 3 + 1;
-                let field = shared::SERIES_FIELDS[(i - DOTTED) % 3];
-                if field != shared::SeriesField::Color {
-                    source.numbers.insert(number);
-                }
-                if field == shared::SeriesField::Values && shared::is_range_reference(&value) {
-                    source.references.insert(number, value);
-                    Ok(())
-                } else {
-                    input.dotted_series(number, field, &value)
-                }
-            },
-        };
-        if (NUMBERED..DOTTED).contains(&i) {
-            source.numbers.insert(i - NUMBERED + 1);
-        }
-        result.map_err(|e| e.with_property_wire(raw.to_owned()))?;
+            });
+        assigned.map_err(|e| e.with_property_wire(raw.to_owned()))?;
     }
     // A range wins over the separate cell counts, as in Excel workbooks.
     let cells = anchor.unwrap_or(cells);
     check_cells(cells, anchor.is_some())?;
     // Warning mode drops one key at a time. Name the series and its color
     // before its values, so that no part of a refused series is left alone.
-    source.refused = source.references.keys().next().map(|&number| {
-        let first = DOTTED + (number - 1) * 3;
-        [first, first + 2, first + 1]
-            .into_iter()
-            .find(|&i| seen[i])
-            .map_or("data", |i| PROPS[CHART.len() + i].name)
-    });
+    source.refused = source
+        .references
+        .iter()
+        .position(Option::is_some)
+        .map(|index| {
+            let first = DOTTED + index * 3;
+            [first, first + 2, first + 1]
+                .into_iter()
+                .find(|&i| seen[i])
+                .map_or("data", |i| PROPS[CHART.len() + i].name)
+        });
     let bounds = geometry(file, sheet, cells)?;
     let mut frame = data::frame(file, sheet, source, bounds, limits)?;
     frame.name = name;

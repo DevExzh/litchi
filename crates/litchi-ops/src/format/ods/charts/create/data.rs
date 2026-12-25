@@ -6,19 +6,20 @@ use super::{
 use litchi_core::xml::{escape_xml, is_xml_text};
 use litchi_drawingml::chart::authoring::{Grouping, Series, Spec};
 use litchi_ods::advanced::sheet_features::{Rect, address};
-use std::collections::{BTreeMap, BTreeSet};
 
 const LOCAL: &str = "local-table";
+/// The highest number of a numbered series.
+const SERIES: usize = shared::NUMBERED_SERIES.len();
 
 /// The root of a chart document with the prefixes its parts and later title
 /// edits use.
 const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles>"#;
 
-/// Append markup with an escaped value in place of each `{}`.
+/// Append markup with an escaped value in place of each `^`.
 #[inline(never)]
 fn put(out: &mut String, markup: &str, values: &[&str]) {
     let mut values = values.iter();
-    for (i, part) in markup.split("{}").enumerate() {
+    for (i, part) in markup.split('^').enumerate() {
         if i > 0 {
             out.push_str(&escape_xml(values.next().copied().unwrap_or_default()));
         }
@@ -31,10 +32,10 @@ fn put(out: &mut String, markup: &str, values: &[&str]) {
 pub(super) struct Source {
     pub(super) input: shared::AddProps,
     pub(super) range: Option<String>,
-    /// The numbers with a series of their own.
-    pub(super) numbers: BTreeSet<usize>,
-    /// Series values given as a cell range, by series number.
-    pub(super) references: BTreeMap<usize, String>,
+    /// Whether each number has a series of its own.
+    pub(super) numbers: [bool; SERIES],
+    /// Series values given as a cell range, by series number less one.
+    pub(super) references: [Option<String>; SERIES],
     /// The key that a refusal of the first such series names.
     pub(super) refused: Option<&'static str>,
 }
@@ -55,7 +56,7 @@ fn cell(out: &mut String, value: Option<f64>) {
     match value {
         Some(value) => put(
             out,
-            r#"<table:table-cell office:value-type="float" office:value="{}"/>"#,
+            r#"<table:table-cell office:value-type="float" office:value="^"/>"#,
             &[&value.to_string()],
         ),
         None => out.push_str("<table:table-cell/>"),
@@ -66,7 +67,7 @@ fn cell(out: &mut String, value: Option<f64>) {
 fn label(out: &mut String, text: &str) {
     put(
         out,
-        r#"<table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="string"><text:p>^</text:p></table:table-cell>"#,
         &[text],
     );
 }
@@ -78,7 +79,7 @@ fn cache(out: &mut String, spec: &Spec, n: usize, xy: bool, width: usize) {
     let columns = spec.series().len() * width + usize::from(xy);
     put(
         out,
-        r#"<table:table table:name="local-table"><table:table-header-columns><table:table-column/></table:table-header-columns><table:table-columns><table:table-column table:number-columns-repeated="{}"/></table:table-columns><table:table-header-rows><table:table-row>"#,
+        r#"<table:table table:name="local-table"><table:table-header-columns><table:table-column/></table:table-header-columns><table:table-columns><table:table-column table:number-columns-repeated="^"/></table:table-columns><table:table-header-rows><table:table-row>"#,
         &[&columns.to_string()],
     );
     for _ in 0..=usize::from(xy) {
@@ -111,6 +112,12 @@ fn cache(out: &mut String, spec: &Spec, n: usize, xy: bool, width: usize) {
         out.push_str("</table:table-row>");
     }
     out.push_str("</table:table-rows></table:table>");
+}
+
+/// The cells of one column below the row of names.
+#[inline(never)]
+fn cells_of(sheet: &str, row: u32, end: u32, column: u32) -> String {
+    address(sheet, (row + 1, column, end.max(row + 1), column))
 }
 
 /// Resolve `Sheet1!A1:C5`, or a range on the chart's own sheet.
@@ -169,14 +176,24 @@ fn table(
         ));
     }
     // The shared checks need the number of series, not their values.
-    input.data = Some(vec![Series::new("Series", vec![0.]); count as usize]);
+    input.data = Some(
+        (0..count)
+            .map(|_| Series::new("Series", vec![0.]))
+            .collect(),
+    );
     Ok((name, rect))
 }
 
 /// The series that name their value cells one by one.
 fn references(file: &Ods, sheet: u32, kind: Kind, source: &mut Source) -> Result<Vec<Bound>> {
     let refuse = |reason| Err(unsupported(source.refused.unwrap_or("data"), reason));
-    if source.range.is_some() || source.numbers.len() != source.references.len() {
+    if source.range.is_some()
+        || source
+            .numbers
+            .iter()
+            .zip(&source.references)
+            .any(|(used, reference)| *used != reference.is_some())
+    {
         return refuse("an ODF chart cannot mix series over cell ranges with other data");
     }
     if matches!(kind, Kind::Scatter | Kind::Bubble | Kind::Stock) {
@@ -189,7 +206,9 @@ fn references(file: &Ods, sheet: u32, kind: Kind, source: &mut Source) -> Result
         ));
     }
     let mut bound = Vec::new();
-    for (&number, text) in &source.references {
+    for (index, text) in source.references.iter().enumerate() {
+        let Some(text) = text else { continue };
+        let number = index + 1;
         let key = shared::dotted_key(number, shared::SeriesField::Values);
         let (name, rect) = resolve(file, sheet, text, key)?;
         if rect.0 != rect.2 && rect.1 != rect.3 {
@@ -266,7 +285,7 @@ pub(super) fn frame(
         Kind::Stock => "chart:stock",
         _ => return Err(unsupported("chartType", "ODF has no such chart type")),
     };
-    let mut series_cells = if source.references.is_empty() {
+    let mut series_cells = if source.refused.is_none() {
         Vec::new()
     } else {
         references(file, sheet, kind, &mut source)?
@@ -320,7 +339,7 @@ pub(super) fn frame(
             (0, first, n as u32, first + (count * width) as u32),
         )
     };
-    let column = |c| address(&name, (row + 1, c, end.max(row + 1), c));
+    let column = |c| cells_of(&name, row, end, c);
     if !linked {
         for i in 0..count {
             let c = match range {
@@ -348,7 +367,7 @@ pub(super) fn frame(
     let mut body = String::new();
     put(
         &mut body,
-        r#"</office:automatic-styles><office:body><office:chart><chart:chart chart:class="{}" svg:width="{}cm" svg:height="{}cm" xlink:href="{}" xlink:type="simple"><chart:legend chart:legend-position="bottom"/><chart:plot-area"#,
+        r#"</office:automatic-styles><office:body><office:chart><chart:chart chart:class="^" svg:width="^cm" svg:height="^cm" xlink:href="^" xlink:type="simple"><chart:legend chart:legend-position="bottom"/><chart:plot-area"#,
         &[
             family,
             &bounds[2].to_string(),
@@ -358,7 +377,7 @@ pub(super) fn frame(
     );
     if !linked {
         if let Some(range) = &range {
-            put(&mut body, r#" table:cell-range-address="{}""#, &[range]);
+            put(&mut body, r#" table:cell-range-address="^""#, &[range]);
         }
         body.push_str(if xy {
             r#" chart:data-source-has-labels="row""#
@@ -400,7 +419,7 @@ pub(super) fn frame(
     if !xy && !linked {
         put(
             &mut body,
-            r#"<chart:categories table:cell-range-address="{}"/>"#,
+            r#"<chart:categories table:cell-range-address="^"/>"#,
             &[&column(col)],
         );
     }
@@ -426,17 +445,17 @@ pub(super) fn frame(
         };
         put(
             &mut body,
-            r#"<chart:series chart:class="{}" chart:values-cell-range-address="{}""#,
+            r#"<chart:series chart:class="^" chart:values-cell-range-address="^""#,
             &[class, &cells.values],
         );
         if let Some(label) = &cells.label {
-            put(&mut body, r#" chart:label-cell-address="{}""#, &[label]);
+            put(&mut body, r#" chart:label-cell-address="^""#, &[label]);
         } else {
             // Calc keeps a name that is not in a cell as a quoted string.
             let name = data.name.replace('"', "\"\"");
             put(
                 &mut body,
-                r#" loext:label-string="&quot;{}&quot;""#,
+                r#" loext:label-string="&quot;^&quot;""#,
                 &[&name],
             );
         }
@@ -446,7 +465,7 @@ pub(super) fn frame(
         let name = format!("s{i}");
         let painted = paint(&mut styles, &name, data, palette, marked);
         if painted {
-            put(&mut body, r#" chart:style-name="{}""#, &[&name]);
+            put(&mut body, r#" chart:style-name="^""#, &[&name]);
         }
         body.push('>');
         if xy {
@@ -457,7 +476,7 @@ pub(super) fn frame(
             for address in domains.into_iter().flatten() {
                 put(
                     &mut body,
-                    r#"<chart:domain table:cell-range-address="{}"/>"#,
+                    r#"<chart:domain table:cell-range-address="^"/>"#,
                     &[address],
                 );
             }
@@ -466,7 +485,7 @@ pub(super) fn frame(
             // Calc colors the slices one by one.
             put(
                 &mut body,
-                r#"<chart:data-point chart:repeated="{}" chart:style-name="{}"/>"#,
+                r#"<chart:data-point chart:repeated="^" chart:style-name="^"/>"#,
                 &[&cells.points.to_string(), &name],
             );
         }
