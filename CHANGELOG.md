@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC users can number paragraphs, restart and continue lists, add and change list definitions, levels and instances, and replay them from dumps. A paragraph added to a DOC no longer passes its layout on to the next one.
 - DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
 - PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
 - DOCX users can add, edit, remove and replay text and picture watermarks across section headers.

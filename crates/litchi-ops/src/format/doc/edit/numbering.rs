@@ -129,7 +129,11 @@ impl<'a> Level<'a> {
     ) -> Result<()> {
         let formatting = Assignment::parse(&self.formatting, false).map_err(|error| {
             let key = self.key(error.property().as_ref().map(|key| key.as_str()));
-            error.with_property_wire(key)
+            if error.code() == Code::UnsupportedCapability {
+                unsupported(key, "DOC list numbers cannot store this property")
+            } else {
+                error.with_property_wire(key)
+            }
         })?;
         let mut update: ListLevelUpdate<'_> = std::mem::take(&mut self.update);
         for format in &formatting.formats {
@@ -309,14 +313,12 @@ impl<'a> Request<'a> {
     }
 
     fn start(&mut self, level: u8, key: &'a str, value: &PropValue<'_>) -> Result<()> {
-        if self.starts.iter().any(|(other, ..)| *other == level) {
-            return Err(unsupported(
-                key,
-                "the first number of this level is already set",
-            ));
+        let number = integer(value, key, 0, 32_767)? as u16;
+        match self.starts.iter().find(|(other, ..)| *other == level) {
+            Some((_, old, first)) if *old != number => return Err(conflict(first, key)),
+            Some(_) => {},
+            None => self.starts.push((level, number, key)),
         }
-        self.starts
-            .push((level, integer(value, key, 0, 32_767)? as u16, key));
         Ok(())
     }
 

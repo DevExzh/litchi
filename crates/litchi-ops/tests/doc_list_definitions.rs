@@ -221,6 +221,7 @@ fn refusals_name_the_key_and_keep_the_other_keys_under_warn() {
     let warn = Options::new().unsupported(Unsupported::Warn);
     let unsupported = [
         (level, "FORMAT", "bahtText"),
+        (level, "Color", "accent1"),
         (level, "lvlText", "%3"),
         (level, "lvlText", "%1%1%1"),
         (level, "lvlRestart", "2"),
