@@ -330,3 +330,19 @@ fn a_new_link_looks_like_a_link() {
     assert_eq!(prop(&file, run, "color"), None);
     assert_eq!(prop(&file, run, "underline").as_deref(), Some("false"));
 }
+
+#[test]
+fn replayed_contents_entries_stay_plain() {
+    let source = include_bytes!("../../../../test-data/odf/corpus/writer-table-of-contents.odt");
+    let dump = litchi_ops::open_bytes(source.to_vec())
+        .unwrap()
+        .dump()
+        .unwrap();
+    let replay = litchi_ops::create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let run = "/body/p[2]/hyperlink[1]/r[1]";
+    assert!(text(replay.file(), run).starts_with("1. Lorem"));
+    assert_eq!(prop(replay.file(), run, "color"), None);
+}
