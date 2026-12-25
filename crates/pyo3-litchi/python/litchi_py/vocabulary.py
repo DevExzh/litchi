@@ -3192,7 +3192,7 @@ ElementProps = TypedDict(
 EndnoteProps = TypedDict(
     "EndnoteProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "bold": bool,
         "bold.cs": bool,
         "color": Union[str, RGBColor],
@@ -3269,7 +3269,7 @@ FieldProps = TypedDict(
 FooterProps = TypedDict(
     "FooterProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "bold": bool,
         "color": Union[str, RGBColor],
         "direction": Literal["ltr", "rtl"],
@@ -3288,7 +3288,7 @@ FooterProps = TypedDict(
 FootnoteProps = TypedDict(
     "FootnoteProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "bold": bool,
         "bold.cs": bool,
         "color": Union[str, RGBColor],
@@ -3337,7 +3337,7 @@ GroupProps = TypedDict("GroupProps", {}, total=False)
 HeaderProps = TypedDict(
     "HeaderProps",
     {
-        "align": Literal["both", "center", "distribute", "end", "highKashida", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
+        "align": Literal["both", "center", "distribute", "end", "highKashida", "indented", "justify", "left", "lowKashida", "mediumKashida", "numTab", "right", "start", "thaiDistribute"],
         "bold": bool,
         "color": Union[str, RGBColor],
         "direction": Literal["ltr", "rtl"],

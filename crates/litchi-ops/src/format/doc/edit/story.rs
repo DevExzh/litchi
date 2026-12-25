@@ -9,7 +9,7 @@ use super::{
     run::unsupported,
 };
 use crate::{Code, Error};
-use litchi_doc::body_text::{CharacterValue as V, ScriptFont, Story};
+use litchi_doc::body_text::{ScriptFont, Story};
 
 fn runs<'a>(node: &'a Node<'_>, key: &str) -> Result<impl Iterator<Item = &'a litchi_doc::Run>> {
     let paragraphs = match node.item() {
@@ -33,24 +33,6 @@ fn runs<'a>(node: &'a Node<'_>, key: &str) -> Result<impl Iterator<Item = &'a li
         .filter(|r| r.text().ok() != Some("\u{2}")))
 }
 
-fn native(f: &Format) -> Option<V<'_>> {
-    Some(match f {
-        Format::Bold(b) => V::Bold(*b),
-        Format::Italic(b) => V::Italic(*b),
-        Format::Size(n) => V::Size(*n),
-        Format::Font(name) => V::Font(name),
-        Format::ScriptFont(slot, name) => V::ScriptFont(*slot, name),
-        Format::ComplexSize(n) => V::ComplexSize(*n),
-        Format::ComplexBold(b) => V::ComplexBold(*b),
-        Format::ComplexItalic(b) => V::ComplexItalic(*b),
-        Format::Color(rgb) => V::Color(*rgb),
-        Format::Underline(style) => V::Underline(*style),
-        Format::Effect(effect, on) => V::Effect(*effect, *on),
-        Format::Highlight(color) => V::Highlight(*color),
-        _ => return None,
-    })
-}
-
 pub(in crate::format::doc) fn set(
     node: &Node<'_>,
     path: &PathArg<'_>,
@@ -58,8 +40,8 @@ pub(in crate::format::doc) fn set(
     limits: &SemanticLimits,
 ) -> Result<Option<WriteCommit>> {
     let (story, specs) = match node.kind {
-        Kind::Footnote => (Story::Footnote, &spec::NOTE_PROPS[2..]),
-        Kind::Endnote => (Story::Endnote, &spec::NOTE_PROPS[2..]),
+        Kind::Footnote => (Story::Footnote, &spec::NOTE_PROPS[2..spec::NOTE_TEXT]),
+        Kind::Endnote => (Story::Endnote, &spec::NOTE_PROPS[2..spec::NOTE_TEXT]),
         Kind::Cell => (Story::Main, &spec::CELL_PROPS[spec::CELL_TEXT..]),
         _ => return Ok(None),
     };
@@ -68,7 +50,7 @@ pub(in crate::format::doc) fn set(
     for (key, value) in props.iter() {
         let name = key.as_str();
         if !specs.iter().any(|s| key.eq_ignore_ascii_case(s.name)) {
-            if story != Story::Main {
+            if story != Story::Main && !super::notes::sets(name) {
                 return Err(unsupported(
                     name,
                     "DOC supports direct note text formatting only",
@@ -101,27 +83,31 @@ pub(in crate::format::doc) fn set(
     if story != Story::Main {
         note_defaults(&mut requested);
     }
-    let Some(&(first, _)) = requested.first() else {
-        return Ok(None);
-    };
     let doc = node.doc;
+    let Some(&(first, _)) = requested.first() else {
+        if story == Story::Main || layout.is_empty() {
+            return Ok(None);
+        }
+        let mut edit = doc.native_edit(limits)?;
+        super::notes::stage(&mut edit, node, &layout, limits)?;
+        return doc.publish(edit, props.len(), limits).map(Some);
+    };
     let mut edit = doc.native_edit(limits)?;
     let mut count = 0usize;
     for r in runs(node, first)? {
         count += 1;
         for (key, f) in &requested {
             if !f.matches_saved(doc.reader()?, r)? {
-                let v = native(f)
-                    .ok_or_else(|| unsupported(key, "unsupported DOC character property"))?;
-                edit.stage_story_character(story, r, v).map_err(|e| {
-                    let error = Error::from(e);
-                    match error.code() {
-                        Code::UnsupportedCapability | Code::NotFound | Code::DocumentProtected => {
-                            unsupported(key, error.message())
-                        },
-                        _ => error.with_property_wire(*key),
-                    }
-                })?;
+                edit.stage_story_character(story, r, f.value(false))
+                    .map_err(|e| {
+                        let error = Error::from(e);
+                        match error.code() {
+                            Code::UnsupportedCapability
+                            | Code::NotFound
+                            | Code::DocumentProtected => unsupported(key, error.message()),
+                            _ => error.with_property_wire(*key),
+                        }
+                    })?;
             }
         }
     }
@@ -133,7 +119,9 @@ pub(in crate::format::doc) fn set(
         count,
         limits.max_expanded_targets(),
     )?;
-    if !layout.is_empty() {
+    if story != Story::Main && !layout.is_empty() {
+        super::notes::stage(&mut edit, node, &layout, limits)?;
+    } else if !layout.is_empty() {
         marks_write::table::stage(&mut edit, node, &layout, limits)?;
     }
     let saved = doc.publish(edit, props.len(), limits)?;
@@ -158,7 +146,7 @@ pub(in crate::format::doc) fn set(
 
 // As in DOCX, a note's general settings also apply to complex scripts.
 // Resolve explicit overrides before comparing any run with its old values.
-fn note_defaults(requested: &mut Vec<(&str, Format)>) {
+pub(super) fn note_defaults(requested: &mut Vec<(&str, Format)>) {
     for index in 0..requested.len() {
         let (key, format) = &requested[index];
         let fallback = match format {

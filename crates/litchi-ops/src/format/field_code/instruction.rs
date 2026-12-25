@@ -1,9 +1,71 @@
 //! Edit field operands without resetting unrelated switches or cached results.
 
-use super::{Code, Error, MarkValues, Props, Result, canonical, error};
-use crate::format::field_code::tokens::{Token, decoded, named, quoted, unclosed, words};
-use crate::format::field_code::{Operands, dated as date, field_word, spaced, typed};
-use litchi_core::FileFormat;
+use super::tokens::{Token, decoded, named, quoted, unclosed, words};
+use super::{Code, Error, Operands, Result, dated as date, error, field_word, spaced, typed};
+use crate::props::Props;
+
+/// The typed properties of a field, as `add` and `set` name them.
+#[derive(Default)]
+pub(in crate::format) struct FieldValues {
+    pub(in crate::format) field_type: Option<String>,
+    pub(in crate::format) instruction: Option<String>,
+    pub(in crate::format) id: Option<String>,
+    pub(in crate::format) field_name: Option<String>,
+    pub(in crate::format) format: Option<String>,
+    pub(in crate::format) hyperlink: Option<bool>,
+    pub(in crate::format) expression: Option<String>,
+    pub(in crate::format) true_text: Option<String>,
+    pub(in crate::format) false_text: Option<String>,
+}
+
+/// Other spellings of the field properties, each with the property's name.
+pub(crate) const FIELD_ALIASES: [crate::registry::PropAlias; 10] = [
+    alias("type", "fieldType"),
+    alias("instr", "instruction"),
+    alias("code", "instruction"),
+    alias("fieldName", "name"),
+    alias("bookmark", "name"),
+    alias("bookmarkName", "name"),
+    alias("styleName", "name"),
+    alias("propertyName", "name"),
+    alias("identifier", "id"),
+    alias("condition", "expression"),
+];
+
+const fn alias(alias: &'static str, name: &'static str) -> crate::registry::PropAlias {
+    crate::registry::PropAlias { alias, name }
+}
+
+/// The name of the property that `key` spells.
+pub(in crate::format) fn canonical(key: &str) -> &str {
+    static NAMES: &[&str] = &[
+        "fieldType",
+        "instruction",
+        "fldLock",
+        "text",
+        "name",
+        "id",
+        "format",
+        "hyperlink",
+        "expression",
+        "trueText",
+        "falseText",
+        "vertAlign",
+        "superscript",
+        "subscript",
+    ];
+    FIELD_ALIASES
+        .iter()
+        .find(|alias| alias.alias.eq_ignore_ascii_case(key))
+        .map(|alias| alias.name)
+        .or_else(|| {
+            NAMES
+                .iter()
+                .copied()
+                .find(|name| name.eq_ignore_ascii_case(key))
+        })
+        .unwrap_or(key)
+}
 
 static NAMED: &[&str] = &[
     "MERGEFIELD",
@@ -16,11 +78,11 @@ static NAMED: &[&str] = &[
     "HYPERLINK",
 ];
 
-pub(in crate::format::docx) fn keyword(code: &str) -> &str {
+pub(in crate::format) fn keyword(code: &str) -> &str {
     words(code).next().map_or("", |(_, word)| word)
 }
 
-pub(in crate::format::docx) fn operand(code: &str, key: &str) -> Option<String> {
+pub(in crate::format) fn operand(code: &str, key: &str) -> Option<String> {
     if key == "format" {
         if !code.contains('\\') {
             return None;
@@ -53,7 +115,7 @@ fn spelling<'a>(props: &'a Props<'_>, name: &'a str) -> &'a str {
         .unwrap_or(name)
 }
 
-pub(in crate::format::docx) fn unsupported(props: &Props<'_>, name: &str) -> Error {
+pub(in crate::format) fn unsupported(props: &Props<'_>, name: &str) -> Error {
     error(
         Code::UnsupportedProperty,
         "this property cannot be changed on this field",
@@ -61,7 +123,7 @@ pub(in crate::format::docx) fn unsupported(props: &Props<'_>, name: &str) -> Err
     .with_property_wire(spelling(props, name))
 }
 
-pub(super) fn instruction_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
+pub(in crate::format) fn instruction_key<'a>(props: &'a Props<'_>) -> Option<&'a str> {
     props.iter().map(|(k, _)| k.as_str()).find(|key| {
         !matches!(
             canonical(key),
@@ -74,7 +136,7 @@ fn reference(word: &str) -> bool {
     matches!(word, "REF" | "PAGEREF" | "NOTEREF")
 }
 
-impl MarkValues {
+impl FieldValues {
     fn operands(&self) -> Operands<'_> {
         Operands {
             name: self.id.as_deref().or(self.field_name.as_deref()),
@@ -86,7 +148,7 @@ impl MarkValues {
         }
     }
 
-    pub(super) fn code(
+    pub(in crate::format) fn code(
         &self,
         props: &Props<'_>,
         old: Option<&str>,
@@ -164,7 +226,6 @@ impl MarkValues {
             return Ok((self.patch(props, existing, word)?, None));
         }
         let (mut code, cached) = typed(target, &self.operands()).map_err(|err| {
-            let err = err.with_format(FileFormat::Docx);
             // A change of type may require operands that the caller did
             // not supply, or an instruction outside the typed shortcuts.
             if old.is_some()

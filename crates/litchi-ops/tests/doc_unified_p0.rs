@@ -368,6 +368,23 @@ fn paragraphs_add_remove_move_and_swap() {
 }
 
 #[test]
+fn header_paragraphs_take_run_formatting() {
+    let path = "/header[1]/p[1]";
+    let file = open_bytes(story_doc()).unwrap();
+    let file = file
+        .set(path, props! { litchi_ops::Key::wire("bold") => true })
+        .unwrap();
+    let run = file.get("/header[1]/p[1]/r[1]").unwrap();
+    let bold = run
+        .view()
+        .format()
+        .unwrap()
+        .find(|property| property.key() == "bold")
+        .map(|property| property.to_string());
+    assert_eq!(bold.as_deref(), Some("true"));
+}
+
+#[test]
 fn refusals_are_typed() {
     let file = open_bytes(rich_doc()).unwrap();
     let cases = [
@@ -386,13 +403,6 @@ fn refusals_are_typed() {
             props! { litchi_ops::Key::wire("text") => "x" },
         )
         .unwrap_err(),
-        open_bytes(story_doc())
-            .unwrap()
-            .set(
-                "/header[1]/p[1]",
-                props! { litchi_ops::Key::wire("bold") => true },
-            )
-            .unwrap_err(),
         file.set(
             "/body/p[2]/r[2]",
             props! { litchi_ops::Key::wire("textOutline") => "single" },
@@ -413,7 +423,6 @@ fn refusals_are_typed() {
         [
             Code::InvalidValue,
             Code::NotFound,
-            Code::UnsupportedCapability,
             Code::UnsupportedCapability,
             Code::UnsupportedCapability,
             Code::InvalidValue,

@@ -21,7 +21,7 @@ use crate::sprm_operations::{
 use litchi_core::Position;
 
 // A single-entry PAPX page needs two FCs, a BX and a count byte.
-pub(super) const MAX_PAPX_BYTES: usize = 487;
+pub(in crate::body_text) const MAX_PAPX_BYTES: usize = 487;
 
 /// A direct paragraph setting for [`crate::Edit::set_paragraph_values`].
 /// Distances are whole twips (1/20 point), at most 31,680 in magnitude.
@@ -394,7 +394,7 @@ impl Edit {
         self.apply_layout(position, start, mark, before, &after)
     }
 
-    fn updated_layout(
+    pub(in crate::body_text) fn updated_layout(
         before: &[u8],
         requested_style: Option<u16>,
         values: &[ParagraphValue],
@@ -414,7 +414,7 @@ impl Edit {
             }
             remove.extend_from_slice(value.opcodes());
         }
-        if values.is_empty() {
+        if values.is_empty() && requested_style.is_none() {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         let body = &before[2..];

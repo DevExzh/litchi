@@ -9,6 +9,7 @@ use std::sync::Arc;
 use litchi_cfb::SharedOleFile;
 use litchi_core::FileFormat;
 use litchi_ops::batch::{SourceLimits, from_bytes};
+use litchi_ops::refresh::Options;
 use litchi_ops::{BatchItem, BatchMode, File, create, open_bytes};
 
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
@@ -229,7 +230,11 @@ fn insertions(parent: &str, index: &str) -> Vec<String> {
         ("equation", r#""formula":"x^2""#),
         ("picture", picture.as_str()),
         ("footnote", r#""text":"note""#),
+        ("endnote", r#""text":"note""#),
         ("comment", r#""text":"remark""#),
+        ("break", r#""type":"column""#),
+        ("field", r#""fieldType":"seq","id":"Figure","text":"4""#),
+        ("run", r#""text":"-last""#),
     ]
     .map(|(kind, props)| add(parent, kind, index, props))
     .into()
@@ -267,7 +272,102 @@ fn content_put_into_a_paragraph_does_not_end_it() {
             }
         }
     }
-    assert!(accepted >= 27, "{accepted} insertions");
+    assert!(accepted >= 100, "{accepted} insertions");
+}
+
+/// A document with headers, footers, notes and a heading.
+fn stories() -> File {
+    let commands = [
+        add("/", "header", "", r#""text":"Head","align":"center""#),
+        add("/", "footer", "", r#""text":"Page ","field":"page""#),
+        add("/", "footer", "", r#""text":"Title","type":"first""#),
+        add("/header[1]", "p", "", r#""text":"Second","align":"right""#),
+        add("/body/p[2]", "footnote", "", r#""text":"Footnote""#),
+        add("/body/p[last()]", "endnote", "", r#""text":"Endnote""#),
+        add("/body", "p", "", r#""text":"Heading","outlineLvl":"0""#),
+        add("/body", "p", "", r#""text":"End","align":"right""#),
+    ];
+    apply(&paragraphs(), &commands, BatchMode::Atomic)
+}
+
+#[test]
+fn headers_and_notes_keep_the_paragraphs_of_every_story() {
+    let seed = stories();
+    // Word wrote this one, with notes, a header and comments.
+    let word = include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.doc");
+    let word = open_bytes(word.to_vec()).unwrap();
+    assert_eq!(faults(&seed), [""; 0]);
+    assert!(edit_every_story(&word) >= 80);
+    let accepted = edit_every_story(&seed);
+    assert!(accepted >= 180, "{accepted} insertions");
+    for path in [
+        "/header[1]",
+        "/footer[1]",
+        "/footer[2]",
+        "/footnote[1]",
+        "/endnote[1]",
+    ] {
+        let removed = apply(
+            &seed,
+            &[format!(r#"{{"command":"remove","path":"{path}"}}"#)],
+            BatchMode::Atomic,
+        );
+        assert_eq!(faults(&removed), [""; 0], "without {path}");
+    }
+}
+
+/// The number of accepted edits, each of which is checked alone and after
+/// the others.
+fn edit_every_story(seed: &File) -> usize {
+    let mut accepted = 0;
+    for index in ["", r#","index":0"#, r#","index":1"#] {
+        for parent in [
+            "/header[1]/p[1]",
+            "/header[1]/p[2]",
+            "/footer[1]/p[1]",
+            "/footer[2]/p[1]",
+            "/footnote[1]/p[1]",
+            "/endnote[1]/p[1]",
+            "/body/p[last()]",
+        ] {
+            let mut commands = insertions(parent, index);
+            commands.push(set(parent, r#""text":"Other""#));
+            commands.push(set(&format!("{parent}/r[2]"), r#""text":"Other""#));
+            commands.push(set("/", r#""find":"o","replace":"00""#));
+            let mut all = seed.clone();
+            for command in commands {
+                let json = items(&format!("[{command}]"));
+                if let Ok(done) = seed.batch(json.clone(), BatchMode::Atomic) {
+                    accepted += 1;
+                    assert_eq!(faults(&done.into_file()), [""; 0], "{command}");
+                }
+                if let Ok(done) = all.batch(json, BatchMode::Atomic) {
+                    all = done.into_file();
+                    assert_eq!(faults(&all), [""; 0], "{command} after others");
+                }
+            }
+        }
+    }
+    accepted
+}
+
+#[test]
+fn a_rebuilt_contents_table_keeps_the_paragraphs() {
+    let toc = [add(
+        "/body",
+        "toc",
+        r#","index":1"#,
+        r#""title":"Contents""#,
+    )];
+    let mut file = apply(&stories(), &toc, BatchMode::Atomic);
+    for title in ["Gamma", "Delta"] {
+        let props = format!(r#""text":"{title}","outlineLvl":"1""#);
+        file = apply(&file, &[add("/body", "p", "", &props)], BatchMode::Atomic);
+        let commit = file.refresh(&Options::new()).unwrap();
+        assert!(!commit.patch().is_noop());
+        file = commit.file().clone();
+        assert_eq!(faults(&file), [""; 0], "with {title}");
+    }
 }
 
 #[test]
@@ -324,16 +424,29 @@ impl Random {
 
     fn command(&mut self) -> String {
         let number = self.below(12) + 1;
-        let path = match self.below(10) {
+        let path = match self.below(14) {
             0 => "/header[1]/p[1]".to_owned(),
             1 => "/footnote[1]/p[1]".to_owned(),
+            10 => "/footer[1]/p[1]".to_owned(),
+            11 => "/endnote[1]/p[1]".to_owned(),
             2 | 3 => "/body/p[last()]".to_owned(),
             4 => "/body/tbl[1]/tr[1]/tc[1]/p[1]".to_owned(),
             _ => format!("/body/p[{number}]"),
         };
         let index = ["", r#","index":0"#, r#","index":1"#, r#","index":2"#][self.below(4)];
         let run = format!("{path}/r[{}]", self.below(3) + 1);
-        match self.below(10) {
+        match self.below(14) {
+            10 => add("/", "header", "", r#""text":"New header""#),
+            11 => add(
+                "/section[1]",
+                "footer",
+                "",
+                r#""text":"Page","field":"page""#,
+            ),
+            12 => {
+                let kind = ["header", "footer", "footnote", "endnote", "toc"][self.below(5)];
+                format!(r#"{{"command":"remove","path":"/{kind}[1]"}}"#)
+            },
             0 => set(&path, r#""text":"New text""#),
             1 => set(&run, r#""text":"new run""#),
             2 => set(&path, r#""align":"center""#),
@@ -364,7 +477,10 @@ fn random_edits_keep_the_paragraphs_of_every_source() {
             let Ok(done) = seed.batch(items(&json), BatchMode::BestEffort) else {
                 break;
             };
-            let done = done.into_file();
+            let mut done = done.into_file();
+            if let Ok(commit) = done.refresh(&Options::new()) {
+                done = commit.file().clone();
+            }
             if done.to_bytes().unwrap() == seed.to_bytes().unwrap() {
                 continue;
             }

@@ -195,8 +195,12 @@ impl Effects {
                     // Importers can preserve earlier direct effects across
                     // a switch or ignore a second switch. An edit may remove
                     // a masked modifier, but must not leave these ambiguities.
-                    current.ambiguous |=
-                        baseline.ambiguous || switched || positions.iter().any(Option::is_some);
+                    // An effect that is off on both sides is off either way.
+                    let masked = (0..EFFECTS.len()).any(|index| {
+                        positions[index].is_some()
+                            && (current.flags[index] || baseline.flags[index])
+                    });
+                    current.ambiguous |= baseline.ambiguous || switched || masked;
                     switched = true;
                     current.flags = baseline.flags;
                 },
@@ -611,10 +615,8 @@ impl Edit {
             && index.revision_free
         {
             let (_, _, papx) = self.untracked_paragraph(paragraph)?;
-            if index.paragraphs[paragraph.get()]
-                .text
-                .contains(['\u{b}', '\u{c}'])
-            {
+            let source = &index.paragraphs[paragraph.get()];
+            if self.editor.crosses_section(source.start_cp, source.end_cp) {
                 return Err(dependency());
             }
             return Ok(papx);
@@ -647,13 +649,8 @@ impl Edit {
         }
         let (paragraph_start, mark, papx) = self.untracked_paragraph(paragraph)?;
         // The transaction numbers CR-terminated paragraphs. A section
-        // break or a style separator can put another PAPX inside one.
-        if text
-            .encode_utf16()
-            .skip(paragraph_start as usize)
-            .take((mark - paragraph_start) as usize)
-            .any(|unit| matches!(unit, 0x0b | 0x0c))
-        {
+        // break can put another PAPX inside one.
+        if self.editor.crosses_section(paragraph_start, mark) {
             return Err(dependency());
         }
         if self
@@ -729,7 +726,7 @@ impl Edit {
             if range.is_empty()
                 || range.start < paragraph.start_cp
                 || range.end > paragraph.end_cp
-                || paragraph.text.contains(['\u{b}', '\u{c}'])
+                || saved.crosses_section(paragraph.start_cp, paragraph.end_cp)
             {
                 return Err(dependency());
             }

@@ -668,13 +668,15 @@ const _: () = assert!(size_of::<Error>() == size_of::<usize>());
 impl Error {
     /// Creates an error raised by the unified layer itself, with no leaf
     /// source.
+    // Errors are raised at very many places. One copy of the conversion and
+    // of the allocations keeps each of them small.
     #[must_use]
+    #[cold]
+    #[inline(never)]
     pub fn new(code: Code, message: impl Into<Cow<'static, str>>) -> Self {
         Self::build(code, message.into())
     }
 
-    // Errors are raised at very many places. One copy of the allocations
-    // keeps each of them small.
     #[cold]
     #[inline(never)]
     fn build(code: Code, message: Cow<'static, str>) -> Self {
@@ -775,6 +777,8 @@ impl Error {
     /// Sets the suggestion that tells the caller how to recover, replacing
     /// any [`Remedy`] the previous suggestion described.
     #[must_use]
+    #[cold]
+    #[inline(never)]
     pub fn with_suggestion(mut self, suggestion: impl Into<Cow<'static, str>>) -> Self {
         self.set_suggestion(suggestion.into());
         self
@@ -948,6 +952,8 @@ impl Error {
 
     /// Sets a property key received from an external command or document.
     #[must_use]
+    #[cold]
+    #[inline(never)]
     pub fn with_property_wire<'a>(mut self, property: impl Into<Cow<'a, str>>) -> Self {
         self.set_property(property.into());
         self
@@ -1042,6 +1048,8 @@ impl Error {
         &self.0.source
     }
 
+    #[cold]
+    #[inline(never)]
     fn from_class(
         class: Class,
         message: impl Into<Cow<'static, str>>,
