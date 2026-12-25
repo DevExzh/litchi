@@ -13,6 +13,8 @@ mod layout_warnings;
 mod list_groups;
 #[path = "odt_unified_write/list_replay.rs"]
 mod list_replay;
+#[path = "odt_unified_write/mark_dumps.rs"]
+mod mark_dumps;
 #[path = "odt_unified_write/marks.rs"]
 mod marks;
 #[path = "odt_unified_write/numbering.rs"]

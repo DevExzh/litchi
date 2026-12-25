@@ -8,7 +8,7 @@ use litchi_ops::{
 
 type Pairs<'a> = &'a [(&'a str, &'a str)];
 
-fn add<'a>(parent: &'a str, kind: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
+pub(super) fn add<'a>(parent: &'a str, kind: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
     let mut item = BatchItem::new("add");
     item.kind = Some(kind.into());
     item.parent = Some(parent.into());
@@ -16,14 +16,14 @@ fn add<'a>(parent: &'a str, kind: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
     item
 }
 
-fn set<'a>(path: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
+pub(super) fn set<'a>(path: &'a str, pairs: Pairs<'a>) -> BatchItem<'a> {
     let mut item = BatchItem::new("set");
     item.path = Some(path.into());
     item.props = Some(Props::from_wire(pairs.iter().copied()));
     item
 }
 
-fn apply(file: &File, items: &[BatchItem<'_>]) -> File {
+pub(super) fn apply(file: &File, items: &[BatchItem<'_>]) -> File {
     file.batch(items, BatchMode::Atomic).unwrap().file().clone()
 }
 
@@ -51,7 +51,7 @@ fn base() -> File {
     )
 }
 
-fn check(file: &File, path: &str, pairs: Pairs<'_>) {
+pub(super) fn check(file: &File, path: &str, pairs: Pairs<'_>) {
     for (key, value) in pairs {
         let found = if *key == "text" {
             Some(text(file, path))
@@ -202,7 +202,7 @@ fn formatting_reaches_the_spans_of_a_note_and_reads_what_they_share() {
     assert!(
         dump.warnings()
             .iter()
-            .any(|w| w.to_string().contains("one paragraph"))
+            .any(|w| w.to_string().contains("one numbered paragraph"))
     );
 }
 
@@ -354,7 +354,7 @@ fn refusals_name_the_property_as_typed() {
         (
             "hyperlink",
             [("url", "u"), ("anchor", "v")],
-            Code::InvalidArgument,
+            Code::UnsupportedProperty,
             "anchor",
         ),
         (
