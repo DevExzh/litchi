@@ -103,7 +103,7 @@ impl NotesValues {
         if !self.format.is_empty() {
             changed |= edit
                 .set_notes_text_format(slide as usize, self.format.properties())
-                .map_err(native_error)?;
+                .map_err(|e| format_error(e, props))?;
         }
         Ok(changed)
     }
@@ -150,6 +150,23 @@ fn admit_text(
     owned.push_str(value);
     *text = Some(owned);
     Ok(())
+}
+
+/// Notes without text or without a page have nothing to format: name the
+/// format, so that warning mode can go on without it.
+fn format_error(source: litchi_pptx::Error, props: &Props<'_>) -> crate::Error {
+    let missing = source
+        .refusal()
+        .is_some_and(|r| r.kind() == litchi_core::edit::RefusalKind::UnsupportedTarget);
+    let mut keys = props.iter().map(|(key, _)| key.as_str());
+    match keys.find(|key| missing && !key.eq_ignore_ascii_case("text")) {
+        Some(key) => error(
+            Code::UnsupportedProperty,
+            "the slide has no notes with text to format",
+        )
+        .with_property_wire(key.to_owned()),
+        None => native_error(source),
+    }
 }
 
 fn notes_error(source: litchi_pptx::Error, props: &Props<'_>) -> crate::Error {

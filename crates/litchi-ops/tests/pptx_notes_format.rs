@@ -91,7 +91,9 @@ fn what_notes_do_not_take_is_named_and_can_be_skipped() {
     let error = set(&file, &[("direction", "rtl"), ("dir", "ltr")]).unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     // Notes without text are no notes, so there is nothing to format.
-    assert!(try_add(&[("direction", "rtl")]).is_err());
+    let error = try_add(&[("Direction", "rtl")]).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("Direction"));
 
     let item = item(&[("Bevel", "circle"), ("lang", "fr-FR")]);
     let warn = Options::new().unsupported(Unsupported::Warn);
