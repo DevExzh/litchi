@@ -1,5 +1,7 @@
-//! Restore PPT slides with their layouts, titles and first bodies. What a
-//! replay places or formats differently follows in later commands.
+//! Restore PPT slides with their layouts, titles and first bodies, then their
+//! shapes and connectors. What a replay places or formats differently follows
+//! in later commands.
+mod drawings;
 mod history;
 mod losses;
 mod placeholder;
@@ -7,6 +9,7 @@ mod placeholder;
 use super::{Code, ElementKind, File, FileFormat, Out, Props, Result};
 use crate::format::ppt::{node::shown, styles, write::elements::replayed_link};
 use crate::transaction::SemanticLimits;
+use drawings::Drawings;
 use history::History;
 use litchi_ppt::shapes::shape::Shape as _;
 use litchi_ppt::shapes::{PlaceholderType as Kind, ShapeEnum};
@@ -40,6 +43,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     let mut replayed = 0;
     let mut placed = Vec::new();
     let mut commands = Vec::new();
+    let mut drawings = None;
     for index in 0..reader.slide_count() {
         let Some(page) = reader.slide_at(index)? else {
             continue;
@@ -88,6 +92,22 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
                 )),
                 None => losses.add(Loss::Background),
             }
+        }
+        if page.shapes()?.iter().any(drawings::supported) {
+            let drawings = match &mut drawings {
+                Some(drawings) => drawings,
+                slot => slot.insert(Drawings::new()?),
+            };
+            let placeholders = drawings::placeholders(layout, added, &bodies);
+            let source = (source, reader);
+            drawings.read(
+                out,
+                source,
+                (&page, index),
+                replayed,
+                &placeholders,
+                &mut losses,
+            )?;
         }
         for (slot, body) in bodies.into_iter().enumerate() {
             let Some(mut body) = body else {
@@ -154,6 +174,9 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
     for command in commands {
         keep(out, &mut history, &mut losses, command);
     }
+    if let Some(drawings) = drawings {
+        drawings.write(out, &mut history, &mut losses);
+    }
     losses.warn(out);
     file.check_source()
 }
@@ -169,7 +192,7 @@ fn keep(out: &mut Out, history: &mut History, losses: &mut Losses, command: Comm
         Kept::Format => (64, Some(64)),
         // The hyperlink object, with its address three times in UTF-16.
         Kept::Link => (64, Some(256 + 6 * bytes)),
-        Kept::Position | Kept::Background => (64, None),
+        Kept::Position | Kept::Background | Kept::Drawing => (64, None),
     };
     let fits = out.items.len() < SemanticLimits::default().max_operations()
         && history.revision(&[slide], extra, text);
@@ -194,9 +217,11 @@ fn bodies(
 ) -> Result<[Option<Placed>; 2]> {
     let mut bodies: [Option<Placed>; 2] = [None, None];
     let drawing = page.officeart_drawing().ok().flatten();
-    for shape in page.shapes()? {
+    for (source, shape) in page.shapes()?.iter().enumerate() {
         let ShapeEnum::Placeholder(p) = shape else {
-            losses.add(Loss::Shapes);
+            if !drawings::supported(shape) {
+                losses.add(Loss::Shapes);
+            }
             continue;
         };
         let slot = match p.placeholder_type() {
@@ -276,6 +301,8 @@ fn bodies(
             }
         }
         bodies[slot] = Some(Placed {
+            id: shape.id(),
+            source,
             slide,
             slot,
             layout,

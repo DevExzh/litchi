@@ -73,6 +73,7 @@ impl Pptx {
         let mut name = None;
         let mut alt = None;
         let mut drawing = litchi_pptx::opened::DrawingFormat::default();
+        let mut effects = super::style::Assignments::default();
         let mut geometry = [None; 4];
         let mut assigned = 0_u32;
         let mut click = super::links::ClickInput::default();
@@ -93,6 +94,7 @@ impl Pptx {
                 match (setter, scalar) {
                     (PictureSetter::Click(key), scalar) => click.stage(key, scalar, limits)?,
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
+                    (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => {
                         src = Some(value.to_owned());
                     },
@@ -112,6 +114,7 @@ impl Pptx {
                             PictureSetter::Width => 2,
                             PictureSetter::Height => 3,
                             PictureSetter::Drawing(_)
+                            | PictureSetter::Effect(_)
                             | PictureSetter::Src
                             | PictureSetter::Name
                             | PictureSetter::Alt
@@ -172,7 +175,8 @@ impl Pptx {
         let id = edit.add_picture(slide, &name, &resource, bounds)?;
         let (position, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Picture)?;
-        set_drawing(&mut edit, slide, position.get(), drawing)?;
+        set_drawing(&mut edit, slide, position.get(), drawing, &effects.value)
+            .map_err(|e| super::write::request::spelled(node.props(), e))?;
         if let Some(alt) = alt.as_deref() {
             edit.set_shape_description(slide, position.get(), Some(alt))?;
         }
@@ -239,6 +243,7 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let mut drawing = litchi_pptx::opened::DrawingFormat::default();
+        let mut effects = super::style::Assignments::default();
         let mut geometry = [None; 4];
         let mut alt: Option<Option<String>> = None;
         let mut src = None;
@@ -259,6 +264,7 @@ impl Pptx {
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
+                    (PictureSetter::Effect(key), value) => effects.stage(key, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
@@ -281,6 +287,7 @@ impl Pptx {
         }
         if geometry.iter().all(Option::is_none)
             && drawing == Default::default()
+            && effects.value == Default::default()
             && alt.is_none()
             && src.is_none()
         {
@@ -330,7 +337,8 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let mut operations = set_drawing(&mut edit, slide, shape, drawing)?;
+        let mut operations = set_drawing(&mut edit, slide, shape, drawing, &effects.value)
+            .map_err(|e| super::write::request::spelled(props, e))?;
         if let Some(bounds) = bounds {
             operations += edit.set_shape_properties(
                 slide,
@@ -368,18 +376,23 @@ fn set_drawing(
     slide: usize,
     shape: usize,
     drawing: litchi_pptx::opened::DrawingFormat,
+    effects: &litchi_pptx::opened::ShapeStyle,
 ) -> Result<usize> {
     use litchi_pptx::opened::{TextAssignment, TextProperties, TextTarget};
-    if drawing == Default::default() {
+    let mut properties = TextProperties::default().with_drawing_format(drawing);
+    if *effects != Default::default() {
+        properties = properties.with_shape_style(effects);
+    } else if drawing == Default::default() {
         return Ok(0);
     }
-    Ok(edit.set_text_properties(
+    edit.set_text_properties(
         slide,
         &[TextAssignment::new(
             TextTarget::Shape {
                 shape: Position::new(shape),
             },
-            TextProperties::default().with_drawing_format(drawing),
+            properties,
         )],
-    )?)
+    )
+    .map_err(super::write::shape_error)
 }

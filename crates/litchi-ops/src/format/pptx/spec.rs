@@ -14,7 +14,11 @@
 
 mod keys;
 mod shape;
+
+use super::super::outline::{LINE_DASH, LINE_END};
 use super::properties::Properties;
+use super::write::text::glyph::Part as OutlinePart;
+use super::write::text::picture_fill::Part as PicturePart;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
 use crate::path::navigate::ElementKind;
@@ -364,23 +368,6 @@ pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &
 
 pub(crate) use super::super::presentation_values::ALIGN;
 
-static LINE_DASH: Tokens = Tokens::new(
-    "stroke dash",
-    &[
-        "solid",
-        "dot",
-        "dash",
-        "lgDash",
-        "dashDot",
-        "lgDashDot",
-        "lgDashDotDot",
-        "sysDash",
-        "sysDot",
-        "sysDashDot",
-        "sysDashDotDot",
-    ],
-    &[("longdash", 3), ("longdashdot", 5)],
-);
 static LINE_CAP: Tokens = Tokens::new(
     "stroke cap",
     &["flat", "round", "square"],
@@ -392,11 +379,6 @@ static LINE_COMPOUND: Tokens = Tokens::new(
     &[],
 );
 static LINE_ALIGN: Tokens = Tokens::new("stroke alignment", &["ctr", "in"], &[]);
-static LINE_END: Tokens = Tokens::new(
-    "arrowhead",
-    &["none", "triangle", "stealth", "diamond", "oval", "arrow"],
-    &[],
-);
 static AUTO_FIT: Tokens = Tokens::new(
     "text autofit",
     &["none", "normal", "shape"],
@@ -588,6 +570,9 @@ macro_rules! pptx_prop {
     ($name:literal, $ty:expr) => {
         PropSpec::new($name, $ty)
     };
+    ($name:literal, $ty:expr; write) => {
+        write_only($name, $ty)
+    };
     ($name:literal, $ty:expr; raw) => {
         PropSpec {
             name: $name,
@@ -724,6 +709,13 @@ props! {
         LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
         HeadEnd = "headEnd": ValueType::Token(&LINE_END),
         TailEnd = "tailEnd": ValueType::Token(&LINE_END),
+        TextFill = "textFill": ValueType::Text,
+        TextOutline = "textOutline": ValueType::Text,
+        TextOutlineColor = "textOutline.color": ValueType::Text,
+        TextOutlineWidth = "textOutline.width": ValueType::Text,
+        Superscript = "superscript": ValueType::Bool; write,
+        Subscript = "subscript": ValueType::Bool; write,
+        TextWarp = "textWarp": ValueType::Text,
         Opacity = "opacity": ValueType::Number,
         LineOpacity = "lineOpacity": ValueType::Number,
         Gradient = "gradient": ValueType::Text,
@@ -734,6 +726,14 @@ props! {
         Glow = "glow": ValueType::Text,
         SoftEdge = "softEdge": ValueType::Text,
         Reflection = "reflection": ValueType::Text,
+        Bevel = "bevel": ValueType::Text,
+        BevelBottom = "bevelBottom": ValueType::Text,
+        Depth = "depth": ValueType::Text,
+        Lighting = "lighting": ValueType::Text,
+        Material = "material": ValueType::Text,
+        Image = "image": ValueType::Text,
+        FillRect = "fillRect": ValueType::Text,
+        SourceRect = "srcRect": ValueType::Text,
     }
 }
 
@@ -905,6 +905,10 @@ props! {
         Cap = "cap": ValueType::Token(&CAPS),
         Kern = "kern": ValueType::Int,
         Lang = "lang": ValueType::Text,
+        TextFill = "textFill": ValueType::Text,
+        TextOutline = "textOutline": ValueType::Text,
+        TextOutlineColor = "textOutline.color": ValueType::Text,
+        TextOutlineWidth = "textOutline.width": ValueType::Text,
         Link = "link": ValueType::Text,
         Tooltip = "tooltip": ValueType::Text,
     }
@@ -945,6 +949,9 @@ props! {
         BorderUp = "border.tr2bl": ValueType::Text,
         TextDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
         Baseline = "baseline": ValueType::Text,
+        Opacity = "opacity": ValueType::Number,
+        Bevel = "bevel": ValueType::Text,
+        Image = "image": ValueType::Text,
     }
 }
 
@@ -1056,7 +1063,7 @@ props! {
 props! {
     /// A media picture (`media.json`): the frame keys of
     /// [`FRAME_PROPS`], in order, then the PowerPoint 2010 playback trim in
-    /// milliseconds.
+    /// milliseconds and the playback settings of the slide's timing.
     MEDIA_PROPS, MediaKey {
         Name = "name": ValueType::Text,
         Id = "id": ValueType::Int; raw,
@@ -1071,6 +1078,9 @@ props! {
         Zorder = "zorder": ValueType::Int,
         TrimStart = "trimStart": ValueType::Text,
         TrimEnd = "trimEnd": ValueType::Text,
+        Volume = "volume": ValueType::Number,
+        AutoPlay = "autoPlay": ValueType::Bool,
+        Loop = "loop": ValueType::Bool,
     }
 }
 
@@ -1578,7 +1588,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/shape[@id=ID]/run[N]",
             ],
             RUN_CAPABILITY_PROPS
-                .split_at(RUN_CAPABILITY_PROPS.len() - 2)
+                .split_at(RUN_CAPABILITY_PROPS.len() - RUN_WRITE_ONLY)
                 .0,
         ),
         element(
@@ -1928,6 +1938,20 @@ pub(super) enum TextSetter {
     AutoFit,
     FontScale,
     LineReduction,
+    /// The preset shape the text follows (`a:prstTxWarp`).
+    TextWarp,
+    /// A color, a gradient or no fill for the glyphs.
+    TextFill,
+    /// The outline of the glyphs (`a:rPr/a:ln`).
+    TextOutline(OutlinePart),
+    /// The opacity of a cell's fill, a fraction or a percentage.
+    CellOpacity,
+    /// The bevel of a cell (`a:cell3D/a:bevel`).
+    CellBevel,
+    /// The picture that fills a shape or cell, or its placement.
+    Picture(PicturePart),
+    /// Raised or lowered text, by this baseline offset.
+    Script(i32),
     Level,
     Tabs,
     ParagraphLang,
@@ -2104,7 +2128,35 @@ const fn write_only(name: &'static str, ty: ValueType) -> PropSpec {
     spec
 }
 
-const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + 2;
+/// The setters of `image`, `fillRect` and `srcRect`.
+const PICTURE_SETTERS: [TextSetter; 3] = [
+    TextSetter::Picture(PicturePart::Image),
+    TextSetter::Picture(PicturePart::FillRect),
+    TextSetter::Picture(PicturePart::SourceRect),
+];
+
+/// The setters of `textOutline`, `textOutline.color`, `textOutline.width`,
+/// `superscript` and `subscript`.
+const GLYPH_SETTERS: [TextSetter; 5] = [
+    TextSetter::TextOutline(OutlinePart::Whole),
+    TextSetter::TextOutline(OutlinePart::Color),
+    TextSetter::TextOutline(OutlinePart::Width),
+    TextSetter::Script(30_000),
+    TextSetter::Script(-25_000),
+];
+
+/// The write-only spec of each of [`GLYPH_SETTERS`].
+const GLYPH_SPECS: [PropSpec; 5] = [
+    write_only("textOutline", ValueType::Text),
+    write_only("textOutline.color", ValueType::Text),
+    write_only("textOutline.width", ValueType::Text),
+    write_only("superscript", ValueType::Bool),
+    write_only("subscript", ValueType::Bool),
+];
+
+/// The keys at the end of the run table that are only assigned.
+const RUN_WRITE_ONLY: usize = 4;
+const RUN_WRITE_COUNT: usize = RUN_FIELDS.len() + RUN_WRITE_ONLY;
 const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_COUNT] {
     use crate::registry::Entry;
     let mut entries = [Entry::read(RUN_FIELDS[0]); RUN_WRITE_COUNT];
@@ -2139,6 +2191,12 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
             text_add_entry(spec, TextSetter::Highlight)
         } else if index == RunKey::Cap as usize {
             text_add_entry(spec, TextSetter::Cap)
+        } else if index == RunKey::TextFill as usize {
+            text_add_entry(spec, TextSetter::TextFill)
+        } else if index >= RunKey::TextOutline as usize
+            && index <= RunKey::TextOutlineWidth as usize
+        {
+            text_add_entry(spec, GLYPH_SETTERS[index - RunKey::TextOutline as usize])
         } else if index == RunKey::Baseline as usize {
             text_add_entry(spec, TextSetter::Baseline)
         } else if index == RunKey::Link as usize {
@@ -2154,10 +2212,12 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
         text_add_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[RUN_FIELDS.len() + 1] =
         text_add_entry(write_only("font", ValueType::Text), TextSetter::Font);
+    entries[RUN_FIELDS.len() + 2] = text_add_entry(GLYPH_SPECS[3], GLYPH_SETTERS[3]);
+    entries[RUN_FIELDS.len() + 3] = text_add_entry(GLYPH_SPECS[4], GLYPH_SETTERS[4]);
     entries
 }
 /// OfficeCLI's run aliases of writable properties (`run.json`).
-const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
+const RUN_WRITE_ALIASES: [crate::registry::Alias; 4] = {
     use crate::registry::Alias;
     let font = RUN_FIELDS.len() + 1;
     [
@@ -2173,9 +2233,13 @@ const RUN_WRITE_ALIASES: [crate::registry::Alias; 3] = {
             name: "font.name",
             entry: font,
         },
+        Alias {
+            name: "textGradient",
+            entry: RunKey::TextFill as usize,
+        },
     ]
 };
-pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 3> =
+pub(super) const RUN_WRITE_TABLE: crate::registry::Table<TextSetter, RUN_WRITE_COUNT, 4> =
     crate::registry::Table::new(run_write_entries(), RUN_WRITE_ALIASES);
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
     &keys::extend::<{ RUN_WRITE_COUNT + keys::TEXT.len() - 2 }>(
@@ -2186,7 +2250,7 @@ pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] =
 
 pub(super) static RUN_PROPS: &[PropSpec] = RUN_CAPABILITY_PROPS.split_at(RUN_FIELDS.len()).0;
 
-const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 7;
+const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 12;
 const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAGRAPH_WRITE_COUNT] {
     use crate::registry::Entry;
     let mut entries = [Entry::read(PARAGRAPH_PROPS[0]); PARAGRAPH_WRITE_COUNT];
@@ -2223,6 +2287,11 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
         write_only("strike", ValueType::Token(&STRIKE)),
         TextSetter::Strike,
     );
+    let mut i = 0;
+    while i < GLYPH_SPECS.len() {
+        entries[base + 7 + i] = text_add_entry(GLYPH_SPECS[i], GLYPH_SETTERS[i]);
+        i += 1;
+    }
     entries
 }
 /// OfficeCLI's paragraph aliases of writable properties (`paragraph.json`).
@@ -2257,7 +2326,7 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TAB
 pub(super) static PARAGRAPH_READ_PROPS: &[PropSpec] =
     PARAGRAPH_CAPABILITY_PROPS.split_at(PARAGRAPH_PROPS.len()).0;
 
-const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 12;
+const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 17;
 const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE_COUNT] {
     use litchi_pptx::opened::CellMargin;
     let mut entries = [text_entry(CELL_PROPS[0], TextSetter::Fill); CELL_WRITE_COUNT];
@@ -2324,6 +2393,14 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
     );
     entries[CellKey::Baseline as usize] =
         text_entry(CELL_PROPS[CellKey::Baseline as usize], TextSetter::Baseline);
+    entries[CellKey::Opacity as usize] = text_entry(
+        CELL_PROPS[CellKey::Opacity as usize],
+        TextSetter::CellOpacity,
+    );
+    entries[CellKey::Bevel as usize] =
+        text_entry(CELL_PROPS[CellKey::Bevel as usize], TextSetter::CellBevel);
+    entries[CellKey::Image as usize] =
+        text_entry(CELL_PROPS[CellKey::Image as usize], PICTURE_SETTERS[0]);
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -2344,6 +2421,11 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         TextSetter::Strike,
     );
     entries[base + 9] = text_entry(write_only("padding", EXTENT), TextSetter::Padding);
+    let mut i = 0;
+    while i < GLYPH_SPECS.len() {
+        entries[base + 12 + i] = text_entry(GLYPH_SPECS[i], GLYPH_SETTERS[i]);
+        i += 1;
+    }
     let mut i = 0;
     while i < 4 {
         let (index, spec) = if i < 2 {
@@ -2370,7 +2452,7 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
 }
 /// OfficeCLI's table-cell aliases of writable properties
 /// (`table-cell.json`).
-const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
+const CELL_WRITE_ALIASES: [crate::registry::Alias; 23] = {
     use crate::registry::Alias;
     const BASE: usize = CELL_PROPS.len();
     const fn alias(name: &'static str, entry: usize) -> Alias {
@@ -2395,9 +2477,14 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 18] = {
         alias("strikethrough", BASE + 8),
         alias("font.strike", BASE + 8),
         alias("margin", BASE + 9),
+        alias("fill.opacity", CellKey::Opacity as usize),
+        alias("fill.alpha", CellKey::Opacity as usize),
+        alias("alpha", CellKey::Opacity as usize),
+        alias("cell3D", CellKey::Bevel as usize),
+        alias("imageFill", CellKey::Image as usize),
     ]
 };
-pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 18> =
+pub(super) static CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 23> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 pub(super) static CELL_READ_PROPS: &[PropSpec] = CELL_CAPABILITY_PROPS.split_at(CELL_PROPS.len()).0;
@@ -2488,6 +2575,18 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::FontScale))
         } else if index == ShapeKey::LineReduction as usize {
             Some(ShapeSetter::Format(TextSetter::LineReduction))
+        } else if index == ShapeKey::TextWarp as usize {
+            Some(ShapeSetter::Format(TextSetter::TextWarp))
+        } else if index >= ShapeKey::Image as usize && index <= ShapeKey::SourceRect as usize {
+            Some(ShapeSetter::Format(
+                PICTURE_SETTERS[index - ShapeKey::Image as usize],
+            ))
+        } else if index == ShapeKey::TextFill as usize {
+            Some(ShapeSetter::Format(TextSetter::TextFill))
+        } else if index >= ShapeKey::TextOutline as usize && index <= ShapeKey::Subscript as usize {
+            Some(ShapeSetter::Format(
+                GLYPH_SETTERS[index - ShapeKey::TextOutline as usize],
+            ))
         } else if index == ShapeKey::Rotation as usize {
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::Rotation,
@@ -2534,7 +2633,7 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::Drawing(
                 DrawingKey::TailEnd,
             )))
-        } else if index >= ShapeKey::Opacity as usize && index <= ShapeKey::Reflection as usize {
+        } else if index >= ShapeKey::Opacity as usize && index <= ShapeKey::Material as usize {
             Some(ShapeSetter::Format(TextSetter::Style(ShapeKey::ALL[index])))
         } else if index == ShapeKey::Link as usize {
             Some(ShapeSetter::Click(ClickKey::Link))
@@ -2588,53 +2687,36 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 10] = {
-    use crate::registry::Alias;
+const SHAPE_ALIAS_COUNT: usize = 18;
+const SHAPE_WRITE_ALIASES: [crate::registry::Alias; SHAPE_ALIAS_COUNT] = {
+    const fn alias(name: &'static str, entry: ShapeKey) -> crate::registry::Alias {
+        crate::registry::Alias {
+            name,
+            entry: entry as usize,
+        }
+    }
     [
-        Alias {
-            name: "line.gradient",
-            entry: ShapeKey::LineGradient as usize,
-        },
-        Alias {
-            name: "lineColor",
-            entry: ShapeKey::Line as usize,
-        },
-        Alias {
-            name: "left",
-            entry: ShapeKey::X as usize,
-        },
-        Alias {
-            name: "top",
-            entry: ShapeKey::Y as usize,
-        },
-        Alias {
-            name: "w",
-            entry: ShapeKey::Width as usize,
-        },
-        Alias {
-            name: "h",
-            entry: ShapeKey::Height as usize,
-        },
-        // Matched case-insensitively, so this also admits `fontsize`.
-        Alias {
-            name: "fontSize",
-            entry: ShapeKey::Size as usize,
-        },
-        Alias {
-            name: "font.size",
-            entry: ShapeKey::Size as usize,
-        },
-        Alias {
-            name: "preset",
-            entry: ShapeKey::Geometry as usize,
-        },
-        Alias {
-            name: "shape",
-            entry: ShapeKey::Geometry as usize,
-        },
+        alias("line.gradient", ShapeKey::LineGradient),
+        alias("lineColor", ShapeKey::Line),
+        alias("left", ShapeKey::X),
+        alias("top", ShapeKey::Y),
+        alias("w", ShapeKey::Width),
+        alias("h", ShapeKey::Height),
+        alias("fontSize", ShapeKey::Size),
+        alias("font.size", ShapeKey::Size),
+        alias("preset", ShapeKey::Geometry),
+        alias("shape", ShapeKey::Geometry),
+        alias("bevelTop", ShapeKey::Bevel),
+        alias("extrusion", ShapeKey::Depth),
+        alias("3dDepth", ShapeKey::Depth),
+        alias("3d.depth", ShapeKey::Depth),
+        alias("lightRig", ShapeKey::Lighting),
+        alias("wordArt", ShapeKey::TextWarp),
+        alias("textGradient", ShapeKey::TextFill),
+        alias("imageFill", ShapeKey::Image),
     ]
 };
-const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 10> =
+const SHAPE_DEFINITIONS: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, SHAPE_ALIAS_COUNT> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
 // Shapes and placeholders share one read table. The last three entries
 // are the two placeholder-only fields and the write-only text assignment.
@@ -2826,20 +2908,33 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
 pub(super) static SLIDE_WRITE_TABLE: Properties<SlideProperty, SLIDE_WRITE_COUNT, 0> =
     Properties::new(slide_write_entries(), []);
 
-/// Speaker-notes `text` (set and add; null clears the
-/// text).
-const fn notes_write_entries() -> [crate::registry::Entry<()>; NOTES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    [Entry {
-        spec: NOTES_PROPS[0],
-        access: Access::SetAndAdd(()),
-        constraint: Constraint::None,
+/// Speaker-notes assignments: the text, which null clears, and the reading
+/// direction and language of all of it, which the paragraphs and runs of the
+/// notes report.
+pub(super) static NOTES_WRITE_TABLE: crate::registry::Table<TextSetter, 3, 1> =
+    crate::registry::Table::new(
+        [
+            notes_entry(NOTES_PROPS[0], TextSetter::Text),
+            notes_entry(
+                write_only("direction", ValueType::Token(&DIRECTION)),
+                TextSetter::Direction,
+            ),
+            notes_entry(write_only("lang", ValueType::Text), TextSetter::Lang),
+        ],
+        [crate::registry::Alias {
+            name: "dir",
+            entry: 1,
+        }],
+    );
+const fn notes_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::Entry<TextSetter> {
+    crate::registry::Entry {
+        spec,
+        access: crate::registry::Access::SetAndAdd(setter),
+        constraint: text_constraint(setter),
         clear: true,
-    }]
+    }
 }
-const NOTES_WRITE_TABLE: crate::registry::Table<(), { NOTES_PROPS.len() }, 0> =
-    crate::registry::Table::new(notes_write_entries(), []);
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) static NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
 /// Legacy comment assignments.
 #[derive(Clone, Copy)]
@@ -3007,6 +3102,8 @@ pub(crate) const REPLY_CAPABILITY_PROPS: &[PropSpec] = &REPLY_WRITE_TABLE.readab
 /// Picture insertion assignments (`add` only).
 #[derive(Clone, Copy)]
 pub(super) enum PictureSetter {
+    /// A shadow or glow, as shapes have.
+    Effect(ShapeKey),
     Drawing(DrawingKey),
     Src,
     Name,
@@ -3090,7 +3187,7 @@ static BLIP_COMPRESSION: Tokens = Tokens::new(
     &[],
 );
 pub(super) const PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 9];
+    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 11];
     let mut i = 0;
     while i < LINKED_FRAME_PROPS.len() {
         props[i] = LINKED_FRAME_PROPS[i];
@@ -3104,6 +3201,8 @@ pub(super) const PICTURE_PROPS: &[PropSpec] = &{
     props[i + 6] = PropSpec::new("brightness", ValueType::Number);
     props[i + 7] = PropSpec::new("contrast", ValueType::Number);
     props[i + 8] = PropSpec::new("compressionState", ValueType::Token(&BLIP_COMPRESSION));
+    props[i + 9] = PropSpec::new("shadow", ValueType::Text);
+    props[i + 10] = PropSpec::new("glow", ValueType::Text);
     props
 };
 const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
@@ -3133,6 +3232,10 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Drawing(DrawingKey::FlipV))
         } else if index == LINKED_FRAME_PROPS.len() {
             Some(PictureSetter::Drawing(DrawingKey::Crop))
+        } else if index == LINKED_FRAME_PROPS.len() + 9 {
+            Some(PictureSetter::Effect(ShapeKey::Shadow))
+        } else if index == LINKED_FRAME_PROPS.len() + 10 {
+            Some(PictureSetter::Effect(ShapeKey::Glow))
         } else if index >= LINKED_FRAME_PROPS.len() + 5 {
             Some(PictureSetter::Drawing(
                 match index - LINKED_FRAME_PROPS.len() {
@@ -3168,7 +3271,7 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
                         PictureSetter::Drawing(key) => drawing_constraint(key),
                         _ => bounds_constraint(spec.name, 1),
                     },
-                    clear: matches!(setter, PictureSetter::Alt),
+                    clear: matches!(setter, PictureSetter::Alt | PictureSetter::Effect(_)),
                 },
                 None => Entry::read(spec),
             }
@@ -3920,6 +4023,40 @@ pub(super) enum MediaSetter {
     Y,
     Width,
     Height,
+    Playback(Playback),
+}
+
+/// How a slide plays a media picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Playback {
+    TrimStart,
+    TrimEnd,
+    Volume,
+    AutoPlay,
+    Loop,
+}
+
+/// The playback setting named `key`, its domain and whether `null` clears it.
+pub(super) const fn playback(key: &str) -> Option<(Playback, crate::registry::Constraint, bool)> {
+    use crate::registry::Constraint;
+    let none = Constraint::None;
+    Some(if const_eq(key, "trimStart") {
+        (Playback::TrimStart, none, true)
+    } else if const_eq(key, "trimEnd") {
+        (Playback::TrimEnd, none, true)
+    } else if const_eq(key, "volume") {
+        let percent = Constraint::Number {
+            min: 0.0,
+            max: 100.0,
+        };
+        (Playback::Volume, percent, false)
+    } else if const_eq(key, "autoPlay") {
+        (Playback::AutoPlay, none, false)
+    } else if const_eq(key, "loop") {
+        (Playback::Loop, none, false)
+    } else {
+        return None;
+    })
 }
 const MEDIA_WRITE_COUNT: usize = MEDIA_PROPS.len() + 2;
 const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WRITE_COUNT] {
@@ -3941,14 +4078,20 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
         } else {
             None
         };
-        entries[index] = match setter {
-            Some(setter) => Entry {
+        entries[index] = match (setter, playback(spec.name)) {
+            (Some(setter), _) => Entry {
                 spec,
                 access: Access::Add(setter),
                 constraint: bounds_constraint(spec.name, 1),
                 clear: false,
             },
-            None => Entry::read(spec),
+            (None, Some((key, constraint, clear))) => Entry {
+                spec,
+                access: Access::SetAndAdd(MediaSetter::Playback(key)),
+                constraint,
+                clear,
+            },
+            (None, None) => Entry::read(spec),
         };
         index += 1;
     }
@@ -3966,12 +4109,18 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
     };
     entries
 }
-pub(super) const MEDIA_WRITE_TABLE: crate::registry::Table<MediaSetter, MEDIA_WRITE_COUNT, 1> =
+pub(super) const MEDIA_WRITE_TABLE: crate::registry::Table<MediaSetter, MEDIA_WRITE_COUNT, 2> =
     crate::registry::Table::new(
         media_write_entries(),
-        [crate::registry::Alias {
-            name: "path",
-            entry: MEDIA_PROPS.len(),
-        }],
+        [
+            crate::registry::Alias {
+                name: "path",
+                entry: MEDIA_PROPS.len(),
+            },
+            crate::registry::Alias {
+                name: "autoStart",
+                entry: MediaKey::AutoPlay as usize,
+            },
+        ],
     );
 pub(crate) const MEDIA_CAPABILITY_PROPS: &[PropSpec] = &MEDIA_WRITE_TABLE.readable();

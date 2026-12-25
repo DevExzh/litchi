@@ -470,7 +470,7 @@ pub(super) fn insertion(
     limits: &SemanticLimits,
     replay: bool,
 ) -> Result<Change> {
-    let mut values = admit(None, Kind::Connector, node.props(), limits)?;
+    let mut values = admit(file, None, Kind::Connector, node.props(), limits)?;
     if let Some(request) = &mut values.connector {
         request.replay = replay;
     }

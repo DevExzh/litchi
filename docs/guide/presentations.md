@@ -98,8 +98,12 @@ a name, type or binary layout number. For example, `Title Slide`,
 separately on an existing slide with an editable outline title. PPT dumps
 restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
-uniform text formatting. The dump's warnings name the kinds of content that
-a replay leaves out.
+uniform text formatting. Shapes, text boxes and connectors that stand
+directly on a slide keep their place in the stacking order, and connectors
+stay attached to the shapes a replay has. A plain line becomes a straight
+connector. A typeface that a new presentation does not have falls back to
+the default one. The dump's warnings name the kinds of content that a replay
+leaves out, such as pictures, tables, charts and groups.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
@@ -152,6 +156,61 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+## Connectors in binary PPT
+
+On a PowerPoint 97–2003 slide, add a `connector` with
+`from=/slide[1]/shape[1]` and `to=/slide[1]/shape[2]` to join two shapes.
+Choose `shape=straight`, `elbow` or `curve`. Use `color`, `lineWidth`,
+`lineDash`, `headEnd` and `tailEnd` to style the line.
+
+The default sites face each other. Use `fromSide` and `toSide` for named
+edges or `fromIdx` and `toIdx` for zero-based site numbers. Read the stored
+IDs and indices through `startShape`, `endShape`, `startIdx` and `endIdx`.
+Rectangles, ellipses, diamonds, triangles, donuts and right brackets number
+their sites as in PPTX. All other presets, such as stars and trapezoids, take
+the four edges of their frame: 0 is the top, 1 the left, 2 the bottom and 3 the right.
+A higher number is stored as given: a new connector then ends at the facing edge,
+and an existing end stays in place.
+Moving or resizing a target updates the attached end. Set `from=none` or
+`to=none` to free an end. When adding a line with only one target, supply
+`x`, `y`, `width` and `height`. Removing a joined shape drops the connection
+rule and leaves the line in place.
+
+## Shape and picture outlines in ODP and FODP
+
+Use `line` (also accepted as `lineColor`) for an RGB color or `none`.
+For example, add a shape with `width=6cm`, `height=2cm`, `line=#2468AC`,
+`lineWidth=2pt` and `lineDash=dashDot`. The same properties work on
+existing shapes and pictures. Set `lineOpacity` from 0 to 1,
+`lineCap` to `flat`, `round` or `square`, and `lineJoin` to `round`,
+`bevel` or `miter`.
+
+`lineDash` accepts `solid`, `dot`, `dash`, `lgDash`, `dashDot`,
+`lgDashDot`, `lgDashDotDot`, `sysDash`, `sysDot`, `sysDashDot`
+and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
+`stealth`, `diamond`, `oval`, `arrow` or `none`. Impress displays markers
+on open paths. It stores the settings on closed shapes and picture
+frames without drawing arrowheads.
+
+As in PPTX, a new line color is opaque unless you also set `lineOpacity` or
+give the color an alpha. Arrowheads are three times as wide as the line and
+follow a new `lineWidth`. An arrowhead size chosen in Impress stays.
+
+Named dashes and markers need an `office:styles` section. A document
+without it can still use `lineDash=solid` or clear a marker with `none`.
+
+## Rotation and mirroring in ODP and FODP
+
+Set `rotation` in degrees clockwise on a shape or picture. `x`, `y`,
+`width` and `height` describe the box before the turn, which keeps its center,
+as in PowerPoint. A turned object can be moved and resized with the same four
+properties. `rotation=0` removes the turn.
+
+`flipH=true` and `flipV=true` mirror pictures and custom shapes. ODF has no
+mirror for text boxes, rectangles and other basic shapes, so `true` is refused
+as unsupported there. An object that is skewed or has no fixed size keeps
+its transform, and a new rotation is refused.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or
@@ -191,6 +250,12 @@ colors and an angle.
 | `glow` | `4472C4-8-75` | Color, radius in points and opacity in percent. A color alone uses 8 points and 75 percent. `true` uses the example color. |
 | `softEdge` | `2pt` | A nonnegative radius. Bare numbers are points. |
 | `reflection` | `half` | `tight` (also `true`), `half` and `full` end the fade at 50, 75 and 100 percent. |
+| `bevel`, `bevelBottom` | `softRound-6-4` | Preset, width and height in points. A preset alone uses 6 points, and a width alone also sets the height. Some presets are `circle`, `relaxedInset`, `slope`, `angle`, `softRound` and `convex`. |
+| `depth` | `12` | Extrusion in points. `0` or `none` removes it. |
+| `material` | `metal` | A preset such as `plastic`, `matte`, `metal`, `clear` or `darkEdge`. |
+| `lighting` | `threePt` | A light rig such as `threePt`, `balanced`, `soft`, `harsh` or `sunset`. PowerPoint draws bevels, depth and materials only with a light rig, which Litchi does not add for you. |
+| `image` | `photo.png` | A path or base64 data URI. The picture replaces the fill and stretches to the shape. Equal pictures share one stored image. Reads return `true`, which keeps the current picture when set. |
+| `fillRect`, `srcRect` | `10000,0,10000,0` | Left, top, right and bottom in thousandths of a percent: where the picture lies in the shape, and which part of the picture is used. |
 
 For explicit gradient positions, give each stop a percentage as in
 `FF0000@0,00FF00@30,0000FF@100,angle=90deg`. Each fill replaces the previous
@@ -204,6 +269,42 @@ list. Clearing a local shadow leaves other local effects alone.
 `shadow=none` does not turn off an inherited shadow. By contrast, `fill=none`
 explicitly suppresses the fill. When a direct paint or effect cannot be
 represented by these properties, `dump` warns once for the affected slide.
+A picture fill is one of them.
+
+A `picture` also takes `shadow` and `glow`. A table cell takes `opacity` for
+the color or gradient it is filled with, `bevel`, and `image`.
+
+## PPTX text fills, outlines and warps
+
+Set these on a shape or run. A paragraph or table cell takes the outline and
+the position. On all but a run they apply to every run inside.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `textFill` | `FF0000-0000FF-45` | A color, a linear gradient in either form of a shape gradient, or `none` for hollow text. |
+| `textOutline` | `0.5pt:FF0000` | Width and color, or one of them. Set `textOutline.width` and `textOutline.color` to change one alone. |
+| `superscript`, `subscript` | `true` | Raise or lower the text. `baseline` takes an exact percentage. |
+| `textWarp` | `wave1` | A WordArt preset for the text of a shape, with or without the `text` prefix. |
+
+Speaker notes at `/slide[1]/notes` take `text`, `direction` (`ltr` or `rtl`)
+and `lang`, which apply to all of the notes. Read them back on the paragraphs
+and runs of the notes, such as `/slide[1]/notes/paragraph[1]`.
+
+## Audio and video in PPTX
+
+Add a `video` or `audio` to a slide with `src` and a `poster` image. Set its
+playback then or later, at a path such as `/slide[1]/video[1]`.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `volume` | `80` | Percent from 0 to 100. When a clip is added, a value above 0 and up to 1 is a fraction as in OfficeCLI: `0.8` and `1` give 80 and 100 percent. A later `set` reads the same numbers as percent. |
+| `autoPlay` | `true` | Start with the slide, along with its first automatic animation or before its first click. |
+| `loop` | `true` | Repeat until stopped. |
+| `trimStart`, `trimEnd` | `1.5s` | The time to skip at each end. A plain number is milliseconds, and `00:00:01.500` also works. `0` removes the trim. |
+
+Turning `autoPlay` off leaves the clip to be started by clicking it. The other
+animations of the slide keep their order. Removing the clip removes its
+playback as well.
 
 ## Chart text and fills
 

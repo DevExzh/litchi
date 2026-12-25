@@ -2,7 +2,7 @@
 
 use litchi_drawingml::text::{Caps, TextPoint};
 
-use super::{Result, Rgb};
+use super::{GlyphFormat, Result, Rgb};
 
 /// Additional local run properties. An omitted assignment leaves the source
 /// intact. Assigning `None` clears the corresponding local override.
@@ -29,6 +29,8 @@ pub struct CharacterFormat<'a> {
     pub color_alpha: Option<u8>,
     /// Opacity byte of the assigned highlight.
     pub highlight_alpha: Option<u8>,
+    /// Fill and outline of the glyphs, which few runs assign.
+    pub glyphs: Option<&'a GlyphFormat>,
 }
 
 impl CharacterFormat<'_> {
@@ -41,6 +43,16 @@ impl CharacterFormat<'_> {
         if self.kerning.flatten().is_some_and(|value| value > 400_000) {
             return Err(super::invalid_property_value(
                 "kerning must be between 0 and 400000 hundredths of a point",
+            ));
+        }
+        if self
+            .glyphs
+            .and_then(|glyphs| glyphs.outline.flatten())
+            .and_then(|outline| outline.width?)
+            .is_some_and(|width| width > 20_116_800)
+        {
+            return Err(super::invalid_property_value(
+                "a text outline is at most 1584 points wide",
             ));
         }
         for text in [self.east_asian, self.complex_script, self.language]

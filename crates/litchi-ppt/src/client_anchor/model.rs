@@ -223,6 +223,12 @@ impl Anchor {
         Ok(Self::new(Data::Full(Rect::new(left, top, right, bottom)?)))
     }
 
+    /// Whether the client rectangle of a shape at this clockwise rotation, in
+    /// signed 16.16 degrees, has the width and height of its frame exchanged.
+    pub(crate) fn is_transposed(angle: i32) -> bool {
+        (45 << 16..135 << 16).contains(&angle.rem_euclid(180 << 16))
+    }
+
     /// Convert a PPT client rectangle between two clockwise OfficeArt
     /// rotations in signed 16.16 degrees. Use zero for the logical rectangle.
     ///
@@ -231,8 +237,7 @@ impl Anchor {
     /// Refuses a half-unit shift or endpoints outside the signed coordinate
     /// range. A compact anchor expands to full coordinates only when needed.
     pub fn for_rotation(self, before: i32, after: i32) -> Result<Self> {
-        let swapped = |angle: i32| (45 << 16..135 << 16).contains(&angle.rem_euclid(180 << 16));
-        if swapped(before) == swapped(after) {
+        if Self::is_transposed(before) == Self::is_transposed(after) {
             return Ok(self);
         }
         // PowerPoint stores the transposed box in the two vertical sectors.

@@ -664,6 +664,11 @@ fn write_preserved<'w>(
             let Some(name) = preservation_member_name(member, indexed_entry) else {
                 return Ok(PreservationWrite::Fallback(writer));
             };
+            // The output leaves out the members of removed parts, so a new
+            // part can have such a name in another case.
+            if omitted_ids.contains(&indexed_entry.id()) {
+                continue;
+            }
             member_names.insert(normalized_member_name(
                 name,
                 "OPC source preservation member name",
@@ -3339,6 +3344,27 @@ mod tests {
             raw.local_members["[Content_Types].xml"],
             source_raw.local_members["[Content_Types].xml"]
         );
+    }
+
+    #[test]
+    fn a_new_part_can_take_the_name_of_a_removed_part_in_another_case() {
+        let (source, first, _second) = two_related_parts_source();
+        let mut package =
+            OpcPackage::from_vec(source, SourceLimits::default()).expect("open source");
+        assert!(package.remove_part(&first));
+        let name = PackURI::new(first.as_str().to_ascii_uppercase()).unwrap();
+        assert_ne!(name, first);
+        package.add_part(Box::new(crate::BlobPart::new(
+            name.clone(),
+            "application/octet-stream".to_owned(),
+            b"new".to_vec(),
+        )));
+        let output = PackageWriter::to_bytes(&package).expect("publish the new part");
+        let raw = raw_archive(&output);
+        assert!(!raw.local_members.contains_key(first.membername()));
+        assert!(raw.local_members.contains_key(name.membername()));
+        let reopened = OpcPackage::from_bytes(&output, SourceLimits::default()).expect("reopen");
+        assert_eq!(reopened.get_part(&name).unwrap().blob(), b"new");
     }
 
     #[test]

@@ -151,6 +151,7 @@ fn a_formula_without_a_result_leaves_its_row_alone_and_says_so() {
         let warnings = warnings(&commit.value()[0]);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message().contains("left 2 rows"));
+        assert!(warnings[0].message().contains("ranking"));
     }
     // Leaving the rows alone needs no result.
     let quiet = item("add", SHEET, add.with(Key::wire("reapply"), false));
@@ -240,4 +241,19 @@ fn refusals_say_what_is_wrong_and_let_the_other_keys_through() {
             .unwrap();
         assert_eq!(read(&open, SHEET, "autoFilter"), "");
     }
+}
+
+#[test]
+fn a_range_past_the_data_that_cannot_be_filtered_says_where_to_end_it() {
+    let path = "../../test-data/govdocs1/xls/510875.xls";
+    let book =
+        litchi_ops::open(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap();
+    let add = |range: &'static str| {
+        let props = Props::from_wire([("range", range), ("criteria0.contains", "zzz")]);
+        book.apply(item("add", SHEET, props))
+    };
+    let error = add("A1:C40").unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert!(error.message().contains("last row with data"), "{error}");
+    add("A1:C36").unwrap();
 }

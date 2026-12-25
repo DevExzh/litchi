@@ -350,6 +350,30 @@ underline in DOCX. The run border `bdr` takes values such as `single;8;336699;0`
 For patterned shading, use `shading` with a pattern, background and foreground
 such as `pct25;FFFFFF;112233`. Changing `fill` preserves the pattern.
 
+### DOCX text effects
+
+These keys work on runs, on the runs of a paragraph or cell, on styles and
+with find and replace. Paragraphs and cells do not report them; their runs do.
+A field in brackets is optional.
+
+| Property | Value | Example |
+| --- | --- | --- |
+| `textOutline` | `width;fill[;dash][;cap]` | `0.5pt;#FF0000;dash;round` |
+| `textFill` | a color, `noFill`, or `color;color[;angle]` for a gradient | `#FF0000;#0000FF;90` |
+| `w14shadow` | `color[;blur;angle;distance;opacity]` | `#000000;4;45;3;40` |
+| `w14glow` | `color[;radius;opacity]` | `accent1;8;75` |
+| `w14reflection` | `tight`, `half`, `full` or a percentage | `half` |
+
+Lengths are in points, angles in degrees and opacity in percent. Colors are
+RGB or theme colors, with changes such as `accent1+lumMod75`. A gradient
+starts with `radial:`, `rect:` or `path:` when it follows a path, takes up to
+10 colors, and accepts a position after each one, as in `#FF0000@0;#0000FF@30`.
+Inside an outline, commas separate the colors of a gradient.
+
+`none` removes an effect. Where a style supplies the effect, `none` switches it
+off for the selected text. Text with a `textFill` keeps that fill when you
+change `color`.
+
 On `/footnote[1]` or `/endnote[1]`, set `font`, `size`, `bold`, `italic`,
 `color`, `underline` or the script font and complex-script formatting keys.
 The note reference keeps its own formatting. On a table cell, set `font`,
@@ -439,8 +463,9 @@ after the text. In the text of a new region, a line feed starts a new
 paragraph and U+000B breaks the line. Replacing text that contains a field
 is refused. You can still change its formatting. A dump replays the
 paragraphs of the visible regions of the first master page with uniform
-formatting and a single trailing field. It warns about everything else,
-such as lists, tables, links and mixed formatting.
+formatting, and a single trailing field if the region has one paragraph. It
+warns about everything else, such as lists, tables, links and mixed
+formatting.
 
 ### Notes and links
 
@@ -460,6 +485,31 @@ Add a `footnote`, `endnote` or `hyperlink` under a paragraph such as
 A dump keeps one paragraph per note with the formatting that all its text
 shares, and warns when a note or link has more. A note or link with more
 than 1 MiB of text is left out with a warning.
+
+## DOCX pictures
+
+Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
+URI. These properties go beyond its size, crop and placement:
+
+| Property | Use | Value |
+| --- | --- | --- |
+| `decorative` | add, set, get | `true` tells screen readers to skip the picture |
+| `link` | add, get | the address a click opens, or `#` and a bookmark name |
+| `effectExtent` | add | `left,top,right,bottom` in EMUs, the space effects take around the picture |
+| `fallback` | add | a PNG, JPEG or other raster image for readers that cannot show the SVG image in `src` |
+
+An SVG picture without a `fallback` is transparent in readers that do not
+support SVG. Replacing its `src` later takes a raster image and removes the
+SVG image from the picture.
+
+## DOCX breaks and list levels
+
+A `break` in a paragraph has a `breakType` of `page`, `column` or
+`textWrapping`, which you can set when you add the break or later. `type` is
+accepted for a new break too.
+
+A new `level` of an `abstractNum` takes `direction`, `ltr` or `rtl`, for lists
+in languages written from right to left.
 
 ## DOCX section breaks
 

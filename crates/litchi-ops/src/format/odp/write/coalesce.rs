@@ -97,10 +97,20 @@ struct Index {
     pages: HashSet<usize>,
     names: HashSet<String>,
     linked: bool,
+    /// Objects with a new coordinate or extent, and whether they also have a
+    /// new turn or mirror.
+    placed: HashMap<ObjectRef, bool>,
     /// Paragraphs with pending formatting, or a whole table cell.
     formats: HashMap<StoryRef, StoryWrites>,
     /// Positions of replaceable text and derived graphic styles.
     positions: HashMap<Footprint, usize>,
+}
+
+fn turns(attribute: Attribute) -> bool {
+    matches!(
+        attribute,
+        Attribute::Transform | Attribute::MirrorHorizontal | Attribute::MirrorVertical
+    )
 }
 
 impl Index {
@@ -133,7 +143,13 @@ impl Index {
                         .get(story)
                         .is_some_and(|writes| writes.whole || writes.paragraphs.contains(paragraph))
             },
-            Footprint::Attribute(..) => false,
+            Footprint::Attribute(object, attribute) => {
+                !matches!(attribute, Attribute::Name | Attribute::ZIndex)
+                    && self
+                        .placed
+                        .get(object)
+                        .is_some_and(|turned| *turned || turns(*attribute))
+            },
             // A second edit of the same object reads its new graphic style.
             Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {
                 self.positions.contains_key(footprint)
@@ -166,10 +182,12 @@ impl Index {
                     .runs
                     .insert(*paragraph);
             },
-            Footprint::Attribute(..)
-            | Footprint::Alt(_)
-            | Footprint::Click(_)
-            | Footprint::Graphic(_) => {},
+            Footprint::Attribute(object, attribute) => {
+                if !matches!(attribute, Attribute::Name | Attribute::ZIndex) {
+                    *self.placed.entry(object.clone()).or_default() |= turns(*attribute);
+                }
+            },
+            Footprint::Alt(_) | Footprint::Click(_) | Footprint::Graphic(_) => {},
             Footprint::PageName(page) => {
                 self.pages.insert(*page);
             },
@@ -268,8 +286,11 @@ impl Run {
                 if node.props().iter().all(|(key, _)| {
                     matches!(
                         key.as_str(),
-                        "name" | "x" | "y" | "width" | "height" | "text"
-                    )
+                        "name" | "x" | "y" | "width" | "height" | "text" | "rotation"
+                    ) || super::super::graphic::OUTLINE
+                        .iter()
+                        .any(|(_, s)| key.eq_ignore_ascii_case(s.name))
+                        || key.eq_ignore_ascii_case("lineColor")
                 }) =>
             {
                 Kind::Shape
@@ -300,15 +321,37 @@ impl Run {
         let change = if kind == Kind::Connector {
             super::connector::insertion(&self.base, page, node, limits, replay).ok()?
         } else {
-            let v = super::admit(None, kind, node.props(), limits).ok()?;
-            Change::InsertTextBox {
-                page,
-                text_box: super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default())
-                    .ok()?,
+            let v = super::admit(&self.base, None, kind, node.props(), limits).ok()?;
+            let text_box =
+                super::new_text_box(v.geometry, v.name, v.text.unwrap_or_default()).ok()?;
+            // The planner publishes styled boxes after plain boxes. Once it
+            // defers one insertion, defer subsequent boxes in the same run.
+            let transform = match v.placement {
+                Some(placement) => placement.of_new(&text_box.geometry).ok()?,
+                None => None,
+            };
+            if v.graphic.is_empty()
+                && transform.is_none()
+                && !matches!(
+                    self.changes.last(),
+                    Some(Change::InsertStyledTextBox { .. })
+                )
+            {
+                Change::InsertTextBox { page, text_box }
+            } else {
+                Change::InsertStyledTextBox {
+                    page,
+                    text_box: Box::new(text_box),
+                    properties: v.graphic,
+                    format: v.format,
+                    z_index: None,
+                    transform,
+                }
             }
         };
         let bytes = match &change {
             Change::InsertTextBox { text_box, .. } => text_box.text.len(),
+            Change::InsertStyledTextBox { text_box, .. } => text_box.text.len(),
             Change::InsertConnector { connector, .. } => {
                 connector.text.as_ref().map_or(0, String::len)
             },
@@ -359,6 +402,12 @@ impl Run {
                     .index
                     .positions
                     .contains_key(&Footprint::Graphic(story.object.clone())))
+        {
+            return true;
+        }
+        // A placement is worked out from the one before.
+        if let Some(object) = &plan.placement_read
+            && self.index.placed.get(object) == Some(&true)
         {
             return true;
         }

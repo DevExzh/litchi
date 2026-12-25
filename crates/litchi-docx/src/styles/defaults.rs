@@ -62,7 +62,7 @@ impl Catalog {
             let wrapper = wrap(&prefix, tag, inner);
             let spliced = if tag == "r" {
                 let current = properties::parse_run(&wrapper, &bindings)?;
-                properties::splice_run(&wrapper, &current, &target.run, &bindings)
+                properties::splice_run(&wrapper, &current, &target.run, &bindings, xml)
             } else {
                 let current = properties::parse_paragraph(&wrapper, &bindings)?;
                 properties::splice_paragraph(
@@ -71,6 +71,7 @@ impl Catalog {
                     &target.paragraph,
                     self.is_strict(),
                     &bindings,
+                    xml,
                 )
             }
             .map_err(|error| match error {

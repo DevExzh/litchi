@@ -1591,6 +1591,7 @@ impl<'f> Node<'f> {
                             super::media::trim(tree, true)?,
                             super::media::trim(tree, false)?,
                         ),
+                        playback: super::media::playback(tree),
                     })),
                 ),
                 Kind::SmartArt => (
@@ -1713,6 +1714,7 @@ impl<'f> Node<'f> {
 struct MediaProps<'a> {
     tree: TreeProps<'a>,
     trim: (Option<String>, Option<String>),
+    playback: litchi_pptx::opened::MediaPlayback,
 }
 
 /// The shape a hyperlink belongs to.
@@ -2008,6 +2010,12 @@ impl Needs {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
@@ -2217,6 +2225,12 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::TextFill
+            | ShapeKey::TextOutline
+            | ShapeKey::TextOutlineColor
+            | ShapeKey::TextOutlineWidth
+            | ShapeKey::Superscript
+            | ShapeKey::Subscript
             | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
@@ -2716,6 +2730,12 @@ impl<'a> Props<'a> {
             PropKind::Media(props) => match MediaKey::at(index)? {
                 MediaKey::TrimStart => props.trim.0.clone().map(|ms| Value::Text(Cow::Owned(ms))),
                 MediaKey::TrimEnd => props.trim.1.clone().map(|ms| Value::Text(Cow::Owned(ms))),
+                MediaKey::Volume => props
+                    .playback
+                    .volume
+                    .and_then(|volume| Value::number(f64::from(volume) / 1000.0)),
+                MediaKey::AutoPlay => props.playback.auto_play.then_some(Value::Bool(true)),
+                MediaKey::Loop => props.playback.repeat.then_some(Value::Bool(true)),
                 _ => props.tree.frame(FrameKey::at(index)?),
             },
             PropKind::Resolved(values) => {

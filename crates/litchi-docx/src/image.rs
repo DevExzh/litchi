@@ -47,6 +47,9 @@ use quick_xml::events::Event;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 
+pub(crate) mod link;
+pub use link::Story;
+
 /// An inline image embedded in a Word document.
 ///
 /// Represents an image within a `<w:drawing>` element. The image contains
@@ -81,6 +84,12 @@ pub struct InlineImage {
 
     /// Height in EMUs
     height_emu: i64,
+
+    /// Relationship ID of the click link
+    link: Option<Box<str>>,
+
+    /// Whether the picture is marked as decorative
+    decorative: bool,
 }
 
 impl InlineImage {
@@ -112,7 +121,23 @@ impl InlineImage {
             name,
             width_emu,
             height_emu,
+            link: None,
+            decorative: false,
         }
+    }
+
+    /// The relationship of the picture's click link, which
+    /// [`crate::Package::relationship_target`] resolves.
+    #[must_use]
+    pub fn hyperlink_relationship_id(&self) -> Option<&str> {
+        self.link.as_deref()
+    }
+
+    /// Whether the picture is marked as decorative, so that assistive
+    /// technology skips it.
+    #[must_use]
+    pub const fn is_decorative(&self) -> bool {
+        self.decorative
     }
 
     /// The layout of a floating picture. An inline picture has no floating frame.
@@ -297,6 +322,10 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
     let mut in_drawing = false;
     let mut in_image = false;
     let mut in_blip_fill = false;
+    // The open `docPr` or `cNvPr`, whose children are the picture's marks.
+    let mut in_properties = false;
+    let mut link: Option<Box<str>> = None;
+    let mut decorative = false;
 
     // Image attributes being built
     let mut width_emu: i64 = 914_400; // Default 1 inch
@@ -310,7 +339,8 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
         if matches!(event, Ok(Event::Start(_))) {
             depth += 1;
         }
-        let element_depth = depth + usize::from(matches!(event, Ok(Event::Empty(_))));
+        let empty = matches!(event, Ok(Event::Empty(_)));
+        let element_depth = depth + usize::from(empty);
         match event {
             Ok(Event::Start(e) | Event::Empty(e)) => {
                 if in_image || (in_drawing && e.local_name().as_ref() == b"anchor") {
@@ -332,6 +362,8 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         description.clear();
                         name.clear();
                         r_embed.clear();
+                        link = None;
+                        decorative = false;
                     },
                     b"extent" if in_image => {
                         // Parse width and height from extent element
@@ -372,6 +404,22 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                                 _ => {},
                             }
                         }
+                        in_properties = !empty;
+                    },
+                    b"cNvPr" if in_image => in_properties = !empty,
+                    // Word writes the link on both elements.
+                    b"hlinkClick" if in_properties && link.is_none() => {
+                        link = first_wins(&e)
+                            .flatten()
+                            .find(|attr| attr.key.as_ref().ends_with(b":id"))
+                            .filter(|attr| !attr.value.is_empty())
+                            .and_then(|attr| std::str::from_utf8(&attr.value).ok().map(Into::into));
+                    },
+                    b"decorative" if in_properties => {
+                        decorative = first_wins(&e)
+                            .flatten()
+                            .find(|attr| attr.key.as_ref() == b"val")
+                            .is_some_and(|attr| matches!(attr.value.as_ref(), b"1" | b"true"));
                     },
                     b"blipFill" if in_image => {
                         in_blip_fill = true;
@@ -446,12 +494,15 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                             );
                             image.floating = floating;
                             image.crop = crop;
+                            image.link = link.take();
+                            image.decorative = decorative;
                             images.push(image);
                         }
                     },
                     b"blipFill" => {
                         in_blip_fill = false;
                     },
+                    b"docPr" | b"cNvPr" => in_properties = false,
                     _ => {},
                 }
             },

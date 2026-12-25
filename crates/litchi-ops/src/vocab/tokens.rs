@@ -1920,6 +1920,7 @@ pub mod hyperlink {
 }
 
 pub mod level {
+    pub use super::Direction;
     pub use super::Justification;
     pub use super::NumFmt;
     pub use super::Suff;
@@ -1927,6 +1928,10 @@ pub mod level {
 
 pub mod modern_comment {
     pub use super::Status;
+}
+
+pub mod notes {
+    pub use super::Direction;
 }
 
 pub mod num {
@@ -1957,6 +1962,9 @@ pub mod perm_start {
 
 pub mod picture {
     pub use super::CompressionState;
+    pub use super::HeadEnd;
+    pub use super::LineCap;
+    pub use super::LineDash;
     pub use super::Type;
 }
 

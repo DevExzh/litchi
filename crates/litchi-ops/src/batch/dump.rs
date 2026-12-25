@@ -391,6 +391,8 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
+    #[cfg(feature = "docx")]
+    docx_breaks: docx::Breaks,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -463,6 +465,8 @@ impl Out {
             format,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
+            #[cfg(feature = "docx")]
+            docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -581,6 +585,8 @@ impl Out {
             return Ok(props);
         };
         let mut dropped: Vec<&'static str> = Vec::new();
+        #[cfg(feature = "docx")]
+        let mut effects = None;
         #[cfg(feature = "ods")]
         let format = if let Some(ods) = node.as_ods()
             && matches!(element, ElementKind::Cell | ElementKind::Sheet)
@@ -832,6 +838,20 @@ impl Out {
             };
             #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
+                if let Node::Docx(docx) = node
+                    && !docx.replays_effect(key, &mut effects)?
+                {
+                    self.warnings.push(
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            format!(
+                                "dump kept the values of {key} at {} without its less common attributes",
+                                node.positional_path()
+                            ),
+                        )
+                        .with_property_wire(key),
+                    );
+                }
                 // The table add already supplies automatic width.
                 if element == ElementKind::Table
                     && key == "width"
@@ -1768,6 +1788,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             _ => out.skip(&child),
         }
     }
+    #[cfg(feature = "docx")]
+    docx::Breaks::note(out, paragraph, path, &rebuilt)?;
     if any && rebuilt != text(paragraph)? {
         // Text without a child node of its own (a field result, a content
         // control's runs) is not rebuilt.
