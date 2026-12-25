@@ -46,6 +46,7 @@ pub(crate) struct Run {
     added_styles: std::collections::HashSet<String>,
     /// Number of children after sequential appends, by parent.
     appended: BTreeMap<NodeId, usize>,
+    frames: BTreeMap<NodeId, usize>,
     formatting: Option<NodeId>,
     operations: usize,
     staged_bytes: usize,
@@ -68,6 +69,7 @@ impl Run {
             styles: Vec::new(),
             added_styles: Default::default(),
             appended: BTreeMap::new(),
+            frames: BTreeMap::new(),
             formatting: None,
             operations: 0,
             staged_bytes: 0,
@@ -83,7 +85,7 @@ impl Run {
     }
 
     pub(crate) fn has_appends(&self) -> bool {
-        !self.appended.is_empty() || !self.added_styles.is_empty()
+        !self.frames.is_empty() || !self.appended.is_empty() || !self.added_styles.is_empty()
     }
 
     /// Only end insertions preserve the source ordinals. A later operation
@@ -115,7 +117,9 @@ impl Run {
         if !self.added_styles.is_empty() {
             return Ok(None);
         }
-        let Some(kind @ (Kind::Paragraph | Kind::Run)) = super::add_kind(node.kind_name()) else {
+        let Some(kind @ (Kind::Paragraph | Kind::Run | Kind::Picture | Kind::TextBox)) =
+            super::add_kind(node.kind_name())
+        else {
             return Ok(None);
         };
         // A pending numbered paragraph can close at the insertion point.
@@ -129,6 +133,42 @@ impl Run {
         let id = target.id();
         if self.formatting.is_some_and(|pending| pending != id) {
             return Ok(None);
+        }
+        if matches!(kind, Kind::Picture | Kind::TextBox) {
+            if target.kind() != LeafKind::Paragraph
+                || self.appended.contains_key(&NodeId::BODY)
+                || self.base.is_flat()
+                || self.formatting.is_some()
+            {
+                return Ok(None);
+            }
+            let size = node.props().iter().fold(2048usize, |n, (_, v)| {
+                n.saturating_add(v.as_text().map_or(0, str::len).saturating_mul(6))
+            });
+            let total = self.authored.saturating_add(size);
+            if size > MAX_APPEND_AUTHORED || total > MAX_RUN_AUTHORED {
+                return Ok(None);
+            }
+            let count = self.frames.entry(id).or_insert_with(|| {
+                target
+                    .children()
+                    .filter(|n| n.kind() == LeafKind::Frame)
+                    .count()
+            });
+            let path = super::drawing::insert(
+                &mut self.edit,
+                &parent,
+                kind,
+                node.props(),
+                Location::new(id, LeafPlacement::End),
+                *count,
+                &self.limits,
+            )?;
+            *count += 1;
+            self.authored = total;
+            self.operations += 1;
+            self.first_index.get_or_insert(index);
+            return Ok(Some(path));
         }
         let body = self.base.body()?;
         let Ok(new) = append_node(kind, node, body) else {
@@ -158,7 +198,9 @@ impl Run {
                     .map_err(super::staging_error)?;
             },
             LeafNew::Paragraph { .. } | LeafNew::FormattedParagraph { .. }
-                if id == NodeId::BODY && self.appended.keys().all(|id| *id == NodeId::BODY) =>
+                if self.frames.is_empty()
+                    && id == NodeId::BODY
+                    && self.appended.keys().all(|id| *id == NodeId::BODY) =>
             {
                 self.edit
                     .insert(Location::new(id, LeafPlacement::End), &new)
@@ -188,7 +230,7 @@ impl Run {
         node: &NewNode<'_>,
         index: usize,
     ) -> Result<Option<Path<'static>>> {
-        if !self.appended.is_empty() || !self.styles.is_empty() {
+        if !self.frames.is_empty() || !self.appended.is_empty() || !self.styles.is_empty() {
             return Ok(None);
         }
         let body = self.base.body()?;
@@ -279,14 +321,18 @@ impl Run {
             return true;
         }
         // An equal-value check must see the previous set on this paragraph.
-        if (staged.reads_paragraph || staged.text_properties.effects.double_strike == Some(false))
+        if (staged.reads_paragraph
+            || staged.frame.is_some()
+            || staged.text_properties.effects.double_strike == Some(false))
             && (self.touched.contains_key(&range.start) || self.changed_parent(*id))
         {
             return true;
         }
         if self.has_appends() {
-            return self.appended.contains_key(&NodeId::BODY)
+            return !self.frames.is_empty()
+                || self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
+                || staged.frame.is_some()
                 || staged.replaces_content()
                 || !staged.attributes.is_empty()
                 || self.authored.saturating_add(self.formatting_size(plan)) > MAX_RUN_AUTHORED
@@ -354,7 +400,7 @@ impl Run {
     ///
     /// The leaf's staging refusal, or a transaction limit.
     pub(crate) fn stage(&mut self, plan: Planned, index: usize) -> Result<bool> {
-        let plan = match plan {
+        let mut plan = match plan {
             Planned::Body(p) => p,
             Planned::Style(p) => {
                 let staged = self.staged_bytes.saturating_add(p.bytes);
@@ -410,7 +456,7 @@ impl Run {
         self.operations = operations;
         self.staged_bytes = staged_bytes;
         self.first_index.get_or_insert(index);
-        Ok(plan.operations() != 0)
+        Ok(true)
     }
 
     /// Commit the run's edit as one leaf transaction.
