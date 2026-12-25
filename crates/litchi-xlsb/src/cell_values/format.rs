@@ -236,6 +236,9 @@ impl Format {
     }
 }
 
+/// The workbook package of a style edit, which has the theme, and its limits.
+type Base<'a> = (&'a litchi_opc::OpcPackage, crate::raw::Limits);
+
 /// `BrtXF` field offsets (MS-XLSB 2.4.812).
 const XF_LEN: usize = 16;
 const XF_NUMBER_FORMAT: usize = 2;
@@ -336,8 +339,9 @@ pub(super) fn restyle_font(
     styles: &mut Vec<u8>,
     old_font: usize,
     format: &Format,
-    limits: crate::raw::Limits,
+    base: Base<'_>,
 ) -> Result<u16> {
+    let limits = base.1;
     let fonts = super::resources::collection(
         styles,
         kind::BEGIN_FONTS,
@@ -349,7 +353,7 @@ pub(super) fn restyle_font(
         .get(old_font)
         .ok_or(Error::InvalidFormat("missing font record"))?;
     let mut font = old.clone();
-    patch_font(&mut font, format, limits)?;
+    patch_font(&mut font, format, base)?;
     if font == *old {
         return u16::try_from(old_font)
             .map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
@@ -364,7 +368,7 @@ pub(super) fn restyle_font(
     )
 }
 
-fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -> Result<()> {
+fn patch_font(font: &mut Vec<u8>, format: &Format, base: Base<'_>) -> Result<()> {
     if font.len() < FONT_NAME {
         return Err(Error::InvalidFormat("BrtFont record is truncated"));
     }
@@ -404,8 +408,8 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
     }
     if let Some(name) = &format.font_name {
         let old = font.split_off(FONT_NAME);
-        Encoder::new(&mut *font, limits).write_wide_string(name)?;
-        if font[FONT_NAME..] != old {
+        Encoder::new(&mut *font, base.1).write_wide_string(name)?;
+        if font[FONT_NAME..] != old || hidden_by_theme(name, font[FONT_SCHEME], base)? {
             // The family, character set and theme scheme describe the old
             // typeface. With a scheme, Excel shows the theme font instead.
             font[FONT_FAMILY..FONT_FAMILY + 2].fill(0);
@@ -413,6 +417,160 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
         }
     }
     Ok(())
+}
+
+/// Whether Excel shows another typeface than `name` for a font of the theme
+/// `scheme`. East Asian versions of Excel store a localized name, which the
+/// theme does not state.
+fn hidden_by_theme(name: &str, scheme: u8, base: Base<'_>) -> Result<bool> {
+    let first = match scheme {
+        1 => 0,
+        2 => 2,
+        _ => return Ok(false),
+    };
+    if !name.is_ascii() {
+        return Ok(false);
+    }
+    let theme = crate::theme::direct::fields(base.0)?;
+    let [latin, east_asian] = [&theme.fonts[first], &theme.fonts[first + 1]];
+    Ok(latin.as_deref().is_some_and(|latin| latin != name) && east_asian.as_deref() != Some(name))
+}
+
+/// Give the fonts of a theme scheme that show the typeface of the first of
+/// `names` the second one. The order is that of the theme's typefaces:
+/// headings, then body, each with its East Asian typeface.
+pub(crate) fn rename_theme_fonts(
+    styles: &[u8],
+    names: &[Option<(String, String)>; 4],
+    limits: crate::raw::Limits,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(styles.len());
+    let mut copied = 0;
+    let mut fonts = false;
+    let mut records = crate::raw::Records::new(styles, limits);
+    while let Some(record) = records.step() {
+        let record = record?;
+        match record.kind() {
+            kind::BEGIN_FONTS => fonts = true,
+            kind::END_FONTS => fonts = false,
+            kind::FONT if fonts => {
+                let font = record.payload();
+                let first = match font.get(FONT_SCHEME) {
+                    Some(1) => 0,
+                    Some(2) => 2,
+                    _ => continue,
+                };
+                for (old, new) in names[first..first + 2].iter().flatten() {
+                    let mut name = Vec::new();
+                    Encoder::new(&mut name, limits).write_wide_string(old)?;
+                    if font[FONT_NAME..] != name {
+                        continue;
+                    }
+                    let mut font = font[..FONT_NAME].to_vec();
+                    font[FONT_FAMILY..FONT_FAMILY + 2].fill(0);
+                    Encoder::new(&mut font, limits).write_wide_string(new)?;
+                    out.extend_from_slice(&styles[copied..record.offset()]);
+                    out.extend(crate::part_edit::record_with_limits(
+                        kind::FONT,
+                        &font,
+                        limits,
+                    )?);
+                    copied = records.offset();
+                    break;
+                }
+            },
+            _ => {},
+        }
+    }
+    out.extend_from_slice(&styles[copied..]);
+    Ok(out)
+}
+
+/// The formatting of a font that the text runs of a cell report.
+fn reported(font: &[u8], limits: crate::raw::Limits) -> Result<Format> {
+    let mut font = font.to_vec();
+    // Without a valid RGB value a reader sees no direct color.
+    if font.get(FONT_COLOR).is_some_and(|flags| flags & 1 == 0) {
+        field(&mut font, FONT_COLOR..FONT_COLOR + 8, "BrtFont")?.fill(0);
+    }
+    let read = crate::package::styles_table::StylesTable::parse_font(&font, limits)?;
+    let script = u16::from_le_bytes([font[6], font[7]]);
+    Ok(Format {
+        bold: Some(read.bold),
+        italic: Some(read.italic),
+        strike: Some(read.strike),
+        underline: Some(read.underline),
+        font_size: Some(read.size),
+        font_name: Some(read.name),
+        font_color: read.color.map(Some),
+        script: (script != 0).then_some(script),
+        ..Format::default()
+    })
+}
+
+/// The font of a rich-text run with the attributes `change` states. `cell`
+/// is the font of the cell, which has the other attributes, and `run` the
+/// font of the run that is replaced. A run that repeats what `run` reports
+/// keeps it. What a run cannot state, such as a theme color or a double
+/// underline, stays unless `change` replaces it.
+pub(super) fn run_font(
+    styles: &mut Vec<u8>,
+    cell: usize,
+    run: Option<usize>,
+    change: &Format,
+    base: Base<'_>,
+) -> Result<u16> {
+    let Some(run) = run else {
+        return restyle_font(styles, cell, change, base);
+    };
+    let limits = base.1;
+    let fonts = super::resources::collection(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        limits,
+    )?;
+    let (Some(source), Some(old)) = (fonts.get(cell), fonts.get(run)) else {
+        return Err(Error::InvalidFormat("missing font record"));
+    };
+    let shown = reported(old, limits)?;
+    if *change == shown {
+        return u16::try_from(run).map_err(|_error| Error::InvalidFormat("font index exceeds u16"));
+    }
+    let plain = reported(source, limits)?;
+    let mut full = change.clone();
+    full.bold = full.bold.or(plain.bold);
+    full.italic = full.italic.or(plain.italic);
+    full.strike = full.strike.or(plain.strike);
+    full.underline = full.underline.or(plain.underline);
+    if full.underline == shown.underline {
+        full.underline = None;
+    }
+    full.font_size = full.font_size.or(plain.font_size);
+    full.script = full.script.or(plain.script).or(Some(0));
+    let mut font = old.clone();
+    // The color type: 1 is an index and 3 a theme color.
+    if full.font_color.is_none() && !matches!(old[FONT_COLOR] >> 1, 1 | 3) {
+        font[FONT_COLOR..FONT_COLOR + 8].copy_from_slice(&source[FONT_COLOR..FONT_COLOR + 8]);
+    }
+    if full.font_name.is_none() {
+        font.truncate(FONT_NAME);
+        font.extend_from_slice(&source[FONT_NAME..]);
+        font[FONT_FAMILY..FONT_FAMILY + 2].copy_from_slice(&source[FONT_FAMILY..FONT_FAMILY + 2]);
+        font[FONT_SCHEME] = source[FONT_SCHEME];
+    } else if full.font_name == shown.font_name {
+        full.font_name = None;
+    }
+    patch_font(&mut font, &full, base)?;
+    super::resources::intern_payload(
+        styles,
+        kind::BEGIN_FONTS,
+        kind::END_FONTS,
+        kind::FONT,
+        &font,
+        limits,
+    )
 }
 
 // Direct colors can carry an ignored index byte. Preserve it on equal writes.
@@ -631,16 +789,16 @@ pub(crate) fn column_number_format(
     styles: &mut Vec<u8>,
     old: u32,
     code: &str,
-    limits: crate::raw::Limits,
+    base: Base<'_>,
 ) -> Result<u32> {
     let format = Format {
         number_format: Some(code.to_owned()),
         ..Format::default()
     };
     format.validate()?;
-    crate::writer::StylesWriter::supply_defaults(styles, limits)?;
+    crate::writer::StylesWriter::supply_defaults(styles, base.1)?;
 
-    restyle(styles, old, &format, limits)
+    restyle(styles, old, &format, base)
 }
 
 /// Apply `format` to the cell XF `old` of the styles stream `styles`,
@@ -649,14 +807,15 @@ pub(super) fn restyle(
     styles: &mut Vec<u8>,
     old: u32,
     format: &Format,
-    limits: crate::raw::Limits,
+    base: Base<'_>,
 ) -> Result<u32> {
+    let limits = base.1;
     let (xfs, old_index) = cell_xfs(styles, old, limits)?;
     let mut xf = xfs[old_index].clone();
     let mut applied = 0_u8;
     if format.changes_font() {
         let old_font = read_index(&xf, XF_FONT)?;
-        let index = restyle_font(styles, old_font, format, limits)?;
+        let index = restyle_font(styles, old_font, format, base)?;
         if usize::from(index) != old_font {
             xf[XF_FONT..XF_FONT + 2].copy_from_slice(&index.to_le_bytes());
             applied |= APPLY_FONT;

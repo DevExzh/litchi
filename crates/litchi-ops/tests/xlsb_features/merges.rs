@@ -206,3 +206,78 @@ fn dumps_and_batches_keep_merges() {
         .unwrap();
     assert_eq!(merges(done.file()), ["H1:I1"]);
 }
+
+/// Excel cannot open a workbook with a merge that touches a table.
+#[test]
+fn a_merge_that_touches_a_table_is_refused() {
+    let file = [("A1", "Head"), ("B1", "Other"), ("A2", "1")].iter().fold(
+        workbook(),
+        |file, (cell, value)| {
+            let path = format!("/Sheet1/{cell}");
+            file.set(path.as_str(), Props::from_wire([("value", *value)]))
+                .unwrap()
+        },
+    );
+    let file = file
+        .edit(|tx| {
+            tx.add(
+                "/Sheet1",
+                NewNode::wire("table").prop(Key::wire("ref"), "A1:B3"),
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+    let file = file.file();
+    let source = file.to_bytes().unwrap();
+    for range in ["A2:B2", "A1:B1", "B3:C3"] {
+        let first = range.split(':').next().unwrap();
+        for (path, merge) in [
+            (format!("/Sheet1/{range}"), "true"),
+            (format!("/Sheet1/{first}"), range),
+            ("/Sheet1".to_owned(), range),
+        ] {
+            let error = file
+                .set(path.as_str(), Props::from_wire([("merge", merge)]))
+                .unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedCapability, "{path}");
+            let message = error.message();
+            assert!(
+                message.contains(range) && message.contains("A1:B3"),
+                "{message}"
+            );
+        }
+    }
+    assert_eq!(file.to_bytes().unwrap(), source);
+    let beside = put(file, "/Sheet1", &[("merge", "C1:D3,A4:B4")]).unwrap();
+    assert_eq!(merges(&beside), ["C1:D3", "A4:B4"]);
+}
+
+#[test]
+fn a_dump_keeps_content_under_a_merge() {
+    let file = workbook()
+        .edit(|tx| {
+            for (path, key, value) in [
+                ("/Sheet1/A1", "value", "1"),
+                ("/Sheet1/B1", "value", "x"),
+                ("/Sheet1/A2", "value", "2"),
+                ("/Sheet1/B2", "formula", "SUM(A1)"),
+                ("/Sheet1/A1:B1", "merge", "true"),
+                ("/Sheet1/A2:B2", "merge", "true"),
+            ] {
+                tx.set(path, Props::from_wire([(key, value)]))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let dump = file.file().dump().unwrap();
+    let replayed = workbook().batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(merges(replayed.file()), ["A1:B1", "A2:B2"]);
+    let again = replayed.file().dump().unwrap();
+    assert_eq!(
+        serde_json::to_string(again.items()).unwrap(),
+        serde_json::to_string(dump.items()).unwrap()
+    );
+    let formula = prop(replayed.file(), "/Sheet1/B2", "formula");
+    assert_eq!(formula, prop(file.file(), "/Sheet1/B2", "formula"));
+    assert!(formula.is_some());
+}

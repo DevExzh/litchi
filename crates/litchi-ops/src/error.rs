@@ -2113,7 +2113,7 @@ impl Classify for litchi_xlsb::package::PackageError {
     fn classify(&self) -> Class {
         match self {
             Self::ReferencedName{..}=>Class::of(Code::InvalidArgument),
-            Self::OpaqueNameReference{..}=>Class::of(Code::UnsupportedCapability),
+            Self::OpaqueNameReference{..}|Self::MergeOverlapsTable{..}=>Class::of(Code::UnsupportedCapability),
 
             Self::SheetNameDependency(error) => match error {
                 litchi_ooxml_common::xml::sheet_name::Error::Blocked(_) => {
@@ -3383,6 +3383,7 @@ impl From<litchi_xlsb::package::PackageError> for Error {
                 | litchi_xlsb::sparkline::Error::UnsupportedPlacement,
             )
             | litchi_xlsb::package::PackageError::ReferencedName { .. }
+            | litchi_xlsb::package::PackageError::MergeOverlapsTable { .. }
             | litchi_xlsb::package::PackageError::OpaqueNameReference { .. } => {
                 Cow::Owned(error.to_string())
             },

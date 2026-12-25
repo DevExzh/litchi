@@ -370,8 +370,9 @@ from `activeTab` and is absent if there is no workbook view.
 
 A theme colour can only be set where the theme states a direct RGB colour,
 and only in a workbook that has a theme. Cells and drawings that refer to
-the slot show the new colour. A new XLSB workbook has a theme; a dump
-repeats only the values that differ from it.
+the slot show the new colour, and fonts that follow a changed typeface get
+its name. A new XLSB workbook has a theme; a dump repeats only the values
+that differ from it.
 
 A worksheet accepts `password`, which stores the short verifier of Excel's
 legacy sheet protection for up to 15 ASCII characters. It does not encrypt
@@ -384,13 +385,17 @@ XLSB cells and ranges accept these properties with the same values as in XLSX:
 
 - `type` converts the value given with it, or else the stored value:
   `string`, `number`, `boolean`, `date`, `error` or `richtext`. With `date`
-  the value is a serial number, because XLSB cannot store ISO 8601 text.
+  the value is a serial number, because XLSB cannot store ISO 8601 text. Set
+  `numberformat` too, or Excel shows the number.
 - `runs` replaces the value by formatted text. It takes a JSON array such as
-  `[{"text":"Total "},{"text":"due","bold":true}]`.
+  `[{"text":"Total "},{"text":"due","bold":true}]`. Runs that replace earlier
+  ones keep a theme colour, a double underline and phonetic text, which
+  `runs` cannot state. If a cell has phonetic text, `runs` cannot change its
+  text.
 - `merge` is `true`, `false` or `sweep` on a range. A cell or worksheet takes
   a list such as `A1:B1,D4:E5`, and `false` on the first cell of a merge
   removes it. You can set other properties in the same command, but not
-  content for a cell that the merge covers.
+  content for a cell that the merge covers. A merge cannot touch a table.
 
 Dumps replay rich text, error values and merged ranges.
 

@@ -526,6 +526,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, and `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`. Add these cases to exhaustive matches.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
@@ -883,6 +884,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Microsoft Word shows the numbers and bullets of ODT lists that `listStyle` makes. Editing a list in a file from an earlier version repairs that file.
 - Microsoft Word shows double strikethrough in RTF files, superscript note marks and the text defaults of new DOCX files, and new DOCX shapes, text boxes and pictures above the earlier ones. ODT tables without column widths fill the text width in DOCX, and new ODT links are blue and underlined.
 - New DOC files have default tab stops every half inch, so Word shows the gap after list numbers and at tabs. In a DOC created by an older version, set `defaultTabStop` to `36pt`.

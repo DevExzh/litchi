@@ -165,14 +165,17 @@ fn typed(value: NativeScalar, cell_type: CellType) -> Result<NativeScalar> {
         // A date is a number that a number format shows as one.
         CellType::Date => match value {
             Number(_) => value,
-            Text(_) => {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    "XLSB stores a date as its serial number, not as ISO 8601 text",
-                )
-                .with_property_wire("type")
-                .with_format(FileFormat::Xlsb)
-                .with_suggestion("set the serial number and a date `numberformat`"));
+            Text(text) => match number(&text) {
+                Some(serial) => Number(serial),
+                None => {
+                    return Err(Error::new(
+                        Code::UnsupportedProperty,
+                        "XLSB stores a date as its serial number, not as ISO 8601 text",
+                    )
+                    .with_property_wire("type")
+                    .with_format(FileFormat::Xlsb)
+                    .with_suggestion("set the serial number and a date `numberformat`"));
+                },
             },
             _ => return Err(refused(rules::DATE)),
         },

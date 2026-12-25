@@ -28,6 +28,13 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     /// A textual sheet-name dependency could not be rewritten safely.
     SheetNameDependency(litchi_ooxml_common::xml::sheet_name::Error),
+    /// A new merged range touches a table, which Excel cannot open.
+    MergeOverlapsTable {
+        /// The refused range.
+        range: crate::merged_cells::MergedCell,
+        /// The range of the table.
+        table: crate::merged_cells::MergedCell,
+    },
     /// A formula still refers to the name selected for removal.
     ReferencedName {
         /// Package part containing the formula.
@@ -362,6 +369,12 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::MergeOverlapsTable { range, table } => write!(
+                f,
+                "cannot merge {}: it overlaps the table range {}",
+                range.to_range_string(),
+                table.to_range_string()
+            ),
             Error::ReferencedName {
                 part,
                 cell: Some(cell),
@@ -557,6 +570,7 @@ impl std::error::Error for Error {
             | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
             | Error::ReferencedName { .. }
+            | Error::MergeOverlapsTable { .. }
             | Error::OpaqueNameReference { .. }
             | Error::Refused(_)
             | Error::UnsupportedOpenPolicy { .. } => None,
@@ -839,6 +853,10 @@ impl From<Error> for litchi_core::sheet::Error {
             Error::UnsupportedFeature(_) => refused(
                 RefusalKind::UnsupportedContent,
                 "the XLSB workbook uses an unsupported feature",
+            ),
+            Error::MergeOverlapsTable { .. } => refused(
+                RefusalKind::UnsupportedContent,
+                "the merged range touches a table",
             ),
             Error::ReferencedName { .. } => refused(
                 RefusalKind::InvalidValue,

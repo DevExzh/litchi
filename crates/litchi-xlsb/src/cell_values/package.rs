@@ -189,7 +189,7 @@ impl StylesDraft {
         &mut self,
         old: u32,
         format: &super::Format,
-        limits: crate::raw::Limits,
+        base: (&OpcPackage, crate::raw::Limits),
     ) -> Result<u32> {
         let slot = match self
             .restyled
@@ -213,7 +213,7 @@ impl StylesDraft {
             return Ok(*index);
         }
         let mut bytes = self.bytes.clone();
-        let index = super::format::restyle(&mut bytes, old, format, limits)?;
+        let index = super::format::restyle(&mut bytes, old, format, base)?;
         if bytes != self.bytes {
             self.bytes = bytes;
             self.changed = true;
@@ -528,7 +528,11 @@ impl Edit {
             .styles
             .as_mut()
             .ok_or(Error::InvalidFormat("the styles draft was not loaded"))?;
-        let new = styles.restyle(old, format, self.base.raw_limits_value())?;
+        let new = styles.restyle(
+            old,
+            format,
+            (self.base.opc_package(), self.base.raw_limits_value()),
+        )?;
         if new == old {
             return Ok(false);
         }

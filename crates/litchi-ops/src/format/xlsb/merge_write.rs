@@ -7,7 +7,8 @@
 //! Every change stages in one native structural edit, which rewrites only
 //! the worksheet's `BrtMergeCell` block. Cell records are not changed. A
 //! range overlapping a different merge is refused, so a caller cannot merge
-//! across, or remove, a merge it did not name. Other properties of the same
+//! across, or remove, a merge it did not name. So is a new merge that touches
+//! a table, because Excel cannot open such a file. Other properties of the same
 //! assignment are applied before the merges, as one commit with them.
 
 use std::collections::HashSet;
@@ -325,6 +326,9 @@ fn merge_error(error: litchi_xlsb::package::PackageError) -> Error {
         error @ litchi_xlsb::package::PackageError::Refused(_) => native_error(error)
             .with_property_wire("merge")
             .with_suggestion("name an existing merge exactly, or a range clear of other merges"),
+        error @ litchi_xlsb::package::PackageError::MergeOverlapsTable { .. } => {
+            native_error(error).with_property_wire("merge")
+        },
         litchi_xlsb::package::PackageError::UnsupportedFeature(_)
         | litchi_xlsb::package::PackageError::MergedCell(_)
         | litchi_xlsb::package::PackageError::InvalidFormat(_) => Error::new(

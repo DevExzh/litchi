@@ -341,6 +341,9 @@ impl Xlsb {
             None if password.is_some() => Default::default(),
             None => return Ok(None),
         };
+        if c.protect == Some(false) && password.is_some_and(|verifier| verifier != 0) {
+            return Err(invalid("password", "a password requires sheet protection"));
+        }
         let positions = super::write::resolve_sheet_targets(self, target, limits)?;
         super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsb)?;
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
@@ -387,7 +390,6 @@ impl Xlsb {
             freeze: c.freeze,
             zoom: c.zoom,
             protect: c.protect,
-            password,
             print_area: None,
             tab_color,
             auto_filter,
@@ -399,6 +401,9 @@ impl Xlsb {
                     edit.set(pos.tab, &change).map_err(authored)?;
                 } else {
                     edit.set_print_settings(pos.tab, &print).map_err(authored)?;
+                }
+                if let Some(verifier) = password {
+                    edit.set_password(pos.tab, verifier).map_err(authored)?;
                 }
                 if let Some(areas) = &c.print_area {
                     edit.set_print_areas(pos.tab, areas).map_err(authored)?;

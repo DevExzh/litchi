@@ -1089,6 +1089,7 @@ impl Edit {
                         "the range overlaps an existing merge",
                     ));
                 }
+                self.refuse_tables(catalog_position, &[], std::slice::from_ref(&range))?;
                 next.push(range);
             },
             (false, Some(index)) => {

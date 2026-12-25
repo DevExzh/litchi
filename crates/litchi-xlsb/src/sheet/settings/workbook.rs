@@ -6,6 +6,26 @@ use crate::workbook::Flags;
 use litchi_drawingml::theme::direct;
 
 impl Edit {
+    /// Set the verifier of a worksheet's protection password
+    /// ([`litchi_sheet::protection::verifier`]), or remove the password with
+    /// 0. A verifier protects the sheet and replaces a stronger hash.
+    ///
+    /// # Errors
+    /// Returns an error for a missing worksheet or a malformed stream.
+    pub fn set_password(&mut self, sheet: usize, verifier: u16) -> Result<()> {
+        let uri = self.staged.worksheet(sheet)?;
+        let updated = super::edit_sheet(
+            self.staged.blob(&uri)?,
+            self.staged.raw_limits(),
+            &super::Change::default(),
+            None,
+            [None; 2],
+            Some(verifier),
+        )?;
+        self.staged.replace_worksheet(&uri, updated)?;
+        Ok(())
+    }
+
     /// Change the given privacy, display and protection flags of the
     /// workbook. Absent fields keep their stored value.
     pub fn set_workbook_flags(&mut self, flags: &Flags) -> Result<()> {
@@ -51,7 +71,8 @@ impl Edit {
 
     /// Change direct theme colours, in the order of
     /// [`direct::SLOTS`], and heading and body typefaces, in the order of
-    /// [`direct::Fields::fonts`]. Everything else in the theme stays.
+    /// [`direct::Fields::fonts`]. Everything else in the theme stays. Fonts
+    /// that follow a changed typeface get its name, as Excel does.
     ///
     /// # Errors
     /// Refuses a workbook without a theme and a value that the theme does
@@ -77,7 +98,22 @@ impl Edit {
             direct::Error::Theme(error) => error.into(),
             _ => refuse(direct::AMBIGUOUS),
         })?;
-        if let Some(updated) = updated {
+        let Some(updated) = updated else {
+            return Ok(());
+        };
+        let mut before = direct::read(xml).fonts.into_iter();
+        let renamed = fonts.each_ref().map(|new| {
+            let old = before.next().flatten()?;
+            let new = new.as_ref().filter(|new| **new != old && !new.is_empty())?;
+            (!old.is_empty()).then(|| (old, new.clone()))
+        });
+        self.staged.replace_blob(&uri, updated)?;
+        if renamed.iter().any(Option::is_some)
+            && let Some(uri) = crate::conditional_formatting::edit::styles_part(self.staged.opc())?
+        {
+            let styles = self.staged.blob(&uri)?;
+            let limits = self.staged.raw_limits();
+            let updated = crate::cell_values::rename_theme_fonts(styles, &renamed, limits)?;
             self.staged.replace_blob(&uri, updated)?;
         }
         Ok(())

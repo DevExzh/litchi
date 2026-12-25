@@ -313,3 +313,36 @@ fn a_run_value_that_xlsb_lacks_leaves_the_other_keys() {
         }
     }
 }
+
+/// Setting the reported runs again changes nothing in files from Excel.
+#[test]
+fn the_reported_runs_of_excel_files_are_equal() {
+    let mut cells = 0;
+    for bytes in [
+        include_bytes!("../../../../test-data/ooxml/xlsb/sample.xlsb").as_slice(),
+        include_bytes!("../../../../test-data/microsoft-office/excel/excel-metadata.xlsb"),
+    ] {
+        let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+        for item in file.dump().unwrap().items() {
+            let (Some(path), Some(props)) = (&item.path, &item.props) else {
+                continue;
+            };
+            let Some(runs) = props.get(Key::wire("runs")) else {
+                continue;
+            };
+            cells += 1;
+            let same = file
+                .set(&**path, Props::new().with(Key::wire("runs"), runs.clone()))
+                .unwrap();
+            assert_eq!(same.to_bytes().unwrap(), bytes, "{path}");
+        }
+    }
+    assert!(cells >= 5, "{cells}");
+}
+
+#[test]
+fn a_date_takes_its_serial_number_as_text() {
+    let file = put(&workbook(), &[("type", "date"), ("value", "45000")]).unwrap();
+    assert_eq!(prop(&file, A1, "type").as_deref(), Some("Number"));
+    assert_eq!(text(&file, A1), "45000");
+}

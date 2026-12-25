@@ -50,10 +50,6 @@ pub struct Change {
     pub tab_color: Option<Option<Color>>,
     /// Enable or remove sheet protection.
     pub protect: Option<bool>,
-    /// Set the protection password's verifier
-    /// ([`litchi_sheet::protection::verifier`]), or remove it with 0. A
-    /// verifier protects the sheet and replaces a stronger hash.
-    pub password: Option<u16>,
     /// Set or clear the sheet-scoped print area.
     pub print_area: Option<Option<Rect>>,
     /// Set or clear the worksheet auto-filter.
@@ -96,9 +92,15 @@ impl Edit {
             || change.freeze.is_some()
             || change.tab_color.is_some()
             || change.protect.is_some()
-            || change.password.is_some()
         {
-            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None, [None; 2])?;
+            let replacement = edit_sheet(
+                self.staged.blob(&uri)?,
+                limits,
+                change,
+                None,
+                [None; 2],
+                None,
+            )?;
             self.staged.replace_worksheet(&uri, replacement)?;
         }
         if let Some(filter) = change.auto_filter {
@@ -123,6 +125,7 @@ impl Edit {
             &Change::default(),
             Some(direction),
             [None; 2],
+            None,
         )?;
         self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
@@ -147,6 +150,7 @@ impl Edit {
             &Change::default(),
             None,
             [gridlines, headings],
+            None,
         )?;
         self.staged.replace_worksheet(&uri, replacement)?;
         Ok(())
@@ -493,6 +497,7 @@ fn edit_sheet(
     change: &Change,
     direction: Option<Direction>,
     [gridlines, headings]: [Option<bool>; 2],
+    password: Option<u16>,
 ) -> Result<Vec<u8>> {
     use crate::package::sheet_view::{parse_view, write_pane_payload, write_view_payload};
     let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
@@ -504,17 +509,11 @@ fn edit_sheet(
     let mut primary = false;
     let mut pane_span = None;
     let mut has_protection = false;
-    let password = change.password;
     let protect = change.protect.or_else(|| {
         password
             .is_some_and(|verifier| verifier != 0)
             .then_some(true)
     });
-    if protect == Some(false) && password.is_some_and(|verifier| verifier != 0) {
-        return Err(crate::part_edit::invalid(
-            "a password requires sheet protection",
-        ));
-    }
     while let Some(record) = records.next() {
         let record = record?;
         let span = record.offset()..records.offset();

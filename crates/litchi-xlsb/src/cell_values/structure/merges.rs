@@ -42,7 +42,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a non-worksheet tab, for an invalid, single-cell
-    /// or overlapping range, and for more than
+    /// or overlapping range, for a new range that touches a table, and for more than
     /// [`crate::merged_cells::MAX_MERGED_CELL_RANGES`] ranges.
     pub fn set_merged_ranges<'a>(
         &mut self,
@@ -55,8 +55,42 @@ impl Edit {
         if current == ranges {
             return Ok(Some(false));
         }
+        self.refuse_tables(position, &current, &ranges)?;
         self.stage_merges(position, ranges)?;
         Ok(Some(true))
+    }
+
+    /// Refuse a new range that touches a table: Excel cannot open the file.
+    pub(super) fn refuse_tables(
+        &self,
+        position: usize,
+        current: &[MergedCell],
+        ranges: &[MergedCell],
+    ) -> Result<()> {
+        let workbook = self.base.workbook()?;
+        let Some(sheet) = workbook.worksheet_for_catalog_position(position) else {
+            return Ok(());
+        };
+        for table in workbook.tables_on_sheet(sheet) {
+            let table = table.range;
+            let table = MergedCell::new(
+                table.first_row,
+                table.last_row,
+                table.first_column,
+                table.last_column,
+            );
+            // Look for the few that meet a table before comparing the lists.
+            if let Some(range) = ranges
+                .iter()
+                .find(|range| range.overlaps(&table) && !current.contains(range))
+            {
+                return Err(Error::MergeOverlapsTable {
+                    range: range.clone(),
+                    table,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The catalog position and the merged ranges of the selected worksheet.
