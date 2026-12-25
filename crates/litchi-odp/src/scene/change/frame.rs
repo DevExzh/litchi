@@ -40,6 +40,7 @@ impl Planner<'_> {
         graphic: Option<&str>,
         paragraph: Option<&str>,
         z_index: Option<u32>,
+        transform: Option<&str>,
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
 
@@ -51,7 +52,8 @@ impl Planner<'_> {
             empty: None,
         };
         let paragraphs = self.story_markup(&story, &text_box.text, paragraph)?;
-        let (mut markup, _) = self.frame(text_box.name.as_deref(), &text_box.geometry)?;
+        let (mut markup, _) =
+            self.frame(text_box.name.as_deref(), &text_box.geometry, transform)?;
         if let Some(name) = graphic {
             markup.push_str(&format!(r#" {draw}:style-name="{name}""#));
         }
@@ -64,7 +66,12 @@ impl Planner<'_> {
         self.append_frame(index, markup)
     }
 
-    fn frame(&self, name: Option<&str>, geometry: &[String; 4]) -> Result<(String, &str)> {
+    fn frame(
+        &self,
+        name: Option<&str>,
+        geometry: &[String; 4],
+        transform: Option<&str>,
+    ) -> Result<(String, &str)> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
         let mut markup = format!("<{draw}:frame");
         let svg = self.scene.prefixes.svg.as_deref().unwrap_or_else(|| {
@@ -76,7 +83,18 @@ impl Planner<'_> {
         if let Some(name) = name {
             markup.push_str(&format!(" {draw}:name=\"{}\"", escape_attribute(name)));
         }
-        for (local, value) in ["x", "y", "width", "height"].iter().zip(geometry) {
+        if let Some(transform) = transform {
+            markup.push_str(&format!(
+                " {draw}:transform=\"{}\"",
+                escape_attribute(transform)
+            ));
+        }
+        // A transform holds the position itself.
+        for (local, value) in ["x", "y", "width", "height"]
+            .iter()
+            .zip(geometry)
+            .skip(if transform.is_some() { 2 } else { 0 })
+        {
             markup.push_str(&format!(" {svg}:{local}=\"{}\"", escape_attribute(value)));
         }
         Ok((markup, svg))
@@ -87,11 +105,12 @@ impl Planner<'_> {
         index: usize,
         name: Option<&str>,
         geometry: &[String; 4],
+        transform: Option<&str>,
         alt: Option<&str>,
         source: &PictureSource,
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let (mut markup, svg) = self.frame(name, geometry)?;
+        let (mut markup, svg) = self.frame(name, geometry, transform)?;
         markup.push_str(&format!("><{draw}:image"));
         match source {
             PictureSource::Package(path) | PictureSource::Embedded { path, .. } => {

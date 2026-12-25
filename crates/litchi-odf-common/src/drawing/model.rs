@@ -57,6 +57,7 @@ crate::odf_keyword_enum! {
         Opacity => "draw:opacity",
         Clip => "fo:clip",
         ImageOpacity => "draw:image-opacity",
+        Mirror => "style:mirror",
         Stroke => "draw:stroke",
         StrokeColor => "svg:stroke-color",
         StrokeWidth => "svg:stroke-width",

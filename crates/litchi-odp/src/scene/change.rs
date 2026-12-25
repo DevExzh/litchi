@@ -107,6 +107,13 @@ pub enum Attribute {
     Width,
     /// `svg:height`, an ODF length.
     Height,
+    /// `draw:transform` that also states the position. It replaces `svg:x`
+    /// and `svg:y`, which can follow the removal of a transform.
+    Transform,
+    /// `draw:mirror-horizontal` of a custom shape.
+    MirrorHorizontal,
+    /// `draw:mirror-vertical` of a custom shape.
+    MirrorVertical,
 }
 
 /// A new text box for [`Change::InsertTextBox`].
@@ -274,6 +281,9 @@ pub enum Change {
         format: TextPropertyUpdate,
         /// Explicit stacking order.
         z_index: Option<u32>,
+        /// A `draw:transform` that states the position in place of the
+        /// frame's `svg:x` and `svg:y`.
+        transform: Option<String>,
     },
     /// Update slide-show settings while preserving custom shows.
     SetShow {
@@ -316,6 +326,9 @@ pub enum Change {
         name: Option<String>,
         /// Position and extent in SVG x, y, width, height order.
         geometry: Box<[String; 4]>,
+        /// A `draw:transform` that states the position in place of `svg:x`
+        /// and `svg:y`.
+        transform: Option<String>,
         /// Accessible title.
         alt: Option<String>,
         /// Package reference or inline binary data.
@@ -761,11 +774,19 @@ impl<'a> Planner<'a> {
                 page,
                 name,
                 geometry,
+                transform,
                 alt,
                 source,
-            } => self.insert_picture(*page, name.as_deref(), geometry, alt.as_deref(), source),
+            } => self.insert_picture(
+                *page,
+                name.as_deref(),
+                geometry,
+                transform.as_deref(),
+                alt.as_deref(),
+                source,
+            ),
             Change::InsertTextBox { page, text_box } => {
-                self.insert_text_box(*page, text_box, None, None, None)
+                self.insert_text_box(*page, text_box, None, None, None, None)
             },
             Change::SetPageSettings { .. }
             | Change::InsertConnector { .. }
@@ -1296,6 +1317,27 @@ impl<'a> Planner<'a> {
                 "name",
                 object.name.as_deref(),
             ),
+            Attribute::Transform => {
+                if value.is_some() {
+                    for (local, old) in [("x", object.x()), ("y", object.y())] {
+                        if old.is_some() {
+                            let svg = self.svg_prefix(object)?;
+                            self.tag(&object.start_tag, format!("{svg}:{local}"), None);
+                        }
+                    }
+                }
+                let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+                (draw, "transform", object.transform())
+            },
+            Attribute::MirrorHorizontal | Attribute::MirrorVertical => {
+                let tag = super::parts::shape_geometry(self.xml, object)
+                    .ok_or_else(|| unsupported("only a custom shape can be mirrored"))?;
+                let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+                let vertical = attribute == Attribute::MirrorVertical;
+                let local = ["mirror-horizontal", "mirror-vertical"][usize::from(vertical)];
+                self.tag(&tag, format!("{draw}:{local}"), value.map(str::to_owned));
+                return Ok(());
+            },
             geometry => {
                 if matches!(object.kind, ObjectKind::Line | ObjectKind::Connector) {
                     return Err(unsupported(
@@ -1305,19 +1347,22 @@ impl<'a> Planner<'a> {
                 let Some(position) = value else {
                     return Err(unsupported("ODP object geometry cannot be removed"));
                 };
+                let staged = self
+                    .tags
+                    .get(&object.start_tag.start)
+                    .and_then(|(_, changes)| {
+                        changes
+                            .iter()
+                            .find(|(name, _)| name.ends_with(":transform"))
+                    })
+                    .map(|(_, value)| value.as_deref());
                 if matches!(geometry, Attribute::X | Attribute::Y)
                     && let Some(transform) = object.transform()
                     && (transform.contains("translate") || transform.contains("rotate"))
+                    // A second axis in this splice must see the first staged
+                    // axis or the removal of the transform.
+                    && let Some(current) = staged.unwrap_or(Some(transform))
                 {
-                    let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-                    let key = format!("{draw}:transform");
-                    // A second axis in this splice must see the first staged axis.
-                    let current = self
-                        .tags
-                        .get(&object.start_tag.start)
-                        .and_then(|(_, changes)| changes.iter().find(|(name, _)| name == &key))
-                        .and_then(|(_, value)| value.as_deref())
-                        .unwrap_or(transform);
                     let axis = usize::from(geometry == Attribute::Y);
                     let value = position;
                     let updated = if let Some((before, mut xy, after)) = super::translation(current)
@@ -1341,7 +1386,12 @@ impl<'a> Planner<'a> {
                             "the ODP transform has no unambiguous translation to edit",
                         ));
                     };
-                    self.tag(&object.start_tag, key, Some(updated));
+                    let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
+                    self.tag(
+                        &object.start_tag,
+                        format!("{draw}:transform"),
+                        Some(updated),
+                    );
                     return Ok(());
                 }
                 let (local, current) = match geometry {
@@ -1350,16 +1400,7 @@ impl<'a> Planner<'a> {
                     Attribute::Width => ("width", object.width.as_deref()),
                     _ => ("height", object.height.as_deref()),
                 };
-                (
-                    match self.scene.prefixes.svg.as_deref() {
-                        Some(svg) => svg,
-                        None => StartTag::parse(&self.xml[object.start_tag.clone()])?
-                            .prefix_of(litchi_odf_common::namespace::SVGNS)
-                            .ok_or_else(|| unsupported("the frame has no SVG namespace binding"))?,
-                    },
-                    local,
-                    current,
-                )
+                (self.svg_prefix(object)?, local, current)
             },
         };
         if current == value {
@@ -1372,6 +1413,15 @@ impl<'a> Planner<'a> {
             value.map(str::to_owned),
         );
         Ok(())
+    }
+
+    fn svg_prefix(&self, object: &Object) -> Result<&'a str> {
+        match self.scene.prefixes.svg.as_deref() {
+            Some(svg) => Ok(svg),
+            None => StartTag::parse(&self.xml[object.start_tag.clone()])?
+                .prefix_of(litchi_odf_common::namespace::SVGNS)
+                .ok_or_else(|| unsupported("the frame has no SVG namespace binding")),
+        }
     }
 
     fn set_page_name(&mut self, index: usize, name: &str) -> Result<()> {
