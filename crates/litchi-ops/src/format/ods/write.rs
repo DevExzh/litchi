@@ -13,7 +13,7 @@ mod cells;
 pub(crate) mod coalesce;
 pub(crate) mod find;
 pub(super) mod formatting;
-mod formula;
+pub(super) mod formula;
 pub(crate) mod import;
 mod insert;
 

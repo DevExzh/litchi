@@ -21,8 +21,17 @@ pub enum Untranslatable {
 
 type Printed<T> = Result<T, Untranslatable>;
 
-/// Whether OpenFormula has a function of this upper-case name.
+/// Whether a function of this upper-case name can be written.
 type IsFunction = fn(&str) -> bool;
+
+/// Which functions keep their name.
+#[derive(Clone, Copy)]
+struct Functions {
+    /// Before names of Excel are translated.
+    first: IsFunction,
+    /// Among those without a translation.
+    last: IsFunction,
+}
 
 /// The OpenFormula text of `expr` with its `of:=` prefix. Functions of Excel
 /// that OpenFormula lacks get the names that LibreOffice and Excel write; any
@@ -32,14 +41,29 @@ type IsFunction = fn(&str) -> bool;
 ///
 /// Returns what OpenFormula cannot express.
 pub fn formula(expr: &Expr, is_function: IsFunction) -> Printed<String> {
+    formula_keeping(expr, |_| false, is_function)
+}
+
+/// Like [`formula`], but a function that satisfies `keeps` has its
+/// OpenFormula meaning already: `CEILING` and `FDIST` stay, although they
+/// calculate something else in Excel.
+///
+/// # Errors
+///
+/// Returns what OpenFormula cannot express.
+pub fn formula_keeping(expr: &Expr, keeps: IsFunction, is_function: IsFunction) -> Printed<String> {
+    let functions = Functions {
+        first: keeps,
+        last: is_function,
+    };
     let mut output = String::with_capacity(32);
     output.push_str("of:=");
     let mut pending = Vec::with_capacity(16);
-    expression(&mut output, expr, 0, &mut pending, is_function)?;
+    expression(&mut output, expr, 0, &mut pending, functions)?;
     while let Some(step) = pending.pop() {
         match step {
             Step::Expr(expr, minimum) => {
-                expression(&mut output, expr, minimum, &mut pending, is_function)?;
+                expression(&mut output, expr, minimum, &mut pending, functions)?;
             },
             Step::Text(text) => output.push_str(text),
         }
@@ -62,7 +86,7 @@ fn expression<'a>(
     mut expr: &'a Expr,
     mut minimum: u8,
     pending: &mut Vec<Step<'a>>,
-    is_function: IsFunction,
+    functions: Functions,
 ) -> Printed<()> {
     loop {
         let precedence = match expr {
@@ -77,7 +101,7 @@ fn expression<'a>(
         }
         let first: (&Expr, u8) = match expr {
             Expr::Call(Function::Named(name), args) => {
-                function(out, name, is_function)?;
+                function(out, name, functions)?;
                 out.push('(');
                 pending.push(Step::Text(")"));
                 let Some((first, rest)) = args.split_first() else {
@@ -307,7 +331,7 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
     Ok(())
 }
 
-fn function(out: &mut String, name: &str, is_function: IsFunction) -> Printed<()> {
+fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
     let uppercase;
     let name = if name.bytes().any(|c| c.is_ascii_lowercase()) {
         uppercase = name.to_ascii_uppercase();
@@ -315,6 +339,10 @@ fn function(out: &mut String, name: &str, is_function: IsFunction) -> Printed<()
     } else {
         name
     };
+    if (functions.first)(name) {
+        out.push_str(name);
+        return Ok(());
+    }
     let name = name.strip_prefix("_XLFN.").unwrap_or(name);
     let name = name.strip_prefix("_XLWS.").unwrap_or(name);
     let mapped = match name {
@@ -409,7 +437,7 @@ fn function(out: &mut String, name: &str, is_function: IsFunction) -> Printed<()
             out.push_str("COM.MICROSOFT.");
             name
         },
-        name if is_function(name) => name,
+        name if (functions.last)(name) => name,
         _ => return Err(Untranslatable::Function),
     };
     out.push_str(mapped);

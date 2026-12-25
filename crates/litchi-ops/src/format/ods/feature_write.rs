@@ -18,8 +18,7 @@ use std::collections::BTreeMap;
 use litchi_core::FileFormat;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_ods::advanced::sheet_features::{
-    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec,
-    address, to_odff,
+    self as sf, DrawingChange, DrawingKind, DrawingSpec, FormatStyle, Rect, ValidationSpec, address,
 };
 use litchi_ods::document::{Collision, Resource};
 use litchi_ods::model::conditional_format::{self as cf, EntryType};
@@ -33,6 +32,7 @@ use super::features::{
 };
 use super::node::{Item, Node};
 use super::spec::Kind;
+use super::write::formula::rule::stored;
 use super::write::{Commit, finish, leaf, odf_leaf, stage_cells};
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -1209,7 +1209,7 @@ fn cf_threshold(key: &'static str, value: Option<&str>, fallback: EntryType) -> 
         (EntryType::Number, value)
     };
     if kind == EntryType::Formula {
-        return Ok((kind, to_odff(text.trim())));
+        return Ok((kind, stored(text.trim())));
     }
     if text.trim().parse::<f64>().is_err() {
         return Err(invalid(key, "the threshold is not a number"));
@@ -1643,7 +1643,7 @@ impl CfState {
             if value.is_empty() {
                 return Err(invalid(key, "the value cannot be empty"));
             }
-            Ok(to_odff(value.strip_prefix('=').unwrap_or(value)))
+            Ok(stored(value.strip_prefix('=').unwrap_or(value)))
         };
         let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
         let condition = |text: String| -> cf::Rule {
@@ -1696,11 +1696,11 @@ impl CfState {
             },
             CfKind::ContainsBlanks => condition(format!(
                 "formula-is({})",
-                to_odff(&format!("LEN(TRIM({first}))=0"))
+                stored(&format!("LEN(TRIM({first}))=0"))
             )),
             CfKind::NotContainsBlanks => condition(format!(
                 "formula-is({})",
-                to_odff(&format!("LEN(TRIM({first}))>0"))
+                stored(&format!("LEN(TRIM({first}))>0"))
             )),
             CfKind::ContainsErrors => condition("is-error".to_owned()),
             CfKind::NotContainsErrors => condition("is-no-error".to_owned()),
@@ -1862,7 +1862,7 @@ fn set_cf(
 // Validations
 
 /// The state of a validation as the adapter edits it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct DvState {
     ranges: Vec<Rect>,
     kind: String,
@@ -1930,6 +1930,11 @@ impl DvState {
             error_title,
             error,
         }
+    }
+
+    fn rule(&self) -> (&str, usize, [&Option<String>; 2]) {
+        let formulas = [&self.formula1, &self.formula2];
+        (&self.kind, self.operator, formulas)
     }
 
     fn apply(&mut self, props: &Props<'_>, operation: Operation) -> Result<()> {
@@ -2005,7 +2010,7 @@ impl DvState {
                 .as_deref()
                 .ok_or_else(|| missing(key, "a typed validation needs formula1"))?
                 .trim();
-            Ok(to_odff(value.strip_prefix('=').unwrap_or(value)))
+            Ok(stored(value.strip_prefix('=').unwrap_or(value)))
         };
         let comparison = |subject: &str| -> Result<String> {
             let (_, spelling) = VALIDATION_OPERATORS[self.operator];
@@ -2027,7 +2032,7 @@ impl DvState {
                     .ok_or_else(|| missing("formula1", "a list validation needs formula1"))?
                     .trim();
                 if let Some(formula) = value.strip_prefix('=') {
-                    format!("of:cell-content-is-in-list({})", to_odff(formula))
+                    format!("of:cell-content-is-in-list({})", stored(formula))
                 } else {
                     let literal = value
                         .strip_prefix('"')
@@ -2036,7 +2041,7 @@ impl DvState {
                     let reference = parse_rect(literal.trim_start_matches('$')).is_some()
                         || literal.contains('!');
                     if reference && !value.starts_with('"') && !literal.contains(',') {
-                        format!("of:cell-content-is-in-list({})", to_odff(literal))
+                        format!("of:cell-content-is-in-list({})", stored(literal))
                     } else {
                         let items: Vec<String> = literal
                             .split(',')
@@ -2164,8 +2169,12 @@ fn set_validation(
             "a validation node holds no validation",
         ));
     };
-    let mut state = DvState::of(current);
+    let before = DvState::of(current);
+    let mut state = before.clone();
     state.apply(props, Operation::Set)?;
+    if state == before {
+        return publish(file, limits, |_| Ok(()));
+    }
     let index = feature.index as usize;
     let existing = features::list(file, sheet, Kind::DataValidation)?;
     if existing.iter().any(|other| {
@@ -2181,7 +2190,11 @@ fn set_validation(
         )
         .with_property_wire("ref"));
     }
-    let spec = state.leaf()?;
+    let mut spec = state.leaf()?;
+    if state.rule() == before.rule() {
+        // A condition that the request does not change keeps its spelling.
+        spec.condition.clone_from(&current.condition);
+    }
     let name = sheet_name(file, sheet)?;
     publish(file, limits, |edit| {
         edit.set_sheet_validation(&name, index, &spec)

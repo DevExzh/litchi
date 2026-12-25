@@ -21,14 +21,24 @@ ODS files store formulas in the OpenFormula syntax, with brackets around
 references and `;` between arguments, such as `SUM([.A1:.A3];[$Sheet2.B1])`.
 You can write a formula in this syntax or the way Excel shows it:
 
-- A formula in OpenFormula syntax is stored as written.
-- A formula in Excel syntax is translated. `SUM(A1:A3,Sheet2!B1)` is stored as
-  `SUM([.A1:.A3];[$Sheet2.B1])`, and `get` returns the stored form. The
-  arguments can be separated by `,` or `;`.
+- A formula in OpenFormula syntax keeps its meaning. If references have no
+  brackets, they get them; nothing else changes.
+- A formula with `,` between its arguments is in Excel syntax and is
+  translated. `SUM(A1:A3,Sheet2!B1)` is stored as
+  `SUM([.A1:.A3];[$Sheet2.B1])`, and `get` returns the stored form.
+- With `;` between the arguments, arrays and functions have their OpenFormula
+  meaning: `{1;2|3;4}` has two rows, and `CEILING(-7;-2)` is -6. With `,` they
+  have that of Excel: `{1,2;3,4}` is the same array, and `CEILING(-7,-2)` is
+  -8. Functions that only Excel has, such as `XLOOKUP`, are translated in both.
+- An array such as `{1;2}` in a formula without `,` has two columns, as in
+  OpenFormula.
 - `!` after the name of a sheet belongs to the reference. After any other name
   it is the intersection of two ranges, as in OpenFormula. A named range wins
   over a sheet of the same name, unless the sheet name is in quotes or the
-  formula has another mark of the Excel syntax, such as a `,`.
+  arguments are separated by `,`.
+- The same holds for the formulas of validations and conditions. There `get`
+  returns references without brackets, and `,` between arguments if that
+  means the same.
 - References to tables, such as `Sales[Total]`, are not translated.
 
 ```rust

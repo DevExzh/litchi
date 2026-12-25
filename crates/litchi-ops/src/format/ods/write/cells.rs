@@ -234,7 +234,7 @@ impl CellAssignments {
                             out.formula = Some(match scalar {
                                 Some(Scalar::Text(text)) => {
                                     Some(super::formula::token(text, &|word| {
-                                        super::formula::sheet_name(file, on, word)
+                                        super::formula::owner(file, on, word)
                                     })?)
                                 },
                                 None => None,
