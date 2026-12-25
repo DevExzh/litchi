@@ -13,7 +13,7 @@ use std::{
 use crate::constants;
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, PackageWriter, XmlSourcePart, XmlSplicePublication,
-    is_signature_owner_path,
+    is_signature_owner_path, repair_manifest,
 };
 use litchi_core::{Error, Result};
 use soapberry_zip::{
@@ -278,7 +278,14 @@ fn preserve(
     additions: Vec<RegeneratedEntry>,
     omitted: Option<&HashSet<&str>>,
 ) -> Option<Vec<u8>> {
-    let mut replacement = Some(replacement);
+    let mut contents = [(member, Some(replacement)), (constants::ODF_MANIFEST, None)];
+    if member == constants::ODF_MANIFEST {
+        repair_manifest(source, contents[0].1.as_mut()?);
+    } else if let Ok(mut manifest) = source.get_file(constants::ODF_MANIFEST)
+        && repair_manifest(source, &mut manifest)
+    {
+        contents[1].1 = Some(manifest);
+    }
     let package = source.package().ok()?;
     let files = package.files().ok()?;
     if package.manifest().entries.keys().any(|path| {
@@ -338,12 +345,17 @@ fn preserve(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
+        let content = contents
+            .iter_mut()
+            .find(|(path, content)| *path == name && (*path == member || content.is_some()));
         if omitted.is_some_and(|paths| paths.contains(name)) {
             plan.push(PreservationAction::Omit(preserved.id()));
-        } else if name == member {
-            if replaced || record.is_dir() {
+        } else if let Some((path, content)) = content {
+            if record.is_dir() {
                 return None;
             }
+            replaced |= *path == member;
+            let content = content.take()?;
             let compression = match record.compression_method() {
                 CompressionMethod::Store => CompressionMethod::Store,
                 CompressionMethod::Deflate => CompressionMethod::Deflate,
@@ -351,10 +363,8 @@ fn preserve(
             };
             plan.push(PreservationAction::Regenerate {
                 id: preserved.id(),
-                entry: RegeneratedEntry::new(name, replacement.take()?)
-                    .compression_method(compression),
+                entry: RegeneratedEntry::new(name, content).compression_method(compression),
             });
-            replaced = true;
         } else {
             plan.push(PreservationAction::Copy(preserved.id()));
         }

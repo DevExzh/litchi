@@ -76,7 +76,7 @@ impl Ods {
         let Target::Cell { sheet, row, column } = Target::of(&node) else {
             return Ok(None);
         };
-        let assignments = match CellAssignments::admit(props, false) {
+        let assignments = match CellAssignments::admit(props, false, self, Some(sheet)) {
             Ok(assignments) if assignments.is_content_only() => assignments,
             // The ordinary path reports the same admission error.
             Ok(_) | Err(_) => return Ok(None),

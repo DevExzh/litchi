@@ -197,9 +197,10 @@ pub(super) fn prepare(file: &super::Odt, props: &Props<'_>) -> Result<Option<sup
     if file.body()?.has_automatic_styles()
         || !(has_layout(props)
             || props.iter().any(|(key, _)| {
-                spec::RUN_PROPS[2..]
-                    .iter()
-                    .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
+                matches_any(key.as_str(), "align direction")
+                    || spec::RUN_PROPS[2..]
+                        .iter()
+                        .any(|p| p.name.eq_ignore_ascii_case(key.as_str()))
             }))
     {
         return Ok(None);

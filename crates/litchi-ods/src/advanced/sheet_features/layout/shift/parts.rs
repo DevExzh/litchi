@@ -1,6 +1,6 @@
 //! Publish the content, common styles and Calc view changes together.
 
-use super::{Change, Grid, Result, Splice, database, invalid, put, put_lines, sf};
+use super::{Change, Grid, Result, Splice, database, put, put_lines, sf};
 use crate::advanced::{attribute_field, is_element, one, resolved_attribute};
 use sf::{XmlSourcePart, XmlSplicePublication, escape_xml, invalid_error};
 
@@ -110,7 +110,9 @@ impl Grid<'_> {
                     _ => continue,
                 }
                 if key != self.sheet {
-                    return invalid("the destination sheet already has Calc settings");
+                    // No sheet has the new name, so a removed one left this.
+                    put(&mut edits, s.start..s.end, String::new());
+                    continue;
                 }
                 if let Some(to) = new {
                     let qname = attribute_field(xml, &spans, i, CONFIG, "name", true)?
