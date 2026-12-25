@@ -693,10 +693,10 @@ pub const EVEN_AND_ODD_HEADERS: PropKey<bool> = PropKey::new("evenAndOddHeaders"
 /// `explosion` (int): chart in docx, pptx, xls, xlsb, xlsx.
 pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
-/// `expression` (string): field in docx, rtf.
+/// `expression` (string): field in doc, docx, rtf.
 pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
 
-/// `falseText` (string): field in docx, rtf.
+/// `falseText` (string): field in doc, docx, rtf.
 pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
 
 /// `family` (string, read only): style in odm, odt, oth.
@@ -2058,7 +2058,7 @@ pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
 /// `trimStart` (string, read only): audio, media, video in pptx.
 pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
 
-/// `trueText` (string): field in docx, rtf.
+/// `trueText` (string): field in doc, docx, rtf.
 pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
 
 /// `typeName` (string, read only): column in odb.
@@ -2702,11 +2702,11 @@ pub mod break_ {
     use super::*;
 
     /// `breakType` (enum, read only), scoped to the `break` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BREAK_TYPE: PropKey<tokens::break_::BreakType> = PropKey::new("breakType");
 
     /// `type` (enum), scoped to the `break` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const TYPE: PropKey<tokens::break_::Type> = PropKey::new("type");
 }
 
@@ -5104,7 +5104,7 @@ pub mod endnote {
     use super::*;
 
     /// `align` (enum), scoped to the `endnote` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ALIGN: PropKey<tokens::endnote::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `endnote` element.
@@ -5124,7 +5124,7 @@ pub mod endnote {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `endnote` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DIRECTION: PropKey<tokens::endnote::Direction> = PropKey::new("direction");
 
     /// `font` (string), scoped to the `endnote` element.
@@ -5305,11 +5305,11 @@ pub mod field {
     pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
     /// `expression` (string), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
 
     /// `falseText` (string), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
 
     /// `fieldType` (string), scoped to the `field` element.
@@ -5321,15 +5321,15 @@ pub mod field {
     pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 
     /// `format` (string), scoped to the `field` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
     /// `hyperlink` (bool), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const HYPERLINK: PropKey<bool> = PropKey::new("hyperlink");
 
     /// `id` (string), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `instruction` (string), scoped to the `field` element.
@@ -5337,27 +5337,27 @@ pub mod field {
     pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
 
     /// `name` (string), scoped to the `field` element.
-    /// Declared by docx, odm, odt, oth, rtf.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `subscript` (bool), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SUBSCRIPT: PropKey<bool> = PropKey::new("subscript");
 
     /// `superscript` (bool), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `text` (string), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `trueText` (string), scoped to the `field` element.
-    /// Declared by docx, rtf.
+    /// Declared by doc, docx, rtf.
     pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
 
     /// `vertAlign` (enum), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const VERT_ALIGN: PropKey<tokens::field::VertAlign> = PropKey::new("vertAlign");
 }
 
@@ -5436,31 +5436,31 @@ pub mod footer {
     use super::*;
 
     /// `align` (enum), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ALIGN: PropKey<tokens::footer::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `color` (color), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DIRECTION: PropKey<tokens::footer::Direction> = PropKey::new("direction");
 
     /// `field` (enum), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FIELD: PropKey<tokens::footer::Field> = PropKey::new("field");
 
     /// `font` (string), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `italic` (bool), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `masterPage` (string, read only), scoped to the `footer` element.
@@ -5468,7 +5468,7 @@ pub mod footer {
     pub const MASTER_PAGE: PropKey<Text> = PropKey::new("masterPage");
 
     /// `size` (font-size), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `slot` (int, read only), scoped to the `footer` element.
@@ -5488,7 +5488,7 @@ pub mod footer {
     pub const TYPE: PropKey<tokens::footer::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `footer` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const UNDERLINE: PropKey<tokens::footer::Underline> = PropKey::new("underline");
 }
 
@@ -5511,7 +5511,7 @@ pub mod footnote {
     use super::*;
 
     /// `align` (enum), scoped to the `footnote` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ALIGN: PropKey<tokens::footnote::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `footnote` element.
@@ -5531,7 +5531,7 @@ pub mod footnote {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `footnote` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DIRECTION: PropKey<tokens::footnote::Direction> = PropKey::new("direction");
 
     /// `font` (string), scoped to the `footnote` element.
@@ -5780,31 +5780,31 @@ pub mod header {
     use super::*;
 
     /// `align` (enum), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ALIGN: PropKey<tokens::header::Align> = PropKey::new("align");
 
     /// `bold` (bool), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const BOLD: PropKey<bool> = PropKey::new("bold");
 
     /// `color` (color), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const DIRECTION: PropKey<tokens::header::Direction> = PropKey::new("direction");
 
     /// `field` (enum), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FIELD: PropKey<tokens::header::Field> = PropKey::new("field");
 
     /// `font` (string), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const FONT: PropKey<Text> = PropKey::new("font");
 
     /// `italic` (bool), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `masterPage` (string, read only), scoped to the `header` element.
@@ -5812,7 +5812,7 @@ pub mod header {
     pub const MASTER_PAGE: PropKey<Text> = PropKey::new("masterPage");
 
     /// `size` (font-size), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const SIZE: PropKey<Length> = PropKey::new("size");
 
     /// `slot` (int, read only), scoped to the `header` element.
@@ -5832,7 +5832,7 @@ pub mod header {
     pub const TYPE: PropKey<tokens::header::Type> = PropKey::new("type");
 
     /// `underline` (enum), scoped to the `header` element.
-    /// Declared by docx.
+    /// Declared by doc, docx.
     pub const UNDERLINE: PropKey<tokens::header::Underline> = PropKey::new("underline");
 }
 
@@ -12993,7 +12993,7 @@ pub mod toc {
     pub const PAGE_NUMBERS: PropKey<bool> = PropKey::new("pageNumbers");
 
     /// `title` (string), scoped to the `toc` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth.
     pub const TITLE: PropKey<Text> = PropKey::new("title");
 }
 
