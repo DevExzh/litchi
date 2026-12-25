@@ -27,7 +27,7 @@ pub fn plain_color(value: &crate::color::Value) -> Option<(Color, Option<u32>)> 
             let [Transform::Alpha(alpha)] = value.transforms() else {
                 return None;
             };
-            let alpha = u32::try_from(alpha.value()).ok()?;
+            let alpha = alpha.value();
             Some((base(value.base())?, Some(alpha)))
         },
         _ => None,

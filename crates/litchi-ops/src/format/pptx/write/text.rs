@@ -23,7 +23,9 @@ use litchi_drawingml::text::{
 use litchi_pptx::opened::{
     CellFill, CellMargin, CellStyle, Rgb, ShapeFill, TextAssignment, TextProperties, TextTarget,
 };
-use litchi_pptx::opened::{CharacterFormat, DrawingFormat, ParagraphFormat, TextFrameFormat};
+use litchi_pptx::opened::{
+    CharacterFormat, DrawingFormat, ParagraphFormat, ShapeStyle, TextFrameFormat,
+};
 pub(super) use paragraph::Tab;
 use paragraph::{line_spacing, list_style, tab_stops};
 use std::collections::HashSet;
@@ -175,10 +177,15 @@ impl TextValues {
     }
 
     pub(in crate::format::pptx) fn is_empty(&self) -> bool {
-        self.shape_fill.is_none() && self.is_empty_except_shape_fill()
+        self.shape_fill.is_none() && !self.has_extended_format() && self.has_no_plain_format()
     }
 
-    pub(super) fn is_empty_except_shape_fill(&self) -> bool {
+    /// Whether every assignment is made in the shape's own properties.
+    pub(super) fn leaves_text(&self) -> bool {
+        !self.has_separate_text() && !self.has_paragraph_or_language() && self.has_no_plain_format()
+    }
+
+    fn has_no_plain_format(&self) -> bool {
         self.text.is_none()
             && self.bold.is_none()
             && self.italic.is_none()
@@ -186,7 +193,6 @@ impl TextValues {
             && self.color.is_none()
             && self.font.is_none()
             && self.latin.is_none()
-            && !self.has_extended_format()
             && self.align.is_none()
             && self.underline.is_none()
             && self.strike.is_none()
@@ -235,9 +241,11 @@ impl TextValues {
     }
 
     fn has_separate_format(&self) -> bool {
-        self.style.is_some()
-            || self.glyph.is_some()
-            || self.picture.is_some()
+        self.style.is_some() || self.picture.is_some() || self.has_separate_text()
+    }
+
+    fn has_separate_text(&self) -> bool {
+        self.glyph.is_some()
             || self.cell_style != CellStyle::default()
             || self.adjustments.is_some()
             || self.span != [None; 2]
@@ -276,15 +284,50 @@ impl TextValues {
         self.fill.is_some()
     }
 
-    pub(super) fn has_shape_fill(&self) -> bool {
-        self.shape_fill.is_some()
+    /// Whether the shape's own properties change, rather than its text.
+    pub(super) fn paints_shape(&self) -> bool {
+        self.shape_fill.is_some() || self.style.is_some() || self.picture.is_some()
+    }
+
+    /// Whether the change is only known once the edit is made: the reader's
+    /// model of the text does not tell it.
+    pub(super) fn changes_at_commit(&self) -> bool {
+        self.has_extended_format()
+    }
+
+    /// Whether the separate formats among these assignments can be made
+    /// along with other edits. An assignment that the present content of the
+    /// target may refuse goes alone, so that the refusal names its key.
+    fn joins_edits(&self) -> bool {
+        let mut frame = self.frame;
+        frame.warp = None;
+        let mut character = self.character;
+        character.baseline = None;
+        let three_d = |style: &ShapeStyle| {
+            let mut other = style.clone();
+            other.three_d = Default::default();
+            other == ShapeStyle::default() && style.three_d.lighting != Some(None)
+        };
+        self.adjustments.is_none()
+            && self.span == [None; 2]
+            && self.borders.is_empty()
+            && self.drawing == DrawingFormat::default()
+            && self.east_asian.is_none()
+            && self.complex_script.is_none()
+            && frame == TextFrameFormat::default()
+            && character == CharacterFormat::default()
+            && self
+                .style
+                .as_ref()
+                .is_none_or(|style| three_d(&style.value))
+            && self.picture.as_ref().is_none_or(|picture| picture.is_new())
     }
 
     /// Whether a coalesced formatting run can stage these assignments and
     /// leave cell properties and geometry on their dedicated routes.
     pub(in crate::format::pptx) fn coalescible(&self) -> bool {
         !self.is_empty()
-            && !self.has_separate_format()
+            && self.joins_edits()
             && self.fill.is_none()
             && self.valign.is_none()
             && self.margins.iter().all(Option::is_none)
@@ -299,7 +342,7 @@ impl TextValues {
         let colored = !matches!(self.fill, None | Some(None | Some(CellFill::None)));
         !self.is_empty()
             && self.span == [None; 2]
-            && self.picture.is_none()
+            && self.picture.as_ref().is_none_or(|picture| picture.is_new())
             && (colored || !matches!(self.cell_style.opacity, Some(Some(_))))
             && self.shape_fill.is_none()
             && self.geometry.is_none()

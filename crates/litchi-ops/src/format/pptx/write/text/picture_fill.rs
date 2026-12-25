@@ -44,6 +44,14 @@ pub(in crate::format::pptx) fn rect_text([l, t, r, b]: RelativeRect) -> String {
 }
 
 impl Assignments {
+    /// Whether they only fill the target with an image, which any target
+    /// takes.
+    pub(super) fn is_new(&self) -> bool {
+        matches!(self.image, Some(Image::Set(_)))
+            && self.fill_rect.is_none()
+            && self.source_rect.is_none()
+    }
+
     pub(super) fn has(&self, part: Part) -> bool {
         match part {
             Part::Image => self.image.is_some(),

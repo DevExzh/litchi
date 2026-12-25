@@ -1207,9 +1207,10 @@ fn format_plan(
     let Some(handle) = direct_handle(cached, kind, ordinal)? else {
         return Ok(None);
     };
-    // A fill alone belongs to spPr. Every other coalescible shape
-    // assignment here needs the same text body as a text-only edit.
-    if values.has_shape_fill() {
+    // A fill, a picture and 3-D effects alone belong to spPr. Every other
+    // coalescible shape assignment here needs the same text body as a
+    // text-only edit.
+    if values.paints_shape() {
         // Leave a missing properties element to the ordinary writer. It
         // can report this target immediately, before we collect more plans.
         if first_lookup
@@ -1224,7 +1225,7 @@ fn format_plan(
         {
             return Ok(None);
         }
-        if !values.is_empty_except_shape_fill() {
+        if !values.leaves_text() {
             let Ok(Some(body)) = handle.view().text_body() else {
                 return Ok(None);
             };
@@ -1310,8 +1311,8 @@ fn format_plan(
         Scope::Cell(..) | Scope::CellParagraph(..) | Scope::CellRun(..) => return Ok(None),
     };
     // The local character comparison does not cover tab stops, list
-    // markers or language. Use the actual per-assignment splice result.
-    let change = if values.has_paragraph_or_language() {
+    // markers, language or glyph paint. Use the actual per-assignment splice result.
+    let change = if values.changes_at_commit() {
         ChangeReport::AtCommit
     } else {
         ChangeReport::Known(changed)
@@ -1582,7 +1583,7 @@ fn story_plan(
             if !index.has_cell(row, column) {
                 return Ok(None);
             }
-            if values.assigns_cell_fill()
+            if (values.assigns_cell_fill() || values.paints_shape())
                 && !file.edits_eagerly()
                 && let Some(scene) = cached.scene.as_ref()
                 && let Ok(Some(table)) = scene.shape(Position::new(frame))
