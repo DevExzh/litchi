@@ -544,8 +544,7 @@ impl Xlsb {
             change.placement = Some(geometry.placement(element.placement, [0, 0, 5, 5])?);
         }
         if picture {
-            // Compare with the projected values before touching the anchor. In
-            // particular, cell coordinates do not expose the marker offsets.
+            // Compare with the projected values before touching the anchor.
             if change.name == element.name {
                 change.name = None;
             }
@@ -557,25 +556,6 @@ impl Xlsb {
             }
             change.flip_h = change.flip_h.filter(|&v| v != element.flip_h);
             change.flip_v = change.flip_v.filter(|&v| v != element.flip_v);
-            match (&mut change.placement, element.placement) {
-                (
-                    Some(Placement::OneCell { from, .. }),
-                    Some(Placement::OneCell { from: old, .. }),
-                ) => {
-                    from.col_offset = old.col_offset;
-                    from.row_offset = old.row_offset;
-                },
-                (
-                    Some(Placement::TwoCell { from, to }),
-                    Some(Placement::TwoCell { from: a, to: b }),
-                ) => {
-                    from.col_offset = a.col_offset;
-                    from.row_offset = a.row_offset;
-                    to.col_offset = b.col_offset;
-                    to.row_offset = b.row_offset;
-                },
-                _ => {},
-            }
             if change.placement == element.placement {
                 change.placement = None;
             }

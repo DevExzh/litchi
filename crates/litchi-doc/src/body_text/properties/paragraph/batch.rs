@@ -7,6 +7,7 @@ use super::{
     SPRM_P_HUGE_PAPX, papx_body_sprms,
 };
 use crate::body_text::{Change, ParagraphPositions};
+use crate::parts::numbering::ListChanges;
 use crate::parts::styles::StyleSheet;
 use crate::tracked_revision::{PapxRun, Revision};
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ const DEPENDENCY: Error = Error::Refused(Refusal::ParagraphLayoutDependency);
 
 pub(crate) struct Layouts {
     positions: ParagraphPositions,
+    lists: Option<Box<ListChanges>>,
     sheet: StyleSheet,
     revisions: Vec<Revision>,
     changes: BTreeMap<usize, Vec<u8>>,
@@ -32,6 +34,7 @@ impl Layouts {
     pub(crate) fn new(edit: &Edit) -> Result<Self> {
         Ok(Self {
             positions: ParagraphPositions::new(&edit.editor)?,
+            lists: None,
             sheet: edit.editor.stylesheet().map_err(Error::Invalid)?,
             revisions: edit.editor.revisions().map_err(Error::Invalid)?,
             changes: BTreeMap::new(),
@@ -187,6 +190,52 @@ impl Layouts {
             }
             &original
         };
+        let mut resolved;
+        let mut new_list = None;
+        let values = if let Some(index) = values
+            .iter()
+            .position(|v| matches!(v, ParagraphValue::List { .. }))
+        {
+            if self.lists.is_none() {
+                self.lists = Some(Box::new(ListChanges::new(edit)?));
+            }
+            let lists = self.lists.as_ref().ok_or(DEPENDENCY)?;
+            resolved = values.to_vec();
+            let mut previous = slot;
+            let mut begin = start;
+            new_list = lists.resolve(&mut resolved[index], &self.sheet, before, || {
+                let Some(index) = previous.checked_sub(1) else {
+                    return Ok(None);
+                };
+                previous = index;
+                let (head, end) = self.positions.range(previous).ok_or(DEPENDENCY)?;
+                if end + 1 != begin {
+                    return Ok(None);
+                }
+                begin = head;
+                match self.changes.get(&previous) {
+                    Some(data) => Ok(Some(data.clone())),
+                    None => edit
+                        .editor
+                        .paragraph_grpprl(end)
+                        .map(Some)
+                        .map_err(Error::Invalid),
+                }
+            })?;
+            if new_list.is_some() {
+                let lists = self.lists.as_mut().ok_or(DEPENDENCY)?;
+                if lists.added.is_empty() {
+                    // Refuse here what could not be extended later.
+                    edit.editor.list_records().map_err(|_error| DEPENDENCY)?;
+                }
+                if lists.stored.structures().len() + lists.added.len() >= 0x7ff0 {
+                    return Err(DEPENDENCY);
+                }
+            }
+            &resolved
+        } else {
+            values
+        };
         let after = Edit::updated_layout(before, style, values, &self.sheet)?;
         if &after == before {
             return Ok(false);
@@ -230,6 +279,9 @@ impl Layouts {
             }
         }
         self.appended_bytes = bytes;
+        if let Some(new_list) = new_list {
+            self.lists.as_mut().ok_or(DEPENDENCY)?.added.push(new_list);
+        }
         self.changes.insert(slot, after);
         self.operations += 1;
         Ok(true)
@@ -258,7 +310,7 @@ impl Layouts {
         }
         if !edit
             .editor
-            .write_layouts(&entries, &data.appended)
+            .write_layouts(&entries, &data.appended, self.lists.as_deref())
             .map_err(Error::Invalid)?
         {
             return Err(DEPENDENCY);

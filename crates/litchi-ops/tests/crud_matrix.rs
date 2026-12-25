@@ -497,6 +497,22 @@ const WRITER_BOX: Recipe = Recipe {
 };
 
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "doc",
+        element: "level",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering/abstractNum[1]",
+        props: &[("ilvl", "2"), ("format", "upperRoman")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "num",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering",
+        props: &[("abstractNumId", "0")],
+        start: false,
+    },
     WRITER_PICTURE,
     WRITER_BOX,
     Recipe {
@@ -1043,6 +1059,22 @@ const RECIPES: &[Recipe] = &[
         start: false,
     },
     // The XLSB worksheet features take the XLSX recipes.
+    Recipe {
+        format: "xlsb",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
+        start: false,
+    },
+    Recipe {
+        format: "xlsb",
+        element: "series",
+        fixture: "create() + add chart",
+        parent: "/Sheet1/chart[1]",
+        props: &[("name", "C"), ("values", "5,6")],
+        start: false,
+    },
     Recipe {
         format: "xlsb",
         element: "sparkline",

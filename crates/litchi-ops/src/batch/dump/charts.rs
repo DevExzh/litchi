@@ -1,6 +1,28 @@
 //! Warnings for omitted workbook charts and worksheet drawings.
 use super::{Code, Error, Node, Out};
 
+/// The charts to add once every sheet has its cells: a chart takes its values
+/// from them, also from those of a later sheet.
+#[cfg(feature = "xlsb")]
+#[derive(Default)]
+pub(super) struct Charts {
+    charts: Vec<(usize, crate::Props<'static>)>,
+    markup: usize,
+}
+
+#[cfg(feature = "xlsb")]
+impl Charts {
+    pub(super) fn emit(self, out: &mut Out) {
+        for (sheet, props) in self.charts {
+            out.add(
+                &format!("/sheet[{sheet}]"),
+                crate::ElementKind::Chart,
+                props,
+            );
+        }
+    }
+}
+
 /// XLSX image links suffice for a warning even when a drawing is damaged.
 /// Detect omitted charts per sheet without opening chart parts.
 pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
@@ -20,7 +42,13 @@ pub(super) fn warn_skipped(out: &mut Out, sheet: &Node<'_>, index: usize) {
         Node::Xlsb(node) => {
             let links = node.dump_drawing_links();
             warn_objects(out, index, links.images, links.present && !links.charts);
-            Ok(links.charts)
+            if !links.charts {
+                return;
+            }
+            let (charts, skipped) = node.dump_charts(&mut out.xlsb_charts.markup);
+            let sheet = charts.into_iter().map(|props| (index, props));
+            out.xlsb_charts.charts.extend(sheet);
+            Ok(skipped)
         },
         _ => return,
     };
