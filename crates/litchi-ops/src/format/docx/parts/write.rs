@@ -1399,12 +1399,8 @@ impl Docx {
                             })?;
                     },
                     PartSetter::StoryField => {
-                        field = text_of(value).map(|name| match name.as_str() {
-                            "page" => " PAGE ".to_owned(),
-                            "numpages" => " NUMPAGES ".to_owned(),
-                            "date" => " DATE \\@ \"yyyy-MM-dd\" ".to_owned(),
-                            other => format!(" {} ", other.to_ascii_uppercase()),
-                        });
+                        field = text_of(value)
+                            .map(|name| crate::format::field_code::story_instruction(&name));
                     },
                     _ => {},
                 }

@@ -557,13 +557,15 @@ pub(crate) fn replay_section(doc: &super::Doc) -> (Props<'static>, bool) {
         || s.break_kind != BreakKind::NewPage
         || s.page_numbering != Default::default()
         || s.columns.equal() != Some((1, 720, false))
-        || s.behavior.different_first_page
         || s.behavior.right_to_left
         || s.behavior.right_to_left_gutter
         || [b.top, b.left, b.bottom, b.right]
             .iter()
             .flatten()
             .any(|e| matches!(e.style, litchi_doc::section::borders::Style::Art(_)));
+    if s.behavior.different_first_page {
+        props.push(Key::wire("titlePage"), true);
+    }
     for (i, spec) in SECTION_PROPS.iter().enumerate().skip(17) {
         let v = match i {
             17..=19 if s.line_numbering.interval > 0 => super::super::marks::section_value(s, i),
