@@ -99,7 +99,8 @@ pub struct ListEdits<'a> {
 impl Edit {
     pub(crate) fn lists(&mut self) -> Result<ListEdits<'_>> {
         Ok(ListEdits {
-            records: self.editor.list_records().map_err(Error::Invalid)?,
+            records: (self.editor.list_records())
+                .map_err(|_error| Error::Refused(Refusal::ParagraphLayoutDependency))?,
             fonts: Fonts::new(self)?,
             edit: self,
             changes: 0,

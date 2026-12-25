@@ -14,8 +14,9 @@ use crate::parts::pap::{
 use crate::sprm_operations::{
     SPRM_P_DXA_LEFT, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1, SPRM_P_DXA_LEFT1_2000,
     SPRM_P_DXA_RIGHT, SPRM_P_DXA_RIGHT_2000, SPRM_P_DYA_AFTER, SPRM_P_DYA_BEFORE, SPRM_P_F_KEEP,
-    SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_HUGE_PAPX, SPRM_P_JC,
-    SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000, SPRM_P_TABLE_PROPS, SPRM_P_WALL,
+    SPRM_P_F_KEEP_FOLLOW, SPRM_P_F_PAGE_BREAK_BEFORE, SPRM_P_HUGE_PAPX, SPRM_P_ISTD,
+    SPRM_P_ISTD_PERMUTE, SPRM_P_JC, SPRM_P_JC_LOGICAL, SPRM_P_NEST, SPRM_P_NEST_2000,
+    SPRM_P_TABLE_PROPS, SPRM_P_WALL,
 };
 use litchi_core::Position;
 
@@ -356,6 +357,17 @@ impl ParagraphValue {
     }
 }
 
+/// Where a list assignment belongs in the settings of a paragraph. In Word's
+/// files it precedes the indents and tab stops, because a list replaces those
+/// that come before it ([MS-DOC] 2.6.2, sprmPIlfo). A style selector resets
+/// the list, so that the assignment follows it.
+fn list_position(layout: &[u8]) -> Result<usize> {
+    Ok(papx_body_sprms(layout)?
+        .iter()
+        .rfind(|sprm| matches!(sprm.opcode, SPRM_P_ISTD | SPRM_P_ISTD_PERMUTE))
+        .map_or(0, |sprm| sprm.offset + sprm.size))
+}
+
 impl Edit {
     pub(crate) fn set_paragraph_values(
         &mut self,
@@ -560,6 +572,7 @@ impl Edit {
         };
         encoded.clear();
         remove.clear();
+        let mut list = Vec::new();
         if values.iter().any(|v| v.compound()) {
             decoration::encode(
                 values,
@@ -588,7 +601,12 @@ impl Edit {
                 || (pin_alignment && matches!(value, ParagraphValue::Alignment(_)))
                 || matches!(value, ParagraphValue::Flag(flag, false) if flags.get(flag, properties).is_none())
             {
-                value.encode(&mut encoded, properties.line_spacing)?;
+                let output = if matches!(value, ParagraphValue::List { .. }) {
+                    &mut list
+                } else {
+                    &mut encoded
+                };
+                value.encode(output, properties.line_spacing)?;
                 remove.extend_from_slice(value.opcodes());
             }
         }
@@ -607,11 +625,15 @@ impl Edit {
                     }
                 }
                 // Leave space for the two-byte istd and all logical settings.
-                if 2 + layout.len() + encoded.len() > MAX_PAPX_BYTES {
+                if 2 + layout.len() + encoded.len() + list.len() > MAX_PAPX_BYTES {
                     layout.truncate(start);
                 }
             }
             layout.extend_from_slice(&encoded);
+            if !list.is_empty() {
+                let at = list_position(&layout)?;
+                layout.splice(at..at, list);
+            }
             let check = resolve(style, &layout)?;
             for &value in values {
                 if !value.holds(&check, values)? {

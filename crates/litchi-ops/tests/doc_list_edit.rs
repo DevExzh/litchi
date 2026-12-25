@@ -355,3 +355,139 @@ fn an_inherited_list_on_insertion_still_ends_the_preceding_mark() {
         u32_at(doc.word_document(), page) + 2
     );
 }
+
+/// The codes and operands of the settings of each paragraph run in list
+/// `id`, as the pages store them.
+fn stored_settings(file: &File, id: u16) -> Vec<Vec<(u16, Vec<u8>)>> {
+    let bytes = file.to_bytes().unwrap();
+    let mut ole =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(bytes), Default::default()).unwrap();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let u16_at = |at: usize| u16::from_le_bytes([word[at], word[at + 1]]);
+    let table = if u16_at(10) & 0x200 == 0 {
+        "0Table"
+    } else {
+        "1Table"
+    };
+    let table = ole.open_stream(&[table]).unwrap();
+    let u32_in =
+        |data: &[u8], at: usize| u32::from_le_bytes(data[at..at + 4].try_into().unwrap()) as usize;
+    // PlcfBtePapx, pair 13 of FibRgFcLcb97.
+    let (start, length) = (u32_in(&word, 258), u32_in(&word, 262));
+    let pages = (length - 4) / 8;
+    let mut found = Vec::new();
+    for page in 0..pages {
+        let number = u32_in(&table, start + 4 * (pages + 1) + 4 * page);
+        let page = &word[512 * number..][..512];
+        let runs = usize::from(page[511]);
+        for run in 0..runs {
+            let at = 2 * usize::from(page[4 * (runs + 1) + 13 * run]);
+            if at == 0 {
+                continue;
+            }
+            let papx = match usize::from(page[at]) {
+                0 => &page[at + 2..][..2 * usize::from(page[at + 1])],
+                words => &page[at + 1..][..2 * words - 1],
+            };
+            let body = &papx[2..];
+            let sprms = litchi_doc::sprm::parse_sprms(body)
+                .or_else(|_error| litchi_doc::sprm::parse_sprms(&body[..body.len() - 1]))
+                .unwrap();
+            let settings: Vec<_> = (sprms.iter())
+                .map(|sprm| (sprm.opcode, sprm.operand.to_vec()))
+                .collect();
+            if settings.contains(&(0x460b, id.to_le_bytes().to_vec())) {
+                found.push(settings);
+            }
+        }
+    }
+    found
+}
+
+/// Check that the list comes before all indents in `codes`, as in the files
+/// of Word.
+fn assert_list_first(file: &File, id: u16, codes: &[u16]) {
+    let runs = stored_settings(file, id);
+    assert!(!runs.is_empty());
+    for run in runs {
+        let list = run.iter().position(|(code, _)| *code == 0x460b).unwrap();
+        assert_eq!(run[list - 1].0, 0x260a);
+        for code in codes {
+            let at = run.iter().position(|(other, _)| other == code);
+            assert!(at.unwrap() > list, "{code:#06x} in {run:x?}");
+        }
+        assert_eq!(run.iter().filter(|(code, _)| *code == 0x460b).count(), 1);
+    }
+}
+
+#[test]
+fn a_list_is_stored_before_the_own_indents() {
+    const INDENTS: &[u16] = &[0x840f, 0x845e];
+    let set = |file: &File, path: &str, props: &[(&'static str, &'static str)]| {
+        file.set(path, Props::from_wire(props.iter().copied()))
+            .unwrap()
+    };
+    // Both in one command, in either order.
+    for props in [
+        [("indent", "100pt"), ("listStyle", "ordered")],
+        [("listStyle", "ordered"), ("indent", "100pt")],
+    ] {
+        assert_list_first(&set(&plain(), SECOND, &props), 1, INDENTS);
+    }
+    // On a paragraph that already has indents.
+    let indented = set(
+        &plain(),
+        SECOND,
+        &[("indent", "100pt"), ("firstLineIndent", "-20pt")],
+    );
+    let listed = set(&indented, SECOND, &[("listStyle", "ordered")]);
+    assert_list_first(&listed, 1, &[0x840f, 0x845e, 0x8411, 0x8460]);
+    assert_eq!(prop(&listed, SECOND, "indent").as_deref(), Some("100pt"));
+    // Another level, another list and none.
+    let deeper = set(&listed, SECOND, &[("numLevel", "2")]);
+    assert_list_first(&deeper, 1, INDENTS);
+    let other = set(&deeper, SECOND, &[("start", "7")]);
+    assert_list_first(&other, 2, INDENTS);
+    let none = set(&other, SECOND, &[("listStyle", "none")]);
+    assert_list_first(&none, 0, INDENTS);
+    assert_eq!(prop(&none, SECOND, "indent").as_deref(), Some("100pt"));
+}
+
+#[test]
+fn a_new_start_in_a_word_file_leaves_the_own_indents_last() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/document/saved-by-table.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let path = "/body/p[236]";
+    let before: u16 = prop(&file, path, "numId").unwrap().parse().unwrap();
+    let edited = file.set(path, Props::from_wire([("start", "7")])).unwrap();
+    let after: u16 = prop(&edited, path, "numId").unwrap().parse().unwrap();
+    assert_ne!(before, after);
+    assert_list_first(&edited, after, &[0x840f, 0x8411]);
+}
+
+#[test]
+fn a_word_file_with_padded_paragraph_settings_takes_lists() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/document/test.doc");
+    let file = open_bytes(bytes.to_vec()).unwrap();
+    let mut listed = file.clone();
+    for path in [FIRST, SECOND] {
+        listed = listed
+            .set(path, Props::from_wire([("listStyle", "ordered")]))
+            .unwrap();
+        listed = open_bytes(listed.to_bytes().unwrap()).unwrap();
+    }
+    assert_eq!(labels(&listed)[..2], ["1.", "2."]);
+    let started = listed
+        .set(SECOND, Props::from_wire([("start", "4")]))
+        .unwrap();
+    assert_eq!(labels(&started)[..2], ["1.", "4."]);
+    let cleared = started
+        .set(SECOND, Props::from_wire([("listStyle", "none")]))
+        .unwrap();
+    assert_eq!(labels(&cleared)[..2], ["1.", ""]);
+    // There is no such list, which does not mean that the file is damaged.
+    let error = file
+        .set(FIRST, Props::from_wire([("numId", "1")]))
+        .unwrap_err();
+    assert_ne!(error.code(), Code::CorruptFile);
+}

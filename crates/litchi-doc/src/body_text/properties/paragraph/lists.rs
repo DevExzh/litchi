@@ -1,5 +1,8 @@
 //! Resolve an assignment against staged PAPXs and the existing list tables.
-use super::{Edit, Error, ParagraphProperties, ParagraphValue, Refusal, Result, papx_style};
+use super::{
+    Edit, Error, ParagraphProperties, ParagraphValue, Refusal, Result, papx_body_without,
+    papx_style,
+};
 use crate::parts::{
     numbering::{ListChanges, NewList},
     styles::StyleSheet,
@@ -9,13 +12,16 @@ const INVALID: Error = Error::Refused(Refusal::InvalidProperty);
 const UNAVAILABLE: Error = Error::Refused(Refusal::ParagraphLayoutDependency);
 
 fn binding(sheet: &StyleSheet, papx: &[u8]) -> Result<Option<(u16, u8)>> {
+    // The stored bytes can end in the padding of their page.
+    let sprms =
+        papx_body_without(papx.get(2..).ok_or(UNAVAILABLE)?, &[]).map_err(|_error| UNAVAILABLE)?;
     let p = ParagraphProperties::cascade_styles(
         Some(papx_style(papx)?),
-        &papx[2..],
+        &sprms,
         sheet,
         &mut crate::ToleranceReport::default(),
     )
-    .map_err(Error::Invalid)?;
+    .map_err(|_error| UNAVAILABLE)?;
     let level = p.list_level.unwrap_or(0);
     Ok(p.list_format_override
         .filter(|i| !matches!(i, 0 | -2047) && level < 9 && !p.in_table)
