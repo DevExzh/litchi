@@ -1403,15 +1403,15 @@ impl<'a> Planner<'a> {
                 (self.svg_prefix(object)?, local, current)
             },
         };
-        if current == value {
-            return Ok(());
+        let key = format!("{prefix}:{local}");
+        // The value of the source replaces another one staged before.
+        let staged = self
+            .tags
+            .get(&object.start_tag.start)
+            .is_some_and(|(_, changes)| changes.iter().any(|(name, _)| *name == key));
+        if current != value || staged {
+            self.tag(&object.start_tag, key, value.map(str::to_owned));
         }
-        let range = object.start_tag.clone();
-        self.tag(
-            &range,
-            format!("{prefix}:{local}"),
-            value.map(str::to_owned),
-        );
         Ok(())
     }
 

@@ -208,6 +208,26 @@ fn placement_edits_of_one_batch_see_each_other() {
 }
 
 #[test]
+fn a_batch_can_return_to_the_first_position() {
+    for file in presentations(&with(TURNED)) {
+        for path in [SHAPE, "/slide[1]/shape[2]"] {
+            let first = [
+                ("x", "1cm"),
+                ("y", "2cm"),
+                ("width", "3cm"),
+                ("height", "4cm"),
+            ];
+            let file = file.apply(&set(path, &first)).unwrap();
+            for (key, value) in first {
+                let steps = [set(path, &[(key, "9cm")]), set(path, &[(key, value)])];
+                let done = file.file().batch(&steps, BatchMode::Atomic).unwrap();
+                check(done.file(), path, key, value);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_mirror_or_turn_odf_cannot_hold_is_skipped_by_name() {
     let skewed = TURNED.replace("rotate (-0.523598775598299)", "skewX (0.2)");
     let frame = "/slide[1]/shape[2]";
