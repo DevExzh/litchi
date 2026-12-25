@@ -9,7 +9,7 @@ use litchi_drawingml::chart::chartex;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{BlobPart, OpcPackage, PackURI, Part as _};
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
 use quick_xml::reader::NsReader;
 
@@ -69,6 +69,21 @@ fn is_relationship_namespace(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(ns) if ns.as_ref() == RELATIONSHIP_NS || ns.as_ref() == STRICT_RELATIONSHIP_NS)
 }
 
+/// The `r:id` values of an element, in document order.
+fn relationship_ids(reader: &NsReader<&[u8]>, element: &BytesStart<'_>) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for attribute in element.checked_attributes().flatten() {
+        let (namespace, name) = reader.resolver().resolve_attribute(attribute.key);
+        if name.as_ref() == b"id" && is_relationship_namespace(&namespace) {
+            let value = attribute
+                .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder())
+                .map_err(|error| invalid(format!("chart relationship id: {error}")))?;
+            ids.push(value.into_owned());
+        }
+    }
+    Ok(ids)
+}
+
 /// Read the chart frames of a drawing part.
 ///
 /// # Errors
@@ -122,20 +137,12 @@ pub fn inventory(xml: &[u8]) -> Result<Inventory> {
                     }
                 }
             }
-            if depth >= 2 && local.as_ref() == b"chart" && in_chart_namespace {
-                for attribute in element.checked_attributes().flatten() {
-                    let (attribute_ns, local_name) =
-                        reader.resolver().resolve_attribute(attribute.key);
-                    if local_name.as_ref() == b"id" && is_relationship_namespace(&attribute_ns) {
-                        let value = attribute
-                            .decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(|error| invalid(format!("chart relationship id: {error}")))?;
-                        anchor_chart = Some(value.into_owned());
-                    }
-                }
+            if depth >= 2
+                && local.as_ref() == b"chart"
+                && in_chart_namespace
+                && let Some(id) = relationship_ids(&reader, element)?.pop()
+            {
+                anchor_chart = Some(id);
             }
             if empty {
                 if depth == 1 {
@@ -557,9 +564,91 @@ pub fn insert(
     Ok(relationship_id)
 }
 
+/// The markup to take out of a drawing with a frame, and whether what stays
+/// still names the frame's relationship.
+///
+/// A chart in a group leaves the other members of the group in place; a
+/// group, or the whole anchor, goes when nothing else is in it.
+fn removal(drawing: &[u8], frame: &Frame) -> Result<(std::ops::Range<usize>, bool)> {
+    use litchi_core::xml::ReaderOrigin;
+    let mut reader = NsReader::from_reader(drawing);
+    let origin = ReaderOrigin::of(drawing);
+    let position = |reader: &NsReader<&[u8]>| {
+        origin
+            .offset(reader.buffer_position())
+            .ok_or_else(|| invalid("worksheet drawing position overflow"))
+    };
+    // The open elements: where each starts and whether it is a group.
+    let mut open: Vec<(usize, bool)> = Vec::new();
+    // The members of the anchor's groups, and those around the chart from the
+    // innermost group outwards.
+    let mut members = Vec::new();
+    let mut around: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut uses = Vec::new();
+    loop {
+        let start = position(&reader)?;
+        let event = reader
+            .read_event()
+            .map_err(|error| invalid(format!("worksheet drawing XML: {error}")))?;
+        let end = position(&reader)?;
+        let (element, empty) = match &event {
+            Event::Start(element) => (element, false),
+            Event::Empty(element) => (element, true),
+            Event::End(_) => {
+                if let Some((begin, _)) = open.pop() {
+                    for member in around.iter_mut().filter(|member| member.start == begin) {
+                        member.end = end;
+                    }
+                }
+                continue;
+            },
+            Event::Eof => break,
+            _ => continue,
+        };
+        let local = element.local_name();
+        let in_group = open.last().is_some_and(|(_, group)| *group);
+        if in_group
+            && frame.anchor.contains(&start)
+            && !matches!(local.as_ref(), b"nvGrpSpPr" | b"grpSpPr" | b"grpSp")
+        {
+            members.push(start);
+        }
+        for id in relationship_ids(&reader, element)? {
+            if id != frame.relationship_id {
+                continue;
+            }
+            uses.push(start);
+            if frame.anchor.contains(&start) {
+                around = open
+                    .windows(2)
+                    .rev()
+                    .filter(|pair| pair[0].1)
+                    .map(|pair| pair[1].0..pair[1].0)
+                    .collect();
+            }
+        }
+        if !empty {
+            open.push((start, local.as_ref() == b"grpSp"));
+        }
+    }
+    let span = around
+        .iter()
+        .enumerate()
+        .find(|(index, member)| {
+            let group = around.get(index + 1).unwrap_or(&frame.anchor);
+            members
+                .iter()
+                .any(|start| group.contains(start) && !member.contains(start))
+        })
+        .map_or_else(|| frame.anchor.clone(), |(_, member)| member.clone());
+    let shared = uses.iter().any(|start| !span.contains(start));
+    Ok((span, shared))
+}
+
 /// Take a frame, its relationship and its chart part out of a package, with
 /// the parts only that chart refers to. The names of the parts taken out go
-/// to `removed`.
+/// to `removed`. The other members of a group stay, and so does a chart part
+/// that another frame of the drawing shows.
 ///
 /// # Errors
 ///
@@ -572,9 +661,13 @@ pub fn detach(
     removed: &mut Vec<PackURI>,
 ) -> Result<()> {
     let part = package.get_part_mut(drawing)?;
+    let (span, shared) = removal(part.blob(), frame)?;
     let mut bytes = part.blob().to_vec();
-    bytes.drain(frame.anchor.clone());
+    bytes.drain(span);
     part.set_blob(bytes);
+    if shared {
+        return Ok(());
+    }
     part.rels_mut().remove(&frame.relationship_id);
     let mut names = vec![chart];
     let mut position = 0;
@@ -600,4 +693,58 @@ pub fn detach(
         names.extend(targets);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Frame, removal};
+
+    /// What is left of an anchor with `content` after its chart `rId1` goes,
+    /// without the root element.
+    fn left(content: &str) -> (String, bool) {
+        let head = concat!(
+            r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#
+        );
+        let anchor = format!("<xdr:twoCellAnchor>{content}</xdr:twoCellAnchor>");
+        let drawing = format!("{head}{anchor}</xdr:wsDr>");
+        let frame = Frame {
+            anchor: head.len()..head.len() + anchor.len(),
+            relationship_id: "rId1".to_owned(),
+        };
+        let (span, shared) = removal(drawing.as_bytes(), &frame).unwrap();
+        let mut text = drawing;
+        text.replace_range(span, "");
+        let text = text.strip_prefix(head).unwrap();
+        (text.strip_suffix("</xdr:wsDr>").unwrap().to_owned(), shared)
+    }
+
+    #[test]
+    fn a_chart_leaves_the_other_members_of_its_group() {
+        let chart = r#"<xdr:graphicFrame><c r:id="rId1"/></xdr:graphicFrame>"#;
+        let other = r#"<xdr:graphicFrame><c r:id="rId2"/></xdr:graphicFrame>"#;
+        let choice = format!("<Alternate><Choice>{chart}</Choice><Fallback/></Alternate>");
+        let shape = "<xdr:sp/>";
+        let group = |members: &str| format!("<xdr:grpSp><xdr:grpSpPr/>{members}</xdr:grpSp>");
+        let anchor = |inner: &str| format!("<xdr:twoCellAnchor>{inner}</xdr:twoCellAnchor>");
+        for (before, after) in [
+            (chart.to_owned(), None),
+            (group(chart), None),
+            (group(&group(chart)), None),
+            (group(&format!("{chart}{shape}")), Some(group(shape))),
+            (group(&format!("{other}{chart}")), Some(group(other))),
+            (group(&format!("{shape}{choice}")), Some(group(shape))),
+            // An inner group with nothing else in it goes with the chart.
+            (group(&(group(chart) + shape)), Some(group(shape))),
+            (
+                group(&(group(&format!("{shape}{chart}")) + shape)),
+                Some(group(&(group(shape) + shape))),
+            ),
+        ] {
+            let expected = after.map_or_else(String::new, |inner| anchor(&inner));
+            assert_eq!(left(&before), (expected, false), "{before}");
+        }
+        // The same relationship named once more keeps its part.
+        assert!(left(&group(&format!("{chart}{shape}{chart}"))).1);
+    }
 }
