@@ -283,9 +283,17 @@ pub(crate) struct Cells {
     /// provide the native value used by the cancellation proof. Ordinary
     /// unsigned runs keep the historical index-only path.
     bodies: Option<Vec<CapturedRow>>,
+    /// Whether the table's markup fills something with an image.
+    images: std::sync::OnceLock<bool>,
 }
 
 impl Cells {
+    /// Whether `xml`, the markup of this table, holds an image: looked up
+    /// once for all of its cells.
+    fn hold_image(&self, xml: &[u8]) -> bool {
+        *self.images.get_or_init(|| text::holds_image(xml))
+    }
+
     fn capture_charge(&self) -> usize {
         let Some(rows) = &self.bodies else {
             return 0;
@@ -1587,7 +1595,8 @@ fn story_plan(
                 && !file.edits_eagerly()
                 && let Some(scene) = cached.scene.as_ref()
                 && let Ok(Some(table)) = scene.shape(Position::new(frame))
-                && values.edits_images(table.view().xml().map_err(native_error)?)
+                && let xml = table.view().xml().map_err(native_error)?
+                && values.edits_images_of(|| cells.hold_image(xml))
             {
                 return Ok(None);
             }
@@ -1884,7 +1893,11 @@ fn read_cells(
     } else {
         None
     };
-    Ok(Some(Arc::new(Cells { index, bodies })))
+    Ok(Some(Arc::new(Cells {
+        index,
+        bodies,
+        images: Default::default(),
+    })))
 }
 
 fn body_capture_charge(body: &litchi_drawingml::text::body::Body) -> usize {

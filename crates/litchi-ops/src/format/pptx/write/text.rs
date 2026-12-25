@@ -39,6 +39,11 @@ pub(super) enum TextKind {
     Cell,
 }
 
+/// Whether the markup of a shape or table fills something with an image.
+pub(super) fn holds_image(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b"blipFill").is_some()
+}
+
 fn kind_of(name: &str) -> Option<TextKind> {
     if name.eq_ignore_ascii_case("paragraph") || name.eq_ignore_ascii_case("p") {
         Some(TextKind::Paragraph)
@@ -272,12 +277,18 @@ impl TextValues {
     /// parts: it assigns a picture fill, or its fill replaces the one in
     /// the shape `xml`.
     pub(in crate::format::pptx) fn edits_images(&self, xml: &[u8]) -> bool {
+        self.edits_images_of(|| holds_image(xml))
+    }
+
+    /// [`Self::edits_images`], for a target that knows whether its markup
+    /// holds an image.
+    pub(super) fn edits_images_of(&self, holds_image: impl FnOnce() -> bool) -> bool {
         let paints = self.fill.is_some()
             || self.shape_fill.is_some()
             || self.style.as_ref().is_some_and(|style| {
                 style.value.gradient.is_some() || style.value.pattern.is_some()
             });
-        self.picture.is_some() || (paints && memchr::memmem::find(xml, b"blipFill").is_some())
+        self.picture.is_some() || (paints && holds_image())
     }
 
     pub(super) fn assigns_cell_fill(&self) -> bool {
@@ -1680,7 +1691,7 @@ impl Pptx {
                     continue;
                 };
                 let xml = shape.view().xml().map_err(super::native_error)?;
-                if memchr::memmem::find(xml, b"blipFill").is_some() {
+                if holds_image(xml) {
                     return Ok(true);
                 }
             }
