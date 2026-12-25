@@ -524,6 +524,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
@@ -881,6 +882,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.
 - Conditional formats with several areas keep their cells through XLSB, XLS and ODS conversions, moved XLSX tables keep column names and header cells equal, XLSX scatter and bubble charts take their X values from the first column of `dataRange`, LibreOffice reads formulas in ODS files that litchi creates, and editing an ODF 1.2 file that an older litchi rewrote makes LibreOffice open it again.
 - An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
