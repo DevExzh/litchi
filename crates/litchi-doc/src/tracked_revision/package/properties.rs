@@ -129,6 +129,7 @@ impl RevisionEditor {
         let saved_selection = self.saved_selection_splice(at, at, added)?;
         let paragraph = self.paragraph_papx_of_text(at);
         let mut candidate = self.clone();
+        let appending = candidate.begin_append()?;
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
         let fc = u32::try_from(fc).map_err(|_error| corrupted("inserted text FC exceeds u32"))?;
@@ -165,10 +166,12 @@ impl RevisionEditor {
                 insert_entry(table, *cp, record)?;
             }
         }
-        candidate.rewrite_chpx()?;
-        if let Some(paragraph) = paragraph {
-            candidate.cover_appended_text(fc as usize, cursor as usize, paragraph)?;
-        }
+        let covered = paragraph.map(|mut run| {
+            run.start = fc;
+            run.end = cursor;
+            run
+        });
+        candidate.finish_append(appending, covered.into_iter().collect())?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
