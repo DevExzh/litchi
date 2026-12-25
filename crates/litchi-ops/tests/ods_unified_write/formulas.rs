@@ -135,14 +135,44 @@ fn an_exclamation_mark_after_a_named_range_is_an_intersection() {
             "RowTwo!ColB",
             "SUM(RowTwo![.B1:.B3])",
             "B2!A1:C3",
-            "[$b2.A1:.C3]",
+            "[$B2.A1:.C3]",
             "[$B2.$A$1]",
             "RowTwo!B1:B3",
-            "[$'RowTwo'.B1:.B3]",
+            "[$'rowtwo'.B1:.B3]",
             "Other!B1",
         ] {
             let stored = format!("table:formula=\"of:={stored}\"");
             assert_eq!(saved.matches(&stored).count(), 1, "{stored} in {saved}");
         }
     }
+}
+
+#[test]
+fn a_reference_spells_the_sheet_as_the_workbook_does() {
+    let mut file = litchi_ops::create(FileFormat::Ods).must();
+    for name in ["Straße", "Übersicht", "Data", "It's", "a.b"] {
+        let sheet = litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), name);
+        file = file.add("/", sheet).must().file;
+    }
+    for (written, stored) in [
+        ("STRASSE!A1", "[$Straße.A1]"),
+        ("U\u{308}bersicht!A1", "[$Übersicht.A1]"),
+        ("$data!A1+DATA!B2", "[$Data.A1]+[$Data.B2]"),
+        ("'IT''S'!A1", "[$'It''s'.A1]"),
+        ("A.B!A1", "[$'a.b'.A1]"),
+        ("'Gone'!A1", "[$'Gone'.A1]"),
+    ] {
+        let saved = content_xml(&formula(&file, written)).replace("&apos;", "'");
+        assert!(
+            saved.contains(&format!("table:formula=\"of:={stored}\"")),
+            "{written}: {saved}"
+        );
+    }
+    // The next snapshot knows the new name, and no longer the old one.
+    let file = formula(&file, "Data!A1");
+    let file = file
+        .set("/Data", props! {Key::wire("name") => "Numbers"})
+        .must();
+    let saved = content_xml(&formula(&file, "Data!A1+numbers!A1"));
+    assert!(saved.contains("of:=Data!A1+[$Numbers.A1]"), "{saved}");
 }
