@@ -6,6 +6,8 @@ use crate::transaction::SemanticLimits;
 use litchi_doc::body_text::CharacterEffect;
 
 pub(super) mod lists;
+pub(super) mod marks;
+pub(super) mod runs;
 
 pub(super) fn settings(out: &mut Out, source: &doc::Doc) {
     let (document, skipped) = doc::replay_document(source);

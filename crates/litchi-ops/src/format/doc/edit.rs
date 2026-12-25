@@ -17,13 +17,16 @@
 
 mod assignment;
 pub(crate) mod decoration;
+pub(crate) mod headers;
 pub(super) mod lists;
+pub(super) mod notes;
 pub(crate) mod numbering;
 mod run;
 pub(super) mod story;
+pub(super) mod story_text;
 mod style;
-pub(super) use run::color;
 use run::{Format, fill};
+pub(super) use run::{color, unsupported as unsupported_property};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -1329,6 +1332,15 @@ impl Doc {
                 && node.kind_name().eq_ignore_ascii_case("style")
             {
                 return self.add_style(&node, limits);
+            }
+            if let Some(added) = self.add_header(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_note(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_story_text(&parent, &node, limits)? {
+                return Ok(added);
             }
             if let Some(added) = self.add_mark(&parent, &node, limits)? {
                 return Ok(added);

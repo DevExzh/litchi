@@ -323,6 +323,10 @@
           "pathSegment": "tab"
         },
         {
+          "element": "break",
+          "pathSegment": "break"
+        },
+        {
           "element": "equation",
           "pathSegment": "equation"
         },
@@ -1986,11 +1990,11 @@
       "element": "header",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2006,8 +2010,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2017,9 +2021,135 @@
             "even",
             "first"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "valueAliases": {
+            "pagenum": "page",
+            "pagenumber": "page"
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2035,11 +2165,11 @@
       "element": "footer",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2055,8 +2185,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "type": {
@@ -2066,9 +2196,135 @@
             "even",
             "first"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "words",
+            "double",
+            "thick",
+            "dotted",
+            "dottedHeavy",
+            "dash",
+            "dashedHeavy",
+            "dashLong",
+            "dashLongHeavy",
+            "dotDash",
+            "dashDotHeavy",
+            "dotDotDash",
+            "dashDotDotHeavy",
+            "wave",
+            "wavyHeavy",
+            "wavyDouble"
+          ],
+          "valueAliases": {
+            "0": "none",
+            "1": "single",
+            "dashdot": "dotDash",
+            "dashdotdot": "dotDotDash",
+            "dashed": "dash",
+            "dashheavy": "dashedHeavy",
+            "dotdashheavy": "dashDotHeavy",
+            "dotdotdashheavy": "dashDotDotHeavy",
+            "dotted-heavy": "dottedHeavy",
+            "dotted_heavy": "dottedHeavy",
+            "doublewave": "wavyDouble",
+            "false": "none",
+            "longdash": "dashLong",
+            "longdashheavy": "dashLongHeavy",
+            "true": "single",
+            "wavedouble": "wavyDouble",
+            "waveheavy": "wavyHeavy",
+            "wavy": "wave",
+            "word": "words"
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "valueAliases": {
+            "pagenum": "page",
+            "pagenumber": "page"
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2084,11 +2340,11 @@
       "element": "footnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2104,8 +2360,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "number": {
@@ -2116,26 +2372,26 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2195,38 +2451,66 @@
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "size.cs": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
           "set": true,
           "get": false
         }
@@ -2244,11 +2528,11 @@
       "element": "endnote",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -2264,8 +2548,8 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "number": {
@@ -2276,26 +2560,26 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2355,38 +2639,66 @@
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "bold.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "italic.cs": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         },
         "size.cs": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
           "set": true,
           "get": false
         }
@@ -5407,33 +5719,33 @@
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "size": {
           "type": "font-size",
           "unit": "pt",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
         "color": {
           "type": "color",
           "colorContext": "word",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -5480,7 +5792,7 @@
             "wavy": "wave",
             "word": "words"
           },
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -5492,7 +5804,7 @@
         },
         "rStyle": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -5557,11 +5869,11 @@
       "element": "field",
       "parent": "document",
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -5571,19 +5883,26 @@
       "properties": {
         "fieldType": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "type"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "instruction": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "aliases": [
+            "instr",
+            "code"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         },
         "fldLock": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -5592,6 +5911,94 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "aliases": [
+            "fieldName",
+            "bookmark",
+            "bookmarkName",
+            "styleName",
+            "propertyName"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "aliases": [
+            "identifier"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "hyperlink": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "expression": {
+          "type": "string",
+          "aliases": [
+            "condition"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "trueText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "falseText": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "vertAlign": {
+          "type": "enum",
+          "values": [
+            "baseline",
+            "superscript",
+            "subscript"
+          ],
+          "valueAliases": {
+            "sub": "subscript",
+            "super": "superscript"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -5610,11 +6017,11 @@
         "tableofcontents"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -5624,21 +6031,27 @@
       "properties": {
         "levels": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hyperlinks": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "pageNumbers": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -6206,6 +6619,60 @@
           "add": true,
           "set": true,
           "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
+      "element": "break",
+      "parent": "paragraph",
+      "elementAliases": [
+        "br",
+        "pagebreak"
+      ],
+      "operations": {
+        "add": true,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": true
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
