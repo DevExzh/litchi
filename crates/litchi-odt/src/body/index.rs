@@ -34,6 +34,7 @@ enum Open {
 }
 
 struct Builder<'x> {
+    masters: bool,
     xml: &'x str,
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
@@ -51,12 +52,19 @@ struct Builder<'x> {
 }
 
 pub(super) fn build(content: &str, styles: Option<&str>) -> Result<Tree> {
+    build_part(content, styles, false)
+}
+
+// The two parts have independent automatic style namespaces. Both inherit
+// common styles from styles.xml.
+pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> Result<Tree> {
     if u32::try_from(content.len()).is_err() {
         return Err(Error::InvalidFormat(
             "ODT content.xml exceeds the body index's 4 GiB address space".to_string(),
         ));
     }
     let mut builder = Builder {
+        masters,
         xml: content,
         prefixes: Prefixes::styles(content),
         nodes: Vec::new(),
@@ -362,9 +370,15 @@ impl Builder<'_> {
                 self.body_start = Some(start);
                 Open::Plain
             },
-            (Ns::Office, b"text")
-                if self.stack.len() == 2 && self.nodes.is_empty() && self.body_start.is_some() =>
+            (Ns::Office, name)
+                if self.nodes.is_empty()
+                    && if self.masters {
+                        name == b"master-styles" && self.stack.len() == 1
+                    } else {
+                        name == b"text" && self.stack.len() == 2 && self.body_start.is_some()
+                    } =>
             {
+                self.body_start.get_or_insert(start);
                 let close = if empty { end } else { NONE };
                 self.nodes.push(NodeData {
                     kind: Kind::Body,

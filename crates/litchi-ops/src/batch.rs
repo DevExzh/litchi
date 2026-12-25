@@ -18,6 +18,8 @@ mod dump;
 mod execute;
 pub use decode::{Error, SourceLimitKind, SourceLimits, SourceLimitsBuilder, from_bytes};
 pub use dump::Dump;
+#[cfg(feature = "odt")]
+pub(crate) use dump::break_lines;
 pub(crate) use dump::support as dump_support;
 pub use execute::{Applied, BatchCommit, BatchOp, ItemResult};
 #[cfg(feature = "doc")]
