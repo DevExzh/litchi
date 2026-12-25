@@ -550,6 +550,15 @@ impl<'x> Builder<'x> {
         let frame = if is_drawingml(namespace) {
             self.note_unmodeled_attributes(element, local)?;
             self.check_singleton(local)?;
+            if matches!(local, b"gradFill" | b"ln")
+                && matches!(self.frames.last(), Some(Frame::RunProperties(_)))
+                && let Some(pending) = self.pending.as_mut()
+            {
+                pending
+                    .paint
+                    .get_or_insert_default()
+                    .read(&self.document[span.start..], resolver);
+            }
             self.open(local, element, resolver, decoder, &span)
                 .map_err(redact)?
         } else {

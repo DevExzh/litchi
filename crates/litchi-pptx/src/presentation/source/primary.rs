@@ -498,7 +498,11 @@ impl Package {
 
     /// Serialize with exact no-op and raw-copy preservation of untouched members.
     pub fn write_to(&self, mut writer: impl Write) -> Result<()> {
-        if let Some(result) = self.write_deferred(&mut writer) {
+        self.write_body(&mut writer)
+    }
+
+    fn write_body(&self, writer: &mut dyn Write) -> Result<()> {
+        if let Some(result) = self.write_deferred(writer) {
             return result;
         }
         self.check()?;
@@ -2617,6 +2621,31 @@ impl Edit {
         surface: SlideEditSurface,
         reserve: impl FnOnce(&Package, &SourceBackedSlideSnapshot) -> Result<Option<Reservation>>,
         stage: impl FnOnce(&mut super::SourceBackedSlideEdit) -> Result<usize>,
+    ) -> Result<usize> {
+        let (mut reserve, mut stage) = (Some(reserve), Some(stage));
+        self.stage_slide_edit_once(
+            logical,
+            surface,
+            &mut |package, snapshot| {
+                reserve
+                    .take()
+                    .map_or(Ok(None), |reserve| reserve(package, snapshot))
+            },
+            &mut |edit| stage.take().map_or(Ok(0), |stage| stage(edit)),
+        )
+    }
+
+    /// [`Self::stage_slide_edit`] for any kind of edit. Calls `reserve` and
+    /// `stage` once each.
+    fn stage_slide_edit_once(
+        &mut self,
+        logical: Position,
+        surface: SlideEditSurface,
+        reserve: &mut dyn FnMut(
+            &Package,
+            &SourceBackedSlideSnapshot,
+        ) -> Result<Option<Reservation>>,
+        stage: &mut dyn FnMut(&mut super::SourceBackedSlideEdit) -> Result<usize>,
     ) -> Result<usize> {
         let shape_removals = self.shape_removals || matches!(surface, SlideEditSurface::Expanded);
         self.working.check()?;

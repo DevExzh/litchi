@@ -54,13 +54,13 @@ pub(super) fn matches_report(node: &Node<'_>, name: &str, wanted: &crate::PropVa
     } else if spec.name == "tabs" {
         &[b"p", b"pPr", b"tabLst", b"tab"]
     } else if crate::format::pptx::spec::RUN_WRITE_TABLE
-        .resolve(spec.name)
-        .is_ok()
+        .lookup(spec.name)
+        .is_some()
     {
         &[b"p", b"r", b"br", b"fld", b"rPr", b"endParaRPr"]
     } else if crate::format::pptx::spec::PARAGRAPH_WRITE_TABLE
-        .resolve(spec.name)
-        .is_ok()
+        .lookup(spec.name)
+        .is_some()
     {
         &[b"p", b"pPr"]
     } else {
@@ -192,8 +192,7 @@ fn decoded_paragraphs_report(
 ) -> bool {
     use crate::format::pptx::spec::{PARAGRAPH_WRITE_TABLE, ParagraphKey};
     let Some(key) = PARAGRAPH_WRITE_TABLE
-        .resolve(name)
-        .ok()
+        .lookup(name)
         .and_then(|(index, _)| ParagraphKey::at(index))
     else {
         return false;

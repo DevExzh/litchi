@@ -20,7 +20,7 @@ impl Index<'_> {
     /// empty child list is invalid. The main sequence and the root go as a
     /// whole, but stay for the effects that are about to be added.
     #[inline(never)]
-    fn remove_empty(&self, drop: &mut [bool], adding: bool) {
+    pub(super) fn remove_empty(&self, drop: &mut [bool], adding: bool) {
         for i in (1..self.tags.len()).rev() {
             let t = self.tag(i);
             if t.name != b"p:childTnLst" || !self.all_dropped(drop, i) {
@@ -153,6 +153,31 @@ impl Index<'_> {
         }
     }
 
+    /// Whether the whole tree is gone once its time nodes are. Builds without
+    /// any time node have nothing to build. Other content of the timing
+    /// element stays in the slide.
+    pub(super) fn drop_timing(&self, drop: &mut [bool]) -> bool {
+        let Ok(list) = self.child(1, b"p:tnLst") else {
+            return false;
+        };
+        if !self.all_dropped(drop, list) {
+            return false;
+        }
+        for i in self.children(1) {
+            drop[i] |= matches!(self.tag(i).name, b"p:tnLst" | b"p:bldLst");
+        }
+        self.all_dropped(drop, 1)
+    }
+
+    /// Whether `p` runs a command, which only an edit of the playback of
+    /// `media` may move.
+    fn is_command(&self, p: &Playback, media: bool) -> bool {
+        match p.timing.effect.preset_class() {
+            "mediacall" => !media,
+            class => class == "verb",
+        }
+    }
+
     pub(super) fn splice(
         &self,
         old: &[Playback],
@@ -160,6 +185,7 @@ impl Index<'_> {
         added: &[Playback],
         all: &[Playback],
         limit: usize,
+        media: bool,
     ) -> Plan<Vec<u8>> {
         if self.effects.len() != old.len() {
             return Err(Issue::Structure);
@@ -177,7 +203,7 @@ impl Index<'_> {
             let keep = next.next_if(|q| q.timing.order == p.timing.order);
             if keep != Some(p)
                 && (!self.in_main(i)
-                    || matches!(p.timing.effect.preset_class(), "mediacall" | "verb")
+                    || self.is_command(p, media)
                     || self.tag(self.tag(i).parent).name != b"p:par")
             {
                 return Err(Issue::Structure);
@@ -240,24 +266,15 @@ impl Index<'_> {
         }
         self.remove_empty(&mut drop, !added.is_empty());
         self.builds(&mut edits, &mut drop, old, kept, added)?;
-        if let Ok(list) = self.child(1, b"p:tnLst")
-            && self.all_dropped(&drop, list)
-        {
-            // Builds without any time node have nothing to build. Other
-            // content of the timing element stays in the slide.
-            for i in self.children(1) {
-                drop[i] |= matches!(self.tag(i).name, b"p:tnLst" | b"p:bldLst");
-            }
-            if self.all_dropped(&drop, 1) {
-                return Ok(Vec::new());
-            }
+        if self.drop_timing(&mut drop) {
+            return Ok(Vec::new());
         }
         if !added.is_empty() {
             self.extend(&mut edits, added, last, start..end, id, limit)?;
         }
         let patched = self.write(edits, &drop, limit)?;
         let out = if regroup {
-            Self::regroup(&patched, all, limit).map_err(|_| Issue::Trigger)?
+            Self::regroup(&patched, all, limit, media).map_err(|_| Issue::Trigger)?
         } else {
             patched
         };
@@ -271,7 +288,7 @@ impl Index<'_> {
 
     /// The tree with its edits, without the dropped elements.
     #[inline(never)]
-    fn write(&self, mut edits: Edits, drop: &[bool], limit: usize) -> Plan<Vec<u8>> {
+    pub(super) fn write(&self, mut edits: Edits, drop: &[bool], limit: usize) -> Plan<Vec<u8>> {
         // The plan follows the document except within an effect and for the
         // few insertions at the end, so that hardly anything moves.
         for i in 1..edits.len() {
@@ -314,7 +331,7 @@ impl Index<'_> {
     }
 
     #[inline(never)]
-    fn regroup(patched: &[u8], all: &[Playback], limit: usize) -> Plan<Vec<u8>> {
+    fn regroup(patched: &[u8], all: &[Playback], limit: usize, media: bool) -> Plan<Vec<u8>> {
         let ix = Index::read(patched)?;
         let list = ix.child(ix.main, b"p:childTnLst")?;
         let main_id = number(ix.attr(ix.main, b"id").ok_or(Issue::Structure)?)?;
@@ -326,9 +343,7 @@ impl Index<'_> {
                 continue;
             }
             let par = ix.tag(i).parent;
-            if ix.ancestor(i, 8) != list
-                || ix.tag(par).name != b"p:par"
-                || matches!(p.timing.effect.preset_class(), "mediacall" | "verb")
+            if ix.ancestor(i, 8) != list || ix.tag(par).name != b"p:par" || ix.is_command(p, media)
             {
                 return Err(Issue::Structure);
             }

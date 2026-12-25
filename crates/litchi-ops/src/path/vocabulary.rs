@@ -69,6 +69,17 @@ impl Case {
     }
 }
 
+/// The form of a name that is equal for all names [`Case::Caseless`] matches.
+#[cfg(any(feature = "ods", feature = "xlsb"))]
+#[inline(never)]
+pub(crate) fn caseless_key(name: &str) -> String {
+    if name.is_ascii() {
+        name.to_ascii_lowercase()
+    } else {
+        name.nfd().default_case_fold().nfd().collect()
+    }
+}
+
 /// A stable-identity key an element accepts as `[@key=value]`, with
 /// the rule its values compare by. Keys themselves match ASCII
 /// case-insensitively (`@PARAID` is `@paraId`).

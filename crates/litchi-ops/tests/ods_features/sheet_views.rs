@@ -1,10 +1,6 @@
 //! Calc keeps worksheet views by name, including in a flat document.
 use super::{File, Must, part, prop, reopen};
-use litchi_ops::{
-    BatchItem, BatchMode, Code, Key, Placement, Props,
-    batch::{Options, Unsupported},
-    props,
-};
+use litchi_ops::{BatchItem, Code, Key, Placement, props};
 
 const NS: &str = concat!(
     r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
@@ -152,36 +148,20 @@ fn a_common_style_map_tracks_the_data_sheet() {
 }
 
 #[test]
-fn conflicting_view_does_not_swallow_a_sibling_property() {
+fn a_view_record_without_a_sheet_does_not_stop_a_rename() {
     for flat in [false, true] {
         let file = sample(flat, false, "");
-        for props in [
-            [("NaMe", "Unused"), ("printArea", "A1:B4")],
-            [("printArea", "A1:B4"), ("NaMe", "Unused")],
-        ] {
-            let mut item = BatchItem::new("set");
-            item.path = Some("/Data".into());
-            item.props = Some(Props::from_wire(props));
-            let err = file.apply(&item).unwrap_err();
-            assert_eq!(err.code(), Code::UnsupportedProperty);
-            assert_eq!(err.property_wire(), Some("NaMe"));
-            assert!(err.message().contains("Calc settings"));
-            let options = Options::new().unsupported(Unsupported::Warn);
-            let one = file.apply_with(&item, &options).must();
-            assert_eq!(one.value().warnings[0].property_wire(), Some("NaMe"));
-            assert_eq!(
-                prop(one.file(), "/Data", "printArea").as_deref(),
-                Some("A1:B4")
-            );
-            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
-                let change = file.batch_with([&item], &options.mode(mode)).must();
-                assert_eq!(
-                    prop(change.file(), "/Data", "printArea").as_deref(),
-                    Some("A1:B4")
-                );
-                assert_eq!(prop(change.file(), "/Other", "zoom").as_deref(), Some("90"));
-            }
-        }
+        let before = file.to_bytes().must();
+        let commit = file
+            .edit(|tx| tx.set("/Data", props! {Key::wire("name")=>"Unused"}))
+            .must();
+        check(&reopen(commit.file(), true), "/Unused");
+        let settings = xml(commit.file(), flat, "settings.xml");
+        let records = settings.matches(r#"config-item-map-entry config:name="Unused""#);
+        // One view and one script record.
+        assert_eq!(records.count(), 2, "{settings}");
+        let undone = commit.patch().inverse().apply(commit.file()).must();
+        assert_eq!(undone.to_bytes().must(), before);
     }
 }
 

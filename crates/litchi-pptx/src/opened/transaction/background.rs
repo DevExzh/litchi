@@ -1,12 +1,9 @@
 //! Shared background edits of slide, master and layout parts.
 
 use litchi_core::Position;
-use litchi_opc::{BlobPart, PackURI, constants::content_type as ct};
+use litchi_opc::{PackURI, constants::content_type as ct};
 
-use super::{
-    Edit, available_transfer_name, conformance_image_relationship, conformance_namespaces, invalid,
-    transfer_reservations,
-};
+use super::{Edit, conformance_image_relationship, conformance_namespaces, invalid};
 use crate::backgrounds::{BackgroundColor, GradientType, PictureStyle, SlideBackground};
 use crate::{Error, Result, media_parts::Conformance};
 
@@ -130,30 +127,11 @@ impl Edit {
             if crate::ImageFormat::detect_from_bytes(data).as_ref() != Some(format) {
                 return Err(invalid("invalid background image format"));
             }
-            let mut existing = None;
-            for part in self.working.iter_parts() {
-                if part.content_type() == format.mime_type()
-                    && part.partname().as_str().starts_with("/ppt/media/")
-                    && part.payload_len()? == data.len()
-                    && self.working.get_part(part.partname())?.blob() == data
-                {
-                    existing = Some(part.partname().clone());
-                    break;
-                }
-            }
-            let name = if let Some(name) = existing {
-                name
-            } else {
-                let preferred = PackURI::new(format!("/ppt/media/image1.{}", format.extension()))?;
-                let name = available_transfer_name(&preferred, &transfer_reservations(&candidate))?;
-                candidate.try_add_part(Box::new(BlobPart::new(
-                    name.clone(),
-                    format.mime_type().to_owned(),
-                    data.to_vec(),
-                )))?;
-                name
-            };
-            Some(name)
+            Some(super::picture_fill::embed_image(
+                &mut candidate,
+                data,
+                format,
+            )?)
         } else {
             None
         };
@@ -192,20 +170,13 @@ impl Edit {
                 if change.paint.is_some()
                     && memchr::memmem::find(owner.blob(), b"blipFill").is_some()
                 {
-                    use litchi_opc::constants::relationship_type::{IMAGE, STRICT_IMAGE};
-                    let before = super::shape_relationship_ids(owner.blob(), owner.rels())?;
-                    let after = super::shape_relationship_ids(&next, owner.rels())?;
-                    for id in before.difference(&after) {
-                        if owner
-                            .rels()
-                            .get(id)
-                            .is_some_and(|r| matches!(r.reltype(), IMAGE | STRICT_IMAGE))
-                            && let Some(rel) = owner.rels_mut().remove(id)
-                            && !rel.is_external()
-                        {
-                            removed.push(rel.target_partname()?);
-                        }
-                    }
+                    let before = owner.blob_arc();
+                    removed.extend(super::picture_fill::retire_images(
+                        owner,
+                        &before,
+                        &next,
+                        &mut std::iter::empty(),
+                    )?);
                 }
                 owner.set_blob(next);
                 changed = true;

@@ -162,8 +162,12 @@ impl Table {
 }
 
 /// Complete blank and repeated headings without taking a later heading's text.
+///
+/// # Errors
+/// Refuses a heading of more than 255 characters.
+#[doc(hidden)]
 #[cold]
-fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
+pub fn complete_columns(columns: &mut [(String, Option<Function>)]) -> Result<()> {
     // The next suffix of a heading, or zero before its first column.
     let mut suffixes: HashMap<String, usize> = HashMap::new();
     for (name, _) in &*columns {
@@ -259,6 +263,30 @@ fn editable(xml: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Make a cell hold the name of its column; tells whether it did not before.
+#[cold]
+fn write_heading(
+    grid: &crate::Worksheet,
+    target: &mut crate::workbook::edit::Sheet<'_>,
+    at: Address,
+    name: &str,
+) -> Result<bool> {
+    match grid.cell(at)?.stored() {
+        // Rich text that already matches keeps its runs.
+        Some(crate::Cell::Value(crate::Value::Text(text))) if text.as_str() == name => {
+            return Ok(false);
+        },
+        Some(crate::Cell::Formula(formula)) if formula.cached().is_none() => {
+            return Err(Error::Unsupported {
+                feature: "a table heading with a formula that has no stored result",
+            });
+        },
+        _ => {},
+    }
+    target.set(at, crate::Content::from(name))?;
+    Ok(true)
+}
+
 impl Package {
     /// Create a worksheet table, assigning its identifiers and completing blank
     /// and duplicate headings. A totals row is added below the supplied range.
@@ -315,19 +343,7 @@ impl Package {
             let col = left + i as u32;
             if table.header {
                 let at = Address::at(first, col)?;
-                match grid.cell(at)?.stored() {
-                    // Rich text that already matches keeps its runs.
-                    Some(crate::Cell::Value(crate::Value::Text(text))) if text.as_str() == name => {
-                    },
-                    Some(crate::Cell::Formula(formula)) if formula.cached().is_none() => {
-                        return Err(Error::Unsupported {
-                            feature: "a table heading with a formula that has no stored result",
-                        });
-                    },
-                    _ => {
-                        ws.set(at, crate::Content::from(name.as_str()))?;
-                    },
-                }
+                write_heading(&grid, &mut ws, at, name)?;
             }
             let Some(function) = function.filter(|_| table.total) else {
                 continue;
@@ -388,6 +404,52 @@ impl Package {
         })?;
         edit.set_table_style(sheet, index, &table.style)?;
         Ok((index, edit.commit()?))
+    }
+}
+
+impl Package {
+    /// Name the columns of a table with a visible header row, by its
+    /// zero-based worksheet and table positions, and write the names into the
+    /// header cells from `start` on. Returns the package, the bytes its undo
+    /// keeps and whether anything changed.
+    ///
+    /// # Errors
+    /// Refuses empty and equal names and a column that a formula uses.
+    #[doc(hidden)]
+    #[cold]
+    pub fn name_table_columns(
+        &self,
+        (sheet, table): (usize, usize),
+        start: Address,
+        names: &[(String, Option<Function>)],
+        options: impl Fn() -> EditOptions,
+    ) -> Result<(Package, usize, bool)> {
+        let mut edit = self.edit_worksheet_settings(options())?;
+        let uri = edit.table_uri(sheet, table)?;
+        let part = crate::workbook::edit::rename_headings(self.workbook_ref(), sheet, &uri, names)?;
+        let mut changed = part.is_some();
+        if let Some(part) = part {
+            edit.staged.replace_blob(&uri, part)?;
+        }
+        let named = edit.commit()?;
+        let mut size = named.patch().retained_bytes();
+        let mut package = named.into_package();
+        let missing = || invalid("missing table worksheet");
+        let grid = self.workbook_ref().sheet(sheet)?.ok_or_else(missing)?;
+        let mut cells = package.edit_with_options(options())?;
+        let mut target = cells.sheet(sheet)?.ok_or_else(missing)?;
+        let mut written = false;
+        for (column, (name, _)) in (start.column().get()..).zip(names) {
+            let at = Address::at(start.row().get(), column)?;
+            written |= write_heading(&grid, &mut target, at, name)?;
+        }
+        if written {
+            let cells = cells.commit()?;
+            size = size.saturating_add(cells.patch().retained_bytes());
+            package = cells.into_package();
+            changed = true;
+        }
+        Ok((package, size, changed))
     }
 }
 

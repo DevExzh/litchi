@@ -250,6 +250,12 @@ colors and an angle.
 | `glow` | `4472C4-8-75` | Color, radius in points and opacity in percent. A color alone uses 8 points and 75 percent. `true` uses the example color. |
 | `softEdge` | `2pt` | A nonnegative radius. Bare numbers are points. |
 | `reflection` | `half` | `tight` (also `true`), `half` and `full` end the fade at 50, 75 and 100 percent. |
+| `bevel`, `bevelBottom` | `softRound-6-4` | Preset, width and height in points. A preset alone uses 6 points, and a width alone also sets the height. Some presets are `circle`, `relaxedInset`, `slope`, `angle`, `softRound` and `convex`. |
+| `depth` | `12` | Extrusion in points. `0` or `none` removes it. |
+| `material` | `metal` | A preset such as `plastic`, `matte`, `metal`, `clear` or `darkEdge`. |
+| `lighting` | `threePt` | A light rig such as `threePt`, `balanced`, `soft`, `harsh` or `sunset`. PowerPoint draws bevels, depth and materials only with a light rig, which Litchi does not add for you. |
+| `image` | `photo.png` | A path or base64 data URI. The picture replaces the fill and stretches to the shape. Equal pictures share one stored image. Reads return `true`, which keeps the current picture when set. |
+| `fillRect`, `srcRect` | `10000,0,10000,0` | Left, top, right and bottom in thousandths of a percent: where the picture lies in the shape, and which part of the picture is used. |
 
 For explicit gradient positions, give each stop a percentage as in
 `FF0000@0,00FF00@30,0000FF@100,angle=90deg`. Each fill replaces the previous
@@ -263,6 +269,42 @@ list. Clearing a local shadow leaves other local effects alone.
 `shadow=none` does not turn off an inherited shadow. By contrast, `fill=none`
 explicitly suppresses the fill. When a direct paint or effect cannot be
 represented by these properties, `dump` warns once for the affected slide.
+A picture fill is one of them.
+
+A `picture` also takes `shadow` and `glow`. A table cell takes `opacity` for
+the color or gradient it is filled with, `bevel`, and `image`.
+
+## PPTX text fills, outlines and warps
+
+Set these on a shape or run. A paragraph or table cell takes the outline and
+the position. On all but a run they apply to every run inside.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `textFill` | `FF0000-0000FF-45` | A color, a linear gradient in either form of a shape gradient, or `none` for hollow text. |
+| `textOutline` | `0.5pt:FF0000` | Width and color, or one of them. Set `textOutline.width` and `textOutline.color` to change one alone. |
+| `superscript`, `subscript` | `true` | Raise or lower the text. `baseline` takes an exact percentage. |
+| `textWarp` | `wave1` | A WordArt preset for the text of a shape, with or without the `text` prefix. |
+
+Speaker notes at `/slide[1]/notes` take `text`, `direction` (`ltr` or `rtl`)
+and `lang`, which apply to all of the notes. Read them back on the paragraphs
+and runs of the notes, such as `/slide[1]/notes/paragraph[1]`.
+
+## Audio and video in PPTX
+
+Add a `video` or `audio` to a slide with `src` and a `poster` image. Set its
+playback then or later, at a path such as `/slide[1]/video[1]`.
+
+| Property | Example | Meaning |
+| --- | --- | --- |
+| `volume` | `80` | Percent from 0 to 100. When a clip is added, a value above 0 and up to 1 is a fraction as in OfficeCLI: `0.8` and `1` give 80 and 100 percent. A later `set` reads the same numbers as percent. |
+| `autoPlay` | `true` | Start with the slide, along with its first automatic animation or before its first click. |
+| `loop` | `true` | Repeat until stopped. |
+| `trimStart`, `trimEnd` | `1.5s` | The time to skip at each end. A plain number is milliseconds, and `00:00:01.500` also works. `0` removes the trim. |
+
+Turning `autoPlay` off leaves the clip to be started by clicking it. The other
+animations of the slide keep their order. Removing the clip removes its
+playback as well.
 
 ## Chart text and fills
 

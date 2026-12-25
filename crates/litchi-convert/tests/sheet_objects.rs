@@ -877,7 +877,10 @@ fn crossed_rule_ranges_keep_their_biff_grid_reference() {
     let sheet = xml(&package, "/xl/worksheets/sheet1.xml");
     for item in [
         "sqref=\"A6:B8 D3:D4\"",
-        "<formula>IV5&gt;Rate",
+        // The conditional format counts from A3, the corner around both
+        // ranges; the validation counts from its first range.
+        "<formula>IV2&gt;Rate",
+        "<formula>$B3&lt;19",
         "<formula1>IV5+Rate",
         "<formula2>$B6+25",
     ] {

@@ -23,6 +23,8 @@ fn attr(tag: &BytesStart<'_>, key: &[u8]) -> Result<Option<String>> {
         .transpose()
 }
 
+use litchi_drawingml::geom::TextPreset;
+use litchi_pptx::opened::{PictureFill, RelativeRect};
 use litchi_pptx::shape::appearance::{Appearance, Attribute};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -49,6 +51,15 @@ macro_rules! drawing_keys {
             | ShapeKey::Glow
             | ShapeKey::SoftEdge
             | ShapeKey::Reflection
+            | ShapeKey::Bevel
+            | ShapeKey::BevelBottom
+            | ShapeKey::Depth
+            | ShapeKey::Lighting
+            | ShapeKey::Material
+            | ShapeKey::Image
+            | ShapeKey::FillRect
+            | ShapeKey::SourceRect
+            | ShapeKey::TextWarp
             | ShapeKey::Fill
             | ShapeKey::Line
             | ShapeKey::LineWidth
@@ -66,6 +77,12 @@ macro_rules! drawing_keys {
 }
 pub(super) use drawing_keys;
 
+fn rect(rect: RelativeRect) -> Value<'static> {
+    Value::Text(Cow::Owned(
+        super::super::write::text::picture_fill::rect_text(rect),
+    ))
+}
+
 #[derive(Default)]
 pub(super) struct Visual {
     pub(super) fill: Option<String>,
@@ -76,6 +93,8 @@ pub(super) struct Visual {
     attributes: Vec<Attribute>,
     background: super::super::background::Background,
     style: Option<Box<litchi_pptx::opened::ShapeStyle>>,
+    /// The rectangles of a picture fill.
+    picture: Option<Box<[Option<RelativeRect>; 2]>>,
     omitted_paint: bool,
 }
 
@@ -177,9 +196,34 @@ impl Visual {
                         attr(&tag, b"scaled")?.as_deref().and_then(lexical::boolean) != Some(true);
                     Part::Other
                 },
-                (Some(Part::ShapeProps), b"effectDag" | b"grpFill" | b"blipFill") if dml => {
+                (Some(Part::ShapeProps), b"effectDag" | b"grpFill") if dml => {
                     result.omitted_paint = true;
                     Part::Other
+                },
+                (Some(Part::ShapeProps), b"scene3d" | b"sp3d" | b"blipFill") if dml => {
+                    if open {
+                        reader.read_to_end(tag.name()).map_err(malformed)?;
+                    }
+                    let end = origin.offset(reader.buffer_position());
+                    let whole = origin
+                        .offset(start)
+                        .zip(end)
+                        .and_then(|(a, b)| xml.get(a..b))
+                        .is_some_and(|element| {
+                            if local.as_ref() == b"blipFill" {
+                                // A dump cannot carry the image.
+                                let fill = PictureFill::read(element);
+                                result.picture = Some(Box::new([
+                                    fill.fill_rect.flatten(),
+                                    fill.source_rect.flatten(),
+                                ]));
+                                return false;
+                            }
+                            let style = result.style.get_or_insert_default();
+                            style.three_d.read(element)
+                        });
+                    result.omitted_paint |= !whole;
+                    continue;
                 },
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
@@ -344,6 +388,14 @@ impl Visual {
             "cropLeft" => Value::number(self.crop?[0]?),
             "cropTop" => Value::number(self.crop?[1]?),
             "cropRight" => Value::number(self.crop?[2]?),
+            "image" => self
+                .picture
+                .as_ref()
+                .map(|_| Value::Text(Cow::Borrowed("true"))),
+            "shadow" => super::super::style::value(self.style.as_deref()?, ShapeKey::Shadow),
+            "glow" => super::super::style::value(self.style.as_deref()?, ShapeKey::Glow),
+            "fillRect" => self.picture.as_ref()?[0].map(rect),
+            "srcRect" => self.picture.as_ref()?[1].map(rect),
             "cropBottom" => Value::number(self.crop?[3]?),
             _ => self.attributes.iter().find_map(|attr| attribute(key, attr)),
         }
@@ -354,9 +406,14 @@ impl Visual {
     pub(super) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         // Placeholder text is restored with a single replacement. It
         // cannot be combined with drawing edits.
+        self.picture = None;
         if placeholder && self.style.take().is_some() {
             self.omitted_paint = true;
         }
+        self.omitted_paint |= self.attributes.iter().any(|attr| {
+            matches!(attr, Attribute::Warp(preset, adjusted)
+                if *adjusted || (placeholder && *preset != TextPreset::NoShape))
+        });
         for (line, paint) in [(false, &mut self.fill), (true, &mut self.line)] {
             let colored = if let Some(text) = paint {
                 if text.starts_with('#')
@@ -389,7 +446,7 @@ impl Visual {
     }
 
     pub(super) fn shape_value(&self, key: ShapeKey) -> Option<Value<'static>> {
-        if key as usize >= ShapeKey::Opacity as usize {
+        if (ShapeKey::Opacity as usize..ShapeKey::Image as usize).contains(&(key as usize)) {
             super::super::style::value(self.style.as_deref()?, key)
         } else {
             self.value(SHAPE_READ_PROPS[key as usize].name)
@@ -433,6 +490,7 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
             Autofit::Shape => "shape",
             Autofit::Normal => "normal",
         }),
+        ("textWarp", Attribute::Warp(preset, _)) => Value::Token(preset.token()),
         ("fontScale", Attribute::FontScale(n))
         | ("lnSpcReduction", Attribute::LineReduction(n)) => {
             Value::Text(Cow::Owned(format!("{n}%")))

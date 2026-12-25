@@ -1634,17 +1634,10 @@ impl CfState {
     /// The leaf format over `ranges` of `sheet`.
     fn format(&self, sheet: &str, ranges: &[Rect]) -> Result<cf::Format> {
         let addresses: Vec<String> = ranges.iter().map(|rect| address(sheet, *rect)).collect();
-        let base = ranges
-            .first()
-            .map(|rect| address(sheet, (rect.0, rect.1, rect.0, rect.1)));
-        let first = ranges.first().map_or_else(
-            || "A1".to_owned(),
-            |rect| {
-                crate::format::workbook::Label::cell(rect.1, rect.0)
-                    .as_str()
-                    .to_owned()
-            },
-        );
+        let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
+        let base = litchi_sheet::formula::rule_origin(cells())
+            .map(|(row, column)| address(sheet, (row, column, row, column)));
+        let first = crate::format::workbook::rule_cell::rule_cell(&mut cells());
         let odff = |key: &'static str, value: &str| -> Result<String> {
             let value = value.trim();
             if value.is_empty() {
@@ -1838,19 +1831,28 @@ fn set_cf(
         }
         merge_style(&mut style, &request.style);
     }
-    let ranges = match &request.ranges {
-        Some(ranges) => ranges.clone(),
-        None => current
-            .format
-            .target_range_addresses
-            .iter()
-            .filter_map(|range| sf::parse_address(range).map(|(_, rect)| rect))
-            .collect(),
-    };
+    let held = features::rectangles(&current.format.target_range_addresses);
+    let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
-    let format = state.format(&name, &ranges)?;
+    let mut format = state.format(&name, ranges)?;
+    // A rule the request leaves alone keeps its spelling and its base cell.
+    let markup = |format: &cf::Format| {
+        let mut markup = String::new();
+        cf::write_conditional_formats(&mut markup, std::slice::from_ref(format)).ok()?;
+        Some(markup)
+    };
+    let kept = *ranges == held
+        && CfState::of(current)
+            .and_then(|before| markup(&before.format(&name, ranges).ok()?))
+            .is_some_and(|before| markup(&format) == Some(before));
+    if kept {
+        format = current.format.clone();
+    }
     let index = feature.index as usize;
     publish(file, limits, |edit| {
+        if kept && style == current.style {
+            return Ok(());
+        }
         edit.set_sheet_format(&name, index, &format, &style)
             .map_err(native)
     })

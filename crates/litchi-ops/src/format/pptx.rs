@@ -610,7 +610,11 @@ impl Pptx {
         .with_origin(self.origin())
     }
 
-    pub(crate) fn write_to(&self, writer: impl Write) -> Result<()> {
+    pub(crate) fn write_to(&self, mut writer: impl Write) -> Result<()> {
+        self.write_body(&mut writer)
+    }
+
+    fn write_body(&self, writer: &mut dyn Write) -> Result<()> {
         self.finish(|| {
             if self.signature() == Signature::RemovalAuthorized {
                 return Ok(self.promote_unsigned()?.write_to(writer)?);

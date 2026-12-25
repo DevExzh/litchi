@@ -15,6 +15,7 @@ mod notes;
 #[cfg(feature = "equation")]
 mod ole_equation;
 mod picture;
+mod picture_fill;
 mod placeholders;
 mod settings;
 pub(super) mod shape_batch;
@@ -23,6 +24,7 @@ mod table;
 mod text;
 mod theme;
 
+pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;
 use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;
@@ -1177,13 +1179,21 @@ impl Edit {
         let selected_slide = self.resolve_slide(slide.into())?;
         let owner = self.working.get_part(&selected_slide.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
-        let (xml, changed) = super::stage_text_properties_with_limits(
-            owner.blob(),
-            edits,
-            self.source_ref()?.limits.max_text_bytes(),
-            self.semantic_limits().shape().output_bytes(),
-            self.semantic_limits().shape(),
-        )?;
+        let text = self.source_ref()?.limits.max_text_bytes();
+        let shape = self.semantic_limits().shape();
+        let mut stage = |xml: &[u8], chunks: &[&[super::TextAssignment<'_>]]| {
+            super::stage_text_properties_with_limits(
+                xml,
+                chunks.first().copied().unwrap_or_default(),
+                text,
+                shape.output_bytes(),
+                shape,
+            )
+        };
+        if Self::edits_picture_fills(owner.blob(), &[edits]) {
+            return self.stage_picture_fills(&selected_slide.part_name, &[edits], &mut stage);
+        }
+        let (xml, changed) = stage(owner.blob(), &[edits])?;
         if let Some(xml) = xml {
             self.working
                 .get_part_mut(&selected_slide.part_name)?
@@ -1239,14 +1249,23 @@ impl Edit {
         let selected_slide = self.resolve_slide(slide)?;
         let owner = self.working.get_part(&selected_slide.part_name)?;
         crate::parts::validate_content_type(owner, litchi_opc::constants::content_type::PML_SLIDE)?;
-        let (xml, changed) = super::stage_text_property_chunks_with_limits(
-            owner.blob(),
-            chunks,
-            self.source_ref()?.limits.max_text_bytes(),
-            self.semantic_limits().shape().output_bytes(),
-            changes,
-            self.semantic_limits().shape(),
-        )?;
+        let text = self.source_ref()?.limits.max_text_bytes();
+        let shape = self.semantic_limits().shape();
+        let mut changes = changes;
+        let mut stage = |xml: &[u8], chunks: &[&[super::TextAssignment<'_>]]| {
+            super::stage_text_property_chunks_with_limits(
+                xml,
+                chunks,
+                text,
+                shape.output_bytes(),
+                changes.as_deref_mut(),
+                shape,
+            )
+        };
+        if Self::edits_picture_fills(owner.blob(), chunks) {
+            return self.stage_picture_fills(&selected_slide.part_name, chunks, &mut stage);
+        }
+        let (xml, changed) = stage(owner.blob(), chunks)?;
         if let Some(xml) = xml {
             self.working
                 .get_part_mut(&selected_slide.part_name)?
