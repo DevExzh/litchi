@@ -228,11 +228,15 @@ impl<'a> Axis<'a> {
 
     fn rotation(&self) -> Option<f64> {
         if self.find(TEXT_STREAM).is_some() {
-            let (_, text) = self.stream()?;
-            // A stream without text only holds a checksum.
+            let (r, text) = self.stream()?;
             if !text.is_empty() {
                 let angle: i32 = angle(text)?[1].parse().ok()?;
                 return (angle != AUTOMATIC).then(|| f64::from(angle) / 60_000.0);
+            }
+            // An empty stream is automatic, unless its checksum is outdated.
+            let tick = self.data(TICK, 30)?;
+            if u32_at(body(self.input, r), 12).ok()? != 0 && tick[28] == 0 {
+                return None;
             }
         }
         let tick = self.data(TICK, 26)?;
@@ -283,26 +287,27 @@ impl<'a> Axis<'a> {
         })
     }
 
-    fn bounds(&self, range: &[u8], log: bool) -> [Option<f64>; 2] {
-        let stored = |i: usize| {
+    /// The explicit bounds and the logarithmic base.
+    fn scale(&self) -> Option<([Option<f64>; 2], Option<f64>)> {
+        let range = self.data(VALUE_RANGE, 42)?;
+        let stored = [0, 1].map(|i| {
             let set = range[40] >> i & 1 == 0;
             set.then(|| f64_at(range, i * 8).ok())?
-        };
-        let stored = [stored(0), stored(1)];
-        if !log {
-            return stored;
+        });
+        if range[40] & 0x20 == 0 {
+            return Some((stored, None));
         }
-        let real = [self.double(MINIMUM), self.double(MAXIMUM)];
-        // Excel uses the chain when the exponents are its values rounded up.
-        let fits = |(n, v): (&Option<f64>, &Option<f64>)| {
-            v.is_none_or(|v| n.is_none_or(|n| v.log10().ceil() == n))
-        };
-        let valid = stored.iter().zip(&real).all(fits);
-        [0, 1].map(|i| {
+        let real = [(MINIMUM, 1.0), (MAXIMUM, 10.0)].map(|(tag, n)| self.double(tag).unwrap_or(n));
+        // Excel ignores a chain that does not fit the stored exponents.
+        let fits = |i: usize| stored[i].is_none_or(|n| ceiling(real[i]) == n);
+        let valid = fits(0) && fits(1);
+        let bounds = [0, 1].map(|i| {
             let n = stored[i]?;
-            let n = real[i].filter(|_| valid).unwrap_or_else(|| power(n));
+            let n = if valid { real[i] } else { power(n) };
             (n > 0.0 && n.is_finite()).then_some(n)
-        })
+        });
+        let base = self.double(LOG_BASE).filter(|_| valid);
+        Some((bounds, Some(base.unwrap_or(10.0))))
     }
 
     #[inline(never)]
@@ -320,8 +325,7 @@ impl<'a> Axis<'a> {
                 let token = self.token(LABEL_SKIP);
                 token.is_none_or(|(_, _, v)| u16_at(v, 4).ok() != Some(n))
             });
-        let range = self.data(VALUE_RANGE, 42);
-        let log = range.is_some_and(|v| v[40] & 0x20 != 0);
+        let (bounds, log_base) = self.scale().unwrap_or_default();
         AxisSettings {
             visible: self.line(0).is_none_or(|(_, r)| {
                 let data = body(self.input, r);
@@ -333,8 +337,8 @@ impl<'a> Axis<'a> {
             rotation: self.rotation(),
             label_offset: labels.and_then(|v| u16_at(v, 4).ok()),
             label_interval: interval,
-            bounds: range.map(|v| self.bounds(v, log)).unwrap_or_default(),
-            log_base: log.then(|| self.double(LOG_BASE).unwrap_or(10.0)),
+            bounds,
+            log_base,
             number_format: format.and_then(|v| u16_at(v, 0).ok()),
         }
     }
@@ -380,9 +384,13 @@ fn rotate(axis: &Axis<'_>, draft: &mut Draft<'_>, degrees: i8) -> Result<()> {
         return Ok(());
     }
     let (r, text) = axis.stream().ok_or_else(unsupported)?;
+    if text.is_empty() {
+        // Excel reads the angle of Tick when the checksum does not match.
+        draft.put(r.body_start + 12, &[0; 4]);
+        return Ok(());
+    }
     let value = (i32::from(degrees) * 60_000).to_string();
     let text = match angle(text) {
-        _ if text.is_empty() => String::new(),
         Some([head, _, tail]) => join(&[head, &value, tail]),
         None => {
             let (head, tail) = split(text, "<a:bodyPr").ok_or_else(unsupported)?;
@@ -486,18 +494,20 @@ fn scale(
         chain.extend_from_slice(&[3, 0, tag as u8, 0, 0, 0, 0, 0]);
         chain.extend_from_slice(&n.to_le_bytes());
     };
-    for (i, tag) in [(1, MAXIMUM), (0, MINIMUM)] {
+    let mut extended = base.is_some_and(|n| n != 10.0);
+    for (i, tag, default) in [(1, MAXIMUM, 10.0), (0, MINIMUM, 1.0)] {
         let Some(mut n) = bounds[i] else { continue };
         if base.is_some() {
             if n <= 0.0 {
                 return Err(refusal("a logarithmic axis minimum must be greater than 0"));
             }
-            // Excel drops the fraction of an exponent. It takes other bounds
-            // from its extended chain, if their exponents are rounded up.
-            n = exponent(n).unwrap_or_else(|_| {
+            // Excel drops the fraction of an exponent and takes other bounds
+            // from its extended chain, where a missing one has its default.
+            if n != default {
                 push(tag, n);
-                n.log10().ceil()
-            });
+            }
+            extended |= exponent(n).is_err();
+            n = ceiling(n);
         }
         draft.put(at + i * 8, &n.to_le_bytes());
         flags &= !(1 << i);
@@ -511,7 +521,7 @@ fn scale(
     draft.put(at + 40, &[flags]);
     let mut records = axis.records.iter();
     let old = records.find(|r| r.kind == TOKENS && byte(axis.input, r.body_start + 18) == 1);
-    if chain.len() == 20 {
+    if !extended {
         if let Some(r) = old {
             draft.replace(r.start, r.end, &[]);
         }
@@ -545,6 +555,11 @@ fn power(n: f64) -> f64 {
     } else {
         10_f64.powf(n)
     }
+}
+
+/// The exponent of a bound, rounded up as Excel stores it.
+fn ceiling(n: f64) -> f64 {
+    exponent(n).unwrap_or_else(|_| n.log10().ceil())
 }
 
 /// The whole exponent of a power of ten.

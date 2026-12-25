@@ -254,7 +254,7 @@ fn a_logarithmic_axis_keeps_bounds_between_powers_of_ten() {
     assert_eq!(sample.stream, before);
 
     axis(&mut sample, 1, AxisChange::Bounds([None, Some(0.1 * 1e4)]));
-    expected[end] = chain(&[(0x56, 2.0)]);
+    expected[end] = chain(&[(0x55, 1000.0), (0x56, 2.0)]);
     assert_records(&sample, &expected);
     axis(&mut sample, 1, AxisChange::Bounds([Some(0.01), None]));
     expected.remove(end);
@@ -264,6 +264,13 @@ fn a_logarithmic_axis_keeps_bounds_between_powers_of_ten() {
         sample.chart().details.axes[1].bounds,
         [Some(0.01), Some(1000.0)]
     );
+    // Tokens with the default values 1 and 10 are not stored.
+    axis(&mut sample, 1, AxisChange::Bounds([Some(1.0), Some(500.0)]));
+    assert_eq!(sample.records()[end], chain(&[(0x55, 500.0)]));
+    axis(&mut sample, 1, AxisChange::Bounds([Some(2.0), Some(10.0)]));
+    assert_eq!(sample.records()[end], chain(&[(0x56, 2.0)]));
+    let settings = &sample.chart().details.axes[1];
+    assert_eq!(settings.bounds, [Some(2.0), Some(10.0)]);
     axis(&mut sample, 1, AxisChange::Bounds([Some(5.0), Some(7.0)]));
     axis(&mut sample, 1, AxisChange::Logarithmic(false));
     expected[range].1[..8].copy_from_slice(&5_f64.to_le_bytes());
@@ -292,20 +299,21 @@ fn other_bases_and_their_bounds_come_from_excels_chain() {
     assert_eq!(settings.log_base, Some(2.0));
     // Excel shows the exponents when one of them does not fit the chain.
     let at = sample.ranges()[range].body_start;
-    for (exponent, bounds) in [(0_f64, [1.0, 100.0]), (1.0, [4.0, 64.0])] {
+    for (exponent, bounds, base) in [(0_f64, [1.0, 100.0], 10.0), (1.0, [4.0, 64.0], 2.0)] {
         sample.stream[at..at + 8].copy_from_slice(&exponent.to_le_bytes());
         let settings = &sample.chart().details.axes[1];
         assert_eq!(settings.bounds, bounds.map(Some));
+        assert_eq!(settings.log_base, Some(base));
     }
 
     axis(&mut sample, 1, AxisChange::Bounds([None, Some(100.0)]));
     expected[range].1[..8].copy_from_slice(&1_f64.to_le_bytes());
     expected[range].1[8..16].copy_from_slice(&2_f64.to_le_bytes());
     expected[range].1[40] = 0x3c;
-    expected.insert(end, chain(&[(0x56, 4.0), (0, 2.0)]));
+    expected.insert(end, chain(&[(0x55, 100.0), (0x56, 4.0), (0, 2.0)]));
     assert_records(&sample, &expected);
     axis(&mut sample, 1, AxisChange::Logarithmic(true));
-    expected[end] = chain(&[(0x56, 4.0)]);
+    expected[end] = chain(&[(0x55, 100.0), (0x56, 4.0)]);
     assert_records(&sample, &expected);
     axis(&mut sample, 1, AxisChange::Logarithmic(false));
     let settings = &sample.chart().details.axes[1];
@@ -348,22 +356,22 @@ fn logarithmic_axes_refuse_what_excel_cannot_show() {
 }
 
 #[test]
-fn an_angle_updates_a_text_stream_that_only_holds_a_checksum() {
+fn an_angle_replaces_a_text_stream_that_only_holds_a_checksum() {
     let mut sample = Sample::open("ole/xls/WithChart.xls", 2);
     let mut expected = sample.records();
     let tick = after(&expected, 0, TICK);
     let text = after(&expected, 0, TEXT);
     assert_eq!(expected[text].1.len(), 20);
-    let turned = litchi_core::mso_crc32::compute(&[45, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    axis(&mut sample, 0, AxisChange::Rotation(-45));
-    let settings = &sample.chart().details.axes[0];
-    assert_eq!(settings.rotation, Some(-45.0));
-    let old = expected[tick].1[28];
+    // Excel shows automatic angles while the checksum of the stream matches.
+    assert_eq!(sample.chart().details.axes[0].rotation, None);
+    for degrees in [0, -45] {
+        axis(&mut sample, 0, AxisChange::Rotation(degrees));
+        let settings = &sample.chart().details.axes[0];
+        assert_eq!(settings.rotation, Some(f64::from(degrees)));
+    }
     expected[tick].1[24] &= !0x3c;
     expected[tick].1[28] = 45;
-    assert_eq!(old, 0);
-    let checksum = u32::from_le_bytes(expected[text].1[12..16].try_into().unwrap()) ^ turned;
-    expected[text].1[12..16].copy_from_slice(&checksum.to_le_bytes());
+    expected[text].1[12..16].fill(0);
     assert_records(&sample, &expected);
 }
 
