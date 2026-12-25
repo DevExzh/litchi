@@ -390,13 +390,23 @@ fn missing(key: &'static str, message: &'static str) -> Error {
     error(Code::MissingProperty, message).with_property_wire(key)
 }
 
-/// The BIFF8 tokens of a formula (text without a leading `=`).
+/// The BIFF8 tokens of a rule formula that yields a value (text without a
+/// leading `=`).
 fn formula_tokens(key: &'static str, formula: &str, origin: sf::Area) -> Result<Vec<u8>> {
+    rule_tokens(key, formula, origin, sf::edit::compile_rule_value)
+}
+
+fn rule_tokens(
+    key: &'static str,
+    formula: &str,
+    origin: sf::Area,
+    compile: fn(&str, sf::Area) -> std::result::Result<Vec<u8>, sf::edit::Error>,
+) -> Result<Vec<u8>> {
     let formula = formula.trim();
     if formula.is_empty() {
         return Err(invalid(key, "the formula is empty"));
     }
-    sf::edit::compile_rule_formula(formula, origin).map_err(|_| {
+    compile(formula, origin).map_err(|_| {
         invalid(key, "the formula cannot be encoded as BIFF8 tokens").with_suggestion(
             "use same-sheet references, numbers, text, operators and built-in functions",
         )
@@ -2665,6 +2675,14 @@ fn validation_formula(
             "a validation formula holds at most 255 characters",
         ));
     }
+    let formula_tokens = |key, formula, origin| {
+        let compile = if list {
+            sf::edit::compile_rule_formula
+        } else {
+            sf::edit::compile_rule_value
+        };
+        rule_tokens(key, formula, origin, compile)
+    };
     if let Some(rest) = value.strip_prefix('=') {
         return Ok((formula_tokens(key, rest, origin)?, false));
     }

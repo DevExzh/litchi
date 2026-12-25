@@ -1356,60 +1356,9 @@ fn cf12_priority(payload: &[u8]) -> Option<u16> {
     (at + 2 <= payload.len()).then(|| u16_at(payload, at))
 }
 
-/// Compile a conditional-format or validation formula (text without a
-/// leading `=`) into BIFF8 tokens: same-sheet references, numbers, strings,
-/// operators and the built-in worksheet functions (not `CALL`,
-/// `REGISTER.ID` or `EXEC`; add-in functions such as `ISODD` are not
-/// built-in in BIFF8).
-///
-/// # Errors
-///
-/// Returns [`Error::Refused`] for a formula the tokenizer cannot encode.
-pub fn compile_formula(formula: &str) -> Result<Vec<u8>> {
-    compile_formula_with_origin(formula, None)
-}
+mod rule_formula;
 
-/// Compile a worksheet rule's formula using its first target range as the
-/// origin of relative references.
-///
-/// # Errors
-///
-/// Returns a typed refusal for an invalid range or an unsupported formula.
-pub fn compile_rule_formula(formula: &str, first_range: Area) -> Result<Vec<u8>> {
-    if first_range.first_row > first_range.last_row
-        || first_range.first_column > first_range.last_column
-        || first_range.last_column > 255
-    {
-        return Err(refused(
-            RefusalKind::InvalidValue,
-            "the rule needs an ordered BIFF8 target range",
-        ));
-    }
-    compile_formula_with_origin(
-        formula,
-        Some((
-            first_range.first_row.into(),
-            first_range.first_column.into(),
-        )),
-    )
-}
-
-fn compile_formula_with_origin(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
-    let tokens = crate::writer::FormulaTokenizer::extended()
-        .tokenize(formula)
-        .map_err(|_| {
-            refused(
-                RefusalKind::InvalidValue,
-                "the formula cannot be encoded as BIFF8 tokens",
-            )
-        })?;
-    crate::writer::formula::encode_ptg_tokens_by_arity(&tokens, origin).map_err(|_| {
-        refused(
-            RefusalKind::InvalidValue,
-            "the formula cannot be encoded as BIFF8 tokens",
-        )
-    })
-}
+pub use rule_formula::{compile_formula, compile_rule_formula, compile_rule_value};
 
 #[cfg(test)]
 mod tests {
