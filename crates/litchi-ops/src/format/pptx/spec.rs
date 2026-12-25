@@ -2926,20 +2926,33 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
 pub(super) static SLIDE_WRITE_TABLE: Properties<SlideProperty, SLIDE_WRITE_COUNT, 0> =
     Properties::new(slide_write_entries(), []);
 
-/// Speaker-notes `text` (set and add; null clears the
-/// text).
-const fn notes_write_entries() -> [crate::registry::Entry<()>; NOTES_PROPS.len()] {
-    use crate::registry::{Access, Constraint, Entry};
-    [Entry {
-        spec: NOTES_PROPS[0],
-        access: Access::SetAndAdd(()),
-        constraint: Constraint::None,
+/// Speaker-notes assignments: the text, which null clears, and the reading
+/// direction and language of all of it, which the paragraphs and runs of the
+/// notes report.
+pub(super) static NOTES_WRITE_TABLE: crate::registry::Table<TextSetter, 3, 1> =
+    crate::registry::Table::new(
+        [
+            notes_entry(NOTES_PROPS[0], TextSetter::Text),
+            notes_entry(
+                write_only("direction", ValueType::Token(&DIRECTION)),
+                TextSetter::Direction,
+            ),
+            notes_entry(write_only("lang", ValueType::Text), TextSetter::Lang),
+        ],
+        [crate::registry::Alias {
+            name: "dir",
+            entry: 1,
+        }],
+    );
+const fn notes_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::Entry<TextSetter> {
+    crate::registry::Entry {
+        spec,
+        access: crate::registry::Access::SetAndAdd(setter),
+        constraint: text_constraint(setter),
         clear: true,
-    }]
+    }
 }
-const NOTES_WRITE_TABLE: crate::registry::Table<(), { NOTES_PROPS.len() }, 0> =
-    crate::registry::Table::new(notes_write_entries(), []);
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) static NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
 /// Legacy comment assignments.
 #[derive(Clone, Copy)]

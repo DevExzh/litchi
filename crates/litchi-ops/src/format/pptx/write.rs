@@ -3,7 +3,7 @@ pub(crate) mod coalesce;
 mod find;
 pub(crate) mod merge;
 mod notes;
-pub(super) use notes::notes_error;
+pub(super) use notes::NotesValues;
 pub(super) mod paint;
 mod reapply;
 pub(super) mod request;
@@ -770,18 +770,6 @@ struct Target {
     slide: usize,
     position: usize,
     bounds: Option<(i64, i64, i64, i64)>,
-}
-
-/// The text of a new notes page: its `text`, empty when the
-/// call assigns none.
-pub(in crate::format::pptx) fn notes_add_text(
-    props: &Props<'_>,
-    limits: &SemanticLimits,
-) -> Result<String> {
-    if props.iter().next().is_none() {
-        return Ok(String::new());
-    }
-    notes::admitted_text(props, "text", limits)
 }
 
 /// Slide-grouped body edits: rich formatting for every target, and the text
