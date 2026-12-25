@@ -1193,6 +1193,7 @@ impl<'a> Writer<'a> {
 
     /// Encodes a validation or conditional-format formula, which carries no
     /// trailing array data.
+    #[inline(never)]
     fn encode_plain(
         &mut self,
         formula: &Expr,

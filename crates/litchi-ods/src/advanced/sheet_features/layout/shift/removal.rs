@@ -93,46 +93,35 @@ impl Grid<'_> {
         let sheet = &self.spans[self.table];
         [&self.xml[..sheet.start], &self.xml[sheet.end..]]
             .iter()
-            .any(|text| contains(text, name, quoted))
+            .any(|text| contains(text, name, quoted, &[]))
     }
 
     fn mentioned(&self, text: &str) -> bool {
-        contains(text, &escape_xml(self.sheet), false) || contains(text, self.sheet, false)
+        self.mentioned_except(text, &[])
     }
 
     /// Whether the code of Basic modules names the sheet. The names of
     /// libraries and procedures are other names.
     fn in_code(&self, xml: &str) -> bool {
-        const DATA: &str = "<![CDATA[";
-        // The text without the tags and without a procedure of that name.
-        let mut code = String::with_capacity(xml.len());
-        let mut rest = xml;
-        let mut procedure = false;
-        while !rest.is_empty() {
-            let (text, tag) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
-            for word in text.split_inclusive([' ', '\t', '\r', '\n']) {
-                let name = word.trim_end();
-                let end = name.find('(').unwrap_or(name.len());
-                let own = procedure && name[..end] == *self.sheet;
-                code += &word[if own { end } else { 0 }..];
-                if !name.is_empty() {
-                    procedure = ["sub", "function"]
-                        .iter()
-                        .any(|keyword| name.eq_ignore_ascii_case(keyword));
-                }
-            }
-            let end = match tag.find('>') {
-                _ if tag.starts_with(DATA) => DATA.len(),
-                Some(end) => end + 1,
-                None => tag.len(),
-            };
-            // The code of a sheet can be a module with the name of the sheet.
-            if tag[..end].contains(":module ") {
-                code += &tag[..end];
-            }
-            rest = &tag[end..];
-        }
-        self.mentioned(&code)
+        self.mentioned_except(
+            xml,
+            &[
+                "Sub ",
+                "Function ",
+                "sub ",
+                "function ",
+                "library-embedded ooo:name=\"",
+                "library-linked ooo:name=\"",
+            ],
+        )
+    }
+
+    /// Whether the text names the sheet other than right after one of
+    /// `others`.
+    #[inline(never)]
+    fn mentioned_except(&self, text: &str, others: &[&str]) -> bool {
+        contains(text, &escape_xml(self.sheet), false, others)
+            || contains(text, self.sheet, false, others)
     }
 
     /// Follow the references outside the removed sheet, or tell which one
@@ -263,7 +252,7 @@ impl Grid<'_> {
             .filter(|name| escape_xml(name) == *name)
             .is_some_and(|name| {
                 let own = s.start..s.tag_end;
-                let elsewhere = |text: &str| contains(text, &name, true);
+                let elsewhere = |text: &str| contains(text, &name, true, &[]);
                 let sheet = &self.spans[self.table];
                 !elsewhere(&self.xml[..own.start])
                     && !elsewhere(&self.xml[own.end..sheet.start.max(own.end)])
@@ -274,7 +263,8 @@ impl Grid<'_> {
 
 /// Whether text contains a name that is not part of a longer word, or, if
 /// `quoted`, a whole attribute value.
-fn contains(text: &str, name: &str, quoted: bool) -> bool {
+#[inline(never)]
+fn contains(text: &str, name: &str, quoted: bool, others: &[&str]) -> bool {
     let (text, name) = (text.as_bytes(), name.as_bytes());
     !name.is_empty()
         && text.windows(name.len()).enumerate().any(|(at, found)| {
@@ -287,5 +277,8 @@ fn contains(text: &str, name: &str, quoted: bool) -> bool {
                         !(near.is_ascii_alphanumeric() || near == b'_' || !near.is_ascii())
                     }
                 })
+                && !others
+                    .iter()
+                    .any(|other| text[..at].ends_with(other.as_bytes()))
         })
 }

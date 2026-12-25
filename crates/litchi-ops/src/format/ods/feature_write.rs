@@ -1639,7 +1639,7 @@ impl CfState {
         let cells = || ranges.iter().map(|rect| (rect.0, rect.1));
         let base = litchi_sheet::formula::rule_origin(cells())
             .map(|(row, column)| address(sheet, (row, column, row, column)));
-        let first = crate::format::workbook::rule_cell::rule_cell(cells());
+        let first = crate::format::workbook::rule_cell::rule_cell(&mut cells());
         let odff = |key: &'static str, value: &str| -> Result<String> {
             let value = value.trim();
             if value.is_empty() {
@@ -1833,12 +1833,7 @@ fn set_cf(
         }
         merge_style(&mut style, &request.style);
     }
-    let held: Vec<Rect> = current
-        .format
-        .target_range_addresses
-        .iter()
-        .filter_map(|range| sf::parse_address(range).map(|(_, rect)| rect))
-        .collect();
+    let held = features::rectangles(&current.format.target_range_addresses);
     let ranges = request.ranges.as_ref().unwrap_or(&held);
     let name = sheet_name(file, sheet)?;
     let mut format = state.format(&name, ranges)?;

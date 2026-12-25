@@ -49,54 +49,41 @@ pub(super) fn source_manifest_version(bytes: &[u8]) -> Result<Option<String>> {
     }
 }
 
-/// The version to state for a source whose manifest states `stated`.
+/// Repair the version in the manifest of `source`, or in the edited one that
+/// is to replace it. Tells whether it was wrong.
 ///
 /// Litchi once wrote `1.3` into the manifest of every package that it
 /// rebuilt. LibreOffice refuses such a file when its documents state `1.2`,
 /// so the version of the documents takes the place of the wrong one.
-pub(super) fn repaired(source: &OwnedPackage, stated: String) -> String {
-    if stated != "1.3" {
-        return stated;
-    }
-    // The smallest document usually tells that there is nothing to repair.
-    for path in ["meta.xml", "styles.xml", "content.xml"] {
-        // A package need not have the first two.
-        if path != "content.xml" && !source.has_file(path).unwrap_or(true) {
-            continue;
-        }
-        if !source.get_file(path).is_ok_and(|xml| states_1_2(&xml)) {
-            return stated;
-        }
-    }
-    "1.2".to_owned()
-}
-
-/// The manifest of `source`, or the `edited` one that is to replace it, with
-/// the wrong version that litchi wrote repaired; `None` when it has none.
-pub(crate) fn repaired_manifest(source: &OwnedPackage, edited: Option<&[u8]>) -> Option<Vec<u8>> {
+pub(crate) fn repair_manifest(source: &OwnedPackage, manifest: &mut [u8]) -> bool {
     const WRONG: &[u8] = b"manifest:version=\"1.3\"";
-    let mut manifest = match edited {
-        Some(manifest) => manifest.to_vec(),
-        None => source.get_file(crate::constants::ODF_MANIFEST).ok()?,
-    };
-    let mut from = position(&manifest, WRONG)?;
-    let version = repaired(source, "1.3".to_owned());
-    if version == "1.3" {
-        return None;
+    // The smallest document usually tells that there is nothing to repair.
+    if position(manifest, WRONG).is_none()
+        || !states_1_2(source, "meta.xml", true)
+        || !states_1_2(source, "styles.xml", true)
+        || !states_1_2(source, "content.xml", false)
+    {
+        return false;
     }
+    let mut from = 0;
     while let Some(at) = position(&manifest[from..], WRONG) {
         from += at + WRONG.len();
-        manifest[from - 1 - version.len()..from - 1].copy_from_slice(version.as_bytes());
+        manifest[from - 2] = b'2';
     }
-    Some(manifest)
+    true
 }
 
 /// Whether the document element, which holds the first such attribute of a
-/// document that litchi rewrote, states version 1.2.
-fn states_1_2(document: &[u8]) -> bool {
+/// document that litchi rewrote, states version 1.2, or the document is
+/// missing and `optional`.
+#[inline(never)]
+fn states_1_2(source: &OwnedPackage, path: &str, optional: bool) -> bool {
     const VERSION: &[u8] = b"office:version=\"";
-    position(document, VERSION)
-        .is_some_and(|at| document[at + VERSION.len()..].starts_with(b"1.2\""))
+    match source.get_file(path) {
+        Ok(xml) => position(&xml, VERSION)
+            .is_some_and(|at| xml[at + VERSION.len()..].starts_with(b"1.2\"")),
+        Err(_) => optional && source.has_file(path).is_ok_and(|found| !found),
+    }
 }
 
 #[inline(never)]
@@ -143,7 +130,7 @@ mod tests {
         let mut writer =
             soapberry_zip::office::StreamingArchiveWriter::new(StreamingArchiveLimits::default());
         let manifest = format!(
-            "<m:manifest xmlns:m=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"{root}><m:file-entry m:media-type=\"{MIME}\"{entry} m:full-path=\"/\"/><m:file-entry m:media-type=\"text/xml\" m:full-path=\"content.xml\"/></m:manifest>"
+            "<m:manifest xmlns:m=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\"{root}><m:file-entry m:media-type=\"{MIME}\"{entry} m:full-path=\"/\"/><m:file-entry m:media-type=\"text/xml\" m:full-path=\"content.xml\"/></m:manifest>"
         );
         writer.write_stored("mimetype", MIME.as_bytes()).unwrap();
         for (name, version) in documents {
@@ -192,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_manifest_of_1_3_over_documents_of_1_2_is_repaired() {
-        let stated = " m:version=\"1.3\"";
+        let stated = " manifest:version=\"1.3\"";
         for (documents, version) in [
             (&[("content.xml", "1.2"), ("meta.xml", "1.2")][..], "1.2"),
             (&[("content.xml", "1.2")], "1.2"),

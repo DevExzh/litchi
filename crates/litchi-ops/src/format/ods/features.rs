@@ -612,6 +612,18 @@ pub(super) fn unquote(text: &str) -> String {
         .map_or_else(|| text.to_owned(), |inner| inner.replace("\"\"", "\""))
 }
 
+/// The rectangles of ODF addresses; what is no address of cells is left out.
+#[inline(never)]
+pub(super) fn rectangles(addresses: &[String]) -> Vec<(u32, u32, u32, u32)> {
+    let mut rectangles = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        if let Some((_, rectangle)) = sf::parse_address(address) {
+            rectangles.push(rectangle);
+        }
+    }
+    rectangles
+}
+
 impl Rule {
     fn new(kind: CfKind) -> Self {
         Self {
@@ -641,7 +653,7 @@ impl Rule {
             },
             cf::Rule::Condition(condition) => {
                 let mut rule = Self::condition(&condition.condition)?;
-                rule.restate(condition.base_cell_address.as_deref(), format);
+                rule.restate(condition.base_cell_address.as_ref(), format);
                 rule
             },
         })
@@ -649,19 +661,18 @@ impl Rule {
 
     /// State the formulas for the corner of the box around all areas when
     /// the file counts them from another cell, as LibreOffice does.
-    fn restate(&mut self, base: Option<&str>, format: &cf::Format) {
+    fn restate(&mut self, base: Option<&String>, format: &cf::Format) {
+        let Some(&[(row, column, ..)]) = base.map(std::slice::from_ref).map(rectangles).as_deref()
+        else {
+            return;
+        };
+        let from = (row, column);
+        let areas = rectangles(&format.target_range_addresses);
+        let to = litchi_sheet::formula::rule_origin(areas.iter().map(|area| (area.0, area.1)));
+        let Some(to) = to.filter(|to| *to != from) else {
+            return;
+        };
         let formulas = self.values.iter_mut().chain(&mut self.formula);
-        let Some((_, from)) = base.and_then(sf::parse_address) else {
-            return;
-        };
-        let from = (from.0, from.1);
-        let areas = &format.target_range_addresses;
-        let cells = areas
-            .iter()
-            .filter_map(|area| sf::parse_address(area).map(|(_, rect)| (rect.0, rect.1)));
-        let Some(to) = litchi_sheet::formula::rule_origin(cells).filter(|to| *to != from) else {
-            return;
-        };
         for formula in formulas {
             if let Some(text) = crate::format::workbook::rule_cell::restate(formula, from, to) {
                 *formula = text;

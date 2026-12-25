@@ -11,7 +11,7 @@ use std::{
 use crate::constants;
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, PackageWriter, XmlSourcePart, XmlSplicePublication,
-    is_signature_owner_path, repaired_manifest,
+    is_signature_owner_path, repair_manifest,
 };
 use litchi_core::{Error, Result};
 use soapberry_zip::{
@@ -319,12 +319,14 @@ fn preserve(
     verify_payloads: bool,
     additions: Vec<RegeneratedEntry>,
 ) -> Option<Vec<u8>> {
-    let edits_manifest = member == constants::ODF_MANIFEST;
-    let mut manifest = repaired_manifest(source, edits_manifest.then_some(replacement.as_slice()));
-    let mut replacement = Some(match &mut manifest {
-        Some(manifest) if edits_manifest => std::mem::take(manifest),
-        _ => replacement,
-    });
+    let mut contents = [(member, Some(replacement)), (constants::ODF_MANIFEST, None)];
+    if member == constants::ODF_MANIFEST {
+        repair_manifest(source, contents[0].1.as_mut()?);
+    } else if let Ok(mut manifest) = source.get_file(constants::ODF_MANIFEST)
+        && repair_manifest(source, &mut manifest)
+    {
+        contents[1].1 = Some(manifest);
+    }
     let package = source.package().ok()?;
     let files = package.files().ok()?;
     if package.manifest().entries.keys().any(|path| {
@@ -384,18 +386,15 @@ fn preserve(
         let record = records.next_entry().ok()??;
         let normalized = record.file_path().try_normalize().ok()?;
         let name = normalized.as_ref();
-        let content = if name == member {
-            if replaced || record.is_dir() {
+        let content = contents
+            .iter_mut()
+            .find(|(path, content)| *path == name && (*path == member || content.is_some()));
+        if let Some((path, content)) = content {
+            if record.is_dir() {
                 return None;
             }
-            replaced = true;
-            replacement.take()
-        } else if name == constants::ODF_MANIFEST {
-            manifest.take()
-        } else {
-            None
-        };
-        if let Some(content) = content {
+            replaced |= *path == member;
+            let content = content.take()?;
             let compression = match record.compression_method() {
                 CompressionMethod::Store => CompressionMethod::Store,
                 CompressionMethod::Deflate => CompressionMethod::Deflate,

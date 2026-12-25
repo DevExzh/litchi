@@ -5,7 +5,7 @@
 //!
 //! Uses soapberry-zip for high-performance ZIP writing.
 
-use super::manifest_version::{repaired, source_manifest_version};
+use super::manifest_version::{repair_manifest, source_manifest_version};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use litchi_core::metadata::WallTime;
 use litchi_core::{Error, Result, xml::escape_xml};
@@ -1849,12 +1849,8 @@ impl<W: Write> PackageWriter<W> {
             return Ok(());
         }
 
-        let bytes = source.get_file(MANIFEST_PATH)?;
-        if let Some(version) = source_manifest_version(&bytes)?
-            && repaired(source, version.clone()) != version
-        {
-            return Ok(());
-        }
+        let mut bytes = source.get_file(MANIFEST_PATH)?;
+        repair_manifest(source, &mut bytes);
         let byte_count = u64::try_from(bytes.len()).map_err(|error| {
             Error::InvalidFormat(format!("ODF source manifest is too large: {error}"))
         })?;
@@ -1921,12 +1917,13 @@ impl<W: Write> PackageWriter<W> {
     /// either: LibreOffice refuses a package whose manifest names another
     /// version than its documents.
     fn inherit_manifest_version(&mut self, source: &OwnedPackage) -> Result<()> {
-        let bytes = source
+        let mut bytes = source
             .get_file("META-INF/manifest.xml")
             .or_else(|_| source.get_file("manifest.xml"))?;
+        repair_manifest(source, &mut bytes);
         if let Some(version) = source_manifest_version(&bytes)? {
             Self::validate_manifest_version(&version)?;
-            self.manifest_version = Some(repaired(source, version));
+            self.manifest_version = Some(version);
         } else if !self.follows_content_version {
             self.manifest_version = None;
         }

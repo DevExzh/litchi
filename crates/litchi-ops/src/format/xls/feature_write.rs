@@ -1704,7 +1704,7 @@ fn cf_period(key: &'static str, value: &str) -> Result<u16> {
 /// The cell generated formulas name.
 fn first_cell(ranges: &[sf::Area]) -> String {
     crate::format::workbook::rule_cell::rule_cell(
-        ranges
+        &mut ranges
             .iter()
             .map(|area| (area.first_row.into(), area.first_column.into())),
     )
