@@ -49,7 +49,11 @@ impl Grid<'_> {
             let object = path
                 .strip_suffix("/content.xml")
                 .filter(|object| !object.contains('/') && self.remains(object, false));
-            if path.ends_with('/') || !macros && object.is_none() {
+            // The lists of libraries and modules name no sheet.
+            let index = ["-lc.xml", "-lb.xml"]
+                .iter()
+                .any(|end| lower.ends_with(end));
+            if path.ends_with('/') || macros && index || !macros && object.is_none() {
                 continue;
             }
             let bytes = package.get_file(&path)?;
@@ -57,7 +61,12 @@ impl Grid<'_> {
                 continue;
             };
             let found = if macros {
-                self.mentioned(xml).then(|| "a macro".to_owned())
+                let found = if lower.starts_with("basic/") {
+                    self.in_code(xml)
+                } else {
+                    self.mentioned(xml)
+                };
+                found.then(|| "a macro".to_owned())
             } else if xml.contains(CHART) {
                 self.leftovers(xml, &sf::scan(xml)?, false, &mut Vec::new())?
             } else {
@@ -91,6 +100,44 @@ impl Grid<'_> {
         contains(text, &escape_xml(self.sheet), false) || contains(text, self.sheet, false)
     }
 
+    /// Whether the code of Basic modules names the sheet. The names of
+    /// libraries and procedures are other names.
+    fn in_code(&self, xml: &str) -> bool {
+        let mut rest = xml;
+        while !rest.is_empty() {
+            let (code, tag) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
+            let named = code.lines().any(|line| {
+                let mut words = line.split_ascii_whitespace();
+                let procedure = words.any(|word| {
+                    word.eq_ignore_ascii_case("sub") || word.eq_ignore_ascii_case("function")
+                });
+                let name = words.next().filter(|_| procedure).unwrap_or_default();
+                let end = name.find('(').unwrap_or(name.len());
+                let mut line = std::borrow::Cow::Borrowed(line);
+                if name[..end] == *self.sheet {
+                    line = line.replacen(self.sheet, "", 1).into();
+                }
+                self.mentioned(&line)
+            });
+            if named {
+                return true;
+            }
+            const DATA: &str = "<![CDATA[";
+            let end = if tag.starts_with(DATA) {
+                Some(DATA.len())
+            } else {
+                tag.find('>').map(|at| at + 1)
+            };
+            let end = end.unwrap_or(tag.len());
+            // The code of a sheet can be a module with the name of the sheet.
+            if tag[..end].contains(":module ") && self.mentioned(&tag[..end]) {
+                return true;
+            }
+            rest = &tag[end..];
+        }
+        false
+    }
+
     /// Follow the references outside the removed sheet, or tell which one
     /// cannot be followed. In a chart (`calc` is false) only the elements of
     /// the chart refer to it.
@@ -118,9 +165,10 @@ impl Grid<'_> {
             if !calc && s.namespace.as_deref() != Some(CHART) {
                 continue;
             }
-            if s.namespace.as_deref() == Some(OFFICE)
-                && matches!(s.local.as_str(), "scripts" | "event-listeners")
-                && self.mentioned(&xml[s.start..s.end])
+            // An event names a library, a module and a procedure.
+            if is_element(s, OFFICE, "scripts") && self.in_code(&xml[s.start..s.end])
+                || is_element(s, OFFICE, "event-listeners")
+                    && xml[s.start..s.end].contains(&format!(".{}.", escape_xml(self.sheet)))
             {
                 return Ok(Some("a macro".to_owned()));
             }
