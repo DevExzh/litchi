@@ -16,6 +16,7 @@ pub use dimensions::{Layout, Resize};
 mod page;
 pub(crate) mod print;
 pub(crate) mod titles;
+mod workbook;
 pub use print::{HeaderFooter, HeaderFooterSettings, PrintContent};
 
 family!("worksheet settings");
@@ -49,6 +50,10 @@ pub struct Change {
     pub tab_color: Option<Option<Color>>,
     /// Enable or remove sheet protection.
     pub protect: Option<bool>,
+    /// Set the protection password's verifier
+    /// ([`litchi_sheet::protection::verifier`]), or remove it with 0. A
+    /// verifier protects the sheet and replaces a stronger hash.
+    pub password: Option<u16>,
     /// Set or clear the sheet-scoped print area.
     pub print_area: Option<Option<Rect>>,
     /// Set or clear the worksheet auto-filter.
@@ -91,6 +96,7 @@ impl Edit {
             || change.freeze.is_some()
             || change.tab_color.is_some()
             || change.protect.is_some()
+            || change.password.is_some()
         {
             let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change, None, [None; 2])?;
             self.staged.replace_worksheet(&uri, replacement)?;
@@ -498,6 +504,17 @@ fn edit_sheet(
     let mut primary = false;
     let mut pane_span = None;
     let mut has_protection = false;
+    let password = change.password;
+    let protect = change.protect.or_else(|| {
+        password
+            .is_some_and(|verifier| verifier != 0)
+            .then_some(true)
+    });
+    if protect == Some(false) && password.is_some_and(|verifier| verifier != 0) {
+        return Err(crate::part_edit::invalid(
+            "a password requires sheet protection",
+        ));
+    }
     while let Some(record) = records.next() {
         let record = record?;
         let span = record.offset()..records.offset();
@@ -560,6 +577,27 @@ fn edit_sheet(
             },
             kind::END_WS_VIEW => primary = false,
             kind::PANE if primary => pane_span = Some(span),
+            // The verifier takes the place of the stronger hash, and the
+            // record after it holds the same permissions.
+            kind::SHEET_PROTECTION_ISO if password.is_some() => edits.push((span, Vec::new())),
+            kind::SHEET_PROTECTION if protect != Some(false) && password.is_some() => {
+                has_protection = true;
+                let mut payload = bytes.to_vec();
+                if let (Some(verifier), Some([low, high, flag @ ..])) =
+                    (password, payload.get_mut(..6))
+                {
+                    [*low, *high] = verifier.to_le_bytes();
+                    if protect == Some(true) {
+                        flag.copy_from_slice(&1u32.to_le_bytes());
+                    }
+                }
+                if payload != bytes {
+                    edits.push((
+                        span,
+                        record_with_limits(kind::SHEET_PROTECTION, &payload, limits)?,
+                    ));
+                }
+            },
             kind::SHEET_PROTECTION | kind::SHEET_PROTECTION_ISO => {
                 has_protection = true;
                 if let Some(on) = change.protect {
@@ -645,11 +683,14 @@ fn edit_sheet(
         out.extend(record_with_limits(kind::END_WS_VIEWS, &[], limits)?);
         edits.push((at..at, out));
     }
-    if !has_protection && change.protect == Some(true) {
+    if !has_protection && protect == Some(true) {
         let layout = SheetLayout::scan_with_limits(data, limits)?;
         let at = layout.insertion(Rank::SheetProtection);
         let mut sheet = crate::builder::Worksheet::new("");
-        sheet.set_sheet_protection(Some(Default::default()));
+        sheet.set_sheet_protection(Some(crate::builder::SheetProtection {
+            password_hash: password,
+            ..Default::default()
+        }));
         let mut bytes = Vec::new();
         sheet.write_sheet_protection(&mut Encoder::new(&mut bytes, limits))?;
         edits.push((at..at, bytes));

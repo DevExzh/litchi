@@ -695,7 +695,16 @@ mod writer_tests {
         let encoded = rule
             .serialize_extension14(crate::raw::Limits::DEFAULT)
             .unwrap();
-        let parsed = Rule::parse_extension14(&encoded, crate::raw::Limits::DEFAULT).unwrap();
+        // Excel stores this rule without the unused text of the specification.
+        assert_eq!(encoded.len(), 70);
+        assert!(Rule::is_extension14(
+            &encoded,
+            &[0x96; 16],
+            crate::raw::Limits::DEFAULT
+        ));
+        let mut full = encoded.clone();
+        full.extend_from_slice(&[0xFF; 4]);
+        let parsed = Rule::parse_extension14(&full, crate::raw::Limits::DEFAULT).unwrap();
         assert_eq!(parsed.priority, 0);
         assert_eq!(parsed.template, 0);
         assert_eq!(parsed.extension14, rule.extension14);

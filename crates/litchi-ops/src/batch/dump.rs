@@ -2244,12 +2244,23 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
 fn xlsb_settings(out: &mut Out, root: &Node<'_>, start: usize) -> Result<()> {
     use litchi_xlsb::calc::{Opts, Props as Calculation};
     let defaults = Calculation::default();
+    // A new workbook has the default theme: only other values are assigned.
+    let mut theme = None;
     let mut settings = Props::new();
     for prop in root.view().format()? {
         let key = prop.key();
         let Some((_, entry)) = crate::format::xlsb::WORKBOOK_TABLE.lookup(key) else {
             continue;
         };
+        if key.starts_with("theme.") {
+            use crate::format::workbook::settings::{THEME_PROPS, theme_value};
+            let theme =
+                theme.get_or_insert_with(litchi_xlsb::workbook::Workbook::default_theme_fields);
+            let slot = THEME_PROPS.iter().position(|spec| spec.name == key);
+            if slot.and_then(|slot| theme_value(theme, slot)).as_ref() == Some(prop.value()) {
+                continue;
+            }
+        }
         let value = match (key, prop.value()) {
             ("calc.mode", Value::Token("auto")) => continue,
             ("calc.iterate", Value::Bool(v)) if *v == defaults.has(Opts::ITERATE) => continue,

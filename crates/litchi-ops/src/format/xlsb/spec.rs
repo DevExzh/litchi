@@ -20,6 +20,14 @@ pub(crate) enum BookSetting {
     Switch(litchi_xlsb::calc::Opts),
     Count,
     Delta,
+    /// A theme colour, in the order of the theme editor.
+    ThemeColor(usize),
+    /// A heading or body typeface, in the order of the theme editor.
+    ThemeFont(usize),
+    FilterPrivacy,
+    ShowObjects,
+    LockStructure,
+    LockWindows,
 }
 
 const fn workbook_setting(
@@ -28,15 +36,53 @@ const fn workbook_setting(
     constraint: Constraint,
 ) -> Entry<BookSetting> {
     Entry {
-        spec: settings::WORKBOOK_PROPS[index],
+        spec: WORKBOOK_READ_PROPS[index],
         access: Access::Set(setter),
         constraint,
         clear: false,
     }
 }
+
+/// Where the theme values start in the workbook property table.
+pub(super) const THEME_START: usize = settings::WORKBOOK_PROPS.len();
+pub(super) const FLAG_START: usize = THEME_START + settings::THEME_PROPS.len();
+const WORKBOOK_COUNT: usize = FLAG_START + settings::FLAG_PROPS.len();
+
+const WORKBOOK_READ_PROPS: [PropSpec; WORKBOOK_COUNT] = {
+    let mut props = [PropSpec::new("", ValueType::Text); WORKBOOK_COUNT];
+    let mut i = 0;
+    while i < WORKBOOK_COUNT {
+        props[i] = if i < THEME_START {
+            settings::WORKBOOK_PROPS[i]
+        } else if i < FLAG_START {
+            settings::THEME_PROPS[i - THEME_START]
+        } else {
+            settings::FLAG_PROPS[i - FLAG_START]
+        };
+        i += 1;
+    }
+    props
+};
+
+const fn theme_color(slot: usize) -> Entry<BookSetting> {
+    workbook_setting(
+        THEME_START + slot,
+        BookSetting::ThemeColor(slot),
+        Constraint::None,
+    )
+}
+
+const fn theme_font(slot: usize) -> Entry<BookSetting> {
+    workbook_setting(
+        THEME_START + 12 + slot,
+        BookSetting::ThemeFont(slot),
+        Constraint::Chars { max: 256 },
+    )
+}
+
 const DATE: usize = WorkbookKey::Date1904 as usize;
 const MODE: usize = workbook::WORKBOOK_PROPS.len() + 1;
-pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
+pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 26, 7> = Table::new(
     [
         workbook_setting(DATE, BookSetting::Date1904, Constraint::None),
         workbook_setting(MODE, BookSetting::Mode, Constraint::None),
@@ -63,6 +109,26 @@ pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
             BookSetting::Switch(litchi_xlsb::calc::Opts::FULL_PRECISION),
             Constraint::None,
         ),
+        theme_color(0),
+        theme_color(1),
+        theme_color(2),
+        theme_color(3),
+        theme_color(4),
+        theme_color(5),
+        theme_color(6),
+        theme_color(7),
+        theme_color(8),
+        theme_color(9),
+        theme_color(10),
+        theme_color(11),
+        theme_font(0),
+        theme_font(1),
+        theme_font(2),
+        theme_font(3),
+        workbook_setting(FLAG_START, BookSetting::FilterPrivacy, Constraint::None),
+        workbook_setting(FLAG_START + 1, BookSetting::ShowObjects, Constraint::None),
+        workbook_setting(FLAG_START + 2, BookSetting::LockStructure, Constraint::None),
+        workbook_setting(FLAG_START + 3, BookSetting::LockWindows, Constraint::None),
     ],
     [
         Alias {
@@ -77,18 +143,36 @@ pub(crate) static WORKBOOK_TABLE: Table<BookSetting, 6, 3> = Table::new(
             name: "iterate",
             entry: 2,
         },
+        Alias {
+            name: "filterprivacy",
+            entry: 22,
+        },
+        Alias {
+            name: "showobjects",
+            entry: 23,
+        },
+        Alias {
+            name: "lockstructure",
+            entry: 24,
+        },
+        Alias {
+            name: "lockwindows",
+            entry: 25,
+        },
     ],
 );
 
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
-    let mut props = crate::format::metadata::root_capability::<{ settings::WORKBOOK_PROPS.len() }>(
-        settings::WORKBOOK_PROPS,
-    );
-    let mut i = MODE;
+    let mut props =
+        crate::format::metadata::root_capability::<WORKBOOK_COUNT>(&WORKBOOK_READ_PROPS);
     let setters = WORKBOOK_TABLE.readable();
-    props[DATE] = setters[0];
-    while i < props.len() {
-        props[i] = setters[i - MODE + 1];
+    let mut i = 0;
+    while i < setters.len() {
+        let mut j = 0;
+        while !same_name(props[j].name, setters[i].name) {
+            j += 1;
+        }
+        props[j] = setters[i];
         i += 1;
     }
     props
@@ -786,10 +870,13 @@ pub(super) static TITLES: Table<usize, 2, 0> = Table::new(
     [],
 );
 
-const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 3]
+/// The sheet password, stored as its 16-bit verifier; empty removes it.
+pub(super) static PASSWORD: Entry<usize> = title_entry("password", 0);
+
+const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::setup::PROPS.len() + 4]
 {
     let mut props =
-        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 3];
+        [PropSpec::new("", ValueType::Text); print::SHEET.len() + super::setup::PROPS.len() + 4];
     let mut index = 0;
     while index < print::SHEET.len() {
         let mut prop = print::SHEET[index];
@@ -822,6 +909,7 @@ const fn sheet_props_with_writes() -> [PropSpec; print::SHEET.len() + super::set
     let [rows, cols] = TITLES.readable();
     props[index + 1] = rows;
     props[index + 2] = cols;
+    props[index + 3] = PASSWORD.readable();
     props
 }
 
@@ -1020,6 +1108,7 @@ pub(crate) enum NamedRangeKey {
     Scope,
     Comment,
     Hidden,
+    Volatile,
 }
 
 impl NamedRangeKey {
@@ -1029,6 +1118,7 @@ impl NamedRangeKey {
         Self::Scope,
         Self::Comment,
         Self::Hidden,
+        Self::Volatile,
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
@@ -1037,16 +1127,17 @@ impl NamedRangeKey {
 }
 
 /// The XLSB defined-name setters: `add` takes `name`, `ref`
-/// and an optional `scope` (a sheet name; absent is workbook scope); `set`
-/// replaces `ref`.
+/// and an optional `scope` (a sheet name; absent is workbook scope) and
+/// `comment`; `set` replaces `ref` and `comment`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NamedRangeSetter {
     Name,
     Ref,
     Scope,
+    Comment,
 }
 
-pub(crate) const NAMED_RANGE_WRITE_TABLE: Table<NamedRangeSetter, 3, 0> = Table::new(
+pub(crate) const NAMED_RANGE_WRITE_TABLE: Table<NamedRangeSetter, 4, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("name", ValueType::Text),
@@ -1066,24 +1157,32 @@ pub(crate) const NAMED_RANGE_WRITE_TABLE: Table<NamedRangeSetter, 3, 0> = Table:
             constraint: Constraint::NotEmpty,
             clear: false,
         },
+        Entry {
+            spec: PropSpec::new("comment", ValueType::Text),
+            access: Access::SetAndAdd(NamedRangeSetter::Comment),
+            constraint: Constraint::Chars { max: 255 },
+            clear: true,
+        },
     ],
     [],
 );
 
 const NAMED_RANGE_WRITE_PROPS: &[PropSpec] = &NAMED_RANGE_WRITE_TABLE.readable();
 
-const fn named_range_props() -> [PropSpec; 5] {
+const fn named_range_props() -> [PropSpec; 6] {
     let mut props = [
         workbook::NAMED_RANGE_PROPS[0],
         workbook::NAMED_RANGE_PROPS[1],
         workbook::NAMED_RANGE_PROPS[2],
         workbook::NAMED_RANGE_PROPS[3],
         PropSpec::new("hidden", ValueType::Bool),
+        PropSpec::new("volatile", ValueType::Bool),
     ];
     let mut index = 0;
     while index < NAMED_RANGE_WRITE_PROPS.len() {
         props[index].access.set = NAMED_RANGE_WRITE_PROPS[index].access.set;
         props[index].access.add = NAMED_RANGE_WRITE_PROPS[index].access.add;
+        props[index].admission = NAMED_RANGE_WRITE_PROPS[index].admission;
         index += 1;
     }
     props
@@ -1310,12 +1409,6 @@ static GAPS: &[GapSpec] = &[
         "alt",
         "not supported yet",
         "XLSB in-cell pictures are not read by the unified adapter",
-    ),
-    property_gap(
-        "namedrange",
-        "volatile",
-        "not supported yet",
-        "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet",
     ),
 ];
 

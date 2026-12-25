@@ -21,6 +21,7 @@
 
 pub(crate) mod chart;
 mod dimensions;
+mod dropdown;
 pub(super) mod sparkline;
 pub(super) mod table;
 
@@ -31,7 +32,7 @@ use std::sync::OnceLock;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsb as xlsb;
-use xlsb::conditional_formatting::edit::{DifferentialStyle, Underline};
+use xlsb::conditional_formatting::edit::{BarStyle, DifferentialStyle, Underline};
 use xlsb::conditional_formatting::{Formatting, Rule, RuleType};
 use xlsb::drawing::edit::{
     Align, COLUMN_EMU, ElementKind, Fill, Font, Line, Marker, Placement, ROW_EMU, Rgb, ShapeSpec,
@@ -317,8 +318,11 @@ feature_commit!(
 );
 
 mod cell_link;
+mod data_bars;
+mod password;
 mod setup;
 mod titles;
+mod workbook;
 pub(super) use cell_link::cell_link_key;
 
 impl Xlsb {
@@ -379,64 +383,6 @@ impl Xlsb {
         ))
     }
 
-    pub(super) fn try_set_workbook(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
-        use super::spec::{BookSetting, WORKBOOK_TABLE};
-        use xlsb::calc::{Delta, Mode};
-        if !target.path().is_some_and(|path| path.path().is_root())
-            || props.is_empty()
-            || !props
-                .iter()
-                .all(|(key, _)| WORKBOOK_TABLE.lookup(key.as_str()).is_some())
-        {
-            return Ok(None);
-        }
-        super::write::check_layout_limits(0, limits)?;
-        let base = self.editor_for_write()?;
-        let previous = super::projection(&base)?.calc();
-        let mut calculation = previous.clone();
-        let mut date = None;
-        for (setter, key, value) in admit(&WORKBOOK_TABLE, Operation::Set, props)? {
-            match (setter, value) {
-                (BookSetting::Date1904, Arg::Bool(on)) => date = Some(on),
-                (BookSetting::Mode, Arg::Text(mode)) => {
-                    calculation.set_mode(match mode.as_str() {
-                        "auto" => Mode::Auto,
-                        "manual" => Mode::Manual,
-                        "autoExceptTables" => Mode::AutoNoTables,
-                        _ => return Err(invalid(key, "invalid calculation mode")),
-                    });
-                },
-                (BookSetting::Switch(flag), Arg::Bool(on)) => {
-                    calculation
-                        .set_opt(flag, on)
-                        .map_err(|_| invalid(key, "invalid calculation option"))?;
-                },
-                (BookSetting::Count, Arg::Int(n)) => {
-                    calculation.set_iters(n as u32);
-                },
-                (BookSetting::Delta, Arg::Number(n)) => {
-                    calculation.set_delta(
-                        Delta::new(n).map_err(|_| invalid(key, "invalid iteration delta"))?,
-                    );
-                },
-                _ => return Err(invalid(key, "invalid workbook setting")),
-            }
-        }
-        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
-            settings,
-            limits.max_snapshot_bytes()
-        ))?;
-        let changed = &calculation != previous;
-        edit.set_workbook_settings(date, changed.then_some(&calculation))?;
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
-    }
-
     pub(super) fn try_set_table(
         &self,
         target: &TargetArg<'_>,
@@ -484,8 +430,14 @@ impl Xlsb {
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
         use xlsb::package::chartsheet::{Color as TabColor, ColorType};
+        let (password, others) = password::take(props)?;
+        let props = others.as_ref().unwrap_or(props);
         let (change, print, rest) = super::spec::print::take(props, FileFormat::Xlsb)?;
-        let Some(c) = change else { return Ok(None) };
+        let c = match change {
+            Some(change) => change,
+            None if password.is_some() => Default::default(),
+            None => return Ok(None),
+        };
         let positions = super::write::resolve_sheet_targets(self, target, limits)?;
         super::spec::print::check_limits(&print, positions.len(), limits, FileFormat::Xlsb)?;
         let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
@@ -532,6 +484,7 @@ impl Xlsb {
             freeze: c.freeze,
             zoom: c.zoom,
             protect: c.protect,
+            password,
             print_area: None,
             tab_color,
             auto_filter,
@@ -2045,6 +1998,7 @@ struct CfRequest {
     iconset: Option<u8>,
     reverse: Option<bool>,
     style: DifferentialStyle,
+    bar: BarStyle,
 }
 
 fn style_is_empty(style: &DifferentialStyle) -> bool {
@@ -2146,12 +2100,10 @@ fn cf_request(operation: Operation, props: &Props<'_>) -> Result<CfRequest> {
                 }
             },
             CfKey::FontName => request.style.name = arg.text(),
-            CfKey::Priority
-            | CfKey::DxfId
-            | CfKey::NegativeColor
-            | CfKey::AxisColor
-            | CfKey::AxisPosition
-            | CfKey::Direction => {},
+            CfKey::NegativeColor | CfKey::AxisColor | CfKey::AxisPosition | CfKey::Direction => {
+                data_bars::assign(&mut request.bar, key, name, &arg)?
+            },
+            CfKey::Priority | CfKey::DxfId => {},
         }
     }
     Ok(request)
@@ -2525,6 +2477,7 @@ impl Xlsb {
             .unwrap_or(0)
             .checked_add(1)
             .ok_or_else(|| error(Code::OutOfRange, "the priorities are exhausted"))?;
+        data_bars::check(&request, kind.kind)?;
         let mut rule = fresh_rule(kind.kind, priority);
         if kind.percent {
             rule.percent = true;
@@ -2549,6 +2502,8 @@ impl Xlsb {
         let mut format = Formatting::new(ranges);
         format.add_rule(rule);
         let index = edit.add(parent.sheet, format).map_err(authored)?;
+        edit.set_bar_style(parent.sheet, index, request.bar)
+            .map_err(authored)?;
         let commit = self.publish(edit.commit().map_err(native)?, 1, max_snapshot_bytes)?;
         Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
     }
@@ -2638,6 +2593,9 @@ impl Xlsb {
             return publish!(self, edit, limits);
         }
         let request = cf_request(Operation::Set, props)?;
+        if request.bar != BarStyle::default() {
+            return self.set_bar_style(sheet, feature, props, request.bar, limits);
+        }
         let mut format = cf.formatting.clone();
         if let Some(ranges) = &request.ranges {
             format.ranges.clone_from(ranges);
@@ -2752,7 +2710,7 @@ fn apply_validation(
     props: &Props<'_>,
     operation: Operation,
 ) -> Result<()> {
-    let admitted = admit(&features::VALIDATION_TABLE, operation, props)?;
+    let admitted = dropdown::admit(operation, props)?;
     let original_type = validation.validation_type;
     // The type first: a list's formula is quoted by type.
     for (key, name, arg) in &admitted {
@@ -2832,6 +2790,7 @@ fn apply_validation(
                     .ok_or_else(|| invalid(name, "errorStyle is stop, warning or information"))?;
             },
             ValidationKey::InCellDropdown => validation.show_dropdown = arg.flag(),
+            ValidationKey::ShowDropDown => validation.show_dropdown = !arg.flag(),
         }
     }
     // A list of literal options is a quoted string list; a list naming
@@ -2887,6 +2846,7 @@ impl Xlsb {
         validation.show_input_message = true;
         apply_validation(&mut validation, props, Operation::Add)?;
         let editor = self.editor_for_write()?;
+        dropdown::check(&editor, parent.sheet, props)?;
         let mut edit = editor
             .edit_data_validations_with_options(feature_edit_options!(
                 data_validation,
@@ -2929,6 +2889,9 @@ impl Xlsb {
         let mut validation = (**current).clone();
         apply_validation(&mut validation, props, Operation::Set)?;
         let editor = self.editor_for_write()?;
+        if validation.show_dropdown != current.show_dropdown {
+            dropdown::check(&editor, sheet, props)?;
+        }
         let mut edit = editor
             .edit_data_validations_with_options(feature_edit_options!(
                 data_validation,

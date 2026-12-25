@@ -7,6 +7,7 @@ pub(crate) mod cache;
 pub(crate) mod catalog;
 mod codec;
 mod features;
+mod flags;
 mod model;
 mod package;
 mod source;
@@ -15,6 +16,7 @@ mod source;
 mod tests;
 
 pub use cache::Stats;
+pub use flags::{Flags, ShowObjects};
 pub(crate) use model::DrawingLoadPolicy;
 pub use model::{SpreadsheetMlFormulas, Workbook, Worksheets};
 pub use source::{

@@ -587,7 +587,7 @@ impl Serialize for PropertiesJson {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         for property in self.0.properties() {
-            let palette = self.1 == FileFormat::Xlsx
+            let palette = matches!(self.1, FileFormat::Xlsx | FileFormat::Xlsb)
                 && self.0.name() == "workbook"
                 && property.name().starts_with("theme.color.");
             map.serialize_entry(property.name(), &PropertyJson(property, palette))?;

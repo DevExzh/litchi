@@ -548,7 +548,7 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
             };
             formats
                 .into_iter()
-                .map(|formatting| {
+                .map(|mut formatting| {
                     let dxf = formatting
                         .rules
                         .first()
@@ -558,6 +558,13 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                         .rules
                         .first()
                         .and_then(|rule| bars.remove(&rule.priority));
+                    // The classic record holds only a fallback for a bar of
+                    // full width: the extension has the lengths Excel shows.
+                    if let (Some(bar), Some(rule)) = (&bar, formatting.rules.first_mut())
+                        && let Some(classic) = &mut rule.data_bar
+                    {
+                        (classic.min_length, classic.max_length) = (bar.min_length, bar.max_length);
+                    }
                     Data::Cf(Box::new(CfData {
                         formatting,
                         dxf,
@@ -670,19 +677,6 @@ use crate::format::workbook::feature::{
 
 // Pending setters refuse with `unsupported_property`, so `--unsupported
 // warn` skips them as OfficeCLI skips what it cannot apply.
-const fn x14_gap(element: &'static str, key: &'static str) -> GapSpec {
-    GapSpec {
-        subject: Subject::PropertyWire { element, key },
-        code: Code::UnsupportedProperty,
-        follow_up: "XLSB Office 2010 conditional-format extensions",
-        reason: "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet",
-    }
-}
-
-static NEGATIVE_COLOR_GAP: GapSpec = x14_gap("conditionalFormatting", "negativeColor");
-static AXIS_COLOR_GAP: GapSpec = x14_gap("conditionalFormatting", "axisColor");
-static AXIS_POSITION_GAP: GapSpec = x14_gap("conditionalFormatting", "axisPosition");
-static DIRECTION_GAP: GapSpec = x14_gap("conditionalFormatting", "direction");
 static CRITERIA_GAP: GapSpec = GapSpec {
     subject: Subject::PropertyWire {
         element: "autofilter",
@@ -1006,10 +1000,10 @@ keyed!(CfKey, CfKey, CF_TABLE, CF_PROPS, CF_KEYS, [
     entry(read("font.underline", TEXT), Access::SetAndAdd(CfKey::FontUnderline)) => FontUnderline,
     entry(read("font.size", FONT_SIZE), Access::SetAndAdd(CfKey::FontSize)) => FontSize,
     entry(read("font.name", TEXT), Access::SetAndAdd(CfKey::FontName)) => FontName,
-    entry(read("negativeColor", SHEET_COLOR), Access::Gap(&NEGATIVE_COLOR_GAP)) => NegativeColor,
-    entry(read("axisColor", SHEET_COLOR), Access::Gap(&AXIS_COLOR_GAP)) => AxisColor,
-    entry(read("axisPosition", TEXT), Access::Gap(&AXIS_POSITION_GAP)) => AxisPosition,
-    entry(read("direction", TEXT), Access::Gap(&DIRECTION_GAP)) => Direction,
+    entry(read("negativeColor", SHEET_COLOR), Access::SetAndAdd(CfKey::NegativeColor)) => NegativeColor,
+    entry(read("axisColor", SHEET_COLOR), Access::SetAndAdd(CfKey::AxisColor)) => AxisColor,
+    entry(read("axisPosition", TEXT), Access::SetAndAdd(CfKey::AxisPosition)) => AxisPosition,
+    entry(read("direction", TEXT), Access::SetAndAdd(CfKey::Direction)) => Direction,
 ], [
     alias("above", 13),
     alias("formula1", 8),
@@ -1256,6 +1250,7 @@ pub(crate) enum ValidationKey {
     Prompt,
     ErrorStyle,
     InCellDropdown,
+    ShowDropDown,
 }
 
 keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDATION_KEYS, [
@@ -1273,6 +1268,7 @@ keyed!(ValidationKey, ValidationKey, VALIDATION_TABLE, VALIDATION_PROPS, VALIDAT
     clearable(read("prompt", TEXT), Access::SetAndAdd(ValidationKey::Prompt)) => Prompt,
     entry(read("errorStyle", TEXT), Access::SetAndAdd(ValidationKey::ErrorStyle)) => ErrorStyle,
     entry(read("inCellDropdown", BOOL), Access::SetAndAdd(ValidationKey::InCellDropdown)) => InCellDropdown,
+    entry(write_only("showDropDown", BOOL), Access::SetAndAdd(ValidationKey::ShowDropDown)) => ShowDropDown,
 ], [alias("range", 0), alias("sqref", 0)]);
 
 /// The OfficeCLI names of the XLSB validation types, by wire value 0–7.
@@ -1336,6 +1332,8 @@ fn validation_value(
         // `show_dropdown` is the in-cell arrow (the record stores it
         // inverted).
         ValidationKey::InCellDropdown => Some(Value::Bool(validation.show_dropdown)),
+        // `showDropDown` is inverted: true hides the in-cell arrow.
+        ValidationKey::ShowDropDown => None,
     }
 }
 

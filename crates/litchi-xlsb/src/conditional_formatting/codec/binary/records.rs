@@ -947,9 +947,31 @@ impl Rule {
         payload.extend_from_slice(&metadata.unused.to_le_bytes());
         payload.extend_from_slice(&metadata.guid);
         payload.extend_from_slice(&u32::from(metadata.guid_present).to_le_bytes());
-        write_nullable_string(&mut payload, self.text.as_deref(), limits)?;
+        // Excel leaves out the unused text of a data bar's extension.
+        if metadata.priority != -1 {
+            write_nullable_string(&mut payload, self.text.as_deref(), limits)?;
+        }
         admit_payload(payload.len(), limits)?;
         Ok(payload)
+    }
+
+    /// Whether `payload` is the `BrtBeginCFRule14` that `guid` links to a
+    /// classic rule.
+    pub(crate) fn is_extension14(
+        payload: &[u8],
+        guid: &[u8; 16],
+        limits: crate::raw::Limits,
+    ) -> bool {
+        Self::parse_extension14_with_tolerance(
+            payload,
+            (0, 0),
+            &EmptyFormulaResolution,
+            limits,
+            &mut crate::leniency::Tolerance::recording(&mut Default::default()),
+        )
+        .ok()
+        .and_then(|rule| rule.extension14)
+        .is_some_and(|meta| meta.guid_present && meta.guid == *guid)
     }
 }
 

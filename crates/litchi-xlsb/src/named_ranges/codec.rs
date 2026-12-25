@@ -66,6 +66,36 @@ pub(crate) fn body(data: &[u8], limits: Limits) -> Result<ParsedFormula> {
     })
 }
 
+/// The payload with another comment; every other field keeps its bytes.
+pub(crate) fn with_comment(data: &[u8], comment: Option<&str>, limits: Limits) -> Result<Vec<u8>> {
+    let units = comment.map_or(0, |text| text.encode_utf16().count());
+    if units > MAX_COMMENT_UNITS {
+        return Err(Error::InvalidFormula(
+            "BrtName comment exceeds 255 characters",
+        ));
+    }
+    let mut cursor = Cursor::new(data, "BrtName", limits);
+    // Flags, shortcut key and scope come before the name.
+    cursor.skip(9)?;
+    cursor.read_wide_string()?;
+    let (_, formula) = ParsedFormula::parse(&data[cursor.position()..], limits)?;
+    cursor.skip(formula)?;
+    let start = cursor.position();
+    if cursor.read_nullable_wide_string()?.as_deref() == comment {
+        return Ok(data.to_vec());
+    }
+    let mut out = data[..start].to_vec();
+    match comment {
+        Some(text) => {
+            out.extend_from_slice(&(units as u32).to_le_bytes());
+            out.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        },
+        None => out.extend_from_slice(&u32::MAX.to_le_bytes()),
+    }
+    out.extend_from_slice(&data[cursor.position()..]);
+    Ok(out)
+}
+
 fn complete(
     data: &[u8],
     ordinal: u32,

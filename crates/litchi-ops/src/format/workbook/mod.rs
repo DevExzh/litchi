@@ -34,7 +34,7 @@ pub(crate) use label::Label;
 
 /// Excel's declaration kind describes a procedure. Volatility is a
 /// property of calls in the formula body.
-#[cfg(any(feature = "xls", feature = "xlsx"))]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb"))]
 pub(crate) fn volatile(formula: &str) -> bool {
     use litchi_sheet::formula::{Expr, Function, functions, text};
     let Ok(expr) = text::parse(formula) else {
