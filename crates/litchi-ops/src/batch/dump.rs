@@ -23,6 +23,8 @@ mod odp;
 mod ods;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(feature = "ppt")]
+mod ppt;
 mod presentation;
 #[cfg(feature = "rtf")]
 mod rtf;
@@ -151,7 +153,7 @@ const fn plan(format: FileFormat) -> Option<Plan> {
         FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods | FileFormat::Xls => {
             Some(Plan::Workbook)
         },
-        FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
+        FileFormat::Ppt | FileFormat::Pptx | FileFormat::Odp => Some(Plan::Presentation),
         _ => None,
     }
 }
@@ -177,7 +179,7 @@ impl File {
     /// Supported: DOCX, ODT, RTF and DOC body paragraphs, runs (with
     /// hyperlinks, breaks and tabs) and tables; XLSX, XLSB, ODS and XLS
     /// sheets and cells, with row layout in XLSX and XLS. PPTX slides (by layout name),
-    /// placeholders and shapes. ODP slides, text boxes and connectors.
+    /// placeholders and shapes. PPT slide names, layouts, titles and body text. ODP slides, text boxes and connectors.
     ///
     /// # Errors
     /// Returns `unsupported_capability` naming the format for the other
@@ -244,6 +246,10 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "rtf")]
+                if let File::Rtf(rtf) = self {
+                    rtf::objects::append(&mut out, rtf.package());
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -260,6 +266,8 @@ impl File {
                 }
             },
             (Plan::Workbook, _) => workbook(&mut out, &root, self, format)?,
+            #[cfg(feature = "ppt")]
+            (Plan::Presentation, _) if format == FileFormat::Ppt => ppt::slides(&mut out, self)?,
             (Plan::Presentation, _) => match &root {
                 #[cfg(feature = "odp")]
                 Node::Odp(slides) => odp::presentation(&mut out, slides)?,
@@ -366,7 +374,7 @@ fn refused(file: &File) -> Error {
         Code::UnsupportedCapability,
         "dump is not available for this format",
     )
-    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPTX and ODP");
+    .with_suggestion("dump covers DOCX, ODT, RTF, DOC, XLSX, XLSB, ODS, XLS, PPT, PPTX and ODP");
     match file.format() {
         Some(format) => error.with_format(format),
         None => error,
@@ -386,7 +394,6 @@ struct Out {
     docx_breaks: docx::Breaks,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
-    omitted_rtf_pictures: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
@@ -453,7 +460,6 @@ impl Out {
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
-            omitted_rtf_pictures: false,
             #[cfg(feature = "rtf")]
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
@@ -487,17 +493,9 @@ impl Out {
         }
     }
 
+    // Many callers share one copy.
+    #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
-        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
-            if !self.omitted_rtf_pictures {
-                self.omitted_rtf_pictures = true;
-                self.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    "dump skipped inline pictures because RTF replay cannot insert them",
-                ));
-            }
-            return;
-        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -1708,6 +1706,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         let child = child?;
         any = true;
         match child.kind() {
+            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);

@@ -18,7 +18,7 @@
 mod breaks;
 pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
-use field::{FIELD_TYPES, spaced};
+use crate::format::field_code::{FIELD_TYPES, picture, spaced};
 
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
@@ -297,7 +297,7 @@ fn admit_mark<const N: usize, const A: usize>(
                     MarkSetter::FieldType => values.field_type = text_of(value),
                     MarkSetter::FieldInstruction => values.instruction = text_of(value),
                     MarkSetter::FieldName => values.field_name = text_of(value),
-                    MarkSetter::FieldFormat => values.format = text_of(value).map(field::picture),
+                    MarkSetter::FieldFormat => values.format = text_of(value).map(picture),
                     MarkSetter::TocLevels => values.levels = text_of(value),
                     MarkSetter::TocHyperlinks => values.hyperlinks = bool_of(value),
                     MarkSetter::TocPageNumbers => values.page_numbers = bool_of(value),

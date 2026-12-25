@@ -4,7 +4,7 @@
 //! ODF chart crate owns the retained chart tree and typed authoring grammar;
 //! this module only binds those capabilities to `table:shapes` occurrences.
 
-mod codec;
+pub(crate) mod codec;
 mod model;
 mod package;
 mod snapshot;

@@ -15,14 +15,21 @@
 mod biff_chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod cell_text;
-#[cfg(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb"))]
+#[cfg(any(
+    feature = "pptx",
+    feature = "xlsx",
+    feature = "docx",
+    feature = "xlsb",
+    feature = "ods"
+))]
 pub(crate) mod chart;
 #[cfg(any(
     feature = "pptx",
     feature = "xlsx",
     feature = "docx",
     feature = "xlsb",
-    feature = "xls"
+    feature = "xls",
+    feature = "ods"
 ))]
 mod chart_attr;
 #[cfg(feature = "doc")]
@@ -38,6 +45,8 @@ pub mod docx;
     feature = "xlsx"
 ))]
 mod equation;
+#[cfg(any(feature = "docx", feature = "rtf"))]
+mod field_code;
 #[cfg(any(feature = "doc", feature = "docx"))]
 mod forms;
 #[cfg(any(feature = "ppt", feature = "pptx"))]

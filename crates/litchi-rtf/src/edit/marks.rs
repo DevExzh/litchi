@@ -16,6 +16,7 @@
 //! runs, every table, field, bookmark and section, and the opaque content
 //! unchanged otherwise. Anything else is a typed refusal.
 
+pub(super) mod inline;
 pub(super) mod picture;
 
 use std::ops::Range;
@@ -447,6 +448,14 @@ impl<'s> Source<'s> {
         out
     }
 
+    /// The raw content of a group after its first control word.
+    fn payload(&self, group: &Group) -> &[u8] {
+        self.bytes()
+            .get(group.word_span.end..group.range.end.saturating_sub(1))
+            .unwrap_or_default()
+            .trim_ascii()
+    }
+
     /// The first child group of `group` named `word`.
     fn child_named(&self, group: &Group, word: &[u8]) -> Option<&Group> {
         self.groups.iter().find(|child| {
@@ -591,6 +600,14 @@ fn field_group<'a>(
         ))
 }
 
+/// The `\bkmkstart` groups that name a bookmark, in source order.
+fn bookmark_starts<'a>(source: &'a Source<'_>) -> Vec<&'a Group> {
+    source
+        .groups_named(b"bkmkstart")
+        .filter(|group| !source.payload(group).is_empty())
+        .collect()
+}
+
 /// The `\bkmkstart` and `\bkmkend` groups of bookmark `bookmark`.
 fn bookmark_groups<'a>(
     source: &'a Source<'_>,
@@ -603,20 +620,29 @@ fn bookmark_groups<'a>(
         .ok_or(Error::DestinationOutOfRange("bookmark"))?
         .name
         .to_string();
-    let occurrence = bookmarks
-        .iter()
-        .take(bookmark)
-        .filter(|held| held.name == name.as_str())
-        .count();
-    let start = source
-        .groups_named(b"bkmkstart")
-        .filter(|group| source.group_text(group).trim() == name)
-        .nth(occurrence)
-        .ok_or(Error::unsupported_source(
-            "the RTF bookmark's \\bkmkstart group is not found in the source",
-        ))?;
+    let missing = Error::unsupported_source(
+        "the RTF bookmark's \\bkmkstart group is not found in the source",
+    );
+    let starts = bookmark_starts(source);
+    let start = if starts.len() == bookmarks.len() {
+        starts.get(bookmark).copied()
+    } else {
+        let occurrence = bookmarks
+            .iter()
+            .take(bookmark)
+            .filter(|held| held.name == name.as_str())
+            .count();
+        starts
+            .into_iter()
+            .filter(|group| source.group_text(group).trim() == name)
+            .nth(occurrence)
+    }
+    .ok_or(missing)?;
+    // The raw spelling also matches names with escaped characters.
     let end = source.groups_named(b"bkmkend").find(|group| {
-        group.range.start > start.range.start && source.group_text(group).trim() == name
+        group.range.start > start.range.start
+            && (source.payload(group) == source.payload(start)
+                || source.group_text(group).trim() == name)
     });
     Ok((start, end))
 }
@@ -736,6 +762,23 @@ fn assemble(input: &str, bytes: &[u8], mut splices: Vec<Splice>) -> Result<Vec<u
             return Err(Error::unsupported_source(
                 "two RTF mark edits touch the same source bytes",
             ));
+        }
+    }
+    // A removed bookmark is a whole group; the other edits delimit themselves.
+    let is_group = |splice: &Splice| {
+        splice.bytes.is_empty() && input.as_bytes().get(splice.range.start) == Some(&b'{')
+    };
+    let ranges = splices.iter().map(|splice| {
+        if is_group(splice) {
+            splice.range.clone()
+        } else {
+            0..0
+        }
+    });
+    let ranges: Vec<_> = ranges.collect();
+    for i in inline::delimiters(input.as_bytes(), &ranges) {
+        if let Some(splice) = splices.get_mut(i) {
+            splice.bytes.push(' ');
         }
     }
     if bytes.len() != input.len() {
