@@ -10,6 +10,17 @@ pub(super) fn slot(kind: Kind, index: usize) -> Option<usize> {
         (Kind::Paragraph | Kind::Heading, 2..=26 | 28..=39) => Some(index),
         (Kind::Paragraph | Kind::Heading, 40..=41) => Some(11),
         (Kind::Run, 2..=13) => Some(index + 10),
+        (Kind::Footnote | Kind::Endnote, 3..=10) => [
+            Some(18),
+            Some(16),
+            Some(12),
+            Some(13),
+            Some(17),
+            Some(14),
+            None,
+            Some(2),
+        ][index - 3],
+        (Kind::Hyperlink, 6..=11) => Some([17, 18, 16, 14, 12, 13][index - 6]),
         (Kind::Cell, 20) => Some(2),
         (Kind::Cell, 21..=28) => Some(index - 9),
         _ => None,
@@ -42,6 +53,9 @@ pub(super) fn set(
         28..=39 => super::edges::set(paragraph, slot, key, value)?,
         17 => text.color = Some(color_of(value, key)?),
         18 => text.font = Some(required(text_of(value, key)?, key)?),
+        14 if matches!(value, Some(Coerced::Token(_))) => {
+            text.underline = Some(matches!(value, Some(Coerced::Token("single"))));
+        },
         19 => text.highlight = Some(color_of(value, key)?.into()),
         _ => {
             let field = match slot {
@@ -86,6 +100,9 @@ impl CharacterAssignments {
     ) -> Result<bool> {
         let offset = match kind {
             Kind::Run if index >= FIRST => index - FIRST,
+            Kind::Footnote | Kind::Endnote if (11..=16).contains(&index) => {
+                [2, 1, 0, 3, 4, 5][index - 11]
+            },
             Kind::Paragraph | Kind::Heading
                 if (spec::PARAGRAPH_CHARACTER..spec::PARAGRAPH_PROPS.len()).contains(&index) =>
             {
