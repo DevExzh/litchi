@@ -89,7 +89,7 @@ fn check_master(snapshot: &Snapshot, layout: super::SlideLayout, reference: u32)
     if atom[12] != role as u8 {
         return Err(ambiguous());
     }
-    let master = drawing(&bytes, context, snapshot.limits, |shape| {
+    let master = drawing(&bytes, context, snapshot.limits, &mut |shape| {
         if shape.id == reference {
             title_flags(&shape)?;
             let ph = shape.placeholder.ok_or_else(ambiguous)?;
@@ -176,13 +176,22 @@ impl TextOwners {
         if let Some(index) = reference {
             let placeholder = shape.placeholder.ok_or_else(ambiguous)?;
             let owner = self.slots.get_mut(index).ok_or_else(ambiguous)?;
+            let pos = if index == 1
+                && matches!(
+                    layout.geometry,
+                    Geometry::TwoRowsColumn | Geometry::TwoColumnsRow
+                ) {
+                3
+            } else {
+                index
+            };
             // Even two different references can be swapped. Bind each one
             // to its physical placeholder slot, regardless of drawing order.
             if inline
                 || selected != (index == 0)
                 || shape.depth != 2
-                || usize::try_from(placeholder.position).ok() != Some(index)
-                || layout.placeholders[index] != placeholder.kind as u8
+                || usize::try_from(placeholder.position).ok() != Some(pos)
+                || layout.placeholders[pos] != placeholder.kind as u8
                 || owner.replace(placeholder.kind).is_some()
             {
                 return Err(ambiguous());
@@ -274,7 +283,7 @@ fn check_owner(
         &bytes,
         PlaceholderContext::PresentationSlide,
         snapshot.limits,
-        |shape| {
+        &mut |shape| {
             text.inspect(&shape, shape.id == id, &layout)?;
             let Some(placeholder) = shape.placeholder else {
                 return Ok(());

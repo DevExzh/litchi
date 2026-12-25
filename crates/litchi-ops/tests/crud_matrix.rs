@@ -559,6 +559,19 @@ const RECIPES: &[Recipe] = &[
         props: &[("ref", "A1:B3")],
         start: false,
     },
+    Recipe {
+        format: "xlsx",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",
@@ -691,6 +704,48 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    // Exercise a root-level tab definition even when the first paragraph
+    // candidates are grouped runs containing inline objects.
+    Recipe {
+        format: "rtf",
+        element: "tab",
+        fixture: "unified-ops/acceptance-fixtures/parts.rtf",
+        parent: "/body/p[1]",
+        props: &[("pos", "2880"), ("val", "decimal")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "picture",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "field",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("fieldType", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "hyperlink",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "bookmark",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Intro")],
         start: false,
     },
     Recipe {
@@ -1311,6 +1366,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
     Recipe {

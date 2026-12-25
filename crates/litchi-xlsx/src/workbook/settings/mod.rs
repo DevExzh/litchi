@@ -27,6 +27,12 @@ pub use calculation::Calculation;
 
 crate::part_edit::family!("workbook settings");
 
+pub(crate) fn pivot_cache_slot(xml: &[u8], sheets: usize) -> Result<(usize, bool)> {
+    let layout = guard::workbook(xml, sheets)?;
+    let start = layout.insert_at(b"pivotCaches")?;
+    Ok((start, start < layout.insert_at(b"smartTagPr")?))
+}
+
 const OP: &str = "set_workbook_settings";
 
 fn unsupported(reason: &'static str) -> Error {

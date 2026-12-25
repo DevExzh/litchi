@@ -161,6 +161,11 @@ pub(crate) fn xml(sheet: &Worksheet) -> Result<&[u8]> {
     Ok(part(sheet)?.blob())
 }
 
+pub(super) fn has_pivot_tables(rels: &Relationships) -> bool {
+    rels.iter()
+        .any(|r| matches!(r.reltype(), rt::PIVOT_TABLE | rt::STRICT_PIVOT_TABLE))
+}
+
 pub(super) fn has_tables(rels: &Relationships) -> bool {
     rels.iter()
         .any(|rel| matches!(rel.reltype(), rt::TABLE | rt::STRICT_TABLE))
@@ -171,6 +176,11 @@ fn relationships(sheet: &Worksheet) -> Result<&Relationships> {
 }
 
 impl Worksheet {
+    /// Whether this worksheet has a pivot relationship, without reading any report.
+    pub fn has_pivot_tables(&self) -> Result<bool> {
+        Ok(has_pivot_tables(relationships(self)?))
+    }
+
     /// Whether this worksheet has a table relationship, without parsing any table.
     pub fn has_tables(&self) -> Result<bool> {
         Ok(has_tables(relationships(self)?))

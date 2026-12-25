@@ -7,6 +7,7 @@ use litchi_odf_common::chart::authoring::{
     CachedCell, CachedRow, CachedTable, Definition, SeriesSpec, serialize_content,
     serialize_series_fragment,
 };
+use litchi_odf_common::chart::inline;
 use litchi_odf_common::chart::read;
 use litchi_odf_common::constants::{ODF_CHART, ODF_CHART_TEMPLATE};
 use litchi_odf_common::drawing::Part as DrawingPart;
@@ -90,7 +91,7 @@ pub(crate) fn inventory(source: &OwnedPackage, limits: Limits) -> Result<Vec<Cha
                 xml,
                 ..
             } => {
-                let Some(media_type) = inline_mimetype(&xml)? else {
+                let Some(media_type) = inline::mimetype(&xml, Some("document"))? else {
                     continue;
                 };
                 if !is_chart_media_type(Some(media_type.as_str())) {
@@ -263,13 +264,16 @@ impl Part {
     }
 
     pub(crate) fn from_inline_with_limit(xml: String, max_bytes: usize) -> Result<Self> {
-        let Some(media_type) = inline_mimetype(&xml)? else {
+        let Some(media_type) = inline::mimetype(&xml, Some("document"))? else {
             return invalid("inline ODP chart has no office:mimetype");
         };
         if !is_chart_media_type(Some(media_type.as_str())) {
             return invalid("inline ODP object is not an OpenDocument chart");
         }
-        let content = rename_document_root(&xml, "document", "document-content", None)?;
+        if xml.len() > MAX_HOST_XML_BYTES {
+            return invalid("ODP chart XML exceeds the host byte limit");
+        }
+        let content = inline::to_content(&xml)?;
         Self::from_xml_with_limit(content, max_bytes)
     }
 }
@@ -706,127 +710,11 @@ pub(crate) fn page_index(xml: &str, page: Page<'_>) -> Result<usize> {
     }
 }
 
-fn inline_mimetype(xml: &str) -> Result<Option<String>> {
-    let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
-    loop {
-        let (namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| invalid_error(format!("invalid inline ODP chart XML: {error}")))?;
-        match event {
-            Event::Start(element)
-                if namespace_kind(&namespace) == NamespaceKind::Office
-                    && element.local_name().as_ref() == b"document" =>
-            {
-                return read_attribute(&reader, &element, OFFICE_NS, b"mimetype");
-            },
-            Event::Empty(_) => return invalid("inline ODP chart document root cannot be empty"),
-            Event::DocType(_) => return invalid("DTDs are not allowed in inline ODP charts"),
-            Event::Text(value) if value.iter().all(u8::is_ascii_whitespace) => {},
-            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {},
-            Event::Eof => return invalid("inline ODP chart has no office:document root"),
-            Event::Start(_)
-            | Event::End(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::GeneralRef(_) => {
-                return invalid("inline ODP chart has invalid content before its root");
-            },
-        }
-        buffer.clear();
-    }
-}
-
 pub(crate) fn content_inline(xml: &str) -> Result<String> {
-    let mimetype = (!root_has_office_mimetype(xml)?).then_some(("office:mimetype", ODF_CHART));
-    rename_document_root(xml, "document-content", "document", mimetype)
-}
-
-fn root_has_office_mimetype(xml: &str) -> Result<bool> {
-    let mut reader = NsReader::from_str(xml);
-    let mut buffer = Vec::new();
-    loop {
-        let (_namespace, event) = reader
-            .read_resolved_event_into(&mut buffer)
-            .map_err(|error| invalid_error(format!("invalid ODP chart XML: {error}")))?;
-        match event {
-            Event::Start(element) => {
-                let value = read_attribute(&reader, &element, OFFICE_NS, b"mimetype")?;
-                return Ok(value.is_some());
-            },
-            Event::Empty(_) => return invalid("ODP chart document root cannot be empty"),
-            Event::Decl(_) | Event::Comment(_) | Event::PI(_) => {},
-            Event::Text(value) if value.iter().all(u8::is_ascii_whitespace) => {},
-            Event::Eof => return invalid("ODP chart XML has no document root"),
-            Event::End(_)
-            | Event::Text(_)
-            | Event::CData(_)
-            | Event::DocType(_)
-            | Event::GeneralRef(_) => {
-                return invalid("ODP chart XML has invalid content before its root");
-            },
-        }
-        buffer.clear();
-    }
-}
-
-fn rename_document_root(
-    xml: &str,
-    expected_local: &str,
-    replacement_local: &str,
-    added_attribute: Option<(&str, &str)>,
-) -> Result<String> {
     if xml.len() > MAX_HOST_XML_BYTES {
         return invalid("ODP chart XML exceeds the host byte limit");
     }
-    let mut root_start = xml
-        .find('<')
-        .ok_or_else(|| invalid_error("ODP chart XML has no root"))?;
-    if xml[root_start..].starts_with("<?xml") {
-        let declaration_end = xml[root_start..]
-            .find("?>")
-            .ok_or_else(|| invalid_error("unterminated ODP chart XML declaration"))?
-            + root_start
-            + 2;
-        root_start = xml[declaration_end..]
-            .find('<')
-            .map(|offset| declaration_end + offset)
-            .ok_or_else(|| invalid_error("ODP chart XML has no document root"))?;
-    }
-    let name_end = xml[root_start + 1..]
-        .find(|character: char| character.is_whitespace() || character == '>' || character == '/')
-        .map(|offset| root_start + 1 + offset)
-        .ok_or_else(|| invalid_error("invalid ODP chart root start tag"))?;
-    let qname = &xml[root_start + 1..name_end];
-    let (prefix, local) = qname.rsplit_once(':').unwrap_or(("", qname));
-    if prefix.is_empty() || local != expected_local {
-        return invalid(format!("expected office:{expected_local} ODP chart root"));
-    }
-    let close_start = xml
-        .rfind("</")
-        .ok_or_else(|| invalid_error("ODP chart root is not closed"))?;
-    let close_name_end = xml[close_start + 2..]
-        .find('>')
-        .map(|offset| close_start + 2 + offset)
-        .ok_or_else(|| invalid_error("invalid ODP chart root closing tag"))?;
-    if xml[close_start + 2..close_name_end].trim() != qname {
-        return invalid("ODP chart root start/end names do not match");
-    }
-    let replacement = format!("{prefix}:{replacement_local}");
-    let mut output = String::with_capacity(xml.len() + 96);
-    output.push_str(&xml[..=root_start]);
-    output.push_str(&replacement);
-    if let Some((name, value)) = added_attribute {
-        output.push(' ');
-        output.push_str(name);
-        output.push_str("=\"");
-        output.push_str(value);
-        output.push('"');
-    }
-    output.push_str(&xml[name_end..close_start + 2]);
-    output.push_str(&replacement);
-    output.push_str(&xml[close_name_end..]);
-    Ok(output)
+    inline::from_content(xml)
 }
 
 fn read_attribute(

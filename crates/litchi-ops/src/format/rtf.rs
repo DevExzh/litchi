@@ -360,6 +360,10 @@ impl Rtf {
         self.0.package.picture_body_offset(index)
     }
 
+    pub(crate) fn package(&self) -> &Package {
+        &self.0.package
+    }
+
     /// The retained leaf owner, for the crate's family views.
     pub(crate) fn document(&self) -> &Tree<'static> {
         self.0.package.raw()

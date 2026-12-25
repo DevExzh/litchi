@@ -5,6 +5,30 @@ use crate::model::protection as wire;
 use litchi_core::Result;
 use litchi_odf_common::XmlStreamLimits;
 
+/// The refusal of an edit in a protected document.
+pub(crate) fn refusal() -> litchi_core::Error {
+    litchi_core::Error::Refused(litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::Protected,
+        "ODS worksheet",
+        "protected ODS documents only allow clearing a keyless sheet's protection separately",
+    ))
+}
+
+/// Refuse a direct edit of a flat document under the rule that packaged
+/// transactions follow: neither the document nor any sheet is protected.
+pub(crate) fn admit_flat(xml: &str, limits: &XmlStreamLimits) -> Result<()> {
+    if !xml.contains("protected") {
+        return Ok(());
+    }
+    let (_, document, sheets) = super::fused::parse(xml, None, limits)?;
+    if document.structure_protected == Some(true)
+        || sheets.iter().any(|sheet| sheet.protected == Some(true))
+    {
+        return Err(refusal());
+    }
+    Ok(())
+}
+
 /// Return the compact protection state needed by source-backed cell edits
 /// without retaining a second copy of `content.xml`.
 pub(crate) fn source_edit_protection(

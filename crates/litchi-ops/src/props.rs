@@ -660,7 +660,7 @@ impl<'a> PropValue<'a> {
         feature = "xlsb",
         feature = "xlsx",
         feature = "odp",
-        feature = "xlsb",
+        feature = "ods",
         iwork_adapter,
         odf_objects
     ))]
@@ -988,6 +988,16 @@ impl<'a> Props<'a> {
     #[must_use]
     pub fn as_slice(&self) -> &[(Key<'a>, PropValue<'a>)] {
         &self.pairs
+    }
+
+    /// Makes the assigned values of `key` empty texts.
+    #[cfg(feature = "ppt")]
+    pub(crate) fn empty(&mut self, key: &str) {
+        for (assigned, value) in &mut self.pairs {
+            if assigned.as_str() == key {
+                *value = PropValue::Text(Cow::Borrowed(""));
+            }
+        }
     }
 
     /// The value the last assignment of `key` gives, matching keys ASCII

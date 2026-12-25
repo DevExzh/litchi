@@ -533,6 +533,7 @@ impl Paragraph {
         // The depth of an open `w:t`.
         let mut text_at = None::<usize>;
         let mut tab_stops_at = None;
+        let mut removed = super::symbol::Removed::default();
         let mut pieces: Vec<TextPiece> = Vec::new();
         let push_text = |pieces: &mut Vec<TextPiece>, text: &str| {
             if let Some(TextPiece::Text(last)) = pieces.last_mut() {
@@ -552,6 +553,7 @@ impl Paragraph {
             let end = origin
                 .offset(reader.buffer_position())
                 .ok_or_else(|| Error::InvalidFormat("Office Math offset exceeds usize".into()))?;
+            removed.observe(&event);
             let (namespace, event) = reader.resolver().resolve_event(event);
             let word = matches!(
                 namespace,
@@ -609,6 +611,11 @@ impl Paragraph {
                         match element.local_name().as_ref() {
                             b"tab" => push_text(&mut pieces, "\t"),
                             b"br" | b"cr" => push_text(&mut pieces, "\n"),
+                            b"sym" => {
+                                if let Some(symbol) = removed.symbol(&element) {
+                                    push_text(&mut pieces, symbol.encode_utf8(&mut [0; 4]));
+                                }
+                            },
                             _ => {},
                         }
                     }

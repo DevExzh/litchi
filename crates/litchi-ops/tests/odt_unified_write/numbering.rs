@@ -318,6 +318,22 @@ fn dump_warns_once_for_each_unrepresentable_collection() {
 }
 
 #[test]
+fn newly_numbered_paragraph_after_a_bullet_starts_a_fresh_sequence() {
+    let file = document("", "<text:p>a</text:p><text:p>b</text:p><text:p>c</text:p>");
+    let mut changed = file;
+    for (i, kind) in ["ordered", "bullet", "ordered"].into_iter().enumerate() {
+        changed = changed
+            .set(
+                &format!("/body/p[{}]", i + 1),
+                props! {Key::wire("listStyle")=>kind},
+            )
+            .unwrap();
+    }
+    let xml = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("xml:id=").count(), 3, "{xml}");
+}
+
+#[test]
 fn inserting_before_a_list_does_not_continue_the_last_item() {
     use litchi_ops::{NewNode, Placement};
     let source = document("", "<text:p>last</text:p>")

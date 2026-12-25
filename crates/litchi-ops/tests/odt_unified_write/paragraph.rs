@@ -16,6 +16,16 @@ fn flat() -> File {
 }
 
 #[test]
+fn tab_stop_can_bind_its_own_style_prefix() {
+    let source = String::from_utf8(flat().to_bytes().unwrap()).unwrap();
+    let xml = source.replace(r#"<s:tab-stop s:position="1in"/>"#, r#"<q:tab-stop xmlns:q="urn:oasis:names:tc:opendocument:xmlns:style:1.0" q:position="1in"/>"#);
+    let file = open_bytes(xml.into_bytes()).unwrap();
+    assert_eq!(prop(&file, P, "tabs").as_deref(), Some("1440"));
+    let edited = file.set(STYLE, props! {Key::wire("tabs")=>"720"}).unwrap();
+    assert_eq!(prop(&edited, P, "tabs").as_deref(), Some("720"));
+}
+
+#[test]
 fn flat_shorthands_inheritance_and_style_replacement() {
     let file = flat();
     let border = "single;8;112233;2";

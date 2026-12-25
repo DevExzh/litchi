@@ -141,7 +141,7 @@ impl super::BodyEdits {
                 .wrapper()
                 .filter(|w| w.group != 0 && w.bullet == bullet)
                 .map(|w| w.group)
-                .or_else(|| self.nearest(node.previous_block(), bullet, false)),
+                .or_else(|| self.nearest(node.previous_block(), bullet, !node.is_numbered())),
             None => self.styles.lists.append[kind].or_else(|| {
                 self.nearest(
                     body.node(NodeId(body.data(NodeId::BODY).last_child)),

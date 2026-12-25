@@ -19,6 +19,9 @@ impl Pptx {
     pub(super) fn layout_error(&self, cause: litchi_pptx::Error, key: &str) -> Error {
         let ambiguous = matches!(cause, litchi_pptx::Error::AmbiguousSlideLayoutName { .. });
         let err = match cause {
+            litchi_pptx::Error::Refused(r) if r.operation() == "select_slide_layout" => {
+                return error(Code::UnsupportedCapability, r.reason());
+            },
             litchi_pptx::Error::SlideLayoutNameNotFound(_) => super::write::native_error(cause),
             litchi_pptx::Error::AmbiguousSlideLayoutName { .. } => {
                 error(Code::InvalidValue, "ambiguous slide layout name")

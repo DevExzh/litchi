@@ -1143,10 +1143,24 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let operations = pivot.operations();
     assert!(operations.get && operations.query && operations.set);
-    assert!(!operations.add && !operations.remove);
+    assert!(operations.add && !operations.remove);
     for property in pivot.properties() {
-        assert_eq!(property.get(), property.name() != "defaultSubtotal");
-        assert!(!property.add());
+        assert_eq!(
+            property.get(),
+            !matches!(
+                property.name(),
+                "defaultSubtotal" | "position" | "aggregate" | "showDrill"
+            )
+        );
+        assert_eq!(
+            property.add(),
+            match property.name() {
+                "source" | "position" | "rows" | "cols" | "filters" | "values" | "aggregate"
+                | "showDrill" => true,
+                "blankRows" | "repeatLabels" => false,
+                _ => property.set(),
+            }
+        );
         assert_eq!(
             property.set(),
             matches!(

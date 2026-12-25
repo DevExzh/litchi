@@ -19,6 +19,7 @@ pub(crate) struct Appends {
     runs: Vec<RunTextInsertion>,
     ordinal: usize,
     bytes: usize,
+    objects: Option<super::objects::Objects>,
     rows: Option<(usize, Vec<usize>)>,
     plain: Option<String>,
 }
@@ -89,6 +90,9 @@ impl Appends {
         first: usize,
         replay: bool,
     ) -> Result<Option<Self>> {
+        let objects = super::objects::target(parent, node)
+            .map(|_| super::objects::Objects::new(base))
+            .transpose()?;
         let rows = row(parent, node).filter(|&t| t < base.0.package.tables().len());
         // Joining plain paragraphs preserves their text and breaks. The
         // native writer can spell Unicode escapes differently in a batch.
@@ -97,7 +101,8 @@ impl Appends {
             && base.validation_report().counts().source_bytes() < 256
             && base.same_content(&Rtf::create(&crate::CreateOptions::default())?)?;
         // Only dumps specify every run independently of preceding formatting.
-        if !text
+        if objects.is_none()
+            && !text
             && rows.is_none()
             && (!replay
                 || !(paragraph(parent, node) || grid(parent, node))
@@ -109,6 +114,7 @@ impl Appends {
         base.admit_edit()?;
         Ok(Some(Self {
             first,
+            objects,
             base: base.clone(),
             tables: RunTables::new(&base.0.package),
             grids: Default::default(),
@@ -128,6 +134,16 @@ impl Appends {
         node: &NewNode<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Path<'static>>> {
+        if let Some(objects) = &mut self.objects {
+            let Some(p) = super::objects::target(parent, node) else {
+                return Ok(None);
+            };
+            return match objects.push(p, node, limits) {
+                Ok(path) => Ok(Some(path)),
+                Err(e) if e.code() == crate::Code::UnsupportedProperty => Ok(None),
+                Err(e) => Err(e),
+            };
+        }
         let path = if let Some(body) = &mut self.plain {
             let Some(text) = plain(parent, node) else {
                 return Ok(None);
@@ -219,6 +235,10 @@ impl Appends {
     }
 
     pub(crate) fn commit(self, limits: &SemanticLimits) -> Result<(Rtf, Commit)> {
+        if let Some(objects) = self.objects {
+            let commit = objects.commit(&self.base, limits, Some(self.first))?;
+            return Ok((self.base, commit));
+        }
         let options = super::destination::native_options(limits)?;
         if let Some(body) = self.plain {
             let mut edit = self.base.0.package.edit_with_options(options);

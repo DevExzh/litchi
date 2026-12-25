@@ -613,6 +613,7 @@ static COMMENT_CAPABILITY_PROPS: [PropSpec; 5] = merged(COMMENT_PROPS, COMMENT_W
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
+        "chart" => Some(&super::charts::create::PROPS),
         "cell" => Some(CELL_CAPABILITY_PROPS),
         "range" => Some(&RANGE_CAPABILITY_PROPS),
         "sheet" => Some(SHEET_PROPS),
@@ -831,6 +832,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified ODS writer adds.
 pub(crate) const ADDABLE: &[&str] = &[
+    "chart",
     "run",
     "cell",
     "sheet",
@@ -849,6 +851,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified ODS writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "chart",
     "cell",
     "range",
     "sheet",

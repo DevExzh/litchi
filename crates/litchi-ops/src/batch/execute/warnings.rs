@@ -1,7 +1,7 @@
 //! Apply individual commands and retry the remaining assignments in warning mode.
 use super::{
-    Applied, BatchItem, Code, Edit, Error, Props, Result, TransactionError, Unsupported, Verb,
-    dispatch,
+    Applied, BatchItem, Code, Edit, Error, ItemResult, Props, Result, TransactionError,
+    Unsupported, Verb, dispatch,
 };
 
 #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
@@ -79,37 +79,110 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(feature = "ppt")]
+    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
     if result.changed
-        && let Some(message) = edit.preview_warning()
+        && let Some(warning) = step_warning(edit)
     {
         let mut warnings = result.warnings.into_vec();
-        warnings.push(
-            Error::new(Code::StalePreview, message)
-                .with_format(litchi_core::FileFormat::Ppt)
-                .with_item(index),
-        );
-        return Ok(Applied {
-            warnings: warnings.into_boxed_slice(),
-            ..result
-        });
-    }
-    #[cfg(feature = "xlsb")]
-    if result.changed
-        && let Some(message) = edit.dropped_warning()
-    {
-        let mut warnings = result.warnings.into_vec();
-        warnings.push(
-            Error::new(Code::UnsupportedProperty, message)
-                .with_format(litchi_core::FileFormat::Xlsb)
-                .with_item(index),
-        );
+        warnings.push(warning.with_item(index));
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
             ..result
         });
     }
     Ok(result)
+}
+
+/// A join rejects an unsupported key before staging any part of this
+/// command. Offer the reduced set to the same run. If it cannot join,
+/// ordinary dispatch retries the original item with its full warning policy.
+pub(super) fn retry_join(
+    format: Option<litchi_core::FileFormat>,
+    edit: &mut Edit,
+    path: &str,
+    props: &Props<'_>,
+    index: usize,
+    mut error: Error,
+) -> Result<Option<Applied>> {
+    let mut warnings = Vec::new();
+    let mut remaining = None;
+    loop {
+        if error.item().is_some() {
+            return Err(error);
+        }
+        let Some(rest) = without_refused(format, remaining.as_ref().unwrap_or(props), &error)
+        else {
+            return Ok(None);
+        };
+        warnings.push(error.with_item(index));
+        let changed = if rest.is_empty() {
+            false
+        } else {
+            match edit.coalesce_set(path, &rest, index) {
+                Ok(Some(changed)) => changed,
+                Ok(None) => return Ok(None),
+                Err(next) => {
+                    remaining = Some(rest);
+                    error = next;
+                    continue;
+                },
+            }
+        };
+        return Ok(Some(Applied {
+            path: None,
+            changed,
+            warnings: warnings.into_boxed_slice(),
+            found: 0,
+        }));
+    }
+}
+
+/// An item can join a run after some of its properties were skipped, and fail
+/// when the run is published. Its error then carries the skipped properties
+/// ([`Error::warnings`]) as the error of an item applied on its own does.
+pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error {
+    if error.warnings().is_empty()
+        && let Some(ItemResult::Applied(applied)) =
+            error.item().and_then(|index| results.get_mut(index))
+        && !applied.warnings.is_empty()
+    {
+        return error.with_warnings(std::mem::take(&mut applied.warnings));
+    }
+    error
+}
+
+/// What the latest native edit could not do although it succeeded.
+#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "ppt")]
+    if let Some(message) = edit.preview_warning() {
+        return Some(
+            Error::new(Code::StalePreview, message).with_format(litchi_core::FileFormat::Ppt),
+        );
+    }
+    #[cfg(feature = "xls")]
+    if let Some(rows) = edit.unfiltered_rows() {
+        return Some(
+            Error::new(
+                Code::UnsupportedCapability,
+                format!(
+                    "the filter left {rows} rows as they are: their formulas have no stored result"
+                ),
+            )
+            .with_suggestion(
+                "save the file in a spreadsheet application, then set reapply=true on the autofilter",
+            )
+            .with_format(litchi_core::FileFormat::Xls),
+        );
+    }
+    #[cfg(feature = "xlsb")]
+    if let Some(message) = edit.dropped_warning() {
+        return Some(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb),
+        );
+    }
+    None
 }
 
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its

@@ -1,6 +1,8 @@
 //! Build the rectangular grid in one item. Only cells containing the
 //! data delimiters need separate text assignments.
 
+pub(super) mod objects;
+
 use super::{Code, ElementKind, Error, FileFormat, Out, Props};
 use crate::{Key, format::rtf::Node, transaction::SemanticLimits};
 use litchi_rtf::{TableCellBorders, TableRowBorders, TableRowHeight};
