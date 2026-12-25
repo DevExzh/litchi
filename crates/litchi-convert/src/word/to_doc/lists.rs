@@ -6,7 +6,8 @@ use litchi_doc::writer::{
     NumberFormat, ParagraphFormatting,
 };
 
-use super::{Writer, tab_stops};
+use super::Writer;
+use super::formatting::tab_stops;
 use crate::error::Result;
 use crate::report::{Category, Location, Reason};
 use crate::word::model::{LevelAlignment, LevelSuffix, LevelText, ListKind, ListLevel};

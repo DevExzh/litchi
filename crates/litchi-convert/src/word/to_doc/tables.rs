@@ -10,7 +10,8 @@ use litchi_doc::writer::{
     HeaderFooterTableRow, TableBorders as TapBorders, TableCell, TableRow,
 };
 
-use super::{Writer, border_type, paragraph_output_length, pattern, write_error};
+use super::formatting::{border_type, pattern};
+use super::{Writer, paragraph_output_length, write_error};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Story};
 use crate::word::model::{
