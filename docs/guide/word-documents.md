@@ -271,6 +271,10 @@ existing list after a break, read its one-based `numId` and set that ID
 on the next paragraph. `numLevel` (also `ilvl`) selects level 0 through 8
 of a multilevel list. Single-level lists accept only level 0.
 
+A paragraph added to a DOC takes over the layout and the list of the one
+before it. Supply `listStyle=none` to add it without a number. Setting a
+`start` that the list of the paragraph already has changes nothing.
+
 To add a numbering instance under `/numbering`, supply `abstractNumId`,
 the zero-based index of an existing definition. The new `num` takes the
 next one-based ID. It restarts at the definition’s first value unless you
@@ -302,8 +306,13 @@ the level of that number. A list with one level gains the others when you
 set another `type`, but a list with nine levels keeps them.
 
 DOC dumps recreate list definitions, instances and the lists of body
-paragraphs. One warning names the first part of the numbering that the
-dump leaves out, such as tab stops of a level or links to styles.
+paragraphs. A warning names the first part of the definitions that the dump
+leaves out, such as tab stops of a level or links to styles. Another one
+reports numbered paragraphs outside the body.
+
+Markdown exports show list numbers. They return `unsupported_element` for
+a number format that they cannot spell out, such as `ordinal` on text
+without a language.
 
 You can apply a paragraph style and override its character formatting in
 one assignment. For example, setting `bold` to `false` alongside `style`

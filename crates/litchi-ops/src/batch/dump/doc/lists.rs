@@ -84,7 +84,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
             format!("dump skipped parts of DOC numbering, the first `{key}` of `{element}`"),
             key,
         );
-    } else if skipped {
+    }
+    if skipped {
         super::warn(
             out,
             "dump skipped DOC numbering outside the body paragraphs",
