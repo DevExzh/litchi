@@ -121,21 +121,46 @@ ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
 A dump retains the displayed cells and warns that it omitted the pivot.
 
-## Removing an XLSX pivot table
+## Changing or removing an XLSX pivot table
+
+Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
+`position` writes the report again from the present source cells. Everything
+you do not name stays, including captions, number formats and the order of the
+items. This also works on pivots that Excel saved.
 
 ```rust
+use litchi::{keys::pivottable, props};
+
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let file = file.set(
+        "/Sheet2/pivottable[1]",
+        props! { pivottable::ROWS => "Type", pivottable::VALUES => "Price:average" },
+    )?;
     let file = file.remove("/Sheet2/pivottable[1]")?;
     assert_eq!(file.query("pivottable")?.count(), 0);
     Ok(())
 }
 ```
 
+Each list replaces the old one, and an empty text removes the row, column or
+filter fields. `aggregate` alone changes the functions of the present values.
+If the report would grow over a cell that is in use, the change is refused and
+the message names the cell. Cell formats that you applied by hand are reset.
+
+A change is also refused when the report would lose something. The message
+names it. This concerns sorted, hidden, selected, collapsed and grouped items,
+label, value and top filters, `showDataAs` modes, calculated fields, merged
+labels, hidden drill buttons, values on rows, the classic layout, formats of
+single areas and external or OLAP sources. Settings such as `style` and
+`layout` can still change on such pivots.
+
+Slicers, timelines, pivot charts and `GETPIVOTDATA` formulas that use a pivot
+refuse both its change and its removal. Litchi cannot remove slicers and
+timelines, so remove those in Excel first.
+
 Removing a pivot also removes its cells, their formats and a cache that no
-other pivot uses. A pivot that a slicer, a timeline, a pivot chart or a
-`GETPIVOTDATA` formula uses is not removed. Litchi cannot remove slicers and
-timelines, so remove those in Excel first. Removing a sheet removes its pivots.
+other pivot uses. Removing a sheet removes its pivots.
 
 ## Chart plot options
 
