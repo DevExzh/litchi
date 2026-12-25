@@ -5,12 +5,15 @@ use crate::error::{Code, Error, Result};
 use crate::format::chart::{LazySummary, Summary};
 use crate::node::Value;
 use litchi_sheet::drawing::plot::Properties;
+#[cfg(feature = "xlsx")]
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, sync::Arc};
 
 #[derive(Debug)]
 pub(crate) struct Part {
     summary: LazySummary,
+    /// The part's SHA-256, by which the XLSX editor finds the chart.
+    #[cfg(feature = "xlsx")]
     pub(crate) digest: [u8; 32],
     properties: std::sync::OnceLock<Option<Properties>>,
     read_plot: fn(&[u8]) -> Option<Properties>,
@@ -24,6 +27,7 @@ impl Part {
         Self {
             read_plot,
             properties: std::sync::OnceLock::new(),
+            #[cfg(feature = "xlsx")]
             digest: Sha256::digest(&xml).into(),
             summary: LazySummary::new(xml),
         }

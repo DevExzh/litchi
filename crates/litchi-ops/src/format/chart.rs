@@ -14,12 +14,13 @@
 //! - [`ChartEdit`], the admitted values of a chart, series or axis `set`,
 //!   applied through the source-preserving chart editor.
 //!
-//! XLSB uses [`Summary`] and [`ChartEdit`] for existing worksheet charts.
+//! XLSX and XLSB share these through `format::workbook::chart`.
+//! ODS shares the input values of a new chart.
 #![cfg_attr(
-    not(any(feature = "pptx", feature = "xlsx", feature = "docx")),
+    not(any(feature = "pptx", feature = "xlsx", feature = "docx", feature = "xlsb")),
     allow(
         dead_code,
-        reason = "XLSB edits existing charts only. Chart creation serves the XML hosts."
+        reason = "ODS shares the inputs of a new chart. Chart editing serves the OOXML hosts."
     )
 )]
 
@@ -51,11 +52,11 @@ use litchi_drawingml::chart::types::{DataLabelPosition, MarkerStyle, RadarStyle,
 use litchi_drawingml::chart::{Axis, Chart};
 use litchi_drawingml::color::{Argb, Rgb};
 use litchi_drawingml::line::PresetDash;
-#[cfg(feature = "xlsx")]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::RangeCache;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::SERIES_PROPS;
-#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
 pub(crate) use series::series_kind;
 
 use crate::error::{Code, Error, Result};
@@ -483,11 +484,9 @@ const SERIES_AND_AXIS: [(FormatKey, PropSpec); 31] = [
 ];
 
 const TEXT_START: usize = SERIES_AND_AXIS.len() + CORE_FORMATS.len();
-#[cfg(feature = "xlsb")]
-pub(crate) const EXTRA_COUNT: usize = SERIES_AND_AXIS.len() + formatting::ROWS.len();
 
-/// XLSB exposes the same series, axis and text fields without the authoring options.
-pub(crate) const fn extra(i: usize) -> (FormatKey, PropSpec) {
+/// The series, axis and text keys in one list, without the authoring options.
+const fn extra(i: usize) -> (FormatKey, PropSpec) {
     FORMAT_PROPS[if i < SERIES_KEYS {
         i
     } else {
@@ -577,7 +576,7 @@ pub(crate) struct ChartTable<S, const N: usize, const A: usize> {
     format_start: usize,
 }
 
-pub(crate) use formatting::extra_alias;
+use formatting::extra_alias;
 
 fn format_index(key: &str) -> Option<usize> {
     const ORDER: [usize; FORMAT_PROPS.len()] = {
@@ -2483,6 +2482,7 @@ impl ChartEdit {
     }
 
     /// Admit an axis `min` or `max` set; the other bound keeps its value.
+    /// Only a numeric axis has bounds.
     #[cfg_attr(
         not(any(feature = "pptx", feature = "xlsx")),
         allow(dead_code, reason = "DOCX charts have no series or axis nodes yet")
@@ -2494,6 +2494,13 @@ impl ChartEdit {
         value: Option<f64>,
     ) -> Result<()> {
         axis.require_numeric(if maximum { "max" } else { "min" })?;
+        self.any_axis_bound(axis, maximum, value);
+        Ok(())
+    }
+
+    /// As [`Self::axis_bound`] for an axis of any kind: charts in binary
+    /// workbooks can carry bounds on their category axes too.
+    pub(crate) fn any_axis_bound(&mut self, axis: &AxisSummary, maximum: bool, value: Option<f64>) {
         let entry = match self
             .axis_ranges
             .iter_mut()
@@ -2512,7 +2519,6 @@ impl ChartEdit {
         } else {
             entry.1 = value;
         }
-        Ok(())
     }
 
     /// Apply the edit to a chart part; `None` when nothing changes.

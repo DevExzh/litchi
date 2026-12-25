@@ -4,7 +4,7 @@ use super::{
     Unsupported, Verb, dispatch,
 };
 
-#[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+#[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
 use crate::format::chart::defaults::Notices;
 
 // A transaction keeps its original failure until the isolated attempt
@@ -38,19 +38,24 @@ pub(super) fn apply_item(
     let result = if warn {
         apply_skipping(format, edit, verb, item, index)?
     } else {
-        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let notices = Notices::begin();
         let (path, changed) = edit
             .isolated(|edit| dispatch(format, edit, verb, item))
             .map_err(|error| wire_error(item, error))?;
-        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let warnings = notices.collect(item.props.as_ref(), index);
         Applied {
             path: path.map(Box::new),
             changed,
-            #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+            #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
             warnings,
-            #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+            #[cfg(not(any(
+                feature = "docx",
+                feature = "xlsx",
+                feature = "xlsb",
+                feature = "pptx"
+            )))]
             warnings: Box::default(),
             found: 0,
         }
@@ -226,11 +231,16 @@ fn apply_skipping(
                 found: 0,
             });
         }
-        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let notices = Notices::begin();
         let error = match edit.isolated(|edit| dispatch(format, edit, verb, attempt)) {
             Ok((path, changed)) => {
-                #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+                #[cfg(any(
+                    feature = "docx",
+                    feature = "xlsx",
+                    feature = "xlsb",
+                    feature = "pptx"
+                ))]
                 notices.append(props, index, &mut warnings);
                 return Ok(Applied {
                     path: path.map(Box::new),
@@ -295,7 +305,7 @@ fn apply_skipping(
         #[cfg(not(feature = "xlsb"))]
         let vital = false;
         // A repeated chart format key can be skipped on add to keep the chart.
-        #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+        #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
         let error = if verb == Verb::Add && Notices::is_duplicate() {
             error.caused_by_argument(Code::UnsupportedProperty)
         } else {
@@ -376,10 +386,10 @@ pub(super) fn without_refused<'a>(
     }
     // A chart rejects the later assignment. Keep the first when the
     // rejected spelling occurs more than once, just as for two aliases.
-    #[cfg(any(feature = "docx", feature = "xlsx", feature = "pptx"))]
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx"))]
     let mut keep_first =
         Notices::is_duplicate() && props.iter().filter(|(k, _)| skipped(k)).nth(1).is_some();
-    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "xlsb", feature = "pptx")))]
     let mut keep_first = false;
     // RTF diagnoses repeated assignments. Retry with the last spelling
     // and value so a repeated key does not lose both assignments.
