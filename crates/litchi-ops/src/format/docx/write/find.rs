@@ -120,7 +120,8 @@ impl Docx {
             super::Few::new()
         };
         let nodes = self.resolve_targets(target)?;
-        self.resolve_effects(&nodes, &mut assignments)?;
+        self.resolve_effects(&nodes, &mut assignments, None)?;
+        self.resolve_style_names(&mut assignments)?;
         let mut reach = reach(&nodes)?;
         // A source-backed document without the story parts the find reaches
         // keeps its source editor: only the main part's relationships are

@@ -531,7 +531,7 @@ impl Docx {
             return O::publish(WorkEdit::from(editor)?, self);
         }
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
-        self.resolve_effects(&nodes, &mut assignments)?;
+        self.resolve_effects(&nodes, &mut assignments, None)?;
         if matches!(targets[0].kind, TargetKind::Table | TargetKind::Cell) {
             let cell = targets[0].kind == TargetKind::Cell;
             let layout = table_layout(&assignments, cell, command_text)?;
@@ -690,7 +690,7 @@ impl Docx {
             return Err(unsupported("one DOCX mutation cannot mix target kinds"));
         }
         let mut assignments = admit_assignments(kind, props)?;
-        self.resolve_effects(nodes, &mut assignments)?;
+        self.resolve_effects(nodes, &mut assignments, None)?;
         self.resolve_style_names(&mut assignments)?;
         if list_request(&mut assignments)?.is_some()
             || assignments.iter().any(|assignment| {

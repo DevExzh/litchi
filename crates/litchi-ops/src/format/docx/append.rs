@@ -5,7 +5,7 @@ use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate};
 use litchi_docx::document::{NewParagraph, NewRun, ParagraphAppends};
 
-use super::structure::{new_paragraph, new_run, paragraph_path, run_path};
+use super::structure::{paragraph_path, run_path, simple_paragraph, simple_run};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxOwner};
 pub(crate) mod cell;
@@ -43,7 +43,7 @@ impl Item {
         last: Option<Position>,
     ) -> Option<Self> {
         if Run::accepts(parent, node, command) {
-            return new_paragraph(node.props()).ok().map(Self::Plain);
+            return simple_paragraph(node.props()).map(Self::Plain);
         }
         let named = |a: &str, b: &str| {
             node.kind_name().eq_ignore_ascii_case(a) || node.kind_name().eq_ignore_ascii_case(b)
@@ -78,12 +78,12 @@ impl Item {
             None
         } else if run {
             named("r", "run")
-                .then(|| new_run(node.props()).ok())
+                .then(|| simple_run(node.props()))
                 .flatten()
                 .map(Self::Run)
         } else {
             named("p", "paragraph")
-                .then(|| new_paragraph(node.props()).ok())
+                .then(|| simple_paragraph(node.props()))
                 .flatten()
                 .map(Self::Formatted)
         }

@@ -7,9 +7,10 @@
 //! so a later target inside such a paragraph, or any element-path target,
 //! closes the run and resolves against the published candidate.
 
-use litchi_docx::document::ParagraphTextReplacement;
-use std::collections::BTreeSet;
+use litchi_docx::document::{ElementPath, ElementStep, ParagraphTextReplacement};
+use std::collections::{BTreeSet, HashMap};
 
+use super::inherited_effects::new_style;
 use super::{
     Assignment, Commit, Docx, Selection, Target, TargetKind, WorkEdit, WriteSelection,
     admit_assignments, admit_targets,
@@ -51,6 +52,8 @@ pub(crate) struct Run {
     /// Transaction positions of the body paragraphs whose text this run
     /// replaced: their run ordinals no longer match the base.
     texted: BTreeSet<usize>,
+    /// The styles this run set, by paragraph.
+    styled: HashMap<ElementPath, Option<String>>,
     // An increasing prefix of independent text edits can use one native
     // multi-splice. Each command still observes its own snapshot bound.
     deferred: Vec<ParagraphTextReplacement>,
@@ -66,6 +69,16 @@ impl Docx {
         &self,
         target: &TargetArg<'_>,
         props: &Props<'_>,
+    ) -> Result<Option<Plan>> {
+        self.formatting_plan_over(target, props, None)
+    }
+
+    /// [`Docx::formatting_plan`] over the paragraph styles that a run set.
+    fn formatting_plan_over(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        styled: Option<&HashMap<ElementPath, Option<String>>>,
     ) -> Result<Option<Plan>> {
         // Root properties publish through their own writer.
         if target.path().is_none() || props.is_empty() || Self::is_property_set(target, props)
@@ -117,7 +130,10 @@ impl Docx {
                 .ok_or_else(|| Error::new(Code::InternalError, "direct target is missing"))?;
             let mut planned = plan(target, props)?;
             if let Some(planned) = planned.as_mut() {
-                self.resolve_effects(&nodes, &mut planned.assignments)?;
+                let staged = styled
+                    .and_then(|styled| styled.get(&paragraph_of(&planned.target)?))
+                    .map(Option::as_deref);
+                self.resolve_effects(&nodes, &mut planned.assignments, staged)?;
                 self.resolve_style_names(&mut planned.assignments)?;
             }
             Ok(planned)
@@ -151,6 +167,22 @@ impl Docx {
             })
         });
         self.owner().finish(result)
+    }
+}
+/// The paragraph that a target is or belongs to.
+fn paragraph_of(target: &Target) -> Option<ElementPath> {
+    let direct = |position| ElementPath::new([ElementStep::Paragraph(position)]);
+    match &target.selection {
+        Selection::Body(
+            WriteSelection::Paragraph(paragraph) | WriteSelection::Run { paragraph, .. },
+        ) => Some(direct(*paragraph)),
+        Selection::Element(path) | Selection::Wrapped(path, ..) => {
+            let steps = path.steps();
+            let last = steps
+                .iter()
+                .rposition(|step| matches!(step, ElementStep::Paragraph(_)))?;
+            Some(ElementPath::new(&steps[..=last]))
+        },
     }
 }
 fn plan(target: Target, props: &Props<'_>) -> Result<Option<Plan>> {
@@ -211,6 +243,7 @@ impl Run {
             items: Vec::new(),
             last_target: None,
             texted: BTreeSet::new(),
+            styled: HashMap::new(),
             deferred: Vec::new(),
             projected_bytes: 0,
             authored_bytes: 0,
@@ -244,16 +277,21 @@ impl Run {
     /// exact direct-path proof, scoped to this run, and keep the source fence.
     pub(crate) fn formatting_plan(
         &self,
-        spelling: &str,
+        spelling: Option<&str>,
         target: &TargetArg<'_>,
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         if let Some((key, proven)) = &self.last_target {
-            if key.as_ref() == spelling {
-                return self.base.owner().finish(plan(proven.clone(), props));
+            if Some(key.as_ref()) == spelling {
+                let plan = self.base.owner().finish(plan(proven.clone(), props))?;
+                if (plan.iter()).all(|plan| !plan.assignments.iter().any(Assignment::needs_styles))
+                {
+                    return Ok(plan);
+                }
             }
         }
-        self.base.formatting_plan(target, props)
+        self.base
+            .formatting_plan_over(target, props, Some(&self.styled))
     }
     pub(crate) fn first_index(&self) -> Option<usize> {
         self.items.first().map(|item| item.index)
@@ -372,6 +410,12 @@ impl Run {
                     .any(|assignment| assignment.key.as_str().eq_ignore_ascii_case("text"))
             {
                 self.texted.insert(position.get());
+            }
+            if plan.target.kind == TargetKind::Paragraph
+                && let Some(style) = new_style(&plan.assignments)
+                && let Some(paragraph) = paragraph_of(&plan.target)
+            {
+                self.styled.insert(paragraph, style.map(str::to_owned));
             }
             if let Some(spelling) = spelling {
                 if self

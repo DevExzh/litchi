@@ -482,21 +482,41 @@ impl Docx {
         parent: Option<&str>,
     ) -> Result<()> {
         use super::super::setters::{Setter, character::Character, text_effects};
+        use crate::registry::Access;
+        let access = |access| match access {
+            Access::Set(setter) | Access::SetAndAdd(setter) => Some(setter),
+            _ => None,
+        };
+        // The command's own `basedOn` counts, not the one it replaces.
+        let based_on = (assignments.iter().rev())
+            .find(|a| access(a.entry.access) == Some(PartSetter::Style(StyleKey::BasedOn)));
+        let parent = match based_on {
+            Some(a) => (a.value.as_text())
+                .map(|key| resolve_style_id(self, key))
+                .transpose()?,
+            None => parent.map(str::to_owned),
+        };
+        super::super::write::inherited_effects::order(assignments, |a| {
+            let run = match access(a.entry.access) {
+                Some(PartSetter::Run(setter)) => Some(setter),
+                _ => None,
+            };
+            (run, text_effects::switches_off(a.value))
+        });
         for assignment in assignments {
-            let crate::registry::Access::SetAndAdd(PartSetter::Run(Setter::Character(
-                Character::Effect(kind),
-            ))) = assignment.entry.access
+            let Access::SetAndAdd(PartSetter::Run(Setter::Character(Character::Effect(kind)))) =
+                assignment.entry.access
             else {
                 continue;
             };
-            if matches!(operation, Operation::Add) {
-                if let Some(value) = text_effects::for_new(kind, assignment.value) {
-                    assignment.value = value;
-                }
+            if matches!(operation, Operation::Add)
+                && let Some(value) = text_effects::for_new(kind, assignment.value)
+            {
+                assignment.value = value;
             } else if text_effects::switches_off(assignment.value)
                 && let Some(styles) =
                     super::super::write::inherited_effects::Styles::load(self, kind)?
-                && styles.below(parent)
+                && styles.below(parent.as_deref())
             {
                 assignment.value = &text_effects::OFF;
             }

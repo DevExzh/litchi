@@ -369,3 +369,195 @@ fn headers_footers_and_notes_report_their_effects() {
         }
     }
 }
+
+/// A paragraph style and a character style that state every effect, and a
+/// style without any.
+fn styled() -> File {
+    let mut file = sample();
+    for (id, kind) in [("Loud", "paragraph"), ("LoudChar", "character")] {
+        let mut inputs = vec![("id", id), ("name", id), ("type", kind)];
+        inputs.extend(VALUES.map(|(key, value, _)| (key, value)));
+        file = add(&file, "/styles", "style", &inputs);
+    }
+    add(
+        &file,
+        "/styles",
+        "style",
+        &[("id", "Quiet"), ("name", "Hush")],
+    )
+}
+
+/// What an effect that is switched off instead of removed reads as.
+fn covered(key: &str) -> Option<&'static str> {
+    Some(if key == "textFill" { "#000000" } else { "none" })
+}
+
+/// `none` beside `style` in both orders, as one command, as two commands and
+/// as two steps of a batch.
+fn switched_off(file: &File, path: &str, style: (&str, &str), key: &str, run: &str) -> File {
+    let pair = [style, (key, "none")];
+    let one = file.set(path, props(&pair)).unwrap();
+    let reversed = file.set(path, props(&[pair[1], pair[0]])).unwrap();
+    assert_eq!(value(&one, run, key), value(&reversed, run, key), "{key}");
+    assert_eq!(one.digest(), reversed.digest(), "{path} {key}");
+    let singly = file.set(path, props(&pair[..1])).unwrap();
+    let singly = singly.set(path, props(&pair[1..])).unwrap();
+    assert_eq!(singly.digest(), one.digest(), "{path} {key}");
+    let batch = file.edit(|tx| {
+        tx.set(path, props(&[("italic", "true")]))?;
+        tx.set(path, props(&pair[..1]))?;
+        tx.set(path, props(&pair[1..]))?;
+        Ok(())
+    });
+    let batch = batch.unwrap().file().clone();
+    assert_eq!(value(&batch, run, key), value(&one, run, key), "{key}");
+    one
+}
+
+#[test]
+fn a_style_of_the_same_command_decides_what_none_covers() {
+    let file = styled();
+    let table = add(&file, "/body", "table", &[("rows", "1"), ("cols", "1")]);
+    let cell = "/body/tbl[1]/tr[1]/tc[1]";
+    let table = table.set(cell, props(&[("text", "cell")])).unwrap();
+    for (key, ..) in VALUES {
+        for style in ["style", "styleId", "styleName"] {
+            let off = switched_off(&file, "/body/p[1]", (style, "Loud"), key, RUN);
+            assert_eq!(value(&off, RUN, key).as_deref(), covered(key), "{key}");
+            // Leaving the style leaves nothing to switch off.
+            let loud = file.set("/body/p[1]", props(&[(style, "Loud")])).unwrap();
+            let left = switched_off(&loud, "/body/p[1]", (style, "Hush"), key, RUN);
+            assert_eq!(value(&left, RUN, key), None, "{key}");
+        }
+        let off = switched_off(&file, RUN, ("rStyle", "LoudChar"), key, RUN);
+        assert_eq!(value(&off, RUN, key).as_deref(), covered(key), "{key}");
+        let inner = format!("{cell}/p[1]");
+        let run = format!("{inner}/r[1]");
+        let off = switched_off(&table, &inner, ("style", "Loud"), key, &run);
+        assert_eq!(value(&off, &run, key).as_deref(), covered(key), "{key}");
+    }
+}
+
+#[test]
+fn a_run_of_a_paragraph_restyled_in_the_same_batch_covers_its_effects() {
+    let file = styled();
+    for (key, ..) in VALUES {
+        let set = |styles: &[&str]| {
+            let commit = file.edit(|tx| {
+                for style in styles {
+                    tx.set("/body/p[1]", props(&[("style", style)]))?;
+                }
+                tx.set(RUN, props(&[(key, "none")]))?;
+                Ok(())
+            });
+            value(commit.unwrap().file(), RUN, key)
+        };
+        assert_eq!(set(&["Loud"]).as_deref(), covered(key), "{key}");
+        assert_eq!(set(&["Loud", "Quiet"]), None, "{key}");
+    }
+}
+
+#[test]
+fn finds_stories_and_text_boxes_use_the_new_style_for_none() {
+    let mut file = styled();
+    file = add(&file, "/", "header", &[("text", "part")]);
+    file = add(&file, "/body/p[1]", "footnote", &[("text", "note")]);
+    for (key, ..) in VALUES {
+        for pair in [
+            [("rStyle", "LoudChar"), (key, "none")],
+            [(key, "none"), ("rStyle", "LoudChar")],
+        ] {
+            let mut inputs = vec![("find", "two")];
+            inputs.extend(pair);
+            let found = file.set("/body", props(&inputs)).unwrap();
+            let run = "/body/p[1]/r[2]";
+            assert_eq!(value(&found, run, key).as_deref(), covered(key), "{key}");
+        }
+        for part in ["/header[1]", "/footnotes/footnote[1]"] {
+            let paragraph = format!("{part}/p[1]");
+            let run = format!("{paragraph}/r[1]");
+            for pair in [
+                [("style", "Loud"), (key, "none")],
+                [(key, "none"), ("style", "Loud")],
+            ] {
+                let off = file.set(&paragraph, props(&pair)).unwrap();
+                assert_eq!(value(&off, &run, key).as_deref(), covered(key), "{key}");
+            }
+            for pair in [
+                [("rStyle", "LoudChar"), (key, "none")],
+                [(key, "none"), ("rStyle", "LoudChar")],
+            ] {
+                let off = file.set(&run, props(&pair)).unwrap();
+                assert_eq!(value(&off, &run, key).as_deref(), covered(key), "{key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn added_text_and_styles_cover_the_effects_of_their_styles() {
+    let file = styled();
+    let loud = file.set("/body/p[1]", props(&[("style", "Loud")])).unwrap();
+    for (key, ..) in VALUES {
+        for style in [("style", "Loud"), ("rStyle", "LoudChar")] {
+            for pair in [[style, (key, "none")], [(key, "none"), style]] {
+                let mut inputs = vec![("text", "new")];
+                inputs.extend(pair);
+                let added = add(&file, "/body", "paragraph", &inputs);
+                let run = "/body/p[2]/r[1]";
+                assert_eq!(value(&added, run, key).as_deref(), covered(key), "{key}");
+                if style.0 == "rStyle" {
+                    let added = add(&file, "/body/p[1]", "run", &inputs);
+                    let run = "/body/p[1]/r[2]";
+                    assert_eq!(value(&added, run, key).as_deref(), covered(key), "{key}");
+                }
+            }
+        }
+        let inputs = [("text", "new"), (key, "none")];
+        let added = add(&loud, "/body/p[1]", "run", &inputs);
+        let run = "/body/p[1]/r[2]";
+        assert_eq!(value(&added, run, key).as_deref(), covered(key), "{key}");
+        for pair in [
+            [("basedOn", "Loud"), (key, "none")],
+            [(key, "none"), ("basedOn", "Loud")],
+        ] {
+            let set = file.set("/styles/Quiet", props(&pair)).unwrap();
+            let read = value(&set, "/styles/Quiet", key);
+            assert_eq!(read.as_deref(), covered(key), "{key}");
+            let back = [pair[0], pair[1]]
+                .map(|(name, value)| (name, if value == "Loud" { "Normal" } else { value }));
+            let on = file
+                .set("/styles/Quiet", props(&[("basedOn", "Loud")]))
+                .unwrap();
+            let set = on.set("/styles/Quiet", props(&back)).unwrap();
+            assert_eq!(value(&set, "/styles/Quiet", key), None, "{key}");
+            let mut inputs = vec![("id", "Child")];
+            inputs.extend(pair);
+            let added = add(&file, "/styles", "style", &inputs);
+            let read = value(&added, "/styles/Child", key);
+            assert_eq!(read.as_deref(), covered(key), "{key}");
+        }
+    }
+}
+
+#[test]
+fn a_covering_fill_takes_the_text_color_in_any_order() {
+    let file = styled();
+    let color = ("color", "#00FF00");
+    let none = ("textFill", "none");
+    for pair in [[color, none], [none, color]] {
+        let mut inputs = vec![("style", "Loud")];
+        inputs.extend(pair);
+        let set = file.set("/body/p[1]", props(&inputs)).unwrap();
+        assert_eq!(value(&set, RUN, "textFill").as_deref(), Some("#00FF00"));
+        inputs.push(("text", "new"));
+        let added = add(&file, "/body", "paragraph", &inputs);
+        let fill = value(&added, "/body/p[2]/r[1]", "textFill");
+        assert_eq!(fill.as_deref(), Some("#00FF00"));
+        let mut inputs = vec![("basedOn", "Loud")];
+        inputs.extend(pair);
+        let set = file.set("/styles/Quiet", props(&inputs)).unwrap();
+        let fill = value(&set, "/styles/Quiet", "textFill");
+        assert_eq!(fill.as_deref(), Some("#00FF00"));
+    }
+}
