@@ -851,8 +851,9 @@ fn write_shared_items(xml: &mut PivotXml, field: &CacheField) -> SheetResult<()>
         ),
         ("containsSemiMixedTypes", types.text || types.blank, true),
         ("containsMixedTypes", mixed, false),
-        ("containsNumber", types.number, false),
-        ("containsInteger", types.integer, false),
+        // Excel does not open a field that has these next to a date.
+        ("containsNumber", types.number && !types.date, false),
+        ("containsInteger", types.integer && !types.date, false),
         ("containsDate", types.date, false),
         ("containsBlank", types.blank, false),
         ("longText", types.long_text, false),
