@@ -134,7 +134,8 @@ fn main() -> litchi::Result<()> {
 
 Removing a pivot also removes its cells, their formats and a cache that no
 other pivot uses. A pivot that a slicer, a timeline, a pivot chart or a
-`GETPIVOTDATA` formula uses is not removed. Removing a sheet removes its pivots.
+`GETPIVOTDATA` formula uses is not removed. Litchi cannot remove slicers and
+timelines, so remove those in Excel first. Removing a sheet removes its pivots.
 
 ## Chart plot options
 
