@@ -20,7 +20,9 @@ use std::sync::Arc;
 use litchi_docx::bookmark::Bookmark;
 use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
-use litchi_docx::{Field, RunBreakType, RunContent, document::WatermarkShape};
+use litchi_docx::{Field, RunBreakType, document::WatermarkShape};
+
+use breaks::breaks;
 
 use super::node::{Address, Node, Step, Value};
 use super::spec::Kind;
@@ -33,6 +35,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+mod breaks;
 pub(super) mod inline;
 pub(super) mod write;
 
@@ -181,42 +184,6 @@ fn tab_stops(paragraph: &Value) -> Result<Vec<TabStop>> {
         return Ok(Vec::new());
     };
     Ok(paragraph.direct_properties()?.tabs.unwrap_or_default())
-}
-
-/// The breaks of a paragraph value's addressable runs, in order: each
-/// break's type and its run's index.
-fn breaks(paragraph: &Value) -> Result<Vec<(RunBreakType, usize)>> {
-    let Value::Paragraph { paragraph, .. } = paragraph else {
-        return Ok(Vec::new());
-    };
-    let mut found = Vec::new();
-    for (index, run) in paragraph.addressable_runs()?.iter().enumerate() {
-        for content in run.contents()? {
-            if let RunContent::Break(run_break) = content {
-                found.push((run_break.break_type, index));
-            }
-        }
-    }
-    Ok(found)
-}
-
-impl Node<'_> {
-    /// The type of each break of a paragraph, `None` for a line break.
-    /// Empty when no break states a type.
-    pub(crate) fn break_types(&self) -> Result<Vec<Option<&'static str>>> {
-        if let Value::Paragraph { paragraph, .. } = &self.value
-            && !litchi_docx::document::raw::may_state_break_types(paragraph)
-        {
-            return Ok(Vec::new());
-        }
-        let types = breaks(&self.value)?.into_iter();
-        Ok(types
-            .map(|(kind, _)| match kind {
-                RunBreakType::TextWrapping => None,
-                kind => Some(break_token(kind)),
-            })
-            .collect())
-    }
 }
 
 fn pick(len: usize, select: &Select<'_>) -> Option<Option<usize>> {
