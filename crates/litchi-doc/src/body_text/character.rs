@@ -438,103 +438,7 @@ impl Edit {
 
     pub(super) fn character_value_fragment(&self, value: CharacterValue<'_>) -> Result<Vec<u8>> {
         let mut fragment = Vec::new();
-        let ops = value.property().opcodes();
         match value {
-            CharacterValue::FontHint(3..)
-            | CharacterValue::Emphasis(5..)
-            | CharacterValue::Scale(0 | 601..) => {
-                return Err(Error::Refused(Refusal::InvalidProperty));
-            },
-            CharacterValue::FontHint(n) | CharacterValue::Emphasis(n) => {
-                fragment.extend(ops[0].to_le_bytes());
-                fragment.push(n);
-            },
-            CharacterValue::Scale(n) | CharacterValue::Language(_, n) => {
-                for opcode in ops {
-                    fragment.extend(opcode.to_le_bytes());
-                    fragment.extend(n.to_le_bytes());
-                }
-            },
-            CharacterValue::UnderlineColor(color) => {
-                fragment.extend(ops[0].to_le_bytes());
-                fragment.extend(color.map_or([0, 0, 0, 255], |[r, g, b]| [r, g, b, 0]));
-            },
-            CharacterValue::Border(line) => {
-                if line.style != BorderStyle::None && !(2..=96).contains(&line.width) {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
-                super::properties::border_pair(&mut fragment, ops[0], ops[1], line)?;
-            },
-            CharacterValue::Shading(shade) => {
-                super::properties::shading_pair(&mut fragment, ops[0], ops[1], shade);
-            },
-            CharacterValue::Fill(rgb) => {
-                append_fill(&mut fragment, value.property().opcodes(), rgb)
-            },
-            CharacterValue::Bold(on)
-            | CharacterValue::Italic(on)
-            | CharacterValue::SnapToGrid(on)
-            | CharacterValue::RightToLeft(on)
-            | CharacterValue::ComplexBold(on)
-            | CharacterValue::ComplexItalic(on)
-            | CharacterValue::NoProof(on) => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.push(u8::from(on));
-            },
-            CharacterValue::Kerning(n) | CharacterValue::ComplexSize(n) => {
-                if n > 3276 {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.extend_from_slice(&n.to_le_bytes());
-            },
-            CharacterValue::Position(offset) => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.extend_from_slice(&offset.half_points().to_le_bytes());
-            },
-            CharacterValue::Spacing(twips) => {
-                if twips.unsigned_abs() > 31_680 {
-                    return Err(Error::Refused(Refusal::InvalidProperty));
-                }
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.extend_from_slice(&twips.to_le_bytes());
-            },
-            CharacterValue::Underline(style) => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.push(style.wire_code());
-            },
-            CharacterValue::Baseline | CharacterValue::Superscript | CharacterValue::Subscript => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.push(match value {
-                    CharacterValue::Superscript => 1,
-                    CharacterValue::Subscript => 2,
-                    _ => 0,
-                });
-            },
-            CharacterValue::Effect(_, enabled) => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.push(u8::from(enabled));
-            },
-            CharacterValue::Highlight(color) => {
-                fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
-                fragment.push(color.wire_code());
-            },
-            CharacterValue::Size(half_points) => {
-                if !(2..=3276).contains(&half_points) {
-                    return Err(Error::Refused(Refusal::InvalidFontSize));
-                }
-                fragment.extend_from_slice(&SPRM_C_HPS.to_le_bytes());
-                fragment.extend_from_slice(&half_points.to_le_bytes());
-            },
-            CharacterValue::Color(None) => {},
-            CharacterValue::Color(Some(rgb)) => {
-                if let Some(index) = ICO_PALETTE.iter().position(|color| *color == rgb) {
-                    fragment.extend_from_slice(&SPRM_C_ICO.to_le_bytes());
-                    fragment.push(u8::try_from(index + 1).unwrap_or(0));
-                }
-                fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
-                fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
-            },
             CharacterValue::HighAnsiFont(name)
             | CharacterValue::Font(name)
             | CharacterValue::DefaultFont(name)
@@ -570,6 +474,7 @@ impl Edit {
                     fragment.extend_from_slice(&istd.to_le_bytes());
                 }
             },
+            _ => return plain_fragment(value),
         }
         Ok(fragment)
     }
@@ -740,4 +645,107 @@ impl Edit {
         });
         Ok(())
     }
+}
+
+/// The modifiers of a value that names neither a font nor a style.
+pub(super) fn plain_fragment(value: CharacterValue<'_>) -> Result<Vec<u8>> {
+    let mut fragment = Vec::new();
+    let ops = value.property().opcodes();
+    match value {
+        CharacterValue::FontHint(3..)
+        | CharacterValue::Emphasis(5..)
+        | CharacterValue::Scale(0 | 601..) => {
+            return Err(Error::Refused(Refusal::InvalidProperty));
+        },
+        CharacterValue::FontHint(n) | CharacterValue::Emphasis(n) => {
+            fragment.extend(ops[0].to_le_bytes());
+            fragment.push(n);
+        },
+        CharacterValue::Scale(n) | CharacterValue::Language(_, n) => {
+            for opcode in ops {
+                fragment.extend(opcode.to_le_bytes());
+                fragment.extend(n.to_le_bytes());
+            }
+        },
+        CharacterValue::UnderlineColor(color) => {
+            fragment.extend(ops[0].to_le_bytes());
+            fragment.extend(color.map_or([0, 0, 0, 255], |[r, g, b]| [r, g, b, 0]));
+        },
+        CharacterValue::Border(line) => {
+            if line.style != BorderStyle::None && !(2..=96).contains(&line.width) {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            super::properties::border_pair(&mut fragment, ops[0], ops[1], line)?;
+        },
+        CharacterValue::Shading(shade) => {
+            super::properties::shading_pair(&mut fragment, ops[0], ops[1], shade);
+        },
+        CharacterValue::Fill(rgb) => append_fill(&mut fragment, value.property().opcodes(), rgb),
+        CharacterValue::Bold(on)
+        | CharacterValue::Italic(on)
+        | CharacterValue::SnapToGrid(on)
+        | CharacterValue::RightToLeft(on)
+        | CharacterValue::ComplexBold(on)
+        | CharacterValue::ComplexItalic(on)
+        | CharacterValue::NoProof(on) => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.push(u8::from(on));
+        },
+        CharacterValue::Kerning(n) | CharacterValue::ComplexSize(n) => {
+            if n > 3276 {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.extend_from_slice(&n.to_le_bytes());
+        },
+        CharacterValue::Position(offset) => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.extend_from_slice(&offset.half_points().to_le_bytes());
+        },
+        CharacterValue::Spacing(twips) => {
+            if twips.unsigned_abs() > 31_680 {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            }
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.extend_from_slice(&twips.to_le_bytes());
+        },
+        CharacterValue::Underline(style) => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.push(style.wire_code());
+        },
+        CharacterValue::Baseline | CharacterValue::Superscript | CharacterValue::Subscript => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.push(match value {
+                CharacterValue::Superscript => 1,
+                CharacterValue::Subscript => 2,
+                _ => 0,
+            });
+        },
+        CharacterValue::Effect(_, enabled) => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.push(u8::from(enabled));
+        },
+        CharacterValue::Highlight(color) => {
+            fragment.extend_from_slice(&value.property().opcodes()[0].to_le_bytes());
+            fragment.push(color.wire_code());
+        },
+        CharacterValue::Size(half_points) => {
+            if !(2..=3276).contains(&half_points) {
+                return Err(Error::Refused(Refusal::InvalidFontSize));
+            }
+            fragment.extend_from_slice(&SPRM_C_HPS.to_le_bytes());
+            fragment.extend_from_slice(&half_points.to_le_bytes());
+        },
+        CharacterValue::Color(None) => {},
+        CharacterValue::Color(Some(rgb)) => {
+            if let Some(index) = ICO_PALETTE.iter().position(|color| *color == rgb) {
+                fragment.extend_from_slice(&SPRM_C_ICO.to_le_bytes());
+                fragment.push(u8::try_from(index + 1).unwrap_or(0));
+            }
+            fragment.extend_from_slice(&SPRM_C_CV.to_le_bytes());
+            fragment.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0]);
+        },
+        _ => return Err(Error::Refused(Refusal::InvalidProperty)),
+    }
+    Ok(fragment)
 }

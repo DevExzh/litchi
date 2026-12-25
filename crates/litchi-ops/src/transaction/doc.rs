@@ -27,8 +27,15 @@ impl Edit {
                 .max_snapshot_bytes()
                 .saturating_sub(self.snapshot_bytes),
         );
-        if items.first()?.doc_style_change().is_some() {
-            let (commit, count) = doc.style_group(items, &limits, skip, report)?;
+        let first = items.first()?;
+        let definitions = if first.doc_style_change().is_some() {
+            Some(doc.style_group(items, &limits, skip, report)?)
+        } else if first.doc_list_change().is_some() {
+            Some(doc.list_group(items, &limits, skip, report)?)
+        } else {
+            None
+        };
+        if let Some((commit, count)) = definitions {
             let Some(commit) = commit else {
                 return Some(0);
             };

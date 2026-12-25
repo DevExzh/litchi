@@ -763,6 +763,10 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    66 => doc
+                        .parsed()
+                        .paragraph_list_binding(paragraph)
+                        .map(|b| Value::Int(i64::from(b.lfo_id))),
                     25..=32 | 52..=63 if omit.is_some_and(|mask| paragraph::skip(index, mask)) => {
                         None
                     },
