@@ -216,7 +216,19 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
 
 /// A missing or unrepresentable target cannot be replayed as an ODT
 /// hyperlink. Retain its label in place and report the loss once.
-pub(super) fn plain_link(out: &mut Out, path: &str, add: &Props<'_>, text: &str) -> bool {
+pub(super) fn plain_link(
+    out: &mut Out,
+    link: &Node<'_>,
+    path: &str,
+    add: &Props<'_>,
+    text: &str,
+) -> bool {
+    if link.as_odt().and_then(|node| node.leaf()).is_some_and(|n| {
+        n.children()
+            .any(|c| c.kind() == litchi_odt::body::Kind::Frame)
+    }) {
+        drawing::warn(out);
+    }
     if add
         .get(crate::keys::URL)
         .and_then(crate::PropValue::as_text)

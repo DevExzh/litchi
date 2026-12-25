@@ -56,12 +56,12 @@ impl Frames {
     }
 }
 
-fn warn(out: &mut Out) {
+pub(super) fn warn(out: &mut Out) {
     if !out.frames.warned {
         out.frames.warned = true;
         out.warnings.push(crate::Error::new(
             crate::Code::UnsupportedElement,
-            "dump skipped unsupported ODT frame content or frames above replay limits",
+            "dump skipped linked pictures, unsupported ODT frame content or frames above replay limits",
         ));
     }
 }
@@ -76,17 +76,14 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
             warn(out);
             continue;
         }
-        let mut props = out.props(&child, kind, Command::Add, &["src", "text"])?;
+        let Some(format) = child.as_odt().and_then(drawing::dump_format) else {
+            out.skip(frame);
+            return Ok(());
+        };
+        let mut props =
+            out.props_from(&child, kind, Command::Add, &["src", "text"], Some(format))?;
         if kind == ElementKind::TextBox {
-            let text = super::super::text(&child)?;
-            if child
-                .as_odt()
-                .and_then(|n| n.leaf())
-                .is_some_and(|n| n.xml().contains(":frame"))
-            {
-                warn(out);
-            }
-            props.push(crate::Key::wire("text"), text);
+            props.push(crate::Key::wire("text"), super::super::text(&child)?);
         }
         if props.iter().any(|(key, v)| {
             v.as_text().is_some_and(|text| {

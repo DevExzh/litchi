@@ -2639,7 +2639,8 @@ impl Edit {
             // A run plans every set against its base handle (the current
             // candidate until the run is flushed). A set the run cannot plan
             // runs on its own after the run is published.
-            let mut planned = crate::format::odt::write::plan(&handle, _target, _props);
+            let mut planned =
+                crate::format::odt::write::plan(&handle, _target, _props, &self.limits);
             if let RunState::Odt(run) = &self.pending
                 && match &planned {
                     Ok(Some(plan)) => run.requires_barrier(plan),
@@ -2648,7 +2649,7 @@ impl Edit {
             {
                 self.flush_pending()?;
                 let handle = self.current.odt_family().ok_or_else(pending)?;
-                planned = crate::format::odt::write::plan(handle, _target, _props);
+                planned = crate::format::odt::write::plan(handle, _target, _props, &self.limits);
             }
             let Ok(Some(plan)) = planned else {
                 self.flush_pending()?;

@@ -21,6 +21,7 @@ use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 pub(crate) enum Props<'a> {
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
+    Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
     Style(StyleRef<'a>),
     Metadata(Box<Metadata>),
     Document(Box<Metadata>, &'a super::Odt),
@@ -139,6 +140,16 @@ impl<'a> Props<'a> {
     pub(super) fn of(node: &Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
+                Some(leaf)
+                    if matches!(node.kind, Kind::Picture | Kind::TextBox)
+                        && !node.query_result
+                        && leaf.parent().is_some_and(|f| f.kind() == LeafKind::Frame) =>
+                {
+                    Self::Drawing(
+                        leaf,
+                        Box::new(leaf.parent().map(LeafNode::frame_style).unwrap_or_default()),
+                    )
+                },
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
@@ -226,6 +237,18 @@ impl<'a> Props<'a> {
         match self {
             Self::Body(kind @ (Kind::Paragraph | Kind::Heading | Kind::Run), leaf) => {
                 styled_value(*kind, leaf, index, groups)
+            },
+            Self::Drawing(child, style) => {
+                let i = if child.kind() == LeafKind::TextBox {
+                    index + 1
+                } else {
+                    index
+                };
+                match i {
+                    0 => text(child.attribute(Attribute::Href)),
+                    14 => child.text().ok().map(Value::Text),
+                    _ => super::write::drawing::value(*child, style, i),
+                }
             },
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
@@ -518,7 +541,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
         },
         Kind::ListItem => leaf.text().ok().map(Value::Text),
         Kind::TextBox if index == 13 => leaf.text().ok().map(Value::Text),
-        Kind::TextBox => super::write::drawing::value(leaf, index + 1),
+        Kind::TextBox => None,
         Kind::Table => match index {
             0 => text(leaf.attribute(Attribute::Name)),
             1 => Some(count(
@@ -572,7 +595,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
         },
         Kind::Picture => match index {
             0 => text(leaf.attribute(Attribute::Href)),
-            _ => super::write::drawing::value(leaf, index),
+            _ => None,
         },
         Kind::Footnote | Kind::Endnote => match index {
             0 => leaf.text().ok().map(Value::Text),

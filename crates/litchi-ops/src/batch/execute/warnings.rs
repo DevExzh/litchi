@@ -79,6 +79,19 @@ pub(super) fn apply_item(
     Ok(result)
 }
 
+// Direct Writer text replacement reports a structural refusal. In warning
+// mode the named text assignment can be skipped independently of geometry.
+pub(super) fn box_text_refusal(format: Option<litchi_core::FileFormat>, error: &Error) -> bool {
+    use litchi_core::FileFormat;
+    matches!(
+        format,
+        Some(FileFormat::Odt | FileFormat::Odm | FileFormat::Oth)
+    ) && error.code() == Code::UnsupportedCapability
+        && error
+            .property_wire()
+            .is_some_and(|k| k.eq_ignore_ascii_case("text"))
+}
+
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its
 /// properties with `unsupported_property`, drop that property (every
 /// assignment of it) and run again. Each attempt is isolated, so only the
@@ -130,7 +143,11 @@ fn apply_skipping(
             current = Some(next);
             continue;
         }
-        let error = if let Some(key) = style_warning(attempt, format, &error) {
+        let error = if box_text_refusal(format, &error) {
+            Error::new(Code::UnsupportedProperty, error.message().to_owned())
+                .with_format(format.unwrap_or(litchi_core::FileFormat::Odt))
+                .with_property_wire(error.property_wire().unwrap_or("text"))
+        } else if let Some(key) = style_warning(attempt, format, &error) {
             Error::new(Code::UnsupportedProperty, error.message().to_owned())
                 .with_format(litchi_core::FileFormat::Pptx)
                 .with_property_wire(key)

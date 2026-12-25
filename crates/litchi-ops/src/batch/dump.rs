@@ -1645,7 +1645,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 #[cfg(feature = "odt")]
                 if kind == ElementKind::Hyperlink
                     && out.format == FileFormat::Odt
-                    && odt::plain_link(out, path, &add, &text)
+                    && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
                     continue;

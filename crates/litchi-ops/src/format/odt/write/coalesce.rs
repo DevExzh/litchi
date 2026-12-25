@@ -321,7 +321,7 @@ impl Run {
             return true;
         }
         // An equal-value check must see the previous set on this paragraph.
-        if staged.reads_paragraph
+        if (staged.reads_paragraph || staged.frame.is_some())
             && (self.touched.contains_key(&range.start) || self.changed_parent(*id))
         {
             return true;
@@ -330,6 +330,7 @@ impl Run {
             return !self.frames.is_empty()
                 || self.appended.contains_key(&NodeId::BODY)
                 || self.appended.contains_key(id)
+                || staged.frame.is_some()
                 || staged.replaces_content()
                 || !staged.attributes.is_empty()
                 || self.authored.saturating_add(self.formatting_size(plan)) > MAX_RUN_AUTHORED
@@ -397,7 +398,7 @@ impl Run {
     ///
     /// The leaf's staging refusal, or a transaction limit.
     pub(crate) fn stage(&mut self, plan: Planned, index: usize) -> Result<bool> {
-        let plan = match plan {
+        let mut plan = match plan {
             Planned::Body(p) => p,
             Planned::Style(p) => {
                 let staged = self.staged_bytes.saturating_add(p.bytes);
@@ -453,7 +454,7 @@ impl Run {
         self.operations = operations;
         self.staged_bytes = staged_bytes;
         self.first_index.get_or_insert(index);
-        Ok(plan.operations() != 0)
+        Ok(true)
     }
 
     /// Commit the run's edit as one leaf transaction.
