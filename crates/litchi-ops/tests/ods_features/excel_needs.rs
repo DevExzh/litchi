@@ -22,8 +22,12 @@ fn a_new_chart_has_a_styles_part() {
         let chart = NewNode::wire("chart")
             .prop(Key::wire("chartType"), kind)
             .prop(Key::wire("dataRange"), "S!A1:B2");
-        let xml = part(&file.add("/S", chart).must().file, "Object 1/content.xml");
+        let file = file.add("/S", chart).must().file;
+        let xml = part(&file, "Object 1/content.xml");
         assert!(xml.contains(r#"<chart:axis chart:dimension="y""#), "{xml}");
+        // It is there for Excel alone.
+        assert_eq!(prop(&file, "/S/chart[1]", "axisVisible"), None);
+        assert_eq!(file.query("axis").must().count(), 1);
     }
     let removed = added.file.remove(added.path).must();
     let manifest = part(&removed, "META-INF/manifest.xml");
