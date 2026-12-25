@@ -952,10 +952,9 @@ impl<'f> Project<'f> for Node<'f> {
                 Item::Workbook => super::nav::tab_count(self.file)?,
                 Item::Feature(feature) => feature.chart_children().len(),
                 Item::NamedRange(_) => 0,
-                Item::Column(_) => 0,
                 Item::Cell(_) if self.has_runs() => super::runs::spans(self)?.len(),
                 Item::Cell(_) => 0,
-                Item::Range(_) => Children::count(self, options)?,
+                Item::Column(_) | Item::Range(_) => Children::count(self, options)?,
                 Item::Sheet(sheet)
                     if options.depth == 0
                         && sheet.grid.get().is_none()

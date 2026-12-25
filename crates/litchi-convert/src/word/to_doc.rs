@@ -257,6 +257,16 @@ fn apply_sections(
 ) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
         let mut values = section_values(section);
+        if [section.margin_top, section.margin_bottom]
+            .iter()
+            .any(|margin| margin.unsigned_abs() > MAX_VERTICAL_MARGIN)
+        {
+            recorder.degraded(
+                Category::Sections,
+                Location::Section { index },
+                Reason::Approximated,
+            )?;
+        }
         let mut page_format = section.page_number_format;
         if let Some(start) = section.page_number_start {
             if start <= SectionValue::MAX_PAGE_START {
@@ -308,9 +318,16 @@ fn apply_sections(
     Ok(edit)
 }
 
+/// The largest top or bottom margin of a DOC section, in twips
+/// ([MS-DOC] 2.6.4, `sprmSDyaTop`). DOCX and RTF go up to 31,680.
+const MAX_VERTICAL_MARGIN: u32 = 31_665;
+
 fn section_values(props: &SectionProps) -> Vec<SectionValue> {
     let clamp = |value: u32| u16::try_from(value).unwrap_or(u16::MAX);
-    let signed = |value: i32| i16::try_from(value).unwrap_or(i16::MAX);
+    let signed = |value: i32| {
+        let limit = MAX_VERTICAL_MARGIN as i32;
+        value.clamp(-limit, limit) as i16
+    };
     let mut values = vec![
         SectionValue::PageWidth(clamp(props.page_width)),
         SectionValue::PageHeight(clamp(props.page_height)),
@@ -423,18 +440,24 @@ impl Writer<'_, '_, '_> {
                 )?;
                 continue;
             }
-            let spacing = u16::try_from(section.props.columns.space).unwrap_or(u16::MAX);
-            let layout = litchi_doc::section::columns::Layout::even(
-                u8::try_from(section.props.columns.count).unwrap_or(44),
-                spacing,
-                section.props.columns.separator,
-            )
-            .map_err(|error| {
-                Error::write(
-                    FileFormat::Doc,
-                    litchi_doc::Error::InvalidFormat(error.to_string()),
-                )
-            })?;
+            use litchi_doc::section::columns::Layout;
+            let columns = &section.props.columns;
+            let count = usize::from(columns.count).min(Layout::MAX_COLUMNS);
+            let spacing = columns.space.min(u32::from(Layout::MAX_TWIPS));
+            if count != usize::from(columns.count) || spacing != columns.space {
+                self.recorder.degraded(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::Approximated,
+                )?;
+            }
+            let layout =
+                Layout::even(count as u8, spacing as u16, columns.separator).map_err(|error| {
+                    Error::write(
+                        FileFormat::Doc,
+                        litchi_doc::Error::InvalidFormat(error.to_string()),
+                    )
+                })?;
             self.builder
                 .set_section_columns_for_section(index, layout)
                 .map_err(write_error)?;

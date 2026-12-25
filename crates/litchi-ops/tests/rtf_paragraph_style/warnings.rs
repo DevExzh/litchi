@@ -63,6 +63,62 @@ fn check(
 }
 
 #[test]
+fn reduced_run_assignments_stay_in_one_commit() {
+    let file = open_bytes(PLAIN).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for key in ["kern", "bold"] {
+        let items = ["/body/p[1]/r[1]", "/body/p[2]/r[1]"].map(|path| {
+            set(
+                path,
+                &[
+                    ("Unknown", "1"),
+                    (key, if key == "kern" { "20" } else { "true" }),
+                ],
+            )
+        });
+        let edit = file.batch_with(&items, &options).unwrap();
+        assert_eq!(edit.diagnostics().commits(), 1);
+        for (i, result) in edit.value().iter().enumerate() {
+            let ItemResult::Applied(applied) = result else {
+                panic!()
+            };
+            assert!(applied.changed);
+            assert_eq!(applied.warnings[0].item(), Some(i));
+            assert_eq!(applied.warnings[0].property_wire(), Some("Unknown"));
+        }
+    }
+}
+
+#[test]
+fn an_item_that_fails_at_publication_names_its_skipped_properties() {
+    let file = open_bytes(PLAIN).unwrap();
+    let options = Options::new().unsupported(Unsupported::Warn);
+    let failing = [
+        ("Italic", "true"),
+        ("text", "x"),
+        ("size", "12"),
+        ("spaceBefore", "12pt"),
+    ];
+    let failing = set("/body/p[1]", &failing);
+    let other = set("/body/p[2]", &[("text", "x"), ("Bold", "true")]);
+    for (index, items) in [
+        (0, vec![&failing]),
+        (0, vec![&failing, &other]),
+        (1, vec![&other, &failing]),
+    ] {
+        let error = file.batch_with(items, &options).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.item(), Some(index));
+        let skipped: Vec<_> = error
+            .warnings()
+            .iter()
+            .map(|warning| (warning.item(), warning.property_wire().unwrap()))
+            .collect();
+        assert_eq!(skipped, [(Some(index), "Italic"), (Some(index), "size")]);
+    }
+}
+
+#[test]
 fn warn_keeps_the_supported_subset_and_the_original_spelling() {
     let align = ("align", "right");
     let fill = ("FiLl", "FF0000");
@@ -316,6 +372,7 @@ fn a_failed_font_splice_names_its_item_and_keeps_the_other_properties() {
     let src=br"{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}{\f1\fcharset128 Mincho;}}\pard A{\dbch\f1 \'82\'a0}C\par}";
     let file = open_bytes(src.as_slice()).unwrap();
     let run = "/body/p[1]/r[2]";
+    check(src, run, ("kern", "22"), ("Font", "Arial"));
     check(src, run, ("italic", "true"), ("Font.EA", "Arial"));
     check(src, run, ("font.cs", "Arial"), ("Font.EA", "Arial"));
     let items = [

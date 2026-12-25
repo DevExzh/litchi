@@ -9,6 +9,7 @@ use smallvec::SmallVec;
 use crate::error::{Error, Result};
 
 use super::super::model::{Paragraph, Run};
+use super::symbol::is_removed;
 use super::xml::is_fragment_word_name;
 
 /// Deepest element nesting accepted, as [`Paragraph::inlines`] accepts.
@@ -23,6 +24,8 @@ enum Frame {
     Run(usize),
     Wrapper,
     Hyperlink(usize, usize),
+    /// A tracked deletion or the source of a move.
+    Removed,
     /// An element whose runs are not addressed as the paragraph's runs.
     Excluding,
     /// Anything else.
@@ -48,6 +51,7 @@ struct Candidate {
     start: usize,
     end: usize,
     addressable: bool,
+    removed: bool,
     namespaces: Option<crate::namespace::NamespaceBindings>,
 }
 
@@ -142,6 +146,7 @@ impl Paragraph {
             Self::push_run_slice(&mut runs, &source, candidate.start, candidate.end)?;
             if let Some(run) = runs.last_mut() {
                 run.namespaces.clone_from(&candidate.namespaces);
+                run.removed = candidate.removed;
             }
         }
         Ok(runs)
@@ -227,7 +232,9 @@ impl Paragraph {
                     match stack.pop() {
                         Some(Frame::Run(index)) => candidates[index].end = event_end,
                         Some(Frame::Excluding) => excluding -= 1,
-                        Some(Frame::Wrapper | Frame::Hyperlink(..) | Frame::Other) => {},
+                        Some(
+                            Frame::Wrapper | Frame::Hyperlink(..) | Frame::Removed | Frame::Other,
+                        ) => {},
                         None => {
                             return Err(Error::InvalidFormat(
                                 "invalid Word paragraph nesting".into(),
@@ -328,6 +335,7 @@ impl Paragraph {
                         start: event_start,
                         end: event_end,
                         addressable: excluding == 0,
+                        removed: stack.iter().any(|frame| matches!(frame, Frame::Removed)),
                         namespaces: if !LOCATE && excluding == 0 {
                             Some(namespaces.capture_reusing(reader.resolver(), Some(&inherited))?)
                         } else {
@@ -367,6 +375,7 @@ impl Paragraph {
                         Frame::Other
                     }
                 },
+                Role::Other if is_removed(element.local_name().as_ref()) => Frame::Removed,
                 Role::Other => Frame::Other,
             };
             if !empty {

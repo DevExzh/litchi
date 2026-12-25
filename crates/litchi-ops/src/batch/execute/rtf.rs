@@ -41,13 +41,25 @@ pub(super) fn apply(
         for item in items {
             let index = results.len();
             let (path, props) = set_fields(item).map_err(|e| e.with_item(index))?;
-            let joined = edit.coalesce_set(path, props, index).map_err(|e| {
-                if e.item().is_some() {
-                    e
-                } else {
-                    e.with_item(index)
-                }
-            })?;
+            let joined = match edit.coalesce_set(path, props, index) {
+                Ok(joined) => joined,
+                Err(e) if e.item().is_some() => return Err(e),
+                Err(e) if e.code() == Code::UnsupportedProperty => {
+                    if let Some(applied) = super::warnings::retry_join(
+                        Some(FileFormat::Rtf),
+                        edit,
+                        path,
+                        props,
+                        index,
+                        e,
+                    )? {
+                        results.push(ItemResult::Applied(applied));
+                        continue;
+                    }
+                    None
+                },
+                Err(e) => return Err(e.with_item(index)),
+            };
             let applied = if let Some(changed) = joined {
                 Applied {
                     changed,
