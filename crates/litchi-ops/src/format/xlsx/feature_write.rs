@@ -86,7 +86,6 @@ native_feature_commit!(xlsx::page_breaks::edit::Commit);
 
 mod chart_anchor;
 pub(crate) mod data_bars;
-pub(super) use chart_anchor::{chart_anchor, chart_bounds};
 mod drawing;
 pub(crate) use drawing::{batch_drawing_keys, drawing_batch};
 mod equations;
@@ -1445,24 +1444,11 @@ impl Geometry {
     /// The placement, from `current` (a set) or defaults (an add).
     fn placement(&self, current: Option<Placement>, defaults: [u32; 4]) -> Result<Placement> {
         if let Some(anchor) = &self.anchor {
-            let anchor = anchor.trim().replace('$', "");
-            let rect = match xlsx::Rect::from_a1(&anchor) {
-                Ok(rect) => rect,
-                Err(_) => {
-                    // A single cell spans four columns and two rows.
-                    let cell = litchi_core::selector::CellRef::parse(&anchor)
-                        .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
-                    return Ok(Placement::TwoCell {
-                        from: Marker::cell(cell.column(), cell.row()),
-                        to: Marker::cell(cell.column() + 4, cell.row() + 2),
-                    });
-                },
-            };
-            let start = rect.start();
-            let (end_row, end_column) = rect.end();
+            let [x, y, width, height] = crate::format::workbook::chart::anchor_range(anchor)
+                .ok_or_else(|| invalid("anchor", "the anchor is not an A1 range"))?;
             return Ok(Placement::TwoCell {
-                from: Marker::cell(start.column().get(), start.row().get()),
-                to: Marker::cell(end_column, end_row),
+                from: Marker::cell(x, y),
+                to: Marker::cell(x + width, y + height),
             });
         }
         let (mut x, mut y, mut width, mut height) = match current {
@@ -1493,6 +1479,10 @@ impl Geometry {
         };
         x = self.x.unwrap_or(x);
         y = self.y.unwrap_or(y);
+        let (old_width, old_height) = match current {
+            Some(Placement::TwoCell { .. }) => (width, height),
+            _ => (Measure::Cells(1), Measure::Cells(1)),
+        };
         width = self.width.unwrap_or(width);
         height = self.height.unwrap_or(height);
         let mode = self
@@ -1509,7 +1499,7 @@ impl Geometry {
                 .iter()
                 .all(|measure| matches!(measure, Measure::Cells(_)))
         };
-        match mode.as_deref() {
+        let placement = match mode.as_deref() {
             Some("absolute") => Ok(Placement::Absolute {
                 x: emu(x, COLUMN_EMU),
                 y: emu(y, ROW_EMU),
@@ -1532,7 +1522,9 @@ impl Geometry {
                     Measure::Emu(_) => 0,
                 };
                 let (col, row) = (cells(x), cells(y));
-                if cells(width) == 0 || cells(height) == 0 {
+                // An object inside one column or row reports a size of zero.
+                let empty = |size, old| cells(size) == 0 && cells(old) != 0;
+                if empty(width, old_width) || empty(height, old_height) {
                     return Err(invalid("width", "a size must be positive"));
                 }
                 Ok(Placement::TwoCell {
@@ -1557,7 +1549,8 @@ impl Geometry {
                 "anchorMode",
                 "anchorMode is oneCell, twoCell or absolute",
             )),
-        }
+        }?;
+        Ok(placement.with_offsets_of(current))
     }
 }
 

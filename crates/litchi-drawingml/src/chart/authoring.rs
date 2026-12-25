@@ -1306,7 +1306,7 @@ impl Spec {
         else {
             return None;
         };
-        let name = quote_sheet(sheet);
+        let name = litchi_core::selector::quoted_sheet_name(sheet);
         let column = column_name(column + column_origin);
         let (first_row, last_row) = (first_row + row_origin, last_row + row_origin);
         Some(if first_row == last_row {
@@ -1893,22 +1893,6 @@ impl Spec {
             }
         }
         Ok(xml)
-    }
-}
-
-/// Quote a worksheet name for a formula when it is not a plain identifier.
-fn quote_sheet(name: &str) -> String {
-    let plain = name
-        .chars()
-        .next()
-        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_');
-    if plain {
-        name.to_owned()
-    } else {
-        format!("'{}'", name.replace('\'', "''"))
     }
 }
 

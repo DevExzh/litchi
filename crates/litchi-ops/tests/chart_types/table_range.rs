@@ -4,7 +4,11 @@ use litchi_ops::{Key, props};
 
 #[test]
 fn every_series_takes_its_x_values_from_the_first_column() {
-    let mut file = workbook();
+    check(workbook());
+    check(ok(litchi_ops::create(litchi_core::FileFormat::Xlsb)));
+}
+
+fn check(mut file: litchi_ops::File) {
     for (row, cells) in ["Size,East,West,North", "10,1,4,7", "20,2,5,8", "30,3,6,9"]
         .iter()
         .enumerate()
