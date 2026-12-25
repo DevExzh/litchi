@@ -279,6 +279,7 @@ impl File {
             File::Signed(signed) => signed.file(),
             file => file,
         } {
+            doc::lists::emit(&mut out, doc)?;
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, doc);
             if let Some(key) = out.doc_border_effect {
@@ -391,6 +392,8 @@ struct Out {
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
+    frames: odt::drawing::Frames,
+    #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
@@ -425,6 +428,8 @@ struct Out {
     #[cfg(feature = "doc")]
     doc_inherited_slots: [bool; 4],
     #[cfg(feature = "doc")]
+    doc_lists: doc::lists::Bindings,
+    #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
@@ -457,6 +462,8 @@ impl Out {
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
+            frames: Default::default(),
+            #[cfg(feature = "odt")]
             omitted_odt_urls: false,
             #[cfg(feature = "rtf")]
             rtf_tables: rtf::Tables::default(),
@@ -486,6 +493,8 @@ impl Out {
             doc_font_indices: std::collections::BTreeSet::new(),
             #[cfg(feature = "doc")]
             doc_inherited_slots: [false; 4],
+            #[cfg(feature = "doc")]
+            doc_lists: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -1091,6 +1100,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     }
     #[cfg(feature = "odt")]
     if format == FileFormat::Odt {
+        odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
     }
     Ok(())
@@ -1578,7 +1588,12 @@ fn paragraph(
         },
         _ if out.format == FileFormat::Odt => false,
         #[cfg(feature = "doc")]
-        Node::Doc(p) => p.has_list_binding()?,
+        Node::Doc(p) => {
+            if let Some(binding) = p.list_binding()? {
+                out.doc_lists.record(path, binding);
+            }
+            false
+        },
         _ => node.view().format()?.any(|prop| {
             plain_docx = false;
             matches!(prop.key(), "numId" | "listStyle" | "start")
@@ -1702,7 +1717,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 #[cfg(feature = "odt")]
                 if kind == ElementKind::Hyperlink
                     && out.format == FileFormat::Odt
-                    && odt::plain_link(out, path, &add, &text)
+                    && odt::plain_link(out, &child, path, &add, &text)
                 {
                     runs += 1;
                     continue;
@@ -1716,6 +1731,10 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                     runs += 1;
                     out.set(&format!("{path}/r[{runs}]"), rest);
                 }
+            },
+            #[cfg(feature = "odt")]
+            ElementKind::Frame if out.format == FileFormat::Odt => {
+                odt::drawing::emit(out, &child, path)?
             },
             // RTF tab children are stops already carried by the paragraph's tabs.
             ElementKind::Tab if out.format == FileFormat::Rtf => {},

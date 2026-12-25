@@ -1,38 +1,10 @@
 //! Physical source-image size for frame insertion and crop checks.
 use super::super::Node;
-use crate::{Code, Error, Result, format::odf_units::odf_length, value::Length};
+use crate::{Code, Error, Result, value::Length};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use litchi_imgconv::density::{jpeg_dpi, png_dpi};
 use litchi_odf_common::drawing::GraphicAttribute as Attr;
 
-pub(in crate::format::odp) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
-    let (x, y) = png_dpi(bytes)
-        .or_else(|| jpeg_dpi(bytes))
-        .filter(|&(x, y)| x > 0. && y > 0.)
-        .unwrap_or((96., 96.));
-    let emu = |pixels: u32, dpi: f64| ((f64::from(pixels) * 914_400. / dpi).round() as i64).max(1);
-    [emu(w, x), emu(h, y)]
-}
-
-pub(in crate::format::odp) fn geometry(
-    [x, y, w, h]: [Option<String>; 4],
-    [width, height]: [i64; 2],
-) -> [String; 4] {
-    let scale = |other: Option<&str>, a: i64, b: i64| {
-        let n = other.and_then(|s| Length::parse(s).ok()).map_or(a, |len| {
-            (len.emu() as f64 * a as f64 / b as f64).round() as i64
-        });
-        odf_length(Length::from_emu(n.max(1)))
-    };
-    let h = h.unwrap_or_else(|| scale(w.as_deref(), height, width));
-    let w = w.unwrap_or_else(|| scale(Some(&h), width, height));
-    [
-        x.unwrap_or_else(|| "0cm".into()),
-        y.unwrap_or_else(|| "0cm".into()),
-        w,
-        h,
-    ]
-}
+pub(in crate::format::odp) use crate::format::odf_picture::{geometry, natural};
 
 // Bound both the ZIP sink and the amount of inline base64 copied.
 // Unknown formats, external pictures and unreadable headers have no size.

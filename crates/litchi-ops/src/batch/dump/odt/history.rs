@@ -30,7 +30,7 @@ impl Charge {
         let props = item.props.as_ref().map_or(&[][..], |p| p.as_slice());
         let mut group = match item.kind.as_deref() {
             Some("paragraph") if item.parent.as_deref() == Some("/body") => Group::Paragraphs,
-            Some("run") => Group::Runs,
+            Some("run" | "picture" | "textbox") => Group::Runs,
             // A single formatting set on the next cell's blank paragraph
             // joins the preceding runs when followed by its own run.
             None if item.command.as_str() == "set"
@@ -213,7 +213,7 @@ pub(super) fn fits(out: &mut Out, blank: &File, metadata: usize, limit: usize) -
     for charge in inlines {
         grouped.push(charge);
     }
-    if !grouped.fits(metadata, limit) {
+    if out.frames.nested || !grouped.fits(metadata, limit) {
         return Ok(false);
     }
     group_inlines(out, 1 + prefix);
