@@ -698,13 +698,7 @@ impl BodyEdits {
         let target = node(body, id)?;
         check_detachable(target)?;
         self.detach(body, target)?;
-        if matches!(target.kind(), Kind::Frame | Kind::Image | Kind::TextBox) {
-            let pictures = self.pictures.get_or_insert_with(Box::default);
-            pictures.removed(target);
-            for child in target.children().filter(|n| n.kind() == Kind::Image) {
-                pictures.removed(child);
-            }
-        }
+        self.removed_pictures(target);
         self.edit_mut(id).replacement = Some(Replacement::Remove);
         Ok(())
     }
@@ -2183,11 +2177,13 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut publication = XmlSplicePublication::new(part.clone());
-        let candidate = if edits.named_inserts.is_empty()
+        let single_part = edits.named_inserts.is_empty()
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
-            && edits.metadata.is_empty()
-            && (edits.pictures.is_some() || node_edits.values().any(layout::changes_layout))
+            && edits.metadata.is_empty();
+        let candidate = if single_part
+            && edits.pictures.is_none()
+            && node_edits.values().any(layout::changes_layout)
         {
             layout::candidate(content, &splices)
         } else {
@@ -2198,12 +2194,20 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             let proof = part.checked_range(splice.range.clone(), source)?;
             publication.replace(proof, classify(splice.bytes, splice.start_tag)?)?;
         }
-        if let Some(candidate) = candidate {
-            let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(
-                package,
-                &candidate,
-                publication,
-            )?;
+        if single_part && (edits.pictures.is_some() || candidate.is_some()) {
+            let bytes = if let Some(candidate) = candidate {
+                litchi_odf_common::package::edit::replace_content_xml_spliced(
+                    package,
+                    &candidate,
+                    publication,
+                )?
+            } else {
+                litchi_odf_common::package::edit::publish_picture_splices(
+                    package,
+                    publication,
+                    MAX_PACKAGE_BYTES,
+                )?
+            };
             let bytes = drawing::publish(edits.pictures, bytes)?;
             if bytes.len() > MAX_PACKAGE_BYTES {
                 return Err(invalid("paragraph layout exceeds the package limit"));
@@ -2502,7 +2506,11 @@ fn whole_content(target: Node<'_>, text: &str, kept: &[Kept], out: &mut String) 
                 .children()
                 .find(|child| matches!(child.kind(), Kind::Paragraph | Kind::Heading))
                 .and_then(Node::style_name);
-            render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
+            if target.kind() == Kind::TextBox && text.contains('\n') {
+                drawing::paragraphs(out, prefixes, style.as_deref(), content, text, kept);
+            } else {
+                render_kept_paragraph(out, prefixes, style.as_deref(), content, text, kept);
+            }
         },
         Kind::Footnote | Kind::Endnote => {
             let range = target.content_range();

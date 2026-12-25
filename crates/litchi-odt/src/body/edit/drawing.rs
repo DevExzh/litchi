@@ -7,7 +7,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 mod pictures;
+mod style;
 pub(super) use pictures::Pictures;
+pub use style::FrameStyle;
 
 /// A property of a Writer frame or its graphic style.
 #[doc(hidden)]
@@ -87,6 +89,9 @@ impl<'a> Node<'a> {
     fn description(self) -> Option<Range<usize>> {
         let range = self.content_range();
         let xml = &self.body.content()[range.clone()];
+        if !xml.contains(":desc") && !xml.contains(":title") {
+            return None;
+        }
         let p = self.body.prefixes();
         let children = direct_children(xml).ok()?;
         for local in ["desc", "title"] {
@@ -131,6 +136,37 @@ impl<'a> Node<'a> {
     }
 }
 
+/// Markers keep their character offsets across paragraph boundaries. Any
+/// markers beyond the new text are clamped by the last paragraph's encoder.
+pub(super) fn paragraphs(
+    out: &mut String,
+    p: &super::Prefixes,
+    style: Option<&str>,
+    content: &str,
+    text: &str,
+    kept: &[super::Kept],
+) {
+    let mut markers = kept.to_vec();
+    let mut rest = markers.as_mut_slice();
+    let mut start = 0;
+    let mut lines = text.split('\n').peekable();
+    while let Some(line) = lines.next() {
+        let end = start + line.chars().count();
+        let n = if lines.peek().is_none() {
+            rest.len()
+        } else {
+            rest.partition_point(|m| m.offset <= end)
+        };
+        let (here, later) = rest.split_at_mut(n);
+        for marker in here.iter_mut() {
+            marker.offset -= start;
+        }
+        super::render_kept_paragraph(out, p, style, content, line, here);
+        rest = later;
+        start = end + 1;
+    }
+}
+
 impl BodyEdits {
     #[cold]
     #[inline(never)]
@@ -163,6 +199,9 @@ impl BodyEdits {
             if key.graphic() {
                 style.push((ns, local, Some(value)));
             } else {
+                if key == FrameProperty::Anchor && value == "as-char" {
+                    attrs.push((Ns::Svg, "y", None));
+                }
                 if matches!(key, FrameProperty::Width | FrameProperty::Height) && frame.is_some() {
                     attrs.push((
                         Ns::Style,
@@ -201,7 +240,6 @@ impl BodyEdits {
             xml::escape_into(&mut desc, alt);
             desc.push_str(&format!("</{svg}:desc>"));
         }
-        self.pictures.get_or_insert_with(Box::default);
         let image = if let Some(path) = update.existing {
             Some(self.reuse_picture(source, body, &path)?)
         } else {

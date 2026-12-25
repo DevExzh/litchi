@@ -1,7 +1,7 @@
 //! Bounded package reconstruction primitives shared by ODF family editors.
 
 mod pictures;
-pub use pictures::{append_pictures, prune_pictures};
+pub use pictures::{append_pictures, prune_pictures, publish_picture_splices};
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},

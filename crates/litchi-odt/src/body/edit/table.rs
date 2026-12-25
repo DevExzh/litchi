@@ -194,7 +194,7 @@ fn property_range(rest: &str, p: &xml::Prefixes, local: &str) -> Option<std::ops
     Some(range.start..xml::tag_end(rest.as_bytes(), range.start)?)
 }
 
-fn properties<'a>(style: Style<'a>, local: &str) -> Option<&'a str> {
+pub(super) fn properties<'a>(style: Style<'a>, local: &str) -> Option<&'a str> {
     if local == "table-cell-properties" {
         return style
             .property_tag(style.data().cell.as_ref())

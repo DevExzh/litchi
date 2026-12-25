@@ -67,6 +67,21 @@ impl Node<'_> {
 }
 
 impl BodyEdits {
+    pub(in crate::body::edit) fn removed_pictures(&mut self, target: Node<'_>) {
+        // Descendants occupy consecutive slots in the body index.
+        let end = target.range().end;
+        let mut index = target.id().index();
+        while let Some(node) = target.body().node(crate::body::NodeId(index as u32)) {
+            if node.range().start >= end {
+                break;
+            }
+            if node.kind() == Kind::Image && node.attribute(Attribute::Href).is_some() {
+                self.pictures.get_or_insert_with(Box::default).removed(node);
+            }
+            index += 1;
+        }
+    }
+
     #[cold]
     #[inline(never)]
     pub(super) fn reuse_picture(

@@ -493,6 +493,14 @@ impl XmlSplicePublication {
         Arc::ptr_eq(&self.source.archive, &source.shared_bytes())
     }
 
+    /// Keep the verified bytes in this publication for a bounded splice
+    /// rebuild if the archive cannot copy the untouched ZIP members raw.
+    pub(crate) fn checked_bytes(&mut self) -> Result<(&str, &[u8])> {
+        let empty = Self::new(self.source.clone());
+        let (_, bytes, _) = std::mem::replace(self, empty).assemble()?;
+        Ok((&self.source.path, self.source_candidate.insert(bytes)))
+    }
+
     pub(crate) fn assemble(mut self) -> Result<(String, Vec<u8>, String)> {
         if let Some(candidate) = self.source_candidate.take() {
             if !self.edits.is_empty() {

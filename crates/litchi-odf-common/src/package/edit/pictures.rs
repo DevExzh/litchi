@@ -18,6 +18,31 @@ pub(super) enum Change<'a> {
     Remove(&'a HashSet<String>),
 }
 
+/// Publish the content edits before changing the picture inventory.
+///
+/// # Errors
+/// Refuses foreign splices, invalid XML or a failed package rebuild.
+#[doc(hidden)]
+pub fn publish_picture_splices(
+    source: &OwnedPackage,
+    mut part: XmlSplicePublication,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    if !part.belongs_to(source) {
+        return Err(Error::InvalidFormat("foreign ODF picture splice".into()));
+    }
+    let (path, bytes) = part.checked_bytes()?;
+    if path != crate::constants::ODF_CONTENT {
+        return Err(Error::InvalidFormat(
+            "expected a content.xml picture splice".into(),
+        ));
+    }
+    if let Some(raw) = preserve(source, path, bytes.to_vec(), false, None) {
+        return Ok(raw);
+    }
+    crate::core::rebuild_package_with_xml_splices(source, vec![part], limit)
+}
+
 /// Append raster images and their manifest entries to an ODF package.
 ///
 /// # Errors
@@ -126,22 +151,27 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
         if path == ODF_MANIFEST || !(path.ends_with(".xml") || path.ends_with(".rdf")) {
             continue;
         }
-        let xml = package.get_file(&path)?;
+        let Ok(xml) = package.get_file(&path) else {
+            return Ok(source.as_bytes().to_vec());
+        };
         let mut reader = quick_xml::Reader::from_reader(xml.as_slice());
         let dir = path.rsplit_once('/').map(|(d, _)| d);
         loop {
             match reader.read_event() {
                 Ok(Event::Start(tag) | Event::Empty(tag)) => {
-                    for attr in tag.attributes().flatten() {
+                    for attr in tag.attributes() {
+                        let Ok(attr) = attr else {
+                            return Ok(source.as_bytes().to_vec());
+                        };
                         if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
                             continue;
                         }
-                        let value = attr
-                            .decoded_and_normalized_value(
-                                quick_xml::XmlVersion::Implicit1_0,
-                                reader.decoder(),
-                            )
-                            .map_err(|e| Error::InvalidFormat(e.to_string()))?;
+                        let Ok(value) = attr.decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            reader.decoder(),
+                        ) else {
+                            return Ok(source.as_bytes().to_vec());
+                        };
                         let href = value.split(['#', '?']).next().unwrap_or_default();
                         let relative;
                         let href = if let Some(d) = dir {
