@@ -289,7 +289,7 @@ impl Edit {
             target_package.into_bytes(),
             self.before.xml_limits,
         )?;
-        if target.definitions() != self.draft {
+        if !same_by_scope(target.definitions(), &self.draft) {
             return Err(Error::InvalidFormat(
                 "ODS named-definition typed readback does not match the staged edit".to_string(),
             ));
@@ -386,4 +386,16 @@ fn bounds(position: usize, length: usize) -> Error {
     Error::InvalidFormat(format!(
         "ODS named-definition position {position} is outside catalog length {length}"
     ))
+}
+
+/// Whether two catalogs hold the same definitions in the same order within
+/// each scope. The document stores the definitions of a sheet before the
+/// global ones.
+fn same_by_scope(left: &[Definition], right: &[Definition]) -> bool {
+    let sorted = |definitions: &[Definition]| {
+        let mut sorted = definitions.to_vec();
+        sorted.sort_by(|a, b| a.scope().sheet_name().cmp(&b.scope().sheet_name()));
+        sorted
+    };
+    left == right || sorted(left) == sorted(right)
 }

@@ -3189,6 +3189,29 @@ impl Edit {
         self.commit_with_security(SecurityWritePolicy::default())
     }
 
+    /// Move named definitions that stand before the tables behind them. Excel
+    /// calls a workbook corrupt that has them first. An edit without staged
+    /// changes stays empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed content, a bound or a failed splice.
+    pub fn order_named_definitions(&mut self) -> FamilyResult<()> {
+        if self.steps.is_empty()
+            || self.candidate.as_slice() == self.before.as_bytes()
+            || !crate::codec::names::order::has_early(self.package.content_xml())
+        {
+            return Ok(());
+        }
+        let content = crate::codec::names::order::repair(self.package.content_xml())?;
+        let package = self.package.replace_content_xml(&content)?;
+        self.stage_spliced_family(
+            "named-definition.order",
+            "",
+            package.package().as_bytes().to_vec(),
+        )
+    }
+
     /// Validate and publish under an explicit signature/encryption write policy.
     ///
     /// # Errors

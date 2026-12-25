@@ -2,7 +2,7 @@
 use super::{File, Must, NewNode, part, props};
 use litchi_ops::{Key, Placement};
 
-fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> File {
+pub(super) fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> File {
     let xml = format!(
         r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet>{before}<table:table table:name="S"><table:table-column table:number-columns-repeated="4"/>{rows}{after}</table:table><table:table table:name="Other"><table:table-row/></table:table>{extra}</office:spreadsheet></office:body></office:document-content>"#
     );

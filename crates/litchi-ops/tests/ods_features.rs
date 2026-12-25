@@ -963,3 +963,6 @@ mod sheet_views;
 
 #[path = "ods_features/sheet_references.rs"]
 mod sheet_references;
+
+#[path = "ods_features/definition_order.rs"]
+mod definition_order;

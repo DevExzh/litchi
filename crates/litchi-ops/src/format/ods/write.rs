@@ -428,10 +428,11 @@ fn resolve(file: &Ods, target: &TargetArg<'_>, limits: &SemanticLimits) -> Resul
 /// Commit `edit` and wrap its endpoints.
 pub(super) fn finish(
     file: &Ods,
-    edit: Edit,
+    mut edit: Edit,
     operations: usize,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
+    edit.order_named_definitions().map_err(odf_error)?;
     let commit = edit.commit().map_err(odf_error)?;
     let changed = commit.diagnostics().changed();
     let (package, patch) = commit.into_parts();
@@ -1407,13 +1408,21 @@ fn add_name(
     let definition = Definition::Range(
         NamedRange::new(name, reference, scope).map_err(|error| leaf(error, Code::InvalidValue))?,
     );
-    let index = file.definitions()?.len();
+    let added = definition.clone();
     let mut edit = file.leaf_edit()?;
     edit.definitions(|definitions| definitions.add(definition))
         .map_err(|error| odf_leaf(error, Code::InvalidValue))?;
+    let commit = finish(file, edit, 1, limits)?;
+    // The names of a sheet stand before those of the workbook.
+    let index = commit
+        .after
+        .definitions()?
+        .iter()
+        .rposition(|definition| *definition == added)
+        .unwrap_or_default();
     let path =
         Path::from_steps([Step::new("namedrange").with(Predicate::Index(Position::new(index)))]);
-    Ok((finish(file, edit, 1, limits)?, path))
+    Ok((commit, path))
 }
 
 fn add_comment(
