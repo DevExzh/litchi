@@ -31,71 +31,114 @@ fn edited(file: &File, edits: &[(&str, &dyn Fn(String) -> String)]) -> File {
     litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap()
 }
 
-/// Three filters in two columns of two rows, above a table at B8.
-fn side_by_side(over: bool) -> File {
+/// Three filters above a table at B8, with these attributes of the location
+/// and of the definition. The cells A4:J7 above the table hold own text.
+fn filtered(counts: &str, order: &str) -> File {
     let pivot = add(r#""rows":"Region","filters":"Year,Channel,Units","position":"B4""#);
     let file = run(&sales(), &format!("[{pivot}]"));
-    let table = part(&file, TABLE);
-    assert!(
-        table.contains(r#"rowPageCount="3" colPageCount="1""#),
-        "{table}"
-    );
+    let stored = r#"rowPageCount="3" colPageCount="1""#;
+    assert!(part(&file, TABLE).contains(stored));
     let file = edited(
         &file,
         &[(TABLE, &|xml| {
-            let xml = xml.replace(
-                r#"rowPageCount="3" colPageCount="1""#,
-                r#"rowPageCount="2" colPageCount="2""#,
-            );
-            if over {
-                xml.replace("pageOverThenDown=\"0\"", "pageOverThenDown=\"1\"")
-                    .replace("pageOverThenDown=\"false\"", "pageOverThenDown=\"1\"")
-            } else {
-                xml
-            }
+            let xml = xml
+                .replace(r#" pageWrap="0""#, "")
+                .replace(r#" pageOverThenDown="0""#, "")
+                .replace(r#" pageOverThenDown="false""#, "");
+            assert!(!xml.contains("pageOverThenDown") && !xml.contains("pageWrap"));
+            xml.replace(stored, counts).replace(
+                "<pivotTableDefinition ",
+                &format!("<pivotTableDefinition {order} "),
+            )
         })],
     );
-    assert_eq!(part(&file, TABLE).contains("pageOverThenDown=\"1\""), over);
-    let mut commands = Vec::new();
-    // The table starts at B8, so that the filters fill the rows 5 and 6.
-    for row in 4..=7 {
-        for column in ["A", "B", "C", "D", "E", "F", "G"] {
-            commands.push(format!(
-                r#"{{"command":"set","path":"/Report/{column}{row}","props":{{"value":"own"}}}}"#
-            ));
-        }
-    }
-    run(&file, &format!("[{}]", commands.join(",")))
+    let commands: Vec<_> = above()
+        .map(|cell| {
+            format!(r#"{{"command":"set","path":"/Report/{cell}","props":{{"value":"own"}}}}"#)
+        })
+        .collect();
+    let file = run(&file, &format!("[{}]", commands.join(",")));
+    assert_eq!(prop(&file, PATH, "location").as_deref(), Some("B8:C12"));
+    file
 }
+
+fn above() -> impl Iterator<Item = String> {
+    (4..=7).flat_map(|row| ('A'..='J').map(move |column| format!("{column}{row}")))
+}
+
+const DOWN: &str = "";
+const OVER: &str = r#"pageOverThenDown="1""#;
 
 #[test]
 fn filters_side_by_side_leave_the_cells_between_them() {
-    for (over, third) in [(false, ["E5", "F5"]), (true, ["B6", "C6"])] {
-        let file = side_by_side(over);
-        assert_eq!(
-            prop(&file, PATH, "location").as_deref(),
-            Some("B8:C12"),
-            "the test needs the table in this place"
-        );
-        let second = if over { ["E5", "F5"] } else { ["B6", "C6"] };
-        let after = file.remove(PATH).unwrap();
-        for row in 4..=7 {
-            for column in ["A", "B", "C", "D", "E", "F", "G"] {
-                let cell = format!("{column}{row}");
-                let gone = ["B5", "C5"].contains(&cell.as_str())
-                    || second.contains(&cell.as_str())
-                    || third.contains(&cell.as_str());
-                let left = prop(&after, &format!("/Report/{cell}"), "display");
-                assert_eq!(left.as_deref(), (!gone).then_some("own"), "{over} {cell}");
-            }
+    let one = r#"rowPageCount="1" colPageCount="3""#;
+    let square = r#"rowPageCount="2" colPageCount="2""#;
+    let column = r#"rowPageCount="3" colPageCount="1""#;
+    for (counts, order, names) in [
+        (square, DOWN, ["B5", "B6", "E5"]),
+        (square, OVER, ["B5", "E5", "B6"]),
+        (one, DOWN, ["B6", "E6", "H6"]),
+        (one, OVER, ["B6", "E6", "H6"]),
+        (column, DOWN, ["B4", "B5", "B6"]),
+        (column, OVER, ["B4", "B5", "B6"]),
+        // The second count follows from the first.
+        (r#"rowPageCount="2""#, DOWN, ["B5", "B6", "E5"]),
+        (r#"colPageCount="2""#, OVER, ["B5", "E5", "B6"]),
+        (r#"colPageCount="3""#, DOWN, ["B6", "E6", "H6"]),
+        // Without counts the filters are in one column if they do not wrap.
+        ("", DOWN, ["B4", "B5", "B6"]),
+        ("", r#"pageWrap="0""#, ["B4", "B5", "B6"]),
+        ("", r#"pageWrap="3""#, ["B4", "B5", "B6"]),
+    ] {
+        let after = filtered(counts, order).remove(PATH).unwrap();
+        for cell in above() {
+            let gone = names.iter().any(|name| {
+                let (column, row) = name.split_at(1);
+                let next = char::from(column.as_bytes()[0] + 1);
+                cell == *name || cell == format!("{next}{row}")
+            });
+            let left = prop(&after, &format!("/Report/{cell}"), "display");
+            assert_eq!(
+                left.as_deref(),
+                (!gone).then_some("own"),
+                "{counts} {order} {cell}"
+            );
         }
     }
     // A formula that reads a free cell does not read the report.
     let file = run(
-        &side_by_side(false),
+        &filtered(r#"rowPageCount="2" colPageCount="2""#, DOWN),
         r#"[{"command":"set","path":"/Sheet1/G1","props":{"formula":"GETPIVOTDATA(\"Price\",Report!D5)"}}]"#,
     );
     assert!(file.remove(PATH).is_ok());
+}
+
+#[test]
+fn filter_counts_that_contradict_each_other_refuse_the_removal() {
+    for (counts, order) in [
+        (r#"rowPageCount="3" colPageCount="3""#, OVER),
+        (r#"rowPageCount="2" colPageCount="3""#, OVER),
+        (r#"rowPageCount="3" colPageCount="2""#, OVER),
+        (r#"rowPageCount="3" colPageCount="2""#, DOWN),
+        ("", r#"pageWrap="2""#),
+        // More places than filters, or none.
+        (r#"rowPageCount="4" colPageCount="1""#, DOWN),
+        (r#"rowPageCount="1" colPageCount="4""#, OVER),
+        (r#"rowPageCount="0" colPageCount="0""#, DOWN),
+        // Filters that go across first are not in one column.
+        ("", OVER),
+    ] {
+        let file = filtered(counts, order);
+        let error = file.remove(PATH).err().unwrap();
+        assert_eq!(error.code(), Code::UnsupportedCapability, "{counts}");
+        assert!(error.message().contains("rowPageCount"), "{error}");
+        for cell in above() {
+            let left = prop(&file, &format!("/Report/{cell}"), "display");
+            assert_eq!(left.as_deref(), Some("own"), "{counts} {order} {cell}");
+        }
+        // The cells go with the sheet, whatever the counts say.
+        assert!(file.remove("/Report").is_ok(), "{counts} {order}");
+    }
 }
 
 #[test]

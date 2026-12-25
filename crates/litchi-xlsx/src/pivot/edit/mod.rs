@@ -43,7 +43,7 @@ impl Existing {
         let table = crate::workbook::worksheet::parse_pivot(part.blob())?;
         let definition = Element::parse(part.blob())?;
         let area = Rect::from_a1(&table.location_ref)?;
-        let pages = filters(&definition, area.start(), table.filter_fields.len() as u32);
+        let pages = filters(&definition, area.start(), table.filter_fields.len() as u32)?;
         Ok(Self {
             sheet: book
                 .sheet(sheet)?
@@ -67,18 +67,21 @@ impl Existing {
 /// One free row separates the filters from the table, and one free column
 /// separates the pairs of name and selection. The user may fill these and the
 /// places that a last, shorter row or column of filters leaves.
-fn filters(definition: &Element, table: Address, fields: u32) -> Vec<Rect> {
-    let location = definition.child("location");
-    let count = |key: &str| location.and_then(|l| l.number(key));
-    let columns = count("colPageCount").unwrap_or(1).clamp(1, fields.max(1));
-    let rows = count("rowPageCount")
-        .unwrap_or(fields.div_ceil(columns))
-        .min(fields);
-    let Some(top) = table.row().get().checked_sub(rows + 1) else {
-        return Vec::new();
-    };
+fn filters(definition: &Element, table: Address, fields: u32) -> Result<Vec<Rect>> {
+    if fields == 0 {
+        return Ok(Vec::new());
+    }
     let across = definition.flag("pageOverThenDown", false);
-    (0..fields.min(rows.saturating_mul(columns)))
+    let (rows, columns) = arrangement(definition, fields, across).ok_or_else(|| {
+        refused(
+            "rowPageCount, colPageCount or pageWrap do not fit the number of filters of this pivot table, so their cells are unknown; save the file in Excel first",
+        )
+    })?;
+    // Filters without room above the table have no cells.
+    let Some(top) = table.row().get().checked_sub(rows + 1) else {
+        return Ok(Vec::new());
+    };
+    Ok((0..fields)
         .filter_map(|index| {
             let (row, pair) = if across {
                 (index / columns, index % columns)
@@ -88,7 +91,42 @@ fn filters(definition: &Element, table: Address, fields: u32) -> Vec<Rect> {
             let (row, left) = (top + row, table.column().get() + pair * 3);
             Rect::new(Address::at(row, left).ok()?, row + 1, left + 2).ok()
         })
-        .collect()
+        .collect())
+}
+
+/// The rows and columns of the filters, if the file leaves only one choice.
+fn arrangement(definition: &Element, fields: u32, across: bool) -> Option<(u32, u32)> {
+    let location = definition.child("location");
+    // A count that cannot be read fits no arrangement.
+    let count = |key: &str| {
+        let text = location?.attr(key)?;
+        Some(text.trim().parse::<u32>().unwrap_or(0))
+    };
+    let (rows, columns) = (count("rowPageCount"), count("colPageCount"));
+    let wrap = definition.number("pageWrap").unwrap_or(0);
+    if rows.is_none() && columns.is_none() {
+        let column = fields == 1 || !across && (wrap == 0 || wrap >= fields);
+        return column.then_some((fields, 1));
+    }
+    // Each row or column but the last is full.
+    let fits = |full: &u32| {
+        let other = fields.div_ceil(*full);
+        let (r, c) = if across {
+            (other, *full)
+        } else {
+            (*full, other)
+        };
+        rows.is_none_or(|rows| rows == r) && columns.is_none_or(|columns| columns == c)
+    };
+    let mut choices = (1..=fields).filter(fits);
+    let first = choices.next()?;
+    let full = match choices.next() {
+        None => first,
+        // One count allows several arrangements, and the setting decides.
+        Some(_) => Some(wrap).filter(|wrap| (1..=fields).contains(wrap) && fits(wrap))?,
+    };
+    let other = fields.div_ceil(full);
+    Some(if across { (other, full) } else { (full, other) })
 }
 
 #[cold]
