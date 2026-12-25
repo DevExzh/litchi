@@ -9,7 +9,7 @@ use crate::media_parts::{Kind, Trim};
 use crate::opened::xml;
 use crate::time::Offset;
 use crate::{Error, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ops::Range;
 
 /// The volume of a media node without `vol`, in thousandths of a percent.
@@ -35,18 +35,24 @@ impl MediaPlayback {
     /// this crate cannot edit counts as none.
     #[must_use]
     pub fn read(xml: &[u8], shape: u32) -> Self {
+        Self::read_slide(xml).remove(&shape).unwrap_or_default()
+    }
+
+    /// The playback of the pictures of the slide `xml` that its timing tree
+    /// mentions, by shape identifier. Every other picture has the default.
+    pub(crate) fn read_slide(xml: &[u8]) -> BTreeMap<u32, Self> {
         let find = |name: &[u8]| memchr::memmem::find(xml, name);
         if find(b"cMediaNode").is_none() && find(b"playFrom").is_none() {
-            return Self::default();
+            return BTreeMap::new();
         }
         const END: &[u8] = b"</p:timing>";
         let Some(timing) = find(b"<p:timing")
             .zip(memchr::memmem::rfind(xml, END))
             .and_then(|(start, end)| xml.get(start..end + END.len()))
         else {
-            return Self::default();
+            return BTreeMap::new();
         };
-        Index::read(timing).map_or_else(|_| Self::default(), |ix| ix.playback(shape))
+        Index::read(timing).map_or_else(|_| BTreeMap::new(), |ix| ix.playbacks())
     }
 }
 
@@ -99,25 +105,32 @@ impl Index<'_> {
         Some((node, self.child(node, b"p:cTn").ok()?))
     }
 
+    /// The one shape the effect `i` of the main sequence starts to play.
+    fn started(&self, i: usize) -> Option<u32> {
+        let plays = self.attr(i, b"presetClass") == Some(b"mediacall")
+            && self.in_main(i)
+            && self.within(i).any(|j| {
+                self.tag(j).name == b"p:cmd"
+                    && self
+                        .attr(j, b"cmd")
+                        .is_some_and(|cmd| cmd.starts_with(b"playFrom"))
+            });
+        let mut shapes = self.shapes(i).filter(|_| plays);
+        shapes.next().filter(|_| shapes.next().is_none())
+    }
+
+    fn starts_alone(&self, i: usize) -> bool {
+        self.attr(i, b"nodeType") != Some(b"clickEffect")
+    }
+
     /// The positions among the effects of the main-sequence commands that
     /// start `shape`, and whether each does so without a click.
     fn starts(&self, shape: u32) -> Vec<(usize, bool)> {
-        let plays = |i: usize| {
-            self.in_main(i)
-                && self.attr(i, b"presetClass") == Some(b"mediacall")
-                && self.within(i).any(|j| {
-                    self.tag(j).name == b"p:cmd"
-                        && self
-                            .attr(j, b"cmd")
-                            .is_some_and(|cmd| cmd.starts_with(b"playFrom"))
-                })
-                && self.shapes(i).eq([shape])
-        };
         self.effects
             .iter()
             .enumerate()
-            .filter(|&(_, &i)| plays(i))
-            .map(|(at, &i)| (at, self.attr(i, b"nodeType") != Some(b"clickEffect")))
+            .filter(|&(_, &i)| self.started(i) == Some(shape))
+            .map(|(at, &i)| (at, self.starts_alone(i)))
             .collect()
     }
 
@@ -131,14 +144,32 @@ impl Index<'_> {
         }
     }
 
-    fn playback(&self, shape: u32) -> MediaPlayback {
-        let node = self.media_node(shape);
-        MediaPlayback {
-            volume: node.and_then(|(node, _)| self.volume(node)),
-            auto_play: self.starts(shape).iter().any(|start| start.1),
-            repeat: node
-                .is_some_and(|(_, time)| self.attr(time, b"repeatCount") == Some(b"indefinite")),
+    /// The playback of every shape with a media node or a command that
+    /// starts it, in one pass.
+    fn playbacks(&self) -> BTreeMap<u32, MediaPlayback> {
+        let mut all = BTreeMap::new();
+        for i in (1..self.tags.len()).filter(|&i| self.is_media(i)) {
+            let node = self.child(i, b"p:cMediaNode").ok();
+            let node = node.and_then(|node| Some((node, self.child(node, b"p:cTn").ok()?)));
+            for shape in self.shapes(i) {
+                // The first media node of a shape plays it.
+                if let btree_map::Entry::Vacant(entry) = all.entry(shape) {
+                    entry.insert(MediaPlayback {
+                        volume: node.and_then(|(node, _)| self.volume(node)),
+                        auto_play: false,
+                        repeat: node.is_some_and(|(_, time)| {
+                            self.attr(time, b"repeatCount") == Some(b"indefinite")
+                        }),
+                    });
+                }
+            }
         }
+        for &i in self.effects.iter().filter(|&&i| self.starts_alone(i)) {
+            if let Some(shape) = self.started(i) {
+                all.entry(shape).or_default().auto_play = true;
+            }
+        }
+        all
     }
 
     fn finish(&self, edits: Edits, limit: usize) -> Plan<Vec<u8>> {
@@ -375,7 +406,7 @@ fn change_timing(
     let blank = matches!(raw, "" | "<p:timing/>" | "<p:timing></p:timing>");
     let raw = if blank { ROOT } else { raw };
     let ix = Index::read(raw.as_bytes())?;
-    let was = ix.playback(shape);
+    let was = ix.playbacks().remove(&shape).unwrap_or_default();
     let mut xml = raw.as_bytes().to_vec();
     if let Some(on) = change.auto_play.filter(|on| *on != was.auto_play) {
         // A clip that starts on a click moves to the start of the slide. One
