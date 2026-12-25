@@ -174,6 +174,10 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
         return crate::format::rtf::PARAGRAPH_ALIASES;
     }
+    #[cfg(feature = "doc")]
+    if adapter == Adapter::Doc && canonical == "field" {
+        return &crate::format::field_code::instruction::FIELD_ALIASES;
+    }
     #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "tbl" {
         return crate::format::docx::TABLE_ALIASES;

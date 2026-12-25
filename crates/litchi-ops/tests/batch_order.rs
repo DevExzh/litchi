@@ -3,6 +3,7 @@
 //! Consecutive commands of one kind share a native edit. A command of another
 //! kind must publish that edit first and be planned on its result.
 #![cfg(all(
+    feature = "doc",
     feature = "docx",
     feature = "ods",
     feature = "ppt",
@@ -39,6 +40,16 @@ fn content(file: &File) -> String {
         "picture",
         "comment",
         "p",
+        "r",
+        "header",
+        "footer",
+        "footnote",
+        "endnote",
+        "field",
+        "hyperlink",
+        "toc",
+        "break",
+        "bookmark",
     ] {
         // Not every format has every kind.
         let Ok(nodes) = file.query(kind) else {
@@ -162,6 +173,50 @@ fn rtf_commands_do_not_drop_the_ones_before() {
 #[test]
 fn docx_commands_do_not_drop_the_ones_before() {
     check(seeded(FileFormat::Docx, TEXT), TEXT_COMMANDS);
+}
+
+#[test]
+fn doc_commands_do_not_drop_the_ones_before() {
+    let seed = seeded(
+        FileFormat::Doc,
+        r#"[
+        {"command":"add","parent":"/styles","type":"style","props":{"id":"Heading1","name":"heading 1","type":"paragraph"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"a","style":"Heading1"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"b"}},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"c"}},
+        {"command":"add","parent":"/","type":"header","props":{"text":"head"}},
+        {"command":"add","parent":"/body/p[3]","type":"footnote","props":{"text":"note"}},
+        {"command":"add","parent":"/body/p[4]","type":"field","props":{"fieldType":"page"}},
+        {"command":"add","parent":"/body/p[2]","type":"break","props":{}}]"#,
+    );
+    check(
+        seed,
+        r##"[
+        {"command":"set","path":"/body/p[2]/break[1]","props":{"breakType":"line"}},
+        {"command":"add","parent":"/","type":"footer","props":{"text":"foot","field":"page"}},
+        {"command":"set","path":"/header[1]","props":{"text":"other","align":"center"}},
+        {"command":"remove","path":"/header[1]"},
+        {"command":"add","parent":"/header[1]","type":"p","props":{"text":"more"}},
+        {"command":"add","parent":"/body/p[2]","type":"field","props":{"fieldType":"numpages","text":"5"}},
+        {"command":"set","path":"/field[1]","props":{"instruction":"SECTION"}},
+        {"command":"remove","path":"/field[1]"},
+        {"command":"add","parent":"/body/p[2]","type":"hyperlink","props":{"url":"https://example.com/","text":"link"}},
+        {"command":"add","parent":"/body","type":"toc","props":{},"index":0},
+        {"command":"add","parent":"/body/p[2]","type":"break","props":{}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"first"}},
+        {"command":"set","path":"/footnote[1]","props":{"text":"changed"}},
+        {"command":"remove","path":"/footnote[1]"},
+        {"command":"add","parent":"/body","type":"p","props":{"text":"new"}},
+        {"command":"set","path":"/body/p[2]","props":{"align":"center"}},
+        {"command":"set","path":"/body/p[2]/r[1]","props":{"bold":"true"}},
+        {"command":"set","path":"/body/p[1]","props":{"text":"other"}},
+        {"command":"remove","path":"/body/p[1]"},
+        {"command":"add","parent":"/body/p[2]","type":"bookmark","props":{"name":"mark"}},
+        {"command":"set","path":"/section[1]","props":{"marginTop":"3cm"}},
+        {"command":"set","path":"/styles/Normal","props":{"size":"14pt"}},
+        {"command":"set","path":"/","props":{"title":"T"}},
+        {"command":"set","path":"/body/p[3]","props":{"listStyle":"bullet"}}]"##,
+    );
 }
 
 /// Additions of slides share a native edit, and so do additions of shapes and

@@ -2,7 +2,7 @@
 //! results over the leaf's field index, then rewrite them in one native
 //! commit.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use litchi_core::FileFormat;
 use litchi_core::Metadata;
@@ -11,6 +11,7 @@ use litchi_docx::document::fields::{Fields, TocEntry, Update};
 use super::write::{Commit, WorkEdit};
 use super::{Docx, DocxEditor, DocxOwner};
 use crate::error::{Code, Error, Result};
+use crate::format::toc::{self, Anchors, Entry, Sources};
 use crate::refresh::{Field, Instruction, Options, PageNumbers, Status, Summary, word_field};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 
@@ -167,15 +168,6 @@ fn toc_level(style: Option<&str>, levels: &HashMap<String, StyleLevel>) -> u8 {
         .unwrap_or(0)
 }
 
-/// A table of contents entry as compared for an exact no-op.
-#[derive(Debug, PartialEq, Eq)]
-struct Entry {
-    level: u8,
-    text: String,
-    anchor: Option<String>,
-    page: Option<String>,
-}
-
 /// Plan every field's new result.
 pub(crate) fn plan(
     index: &Fields,
@@ -225,23 +217,10 @@ pub(crate) fn plan(
             }
         }
     }
-    // Bookmark names in use, and the `_Toc` bookmark each paragraph starts.
-    let mut names: BTreeSet<String> = index
-        .bookmarks()
-        .iter()
-        .map(|bookmark| bookmark.name().to_owned())
-        .collect();
-    let mut anchors: BTreeMap<usize, String> = BTreeMap::new();
+    let mut anchors = Anchors::default();
     for bookmark in index.bookmarks() {
-        if let Some(paragraph) = bookmark.paragraph()
-            && bookmark.name().starts_with("_Toc")
-        {
-            anchors
-                .entry(paragraph)
-                .or_insert_with(|| bookmark.name().to_owned());
-        }
+        anchors.insert(bookmark.name(), bookmark.paragraph());
     }
-    let mut next_name = 100_000_000u64;
     // Tables of contents that are rebuilt: their nested fields go with them.
     let mut rebuilt: BTreeSet<usize> = BTreeSet::new();
     let mut seq: HashMap<String, (u64, bool)> = HashMap::new();
@@ -296,18 +275,8 @@ pub(crate) fn plan(
             continue;
         }
         if kind == "TOC" {
-            let plan = plan_toc(
-                index,
-                position,
-                instruction,
-                levels,
-                &in_toc,
-                &mut anchors,
-                &mut names,
-                &mut next_name,
-                width,
-            );
-            let toc = match plan {
+            let plan = plan_toc(index, position, instruction, levels, &in_toc, &mut anchors);
+            let (sources, toc) = match plan {
                 Ok(toc) => toc,
                 Err(reason) => {
                     summary
@@ -337,14 +306,11 @@ pub(crate) fn plan(
                 summary.bookmarks += 1;
                 charge(&updates, 0)?;
             }
-            let bytes = toc
-                .entries
-                .iter()
-                .map(|entry| entry.text().len() + 160)
-                .sum();
+            let entries = native_entries(&sources, toc.entries, width);
+            let bytes = entries.iter().map(|entry| entry.text().len() + 160).sum();
             updates.push(Update::Toc {
                 field: position,
-                entries: toc.entries,
+                entries,
                 dirty: toc.missing > 0 && options.marks_dirty(),
             });
             charge(&updates, bytes)?;
@@ -421,77 +387,13 @@ fn first_word_is(instruction: &str, word: &str) -> bool {
         .is_some_and(|first| first.eq_ignore_ascii_case(word))
 }
 
-/// A planned table of contents.
-struct TocPlan {
-    entries: Vec<TocEntry>,
-    bookmarks: Vec<(usize, String)>,
-    missing: usize,
-    unchanged: bool,
-}
-
-fn parse_range(range: &str) -> Option<(u8, u8)> {
-    let (start, end) = range.trim().split_once('-')?;
-    let start: u8 = start.trim().parse().ok()?;
-    let end: u8 = end.trim().parse().ok()?;
-    (1 <= start && start <= end && end <= 9).then_some((start, end))
-}
-
-fn plan_toc(
+/// The entries the table of contents at `position` shows now.
+fn toc_entries(
     index: &Fields,
     position: usize,
-    instruction: &Instruction,
+    separator: Option<&str>,
     levels: &HashMap<String, StyleLevel>,
-    in_toc: &[bool],
-    anchors: &mut BTreeMap<usize, String>,
-    names: &mut BTreeSet<String>,
-    next_name: &mut u64,
-    width: u32,
-) -> std::result::Result<TocPlan, &'static str> {
-    if let Some((name, _)) = instruction
-        .switches
-        .iter()
-        .find(|(name, _)| matches!(name, 'b' | 'c' | 'a' | 'f' | 's' | 'd' | 'l' | '#' | '@'))
-    {
-        let _ = name;
-        return Err(
-            "the table of contents uses a switch Litchi does not compute (\\a, \\b, \\c, \\d, \\f, \\l or \\s)",
-        );
-    }
-    let outline = match instruction.switch('o') {
-        Some(range) => Some(parse_range(range).ok_or("the \\o level range is malformed")?),
-        None if instruction.has('o') => Some((1, 9)),
-        None => None,
-    };
-    let applied = instruction.has('u');
-    let mut custom: Vec<(String, u8)> = Vec::new();
-    if let Some(list) = instruction.switch('t') {
-        let parts: Vec<&str> = list.split([',', ';']).collect();
-        for pair in parts.chunks(2) {
-            let [style, level] = pair else {
-                return Err("the \\t style list is malformed");
-            };
-            let level: u8 = level
-                .trim()
-                .parse()
-                .ok()
-                .filter(|level| (1..=9).contains(level))
-                .ok_or("the \\t style list is malformed")?;
-            custom.push((style.trim().to_lowercase(), level));
-        }
-    }
-    if outline.is_none() && !applied && custom.is_empty() {
-        return Err("the table of contents has no \\o, \\u or \\t source");
-    }
-    if !index.accepts_paragraphs(position) {
-        return Err("the table of contents' markup cannot be rebuilt");
-    }
-    let omit = match (instruction.has('n'), instruction.switch('n')) {
-        (false, _) => None,
-        (true, None) => Some((1, 9)),
-        (true, Some(range)) => Some(parse_range(range).ok_or("the \\n level range is malformed")?),
-    };
-    let hyperlinks = instruction.has('h');
-    let separator = instruction.switch('p').map(str::to_owned);
+) -> Vec<Entry> {
     let fields = index.fields();
     let paragraphs = index.paragraphs();
     let (first, last) = fields[position].paragraphs();
@@ -524,9 +426,9 @@ fn plan_toc(
             && let Some(stripped) = text.strip_suffix(page.as_str())
         {
             text = stripped.to_owned();
-            match &separator {
+            match separator {
                 Some(separator) => {
-                    if let Some(stripped) = text.strip_suffix(separator.as_str()) {
+                    if let Some(stripped) = text.strip_suffix(separator) {
                         text = stripped.to_owned();
                     }
                 },
@@ -551,130 +453,60 @@ fn plan_toc(
             page,
         });
     }
-    // The cached page of an entry: by anchor, else by level and text.
-    let mut by_anchor: HashMap<&str, &str> = HashMap::new();
-    let mut by_text: HashMap<(u8, &str), &str> = HashMap::new();
-    for entry in &old {
-        let Some(page) = entry.page.as_deref().filter(|page| !page.is_empty()) else {
-            continue;
-        };
-        if let Some(anchor) = entry.anchor.as_deref() {
-            by_anchor.entry(anchor).or_insert(page);
-        }
-        by_text
-            .entry((entry.level, entry.text.as_str()))
-            .or_insert(page);
+    old
+}
+
+fn plan_toc(
+    index: &Fields,
+    position: usize,
+    instruction: &Instruction,
+    levels: &HashMap<String, StyleLevel>,
+    in_toc: &[bool],
+    anchors: &mut Anchors,
+) -> std::result::Result<(Sources, toc::Plan), &'static str> {
+    let sources = Sources::parse(instruction)?;
+    if !index.accepts_paragraphs(position) {
+        return Err("the table of contents' markup cannot be rebuilt");
     }
-    let page_of = |anchor: Option<&str>, level: u8, text: &str| -> Option<String> {
-        anchor
-            .and_then(|anchor| by_anchor.get(anchor))
-            .or_else(|| by_text.get(&(level, text)))
-            .map(|page| (*page).to_owned())
-    };
-    let mut new: Vec<Entry> = Vec::new();
-    let mut bookmarks = Vec::new();
-    let mut missing = 0;
-    for (paragraph_index, paragraph) in paragraphs.iter().enumerate() {
-        if paragraph.is_nested() || in_toc[paragraph_index] {
-            continue;
-        }
-        let style = paragraph
-            .style()
-            .and_then(|style| levels.get(style).map(|level| (style, level)));
-        let mut level = None;
-        if let Some((id, style)) = style
-            && !custom.is_empty()
-        {
-            let id = id.to_lowercase();
-            let name = style.name.as_deref().map(str::to_lowercase);
-            // Word matches the style's (possibly localized) name; a
-            // localized name is often the id with its spaces.
-            level = custom
-                .iter()
-                .find(|(custom, _)| {
-                    *custom == id || Some(custom) == name.as_ref() || custom.replace(' ', "") == id
-                })
-                .map(|(_, level)| *level);
-        }
-        let in_range =
-            |level: u8| outline.is_none_or(|(start, end)| start <= level && level <= end);
-        if level.is_none()
-            && applied
-            && let Some(direct) = paragraph.outline_level()
-            && in_range(direct + 1)
-        {
-            level = Some(direct + 1);
-        }
-        if level.is_none()
-            && outline.is_some()
-            && let Some(style_level) = style.and_then(|(_, style)| style.level)
-            && in_range(style_level)
-        {
-            level = Some(style_level);
-        }
-        let Some(level) = level else {
-            continue;
-        };
-        let text = paragraph.text().replace(['\t', '\n'], " ");
-        let text = text.trim();
-        if text.is_empty() {
-            continue;
-        }
-        let numbered = omit.is_none_or(|(start, end)| level < start || level > end);
-        let anchor = if numbered || hyperlinks {
-            let name = anchors.entry(paragraph_index).or_insert_with(|| {
-                loop {
-                    *next_name += 1;
-                    let name = format!("_Toc{next_name}");
-                    if names.insert(name.clone()) {
-                        bookmarks.push((paragraph_index, name.clone()));
-                        break name;
-                    }
-                }
+    let old = toc_entries(index, position, sources.separator.as_deref(), levels);
+    let headings = index
+        .paragraphs()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, paragraph)| {
+            if paragraph.is_nested() || in_toc[index] {
+                return None;
+            }
+            let style = paragraph.style().and_then(|id| {
+                let style = levels.get(id)?;
+                Some((id, style.name.as_deref(), style.level))
             });
-            Some(name.clone())
-        } else {
-            None
-        };
-        let page = numbered.then(|| {
-            page_of(anchor.as_deref(), level, text).unwrap_or_else(|| {
-                missing += 1;
-                String::new()
-            })
+            let level = sources.level(style, paragraph.outline_level().map(|level| level + 1))?;
+            Some((index, level, paragraph.text()))
         });
-        new.push(Entry {
-            level,
-            text: text.to_owned(),
-            anchor: if hyperlinks || numbered { anchor } else { None },
-            page,
-        });
-    }
-    let unchanged = bookmarks.is_empty() && old == new;
-    let entries = if unchanged {
-        Vec::new()
-    } else {
-        new.into_iter()
-            .map(|entry| {
-                let mut toc = TocEntry::new(entry.level, entry.text).hyperlink(hyperlinks);
-                if let Some(anchor) = entry.anchor {
-                    toc = toc.anchor(anchor);
+    let plan = toc::plan(&sources, &old, headings, anchors);
+    Ok((sources, plan))
+}
+
+/// The new entries as the native edit takes them; `width` places the page
+/// number tab stop.
+fn native_entries(sources: &Sources, entries: Vec<Entry>, width: u32) -> Vec<TocEntry> {
+    entries
+        .into_iter()
+        .map(|entry| {
+            let mut toc = TocEntry::new(entry.level, entry.text).hyperlink(sources.hyperlinks);
+            if let Some(anchor) = entry.anchor {
+                toc = toc.anchor(anchor);
+            }
+            if let Some(page) = entry.page {
+                toc = toc.page(page).tab(width);
+                if let Some(separator) = &sources.separator {
+                    toc = toc.separator(separator.clone());
                 }
-                if let Some(page) = entry.page {
-                    toc = toc.page(page).tab(width);
-                    if let Some(separator) = &separator {
-                        toc = toc.separator(separator.clone());
-                    }
-                }
-                toc
-            })
-            .collect()
-    };
-    Ok(TocPlan {
-        entries,
-        bookmarks,
-        missing,
-        unchanged,
-    })
+            }
+            toc
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "doc", feature = "docx"))]
 pub(in crate::format) type Token<'a> = (usize, &'a str);
 
 fn close(c: char) -> Option<char> {
@@ -27,7 +27,7 @@ fn quoted_end(s: &str, delimiter: char) -> Option<usize> {
     None
 }
 
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "doc", feature = "docx"))]
 pub(in crate::format) fn unclosed(tokens: &[Token<'_>]) -> bool {
     let Some((_, last)) = tokens.last() else {
         return false;
@@ -42,7 +42,7 @@ pub(in crate::format) fn unclosed(tokens: &[Token<'_>]) -> bool {
 /// A switch occupies two characters even when either space is omitted.
 /// Only IF comparisons split bare words at an operator. Literal braces are
 /// kept as a single operand, including switches and quotes inside them.
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "doc", feature = "docx"))]
 pub(in crate::format) fn words(code: &str) -> impl Iterator<Item = Token<'_>> {
     let mut rest = code;
     let mut comparison = false;

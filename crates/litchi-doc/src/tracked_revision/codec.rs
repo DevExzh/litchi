@@ -1328,6 +1328,8 @@ pub(super) fn align512(v: usize) -> Result<usize> {
         .map(|n| n & !511)
         .ok_or_else(|| corrupted("alignment overflow"))
 }
+#[cold]
+#[inline(never)]
 pub(super) fn corrupted(message: impl Into<String>) -> PackageError {
     PackageError::Corrupted(message.into())
 }

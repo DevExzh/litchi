@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{heading_number, numbered, parse_range};
+use super::{heading_number, numbered};
 use crate::refresh::{Instruction, Status, sequence};
 
 fn seq(instructions: &[&str]) -> Vec<Result<String, Status>> {
@@ -55,14 +55,10 @@ fn sequences_count_in_document_order() {
 }
 
 #[test]
-fn heading_and_range_names_are_parsed() {
+fn heading_names_are_parsed() {
     assert_eq!(heading_number("Heading3"), Some(3));
     assert_eq!(heading_number("heading9"), Some(9));
     assert_eq!(heading_number("Heading10"), None);
     assert_eq!(numbered("TOC2", "toc"), Some(2));
     assert_eq!(numbered("Verzeichnis1", "toc"), None);
-    assert_eq!(parse_range("1-3"), Some((1, 3)));
-    assert_eq!(parse_range(" 2 - 2 "), Some((2, 2)));
-    assert_eq!(parse_range("3-1"), None);
-    assert_eq!(parse_range("0-9"), None);
 }

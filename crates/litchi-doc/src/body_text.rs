@@ -21,19 +21,25 @@
 )]
 
 mod character;
+mod contents;
 mod definition;
 mod effects;
 mod equations;
 mod index;
 mod lists;
+mod notes;
 use character::append_fill;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
+pub use contents::{CONTENTS_INDENT, CONTENTS_TITLE, Contents, ContentsEntry};
 pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
+pub use notes::BreakKind;
 mod properties;
 mod segments;
+mod stories;
 mod styles;
 pub use lists::{ListDefinition, ListEdits, ListLevelUpdate};
+pub use stories::{FieldInsert, StoryParagraph};
 pub use styles::{StyleEdits, StyleUpdate};
 
 use properties::MarkChange;
@@ -472,6 +478,8 @@ fn character_edit_error(error: PackageError) -> Error {
 pub enum Refusal {
     /// The selected [`Position`] does not exist in the source body.
     ParagraphNotFound,
+    /// The section already has a header or footer for those pages.
+    HeaderFooterExists,
     /// Retained for source compatibility; length changes are now modeled by
     /// the bounded CLX/FKP transaction.
     LengthChange { expected: usize, actual: usize },
@@ -644,6 +652,7 @@ impl Refusal {
             | Self::InvalidFontSize
             | Self::InvalidProperty
             | Self::BookmarkName
+            | Self::HeaderFooterExists
             | Self::OperationLimit { .. }
             | Self::ReplacementLimit { .. } => RefusalKind::InvalidValue,
             Self::EmptyParagraph | Self::SoleParagraph | Self::StyleRemoval(_) => {
@@ -688,6 +697,9 @@ impl std::fmt::Display for Refusal {
         match self {
             Self::ParagraphNotFound => {
                 formatter.write_str("body paragraph position is out of range")
+            },
+            Self::HeaderFooterExists => {
+                formatter.write_str("the section already has a header or footer of that type")
             },
             Self::LengthChange { expected, actual } => write!(
                 formatter,
