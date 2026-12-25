@@ -9,6 +9,7 @@ use super::{
     drawing_children, element_attribute, invalid_property_value, rewrite_scoped_properties, root,
     sppr_rank,
 };
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::ops::Range;
 
 /// `ST_BevelPresetType`.
@@ -169,7 +170,7 @@ fn scene_rank(name: &[u8]) -> u8 {
 /// The attributes other than namespace declarations.
 fn attribute_count(xml: &[u8], node: &Node) -> Result<usize> {
     Ok(super::guard::tag(xml, node)?
-        .attributes()
+        .checked_attributes()
         .filter(|attribute| {
             attribute
                 .as_ref()
