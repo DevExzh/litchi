@@ -343,20 +343,41 @@ fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
         out.push_str(name);
         return Ok(());
     }
+    let short = without_prefix(name);
+    if let Some((prefix, name)) = renamed(short) {
+        out.push_str(prefix);
+        out.push_str(name);
+    } else if (functions.last)(short) {
+        out.push_str(short);
+    } else {
+        return Err(Untranslatable::Function);
+    }
+    Ok(())
+}
+
+fn without_prefix(name: &str) -> &str {
     let name = name.strip_prefix("_XLFN.").unwrap_or(name);
-    let name = name.strip_prefix("_XLWS.").unwrap_or(name);
-    let mapped = match name {
-        "FORMULATEXT" => "FORMULA",
-        "SKEW.P" => "SKEWP",
-        "DBCS" => "JIS",
-        "USDOLLAR" => "DOLLAR",
-        "F.DIST" => "FDIST",
-        "F.INV" => "FINV",
+    name.strip_prefix("_XLWS.").unwrap_or(name)
+}
+
+/// Whether the function of this upper-case name in Excel has another name in
+/// OpenFormula.
+#[must_use]
+pub fn is_renamed(name: &str) -> bool {
+    renamed(without_prefix(name)).is_some()
+}
+
+/// The prefix and the name in OpenFormula of a function of Excel.
+fn renamed(name: &str) -> Option<(&'static str, &str)> {
+    Some(match name {
+        "FORMULATEXT" => ("", "FORMULA"),
+        "SKEW.P" => ("", "SKEWP"),
+        "DBCS" => ("", "JIS"),
+        "USDOLLAR" => ("", "DOLLAR"),
+        "F.DIST" => ("", "FDIST"),
+        "F.INV" => ("", "FINV"),
         "CHIDIST" | "CHIINV" | "CHITEST" | "FDIST" | "FINV" | "NORMSDIST" | "NORMSINV"
-        | "TDIST" => {
-            out.push_str("LEGACY.");
-            name
-        },
+        | "TDIST" => ("LEGACY.", name),
         "AGGREGATE"
         | "BAHTTEXT"
         | "BETA.DIST"
@@ -433,13 +454,7 @@ fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
         | "WORKDAY.INTL"
         | "XLOOKUP"
         | "XMATCH"
-        | "Z.TEST" => {
-            out.push_str("COM.MICROSOFT.");
-            name
-        },
-        name if (functions.last)(name) => name,
-        _ => return Err(Untranslatable::Function),
-    };
-    out.push_str(mapped);
-    Ok(())
+        | "Z.TEST" => ("COM.MICROSOFT.", name),
+        _ => return None,
+    })
 }

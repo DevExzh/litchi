@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use litchi_ods::codec::formula::{is_valid_function, pieces::pieces};
+use litchi_ods::codec::formula::{
+    is_valid_function,
+    pieces::{pieces, word},
+};
 use litchi_sheet::formula::{BinaryOp, Expr, Function, NameRef, SheetScope, Target, open, text};
 
 use super::Owner;
@@ -78,6 +81,9 @@ struct Marks {
 /// Without `,` the arrays and the functions that OpenFormula knows have the
 /// meaning of OpenFormula.
 pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Option<String> {
+    if let Some(token) = simple(source) {
+        return Some(token);
+    }
     let separators = Separators::of(source);
     let (mut expr, marks) = parse(source, &separators)?;
     if !(separators.excel_arrays() || marks.function || marks.word || marks.bare) {
@@ -140,6 +146,79 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
         return None;
     }
     print(&expr, excel)
+}
+
+/// The token of a formula that has only addresses, plain numbers, operators
+/// and functions whose name stays, such as `SUM(A1:A3,B1)*2`. Most are like
+/// this, and need no tree.
+fn simple(source: &str) -> Option<String> {
+    let mut out = String::with_capacity(source.len() + 16);
+    out.push_str("of:=");
+    let (mut comma, mut semicolon, mut bare, mut calls) = (false, false, false, 0usize);
+    let mut rest = source;
+    while let Some(first) = rest.bytes().next() {
+        let (piece, after) = rest.split_at(word(rest).max(1));
+        rest = after;
+        match first {
+            b'A'..=b'Z' | b'$' if after.starts_with('(') => {
+                if open::is_renamed(piece) || !is_valid_function(piece) {
+                    return None;
+                }
+                out.push_str(piece);
+                out.push('(');
+                rest = &after[1..];
+                calls += 1;
+            },
+            b'A'..=b'Z' | b'$' if is_address(piece) => {
+                bare = true;
+                out.push_str("[.");
+                out.push_str(piece);
+                if let Some(range) = after.strip_prefix(':') {
+                    let (last, after) = range.split_at(word(range));
+                    if !is_address(last) || after.starts_with(['(', ':']) {
+                        return None;
+                    }
+                    out.push_str(":.");
+                    out.push_str(last);
+                    rest = after;
+                }
+                out.push(']');
+            },
+            b'0'..=b'9' if piece.len() < 16 && piece.bytes().all(|b| b.is_ascii_digit()) => {
+                out.push_str(piece);
+            },
+            b')' if calls > 0 => {
+                calls -= 1;
+                out.push(')');
+            },
+            b',' | b';' if calls > 0 => {
+                comma |= first == b',';
+                semicolon |= first == b';';
+                out.push(';');
+            },
+            b'+' | b'-' | b'*' | b'/' | b'^' | b'&' | b'=' | b'<' | b'>' => {
+                out.push_str(piece);
+            },
+            _ => return None,
+        }
+    }
+    (bare && calls == 0 && !(comma && semicolon)).then_some(out)
+}
+
+/// Whether `text` is the address of a cell in capital letters.
+fn is_address(text: &str) -> bool {
+    let text = text.strip_prefix('$').unwrap_or(text);
+    let letters = text
+        .bytes()
+        .position(|b| !b.is_ascii_uppercase())
+        .unwrap_or(text.len());
+    let (column, row) = text.split_at(letters);
+    let row = row.strip_prefix('$').unwrap_or(row);
+    (1..=3).contains(&letters)
+        && (letters < 3 || column <= "XFD")
+        && (1..=6).contains(&row.len())
+        && !row.starts_with('0')
+        && row.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The OpenFormula text, without a prefix, of the formula of a rule that only
@@ -254,7 +333,8 @@ impl Marks {
             // `(A1;B1)` is no union.
             Expr::Binary(BinaryOp::Union, ..) => self.other |= !comma,
             Expr::Call(Function::Named(name), _) => {
-                self.function |= !is_valid_function(name) && is_translated(name);
+                self.function |=
+                    !is_valid_function(name) && open::is_renamed(&name.to_ascii_uppercase());
             },
             Expr::Structured(_) | Expr::Call(..) => self.other = true,
             _ => {},
@@ -262,8 +342,51 @@ impl Marks {
     }
 }
 
-/// Whether OpenFormula has another name for a function of Excel.
-fn is_translated(name: &str) -> bool {
-    let call = Expr::Call(Function::Named(name.to_owned()), Vec::new());
-    open::formula(&call, |_| false).is_ok()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_simple_formula_is_the_same_without_a_tree() {
+        let owner = |_: &str| Owner::Nothing;
+        let mut simple_ones = 0;
+        for source in [
+            "A1",
+            "A1+B1*2",
+            "SUM(A1,B1,1)",
+            "SUM(A1;B1;1)",
+            "SUM($A$1:B$3,1)/COUNT(A1:A3)",
+            "IF(A1>=B1,A1-1,-B1)",
+            "IF(A1<>B1;;A1)",
+            "LOG10(A1)",
+            "PI()*XFD999999",
+            "-A1^2",
+            // These need the tree.
+            "LOG10(4)",
+            "SUM(A1,B1;1)",
+            "CEILING(A1,2)",
+            "CEILING(A1;2)",
+            "XFE1+A1",
+            "A1:B2:C3",
+            "SUM(A1:INDEX(B1:B3,2))",
+            "SUM((A1,B1),1)",
+            "a1+b1",
+            "1.50*A1",
+            "A1,B1",
+            "TRUE+A1",
+            "RATE1+A1",
+        ] {
+            let separators = Separators::of(source);
+            let slow = parse(source, &separators).and_then(|(expr, marks)| {
+                let any = separators.excel_arrays() || marks.function || marks.word || marks.bare;
+                any.then(|| print(&expr, separators.comma))?
+            });
+            if let Some(token) = simple(source) {
+                simple_ones += 1;
+                assert_eq!(Some(&token), slow.as_ref(), "{source}");
+            }
+            assert_eq!(token(source, &owner), slow, "{source}");
+        }
+        assert_eq!(simple_ones, 10);
+    }
 }
