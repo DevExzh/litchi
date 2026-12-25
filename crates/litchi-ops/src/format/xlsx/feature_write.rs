@@ -650,7 +650,13 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
-            Data::Sparkline(..) | Data::Pivot(_) | Data::Object(_) | Data::Detected(_) => {
+            Data::Pivot(_) => {
+                let maximum = limits.max_snapshot_bytes();
+                return self
+                    .remove_pivot(source, sheet, feature.index as usize, maximum)
+                    .map(Some);
+            },
+            Data::Sparkline(..) | Data::Object(_) | Data::Detected(_) => {
                 return Ok(None);
             },
             Data::Break(_) => {

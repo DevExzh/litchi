@@ -169,6 +169,30 @@ impl TextFill {
     }
 }
 
+/// The gradient fill and the outline of the glyphs of a run.
+#[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GlyphPaint {
+    /// A linear gradient of opaque colors (`a:gradFill`).
+    pub gradient: Option<crate::fill::direct::LinearGradient>,
+    /// The outline (`a:ln`).
+    pub outline: Option<GlyphOutline>,
+    /// Whether the markup says more than the other fields.
+    pub partial: bool,
+}
+
+/// The outline of the glyphs of a run (`a:ln`).
+#[derive(Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GlyphOutline {
+    /// Line width in EMU.
+    pub width: Option<u32>,
+    /// Color of a solid line.
+    pub color: Option<color::Value>,
+    /// An explicit `a:noFill`: no line is drawn.
+    pub hidden: bool,
+}
+
 /// A click action on a run (`a:hlinkClick`; `a:CT_Hyperlink`).
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Hyperlink {
@@ -224,6 +248,8 @@ pub struct RunProperties {
     pub highlight: Option<color::Value>,
     /// Click action (`a:hlinkClick`).
     pub hyperlink: Option<Hyperlink>,
+    /// Gradient fill and outline of the glyphs, when either is set.
+    pub paint: Option<Box<GlyphPaint>>,
 }
 
 impl RunProperties {

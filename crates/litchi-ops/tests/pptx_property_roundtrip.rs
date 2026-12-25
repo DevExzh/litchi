@@ -481,16 +481,26 @@ fn check_readback(file: &File, path: &str, key: &str) {
 
 #[path = "pptx_property_roundtrip/background.rs"]
 mod background;
+#[path = "pptx_property_roundtrip/cell_look.rs"]
+mod cell_look;
 #[path = "pptx_property_roundtrip/connectors.rs"]
 mod connectors;
+#[path = "pptx_property_roundtrip/glyphs.rs"]
+mod glyphs;
 #[path = "pptx_property_roundtrip/ordering.rs"]
 mod ordering;
 #[path = "pptx_property_roundtrip/paragraph.rs"]
 mod paragraph;
+#[path = "pptx_property_roundtrip/picture_effects.rs"]
+mod picture_effects;
+#[path = "pptx_property_roundtrip/picture_fill.rs"]
+mod picture_fill;
 #[path = "pptx_property_roundtrip/shape_effects.rs"]
 mod shape_effects;
 #[path = "pptx_property_roundtrip/spelling.rs"]
 mod spelling;
+#[path = "pptx_property_roundtrip/three_d.rs"]
+mod three_d;
 
 fn formatting_cases() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     // Each row is a fixture, its addressed node and the local properties it can set.
