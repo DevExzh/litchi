@@ -110,3 +110,27 @@ fn a_shape_has_a_path() {
         );
     }
 }
+
+#[test]
+fn the_formula_of_a_validation_has_semicolons_between_arguments() {
+    let validation = |formula: &'static str| {
+        NewNode::wire("dataValidation")
+            .prop(Key::wire("ref"), "A1:A3")
+            .prop(Key::wire("type"), "custom")
+            .prop(Key::wire("formula1"), formula)
+    };
+    let file = input("", "", ROWS, "", "");
+    let added = file.add("/S", validation("AND(A1>1,B1<2)")).must();
+    let xml = part(&added.file, "content.xml");
+    let wanted = r#"table:condition="of:is-true-formula(AND([.A1]&gt;1;[.B1]&lt;2))""#;
+    assert!(xml.contains(wanted), "{xml}");
+    // What a read reports writes the same.
+    let path = "/S/dataValidation[1]";
+    let read = prop(&added.file, path, "formula1").unwrap();
+    assert_eq!(read, "AND(A1>1,B1<2)");
+    let set = added
+        .file
+        .set(path, props! {Key::wire("formula1") => read})
+        .must();
+    assert_eq!(set.to_bytes().must(), added.file.to_bytes().must());
+}

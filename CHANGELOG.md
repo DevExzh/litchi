@@ -524,7 +524,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula.
+- `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.

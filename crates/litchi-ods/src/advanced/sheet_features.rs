@@ -349,15 +349,29 @@ pub fn address(
 }
 
 /// Convert the A1 references of a formula (`A1`, `$B$2:C3`, `Sheet2!A1`)
-/// to OpenFormula references (`[.A1]`, `[.$B$2:.C3]`, `[Sheet2.A1]`);
-/// strings are kept.
+/// to OpenFormula references (`[.A1]`, `[.$B$2:.C3]`, `[Sheet2.A1]`), and
+/// its separators (`,`, and `,` and `;` in arrays) to those of OpenFormula
+/// (`;`, and `;` and `|`). Strings and references in brackets are kept.
 #[must_use]
 pub fn to_odff(formula: &str) -> String {
     let chars: Vec<char> = formula.chars().collect();
     let mut out = String::with_capacity(formula.len() + 8);
     let mut index = 0;
+    let mut array = false;
     while index < chars.len() {
         let char = chars[index];
+        if char == '[' {
+            let mut quoted = false;
+            while let Some(&char) = chars.get(index) {
+                out.push(char);
+                index += 1;
+                quoted ^= char == '\'';
+                if char == ']' && !quoted {
+                    break;
+                }
+            }
+            continue;
+        }
         if char == '"' {
             out.push(char);
             index += 1;
@@ -393,6 +407,8 @@ pub fn to_odff(formula: &str) -> String {
             }
             // Copy the whole identifier so its tail is not read as a
             // reference.
+            out.push(char);
+            index += 1;
             while index < chars.len()
                 && (chars[index].is_alphanumeric() || chars[index] == '_' || chars[index] == '.')
             {
@@ -401,7 +417,14 @@ pub fn to_odff(formula: &str) -> String {
             }
             continue;
         }
-        out.push(char);
+        if matches!(char, '{' | '}') {
+            array = char == '{';
+        }
+        out.push(match char {
+            ',' => ';',
+            ';' if array => '|',
+            char => char,
+        });
         index += 1;
     }
     out
@@ -490,14 +513,14 @@ fn reference_at(chars: &[char]) -> Option<(usize, String)> {
     Some((end, text))
 }
 
-/// Convert OpenFormula references back to the A1 syntax.
+/// Convert OpenFormula references and separators back to the A1 syntax.
 #[must_use]
 pub fn from_odff(formula: &str) -> String {
     let formula = formula.strip_prefix("of:").unwrap_or(formula);
     let formula = formula.strip_prefix('=').unwrap_or(formula);
     let mut out = String::with_capacity(formula.len());
     let mut rest = formula;
-    let mut quoted = false;
+    let (mut quoted, mut array) = (false, false);
     while let Some(char) = rest.chars().next() {
         if char == '"' {
             quoted = !quoted;
@@ -510,7 +533,14 @@ pub fn from_odff(formula: &str) -> String {
                 continue;
             }
         }
-        out.push(char);
+        if !quoted && matches!(char, '{' | '}') {
+            array = char == '{';
+        }
+        out.push(match char {
+            ';' if !quoted => ',',
+            '|' if array && !quoted => ';',
+            char => char,
+        });
         rest = &rest[char.len_utf8()..];
     }
     out
@@ -3145,6 +3175,20 @@ mod tests {
         assert_eq!(from_odff("SUM([.E10:.E13])"), "SUM(E10:E13)");
         assert_eq!(from_odff("[Sheet2.A1]+1"), "Sheet2!A1+1");
         assert_eq!(from_odff(&to_odff("ISODD(A2)")), "ISODD(A2)");
+        for (a1, stored) in [
+            ("AND(A1>1,B$1<2)", "AND([.A1]>1;[.B$1]<2)"),
+            (
+                "MATCH(A1,{1,2;3,4},\"a,b;c|d\")",
+                "MATCH([.A1];{1;2|3;4};\"a,b;c|d\")",
+            ),
+            ("SUM('a,b'!A1,1)", "SUM(['a,b'.A1];1)"),
+        ] {
+            assert_eq!(to_odff(a1), stored);
+            assert_eq!(from_odff(stored), a1);
+        }
+        for text in ["[$Sheet1.$A$1]>1", "SUM([$'a, ]b'.A1];$Total)", "'", "$"] {
+            assert_eq!(to_odff(text), text);
+        }
     }
 
     #[test]
