@@ -869,6 +869,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Conditional formats with several areas keep their cells through XLSB, XLS and ODS conversions, moved XLSX tables keep column names and header cells equal, XLSX scatter and bubble charts take their X values from the first column of `dataRange`, LibreOffice reads formulas in ODS files that litchi creates, and editing an ODF 1.2 file that an older litchi rewrote makes LibreOffice open it again.
 - DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them. A command that sets the text of a single run keeps them, like its tabs and breaks.
 - With `--unsupported warn`, large DOCX and RTF batches that skip properties run as one edit, and an item that fails still lists what it skipped.
 - PPT shape shadows read eight bare digits as `AARRGGBB`. PPT fills, lines and table borders report translucent colors as unsupported.
