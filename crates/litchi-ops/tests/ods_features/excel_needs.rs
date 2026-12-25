@@ -77,3 +77,29 @@ fn a_hidden_row_gets_a_style() {
         .must();
     assert!(part(&new, "content.xml").contains(r#"table:style-name="LitchiLayout1""#));
 }
+
+#[test]
+fn a_shape_has_a_path() {
+    for (name, kind) in [
+        ("rect", "rectangle"),
+        ("roundRect", "round-rectangle"),
+        ("ellipse", "ellipse"),
+        ("triangle", "isosceles-triangle"),
+        ("star5", "star5"),
+    ] {
+        let shape = NewNode::wire("shape").prop(Key::wire("geometry"), name);
+        let added = input("", "", ROWS, "", "").add("/S", shape).must();
+        let xml = part(&added.file, "content.xml");
+        assert!(xml.contains(&format!(r#"draw:type="{kind}""#)));
+        let (_, path) = xml.split_once(r#"draw:enhanced-path=""#).unwrap();
+        // Every equation that the path names is there.
+        let path = path.split('"').next().unwrap();
+        for word in path.split(' ').filter(|word| word.starts_with("?f")) {
+            assert!(xml.contains(&format!(r#"draw:name="{}""#, &word[1..])));
+        }
+        assert_eq!(
+            prop(&added.file, "/S/shape[1]", "geometry").as_deref(),
+            Some(name)
+        );
+    }
+}

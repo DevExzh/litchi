@@ -17,6 +17,7 @@
 pub mod charts;
 mod content;
 pub mod drawing;
+mod geometry;
 pub mod layout;
 pub(crate) use content::splice_sheet;
 pub mod runs;
@@ -2984,10 +2985,9 @@ pub(crate) fn add_drawing(
                 }
             }
         }
-        let geometry = spec.geometry.as_deref().unwrap_or("rectangle");
         format!(
-            "<draw:custom-shape{attributes}>{body}{text}<draw:enhanced-geometry svg:viewBox=\"0 0 21600 21600\" draw:type=\"{}\"/></draw:custom-shape>",
-            escape_xml(geometry)
+            "<draw:custom-shape{attributes}>{body}{text}{}</draw:custom-shape>",
+            geometry::markup(spec.geometry.as_deref().unwrap_or("rectangle"))
         )
     };
     let mut element = element;
