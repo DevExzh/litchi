@@ -20,7 +20,9 @@ use std::sync::Arc;
 use litchi_docx::bookmark::Bookmark;
 use litchi_docx::document::fields::FormField;
 use litchi_docx::properties::{self as direct, TabKind, TabLeader, TabStop};
-use litchi_docx::{Field, RunBreakType, RunContent, document::WatermarkShape};
+use litchi_docx::{Field, RunBreakType, document::WatermarkShape};
+
+use breaks::breaks;
 
 use super::node::{Address, Node, Step, Value};
 use super::spec::Kind;
@@ -33,6 +35,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+mod breaks;
 pub(super) mod inline;
 pub(super) mod write;
 
@@ -181,23 +184,6 @@ fn tab_stops(paragraph: &Value) -> Result<Vec<TabStop>> {
         return Ok(Vec::new());
     };
     Ok(paragraph.direct_properties()?.tabs.unwrap_or_default())
-}
-
-/// The breaks of a paragraph value's addressable runs, in order: each
-/// break's type and its run's index.
-fn breaks(paragraph: &Value) -> Result<Vec<(RunBreakType, usize)>> {
-    let Value::Paragraph { paragraph, .. } = paragraph else {
-        return Ok(Vec::new());
-    };
-    let mut found = Vec::new();
-    for (index, run) in paragraph.addressable_runs()?.iter().enumerate() {
-        for content in run.contents()? {
-            if let RunContent::Break(run_break) = content {
-                found.push((run_break.break_type, index));
-            }
-        }
-    }
-    Ok(found)
 }
 
 fn pick(len: usize, select: &Select<'_>) -> Option<Option<usize>> {
@@ -792,10 +778,10 @@ crate::registry::registry! {
     }
 }
 
-// A run break: `breakType` on get, `type` seeds a new one.
+// A run break: its `breakType`; `type` also seeds a new one.
 crate::registry::registry! {
     pub(crate) BREAK_PROPS, BREAK_REGISTRY: MarkSetter {
-    read("breakType", ValueType::Token(&BREAK_TYPE)),
+    rsa("breakType", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType, Constraint::None),
     add_only("type", ValueType::Token(&BREAK_TYPE), MarkSetter::BreakType),
     }
 }

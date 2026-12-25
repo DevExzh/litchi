@@ -7,6 +7,7 @@
 
 pub(crate) mod character;
 pub(super) mod table;
+pub(crate) mod text_effects;
 use character::Character;
 use litchi_docx::color::Theme;
 use litchi_docx::paragraph::{LineSpacingRule, RunUnderline, RunUnderlineColor};
@@ -408,6 +409,12 @@ pub(crate) enum Setter {
     PictureAlign(bool),
     /// All edges, or one index in left, top, right, bottom order.
     PictureCrop(Option<u8>),
+    PictureDecorative,
+    /// The click link, the space effects take, and the raster image that
+    /// stands for an SVG source.
+    PictureLink,
+    PictureEffectExtent,
+    PictureFallback,
     /// A new comment's author.
     CommentAuthor,
     /// A new comment's author initials.
@@ -937,7 +944,8 @@ impl Setter {
         matches!(
             self,
             Self::RunFontLatin | Self::ParagraphDirection | Self::ParagraphAlign
-        ) || (self.paragraph_run() && !matches!(self, Self::Character(_)))
+        ) || matches!(self, Self::Character(Character::Effect(_)))
+            || (self.paragraph_run() && !matches!(self, Self::Character(_)))
     }
 
     pub(super) fn apply_cell(

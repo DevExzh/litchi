@@ -1,10 +1,14 @@
 //! Crop and placement edits within the drawing of a selected picture.
 
+mod marks;
+
 use std::ops::Range;
 
 use super::{Conformance, Error, PictureRewrite, Refusal, Result, refusal};
 use crate::drawing::{AxisPosition, FloatingPosition};
 use crate::picture_spans::{PictureSpan, with_attribute};
+
+pub(super) use marks::{property_children, remove_svg, set_decorative, svg_extension};
 
 fn invalid() -> Error {
     refusal(Refusal::ComplexContent)

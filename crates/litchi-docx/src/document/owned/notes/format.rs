@@ -232,7 +232,7 @@ impl Edit<Package> {
                 let mut changed = current.clone();
                 format.apply(&mut changed);
                 if let Some(spliced) =
-                    properties::splice_run(bytes, &current, &changed, &run.bindings)
+                    properties::splice_run(bytes, &current, &changed, &run.bindings, &xml)
                         .map_err(splice_error)?
                 {
                     local.extend_from_slice(&xml[at..run.range.start]);
@@ -262,6 +262,7 @@ impl Edit<Package> {
                     &changed,
                     strict,
                     &paragraph.bindings,
+                    &xml,
                 )
                 .map_err(splice_error)?;
             }

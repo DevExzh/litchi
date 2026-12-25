@@ -2492,13 +2492,11 @@ impl Edit {
                 RunState::DocxFormatting(run) => Some(run),
                 _ => None,
             };
-            let planned = match (run, _spelling, text) {
-                (Some(run), _, true) => run.text_plan(_target, _props),
-                (None, _, true) => handle.text_plan(_target, _props),
-                (Some(run), Some(spelling), false) => {
-                    run.formatting_plan(spelling, _target, _props)
-                },
-                (_, _, false) => handle.formatting_plan(_target, _props),
+            let planned = match (run, text) {
+                (Some(run), true) => run.text_plan(_target, _props),
+                (None, true) => handle.text_plan(_target, _props),
+                (Some(run), false) => run.formatting_plan(_spelling, _target, _props),
+                (None, false) => handle.formatting_plan(_target, _props),
             };
             if run.is_some_and(|run| run.has_text())
                 && planned.as_ref().map_or(true, |plan| {

@@ -9,6 +9,8 @@
 //! story's own tags. Every byte of the part outside the story's content is
 //! kept, and an unchanged story stages nothing.
 
+use std::ops::Range;
+
 use super::super::raw::Tree as SnapshotEdit;
 use super::super::{Error, Refusal, Result, Snapshot};
 use super::Edit;
@@ -76,49 +78,89 @@ impl Edit<Package> {
         story: StoryTarget<'_>,
         edit: impl FnOnce(&mut SnapshotEdit) -> std::result::Result<T, E>,
     ) -> std::result::Result<T, E> {
+        let mut open = self.open_story(story).map_err(E::from)?;
+        let output = edit(&mut open.staged)?;
+        self.close_story(open).map_err(E::from)?;
+        Ok(output)
+    }
+
+    // The two halves of a story edit do not depend on the closure, so they
+    // are compiled once.
+    fn open_story(&self, story: StoryTarget<'_>) -> Result<OpenStory> {
         let (name, xml) = match story {
             StoryTarget::Part(name) => (
                 name.to_owned(),
-                self.part_payload(name)
-                    .map_err(E::from)?
+                self.part_payload(name)?
                     .ok_or_else(|| refused(Refusal::BlockNotFound))?
                     .to_vec(),
             ),
-            StoryTarget::Note(kind, _) => self.notes_part(kind).map_err(E::from)?,
+            StoryTarget::Note(kind, _) => self.notes_part(kind)?,
         };
-        let (prefix, inner, suffix, open_end, close) = wrapper(&xml, story).map_err(E::from)?;
+        let (prefix, inner, suffix, open_end, close) = wrapper(&xml, story)?;
         let mut synthetic = Vec::with_capacity(prefix.len() + inner.len() + suffix.len());
         synthetic.extend_from_slice(&prefix);
         synthetic.extend_from_slice(inner);
         synthetic.extend_from_slice(&suffix);
-        let snapshot = Snapshot::from_xml(synthetic).map_err(E::from)?;
-        let mut staged = snapshot.edit();
-        let output = edit(&mut staged)?;
+        let snapshot = Snapshot::from_xml(synthetic)?;
+        let staged = snapshot.edit();
+        Ok(OpenStory {
+            name,
+            xml,
+            prefix,
+            suffix,
+            content: open_end..close,
+            snapshot,
+            staged,
+        })
+    }
+
+    fn close_story(&mut self, open: OpenStory) -> Result<()> {
+        let OpenStory {
+            name,
+            xml,
+            prefix,
+            suffix,
+            content,
+            snapshot,
+            staged,
+        } = open;
         let projected = staged.projected().xml_bytes();
         if projected.len() < prefix.len() + suffix.len()
             || !projected.starts_with(&prefix)
             || !projected.ends_with(&suffix)
         {
-            return Err(E::from(Error::from(crate::Error::InvalidFormat(
+            return Err(Error::from(crate::Error::InvalidFormat(
                 "a story edit changed its synthetic wrapper".into(),
-            ))));
+            )));
         }
         let edited = &projected[prefix.len()..projected.len() - suffix.len()];
-        if edited == inner {
-            return Ok(output);
+        if *edited == xml[content.clone()] {
+            return Ok(());
         }
         let mut updated = Vec::with_capacity(xml.len() + edited.len());
-        updated.extend_from_slice(&xml[..open_end]);
+        updated.extend_from_slice(&xml[..content.start]);
         updated.extend_from_slice(edited);
-        updated.extend_from_slice(&xml[close..]);
+        updated.extend_from_slice(&xml[content.end..]);
         // The caller can replace the entire tree. Only a projection of
         // the original wrapper has a complete record of its splices.
         let splices = std::ptr::eq(staged.source().xml_bytes(), snapshot.xml_bytes())
             .then_some(staged.block_readback);
-        self.replace_part_with_splices(&name, updated, splices)
-            .map_err(E::from)?;
-        Ok(output)
+        self.replace_part_with_splices(&name, updated, splices)?;
+        Ok(())
     }
+}
+
+/// A story presented as a document of its own.
+struct OpenStory {
+    name: String,
+    xml: Vec<u8>,
+    /// The markup before and after the content in the synthetic document.
+    prefix: Vec<u8>,
+    suffix: Vec<u8>,
+    /// Where the content is in `xml`.
+    content: Range<usize>,
+    snapshot: Snapshot,
+    staged: SnapshotEdit,
 }
 
 /// The synthetic document's opening and closing markup, the story's

@@ -74,6 +74,16 @@ fn malformed_and_duplicate_effects_are_rejected() {
 }
 
 #[test]
+fn forms_word_writes_are_read() {
+    // Unordered stops, and a scale, a modulation and a rectangle beyond
+    // 100 %.
+    let xml = format!(
+        r#"<w:rPr xmlns:w14="{WORD_2010}"><w14:shadow w14:sx="102000"><w14:srgbClr w14:val="010203"><w14:satMod w14:val="175000"/></w14:srgbClr></w14:shadow><w14:textFill><w14:gradFill><w14:gsLst><w14:gs w14:pos="70000"><w14:srgbClr w14:val="010203"/></w14:gs><w14:gs w14:pos="0"><w14:srgbClr w14:val="010203"/></w14:gs></w14:gsLst><w14:path w14:path="circle"><w14:fillToRect w14:t="130000" w14:b="-30000"/></w14:path></w14:gradFill></w14:textFill></w:rPr>"#
+    );
+    assert_eq!(Effects::parse(xml.as_bytes()).unwrap().iter().count(), 2);
+}
+
+#[test]
 fn schema_domains_and_namespaces_are_strictly_checked() {
     let invalid_angle = format!(
         r#"<w:rPr xmlns:w14="{WORD_2010}"><w14:shadow w14:dir="21600001"><w14:srgbClr w14:val="010203"/></w14:shadow></w:rPr>"#
@@ -95,7 +105,7 @@ fn schema_domains_and_namespaces_are_strictly_checked() {
         effects
             .set_shadow(Some(Shadow {
                 color: Some(Color::Rgb(RgbColor::new([1, 2, 3]))),
-                scale_x: Some(100_001),
+                direction: Some(21_600_001),
                 ..Shadow::default()
             }))
             .is_err()

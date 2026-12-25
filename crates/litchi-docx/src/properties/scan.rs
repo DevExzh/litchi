@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 
+use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::XmlVersion;
 use quick_xml::encoding::Decoder;
@@ -25,6 +26,7 @@ use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, QName, Re
 use quick_xml::reader::NsReader;
 use smallvec::SmallVec;
 
+use super::text_effects::is_effect;
 use crate::error::{Error, Result};
 use crate::namespace::{STRICT_WORDPROCESSINGML_NAMESPACE, WORDPROCESSINGML_NAMESPACE};
 
@@ -138,6 +140,9 @@ pub(super) enum Site<'p> {
     /// A direct child of a WordprocessingML property element; the value is
     /// that property element's local name.
     Nested(&'p [u8]),
+    /// A Word 2010 text effect in the run properties of a run, or of a
+    /// paragraph mark when `mark` is set, with the bytes of the element.
+    Effect { mark: bool, raw: &'p [u8] },
 }
 
 /// Name resolution and decoding for the element being visited.
@@ -186,6 +191,10 @@ impl Context<'_> {
     }
 }
 
+/// Receives each property element with its place and local name.
+pub(super) type Visitor<'v, 'i> =
+    &'v mut dyn FnMut(&Context<'_>, Site<'_>, &[u8], &BytesStart<'i>) -> Result<()>;
+
 /// Walk one `root` element fragment and visit the WordprocessingML children
 /// of its direct `containers` children, and their WordprocessingML children.
 ///
@@ -203,7 +212,8 @@ pub(super) fn walk<'i>(
     root: &[u8],
     containers: &[&[u8]],
     what: &str,
-    mut visit: impl FnMut(&Context<'_>, Site<'_>, &[u8], &BytesStart<'i>) -> Result<()>,
+    // Not generic, so that the walk is compiled once.
+    visit: Visitor<'_, 'i>,
 ) -> Result<()> {
     let mut reader = NsReader::from_reader(xml);
     for (prefix, namespace) in inherited {
@@ -221,6 +231,13 @@ pub(super) fn walk<'i>(
     let mut seen = 0u32;
     let mut container = None::<usize>;
     let mut property = None::<SmallVec<[u8; 32]>>;
+    // The level, the offset and the tag of an open text effect.
+    let mut effect = None::<(usize, usize, BytesStart<'i>)>;
+    let offset = |position: u64| {
+        ReaderOrigin::of(xml)
+            .offset(position)
+            .ok_or_else(|| Error::InvalidFormat(format!("Word {what} XML offset overflow")))
+    };
 
     loop {
         let event = reader
@@ -230,6 +247,21 @@ pub(super) fn walk<'i>(
             Event::Start(element) => (element, false),
             Event::Empty(element) => (element, true),
             Event::End(_) => {
+                if let Some((level, start, element)) = effect.take_if(|e| e.0 == depth)
+                    && let Some(written) = fragment.as_ref()
+                {
+                    let end = offset(reader.buffer_position())?;
+                    let context = Context {
+                        resolver: reader.resolver(),
+                        decoder: reader.decoder(),
+                        root: written,
+                    };
+                    let site = Site::Effect {
+                        mark: level == 4,
+                        raw: &xml[start..end],
+                    };
+                    visit(&context, site, split(element.name()).0, &element)?;
+                }
                 match depth {
                     2 => container = None,
                     3 => property = None,
@@ -338,7 +370,29 @@ pub(super) fn walk<'i>(
                     continue;
                 }
                 let resolver = reader.resolver();
-                if !written.is_word(prefix, resolve_name(resolver, element.name(), true)) {
+                let resolution = resolve_name(resolver, element.name(), true);
+                if !written.is_word(prefix, resolution) {
+                    if (level == 3 || property.as_deref() == Some(b"rPr"))
+                        && is_effect(local, prefix, resolution)
+                    {
+                        let end = offset(reader.buffer_position())?;
+                        // `<`, the tag content, then `>` or `/>`.
+                        let start = end.saturating_sub(element.len() + 2 + usize::from(empty));
+                        if empty {
+                            let context = Context {
+                                resolver,
+                                decoder: reader.decoder(),
+                                root: written,
+                            };
+                            let site = Site::Effect {
+                                mark: level == 4,
+                                raw: &xml[start..end],
+                            };
+                            visit(&context, site, local, &element)?;
+                        } else {
+                            effect = Some((level, start, element));
+                        }
+                    }
                     continue;
                 }
                 let context = Context {

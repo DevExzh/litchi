@@ -1033,7 +1033,7 @@ fn formatted_story(
                 target.mark = (mark != properties::Run::default()).then(|| Box::new(mark));
             }
             if let Some(spliced) =
-                properties::splice_paragraph(bytes, &current, &target, strict, &bindings)
+                properties::splice_paragraph(bytes, &current, &target, strict, &bindings, xml)
                     .map_err(splice_error)
                     .map_err(Error::Document)?
             {
@@ -1056,7 +1056,7 @@ fn formatted_story(
                 let mut target = current.clone();
                 change(&mut target);
                 if let Some(spliced) =
-                    properties::splice_run(bytes, &current, &target, &run_bindings)
+                    properties::splice_run(bytes, &current, &target, &run_bindings, xml)
                         .map_err(splice_error)
                         .map_err(Error::Document)?
                 {

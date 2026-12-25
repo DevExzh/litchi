@@ -256,6 +256,13 @@ pub fn paragraph_ids(paragraph: &crate::Paragraph) -> crate::Result<crate::parag
     paragraph.extension_ids()
 }
 
+/// Whether a break of the paragraph can state a type. This searches the XML
+/// without parsing it: `false` means that every break is a line break.
+#[must_use]
+pub fn may_state_break_types(paragraph: &crate::Paragraph) -> bool {
+    (paragraph.xml_bytes().windows(4)).any(|bytes| bytes == b"type")
+}
+
 /// Read a content control's native identifier.
 pub fn content_control_id(control: &super::BlockContentControl) -> crate::Result<Option<i32>> {
     control.id()

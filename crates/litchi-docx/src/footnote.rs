@@ -388,6 +388,8 @@ impl Note {
         capabilities.understand_namespace(crate::revision::WORD_2023_DATE_UTC_NAMESPACE);
         // Retained run views understand symEx even when producers mark it ignorable.
         capabilities.understand_namespace(crate::run_symbols::NAMESPACE);
+        // Runs report their text effects, as in the main document.
+        capabilities.understand_namespace(crate::run_effects::WORD_2010_NAMESPACE);
         let source = match litchi_ooxml_common::mce::process_markup_compatibility(
             blob,
             &capabilities,

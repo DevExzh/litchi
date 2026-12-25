@@ -49,6 +49,8 @@ pub(crate) fn replace_shape_anchors(
             return Err(Error::Refused(Refusal::UnsupportedDependency));
         }
         let record = rewrite_anchor(&record, shape_id, &old.to_bytes(), &after.to_bytes())?;
+        let record =
+            crate::slide_order::connector::follow(record, shape_id, source.source_limits());
         editor.replace_persisted_record(slide.persist_id(), record)?;
         let key = (slide.persist_id(), shape_id);
         match published.iter_mut().find(|p| (p.0, p.1) == key) {

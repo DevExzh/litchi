@@ -449,6 +449,7 @@ impl Catalog {
                         target,
                         self.strict,
                         &bindings,
+                        self.xml(),
                     )?,
                 });
             }
@@ -459,7 +460,7 @@ impl Catalog {
                 let before = self.wrapped(level.element, b"rPr", "r");
                 children.push(Child {
                     local: "rPr",
-                    bytes: respliced_run(&prefix, before, &current, target, &bindings)?,
+                    bytes: respliced_run(&prefix, before, &current, target, &bindings, self.xml())?,
                 });
             }
         }

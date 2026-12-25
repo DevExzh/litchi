@@ -1022,7 +1022,9 @@ fn compact_planned_rows(rows: &mut Vec<PlannedRow>) -> Result<()> {
     for row in rows.drain(..) {
         if let Some(previous) = compacted.last_mut()
             && previous.origin == row.origin
-            && previous.row.equivalent_run(&row.row)
+            && (previous.row.joins(&row.row)
+                // Pieces of one stored row become that row again.
+                || row.origin.is_some() && previous.row.equivalent_run(&row.row))
         {
             let repeat = previous
                 .row

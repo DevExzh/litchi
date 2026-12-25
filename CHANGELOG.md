@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
+- DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
 - ODP and FODP users can rotate and mirror shapes and pictures and set the dash, arrowheads, caps, joins, color, width and opacity of their lines. `x`, `y`, `width` and `height` of a turned object describe the box before the turn, and dumps replay turned text boxes with their lines.
 - XLSB users can add, edit and remove worksheet charts with the same properties as in XLSX, and dumps replay the charts that `add` can build again. In both formats, setting `x`, `y`, `width` or `height` of a chart or shape moves it by whole cells and keeps its offsets inside the cells.
 - DOC users can number paragraphs, restart and continue lists, add and change list definitions, levels and instances, and replay them from dumps. A paragraph added to a DOC no longer passes its layout on to the next one.
@@ -17,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can add and remove charts with the inputs of XLSX charts, from sheet ranges or literal values. Flat spreadsheets also support chart edits.
 - PPT users can add slides with a layout, title and body text, then dump and replay the slide size, slide names, layouts, backgrounds, and titles and bodies with their positions, names, visibility, hyperlinks and text formatting.
 - XLS users can read, set, clear and replay the criteria of worksheet filters, which show and hide rows, set `autoFilter` on a sheet, and format cell ranges faster on large sheets.
+- XLSX users can remove pivot tables with their report cells and unused caches. Removing a sheet removes its pivot tables. Pivot tables that slicers, timelines, pivot charts or `GETPIVOTDATA` formulas use are kept with an error.
 - XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
 - DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
 - PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
@@ -876,6 +879,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
 - Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.
 - DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them. A command that sets the text of a single run keeps them, like its tabs and breaks.

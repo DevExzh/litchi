@@ -110,6 +110,14 @@ impl Slide {
 pub(crate) const GROUP: usize = 256;
 pub(crate) const GROUP_TEXT: usize = 32 * 2 * 65_534;
 
+/// What a group appends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Append {
+    Slides,
+    /// Shapes, text boxes and connectors, also on different slides.
+    Drawings,
+}
+
 /// Why a group was not appended.
 pub(crate) enum Refused {
     /// This item cannot join: its own insertion tells why.

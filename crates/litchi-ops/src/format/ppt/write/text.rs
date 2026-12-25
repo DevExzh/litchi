@@ -32,7 +32,7 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
         Native(Refused(Refusal::UnsupportedElement {
             element:
                 key @ ("title" | "text" | "layout" | "src" | "gradient" | "opacity" | "fill" | "image"
-                | "pattern"),
+                | "pattern" | "flipH" | "flipV" | "rotation"),
             reason,
         })) => (key, reason, Code::UnsupportedProperty),
         Native(Refused(Refusal::InvalidElementValue {

@@ -47,7 +47,7 @@ pub(crate) mod styles;
 mod views;
 pub(crate) mod write;
 
-pub(crate) use children::Children;
+pub(crate) use children::{Children, is_connector};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::Props;
@@ -59,6 +59,8 @@ use spec::{
 };
 pub(crate) use spec::{SPEC, legacy_props};
 
+pub(crate) static CONNECTOR_ALIASES: &[crate::registry::PropAlias] =
+    &spec::CONNECTOR_FRAME.prop_aliases();
 pub(crate) static PICTURE_ALIASES: &[crate::registry::PropAlias] =
     &spec::PICTURE_WRITE_TABLE.prop_aliases();
 pub(crate) static CHART_ALIASES: &[crate::registry::PropAlias] = &spec::CHART_FRAME.prop_aliases();
@@ -106,6 +108,8 @@ pub(crate) const ADDABLE: &[&str] = &[
 
 /// PPT elements the unified `remove` verb deletes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "connector",
+    "shape",
     "slide",
     "comment",
     "hyperlink",

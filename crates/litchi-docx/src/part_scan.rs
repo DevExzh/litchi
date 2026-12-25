@@ -522,9 +522,10 @@ pub(crate) fn respliced_paragraph(
     target: &properties::Paragraph,
     strict: bool,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>> {
     let wrapper = before.map_or_else(|| wrap(prefix, "p", &[]), |(wrapper, _)| wrapper);
-    let spliced = properties::splice_paragraph(&wrapper, current, target, strict, bindings)
+    let spliced = properties::splice_paragraph(&wrapper, current, target, strict, bindings, part)
         .map_err(splice_error)?
         .unwrap_or(wrapper);
     let inner = unwrap(prefix, "p", &spliced)?;
@@ -539,9 +540,10 @@ pub(crate) fn respliced_run(
     current: &properties::Run,
     target: &properties::Run,
     bindings: &[(Option<Vec<u8>>, Vec<u8>)],
+    part: &[u8],
 ) -> Result<Option<Vec<u8>>> {
     let wrapper = before.map_or_else(|| wrap(prefix, "r", &[]), |(wrapper, _)| wrapper);
-    let spliced = properties::splice_run(&wrapper, current, target, bindings)
+    let spliced = properties::splice_run(&wrapper, current, target, bindings, part)
         .map_err(splice_error)?
         .unwrap_or(wrapper);
     let inner = unwrap(prefix, "r", &spliced)?;

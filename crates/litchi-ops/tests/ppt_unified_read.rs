@@ -396,8 +396,8 @@ fn selectors_paths_and_raw_properties_share_the_read_registry() {
     let node = file.get("/slide[1]/shape[1]").expect("shape");
     let json = serde_json::to_value(node.view()).expect("view");
     assert!(
-        json["format"].get("id").is_none(),
-        "ordinary node views omit native identity"
+        json["format"]["id"].is_u64(),
+        "a shape shows its identifier, as in PPTX"
     );
     assert!(
         !format!("{node:?}").contains("Quarterly Review"),

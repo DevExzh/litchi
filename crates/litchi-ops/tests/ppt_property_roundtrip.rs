@@ -13,6 +13,12 @@ mod repeated_keys;
 #[path = "ppt_property_roundtrip/connectors.rs"]
 mod connectors;
 
+#[path = "ppt_property_roundtrip/rotated_connectors.rs"]
+mod rotated_connectors;
+
+#[path = "ppt_property_roundtrip/connector_sites.rs"]
+mod connector_sites;
+
 #[path = "ppt_property_roundtrip/picture_identity.rs"]
 mod picture_identity;
 

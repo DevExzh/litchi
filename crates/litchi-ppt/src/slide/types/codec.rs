@@ -450,7 +450,11 @@ impl Slide<'_> {
             Kind::Line | Kind::Connector => {
                 // Create LineShape
                 if let Some(a) = anchor {
-                    let mut line = if escher_shape.kind() == Kind::Connector {
+                    let mut line = if escher_shape.kind() == Kind::Connector
+                        || escher_shape
+                            .flags()
+                            .contains(crate::odraw::Flags::CONNECTOR)
+                    {
                         shape_enum::LineShape::connector(
                             shape_id,
                             a.left(),

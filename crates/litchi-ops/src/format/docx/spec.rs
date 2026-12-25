@@ -20,6 +20,8 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::registry::Constraint;
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
 
+use litchi_docx::run_effects::EffectKind;
+
 use super::setters::character::{self, Character as C};
 use super::setters::{LayoutKey, ParagraphEdge, Setter};
 
@@ -343,6 +345,22 @@ pub(crate) static LINE_RULE: Tokens = Tokens::new("line rule", &["auto", "exact"
 
 /// `direction`: `rtl` or `ltr`, from `w:bidi` (paragraphs) or `w:rtl` (runs).
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
+
+/// A direction under names that also take a switch, such as `bidi`.
+pub(crate) static SWITCHED_DIRECTION: Tokens = Tokens::new(
+    "direction",
+    &["ltr", "rtl"],
+    &[
+        ("0", 0),
+        ("1", 1),
+        ("false", 0),
+        ("left-to-right", 0),
+        ("lefttoright", 0),
+        ("right-to-left", 1),
+        ("righttoleft", 1),
+        ("true", 1),
+    ],
+);
 
 pub(crate) use crate::format::word::UNDERLINE;
 
@@ -750,7 +768,7 @@ const fn paragraph_registry<const N: usize>(
 // `ParagraphToNode`, in its order. `numId` and `numLevel` are strings
 // there, `outlineLvl` an int.
 #[rustfmt::skip]
-pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
+pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 143, 1> =
     paragraph_registry([
     crate::registry::Entry::read(PropSpec::new("paraId", ValueType::Text)),
     writable("style", ValueType::Text, Setter::ParagraphStyle, Constraint::NotEmpty, true),
@@ -896,6 +914,11 @@ pub(crate) static PARAGRAPH_REGISTRY: crate::registry::Table<Setter, 138, 1> =
     add_only_run("subscript", ValueType::Bool, Setter::RunSubscript, Constraint::None),
     add_only_run("position", ValueType::Length(SIGNED_POINTS), Setter::RunPosition, Constraint::None),
     add_only_run("charSpacing", ValueType::Length(SIGNED_POINTS), Setter::RunCharacterSpacing, Constraint::None),
+    write_set_add("textOutline", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextOutline)), Constraint::NotEmpty),
+    write_set_add("textFill", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextFill)), Constraint::NotEmpty),
+    write_set_add("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty),
+    write_set_add("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
+    write_set_add("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     add_only_run("rStyle", ValueType::Text, Setter::RunStyle, Constraint::NotEmpty),
     ]);
 
@@ -953,6 +976,11 @@ crate::registry::registry! {
     writable("bdr", ValueType::Text, Setter::Character(C::Border), Constraint::NotEmpty, true),
     writable("specVanish", ValueType::Bool, Setter::Character(C::SpecialVanish), Constraint::None, true),
     writable("snapToGrid", ValueType::Bool, Setter::Character(C::Grid), Constraint::None, true),
+    writable("textOutline", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextOutline)), Constraint::NotEmpty, true),
+    writable("textFill", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextFill)), Constraint::NotEmpty, true),
+    writable("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty, true),
+    writable("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty, true),
+    writable("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty, true),
     write_only("text", ValueType::Text, Setter::RunText),
     }
 }
@@ -1088,7 +1116,7 @@ const fn cell_set(
 }
 
 #[rustfmt::skip]
-pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 34, 0> = crate::registry::Table::new([
+pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 39, 0> = crate::registry::Table::new([
     read_set_add("width", ValueType::Text, Setter::TableLayout(LayoutKey::CellWidth), Constraint::NotEmpty),
     read_set("valign", ValueType::Token(&VALIGN), Setter::TableLayout(LayoutKey::VerticalAlign), Constraint::None),
     read_set("vmerge", ValueType::Token(&MERGE),Setter::CellVerticalMerge,Constraint::None),
@@ -1122,6 +1150,11 @@ pub(crate) static CELL_REGISTRY: crate::registry::Table<Setter, 34, 0> = crate::
     cell_set("strike", ValueType::Bool, Setter::RunStrike, Constraint::None),
     cell_set("color", ValueType::Color(ColorContext::Word), Setter::RunColor, Constraint::None),
     cell_set("highlight", ValueType::Token(&HIGHLIGHT), Setter::RunHighlight, Constraint::None),
+    write_set("textOutline", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextOutline)), Constraint::NotEmpty),
+    write_set("textFill", ValueType::Text, Setter::Character(C::Effect(EffectKind::TextFill)), Constraint::NotEmpty),
+    write_set("w14shadow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Shadow)), Constraint::NotEmpty),
+    write_set("w14glow", ValueType::Text, Setter::Character(C::Effect(EffectKind::Glow)), Constraint::NotEmpty),
+    write_set("w14reflection", ValueType::Text, Setter::Character(C::Effect(EffectKind::Reflection)), Constraint::NotEmpty),
     write_only("text", ValueType::Text, Setter::CellText),
 ], []);
 
@@ -1135,7 +1168,7 @@ const fn crop_side(name: &'static str, index: u8) -> crate::registry::Entry<Sett
 
 /// Inline and anchored pictures share extent, crop and image properties.
 #[rustfmt::skip]
-pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 24, 5> =
+pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 28, 5> =
     crate::registry::Table::new(
         [
             writable(
@@ -1195,6 +1228,10 @@ pub(crate) static PICTURE_REGISTRY: crate::registry::Table<Setter, 24, 5> =
             crop_side("cropTop", 1),
             crop_side("cropRight", 2),
             crop_side("cropBottom", 3),
+            read_set_add("decorative", ValueType::Bool, Setter::PictureDecorative, Constraint::None),
+            read_add("link", ValueType::Text, Setter::PictureLink, Constraint::NotEmpty),
+            add_only("effectExtent", ValueType::Text, Setter::PictureEffectExtent, Constraint::NotEmpty),
+            add_only("fallback", ValueType::Text, Setter::PictureFallback, Constraint::NotEmpty),
         ],
         [
             crate::registry::Alias {

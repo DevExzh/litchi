@@ -38,6 +38,7 @@ use crate::node::{
 };
 use crate::path::navigate::{KindSet, Navigate};
 use crate::value::{Color, Length, Scheme};
+use litchi_docx::run_effects::EffectKind;
 
 /// The node's text: a paragraph's, run's, cell's, content control's or
 /// hyperlink's visible text; `None` for the root, the body, tables, rows and
@@ -283,7 +284,9 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
                 node.docx,
             )
         },
-        Value::Picture(picture) => Props::Picture(Arc::clone(picture)),
+        Value::Picture(picture) => {
+            Props::Picture(Arc::clone(picture), super::picture::link(node, picture)?)
+        },
         Value::Chart(chart) => Props::Chart(node.docx, Arc::clone(chart)),
         Value::SmartArt(smartart) => Props::SmartArt(Arc::clone(smartart)),
         Value::ChartChild(chart, child) => {
@@ -433,7 +436,8 @@ pub(crate) enum Props<'a> {
     Sdt(Box<SdtProps>),
     /// A comment, with the handle its anchor is found through.
     Comment(Box<CommentProps>, &'a super::Docx),
-    Picture(Arc<litchi_docx::image::InlineImage>),
+    /// A picture, and the target of its click link.
+    Picture(Arc<litchi_docx::image::InlineImage>, Option<String>),
     /// A chart: its frame, and its chart part read through the handle.
     Chart(&'a super::Docx, Arc<super::chart::ChartValue>),
     /// A SmartArt graphic.
@@ -473,7 +477,7 @@ impl<'a> Props<'a> {
             Self::Cell(props) => cell(&props.direct, index),
             Self::Sdt(sdt) => sdt_value(sdt, index),
             Self::Comment(comment, docx) => comment_value(docx, comment, index),
-            Self::Picture(picture) => picture_value(picture, index),
+            Self::Picture(picture, link) => picture_value(picture, link.as_deref(), index),
             Self::Chart(docx, chart) => super::chart::chart_value(docx, chart, index),
             Self::SmartArt(smartart) => super::smartart::smartart_value(smartart, index),
             Self::ChartChild(docx, chart, Kind::Series, child) => {
@@ -505,7 +509,7 @@ impl std::fmt::Debug for Props<'_> {
             Self::Cell(_) => "Props::Cell",
             Self::Sdt(_) => "Props::Sdt",
             Self::Comment(..) => "Props::Comment",
-            Self::Picture(_) => "Props::Picture",
+            Self::Picture(..) => "Props::Picture",
             Self::Chart(..) => "Props::Chart",
             Self::SmartArt(_) => "Props::SmartArt",
             Self::ChartChild(..) => "Props::ChartChild",
@@ -592,7 +596,7 @@ const fn hex_color(value: HexColor) -> Color {
 /// theme, or the value with a `;themeColor=…;themeShade=…;themeTint=…`
 /// tail when a theme reference accompanies an explicit value or carries a
 /// transform.
-fn word_color<'a>(color: &direct::Color) -> NodeValue<'a> {
+pub(super) fn word_color<'a>(color: &direct::Color) -> NodeValue<'a> {
     let theme = color.theme.filter(|theme| *theme != Theme::None);
     let transformed = color.theme_shade.is_some() || color.theme_tint.is_some();
     match (theme, color.value) {
@@ -1042,6 +1046,11 @@ const R_EMPHASIS: usize = index_of(RUN_PROPS, "em");
 const R_BORDER: usize = index_of(RUN_PROPS, "bdr");
 const R_SPEC_VANISH: usize = index_of(RUN_PROPS, "specVanish");
 const R_SNAP_TO_GRID: usize = index_of(RUN_PROPS, "snapToGrid");
+const R_TEXT_OUTLINE: usize = index_of(RUN_PROPS, "textOutline");
+const R_TEXT_FILL: usize = index_of(RUN_PROPS, "textFill");
+const R_W14_SHADOW: usize = index_of(RUN_PROPS, "w14shadow");
+const R_W14_GLOW: usize = index_of(RUN_PROPS, "w14glow");
+const R_W14_REFLECTION: usize = index_of(RUN_PROPS, "w14reflection");
 
 pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>> {
     let fonts = props.fonts.as_ref();
@@ -1134,6 +1143,11 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
         R_BORDER => Character::Border.read(props),
         R_SPEC_VANISH => Character::SpecialVanish.read(props),
         R_SNAP_TO_GRID => Character::Grid.read(props),
+        R_TEXT_OUTLINE => Character::Effect(EffectKind::TextOutline).read(props),
+        R_TEXT_FILL => Character::Effect(EffectKind::TextFill).read(props),
+        R_W14_SHADOW => Character::Effect(EffectKind::Shadow).read(props),
+        R_W14_GLOW => Character::Effect(EffectKind::Glow).read(props),
+        R_W14_REFLECTION => Character::Effect(EffectKind::Reflection).read(props),
         _ => None,
     }
 }
@@ -1144,6 +1158,7 @@ pub(super) fn run<'a>(props: &direct::Run, index: usize) -> Option<NodeValue<'a>
 
 fn picture_value<'a>(
     picture: &litchi_docx::image::InlineImage,
+    link: Option<&str>,
     index: usize,
 ) -> Option<NodeValue<'a>> {
     const WIDTH: usize = index_of(super::spec::PICTURE_PROPS, "width");
@@ -1159,6 +1174,8 @@ fn picture_value<'a>(
         REL_ID => (!picture.r_embed().is_empty()).then(|| owned(picture.r_embed())),
         _ => match super::spec::PICTURE_PROPS.get(index)?.name {
             "anchor" => picture.floating_position().map(|_| NodeValue::Bool(true)),
+            "decorative" => picture.is_decorative().then_some(NodeValue::Bool(true)),
+            "link" => link.map(owned),
             "crop" => Some(NodeValue::Text(Cow::Owned(
                 picture
                     .crop()?

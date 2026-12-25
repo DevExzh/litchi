@@ -1701,6 +1701,7 @@ fn latex(equation: &xlsx::drawing::math::Equation) -> Option<String> {
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
     "table",
     "namedrange",
+    "pivottable",
     "sparkline",
     "comment",
     "hyperlink",

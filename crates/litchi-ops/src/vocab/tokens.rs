@@ -1920,6 +1920,7 @@ pub mod hyperlink {
 }
 
 pub mod level {
+    pub use super::Direction;
     pub use super::Justification;
     pub use super::NumFmt;
     pub use super::Suff;

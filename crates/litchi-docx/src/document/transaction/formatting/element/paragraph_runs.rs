@@ -34,6 +34,7 @@ impl Edit {
             let before = &self.projected.xml_bytes()[start..end];
             let inherited = &self.projected.paragraph_namespaces[position.get()];
             let mode = properties::CellText::Write {
+                part: self.projected.xml_bytes(),
                 paragraph,
                 run,
                 strict: matches!(self.projected.conformance, Conformance::Strict),
@@ -85,6 +86,7 @@ impl Edit {
     ) -> Result<&mut Self> {
         self.ensure_unmanaged("format_paragraph_runs")?;
         let mode = properties::CellText::Write {
+            part: self.projected.xml_bytes(),
             paragraph: &mut |_| {},
             run,
             strict: matches!(self.projected.conformance, Conformance::Strict),

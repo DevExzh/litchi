@@ -50,6 +50,27 @@ impl Edit<Package> {
         relationship_type: &str,
         target: &str,
     ) -> Result<String> {
+        self.stage_main_relationship(relationship_type, target, true)
+    }
+
+    /// Stage the relationship of a drawing's click link and return its new
+    /// identifier. A bookmark is an internal target, as Word writes it.
+    pub(super) fn stage_drawing_link(&mut self, target: &HyperlinkTarget) -> Result<String> {
+        let relationship_type = self.hyperlink_relationship()?;
+        match target {
+            HyperlinkTarget::Url(url) => self.stage_main_relationship(relationship_type, url, true),
+            HyperlinkTarget::Anchor(anchor) => {
+                self.stage_main_relationship(relationship_type, &format!("#{anchor}"), false)
+            },
+        }
+    }
+
+    fn stage_main_relationship(
+        &mut self,
+        relationship_type: &str,
+        target: &str,
+        external: bool,
+    ) -> Result<String> {
         let id = self.next_relationship_id()?;
         self.inner_mut()?.stage_graph_change(
             Arc::new(GraphChange {
@@ -57,7 +78,7 @@ impl Edit<Package> {
                     id: id.clone(),
                     relationship_type: relationship_type.to_owned(),
                     target: target.to_owned(),
-                    external: true,
+                    external,
                 }]),
                 parts: Arc::new([]),
                 replaced: Arc::new([]),

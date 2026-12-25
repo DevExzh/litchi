@@ -15,13 +15,13 @@
 //!
 //! Both owners take these edits: they change only the main document.
 
+mod breaks;
 pub(in crate::format::docx) mod field;
 pub(in crate::format::docx) mod forms;
 use crate::format::field_code::{FIELD_TYPES, picture, spaced};
 
 use litchi_core::selector::{Path, Predicate, Step as PathStep};
 use litchi_core::{FileFormat, Position};
-use litchi_docx::RunBreakType;
 use litchi_docx::document::ElementStep;
 use litchi_docx::properties::{TabKind, TabStop, Twips};
 
@@ -31,8 +31,8 @@ use super::super::spec::Kind;
 use super::super::write::{Commit, WorkEdit};
 use super::super::{Docx, DocxEditor};
 use super::{
-    BOOKMARK_REGISTRY, BREAK_REGISTRY, FIELD_REGISTRY, MarkSetter, MarkValue, TAB_REGISTRY,
-    TOC_REGISTRY, tab_kind, tab_leader, with_stop,
+    BOOKMARK_REGISTRY, FIELD_REGISTRY, MarkSetter, MarkValue, TAB_REGISTRY, TOC_REGISTRY, tab_kind,
+    tab_leader, with_stop,
 };
 use crate::error::{Code, Error, Result};
 use crate::new_node::NewNode;
@@ -485,10 +485,13 @@ impl Docx {
         }) {
             return self.set_field_marks(editor, nodes, props).map(Ok);
         }
+        if nodes.iter().all(|node| node.element_kind() == Kind::Break) {
+            return self.set_breaks(editor, nodes, props).map(Ok);
+        }
         if nodes.iter().any(|node| node.element_kind() != Kind::Tab) {
             return Err(error(
                 Code::UnsupportedCapability,
-                "tab stops, bookmarks, fields and tables of contents are set; breaks and text boxes are read-only here",
+                "tab stops, breaks, bookmarks, fields and tables of contents are set, one kind at a time; text boxes are read-only here",
             ));
         }
         // Admit on a scratch stop first, so a refused key stages nothing.
@@ -567,72 +570,7 @@ impl Docx {
                 Code::InternalError,
                 "a field mark reached the paragraph route",
             )),
-            NewMark::Break => {
-                let mut kind = RunBreakType::Page;
-                for (key, value) in node.props().iter() {
-                    let (_, entry) = BREAK_REGISTRY.resolve(key.as_str()).map_err(|error| {
-                        error
-                            .with_property_wire(key.as_str().to_owned())
-                            .with_format(FileFormat::Docx)
-                    })?;
-                    entry
-                        .prepare(Operation::Add, value, |_, value| {
-                            kind = match value {
-                                Some(Scalar::Token("column")) => RunBreakType::Column,
-                                Some(Scalar::Token("textWrapping" | "line")) => {
-                                    RunBreakType::TextWrapping
-                                },
-                                _ => RunBreakType::Page,
-                            };
-                            Ok(())
-                        })
-                        .map_err(|error| {
-                            error
-                                .with_property_wire(key.as_str().to_owned())
-                                .with_format(FileFormat::Docx)
-                        })?;
-                }
-                let Value::Paragraph { paragraph, .. } = &parent.value else {
-                    return Err(refusal("the break parent holds no paragraph"));
-                };
-                let locations = run_locations(self, paragraph)?;
-                let at = super::super::nested::sibling_position(
-                    self,
-                    parent,
-                    Kind::Run,
-                    locations.len(),
-                    node.placement(),
-                )?;
-                let direct = match at {
-                    None => None,
-                    Some(index) if index >= locations.len() => None,
-                    Some(index) => match locations.get(index).map(Vec::as_slice) {
-                        Some([ElementStep::Run(run)]) => Some(*run),
-                        _ => {
-                            return Err(refusal(
-                                "a break goes beside a direct run of the paragraph",
-                            ));
-                        },
-                    },
-                };
-                // The new break's ordinal: the breaks of the runs before it.
-                let before = super::breaks(&parent.value)?
-                    .iter()
-                    .filter(|(_, run)| at.is_none_or(|at| *run < at))
-                    .count();
-                self.owner().check_source()?;
-                let mut edit = WorkEdit::from(editor)?;
-                match &mut edit {
-                    WorkEdit::Eager(edit) => edit.insert_break_at(&path, direct, kind),
-                    WorkEdit::Source(edit) => edit.insert_break_at(&path, direct, kind),
-                }
-                .map_err(Error::from)?;
-                let commit = edit.commit(self)?;
-                Ok((
-                    commit,
-                    path_with(parent, Some((Kind::Break, Position::new(before)))),
-                ))
-            },
+            NewMark::Break => self.add_break(editor, parent, node),
         }
     }
 

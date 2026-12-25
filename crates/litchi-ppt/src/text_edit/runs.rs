@@ -284,6 +284,12 @@ impl TextRuns {
                 .any(|(_, level, format)| *level != 0 || format.masks() != 0)
     }
 
+    /// Whether the text has a ruler of its own.
+    #[must_use]
+    pub fn has_ruler(&self) -> bool {
+        self.ruler.is_some()
+    }
+
     /// Whether part of the text states a proofing language.
     #[must_use]
     pub fn has_languages(&self) -> bool {

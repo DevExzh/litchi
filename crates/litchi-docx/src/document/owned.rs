@@ -771,6 +771,20 @@ impl<P: Clone> Edit<P> {
             })
     }
 
+    /// Change the type of a break; see
+    /// [`super::raw::Tree::set_break_type_at`].
+    ///
+    /// # Errors
+    /// Returns a refusal for a missing run or break, or a resource-limit error.
+    pub fn set_break_type_at(
+        &mut self,
+        run: &super::ElementPath,
+        ordinal: Position,
+        kind: crate::RunBreakType,
+    ) -> Result<bool> {
+        self.inner_mut()?.set_break_type_at(run, ordinal, kind)
+    }
+
     /// Insert a paragraph into the body, a cell or a block content control.
     ///
     /// See [`super::raw::Tree::insert_paragraph_at`].
