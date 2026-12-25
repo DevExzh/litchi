@@ -614,7 +614,9 @@ fn resolve(doc: &mut Document, format: FileFormat) -> Check<Option<u16>> {
             (None, _) => Ok(Some(720)),
         }
     } else {
-        Ok(stop)
+        // Without a tab the distance has no effect. DOC always states one:
+        // Word's default, which the other formats leave out.
+        Ok(stop.filter(|n| *n != 720))
     }
 }
 
