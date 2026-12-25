@@ -710,6 +710,53 @@
           "set": true,
           "get": true
         },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "shadow": {
           "type": "string",
           "add": true,
@@ -1068,6 +1115,53 @@
           "set": true,
           "get": true
         },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "shadow": {
           "type": "string",
           "add": false,
@@ -1243,6 +1337,88 @@
         },
         "cropBottom": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "line": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineOpacity": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineCap": {
+          "type": "enum",
+          "values": [
+            "flat",
+            "round",
+            "square"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineJoin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lineDash": {
+          "type": "enum",
+          "values": [
+            "solid",
+            "dot",
+            "dash",
+            "lgDash",
+            "dashDot",
+            "lgDashDot",
+            "lgDashDotDot",
+            "sysDash",
+            "sysDot",
+            "sysDashDot",
+            "sysDashDotDot"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "headEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "tailEnd": {
+          "type": "enum",
+          "values": [
+            "none",
+            "triangle",
+            "stealth",
+            "diamond",
+            "oval",
+            "arrow"
+          ],
           "add": true,
           "set": true,
           "get": true

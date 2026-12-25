@@ -33,6 +33,12 @@ impl<'a> Properties<'a> {
             return super::parts::click_link(file, &click).map(|s| Value::Text(Cow::Owned(s)));
         }
         let style = self.style.get_or_init(|| Style::read(file, object, xml));
+        if index >= super::registry::OUTLINE_START {
+            let attr = super::graphic::OUTLINE
+                .get(index - super::registry::OUTLINE_START)?
+                .0;
+            return super::graphic::outline::read(file, style.graphic.as_ref()?, attr);
+        }
         if index >= CROP_START {
             return style.crop(index - CROP_START).map(Value::Text);
         }
@@ -43,6 +49,7 @@ impl<'a> Properties<'a> {
 // One style lookup and one clip parse per picture projection.
 #[derive(Default)]
 struct Style<'a> {
+    graphic: Option<litchi_odp::scene::parts::GraphicProperties<'a>>,
     opacity: Option<f64>,
     edges: Option<Box<[Cow<'a, str>; 4]>>,
 }
@@ -69,7 +76,11 @@ impl<'a> Style<'a> {
                 Cow::Owned(s) => super::crop::rectangle(&s)?.map(|s| Cow::Owned(s.to_owned())),
             }))
         });
-        Self { opacity, edges }
+        Self {
+            graphic: Some(style),
+            opacity,
+            edges,
+        }
     }
 
     fn crop(&self, index: usize) -> Option<Cow<'a, str>> {

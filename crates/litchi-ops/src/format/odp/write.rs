@@ -4,7 +4,7 @@
 //! the ODP write registry; the complete call becomes one list of leaf
 //! `scene::Change`s staged by `litchi_odp::edit::Edit::splice_scene` on one
 //! `Package::edit()` and published by its commit. Only the changed byte
-//! ranges of `content.xml` (and `meta.xml` for metadata) are rewritten;
+//! ranges of content, line resources and metadata are rewritten;
 //! every other byte and member keeps its source.
 
 mod admission;
@@ -369,7 +369,7 @@ pub(crate) fn plan_set(
 ) -> Result<Plan> {
     let mut plan = Plan::default();
     for node in nodes {
-        let values = admit(Some(node), node.element(), props, limits)?;
+        let values = admit(node.file(), Some(node), node.element(), props, limits)?;
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
@@ -844,7 +844,7 @@ pub(crate) fn add_with_limits(
     let scene = file.scene()?;
     match (parent.item(), kind.as_str()) {
         (Item::Presentation, "slide") => {
-            let values = admit(None, Kind::Slide, node.props(), limits)?;
+            let values = admit(file,None, Kind::Slide, node.props(), limits)?;
             let mut new_page = NewPage { name: values.name, ..Default::default() };
             if scene.pages().is_empty() {
                 new_page.master = file.masters()?.first().map(|master| master.name.clone());
@@ -872,7 +872,7 @@ pub(crate) fn add_with_limits(
                 .with_format(FileFormat::Odp)
                 .with_suggestion("add without a placement, then move the shape"));
             }
-            let values = admit(None, Kind::Shape, node.props(), limits)?;
+            let values = admit(file,None, Kind::Shape, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
             let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
                 Change::InsertTextBox { page: *page, text_box }
@@ -910,7 +910,7 @@ pub(crate) fn add_with_limits(
             let story = parent.own_story().ok_or_else(|| {
                 unsupported_target("this ODP element has no text story to add a paragraph to")
             })?;
-            let values = admit(None, Kind::Paragraph, node.props(), limits)?;
+            let values = admit(file,None, Kind::Paragraph, node.props(), limits)?;
             let text = values.text.unwrap_or_default();
             let count = scene
                 .story(&story)

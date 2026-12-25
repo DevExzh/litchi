@@ -3,6 +3,8 @@
 
 #[path = "odp_slide/links.rs"]
 mod links;
+#[path = "odp_slide/outline.rs"]
+mod outline;
 #[path = "odp_slide/paint.rs"]
 mod paint;
 #[path = "odp_slide/pictures.rs"]

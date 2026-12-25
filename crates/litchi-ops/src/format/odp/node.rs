@@ -842,7 +842,7 @@ impl<'a> Props<'a> {
                         object,
                     )
                 });
-                super::graphic::read(style.as_ref()?, attr)
+                super::graphic::outline::read(file, style.as_ref()?, attr)
             },
             PropValues::Object(object, _, file, _)
                 if self.kind == Kind::Connector && index >= super::spec::GROUP_PROPS.len() =>

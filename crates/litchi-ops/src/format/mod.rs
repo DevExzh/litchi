@@ -62,6 +62,8 @@ pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
 
+#[cfg(any(feature = "pptx", feature = "odp"))]
+mod outline;
 #[cfg(any(feature = "pptx", feature = "xlsx"))]
 mod paint;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "xlsx"))]

@@ -140,6 +140,25 @@ the connection but leaves that end of an existing line in place.
 On creation, an unresolved numeric site uses a facing edge for missing
 bounds. Explicit frame dimensions and flips take precedence.
 
+## Shape and picture outlines in ODP and FODP
+
+Use `line` (also accepted as `lineColor`) for an RGB color or `none`.
+For example, add a shape with `width=6cm`, `height=2cm`, `line=#2468AC`,
+`lineWidth=2pt` and `lineDash=dashDot`. The same properties work on
+existing shapes and pictures. Set `lineOpacity` from 0 to 1,
+`lineCap` to `flat`, `round` or `square`, and `lineJoin` to `round`,
+`bevel` or `miter`.
+
+`lineDash` accepts `solid`, `dot`, `dash`, `lgDash`, `dashDot`,
+`lgDashDot`, `lgDashDotDot`, `sysDash`, `sysDot`, `sysDashDot`
+and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
+`stealth`, `diamond`, `oval`, `arrow` or `none`. Impress displays markers
+on open paths. It stores the settings on closed shapes and picture
+frames without drawing arrowheads.
+
+Named dashes and markers need an `office:styles` section. A document
+without it can still use `lineDash=solid` or clear a marker with `none`.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or

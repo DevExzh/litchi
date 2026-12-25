@@ -20,6 +20,7 @@ fn points(length: Length) -> litchi_odf_common::value::Length {
 /// Resolve the element-specific entry before coercion so add and set share
 /// the same property handling for all drawing targets.
 pub(super) fn admit(
+    file: &super::Odp,
     target: Option<&Node<'_>>,
     kind: Kind,
     props: &Props<'_>,
@@ -37,6 +38,7 @@ pub(super) fn admit(
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
+    let mut outline = super::super::graphic::outline::Edit::default();
     let mut clear_time = false;
     let mut seen = 0_u128;
     for (key, value) in props.iter() {
@@ -229,14 +231,52 @@ pub(super) fn admit(
                             values.link = Some(s.to_owned());
                         }
                     },
-                    Setter::Graphic(key) => {
+                    Setter::Graphic(attr) => {
+                        use litchi_odf_common::drawing::GraphicAttribute as Attr;
                         let before = values.graphic.len();
-                        super::super::graphic::stage(
-                            &mut values.graphic,
-                            target,
-                            key,
-                            value.expect("graphic properties cannot be cleared"),
-                        )?;
+                        let line = matches!(
+                            attr,
+                            Attr::Stroke
+                                | Attr::StrokeWidth
+                                | Attr::StrokeOpacity
+                                | Attr::StrokeLineCap
+                                | Attr::StrokeLineJoin
+                                | Attr::StrokeDash
+                                | Attr::MarkerStart
+                                | Attr::MarkerEnd
+                        );
+                        let equal = if line && let Some(node) = target {
+                            values.reads_style = true;
+                            agrees(&mut current, node, index, value)?
+                        } else {
+                            false
+                        };
+                        if line {
+                            outline.record(key, attr, value, equal);
+                        }
+                        if equal {
+                            return Ok(());
+                        }
+                        if matches!(attr, Attr::StrokeDash | Attr::MarkerStart | Attr::MarkerEnd) {
+                            outline.stage(file, attr, value, &mut values.graphic)?;
+                        } else {
+                            super::super::graphic::stage(
+                                &mut values.graphic,
+                                target,
+                                attr,
+                                value.expect("graphic properties cannot be cleared"),
+                            )?;
+                        }
+                        if line
+                            && !file.scene()?.can_write_outline(
+                                file.content_xml()?,
+                                target.and_then(Node::object),
+                                &values.graphic[before..],
+                            )
+                        {
+                            return Err(style_refusal());
+                        }
+                        let key = attr;
                         if let Some(node) = target
                             && let Some(object) = node.object()
                         {
@@ -245,7 +285,6 @@ pub(super) fn admit(
                                 node.file().automatic_styles()?,
                                 object,
                             );
-                            use litchi_odf_common::drawing::GraphicAttribute as Attr;
                             if matches!(key, Attr::Fill | Attr::Opacity)
                                 && !node.scene().can_sync_paint(
                                     node.file().content_xml()?,
@@ -379,14 +418,15 @@ pub(super) fn admit(
                 Ok(())
             })
             .map_err(|error| {
-                let error = if entry.spec.name == "opacity" && percentage(value) {
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        "ODP opacity requires a fraction from zero to one",
-                    )
-                } else {
-                    error
-                };
+                let error =
+                    if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value) {
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "ODP opacity requires a fraction from zero to one",
+                        )
+                    } else {
+                        error
+                    };
                 error.with_format(FileFormat::Odp).with_property_wire(key)
             })?;
     }
@@ -430,6 +470,7 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
+    outline.finish(&mut values.graphic)?;
     if let Some(key) = crop_key {
         let before = values.graphic.len();
         crop.apply(target, &mut values.graphic)

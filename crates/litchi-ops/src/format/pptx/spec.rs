@@ -12,6 +12,7 @@
 //! Only keys the leaf answers are declared; the others are listed in
 //! [`SPEC`]'s gaps.
 
+use super::super::outline::{LINE_DASH, LINE_END};
 use super::properties::Properties;
 use crate::Code;
 use crate::node::spec::{ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec};
@@ -361,23 +362,6 @@ pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &
 
 pub(crate) use super::super::presentation_values::ALIGN;
 
-static LINE_DASH: Tokens = Tokens::new(
-    "stroke dash",
-    &[
-        "solid",
-        "dot",
-        "dash",
-        "lgDash",
-        "dashDot",
-        "lgDashDot",
-        "lgDashDotDot",
-        "sysDash",
-        "sysDot",
-        "sysDashDot",
-        "sysDashDotDot",
-    ],
-    &[("longdash", 3), ("longdashdot", 5)],
-);
 static LINE_CAP: Tokens = Tokens::new(
     "stroke cap",
     &["flat", "round", "square"],
@@ -389,11 +373,6 @@ static LINE_COMPOUND: Tokens = Tokens::new(
     &[],
 );
 static LINE_ALIGN: Tokens = Tokens::new("stroke alignment", &["ctr", "in"], &[]);
-static LINE_END: Tokens = Tokens::new(
-    "arrowhead",
-    &["none", "triangle", "stealth", "diamond", "oval", "arrow"],
-    &[],
-);
 static AUTO_FIT: Tokens = Tokens::new(
     "text autofit",
     &["none", "normal", "shape"],

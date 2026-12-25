@@ -1951,6 +1951,9 @@ pub mod perm_start {
 
 pub mod picture {
     pub use super::CompressionState;
+    pub use super::HeadEnd;
+    pub use super::LineCap;
+    pub use super::LineDash;
     pub use super::Type;
 }
 

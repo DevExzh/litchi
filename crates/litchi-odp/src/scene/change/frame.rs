@@ -137,8 +137,14 @@ impl Planner<'_> {
 // Keep the scene splice's checked XML intact while adding the image and
 // manifest entry. A frame can also refer to an existing image without a copy.
 pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Result<Vec<u8>> {
+    let mut resources = litchi_odf_common::drawing::resources::outline::Required::default();
     let mut pictures = Vec::new();
     for change in changes {
+        if let super::Change::SetGraphicProperties { properties, .. }
+        | super::Change::InsertStyledTextBox { properties, .. } = change
+        {
+            resources.include(properties);
+        }
         if let super::Change::InsertPicture {
             source: PictureSource::Embedded { path, bytes },
             ..
@@ -147,6 +153,7 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
             pictures.push((path.as_str(), bytes.as_slice()));
         }
     }
+    let bytes = resources.publish(bytes)?;
     if pictures.is_empty() {
         return Ok(bytes);
     }
@@ -155,7 +162,7 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
 }
 
 // The scene splice and metadata writers audit new XML fragments in these
-// parts. An image addition also splices the retained manifest.
+// parts, including new outline definitions. An image addition also splices the retained manifest.
 pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'static [&'static str] {
     use crate::content::Operation;
     for op in operations {
@@ -170,8 +177,13 @@ pub(crate) fn audited_parts(operations: &[crate::content::Operation]) -> &'stati
                 )
             })
         {
-            return &["content.xml", "meta.xml", "META-INF/manifest.xml"];
+            return &[
+                "content.xml",
+                "meta.xml",
+                "styles.xml",
+                "META-INF/manifest.xml",
+            ];
         }
     }
-    &["content.xml", "meta.xml"]
+    &["content.xml", "meta.xml", "styles.xml"]
 }

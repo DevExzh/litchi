@@ -337,7 +337,7 @@ static SLIDE: Properties<SLIDE_WRITE_COUNT, 0> = {
     entries[0].access = Access::SetAndAdd(Setter::Name);
     compact(entries, [])
 };
-static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
+static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
     let mut entries = text_entries::<SHAPE_WRITE_COUNT>(
         SHAPE_PROPS,
         SHAPE_WRITABLE,
@@ -367,11 +367,18 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 0> = {
         }
         i += 1;
     }
-    compact(entries, [])
+    compact(
+        entries,
+        [Alias {
+            name: "lineColor",
+            entry: super::spec::SHAPE_BASE.len() + super::graphic::LINE_START,
+        }],
+    )
 };
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
-const PICTURE_COUNT: usize = CROP_START + super::crop::KEYS.len() + 1;
-static PICTURE: Properties<PICTURE_COUNT, 4> = {
+pub(super) const OUTLINE_START: usize = CROP_START + super::crop::KEYS.len();
+const PICTURE_COUNT: usize = OUTLINE_START + super::graphic::OUTLINE.len() + 1;
+static PICTURE: Properties<PICTURE_COUNT, 5> = {
     let mut entries = write_entries::<PICTURE_COUNT>(FRAME_PROPS, GEOMETRY);
     entries[2].access = Access::Set(Setter::Alt);
     let mut i = 0;
@@ -400,9 +407,24 @@ static PICTURE: Properties<PICTURE_COUNT, 4> = {
         entries[CROP_START + i] = edge;
         i += 1;
     }
+    let mut i = 0;
+    while i < super::graphic::OUTLINE.len() {
+        let (attr, spec) = super::graphic::OUTLINE[i];
+        let mut entry = Entry::read(spec);
+        entry.access = Access::SetAndAdd(Setter::Graphic(attr));
+        if matches!(spec.ty, ValueType::Number) {
+            entry.constraint = Constraint::Number { min: 0., max: 1. };
+        }
+        entries[OUTLINE_START + i] = entry;
+        i += 1;
+    }
     compact(
         entries,
         [
+            Alias {
+                name: "lineColor",
+                entry: OUTLINE_START,
+            },
             Alias {
                 name: "crop.left",
                 entry: CROP_START + 1,

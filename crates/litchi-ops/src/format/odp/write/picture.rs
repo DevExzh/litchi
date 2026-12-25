@@ -57,7 +57,7 @@ pub(super) fn add(
             "pictures are appended to the slide",
         ));
     }
-    let values = admit(None, Kind::Picture, node.props(), limits)?;
+    let values = admit(file, None, Kind::Picture, node.props(), limits)?;
     let src = values.src.ok_or_else(|| {
         Error::new(Code::MissingProperty, "a picture needs a src").with_property_wire("src")
     })?;
