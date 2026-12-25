@@ -17,6 +17,7 @@
 mod lists;
 mod paragraph;
 mod settings;
+mod stories;
 mod story;
 mod styles;
 mod table;

@@ -50,11 +50,13 @@ mod layout;
 mod lists;
 mod pictures;
 mod properties;
+mod story;
 mod styles;
 pub(crate) use styles::StyleUsers;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;
+pub(crate) use story::{Splices, StorySlot, StoryText};
 
 /// Exact, deliberately narrow picture dependency closure shared with the
 /// ordinary body transaction. The wire blocks are accepted only after they
@@ -2013,6 +2015,17 @@ impl RevisionEditor {
     /// [`Self::cover_appended_text`] for several appended ranges at once,
     /// each run holding its range and its paragraph's properties.
     fn cover_appended_runs(&mut self, mut runs: Vec<PapxRun>) -> Result<()> {
+        self.write_appended_papx(&mut runs)?;
+        for run in runs {
+            let index = self
+                .papx
+                .partition_point(|existing| existing.start < run.start);
+            self.papx.insert(index, run);
+        }
+        Ok(())
+    }
+
+    fn write_appended_papx(&mut self, runs: &mut Vec<PapxRun>) -> Result<()> {
         runs.retain(|run| run.start < run.end);
         if runs.is_empty() {
             return Ok(());
@@ -2038,7 +2051,7 @@ impl RevisionEditor {
         if u32_at(fcs, pages * 4)? > runs[0].start {
             return Err(corrupted("appended text precedes the PAPX coverage"));
         }
-        let built = build_papx_pages(&runs)?;
+        let built = build_papx_pages(runs)?;
         let base = align512(self.word.len())?;
         self.word.resize(base, 0);
         let mut extended = fcs[..pages * 4].to_vec();
@@ -2054,14 +2067,7 @@ impl RevisionEditor {
         }
         extended.extend_from_slice(&end.to_le_bytes());
         extended.extend_from_slice(&numbers);
-        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)?;
-        for run in runs {
-            let index = self
-                .papx
-                .partition_point(|existing| existing.start < run.start);
-            self.papx.insert(index, run);
-        }
-        Ok(())
+        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)
     }
 
     /// Test-only: the PAPX grpprl of the run covering the character at `cp`,

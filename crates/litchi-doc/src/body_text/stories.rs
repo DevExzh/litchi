@@ -1,0 +1,578 @@
+//! Headers, footers and fields: text of any length in every story.
+
+use super::{CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
+use crate::parts::fields::FieldType;
+use crate::parts::headers::HeaderFooterType;
+use crate::sprm_operations::{
+    SPRM_C_F_OBJ, SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC,
+    SPRM_C_PIC_LOCATION,
+};
+use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
+use litchi_core::Position;
+
+/// `PlcfHdd` starts with six footnote and endnote separators and then has
+/// six stories for each section ([MS-DOC] 2.3.3).
+const SEPARATORS: usize = 6;
+const SECTION_STORIES: usize = 6;
+
+/// A field to insert: its instruction, its result and its lock.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FieldInsert {
+    /// The instruction, whose first word selects the field, as ` PAGE `.
+    pub instruction: String,
+    /// The result shown until the field is updated.
+    pub result: String,
+    /// Keep the result when fields are updated.
+    pub locked: bool,
+}
+
+impl FieldInsert {
+    /// An unlocked field.
+    #[must_use]
+    pub fn new(instruction: impl Into<String>, result: impl Into<String>) -> Self {
+        Self {
+            instruction: instruction.into(),
+            result: result.into(),
+            locked: false,
+        }
+    }
+}
+
+/// One paragraph for a header, a footer or a note: text, then an optional
+/// field, with the formatting of both and of the paragraph.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct StoryParagraph<'a> {
+    /// The text. A line feed is a line break.
+    pub text: &'a str,
+    /// A field after the text.
+    pub field: Option<&'a FieldInsert>,
+    /// Direct formatting of the text, the field and the paragraph mark.
+    pub characters: &'a [CharacterValue<'a>],
+    /// Direct paragraph formatting.
+    pub layout: &'a [ParagraphValue],
+}
+
+/// The place of a story within the six of its section.
+const fn slot(kind: HeaderFooterType) -> usize {
+    match kind {
+        HeaderFooterType::EvenPageHeader => 0,
+        HeaderFooterType::OddPageHeader => 1,
+        HeaderFooterType::EvenPageFooter => 2,
+        HeaderFooterType::OddPageFooter => 3,
+        HeaderFooterType::FirstPageHeader => 4,
+        HeaderFooterType::FirstPageFooter => 5,
+    }
+}
+
+/// Text as the story stores it: a line feed is a line break (0x0B).
+pub(super) fn stored(text: &str) -> Result<String> {
+    let text = text.replace('\n', "\u{b}");
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\u{b}'))
+    {
+        return Err(Error::Refused(
+            Refusal::ReplacementContainsStructuralContent,
+        ));
+    }
+    Ok(text)
+}
+
+/// The formatting of existing text for new text beside it.
+pub(super) fn plain(chpx: &[u8]) -> Result<Vec<u8>> {
+    super::properties::grpprl_without(
+        chpx,
+        &[
+            SPRM_C_F_SPEC,
+            SPRM_C_F_OBJ,
+            SPRM_C_F_OLE2,
+            SPRM_C_PIC_LOCATION,
+            SPRM_C_F_RMARK,
+            SPRM_C_F_RMARK_DEL,
+            crate::sprm_operations::SPRM_C_SYMBOL,
+        ],
+    )
+}
+
+impl StoryText {
+    /// A field with one formatting. The keyword gives the type of the field.
+    pub(super) fn field(&mut self, field: &FieldInsert, chpx: &[u8]) -> Result<()> {
+        let keyword = super::keyword_of(&field.instruction)
+            .ok_or(Error::Refused(Refusal::InvalidProperty))?;
+        // An unknown keyword is a reference to the bookmark of that name.
+        let kind = FieldType::from_keyword(&keyword)
+            .unwrap_or(FieldType::RefWithoutKeyword)
+            .as_u8();
+        let mark =
+            |out: &mut Self, mark, flags| out.field_mark(mark, flags, chpx).map_err(Error::Invalid);
+        mark(self, '\u{13}', kind)?;
+        self.text(&stored(&field.instruction)?, chpx);
+        mark(self, '\u{14}', 0xff)?;
+        self.text(&stored(&field.result)?, chpx);
+        // fHasSep, and fLocked for a locked field.
+        mark(self, '\u{15}', if field.locked { 0x90 } else { 0x80 })
+    }
+}
+
+impl Edit {
+    fn story_character_grpprl(
+        &self,
+        base: &[u8],
+        values: &[CharacterValue<'_>],
+    ) -> Result<Vec<u8>> {
+        let mut chpx = base.to_vec();
+        for &value in values {
+            let fragment = self.character_value_fragment(value)?;
+            chpx = super::properties::grpprl_without(&chpx, value.property().opcodes())?;
+            super::insert_character_fragment(&mut chpx, &fragment).map_err(Error::Invalid)?;
+        }
+        Ok(chpx)
+    }
+
+    fn story_paragraph(&self, content: &StoryParagraph<'_>, out: &mut StoryText) -> Result<()> {
+        let chpx = self.story_character_grpprl(&[], content.characters)?;
+        out.text(&stored(content.text)?, &chpx);
+        if let Some(field) = content.field {
+            out.field(field, &chpx)?;
+        }
+        let mut papx = vec![0, 0];
+        if !content.layout.is_empty() {
+            let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+            papx = Self::updated_layout(&papx, None, content.layout, &sheet)?;
+        }
+        out.paragraph(&chpx, &papx).map_err(Error::Invalid)
+    }
+
+    /// The bounds of the header document for `sections` sections, and
+    /// whether the document has one.
+    fn header_bounds(&self, sections: usize) -> Result<(Vec<u32>, bool)> {
+        let stories = SEPARATORS + sections * SECTION_STORIES;
+        let (start, end) = self
+            .editor
+            .story_range(StorySlot::Header as usize)
+            .map_err(Error::Invalid)?;
+        let mut cps = self
+            .editor
+            .story_bounds(StorySlot::Header)
+            .map_err(Error::Invalid)?;
+        if start == end {
+            return Ok((vec![0; stories + 2], false));
+        }
+        let malformed = || {
+            Error::Invalid(crate::package::Error::Corrupted(
+                "the header document has invalid story bounds".into(),
+            ))
+        };
+        if cps.len() < SEPARATORS + SECTION_STORIES + 2
+            || !(cps.len() - 2 - SEPARATORS).is_multiple_of(SECTION_STORIES)
+            || cps[cps.len() - 2].checked_add(1) != Some(end - start)
+        {
+            return Err(malformed());
+        }
+        // A section after the last group has no stories of its own yet.
+        while cps.len() < stories + 2 {
+            let at = cps.len() - 2;
+            cps.insert(at, cps[at]);
+        }
+        Ok((cps, true))
+    }
+
+    fn header_story(&self, section: Position, kind: HeaderFooterType) -> Result<HeaderStory> {
+        let sections = self.editor.sections().map_err(Error::Invalid)?.len().max(1);
+        if section.get() >= sections {
+            return Err(Error::Refused(Refusal::SectionNotFound));
+        }
+        let (cps, exists) = self.header_bounds(sections)?;
+        let part = SEPARATORS + section.get() * SECTION_STORIES + slot(kind);
+        let (origin, _) = self
+            .editor
+            .story_range(StorySlot::Header as usize)
+            .map_err(Error::Invalid)?;
+        let range = (origin + cps[part], origin + cps[part + 1]);
+        Ok(HeaderStory {
+            cps,
+            exists,
+            part,
+            range,
+        })
+    }
+
+    fn refuse_tracked(&self, start: u32, end: u32) -> Result<()> {
+        if start < end && super::text_revision_intersects(&self.editor, start, end)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        if let Some(&fib_index) = self.editor.unmodeled_length_dependencies().first() {
+            return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
+        }
+        Ok(())
+    }
+
+    /// Publish a changed editor as one operation, undone by the source.
+    pub(super) fn adopt_stories(
+        &mut self,
+        mut candidate: RevisionEditor,
+        work: Splices,
+        added: usize,
+    ) -> Result<()> {
+        candidate
+            .finish_splices(work)
+            .map_err(super::character_edit_error)?;
+        self.editor = candidate;
+        self.clear_index();
+        self.replacement_units = self.replacement_units.saturating_add(added);
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
+    fn put_header_text(
+        &mut self,
+        story: HeaderStory,
+        range: (u32, u32),
+        text: &StoryText,
+    ) -> Result<()> {
+        let added = text.len().map_err(Error::Invalid)? as usize;
+        self.ensure_replacement_capacity(added)?;
+        self.ensure_operation_capacity()?;
+        self.refuse_tracked(range.0, range.1)?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        let stories = story.cps.len();
+        RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, story.cps);
+        if !story.exists {
+            candidate
+                .create_headers(&mut work, stories)
+                .map_err(Error::Invalid)?;
+        }
+        candidate
+            .splice_story(&mut work, StorySlot::Header, story.part, range, text)
+            .and_then(|()| candidate.drop_empty_headers(&mut work))
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, added)
+    }
+
+    /// Give a section a header or footer of its own, and let the pages of
+    /// `kind` show theirs.
+    pub(crate) fn add_header_footer(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+        content: &StoryParagraph<'_>,
+    ) -> Result<()> {
+        let story = self.header_story(section, kind)?;
+        if story.range.0 != story.range.1 {
+            return Err(Error::Refused(Refusal::HeaderFooterExists));
+        }
+        let mut text = StoryText::default();
+        self.story_paragraph(content, &mut text)?;
+        // The mark that ends every story, outside its last paragraph.
+        text.paragraph(&[], &[0, 0]).map_err(Error::Invalid)?;
+        let range = story.range;
+        self.put_header_text(story, range, &text)?;
+        self.show_header_kind(section, kind)
+    }
+
+    /// Remove a section's own header or footer. The section then shows the
+    /// one of the section before it.
+    pub(crate) fn remove_header_footer(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+    ) -> Result<()> {
+        let story = self.own_story(section, kind)?;
+        let range = story.range;
+        self.put_header_text(story, range, &StoryText::default())
+    }
+
+    /// Show a section's own header or footer on the pages of another kind.
+    pub(crate) fn set_header_footer_kind(
+        &mut self,
+        section: Position,
+        kind: HeaderFooterType,
+        to: HeaderFooterType,
+    ) -> Result<()> {
+        let story = self.own_story(section, kind)?;
+        if kind == to {
+            return Ok(());
+        }
+        let target = self.header_story(section, to)?;
+        if target.range.0 != target.range.1 {
+            return Err(Error::Refused(Refusal::HeaderFooterExists));
+        }
+        self.ensure_operation_capacity()?;
+        let (start, end) = story.range;
+        self.refuse_tracked(start, end)?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        let mut cps = story.cps;
+        // The story keeps its text where the stories between are empty.
+        let (low, high) = (story.part.min(target.part), story.part.max(target.part));
+        let length = end - start;
+        if cps[high + 1] - cps[low] == length {
+            let (from, to) = (cps[low], cps[high + 1]);
+            for (i, cp) in cps.iter_mut().enumerate().skip(low).take(high + 2 - low) {
+                *cp = if i <= target.part { from } else { to };
+            }
+            RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, cps);
+        } else {
+            RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, cps);
+            let text = candidate.capture_story(start, end).map_err(anchored)?;
+            candidate
+                .splice_story(
+                    &mut work,
+                    StorySlot::Header,
+                    story.part,
+                    story.range,
+                    &StoryText::default(),
+                )
+                .map_err(anchored)?;
+            let mut at = target.range.0;
+            if target.part > story.part {
+                at -= length;
+            }
+            candidate
+                .splice_story(&mut work, StorySlot::Header, target.part, (at, at), &text)
+                .map_err(anchored)?;
+        }
+        self.adopt_stories(candidate, work, 0)?;
+        self.show_header_kind(section, to)
+    }
+
+    fn own_story(&self, section: Position, kind: HeaderFooterType) -> Result<HeaderStory> {
+        let story = self.header_story(section, kind)?;
+        if story.range.0 == story.range.1 {
+            return Err(Error::Refused(Refusal::TargetNotFound));
+        }
+        Ok(story)
+    }
+
+    /// The first pages and even pages show headers of their own only when
+    /// the section or the document says so.
+    fn show_header_kind(&mut self, section: Position, kind: HeaderFooterType) -> Result<()> {
+        match kind {
+            HeaderFooterType::FirstPageHeader | HeaderFooterType::FirstPageFooter => {
+                self.set_section_values(section, &[super::SectionValue::TitlePage(true)])
+            },
+            HeaderFooterType::EvenPageHeader | HeaderFooterType::EvenPageFooter => self
+                .set_document_settings(crate::package::edit::DocumentSettings {
+                    facing_pages: Some(true),
+                    ..Default::default()
+                }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The story of `cp` that can change its length, and the part of the
+    /// story (a header, a note) that holds the CP.
+    fn story_at(&self, cp: u32) -> Result<(StorySlot, usize)> {
+        for slot in [
+            StorySlot::Main,
+            StorySlot::Footnote,
+            StorySlot::Header,
+            StorySlot::Endnote,
+        ] {
+            let (start, end) = self
+                .editor
+                .story_range(slot as usize)
+                .map_err(Error::Invalid)?;
+            if start <= cp && cp < end {
+                let cps = self.editor.story_bounds(slot).map_err(Error::Invalid)?;
+                let part = cps.partition_point(|&bound| bound <= cp - start);
+                return Ok((slot, part.saturating_sub(1)));
+            }
+        }
+        Err(Error::Refused(Refusal::TargetNotFound))
+    }
+
+    fn splice(&mut self, range: (u32, u32), text: &StoryText) -> Result<()> {
+        let (slot, part) = self.story_at(range.0)?;
+        let added = text.len().map_err(Error::Invalid)? as usize;
+        self.ensure_replacement_capacity(added)?;
+        self.ensure_operation_capacity()?;
+        self.refuse_tracked(range.0, range.1.max(range.0 + 1))?;
+        let mut candidate = self.editor.clone();
+        let mut work = Splices::default();
+        candidate
+            .splice_story(&mut work, slot, part, range, text)
+            .map_err(anchored)?;
+        self.adopt_stories(candidate, work, added)
+    }
+
+    /// The formatting new text at `at` continues: that of the ordinary
+    /// text before it in its paragraph, else of the text after it.
+    fn formatting_at(&self, at: u32) -> Result<Vec<u8>> {
+        let previous = at.checked_sub(1).filter(|&cp| {
+            self.editor
+                .decode_text_range(cp, at)
+                .is_ok_and(|text| !super::has_structural_content(&text))
+                && !self
+                    .editor
+                    .has_special_character_format(cp, at)
+                    .unwrap_or(true)
+        });
+        let cp = previous.unwrap_or(at);
+        plain(&self.editor.character_grpprl_at(cp).unwrap_or_default())
+    }
+
+    /// Replace text inside one paragraph of the main story, a note, a
+    /// header or a footer. The new text has the formatting of the old.
+    pub(crate) fn replace_story_text(&mut self, start: u32, end: u32, text: &str) -> Result<()> {
+        let chpx = if start < end {
+            plain(
+                &self
+                    .editor
+                    .character_grpprl_at(start)
+                    .map_err(Error::Invalid)?,
+            )?
+        } else {
+            self.formatting_at(start)?
+        };
+        let mut content = StoryText::default();
+        content.text(&stored(text)?, &chpx);
+        self.splice((start, end), &content)
+    }
+
+    /// Stage one direct character property on text of a header, a footer or
+    /// a note, paragraph marks and field characters included.
+    pub(crate) fn format_story_text(
+        &mut self,
+        start: u32,
+        end: u32,
+        value: CharacterValue<'_>,
+    ) -> Result<()> {
+        let dependency = Error::Refused(Refusal::FormattingDependency);
+        let (slot, _) = self.story_at(start)?;
+        let (_, limit) = self
+            .editor
+            .story_range(slot as usize)
+            .map_err(Error::Invalid)?;
+        if slot == StorySlot::Main || start >= end || end > limit {
+            return Err(dependency);
+        }
+        self.refuse_tracked(start, end)?;
+        let mut fragment = self.character_value_fragment(value)?;
+        let ops = value.property().opcodes();
+        if matches!(value, CharacterValue::Color(None)) {
+            fragment.extend(ops[0].to_le_bytes());
+            fragment.push(0);
+        }
+        let ranges = self
+            .editor
+            .formatted_ranges(start, end)
+            .map_err(Error::Invalid)?;
+        let mut changed = false;
+        for (start, end) in ranges {
+            let same = self
+                .editor
+                .uniform_character_sprms(start, end, ops)
+                .map_err(Error::Invalid)?;
+            if same.as_deref() == Some(&fragment) {
+                continue;
+            }
+            if !self
+                .editor
+                .owns_story_text(start, end, limit)
+                .map_err(Error::Invalid)?
+            {
+                return Err(dependency);
+            }
+            self.editor
+                .stage_character_sprms(start, end, ops, &fragment, true)
+                .map_err(super::character_edit_error)?;
+            changed = true;
+        }
+        if changed {
+            self.ensure_operation_capacity()?;
+            self.auxiliary_changed = true;
+            self.auxiliary_operations += 1;
+        }
+        Ok(())
+    }
+
+    /// Set direct paragraph formatting of a paragraph of a header, a footer
+    /// or a note, from its first character to its mark.
+    pub(crate) fn set_story_layout(
+        &mut self,
+        start: u32,
+        mark: u32,
+        values: &[ParagraphValue],
+    ) -> Result<()> {
+        let dependency = Error::Refused(Refusal::ParagraphLayoutDependency);
+        self.story_at(start)?;
+        if super::text_revision_intersects(&self.editor, start, mark + 1)? {
+            return Err(Error::Refused(Refusal::TrackedText));
+        }
+        let before = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
+        let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
+        let after = Self::updated_layout(&before, None, values, &sheet)?;
+        if after == before {
+            return Ok(());
+        }
+        self.ensure_operation_capacity()?;
+        let mut spans = Vec::new();
+        if after.len() > super::properties::MAX_PAPX_BYTES
+            || !self
+                .editor
+                .plan_paragraph_layout(0, start, mark, &mut Vec::new(), &mut spans)
+                .map_err(Error::Invalid)?
+        {
+            return Err(dependency);
+        }
+        let changes = spans
+            .iter()
+            .map(|&(start, begin, limit, _)| (start, begin, limit, after.as_slice()))
+            .collect::<Vec<_>>();
+        if !self
+            .editor
+            .write_layouts(&changes, &[], None)
+            .map_err(Error::Invalid)?
+        {
+            return Err(dependency);
+        }
+        self.auxiliary_operations += 1;
+        self.auxiliary_changed = true;
+        Ok(())
+    }
+
+    /// Insert a field before `at`, a CP of the main story, a note, a header
+    /// or a footer that is outside other fields.
+    pub(crate) fn insert_field(
+        &mut self,
+        at: u32,
+        field: &FieldInsert,
+        values: &[CharacterValue<'_>],
+    ) -> Result<()> {
+        let (slot, _) = self.story_at(at)?;
+        if self
+            .editor
+            .is_inside_field(slot, at)
+            .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::ComplexField));
+        }
+        let chpx = self.story_character_grpprl(&self.formatting_at(at)?, values)?;
+        let mut content = StoryText::default();
+        content.field(field, &chpx)?;
+        self.splice((at, at), &content)
+    }
+}
+
+struct HeaderStory {
+    cps: Vec<u32>,
+    exists: bool,
+    part: usize,
+    range: (u32, u32),
+}
+
+fn anchored(error: crate::package::Error) -> Error {
+    match error {
+        crate::package::Error::Corrupted(message)
+            if message.contains("anchored") || message.contains("drawing") =>
+        {
+            Error::Refused(Refusal::AnchoredContent)
+        },
+        other => Error::Invalid(other),
+    }
+}

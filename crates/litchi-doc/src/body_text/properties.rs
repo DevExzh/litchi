@@ -16,6 +16,7 @@ pub use table::TableValue;
 
 use litchi_core::Position;
 pub(crate) use paragraph::Layouts;
+pub(super) use paragraph::MAX_PAPX_BYTES;
 pub use paragraph::ParagraphValue;
 
 use super::{

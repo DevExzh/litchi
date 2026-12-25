@@ -543,7 +543,12 @@ impl RevisionEditor {
         Ok(())
     }
 
-    fn cp_table_mut(&mut self, index: usize, record_size: usize, terminal: u32) -> &mut CpTable {
+    pub(super) fn cp_table_mut(
+        &mut self,
+        index: usize,
+        record_size: usize,
+        terminal: u32,
+    ) -> &mut CpTable {
         let _ = record_size;
         if let Some(position) = self.cp_tables.iter().position(|table| table.index == index) {
             return &mut self.cp_tables[position];
@@ -570,7 +575,7 @@ pub(super) fn split_papx(runs: &mut Vec<PapxRun>, fc: u32) {
 
 /// Insert one marker into a PLCF, before the first entry at or after `cp`;
 /// the terminal CP stays last.
-fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
+pub(super) fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
     let entries = table.cps.len().saturating_sub(1);
     let index = table.cps[..entries].partition_point(|existing| *existing < cp);
     if table.cps.last().is_some_and(|terminal| *terminal < cp) {
@@ -583,7 +588,12 @@ fn insert_entry(table: &mut CpTable, cp: u32, record: &[u8]) -> Result<()> {
 }
 
 /// Remove every entry of a PLCF whose CP lies in `start..end`.
-fn remove_entries(table: &mut CpTable, start: u32, end: u32, record_size: usize) -> Result<()> {
+pub(super) fn remove_entries(
+    table: &mut CpTable,
+    start: u32,
+    end: u32,
+    record_size: usize,
+) -> Result<()> {
     let entries = table.cps.len().saturating_sub(1);
     if table.records.len() != entries * record_size {
         return Err(corrupted("PLCF records disagree with its CPs"));

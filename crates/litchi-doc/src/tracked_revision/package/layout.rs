@@ -79,6 +79,14 @@ impl RevisionEditor {
     }
 
     pub(crate) fn can_format_story_run(&self, start: u32, end: u32, limit: u32) -> Result<bool> {
+        // A note or cell uses an exact snapshot for undo. The CHPX splice
+        // transforms each stored group separately, even for a single reader run.
+        Ok(self.owns_story_text(start, end, limit)?
+            && !self.has_special_character_format(start, end)?)
+    }
+
+    /// Whether no other text shares the stored characters of `start..end`.
+    pub(crate) fn owns_story_text(&self, start: u32, end: u32, limit: u32) -> Result<bool> {
         if u16_at(&self.word, 2)? < 0x00C1
             || u16_at(&self.word, 10)? & 0x8100 != 0
             || self.section_bounds == SectionBounds::InvalidSource
@@ -110,9 +118,7 @@ impl RevisionEditor {
         if self.section_bounds == SectionBounds::Unchecked {
             super::properties::validate_section_streams(&self.word, &self.table)?;
         }
-        // A note or cell uses an exact snapshot for undo. The CHPX splice
-        // transforms each stored group separately, even for a single reader run.
-        Ok(!self.has_special_character_format(start, end)?)
+        Ok(true)
     }
 
     /// A PAPX boundary inside a piece is interpreted as a paragraph end
@@ -238,7 +244,8 @@ impl RevisionEditor {
     ) -> Result<bool> {
         if pieces.is_empty() {
             self.check_layout_bounds()?;
-            let Some(range) = self.private_text_range(start, start + 1)? else {
+            let limit = self.pieces.last().map_or(0, |p| p.end);
+            let Some(range) = self.private_range_in_story(start, start + 1, limit)? else {
                 return Ok(false);
             };
             *pieces = range.pieces;
