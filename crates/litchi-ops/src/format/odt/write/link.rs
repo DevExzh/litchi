@@ -52,7 +52,7 @@ pub(crate) fn loses(link: LeafNode<'_>) -> bool {
 /// The new hyperlink with `text` and the staged properties. An anchor is a
 /// target in this document.
 pub(super) fn new(staged: Staged, text: String, props: &Props<'_>) -> Result<LeafNew> {
-    let mut link = NewLink::default();
+    let mut link = Box::<NewLink>::default();
     let (mut url, mut anchor) = (None, None);
     for (attribute, value) in staged.attributes {
         match attribute {
@@ -86,5 +86,5 @@ pub(super) fn new(staged: Staged, text: String, props: &Props<'_>) -> Result<Lea
     };
     link.text = text;
     link.properties = staged.text_properties;
-    Ok(LeafNew::Link(Box::new(link)))
+    Ok(LeafNew::Link(link))
 }

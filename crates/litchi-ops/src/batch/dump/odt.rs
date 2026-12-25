@@ -211,7 +211,7 @@ pub(super) fn single_text_run(out: &mut Out, paragraph: &Node<'_>, path: &str) -
     } else {
         let text = super::text(paragraph)?;
         if !text.is_empty() {
-            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), super::break_lines(&text));
         }
     }
     out.add(path, ElementKind::Run, props);
@@ -258,7 +258,7 @@ pub(super) fn plain_link(
     out.add(
         path,
         ElementKind::Run,
-        Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+        Props::new().with(crate::Key::wire("text"), super::break_lines(text)),
     );
     true
 }

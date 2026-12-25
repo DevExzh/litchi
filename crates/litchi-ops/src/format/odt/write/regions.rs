@@ -35,12 +35,22 @@ fn field_name(field: &TextField<'_>) -> Option<&'static str> {
 }
 
 /// The formatting that a header or footer can differ in.
-fn story_keys() -> impl Iterator<Item = story::Key> {
-    [0, 1, 2, 4, 5, 6, 12, 13, 14, 15, 16, 17]
-        .into_iter()
-        .map(story::Key::Character)
-        .chain([story::Key::Align, story::Key::Direction])
-}
+static STORY_KEYS: [story::Key; 14] = [
+    story::Key::Character(0),
+    story::Key::Character(1),
+    story::Key::Character(2),
+    story::Key::Character(4),
+    story::Key::Character(5),
+    story::Key::Character(6),
+    story::Key::Character(12),
+    story::Key::Character(13),
+    story::Key::Character(14),
+    story::Key::Character(15),
+    story::Key::Character(16),
+    story::Key::Character(17),
+    story::Key::Align,
+    story::Key::Direction,
+];
 
 /// Whether a paragraph uses a named style, which a new region does not.
 fn named(region: Region<'_>) -> bool {
@@ -52,6 +62,7 @@ fn named(region: Region<'_>) -> bool {
     })
 }
 
+#[inline(never)]
 pub(in crate::format::odt) fn value(
     region: Region<'_>,
     shared: &story::Shared<'_>,
@@ -69,6 +80,7 @@ pub(in crate::format::odt) fn value(
 }
 
 /// The styles that format the text of `region`.
+#[inline(never)]
 pub(in crate::format::odt) fn shared(region: Region<'_>) -> story::Shared<'_> {
     story::Shared::of(&mut region.formatting_nodes().into_iter().flatten())
 }
@@ -166,9 +178,7 @@ pub(super) fn stage(
     }
     if let Some(r) = source {
         if let Some(key) = names[3..10].iter().flatten().next()
-            && [":change-", ":tracked-changes", ":table", ":list>"]
-                .iter()
-                .any(|name| r.xml().contains(name))
+            && r.has_foreign_formatting()
         {
             return Err(unsupported(key));
         }
@@ -295,7 +305,7 @@ impl Node<'_> {
             let mut trailing = None;
             if let Some(field) = region.trailing_field()
                 && let Some(token) = field_name(&field)
-                && let result = field.text().replace('\n', "\u{b}")
+                && let result = crate::batch::break_lines(&field.text())
                 && text.ends_with(&result)
             {
                 text.truncate(text.len() - result.len());
@@ -306,7 +316,7 @@ impl Node<'_> {
             // The keys leave out the underline and the values of single scripts.
             omitted |= !region.has_plain_markup(trailing.as_ref())
                 || named(region)
-                || styles.loses(&mut story_keys())
+                || styles.loses(&mut STORY_KEYS.iter().copied())
                 || [2, 13, 14].iter().any(|slot| {
                     !matches!(
                         styles.value(story::Key::Character(*slot)),

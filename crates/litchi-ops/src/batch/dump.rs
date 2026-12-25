@@ -1646,7 +1646,7 @@ fn paragraph(
         let mut props = out.props(node, ElementKind::Paragraph, Command::Set, excluded)?;
         props = settings(out, props);
         if let Some(text) = text {
-            props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            props.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.set(path, props);
     } else {
@@ -1665,7 +1665,7 @@ fn paragraph(
         let mut add = out.known_styles(node, add, &doc.styles);
         let rest = settings(out, rest);
         if let Some(text) = text {
-            add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+            add.push(crate::Key::wire("text"), break_lines(&text));
         }
         out.add(parent, ElementKind::Paragraph, add);
         if doc.paragraph_sets {
@@ -1742,7 +1742,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
                 }
                 if !text.is_empty() {
                     // v2: a soft line break inside a run is `\v`.
-                    add.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+                    add.push(crate::Key::wire("text"), break_lines(&text));
                 }
                 out.add(path, kind, add);
                 if kind == ElementKind::Run {
@@ -1787,7 +1787,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             out.add(
                 path,
                 ElementKind::Run,
-                Props::new().with(crate::Key::wire("text"), text.replace('\n', "\u{b}")),
+                Props::new().with(crate::Key::wire("text"), break_lines(&text)),
             );
         }
     }
@@ -2562,4 +2562,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         out.set(&path, props);
     }
     Ok(())
+}
+
+/// `text` with its line breaks as U+000B, the form that commands take.
+#[inline(never)]
+pub(crate) fn break_lines(text: &str) -> String {
+    text.replace('\n', "\u{b}")
 }

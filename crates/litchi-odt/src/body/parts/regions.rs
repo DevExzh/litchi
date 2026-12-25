@@ -1,19 +1,26 @@
 //! The automatic styles used on master pages belong to the styles part.
 use super::{Body, PartsView, Region};
-use crate::body::{Kind, Node, NodeId};
+use crate::body::{Kind, Node, NodeId, xml};
 use std::ops::Range;
 
 impl Body<'_> {
     /// Whether the styles part might contain a header or footer.
     #[must_use]
     pub fn has_regions(self) -> bool {
-        [":header", ":footer"].iter().any(|local| {
-            self.styles.split(local).skip(1).any(|tail| {
-                tail.starts_with(['>', '/', ' ', '\t', '\n', '\r'])
-                    || tail.starts_with("-left")
-                    || tail.starts_with("-first")
-            })
-        })
+        // `:header-style` in a page layout does not make a header.
+        for name in [b":header", b":footer"] {
+            let mut rest = self.styles.as_bytes();
+            while let Some(at) = find(rest, name) {
+                rest = &rest[at + name.len()..];
+                if matches!(rest, [b'>' | b'/' | b' ' | b'\t' | b'\n' | b'\r', ..])
+                    || rest.starts_with(b"-left")
+                    || rest.starts_with(b"-first")
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 }
 
@@ -34,6 +41,28 @@ impl<'a> PartsView<'a> {
     }
 }
 
+#[inline(never)]
+fn find(xml: &[u8], name: &[u8]) -> Option<usize> {
+    memchr::memmem::find(xml, name)
+}
+
+/// The node at `index` when it formats text outside of the nested content that
+/// ends at `until`.
+#[inline(never)]
+fn formatting_node<'a>(body: Body<'a>, index: usize, until: &mut usize) -> Option<Node<'a>> {
+    let node = body.node(NodeId(index as u32))?;
+    if node.range().start < *until {
+        return None;
+    }
+    match node.kind() {
+        Kind::Paragraph | Kind::Heading | Kind::Span | Kind::Hyperlink => Some(node),
+        _ => {
+            *until = node.range().end;
+            None
+        },
+    }
+}
+
 impl<'a> Region<'a> {
     /// Direct paragraphs and their styled runs, in order. A nested frame,
     /// table, note or annotation owns its text independently.
@@ -44,19 +73,17 @@ impl<'a> Region<'a> {
         let first = nodes.partition_point(|n| n.start < span.open_end);
         let end = nodes.partition_point(|n| n.start < span.close_start);
         let mut until = 0;
-        Some((first..end).filter_map(move |index| {
-            let node = body.node(NodeId(index as u32))?;
-            if node.range().start < until {
-                return None;
-            }
-            match node.kind() {
-                Kind::Paragraph | Kind::Heading | Kind::Span | Kind::Hyperlink => Some(node),
-                _ => {
-                    until = node.range().end;
-                    None
-                },
-            }
-        }))
+        Some((first..end).filter_map(move |index| formatting_node(body, index, &mut until)))
+    }
+
+    /// Whether the region holds tracked changes, tables or lists, whose own
+    /// formatting an update of its paragraphs would not reach.
+    #[must_use]
+    pub fn has_foreign_formatting(self) -> bool {
+        let names: [&[u8]; 4] = [b":change-", b":tracked-changes", b":table", b":list>"];
+        names
+            .iter()
+            .any(|name| find(self.xml().as_bytes(), name).is_some())
     }
 
     /// The text with a line feed between paragraphs and U+000B for each line
@@ -77,13 +104,9 @@ impl<'a> Region<'a> {
             if index > 0 {
                 out.push('\n');
             }
-            out.push_str(&node.text()?.replace('\n', "\u{b}"));
+            out.push_str(&xml::spell_breaks(&node.text()?, '\n', "\u{b}"));
         }
-        let letters = |text: &str| text.bytes().filter(|b| !matches!(b, b'\n' | 0xb)).count();
-        Ok(if letters(&out) == letters(&whole) {
-            out
-        } else {
-            whole
-        })
+        // Both spell a paragraph end and a line break as one byte.
+        Ok(if out.len() == whole.len() { out } else { whole })
     }
 }

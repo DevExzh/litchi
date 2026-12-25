@@ -81,7 +81,7 @@ pub(in crate::batch::dump) fn mark(
             out.skip(node);
             return Ok(());
         }
-        props.push(crate::Key::wire("text"), text.replace('\n', "\u{b}"));
+        props.push(crate::Key::wire("text"), super::super::break_lines(&text));
         if story::note_loses(leaf) {
             warn(
                 out,

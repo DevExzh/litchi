@@ -82,7 +82,7 @@ impl BodyEdits {
         if let Some(text) = &update.text {
             const FIELD: &str = "header or footer";
             if index.is_none() && text.contains('\u{b}') {
-                xml::check_text(&text.replace('\u{b}', "\n"), FIELD)?;
+                xml::check_text(&xml::spell_breaks(text, '\u{b}', "\n"), FIELD)?;
             } else {
                 xml::check_text(text, FIELD)?;
             }
@@ -96,7 +96,6 @@ impl BodyEdits {
         let stories = parts.stories().ok_or_else(unavailable)?;
         let prefixes = stories.prefixes();
         let s = prefixes.prefix(Ns::Style);
-        let t = prefixes.prefix(Ns::Text);
         let styles = self.region_styles.get_or_insert_with(Box::default);
         let formatted = !update.character.is_empty() || !update.paragraph.is_empty();
         let style = |styles: &mut StyleAllocator, base: Option<&str>, block: bool| {
@@ -126,7 +125,10 @@ impl BodyEdits {
         if old.is_none_or(|r| r.kind() != kind) {
             let master = old.map_or(0, Region::master_index);
             let mut primary = false;
-            let empty = format!("<{s}:{role}><{t}:p/></{s}:{role}>");
+            let mut empty = String::new();
+            prefixes.tag(&mut empty, "<", Ns::Style, role, ">");
+            prefixes.tag(&mut empty, "<", Ns::Text, "p", "/>");
+            prefixes.tag(&mut empty, "</", Ns::Style, role, ">");
             for other in parts
                 .regions()
                 .filter(|r| r.master_index() == master && Some(r.index()) != index)
@@ -151,30 +153,33 @@ impl BodyEdits {
             }
         }
         let Some(region) = old else {
-            let mut new = format!("{prefix}<{s}:{name}>");
+            let mut new = prefix;
+            prefixes.tag(&mut new, "<", Ns::Style, name, ">");
             let derived = if formatted {
                 Some(style(styles, None, true)?)
             } else {
                 None
             };
             for line in update.text.as_deref().unwrap_or_default().split('\n') {
-                let line = line.replace('\u{b}', "\n");
+                let line = xml::spell_breaks(line, '\u{b}', "\n");
                 render_paragraph(&mut new, prefixes, derived.as_deref(), &line);
             }
             if let Some(field) = update.field {
                 if !FIELDS.contains(&field) {
                     return Err(unavailable());
                 }
-                let tag = format!("<{t}:{field}/>");
+                // Open the last paragraph again: it ends the text so far.
                 if new.ends_with("/>") {
                     new.truncate(new.len() - 2);
-                    new.push_str(&format!(">{tag}</{t}:p>"));
+                    new.push('>');
                 } else {
-                    let at = new.rfind("</").ok_or_else(unavailable)?;
-                    new.insert_str(at, &tag);
+                    let end = "</:p>".len() + prefixes.prefix(Ns::Text).len();
+                    new.truncate(new.len() - end);
                 }
+                prefixes.tag(&mut new, "<", Ns::Text, field, "/>");
+                prefixes.tag(&mut new, "</", Ns::Text, "p", ">");
             }
-            new.push_str(&format!("</{s}:{name}>"));
+            prefixes.tag(&mut new, "</", Ns::Style, name, ">");
             let (tag, at) = if let Some((tag, at)) = parts.first_master() {
                 let at = parts
                     .regions()
@@ -253,12 +258,10 @@ impl BodyEdits {
                 paragraph.replace_range(..end, &rewritten);
             }
             if tag.ends_with("/>") {
-                splice(
-                    splices,
-                    span,
-                    format!("{}{paragraph}</{s}:{name}>", open_form(&open)),
-                    false,
-                );
+                let mut whole = open_form(&open);
+                whole.push_str(&paragraph);
+                prefixes.tag(&mut whole, "</", Ns::Style, name, ">");
+                splice(splices, span, whole, false);
                 return Ok(());
             }
             splice(splices, content.clone(), paragraph, false);
@@ -286,12 +289,9 @@ impl BodyEdits {
                 !tag.ends_with("/>"),
             );
             if !tag.ends_with("/>") {
-                splice(
-                    splices,
-                    content.end..span.end,
-                    format!("</{s}:{name}>"),
-                    false,
-                );
+                let mut end = String::new();
+                prefixes.tag(&mut end, "</", Ns::Style, name, ">");
+                splice(splices, content.end..span.end, end, false);
             }
         }
         Ok(())

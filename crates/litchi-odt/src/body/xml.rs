@@ -245,6 +245,12 @@ impl Prefixes {
     }
 }
 
+/// `text` with the line breaks spelled `to`.
+#[inline(never)]
+pub(super) fn spell_breaks(text: &str, from: char, to: &str) -> String {
+    text.replace(from, to)
+}
+
 /// The offset just past the `>` closing the tag that starts at `start`.
 #[inline(never)]
 pub(crate) fn tag_end(bytes: &[u8], start: usize) -> Option<usize> {
