@@ -171,10 +171,9 @@ pub(super) fn rows<'a>(
             boundary
         } else {
             let mut end = row + 1;
-            if this_row
-                .iter()
-                .all(|c| c.value == Value::Blank && c.formula.is_none())
-            {
+            let plain =
+                |c: &Cell| c.value == Value::Blank && c.formula.is_none() && !model.notes.at(c);
+            if this_row.iter().all(plain) {
                 // Identically styled stored blanks are also row runs. Stop at
                 // changes to the row properties or the active merged ranges.
                 let stop = bounds.peek().copied().unwrap_or(u32::MAX);
@@ -184,9 +183,7 @@ pub(super) fn rows<'a>(
                     let offset = sheet.cells.len() - cells.len();
                     let (candidate_runs, remaining) =
                         runs.split_at(runs.partition_point(|(i, _)| *i < offset + n));
-                    if !candidate
-                        .iter()
-                        .all(|c| c.value == Value::Blank && c.formula.is_none())
+                    if !candidate.iter().all(plain)
                         || !blank_columns(candidate, candidate_runs, offset)
                             .eq(blank_columns(this_row, this_runs, start))
                     {
@@ -489,13 +486,17 @@ fn row_cells(
                 range.map_or(u32::MAX, |r| r.first_column)
             };
             let mut run = 1;
-            if cell.formula.is_none() && model.prepared_formula(cell).is_none() {
+            if cell.formula.is_none()
+                && model.prepared_formula(cell).is_none()
+                && !model.notes.at(cell)
+            {
                 for c in &cells[1..] {
                     if c.column >= end
                         || c.column != col + run
                         || c.xf != cell.xf
                         || c.formula.is_some()
                         || model.prepared_formula(c).is_some()
+                        || model.notes.at(c)
                         || !model.equal_values(&cell.value, &c.value)
                     {
                         break;
@@ -512,7 +513,9 @@ fn row_cells(
                 repeat: run,
                 column_default,
             };
+            let start = out.len();
             model.write(out, cell, layout, rec)?;
+            model.notes.write(out, start, cell, covered);
             cells = &cells[run as usize..];
             col += run;
         } else if let Some(r) = anchor {

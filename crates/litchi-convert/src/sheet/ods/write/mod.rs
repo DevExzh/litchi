@@ -4,6 +4,7 @@
 mod audit;
 mod cells;
 mod names;
+mod notes;
 mod numfmt;
 mod settings;
 mod styles;
@@ -140,14 +141,7 @@ fn content(
     let calculation = format!(
         r#"<table:calculation-settings table:case-sensitive="false" table:automatic-find-labels="false" table:use-regular-expressions="false" table:use-wildcards="true"><table:null-date table:date-value="{epoch}"/></table:calculation-settings>"#
     );
-    let model = |sheet| cells::Cells {
-        book,
-        iso_dates,
-        styles,
-        sheet,
-        storage: storage.get(sheet),
-        runs: storage.get(sheet).map_or(&[], |b| b.blanks.as_slice()),
-    };
+    let blanks = |sheet: usize| storage.get(sheet).map_or(&[][..], |b| b.blanks.as_slice());
     let envelope = |start: &str, end: &str| {
         GeneratedXmlEnvelope::try_new_with_prelude(start.as_bytes(), end.as_bytes())
             .map_err(|e| pkg.error(litchi_odf_common::core::PackageWriterError::Core(e)))
@@ -155,7 +149,18 @@ fn content(
     if let [sheet] = book.sheets.as_slice()
         && book.names.is_empty()
     {
-        let model = model(0);
+        let notes = notes::Notes::new(sheet);
+        let (sheet, runs) = notes.grid(sheet, blanks(0));
+        let sheet = &*sheet;
+        let model = cells::Cells {
+            book,
+            iso_dates,
+            styles,
+            sheet: 0,
+            storage: storage.first(),
+            runs: &runs,
+            notes,
+        };
         let columns = table::columns(sheet, styles, model.runs);
         prefix.push_str(&calculation);
         prefix.push_str(&table::opening(&model, sheet, &columns));
@@ -183,7 +188,18 @@ fn content(
         if let Some(xml) = calculations.take() {
             send(sink, &xml)?;
         } else if let Some((index, sheet)) = tables.next() {
-            table::write_table(model(index), sheet, rec, |xml| send(sink, xml))?;
+            let notes = notes::Notes::new(sheet);
+            let (sheet, runs) = notes.grid(sheet, blanks(index));
+            let model = cells::Cells {
+                book,
+                iso_dates,
+                styles,
+                sheet: index,
+                storage: storage.get(index),
+                runs: &runs,
+                notes,
+            };
+            table::write_table(model, &sheet, rec, |xml| send(sink, xml))?;
         } else if !names.is_empty() {
             send(sink, &names)?;
             names.clear();
@@ -264,10 +280,10 @@ fn losses(
     }
     for (sheet, s) in book.sheets.iter().enumerate() {
         let loc = Location::Sheet { sheet };
+        rec.converted(Category::Comments, s.comments.len() as u64);
         let v = &s.view;
         for (present, cat) in [
             (!s.hyperlinks.is_empty(), Category::Hyperlinks),
-            (!s.comments.is_empty(), Category::Comments),
             (
                 !s.conditional_formats.is_empty(),
                 Category::ConditionalFormatting,
