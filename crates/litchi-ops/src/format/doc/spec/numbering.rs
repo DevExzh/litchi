@@ -16,63 +16,48 @@ const fn seed(name: &'static str, ty: ValueType) -> PropSpec {
     prop(name, ty, ADD_ONLY)
 }
 
-macro_rules! numbering_props {
-    ($($level:literal)*) => {
-        // Both elements accept the keys of the levels. One table holds the
-        // keys only a definition has, the shared ones and those only an
-        // instance has, so that each element takes its part of it.
-        static NUMBERING_KEYS: &[PropSpec] = &[
-            ID,
-            prop("type", ValueType::Token(&MULTI_LEVEL_TYPE), READ_SET_ADD),
-            prop("name", ValueType::Text, READ_SET_ADD),
-            seed("format", ValueType::Text),
-            seed("text", ValueType::Text),
-            seed("start", ValueType::Int),
-            seed("indent", ValueType::Int),
-            $(
-                seed(concat!("level", $level, ".format"), ValueType::Text),
-                seed(concat!("level", $level, ".text"), ValueType::Text),
-                seed(concat!("level", $level, ".start"), ValueType::Int),
-                seed(concat!("level", $level, ".indent"), ValueType::Int),
-                seed(concat!("level", $level, ".hanging"), ValueType::Int),
-                seed(concat!("level", $level, ".justification"), ValueType::Token(&LEVEL_JUSTIFICATION)),
-                seed(concat!("level", $level, ".suff"), ValueType::Token(&LEVEL_SUFFIX)),
-                seed(concat!("level", $level, ".font"), ValueType::Text),
-                seed(concat!("level", $level, ".size"), ValueType::Length(LengthSpec::FONT_SIZE)),
-                seed(concat!("level", $level, ".color"), ValueType::Color(ColorContext::Word)),
-                seed(concat!("level", $level, ".bold"), ValueType::Bool),
-                seed(concat!("level", $level, ".italic"), ValueType::Bool),
-            )*
-            seed("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-            seed("name", ValueType::Text),
-            seed("continue", ValueType::Bool),
-            ID,
-            prop("abstractNumId", ValueType::Int, READ_SET_ADD),
-            $(prop(concat!("startOverride.", $level), ValueType::Int, READ_ADD),)*
-        ];
-    };
-}
-numbering_props!(0 1 2 3 4 5 6 7 8);
-
-/// The number of keys that only a definition has.
-const DEFINITION_KEYS: usize = 3;
-/// The number of readable keys of an instance, which are its last ones.
-const INSTANCE_KEYS: usize = 11;
-const INSTANCE_START: usize = NUMBERING_KEYS.len() - INSTANCE_KEYS;
+/// A level's number alignment (`LVLF.jc`).
+pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
+    "level justification",
+    &["left", "center", "right"],
+    &[("end", 2), ("start", 0)],
+);
 
 /// A list definition (`LSTF`). Its `id` is the native index, a raw
-/// identity. The other keys describe the levels of a new definition.
-pub(crate) static ABSTRACT_NUM_PROPS: &[PropSpec] = NUMBERING_KEYS.split_at(INSTANCE_START - 3).0;
-
-/// The keys of a definition that `get` reads.
-pub(crate) static ABSTRACT_NUM_READ: &[PropSpec] = NUMBERING_KEYS.split_at(DEFINITION_KEYS).0;
+/// identity. The keys after the name describe the levels of a new one, as
+/// the shared `level<N>.*` keys do.
+pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
+    ID,
+    prop("type", ValueType::Token(&MULTI_LEVEL_TYPE), READ_SET_ADD),
+    prop("name", ValueType::Text, READ_SET_ADD),
+    seed("format", ValueType::Text),
+    seed("text", ValueType::Text),
+    seed("start", ValueType::Int),
+    seed("indent", ValueType::Int),
+];
 
 /// A list instance (`LFO`): the definition it uses and its start overrides.
 /// A new instance can also describe a definition of its own.
-pub(crate) static NUM_PROPS: &[PropSpec] = NUMBERING_KEYS.split_at(DEFINITION_KEYS).1;
-
-/// The keys of an instance that `get` reads.
-pub(crate) static NUM_READ: &[PropSpec] = NUMBERING_KEYS.split_at(INSTANCE_START).1;
+pub(crate) const NUM_PROPS: &[PropSpec] = &[
+    ID,
+    prop("abstractNumId", ValueType::Int, READ_SET_ADD),
+    prop("startOverride.0", ValueType::Int, READ_ADD),
+    prop("startOverride.1", ValueType::Int, READ_ADD),
+    prop("startOverride.2", ValueType::Int, READ_ADD),
+    prop("startOverride.3", ValueType::Int, READ_ADD),
+    prop("startOverride.4", ValueType::Int, READ_ADD),
+    prop("startOverride.5", ValueType::Int, READ_ADD),
+    prop("startOverride.6", ValueType::Int, READ_ADD),
+    prop("startOverride.7", ValueType::Int, READ_ADD),
+    prop("startOverride.8", ValueType::Int, READ_ADD),
+    seed("start", ValueType::Int),
+    seed("continue", ValueType::Bool),
+    seed("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
+    seed("name", ValueType::Text),
+    seed("format", ValueType::Text),
+    seed("text", ValueType::Text),
+    seed("indent", ValueType::Int),
+];
 
 /// A list level (`LVL`), in the DOCX level order.
 pub(crate) static LEVEL_PROPS: &[PropSpec] = &[

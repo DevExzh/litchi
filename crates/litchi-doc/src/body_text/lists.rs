@@ -89,7 +89,8 @@ impl ListDefinition {
 /// Current list tables during a set of consecutive edits. Only the finished
 /// tables are appended to the document.
 pub struct ListEdits<'a> {
-    edit: &'a mut Edit,
+    /// The document, unless the edits only check what a document accepts.
+    edit: Option<&'a mut Edit>,
     records: ListRecords,
     fonts: Fonts,
     changes: usize,
@@ -102,7 +103,7 @@ impl Edit {
             records: (self.editor.list_records())
                 .map_err(|_error| Error::Refused(Refusal::ParagraphLayoutDependency))?,
             fonts: Fonts::new(self)?,
-            edit: self,
+            edit: Some(self),
             changes: 0,
             property: None,
         })
@@ -110,6 +111,21 @@ impl Edit {
 }
 
 impl ListEdits<'_> {
+    /// Edits of a document without lists, which nothing stores. They show
+    /// what a new document accepts.
+    ///
+    /// # Errors
+    /// Returns an error if the empty tables cannot be read.
+    pub fn detached() -> Result<Self> {
+        Ok(Self {
+            edit: None,
+            records: ListRecords::parse(&[], &[], &[], None).map_err(Error::Invalid)?,
+            fonts: Fonts::detached(),
+            changes: 0,
+            property: None,
+        })
+    }
+
     /// Number of list definitions, earlier changes included.
     #[must_use]
     pub fn definitions(&self) -> usize {
@@ -257,7 +273,7 @@ impl ListEdits<'_> {
                 self.property = Some(property.wire_name());
                 INVALID
             };
-            let fragment = (self.fonts.fragment(self.edit, &format, value)).map_err(&mut refuse)?;
+            let fragment = (self.fonts.fragment(&format, value)).map_err(&mut refuse)?;
             if let Some(fragment) = fragment {
                 replace(&mut format, property.opcodes(), &fragment, None).map_err(&mut refuse)?;
             }
@@ -295,7 +311,7 @@ impl ListEdits<'_> {
                 return Err(INVALID);
             }
         }
-        self.admit()?;
+        self.admit(1)?;
         let mut changed = false;
         if let Some(stored) = self.records.definitions.get_mut(index) {
             if *stored != definition.0 {
@@ -337,7 +353,7 @@ impl ListEdits<'_> {
         if !starts.iter().all(valid) {
             return Err(INVALID);
         }
-        self.admit()?;
+        self.admit(1)?;
         let index = (self.records.push_instance(definition, starts)).map_err(Error::Invalid)?;
         self.changes += 1;
         Ok(index)
@@ -361,17 +377,24 @@ impl ListEdits<'_> {
         if deep && self.records.definitions[definition].simple() {
             return Err(INVALID);
         }
-        self.admit()?;
+        self.admit(1)?;
         self.records.instances[instance].head[..4].copy_from_slice(&id.to_le_bytes());
         self.changes += 1;
         Ok(true)
     }
 
-    fn admit(&self) -> Result<()> {
+    /// Check that the document accepts `operations` more changes.
+    ///
+    /// # Errors
+    /// Refuses changes over the operation limit of the document.
+    pub fn admit(&self, operations: usize) -> Result<()> {
+        let Some(edit) = &self.edit else {
+            return Ok(());
+        };
         let fonts = usize::from(self.fonts.pending());
         let observed =
-            self.edit.changes.len() + self.edit.auxiliary_operations + self.changes + fonts + 1;
-        let limit = self.edit.source.transaction_limits.operations;
+            edit.changes.len() + edit.auxiliary_operations + self.changes + fonts + operations;
+        let limit = edit.source.transaction_limits.operations;
         if observed > limit {
             return Err(Error::Refused(Refusal::OperationLimit { observed, limit }));
         }
@@ -383,14 +406,13 @@ impl ListEdits<'_> {
     /// # Errors
     /// Refuses a malformed or protected document.
     pub fn finish(self) -> Result<()> {
-        if self.changes != 0 {
-            self.fonts.publish(self.edit)?;
-            self.edit
-                .editor
-                .publish_lists(&self.records)
-                .map_err(Error::Invalid)?;
-            self.edit.auxiliary_changed = true;
-            self.edit.auxiliary_operations += self.changes;
+        if self.changes != 0
+            && let Some(edit) = self.edit
+        {
+            self.fonts.publish(edit)?;
+            (edit.editor.publish_lists(&self.records)).map_err(Error::Invalid)?;
+            edit.auxiliary_changed = true;
+            edit.auxiliary_operations += self.changes;
         }
         Ok(())
     }

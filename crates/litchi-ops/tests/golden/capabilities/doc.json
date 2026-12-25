@@ -3132,7 +3132,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3214,7 +3216,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3296,7 +3300,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3378,7 +3384,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3460,7 +3468,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3542,7 +3552,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3624,7 +3636,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3706,7 +3720,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3788,7 +3804,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -3861,6 +3879,95 @@
         ]
       },
       "properties": {
+        "abstractNumId": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "startOverride.0": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.1": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.2": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.3": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.4": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.5": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.6": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.7": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "startOverride.8": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "continue": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "hybridMultilevel",
+            "multilevel",
+            "singleLevel"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "format": {
           "type": "string",
           "add": true,
@@ -3869,12 +3976,6 @@
         },
         "text": {
           "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "start": {
-          "type": "int",
           "add": true,
           "set": false,
           "get": false
@@ -3920,7 +4021,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4002,7 +4105,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4084,7 +4189,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4166,7 +4273,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4248,7 +4357,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4330,7 +4441,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4412,7 +4525,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4494,7 +4609,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4576,7 +4693,9 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
           "add": true,
           "set": false,
@@ -4622,89 +4741,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "type": {
-          "type": "enum",
-          "values": [
-            "hybridMultilevel",
-            "multilevel",
-            "singleLevel"
-          ],
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "name": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "continue": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "abstractNumId": {
-          "type": "int",
-          "add": true,
-          "set": true,
-          "get": true
-        },
-        "startOverride.0": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.1": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.2": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.3": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.4": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.5": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.6": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.7": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
-        },
-        "startOverride.8": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": true
         }
       },
       "predicates": {

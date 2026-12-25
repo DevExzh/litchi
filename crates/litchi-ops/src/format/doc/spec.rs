@@ -396,23 +396,7 @@ pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
     &[],
 );
 
-/// A list definition's kind (`LSTF.fSimpleList`, `LSTF.fHybrid`).
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
-
-/// A level's number alignment (`LVLF.jc`).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
-    "level justification",
-    &["left", "center", "right"],
-    &[("end", 2), ("start", 0)],
-);
-
-/// The character after a level's number (`LVLF.ixchFollow`).
-pub(crate) static LEVEL_SUFFIX: Tokens =
-    Tokens::new("level suffix", &["tab", "space", "nothing"], &[("none", 2)]);
+pub(crate) use crate::format::word::numbering::{LEVEL_SUFFIX, MULTI_LEVEL_TYPE};
 
 /// A tab stop's alignment (`TBD.jc`), under the `ST_TabJc` spelling.
 pub(crate) static TAB_VAL: Tokens = Tokens::new(
@@ -498,7 +482,7 @@ pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
 mod numbering;
 pub(crate) use numbering::{
-    ABSTRACT_NUM_PROPS, ABSTRACT_NUM_READ, LEVEL_PROPS, NUM_PROPS, NUM_READ, NUMBERING_PROPS,
+    ABSTRACT_NUM_PROPS, LEVEL_JUSTIFICATION, LEVEL_PROPS, NUM_PROPS, NUMBERING_PROPS,
 };
 
 /// A `HYPERLINK` field: its instruction switches, then the formatting of

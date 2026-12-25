@@ -568,10 +568,10 @@ impl<'f> Node<'f> {
                 )
             },
             Item::AbstractNum(at) => (
-                spec::ABSTRACT_NUM_READ,
+                spec::ABSTRACT_NUM_PROPS,
                 NodeProps::AbstractNum { doc, at: *at },
             ),
-            Item::Num(at) => (spec::NUM_READ, NodeProps::Num { doc, at: *at }),
+            Item::Num(at) => (spec::NUM_PROPS, NodeProps::Num { doc, at: *at }),
             Item::Level {
                 definition,
                 level,

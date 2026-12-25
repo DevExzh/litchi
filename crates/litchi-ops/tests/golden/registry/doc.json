@@ -3161,6 +3161,9 @@
         },
         "level0.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3173,18 +3176,30 @@
         },
         "level0.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level0.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level0.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3194,12 +3209,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3220,6 +3233,9 @@
         },
         "level0.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3252,6 +3268,9 @@
         },
         "level1.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3264,18 +3283,30 @@
         },
         "level1.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level1.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level1.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3285,12 +3316,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3311,6 +3340,9 @@
         },
         "level1.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3343,6 +3375,9 @@
         },
         "level2.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3355,18 +3390,30 @@
         },
         "level2.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level2.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level2.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3376,12 +3423,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3402,6 +3447,9 @@
         },
         "level2.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3434,6 +3482,9 @@
         },
         "level3.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3446,18 +3497,30 @@
         },
         "level3.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level3.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level3.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3467,12 +3530,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3493,6 +3554,9 @@
         },
         "level3.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3525,6 +3589,9 @@
         },
         "level4.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3537,18 +3604,30 @@
         },
         "level4.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level4.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level4.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3558,12 +3637,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3584,6 +3661,9 @@
         },
         "level4.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3616,6 +3696,9 @@
         },
         "level5.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3628,18 +3711,30 @@
         },
         "level5.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level5.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level5.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3649,12 +3744,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3675,6 +3768,9 @@
         },
         "level5.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3707,6 +3803,9 @@
         },
         "level6.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3719,18 +3818,30 @@
         },
         "level6.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level6.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level6.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3740,12 +3851,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3766,6 +3875,9 @@
         },
         "level6.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3798,6 +3910,9 @@
         },
         "level7.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3810,18 +3925,30 @@
         },
         "level7.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level7.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level7.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3831,12 +3958,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3857,6 +3982,9 @@
         },
         "level7.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3889,6 +4017,9 @@
         },
         "level8.format": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3901,18 +4032,30 @@
         },
         "level8.start": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level8.indent": {
           "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
         },
         "level8.hanging": {
           "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
           "add": true,
           "set": false,
           "get": false
@@ -3922,12 +4065,10 @@
           "values": [
             "left",
             "center",
-            "right"
+            "right",
+            "start",
+            "end"
           ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
           "add": true,
           "set": false,
           "get": false
@@ -3948,6 +4089,9 @@
         },
         "level8.font": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": false
@@ -4004,877 +4148,6 @@
         ]
       },
       "properties": {
-        "format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level0.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level1.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level2.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level3.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level4.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level5.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level6.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level7.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.format": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.text": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.start": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.indent": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.hanging": {
-          "type": "int",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.justification": {
-          "type": "enum",
-          "values": [
-            "left",
-            "center",
-            "right"
-          ],
-          "valueAliases": {
-            "end": "right",
-            "start": "left"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.suff": {
-          "type": "enum",
-          "values": [
-            "tab",
-            "space",
-            "nothing"
-          ],
-          "valueAliases": {
-            "none": "nothing"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.font": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.size": {
-          "type": "font-size",
-          "unit": "pt",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.color": {
-          "type": "color",
-          "colorContext": "word",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.bold": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "level8.italic": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "type": {
-          "type": "enum",
-          "values": [
-            "hybridMultilevel",
-            "multilevel",
-            "singleLevel"
-          ],
-          "valueAliases": {
-            "hybrid": "hybridMultilevel",
-            "multi": "multilevel",
-            "single": "singleLevel"
-          },
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "name": {
-          "type": "string",
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "continue": {
-          "type": "bool",
-          "add": true,
-          "set": false,
-          "get": false
-        },
         "abstractNumId": {
           "type": "int",
           "add": true,
@@ -4934,6 +4207,1021 @@
           "add": true,
           "set": false,
           "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "continue": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "hybridMultilevel",
+            "multilevel",
+            "singleLevel"
+          ],
+          "valueAliases": {
+            "hybrid": "hybridMultilevel",
+            "multi": "multilevel",
+            "single": "singleLevel"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "format": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "indent": {
+          "type": "int",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level0.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level1.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level2.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level3.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level4.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level5.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level6.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level7.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.format": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.start": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 32767
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.indent": {
+          "type": "int",
+          "constraint": {
+            "min": -31680,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.hanging": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 31680
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.justification": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "start",
+            "end"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.suff": {
+          "type": "enum",
+          "values": [
+            "tab",
+            "space",
+            "nothing"
+          ],
+          "valueAliases": {
+            "none": "nothing"
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.font": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "level8.italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

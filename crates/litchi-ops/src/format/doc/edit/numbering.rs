@@ -6,6 +6,7 @@ use super::super::{Doc, Nav, WriteCommit, marks_write, node::Item, parts, spec};
 use super::{Assignment, conflict, run, skipping};
 use crate::batch::{BatchItem, DocListChange as ListChange, DocSkip as Skip};
 use crate::error::{Code, Error, Result};
+use crate::format::word::numbering::LEVEL_SEEDS;
 use crate::node::spec::PropSpec;
 use crate::props::{Key, PropValue, Props};
 use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
@@ -34,12 +35,21 @@ impl Target {
         )
     }
 
-    fn keys(self) -> &'static [PropSpec] {
-        match self {
-            Self::AddInstance | Self::Instance(_) => spec::NUM_PROPS,
-            Self::AddDefinition | Self::Definition(_) => spec::ABSTRACT_NUM_PROPS,
-            Self::AddLevel(_) | Self::Level(..) => spec::LEVEL_PROPS,
-        }
+    /// The property `key` if this command can write it.
+    fn property(self, key: &str) -> Option<&'static PropSpec> {
+        let (own, seeds) = match self {
+            Self::AddInstance | Self::Instance(_) => (spec::NUM_PROPS, LEVEL_SEEDS),
+            Self::AddDefinition | Self::Definition(_) => (spec::ABSTRACT_NUM_PROPS, LEVEL_SEEDS),
+            Self::AddLevel(_) | Self::Level(..) => (spec::LEVEL_PROPS, &[][..]),
+        };
+        (own.iter().chain(seeds)).find(|spec| {
+            spec.name.eq_ignore_ascii_case(key)
+                && if self.adds() {
+                    spec.access.add
+                } else {
+                    spec.access.set
+                }
+        })
     }
 
     /// The element of `kind` that is added below `parent`.
@@ -63,85 +73,100 @@ fn unsupported(key: &str, reason: &str) -> Error {
     run::unsupported(key, reason)
 }
 
-/// The settings of one level, each with the key the caller used.
-#[derive(Default)]
-struct Level<'a> {
-    update: ListLevelUpdate<'a>,
-    formatting: Props<'a>,
-    keys: Vec<(&'static str, &'a str)>,
+/// The settings of one level in the order of [`spec::LEVEL_PROPS`], each with
+/// the key the caller used.
+#[derive(Clone, Copy, Default)]
+struct Level<'a>([Option<(&'a str, &'a PropValue<'a>)>; spec::LEVEL_PROPS.len()]);
+
+/// The place of a level setting, which a `level<N>.*` key or the native
+/// editor can call by another name.
+fn field(name: &str) -> Option<usize> {
+    let name = match name {
+        "text" => "lvlText",
+        "font.latin" => "font",
+        name => name,
+    };
+    spec::LEVEL_PROPS.iter().position(|spec| spec.name == name)
 }
 
 impl<'a> Level<'a> {
-    fn has(&self, field: &str) -> bool {
-        self.keys.iter().any(|(name, _)| *name == field)
-    }
-
-    /// Record `field`, named as a key of [`spec::LEVEL_PROPS`].
-    fn set(&mut self, field: &'static str, key: &'a str, value: &'a PropValue<'_>) -> Result<()> {
-        let update = &mut self.update;
-        match field {
-            "start" => update.start = Some(integer(value, key, 0, 32_767)? as u16),
-            "format" => update.format = Some(number_format(value, key)?),
-            "text" => {
-                let text = value.as_text();
-                update.text = Some(
-                    text.ok_or_else(|| marks_write::invalid("a list text must be text", key))?,
-                );
-            },
-            "justification" => {
-                update.alignment = Some(match token(value, &spec::LEVEL_JUSTIFICATION, key)? {
-                    "left" => ListAlignment::Left,
-                    "center" => ListAlignment::Center,
-                    _ => ListAlignment::Right,
-                });
-            },
-            "suff" => {
-                update.follow = Some(match token(value, &spec::LEVEL_SUFFIX, key)? {
-                    "tab" => ListFollowCharacter::Tab,
-                    "space" => ListFollowCharacter::Space,
-                    _ => ListFollowCharacter::Nothing,
-                });
-            },
-            "lvlRestart" => update.restart = Some(integer(value, key, 0, 9)? as u8),
-            "isLgl" => update.legal = Some(marks_write::boolean(value, key)?),
-            "indent" => update.indent = Some(integer(value, key, -31_680, 31_680)? as i16),
-            "hanging" => update.hanging = Some(integer(value, key, 0, 31_680)? as i16),
-            _ => self.formatting.push(Key::wire(field), value.reborrow()),
+    /// Keep a setting unless the level already has it.
+    fn set(&mut self, name: &str, key: &'a str, value: &'a PropValue<'a>) {
+        if let Some(slot) = field(name).and_then(|index| self.0.get_mut(index)) {
+            slot.get_or_insert((key, value));
         }
-        self.keys.push((field, key));
-        Ok(())
-    }
-
-    /// The key that set `field`, or the first one of the level.
-    fn key(&self, field: Option<&str>) -> &'a str {
-        let field = field.map(|f| if f == "font.latin" { "font" } else { f });
-        (self.keys.iter())
-            .find(|(name, _)| Some(*name) == field)
-            .or(self.keys.first())
-            .map_or("ilvl", |(_, key)| key)
     }
 
     fn apply(
-        mut self,
+        &self,
         group: &mut ListEdits<'_>,
         definition: &mut ListDefinition,
         level: u8,
+        format: Option<(NumberFormat, &'a str)>,
     ) -> Result<()> {
-        let formatting = Assignment::parse(&self.formatting, false).map_err(|error| {
-            let key = self.key(error.property().as_ref().map(|key| key.as_str()));
+        // The key that set the field `name`, or else another one.
+        let key_of = |name: Option<&str>| {
+            (name.and_then(field))
+                .and_then(|index| self.0[index])
+                .map(|(key, _)| key)
+                .or(format.map(|(_, key)| key))
+                .or_else(|| self.0.iter().flatten().next().map(|(key, _)| *key))
+                .unwrap_or("ilvl")
+        };
+        let mut update = ListLevelUpdate {
+            format: format.map(|(format, _)| format),
+            ..Default::default()
+        };
+        let mut formatting = Props::new();
+        for (spec, slot) in spec::LEVEL_PROPS.iter().zip(&self.0) {
+            let Some((key, value)) = *slot else {
+                continue;
+            };
+            let number = |min, max| integer(value, key, min, max);
+            match spec.name {
+                "start" => update.start = Some(number(0, 32_767)? as u16),
+                "format" => update.format = Some(number_format(value, key)?),
+                "lvlText" => {
+                    update.text =
+                        Some(value.as_text().ok_or_else(|| {
+                            marks_write::invalid("a list text must be text", key)
+                        })?);
+                },
+                "justification" => {
+                    update.alignment = Some(match token(value, &spec::LEVEL_JUSTIFICATION, key)? {
+                        "left" => ListAlignment::Left,
+                        "center" => ListAlignment::Center,
+                        _ => ListAlignment::Right,
+                    });
+                },
+                "suff" => {
+                    update.follow = Some(match token(value, &spec::LEVEL_SUFFIX, key)? {
+                        "tab" => ListFollowCharacter::Tab,
+                        "space" => ListFollowCharacter::Space,
+                        _ => ListFollowCharacter::Nothing,
+                    });
+                },
+                "lvlRestart" => update.restart = Some(number(0, 9)? as u8),
+                "isLgl" => update.legal = Some(marks_write::boolean(value, key)?),
+                "indent" => update.indent = Some(number(-31_680, 31_680)? as i16),
+                "hanging" => update.hanging = Some(number(0, 31_680)? as i16),
+                name => formatting.push(Key::wire(name), value.reborrow()),
+            }
+        }
+        let formatting = Assignment::parse(&formatting, false).map_err(|error| {
+            let key = key_of(error.property().as_ref().map(|key| key.as_str()));
             if error.code() == Code::UnsupportedCapability {
                 unsupported(key, "DOC list numbers cannot store this property")
             } else {
                 error.with_property_wire(key)
             }
         })?;
-        let mut update: ListLevelUpdate<'_> = std::mem::take(&mut self.update);
         for format in &formatting.formats {
             if let Some(font) = format.font_names().next()
                 && group.register_font(font).is_err()
             {
                 return Err(unsupported(
-                    self.key(Some("font")),
+                    key_of(Some("font")),
                     "the DOC font table cannot store this font",
                 ));
             }
@@ -152,7 +177,7 @@ impl<'a> Level<'a> {
             .map_err(|_error| {
                 let field = group.property();
                 unsupported(
-                    self.key(field),
+                    key_of(field),
                     match field {
                         Some("text") => {
                             "a DOC bullet is one character, and other DOC list texts have at most 255 and use the numbers of no deeper level"
@@ -220,21 +245,12 @@ struct Request<'a> {
 }
 
 impl<'a> Request<'a> {
-    fn parse(target: Target, props: &'a Props<'_>) -> Result<Self> {
+    fn parse(target: Target, props: &'a Props<'a>) -> Result<Self> {
         let mut request = Self::default();
         let mut seeds = Vec::new();
         for (key, value) in props.iter() {
             let key = key.as_str();
-            let Some(spec) = (target.keys().iter())
-                .find(|spec| spec.name.eq_ignore_ascii_case(key))
-                .filter(|spec| {
-                    if target.adds() {
-                        spec.access.add
-                    } else {
-                        spec.access.set
-                    }
-                })
-            else {
+            let Some(spec) = target.property(key) else {
                 return Err(unsupported(key, "this DOC list property cannot be written"));
             };
             if let Some(old) = request.seen.iter().find(|name| **name == spec.name) {
@@ -247,12 +263,7 @@ impl<'a> Request<'a> {
                 continue;
             }
             if matches!(target, Target::AddLevel(_) | Target::Level(..)) && spec.name != "ilvl" {
-                let field = if spec.name == "lvlText" {
-                    "text"
-                } else {
-                    spec.name
-                };
-                request.levels[0].set(field, key, value)?;
+                request.levels[0].set(spec.name, key, value);
                 continue;
             }
             match spec.name {
@@ -286,9 +297,9 @@ impl<'a> Request<'a> {
                     continue;
                 },
                 "format" => request.format = Some((number_format(value, key)?, key)),
-                "text" | "indent" => request.levels[0].set(spec.name, key, value)?,
+                "text" | "indent" => request.levels[0].set(spec.name, key, value),
                 "start" => {
-                    request.levels[0].set("start", key, value)?;
+                    request.levels[0].set("start", key, value);
                     if matches!(target, Target::AddInstance) {
                         request.start(0, key, value)?;
                         continue;
@@ -304,9 +315,8 @@ impl<'a> Request<'a> {
         }
         for (level, field, key, value) in seeds {
             // A key without a level wins over the same key of the first one.
-            let slot = &mut request.levels[usize::from(level)];
-            if level != 0 || !(slot.has(field) || field == "format" && request.format.is_some()) {
-                slot.set(field, key, value)?;
+            if level != 0 || field != "format" || request.format.is_none() {
+                request.levels[usize::from(level)].set(field, key, value);
             }
         }
         Ok(request)
@@ -338,16 +348,10 @@ impl<'a> Request<'a> {
                 })?;
         }
         let simple = adding && matches!(self.kind, Some(("singleLevel", _)));
-        for (index, mut level) in (0..9).zip(self.levels) {
-            if let Some((format, key)) = self.format
-                && !level.has("format")
-                && !(simple && index != 0)
-            {
-                level.update.format = Some(format);
-                level.keys.push(("format", key));
-            }
-            if !level.keys.is_empty() {
-                level.apply(group, &mut definition, index)?;
+        for (index, level) in (0..9).zip(&self.levels) {
+            let format = self.format.filter(|_| !(simple && index != 0));
+            if format.is_some() || level.0.iter().any(Option::is_some) {
+                level.apply(group, &mut definition, index, format)?;
             }
         }
         group
@@ -439,7 +443,7 @@ fn assign(
                     .map_err(|_error| unsupported(key, "this DOC list has only level zero"))?;
                 ilvl
             };
-            level.apply(group, &mut definition, ilvl)?;
+            level.apply(group, &mut definition, ilvl, None)?;
             let changed = group.write_definition(index, definition, None)?;
             let path = (target.adds())
                 .then(|| numbering_path(&[("abstractNum", index), ("level", usize::from(ilvl))]));
@@ -503,6 +507,8 @@ fn assign(
             let definition = if let Some((definition, _)) = named {
                 definition
             } else {
+                // The definition is useless without its instance.
+                group.admit(2)?;
                 let index = group.definitions();
                 let bullet = matches!(request.format, Some((NumberFormat::Bullet, _)));
                 request.define(group, index, ListDefinition::new(bullet), true)?;

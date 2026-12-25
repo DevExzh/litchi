@@ -87,6 +87,15 @@ impl Fonts {
         })
     }
 
+    /// The table of a new document, whose fonts have no names here.
+    pub(super) fn detached() -> Self {
+        Self {
+            names: vec![String::new()],
+            stored: 1,
+            needed: 1,
+        }
+    }
+
     /// Register a font for use by a later formatting operand.
     pub(super) fn register(&mut self, name: &str) -> Result<bool> {
         if self.names.iter().any(|font| font == name) {
@@ -116,7 +125,6 @@ impl Fonts {
     /// same color in another stored form.
     pub(super) fn fragment(
         &self,
-        edit: &Edit,
         group: &[u8],
         value: CharacterValue<'_>,
     ) -> Result<Option<Vec<u8>>> {
@@ -148,7 +156,7 @@ impl Fonts {
             }
             fragment
         } else {
-            edit.character_value_fragment(value)?
+            super::character::plain_fragment(value)?
         };
         if matches!(value, CharacterValue::Color(_)) {
             let [lo, hi] = crate::sprm_operations::SPRM_C_ICO.to_le_bytes();

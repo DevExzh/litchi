@@ -304,7 +304,7 @@ impl StyleEdits<'_> {
                         }
                     }
                 }
-                let Some(fragment) = self.fonts.fragment(self.edit, &chp, v)? else {
+                let Some(fragment) = self.fonts.fragment(&chp, v)? else {
                     continue;
                 };
                 let ops = prop.opcodes();

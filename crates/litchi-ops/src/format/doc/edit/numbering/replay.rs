@@ -55,8 +55,9 @@ impl Lists {
             return Ok(());
         }
         while let Err(error) = assign(group, target, &props, &SemanticLimits::default()) {
-            let Some(spec) = (target.keys().iter())
-                .find(|spec| Some(spec.name) == error.property_wire() && spec.name != "ilvl")
+            let Some(spec) = (error.property_wire())
+                .and_then(|key| target.property(key))
+                .filter(|spec| spec.name != "ilvl")
             else {
                 return Err(error);
             };
@@ -78,16 +79,17 @@ pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>, room: usize) -> Result<Opti
     let Some(tables) = doc.parsed().list_tables() else {
         return Ok(None);
     };
+    if tables.structures().is_empty() && tables.overrides().is_empty() {
+        return Ok(None);
+    }
     let mut lists = Lists {
         room,
         ..Default::default()
     };
     let skipped = |number: u32| used.is_some_and(|used| !used.contains(&number));
-    // Each command is tried on a new document, so that the ones returned
-    // hold nothing it refuses.
-    let blank = Doc::create(&crate::CreateOptions::default())?;
-    let mut edit = blank.native_edit(&SemanticLimits::default())?;
-    let mut group = edit.lists()?;
+    // Each command is tried on empty tables, so that the ones returned hold
+    // nothing that a new document refuses.
+    let mut group = ListEdits::detached()?;
     // The source and the new index of each definition.
     let mut definitions = Vec::new();
     for (index, structure) in tables.structures().iter().enumerate() {
@@ -143,7 +145,7 @@ pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>, room: usize) -> Result<Opti
             continue;
         };
         let mut props = Props::new().with(Key::wire("abstractNumId"), definition as i64);
-        for (at, key) in spec::NUM_READ.iter().enumerate().skip(2) {
+        for (at, key) in spec::NUM_PROPS.iter().enumerate().skip(2) {
             if let Some(value) = parts::num_value(doc, index, at) {
                 props.push(Key::wire(key.name), replay_value(value));
             }

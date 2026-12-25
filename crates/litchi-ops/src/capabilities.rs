@@ -3235,7 +3235,7 @@ impl Element {
     pub fn properties(&self) -> Properties {
         Properties {
             aliases: self.data().prop_aliases,
-            props: self.data().props.iter(),
+            props: self.data().props.iter().chain(self.data().seeds),
             element: *self,
             retains_source: self.retains_source,
         }
@@ -3719,6 +3719,8 @@ struct Data {
     aliases: &'static [&'static str],
     paths: &'static [&'static str],
     props: &'static [PropSpec],
+    /// More properties after `props`, which several elements share.
+    seeds: &'static [PropSpec],
     prop_aliases: &'static [crate::registry::PropAlias],
     gap: Option<&'static GapSpec>,
 }
@@ -3805,10 +3807,25 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
             aliases: element.aliases,
             paths: element.paths,
             props,
+            seeds: level_seeds(adapter, canonical),
             prop_aliases: crate::schema::prop_aliases(adapter, canonical),
             gap: element.gap,
         }
     })
+}
+
+/// The keys of the levels of a Word list, for the elements that take them.
+fn level_seeds(adapter: Adapter, element: &str) -> &'static [PropSpec] {
+    match adapter {
+        #[cfg(feature = "docx")]
+        Adapter::Docx => crate::format::word::numbering::seeds(element),
+        #[cfg(feature = "doc")]
+        Adapter::Doc => crate::format::word::numbering::seeds(element),
+        _ => {
+            let _ = element;
+            &[]
+        },
+    }
 }
 
 /// The index of the parent (`parents`) or child at `next` of the element at
@@ -4229,7 +4246,8 @@ pub struct Properties {
     element: Element,
     aliases: &'static [crate::registry::PropAlias],
     retains_source: Option<bool>,
-    props: std::slice::Iter<'static, PropSpec>,
+    props:
+        std::iter::Chain<std::slice::Iter<'static, PropSpec>, std::slice::Iter<'static, PropSpec>>,
 }
 
 impl Iterator for Properties {
