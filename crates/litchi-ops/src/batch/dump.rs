@@ -246,6 +246,10 @@ impl File {
             },
             (Plan::Document, _) => {
                 document(&mut out, &root, format)?;
+                #[cfg(feature = "rtf")]
+                if let File::Rtf(rtf) = self {
+                    rtf::objects::append(&mut out, rtf.package());
+                }
                 #[cfg(feature = "doc")]
                 if out.doc_styles
                     && out.items.len()
@@ -388,7 +392,6 @@ struct Out {
     docx_tables: docx::Tables,
     #[cfg(feature = "odt")]
     omitted_odt_urls: bool,
-    omitted_rtf_pictures: bool,
     #[cfg(feature = "rtf")]
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
@@ -453,7 +456,6 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt_urls: false,
-            omitted_rtf_pictures: false,
             #[cfg(feature = "rtf")]
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
@@ -487,17 +489,9 @@ impl Out {
         }
     }
 
+    // Many callers share one copy.
+    #[inline(never)]
     fn skip(&mut self, node: &Node<'_>) {
-        if self.format == FileFormat::Rtf && node.kind() == ElementKind::Picture {
-            if !self.omitted_rtf_pictures {
-                self.omitted_rtf_pictures = true;
-                self.warnings.push(Error::new(
-                    Code::UnsupportedElement,
-                    "dump skipped inline pictures because RTF replay cannot insert them",
-                ));
-            }
-            return;
-        }
         self.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!(
@@ -1694,6 +1688,7 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         let child = child?;
         any = true;
         match child.kind() {
+            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 let (add, rest) = out.split(&child, kind, &["text"])?;
                 let mut add = out.known_styles(&child, add, &doc.styles);

@@ -245,6 +245,13 @@ fn lookup<'a, K: Ord>(entries: &'a [(K, StorySource)], key: &K) -> Option<&'a St
 }
 
 impl crate::Package {
+    /// Whether a table cell holds a bookmark or a note. Such a bookmark has
+    /// the text position of the body text that follows its table.
+    #[must_use]
+    pub fn has_cell_marks(&self) -> bool {
+        self.model().text_provenance().cell_marks
+    }
+
     /// Number of preceding paragraphs and possible loss of character formatting, notes or
     /// bookmarks when projecting tables as plain text cells. A table from a
     /// different story or with no source anchor has no replay position.

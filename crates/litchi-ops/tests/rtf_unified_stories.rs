@@ -423,7 +423,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
             .remove
     );
     assert!(
-        !capabilities
+        capabilities
             .element(ElementKind::Picture)
             .unwrap()
             .operations()
@@ -458,7 +458,7 @@ fn capabilities_list_the_projected_elements_and_their_gaps() {
         })
     };
     assert!(!gap("add", "table"));
-    assert!(gap("add", "picture"));
+    assert!(!gap("add", "picture"));
     assert!(gap("set", "hyperlink"));
     assert!(gap("set", "style"));
     assert!(gap("set", "abstractNum"));

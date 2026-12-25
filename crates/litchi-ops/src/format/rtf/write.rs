@@ -35,6 +35,7 @@ use formatting::{
 };
 mod marks;
 mod metadata;
+mod objects;
 mod picture;
 pub(crate) mod removal;
 mod scripts;
@@ -193,6 +194,9 @@ pub(crate) fn add_command(
             .with_format(FileFormat::Rtf));
         }
         return add_run_with_limits(file, parent, node, limits, replay);
+    }
+    if objects::accepts(&node) {
+        return objects::add(file, parent, &node, limits);
     }
     if name_eq(node.kind_name(), "tab") {
         let paragraph = parent
@@ -783,6 +787,7 @@ fn mutation_kind(node: &Node<'_>) -> Option<MutationKind> {
         super::Kind::Picture => Some(MutationKind::Picture),
         super::Kind::Section
         | super::Kind::Bookmark
+        | super::Kind::Hyperlink
         | super::Kind::Field
         | super::Kind::Toc
         | super::Kind::Tab => marks::Target::of(node).map(|_| MutationKind::Mark),

@@ -3,7 +3,8 @@
 
 use std::borrow::Cow;
 
-pub(super) type Token<'a> = (usize, &'a str);
+#[cfg(feature = "docx")]
+pub(in crate::format) type Token<'a> = (usize, &'a str);
 
 fn close(c: char) -> Option<char> {
     match c {
@@ -26,7 +27,8 @@ fn quoted_end(s: &str, delimiter: char) -> Option<usize> {
     None
 }
 
-pub(super) fn unclosed(tokens: &[Token<'_>]) -> bool {
+#[cfg(feature = "docx")]
+pub(in crate::format) fn unclosed(tokens: &[Token<'_>]) -> bool {
     let Some((_, last)) = tokens.last() else {
         return false;
     };
@@ -40,7 +42,8 @@ pub(super) fn unclosed(tokens: &[Token<'_>]) -> bool {
 /// A switch occupies two characters even when either space is omitted.
 /// Only IF comparisons split bare words at an operator. Literal braces are
 /// kept as a single operand, including switches and quotes inside them.
-pub(super) fn words(code: &str) -> impl Iterator<Item = Token<'_>> {
+#[cfg(feature = "docx")]
+pub(in crate::format) fn words(code: &str) -> impl Iterator<Item = Token<'_>> {
     let mut rest = code;
     let mut comparison = false;
     let mut first = true;
@@ -94,7 +97,7 @@ pub(super) fn words(code: &str) -> impl Iterator<Item = Token<'_>> {
     })
 }
 
-pub(super) fn decoded(text: &str) -> Cow<'_, str> {
+pub(in crate::format) fn decoded(text: &str) -> Cow<'_, str> {
     let Some(c) = text.chars().next() else {
         return Cow::Borrowed(text);
     };
@@ -125,7 +128,7 @@ pub(super) fn decoded(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub(super) fn quoted(text: &str) -> String {
+pub(in crate::format) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for c in text.chars() {
@@ -138,7 +141,7 @@ pub(super) fn quoted(text: &str) -> String {
     out
 }
 
-pub(super) fn named(name: &str, quote: bool) -> String {
+pub(in crate::format) fn named(name: &str, quote: bool) -> String {
     if quote || name.contains(['"', '\\', '“', '{']) || name.contains(char::is_whitespace) {
         quoted(name)
     } else {
