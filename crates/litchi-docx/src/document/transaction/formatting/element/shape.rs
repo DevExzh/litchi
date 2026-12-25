@@ -242,7 +242,8 @@ impl Edit {
         } else {
             ("Shape", 914400, 914400, String::new())
         };
-        let (start, wrap) = picture::anchor(&pos, id, wp);
+        let height = picture::height(&pos, self.main_xml());
+        let (start, wrap) = picture::anchor(&pos, height, wp);
         let tx = u8::from(text.is_some());
         let effects = if change.shadow {
             use litchi_drawingml::{chart::edit::formatting::Color, color::Rgb};

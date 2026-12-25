@@ -487,7 +487,10 @@ fn run_text(xml: &mut Xml, element: &str, text: &str) {
 }
 
 fn anchor_open(xml: &mut Xml, floating: &Floating, id: u32) {
-    let height = id.to_string();
+    let height = crate::drawing::HEIGHT_STEP
+        .saturating_mul(id)
+        .saturating_add(crate::drawing::BOTTOM_HEIGHT)
+        .to_string();
     xml.open(
         "wp:anchor",
         &[
