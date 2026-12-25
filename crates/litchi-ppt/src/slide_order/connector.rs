@@ -206,6 +206,18 @@ pub(super) fn attach(
 }
 
 impl Transaction {
+    /// The working presentation and the position of a slide in it.
+    #[inline(never)]
+    fn located(&self, slide: Position) -> Result<(crate::Presentation, usize)> {
+        self.require_position(slide)?;
+        let persist = self.document.slides()?[slide.get()].persist_id();
+        let mut slides = self.working.document.slides().iter();
+        let at = slides
+            .position(|s| s.persist_id() == persist)
+            .ok_or_else(unsupported)?;
+        Ok((self.working_presentation()?, at))
+    }
+
     pub(crate) fn connect(
         &mut self,
         target: Target,
@@ -214,16 +226,7 @@ impl Transaction {
         flips: [Option<bool>; 2],
     ) -> Result<()> {
         let slide = target.slide();
-        self.require_position(slide)?;
-        let persist = self.document.slides()?[slide.get()].persist_id();
-        let pos = self
-            .working
-            .document
-            .slides()
-            .iter()
-            .position(|s| s.persist_id() == persist)
-            .ok_or_else(unsupported)?;
-        let reader = self.working_presentation()?;
+        let (reader, pos) = self.located(slide)?;
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         let id = page
             .shapes()?
@@ -248,16 +251,7 @@ impl Transaction {
     }
 
     pub(crate) fn remove_drawing(&mut self, slide: Position, id: u32) -> Result<()> {
-        self.require_position(slide)?;
-        let persist = self.document.slides()?[slide.get()].persist_id();
-        let pos = self
-            .working
-            .document
-            .slides()
-            .iter()
-            .position(|s| s.persist_id() == persist)
-            .ok_or_else(unsupported)?;
-        let reader = self.working_presentation()?;
+        let (reader, pos) = self.located(slide)?;
         let page = reader.slide_at(pos)?.ok_or_else(unsupported)?;
         use crate::shapes::ShapeEnum;
         if !page.shapes()?.iter().any(|s| {
@@ -364,6 +358,7 @@ fn followed(slide: &[u8], moved: u32, limits: crate::SourceLimits) -> Result<Opt
     };
     let mut targets = HashMap::new();
     let mut others = HashMap::new();
+    let mut lines = Vec::new();
     for (ids, _) in incident.values() {
         for &id in ids {
             others.insert(id, None);
@@ -376,27 +371,25 @@ fn followed(slide: &[u8], moved: u32, limits: crate::SourceLimits) -> Result<Opt
         return Ok(None);
     }
     Frame::collect(std::slice::from_ref(target), &mut targets, None)?;
-    // An ambiguous shape elsewhere only loses the exact place of its end.
-    if Frame::collect(art.shapes(), &mut others, None).is_err() {
-        others.clear();
-    }
-    let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
-    let mut output = Vec::with_capacity(group.len());
-    let mut lines = HashMap::new();
+    // The connectors themselves, and the shapes at their other ends.
     for s in art.shapes() {
         if incident.contains_key(&s.id())
             && (s.kind() == odraw::Kind::Connector
                 || (s.kind() == odraw::Kind::Line && s.flags().contains(odraw::Flags::CONNECTOR)))
-            && let Ok(line) = Frame::read(s)
         {
-            lines.insert(s.id(), line);
+            lines.push(s.id());
+            others.insert(s.id(), None);
         }
     }
+    Frame::collect(art.shapes(), &mut others, None)?;
+    let group = blank::find_nested(dg, &[0xf003])?.ok_or_else(unsupported)?;
+    let mut output = Vec::with_capacity(group.len());
     for child in wire::children(group)? {
         let child = child?;
         if wire::record_type(child)? == 0xf004
             && let Some(id) = wire::shape_id_of(child)?
-            && let Some(line) = lines.get(&id)
+            && lines.contains(&id)
+            && let Some(Some(line)) = others.get(&id)
         {
             let (ids, indexes) = incident[&id];
             let mut points = line.ends();

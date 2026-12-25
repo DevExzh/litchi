@@ -127,6 +127,8 @@ impl Frame {
         Ok(())
     }
 
+    // Called from many places: one copy of each keeps the program small.
+    #[inline(never)]
     fn rotate(&self, [x, y]: Point, inverse: bool) -> Point {
         if self.angle == 0 {
             return [x, y];
@@ -136,6 +138,7 @@ impl Frame {
         [x * c - y * s, x * s + y * c]
     }
 
+    #[inline(never)]
     fn point(&self, [mut x, mut y]: Point) -> Point {
         if let Some([u, v]) = self.basis {
             return [

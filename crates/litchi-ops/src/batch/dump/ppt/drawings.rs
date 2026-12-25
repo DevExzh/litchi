@@ -86,7 +86,8 @@ impl Drawings {
             .collect();
         let art = page.officeart_drawing().ok().flatten();
         let parent = source.get(&format!("/slide[{}]", index + 1))?;
-        let mut nodes = Vec::new();
+        // The shapes first: the paths of connected shapes count them all.
+        let mut nodes = [Vec::new(), Vec::new()];
         for node in children(&parent) {
             let node = node?;
             let Some(ppt) = node.as_ppt() else { continue };
@@ -98,13 +99,11 @@ impl Drawings {
                 // A plain line becomes a straight connector without ends:
                 // `add` cannot make a shape without a height or width.
                 let connector = is_connector(shape) || matches!(shape, ShapeEnum::Line(_));
-                nodes.push((connector, at, node));
+                nodes[usize::from(connector)].push((connector, at, node));
             }
         }
-        // The shapes first: the paths of connected shapes count them all.
-        nodes.sort_by_key(|(connector, at, _)| (*connector, *at));
         let mut linked = Vec::new();
-        for (connector, at, node) in &nodes {
+        for (connector, at, node) in nodes.iter().flatten() {
             let shape = &shapes[*at];
             let id = shape.id();
             let native = art
@@ -216,14 +215,10 @@ impl Drawings {
         }
         let plain = self.plain.iter().find(|(k, _)| *k == key);
         let plain = plain.map_or(Format::new(), |(_, plain)| plain.clone());
-        let mut props: Props<'static> = props
-            .into_iter()
-            .filter(|(key, _)| {
-                let key = key.as_str();
-                matches!(key, "x" | "y" | "width" | "height" | "text")
-                    || plain.get(key) != source.get(key)
-            })
-            .collect();
+        let mut props = keep(props, &|key| {
+            matches!(key, "x" | "y" | "width" | "height" | "text")
+                || plain.get(key) != source.get(key)
+        });
         loop {
             match self.add(kind, &props) {
                 Ok(found) => {
@@ -246,10 +241,7 @@ impl Drawings {
                 Err(error) => {
                     let refused = error.property_wire().map(str::to_owned);
                     let before = props.len();
-                    props = props
-                        .into_iter()
-                        .filter(|(key, _)| Some(key.as_str()) != refused.as_deref())
-                        .collect();
+                    props = keep(props, &|key| Some(key) != refused.as_deref());
                     if props.len() == before {
                         return Ok(None);
                     }
@@ -367,6 +359,11 @@ fn ends(
             None => losses.add(Loss::Connections),
         }
     }
+}
+
+fn keep(props: Props<'static>, wanted: &dyn Fn(&str) -> bool) -> Props<'static> {
+    let kept = props.into_iter().filter(|(key, _)| wanted(key.as_str()));
+    kept.collect()
 }
 
 /// Whether a value names an end of a connector. [`ends`] joins these.
