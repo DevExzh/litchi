@@ -8,7 +8,7 @@
 //! is not staged, so a call that changes nothing returns the source handle.
 
 mod breaks;
-mod contents;
+pub(crate) mod contents;
 pub(super) mod field;
 pub(crate) mod section;
 pub(super) mod table;

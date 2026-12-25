@@ -1,0 +1,640 @@
+//! Replay what stands between the runs of DOC text: fields, hyperlinks,
+//! notes and page breaks. The text before the first of them is written with
+//! the paragraphs of the body. The rest of the paragraph, the notes, and the
+//! headers and footers follow it in reading order.
+use super::super::{Command, Doc, ElementKind, doc_layout, paragraph_excluded};
+use super::runs::{Fonts, properties, record_fonts};
+use super::{Key, Node, Out, PropValue, Props, SemanticLimits, warn};
+use crate::batch::BatchItem;
+use crate::error::Result;
+use crate::format::doc::marks as read;
+use litchi_doc::FieldText;
+use std::collections::HashMap;
+
+/// Text that takes no place in a `text` value.
+const MARKS: [char; 12] = [
+    '\u{1}', '\u{2}', '\u{5}', '\u{8}', '\u{b}', '\u{c}', '\u{e}', '\u{13}', '\u{14}', '\u{15}',
+    '\u{1e}', '\u{1f}',
+];
+
+/// What the replay leaves out, each named once.
+const FIELD: u8 = 1;
+const LOOK: u8 = 2;
+const OBJECT: u8 = 4;
+const NOTE: u8 = 8;
+const SECTION: u8 = 16;
+const CONTENTS: u8 = 32;
+
+const LOST: [(u8, &str); 6] = [
+    (
+        FIELD,
+        "dump writes the text of DOC fields that hold or cross other content without their instructions",
+    ),
+    (
+        LOOK,
+        "dump skipped formatting of DOC fields that differs from the text before them",
+    ),
+    (
+        OBJECT,
+        "dump skipped DOC pictures, drawings and comments in the text",
+    ),
+    (
+        NOTE,
+        "dump skipped DOC notes with a mark of their own or outside the body paragraphs",
+    ),
+    (
+        SECTION,
+        "dump skipped the DOC headers and footers of the sections after the first",
+    ),
+    (
+        CONTENTS,
+        "dump writes DOC tables of contents without their entries; refresh the replayed file",
+    ),
+];
+
+/// A note of the source: its reference, and the command that adds it.
+struct Note {
+    at: u32,
+    endnote: bool,
+    /// The index of the command and the number of the note on replay.
+    added: Option<(usize, usize)>,
+}
+
+#[derive(Default)]
+struct Source {
+    fields: HashMap<u32, FieldText>,
+    notes: Vec<Note>,
+}
+
+#[derive(Default)]
+pub(in crate::batch::dump) struct Marks {
+    /// The replay of a first dump was too large.
+    pub(in crate::batch::dump) skip: bool,
+    pub(in crate::batch::dump) lead: Option<Lead>,
+    items: Vec<BatchItem<'static>>,
+    /// Whether the source stores headers or footers for first and for even
+    /// pages and does not show them.
+    unused: [bool; 2],
+    /// Read with the first paragraph that has marks.
+    source: Option<Source>,
+    /// The paragraph index and the instruction of each table of contents.
+    contents: Vec<(usize, String)>,
+    /// The end of the table of contents being skipped.
+    until: u32,
+    lost: u8,
+}
+
+enum Piece {
+    Text(String, Props<'static>, Fonts),
+    Add(&'static str, Props<'static>),
+    Note(usize),
+}
+
+/// The text of a paragraph on replay before its first mark.
+#[derive(Default)]
+pub(in crate::batch::dump) struct Lead {
+    pub(in crate::batch::dump) text: String,
+    props: Props<'static>,
+    fonts: Fonts,
+}
+
+fn add(
+    items: &mut Vec<BatchItem<'static>>,
+    parent: &str,
+    kind: &'static str,
+    props: Props<'static>,
+) {
+    let mut item = BatchItem::new("add");
+    item.parent = Some(parent.to_owned().into());
+    item.kind = Some(kind.into());
+    item.props = Some(props);
+    items.push(item);
+}
+
+fn set(items: &mut Vec<BatchItem<'static>>, path: String, props: Props<'static>) {
+    if props.is_empty() {
+        return;
+    }
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.into());
+    item.props = Some(props);
+    items.push(item);
+}
+
+fn text(value: impl Into<PropValue<'static>>) -> Props<'static> {
+    Props::new().with(Key::wire("text"), value.into())
+}
+
+/// The font of each script by its own key. Only the first run of a body
+/// paragraph takes the list of all of them.
+fn scripts(mut props: Props<'static>) -> Props<'static> {
+    let mut fonts = Vec::new();
+    props.retain(&mut |_, value| match value {
+        PropValue::List(names) => {
+            fonts = std::mem::take(names).into();
+            false
+        },
+        _ => true,
+    });
+    let keys = ["font.ascii", "font.ea", "font.hAnsi", "font.cs"];
+    for (key, name) in keys.into_iter().zip(fonts.into_iter().skip(1)) {
+        if !name.is_empty() {
+            props.push(Key::wire(key), name);
+        }
+    }
+    props
+}
+
+/// Characters that a `text` value can hold, as Word shows them.
+fn plain(c: char) -> Option<char> {
+    match c {
+        '\u{1e}' => Some('\u{2011}'),
+        '\u{1f}' => Some('\u{ad}'),
+        '\n' | '\r' => Some('\u{b}'),
+        '\t' | '\u{b}' => Some(c),
+        _ => (!c.is_control()).then_some(c),
+    }
+}
+
+impl Source {
+    fn read(doc: &crate::format::doc::Doc) -> Result<Self> {
+        let reader = doc.reader()?;
+        let mut source = Self {
+            fields: read::outer_fields(doc)?,
+            notes: Vec::new(),
+        };
+        for (endnote, notes) in [(false, reader.footnotes()?), (true, reader.endnotes()?)] {
+            source.notes.extend(notes.iter().map(|note| Note {
+                at: note.reference_position,
+                endnote,
+                added: None,
+            }));
+        }
+        Ok(source)
+    }
+}
+
+/// Whether a paragraph of the main story belongs to a table of contents,
+/// which is written on its own. For another paragraph with marks, keep the
+/// text before the first of them for the command that writes the paragraph.
+pub(in crate::batch::dump) fn covers(
+    out: &mut Out,
+    paragraph: &crate::format::doc::Node<'_>,
+    path: &str,
+    index: usize,
+    styles: &[String],
+) -> Result<bool> {
+    let Some(native) = paragraph.native_paragraph()? else {
+        return Ok(false);
+    };
+    let content = native.text()?;
+    let until = out.doc_marks.until;
+    if until == 0 && !content.contains(MARKS) {
+        return Ok(false);
+    }
+    let start = native.cp_range().map_or(0, |range| range.start());
+    if start <= until && until != 0 {
+        return Ok(true);
+    }
+    out.doc_marks.until = 0;
+    if !content.contains(MARKS) {
+        return Ok(false);
+    }
+    if out.doc_marks.skip {
+        let text = read::result_text(content);
+        out.doc_marks.lead = Some(Lead {
+            // Line breaks are commands of their own.
+            text: text.replace('\n', " "),
+            ..Lead::default()
+        });
+        return Ok(false);
+    }
+    let source = match out.doc_marks.source.take() {
+        Some(source) => source,
+        None => Source::read(paragraph.doc())?,
+    };
+    if let Some(field) = source.fields.get(&start)
+        && read::keyword(&field.instruction).as_deref() == Some("TOC")
+    {
+        out.doc_marks
+            .contents
+            .push((index, read::visible(&field.instruction).into_owned()));
+        out.doc_marks.until = field.field.end_cp;
+        out.doc_marks.lost |= CONTENTS;
+        out.doc_marks.source = Some(source);
+        return Ok(true);
+    }
+    let pieces = pieces(out, paragraph, path, styles, &source);
+    out.doc_marks.source = Some(source);
+    let mut pieces = pieces?.into_iter().peekable();
+    let lead = match pieces.next_if(|piece| matches!(piece, Piece::Text(..))) {
+        Some(Piece::Text(text, props, fonts)) => Lead { text, props, fonts },
+        _ => Lead::default(),
+    };
+    write(out, path, pieces);
+    out.doc_marks.lead = Some(lead);
+    Ok(false)
+}
+
+/// Format the first run of a paragraph, whose text the caller has written.
+pub(in crate::batch::dump) fn format(out: &mut Out, path: &str, lead: Lead) {
+    if !lead.text.is_empty() {
+        record_fonts(out, &lead.props, &lead.fonts);
+        out.set(&format!("{path}/r[1]"), lead.props);
+    }
+}
+
+fn write(out: &mut Out, path: &str, pieces: impl Iterator<Item = Piece>) {
+    for piece in pieces {
+        match piece {
+            Piece::Text(content, props, fonts) => {
+                record_fonts(out, &props, &fonts);
+                let mut all = text(content);
+                all.extend(scripts(props));
+                add(&mut out.doc_marks.items, path, "run", all);
+            },
+            Piece::Add(kind, props) => add(&mut out.doc_marks.items, path, kind, props),
+            Piece::Note(index) => {
+                let marks = &mut out.doc_marks;
+                let Some(source) = &mut marks.source else {
+                    continue;
+                };
+                let endnote = source.notes[index].endnote;
+                let number = source
+                    .notes
+                    .iter()
+                    .filter(|note| note.endnote == endnote && note.added.is_some())
+                    .count()
+                    + 1;
+                source.notes[index].added = Some((marks.items.len(), number));
+                let kind = if endnote { "endnote" } else { "footnote" };
+                add(&mut marks.items, path, kind, text(""));
+            },
+        }
+    }
+}
+
+/// A paragraph in the order of its text: runs that differ in formatting, and
+/// the marks between them.
+fn pieces(
+    out: &mut Out,
+    paragraph: &crate::format::doc::Node<'_>,
+    path: &str,
+    styles: &[String],
+    source: &Source,
+) -> Result<Vec<Piece>> {
+    let mut pieces = Vec::new();
+    // The field whose end is still to come, and its result as text.
+    let mut open: Option<(u32, FieldText, Option<Props<'static>>)> = None;
+    // Whether each field without a command of its own is at its instruction.
+    let mut nested: Vec<bool> = Vec::new();
+    let parent = Node::Doc(paragraph.clone());
+    for child in super::super::children(&parent) {
+        let child = child?;
+        let Node::Doc(node) = &child else { continue };
+        let Some(run) = node.run() else {
+            out.skip(&child);
+            continue;
+        };
+        let mut at = run.cp_range().map_or(0, |range| range.start());
+        let content = run.text()?;
+        let shown = content.chars().any(|c| plain(c).is_some());
+        let hidden = nested.iter().any(|&instruction| instruction);
+        let (props, fonts) = if shown && !hidden {
+            properties(out, &parent, &child, path, styles)?
+        } else {
+            (Props::new(), [None; 5])
+        };
+        for c in content.chars() {
+            let cp = at;
+            at += c.len_utf16() as u32;
+            if let Some((end, field, look)) = &mut open {
+                if cp > field.field.separator_cp.unwrap_or(*end) && cp < *end && look.is_none() {
+                    *look = Some(props.clone());
+                }
+                if cp == *end
+                    && let Some((_, field, look)) = open.take()
+                {
+                    let (piece, same) = command(&field, look.unwrap_or_default(), &pieces);
+                    if !same {
+                        out.doc_marks.lost |= LOOK;
+                    }
+                    pieces.push(piece);
+                }
+                continue;
+            }
+            match c {
+                '\u{13}' => {
+                    let field = source.fields.get(&cp);
+                    let simple = field.filter(|field| {
+                        let clear = |text: &str| {
+                            !text.contains(|c| c != '\u{b}' && MARKS.contains(&c) || c == '\r')
+                        };
+                        clear(&read::visible(&field.instruction))
+                            && !field.instruction.contains('\u{13}')
+                            && !field.instruction.trim().is_empty()
+                            && field.result.as_deref().is_none_or(clear)
+                    });
+                    match simple {
+                        Some(field) if nested.is_empty() => {
+                            open = Some((field.field.end_cp, field.clone(), None));
+                        },
+                        _ => {
+                            out.doc_marks.lost |= FIELD;
+                            nested.push(true);
+                        },
+                    }
+                },
+                '\u{14}' => {
+                    if let Some(instruction) = nested.last_mut() {
+                        *instruction = false;
+                    }
+                },
+                '\u{15}' => {
+                    nested.pop();
+                },
+                _ if nested.iter().any(|&instruction| instruction) => {},
+                '\u{b}' | '\u{c}' | '\u{e}' => {
+                    if c != '\u{c}' || !read::ends_section(paragraph.doc(), cp)? {
+                        let kind = match c {
+                            '\u{b}' => "line",
+                            '\u{c}' => "page",
+                            _ => "column",
+                        };
+                        pieces.push(Piece::Add(
+                            "break",
+                            Props::new().with(Key::wire("type"), kind),
+                        ));
+                    }
+                },
+                '\u{2}' => {
+                    if let Some(index) = source.notes.iter().position(|note| note.at == cp) {
+                        pieces.push(Piece::Note(index));
+                    }
+                },
+                '\u{1}' | '\u{5}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
+                _ => {
+                    let Some(c) = plain(c) else { continue };
+                    match pieces.last_mut() {
+                        Some(Piece::Text(text, last, used)) if *last == props && *used == fonts => {
+                            text.push(c);
+                        },
+                        _ => {
+                            let mut own = props.clone();
+                            if let Some(Piece::Text(_, last, _)) = pieces.last()
+                                && !switch_off(&mut own, last)
+                            {
+                                out.doc_marks.lost |= LOOK;
+                            }
+                            pieces.push(Piece::Text(c.to_string(), own, fonts));
+                        },
+                    }
+                },
+            }
+        }
+    }
+    Ok(pieces)
+}
+
+/// New text takes over the formatting of the text before it. Switch off what
+/// only that has, and return whether this was possible.
+fn switch_off(props: &mut Props<'static>, before: &Props<'static>) -> bool {
+    let mut all = true;
+    for (key, value) in before.iter() {
+        if props.iter().any(|(own, _)| own == key) {
+            continue;
+        }
+        let off = match (key.as_str(), value) {
+            (_, PropValue::Bool(true)) => PropValue::Bool(false),
+            (_, PropValue::Bool(false)) => continue,
+            ("color", _) => "auto".into(),
+            ("underline" | "highlight", _) => "none".into(),
+            _ => {
+                all = false;
+                continue;
+            },
+        };
+        props.push(key.clone(), off);
+    }
+    all
+}
+
+/// The command for a field and whether it keeps the formatting `look` of its
+/// result.
+fn command(field: &FieldText, look: Props<'static>, before: &[Piece]) -> (Piece, bool) {
+    let shown: String = field
+        .result
+        .as_deref()
+        .unwrap_or_default()
+        .chars()
+        .filter_map(plain)
+        .collect();
+    let own = |key: &str| look.iter().any(|(own, _)| own == key);
+    if let Some(link) = field.hyperlink_field()
+        && !shown.is_empty()
+        && ["color", "underline", "rStyle"].into_iter().any(own)
+        && link.target_frame().is_none()
+        && (link.external_target().is_some() != link.bookmark().is_some())
+    {
+        let mut props = text(shown);
+        for (key, value) in [
+            ("url", link.external_target()),
+            ("anchor", link.bookmark()),
+            ("tooltip", link.screen_tip()),
+        ] {
+            if let Some(value) = value {
+                props.push(Key::wire(key), value.to_owned());
+            }
+        }
+        let mut same = true;
+        for (key, value) in look {
+            let known = matches!(
+                key.as_str(),
+                "font" | "size" | "bold" | "italic" | "color" | "underline" | "rStyle"
+            ) && !matches!(value, PropValue::List(_));
+            if known {
+                props.push(key, value);
+            } else {
+                same = false;
+            }
+        }
+        return (Piece::Add("hyperlink", props), same);
+    }
+    let same = shown.is_empty()
+        || match before.last() {
+            Some(Piece::Text(_, last, _)) => *last == look,
+            _ => look.is_empty(),
+        };
+    let mut props = Props::new()
+        .with(
+            Key::wire("instruction"),
+            read::visible(&field.instruction).trim().to_owned(),
+        )
+        .with(Key::wire("text"), shown);
+    if field.field.end_flags.locked {
+        props.push(Key::wire("fldLock"), true);
+    }
+    (Piece::Add("field", props), same)
+}
+
+/// Write a header, a footer or a note of the source.
+pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -> Result<()> {
+    if out.doc_marks.skip {
+        return Ok(());
+    }
+    let Node::Doc(story) = node else {
+        return Ok(());
+    };
+    let kind = node.kind().as_str();
+    let index = story.own_position().map_or(0, litchi_core::Position::get);
+    let note = matches!(kind, "footnote" | "endnote");
+    let (item, number) = if note {
+        let added = out.doc_marks.source.as_ref().and_then(|source| {
+            source
+                .notes
+                .iter()
+                .filter(|note| note.endnote == (kind == "endnote"))
+                .nth(index)?
+                .added
+        });
+        match added {
+            Some(added) => added,
+            None => {
+                out.doc_marks.lost |= NOTE;
+                return Ok(());
+            },
+        }
+    } else {
+        let slots = crate::format::doc::header_slots(story.doc(), kind == "header")?;
+        let Some((section, name)) = slots.get(index) else {
+            return Ok(());
+        };
+        if *section != 0 {
+            out.doc_marks.lost |= SECTION;
+            return Ok(());
+        }
+        let props = Props::new().with(Key::wire("type"), *name);
+        let item = out.doc_marks.items.len();
+        let kind = if kind == "header" { "header" } else { "footer" };
+        add(&mut out.doc_marks.items, "/", kind, props);
+        let [first, even] = read::page_switches(story.doc());
+        // Adding one makes its pages differ, which the source may not do.
+        match *name {
+            "first" if !first => out.doc_marks.unused[0] = true,
+            "even" if !even => out.doc_marks.unused[1] = true,
+            _ => {},
+        }
+        // The first section has the first ones of the document.
+        (item, index + 1)
+    };
+    let path = format!("/{kind}[{number}]");
+    let mut paragraphs = super::super::children(node).collect::<Result<Vec<_>>>()?;
+    if !note && paragraphs.len() > 1 {
+        // The mark that ends a header or footer.
+        paragraphs.pop();
+    }
+    for (at, paragraph) in paragraphs.iter().enumerate() {
+        let Node::Doc(native) = paragraph else {
+            continue;
+        };
+        let place = format!("{path}/p[{}]", at + 1);
+        let source = match out.doc_marks.source.take() {
+            Some(source) => source,
+            None => Source::read(native.doc())?,
+        };
+        let pieces = pieces(out, native, &place, &doc.styles, &source);
+        out.doc_marks.source = Some(source);
+        let pieces = pieces?;
+        let mut pieces = pieces.into_iter().peekable();
+        let lead = pieces.next_if(|piece| matches!(piece, Piece::Text(..)));
+        let (content, props) = match lead {
+            Some(Piece::Text(content, props, fonts)) => {
+                record_fonts(out, &props, &fonts);
+                (content, props)
+            },
+            _ => (String::new(), Props::new()),
+        };
+        if at == 0 {
+            if let Some(item) = out.doc_marks.items.get_mut(item) {
+                let known = item.props.take().unwrap_or_default();
+                let mut all: Props<'_> =
+                    known.into_iter().filter(|(key, _)| key != "text").collect();
+                all.push(Key::wire("text"), content);
+                item.props = Some(all);
+            }
+        } else {
+            add(&mut out.doc_marks.items, &path, "paragraph", text(content));
+        }
+        if let Some(binding) = native.list_binding()? {
+            out.doc_lists.record(&place, binding);
+        }
+        let layout = out.props(
+            paragraph,
+            ElementKind::Paragraph,
+            Command::Set,
+            paragraph_excluded(out),
+        )?;
+        let layout = out
+            .known_styles(paragraph, layout, &doc.styles)
+            .into_iter()
+            .filter(|(key, value)| {
+                !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
+            })
+            .collect();
+        set(&mut out.doc_marks.items, place.clone(), layout);
+        // The number of a note is a run before its text.
+        let run = if note && at == 0 { 2 } else { 1 };
+        set(
+            &mut out.doc_marks.items,
+            format!("{place}/r[{run}]"),
+            scripts(props),
+        );
+        write(out, &place, pieces);
+    }
+    Ok(())
+}
+
+/// Add the commands to the dump, and return whether they fit in its replay.
+pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
+    let marks = std::mem::take(&mut out.doc_marks);
+    if marks.skip {
+        warn(
+            out,
+            "dump skipped DOC fields, links, notes, page breaks, headers and footers to keep replay within its limits",
+        );
+        return true;
+    }
+    let added = !marks.items.is_empty() || !marks.contents.is_empty();
+    out.items.extend(marks.items);
+    for (unused, path, key) in [
+        (marks.unused[0], "/section[1]", "titlePage"),
+        (marks.unused[1], "/", "evenAndOddHeaders"),
+    ] {
+        if unused {
+            out.set(path, Props::new().with(Key::wire(key), false));
+        }
+    }
+    // The last first, so that none moves a paragraph that is named later.
+    for (index, instruction) in marks.contents.into_iter().rev() {
+        let props = Props::new()
+            .with(Key::wire("instruction"), instruction.trim().to_owned())
+            .with(Key::wire("text"), crate::format::doc::CONTENTS_PLACEHOLDER);
+        add(&mut out.items, "/body", "field", props);
+        if let Some(item) = out.items.last_mut() {
+            item.index = i32::try_from(index).ok();
+        }
+    }
+    let limits = SemanticLimits::default();
+    if added
+        && (out.items.len() > limits.max_operations()
+            || super::estimated_history(out, &Props::new(), &limits) > limits.max_snapshot_bytes())
+    {
+        return false;
+    }
+    for (bit, message) in LOST {
+        if marks.lost & bit != 0 {
+            warn(out, message);
+        }
+    }
+    true
+}

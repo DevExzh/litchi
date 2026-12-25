@@ -54,6 +54,14 @@ fn own(doc: &Doc, header: bool) -> Result<Vec<(Position, Type)>> {
         .collect())
 }
 
+/// The index of the section and the type of each header (or footer).
+pub(crate) fn slots(doc: &Doc, header: bool) -> Result<Vec<(usize, &'static str)>> {
+    Ok(own(doc, header)?
+        .into_iter()
+        .map(|(section, kind)| (section.get(), story_type(kind)))
+        .collect())
+}
+
 fn located(node: &Node<'_>) -> Result<(Position, Type)> {
     let index = node.own_position().map_or(0, Position::get);
     own(node.doc, node.element_kind() == Kind::Header)?

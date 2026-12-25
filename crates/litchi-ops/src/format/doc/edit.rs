@@ -17,7 +17,7 @@
 
 mod assignment;
 pub(crate) mod decoration;
-pub(super) mod headers;
+pub(crate) mod headers;
 pub(super) mod lists;
 pub(super) mod notes;
 pub(crate) mod numbering;

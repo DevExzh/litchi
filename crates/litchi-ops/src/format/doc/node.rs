@@ -314,6 +314,11 @@ impl<'f> Node<'f> {
         }
     }
 
+    /// The document of the node.
+    pub(crate) const fn doc(&self) -> &'f Doc {
+        self.doc
+    }
+
     /// The native run of a run node.
     pub(crate) fn run(&self) -> Option<&litchi_doc::Run> {
         match &self.item {
@@ -354,7 +359,7 @@ impl<'f> Node<'f> {
 
     /// The native paragraph of a paragraph node, built on first use for a
     /// main-story paragraph.
-    pub(super) fn native_paragraph(&self) -> Result<Option<&litchi_doc::Paragraph>> {
+    pub(crate) fn native_paragraph(&self) -> Result<Option<&litchi_doc::Paragraph>> {
         match &self.item {
             Item::BodyParagraph {
                 position, built, ..

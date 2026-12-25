@@ -185,14 +185,15 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        self.dump_with(true)
+        self.dump_with(true, true)
     }
 
     // A DOC dump over the batch item limit is repeated without styles, so
-    // that the references to them go too.
-    fn dump_with(&self, doc_styles: bool) -> Result<Dump> {
+    // that the references to them go too, and one over the replay limits
+    // without fields, notes, headers and footers.
+    fn dump_with(&self, doc_styles: bool, doc_marks: bool) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
-        let _ = doc_styles;
+        let _ = (doc_styles, doc_marks);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -211,6 +212,7 @@ impl File {
         #[cfg(feature = "doc")]
         {
             out.doc_styles = doc_styles && format == FileFormat::Doc;
+            out.doc_marks.skip = !doc_marks;
         }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
@@ -255,7 +257,7 @@ impl File {
                     && out.items.len()
                         > crate::transaction::SemanticLimits::default().max_operations()
                 {
-                    return self.dump_with(false);
+                    return self.dump_with(false, doc_marks);
                 }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
@@ -282,6 +284,9 @@ impl File {
             doc::lists::emit(&mut out, doc)?;
             doc_fonts(&mut out, doc)?;
             doc::settings(&mut out, doc);
+            if !doc::marks::finish(&mut out) {
+                return self.dump_with(doc_styles, false);
+            }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(
@@ -430,6 +435,8 @@ struct Out {
     #[cfg(feature = "doc")]
     doc_lists: doc::lists::Bindings,
     #[cfg(feature = "doc")]
+    doc_marks: doc::marks::Marks,
+    #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
@@ -495,6 +502,8 @@ impl Out {
             doc_inherited_slots: [false; 4],
             #[cfg(feature = "doc")]
             doc_lists: Default::default(),
+            #[cfg(feature = "doc")]
+            doc_marks: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -1095,6 +1104,18 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         {
             out.skip(&child);
         }
+        #[cfg(feature = "doc")]
+        if format == FileFormat::Doc
+            && matches!(
+                child.kind(),
+                ElementKind::Header
+                    | ElementKind::Footer
+                    | ElementKind::Footnote
+                    | ElementKind::Endnote
+            )
+        {
+            doc::marks::story(out, &child, &doc)?;
+        }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
     }
@@ -1307,8 +1328,14 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     ));
                     warned_controls = true;
                 }
+                let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
+                #[cfg(feature = "doc")]
+                if let Node::Doc(node) = &child
+                    && doc::marks::covers(out, node, &paragraph_path, paragraphs, &doc.styles)?
+                {
+                    continue;
+                }
                 paragraphs += 1;
-                let paragraph_path = format!("{path}/p[{paragraphs}]");
                 if paragraph(
                     out,
                     &child,
@@ -1609,11 +1636,18 @@ fn paragraph(
             ),
         ).with_property_wire("numId"));
     }
-    let text = if doc.runs {
-        None
-    } else {
-        Some(text(node)?).filter(|text| !text.is_empty())
-    };
+    #[cfg(feature = "doc")]
+    let lead = out.doc_marks.lead.take();
+    #[cfg(feature = "doc")]
+    let marked = lead.as_ref().map(|lead| lead.text.clone());
+    #[cfg(not(feature = "doc"))]
+    let marked = None;
+    let text = match marked {
+        _ if doc.runs => None,
+        Some(text) => Some(text),
+        None => Some(text(node)?),
+    }
+    .filter(|text| !text.is_empty());
     // Only the blank template's actual values are redundant. In particular,
     // a zero-length indent is distinct from an absent indent. Keep overrides
     // if the paragraph will acquire a different style on replay.
@@ -1690,6 +1724,11 @@ fn paragraph(
         }
         Ok(false)
     } else {
+        #[cfg(feature = "doc")]
+        if let Some(lead) = lead {
+            doc::marks::format(out, path, lead);
+            return Ok(false);
+        }
         #[cfg(feature = "doc")]
         return doc::runs::first(out, node, path, &doc.styles);
         #[cfg(not(feature = "doc"))]

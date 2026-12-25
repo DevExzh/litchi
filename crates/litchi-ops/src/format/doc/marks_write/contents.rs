@@ -15,7 +15,7 @@ use litchi_doc::body_text::{CONTENTS_TITLE, FieldInsert, ParagraphValue, StyleUp
 use litchi_doc::parts::styles::StyleKind;
 
 /// The result until the table is refreshed, as in DOCX.
-const PLACEHOLDER: &str = "Update field to see table of contents";
+pub(crate) const PLACEHOLDER: &str = "Update field to see table of contents";
 
 #[derive(Default)]
 struct Values {
