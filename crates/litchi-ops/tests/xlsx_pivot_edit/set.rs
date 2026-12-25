@@ -50,6 +50,39 @@ fn fields_measures_and_place_are_written_again() {
 }
 
 #[test]
+fn several_measures_without_row_fields_start_in_the_first_column() {
+    let next = set(
+        &pivot(),
+        r#""rows":"","filters":"","values":"Units:max,Price","position":"A1""#,
+    );
+    assert_eq!(
+        cells(&next, "A1:G4"),
+        [
+            [
+                "Column Labels",
+                "",
+                "",
+                "",
+                "Total Max of Units",
+                "Total Sum of Price",
+                ""
+            ],
+            ["2020", "", "2021", "", "", "", ""],
+            [
+                "Max of Units",
+                "Sum of Price",
+                "Max of Units",
+                "Sum of Price",
+                "",
+                "",
+                ""
+            ],
+            ["3", "40", "4", "60", "4", "100", ""],
+        ]
+    );
+}
+
+#[test]
 fn a_change_reads_the_present_source_and_can_be_undone() {
     let file = pivot()
         .set("/Sheet1/D2", props! {Key::wire("value") => 110.0})

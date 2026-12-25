@@ -154,7 +154,9 @@ impl Grid {
         let col_ids = cols.order(false);
         let left = anchor.column().get() as usize;
         let top = anchor.row().get() as usize + np + usize::from(np > 0);
-        let dx = if nr == 0 && nc == 0 {
+        // Without row fields, only the caption of a single measure stands
+        // before the figures.
+        let dx = if nr == 0 && (multi || nc == 0) {
             0
         } else if compact {
             1
