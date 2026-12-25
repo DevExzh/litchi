@@ -3158,7 +3158,7 @@ EndnoteProps = TypedDict(
         "size": Union[int, float, str, Length],
         "size.cs": Union[int, float, str, Length],
         "text": str,
-        "underline": bool,
+        "underline": Literal["false", "none", "single", "true"],
     },
     total=False,
 )
@@ -3253,7 +3253,7 @@ FootnoteProps = TypedDict(
         "size": Union[int, float, str, Length],
         "size.cs": Union[int, float, str, Length],
         "text": str,
-        "underline": bool,
+        "underline": Literal["false", "none", "single", "true"],
     },
     total=False,
 )
