@@ -1178,7 +1178,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
     let pivot = caps.element(litchi_ops::ElementKind::PivotTable).unwrap();
     let operations = pivot.operations();
     assert!(operations.get && operations.query && operations.set);
-    assert!(operations.add && !operations.remove);
+    assert!(operations.add && operations.remove);
     for property in pivot.properties() {
         assert_eq!(
             property.get(),

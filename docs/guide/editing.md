@@ -121,6 +121,22 @@ ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
 A dump retains the displayed cells and warns that it omitted the pivot.
 
+## Removing an XLSX pivot table
+
+```rust
+fn main() -> litchi::Result<()> {
+    let file = litchi::open("../../test-data/ooxml/xlsx/Pivot2_Row.xlsx")?;
+    let file = file.remove("/Sheet2/pivottable[1]")?;
+    assert_eq!(file.query("pivottable")?.count(), 0);
+    Ok(())
+}
+```
+
+Removing a pivot also removes its cells, their formats and a cache that no
+other pivot uses. A pivot that a slicer, a timeline, a pivot chart or a
+`GETPIVOTDATA` formula uses is not removed. Litchi cannot remove slicers and
+timelines, so remove those in Excel first. Removing a sheet removes its pivots.
+
 ## Chart plot options
 
 On classic DOCX, PPTX and XLSX charts, use these properties with `add` or
