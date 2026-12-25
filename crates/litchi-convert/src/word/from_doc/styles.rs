@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use litchi_doc::parts::chp::CharacterProperties;
 use litchi_doc::parts::numbering::ListFollowCharacter;
-use litchi_doc::parts::pap::ParagraphProperties;
+use litchi_doc::parts::pap::{ParagraphFlags, ParagraphProperties};
 use litchi_doc::parts::styles::StyleKind as DocStyleKind;
 
 use super::{Reader, props};
@@ -144,7 +144,10 @@ impl Reader<'_, '_, '_> {
                         },
                         _ => (
                             self.run_base(u16::MAX, None),
-                            props::para_props(&ParagraphProperties::default()),
+                            props::para_props(
+                                &ParagraphProperties::default(),
+                                ParagraphFlags::default(),
+                            ),
                         ),
                     };
                     let mut paragraph = own_para.minus(&base_para);
@@ -249,7 +252,8 @@ impl Reader<'_, '_, '_> {
         let out_of_range = |start: u32| start > 0x7FFF;
         let mut start_out_of_range = false;
         let default_run = props::run_props(&CharacterProperties::default(), &*self);
-        let default_para = props::para_props(&ParagraphProperties::default());
+        let default_para =
+            props::para_props(&ParagraphProperties::default(), ParagraphFlags::default());
         let mut definitions = Vec::new();
         for (index, structure) in tables.structures().iter().enumerate() {
             let metadata = tables.metadata().definition(index);
@@ -267,9 +271,11 @@ impl Reader<'_, '_, '_> {
                     .and_then(|number| tables.metadata().level(index, number));
                 let paragraph = level_metadata
                     .and_then(|metadata| {
-                        ParagraphProperties::from_sprm(&metadata.paragraph_properties).ok()
+                        let group = &metadata.paragraph_properties;
+                        let pap = ParagraphProperties::from_sprm(group).ok()?;
+                        let stated = ParagraphFlags::from_sprm(group);
+                        Some(props::para_props(&pap, stated).minus(&default_para))
                     })
-                    .map(|pap| props::para_props(&pap).minus(&default_para))
                     .unwrap_or_default();
                 let run = level_metadata
                     .and_then(|metadata| {

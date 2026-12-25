@@ -487,7 +487,7 @@ impl Builder {
                             ..Default::default()
                         },
                         &mut font_builder,
-                    );
+                    )?;
                     chpx_entries.push((fc_ref, fc_ref_end, ref_grpprl));
                     para_chars += 1;
                     last_run_index_for_para = Some(chpx_entries.len() - 1);
@@ -975,7 +975,7 @@ impl Builder {
             let (plflst_header, lvl_data) = self.numbering.build_plflst_with(&mut |level| {
                 Ok((
                     codec::build_papx_grpprl(&level.paragraph),
-                    codec::build_chpx_grpprl(&level.number, &mut font_builder),
+                    codec::build_chpx_grpprl(&level.number, &mut font_builder)?,
                 ))
             })?;
             fib.set_plflst(table_offset, plflst_header.len() as u32);

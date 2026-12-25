@@ -28,8 +28,9 @@ use crate::word::bridge;
 use crate::word::cascade::Cascade;
 use crate::word::loss::Ledger;
 use crate::word::model::{
-    Block, BreakKind, Document, HorizontalFrom, Inline, NoteKind, Paragraph, SectionProps,
-    SectionStart, SectionVerticalAlign, StyleKind, VerticalFrom, Wrap,
+    Block, BreakKind, CellTextDirection, Document, DocumentGrid, HorizontalFrom, Inline,
+    LineNumberRestart, NoteKind, Paragraph, SectionProps, SectionStart, SectionVerticalAlign,
+    StyleKind, VerticalFrom, Wrap,
 };
 
 fn header_paragraphs(blocks: &[HeaderFooterBlock]) -> u64 {
@@ -348,7 +349,43 @@ fn section_values(props: &SectionProps) -> Vec<SectionValue> {
             SectionStart::NewPage => litchi_doc::section::BreakKind::NewPage,
         }));
     }
+    if let Some(lines) = props.line_numbering.filter(|lines| lines.count_by > 0) {
+        use litchi_doc::section::LineNumberRestart as Restart;
+        values.extend([
+            SectionValue::LineInterval(lines.count_by.min(100)),
+            SectionValue::LineStart(lines.start.clamp(1, 32_767)),
+            SectionValue::LineDistance(lines.distance.min(31_680)),
+            SectionValue::LineRestart(match lines.restart {
+                LineNumberRestart::EachPage => Restart::EachPage,
+                LineNumberRestart::EachSection => Restart::EachSection,
+                LineNumberRestart::Continuous => Restart::Continuous,
+            }),
+        ]);
+    }
+    if props.document_grid != DocumentGrid::None {
+        use litchi_doc::section::PageGridMode as Mode;
+        values.push(SectionValue::GridMode(match props.document_grid {
+            DocumentGrid::None => Mode::Disabled,
+            DocumentGrid::Lines => Mode::LinesOnly,
+            DocumentGrid::LinesAndCharacters => Mode::CharactersAndLines,
+            DocumentGrid::SnapToCharacters => Mode::EnforceCharacterGrid,
+        }));
+    }
+    if let Some(pitch @ 1..=31_680) = props.line_pitch {
+        values.push(SectionValue::GridLinePitch(pitch as u16));
+    }
+    values.extend(section_flow(props).map(SectionValue::TextFlow));
     values
+}
+
+/// The DOC form of a section's text direction; two of them have none.
+const fn section_flow(props: &SectionProps) -> Option<litchi_doc::section::TextFlow> {
+    use litchi_doc::section::TextFlow as Flow;
+    match props.text_direction {
+        Some(CellTextDirection::TopToBottomRightToLeft) => Some(Flow::TopToBottomAsian),
+        Some(CellTextDirection::BottomToTopLeftToRight) => Some(Flow::BottomToTop),
+        _ => None,
+    }
 }
 
 struct Writer<'m, 'r, 'o> {
@@ -373,6 +410,14 @@ struct Writer<'m, 'r, 'o> {
 impl Writer<'_, '_, '_> {
     fn section_columns(&mut self) -> Result<()> {
         for (index, section) in self.model.sections.iter().enumerate() {
+            if section_flow(&section.props).is_none()
+                && !matches!(
+                    section.props.text_direction,
+                    None | Some(CellTextDirection::LeftToRightTopToBottom)
+                )
+            {
+                self.lost.note(Category::Sections, "section text direction");
+            }
             if section.props.columns.count <= 1 {
                 continue;
             }

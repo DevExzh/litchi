@@ -27,6 +27,7 @@ mod equations;
 mod index;
 mod lists;
 use character::append_fill;
+pub(crate) use character::plain_fragment;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
 pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};

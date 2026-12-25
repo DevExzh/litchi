@@ -9,7 +9,6 @@ use crate::parts::numbering::{
 };
 use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable};
 use crate::writer::list_levels::{ListLevelFormatting, encode_level};
-use std::collections::BTreeMap;
 use std::io::Write;
 
 /// List level definition
@@ -432,9 +431,9 @@ impl ListFormatOverride {
 pub struct NumberingWriter {
     list_structures: Vec<ListStructure>,
     list_metadata: Vec<Option<ListDefinitionMetadata>>,
-    /// Level formatting by list position; its fonts resolve when the
-    /// document is saved.
-    level_formatting: BTreeMap<usize, Vec<ListLevelFormatting>>,
+    /// Level formatting with the position of its list, in list order; its
+    /// fonts resolve when the document is saved.
+    level_formatting: Vec<(usize, Vec<ListLevelFormatting>)>,
     list_overrides: Vec<ListFormatOverride>,
     override_headers: Vec<Option<Vec<u8>>>,
     override_data: Vec<Option<Vec<u8>>>,
@@ -449,7 +448,7 @@ impl NumberingWriter {
         Self {
             list_structures: Vec::new(),
             list_metadata: Vec::new(),
-            level_formatting: BTreeMap::new(),
+            level_formatting: Vec::new(),
             list_overrides: Vec::new(),
             override_headers: Vec::new(),
             override_data: Vec::new(),
@@ -482,7 +481,7 @@ impl NumberingWriter {
         levels: Vec<ListLevelFormatting>,
     ) {
         self.level_formatting
-            .insert(self.list_structures.len(), levels);
+            .push((self.list_structures.len(), levels));
         self.add_list_with_metadata(
             list,
             ListDefinitionMetadata {
@@ -610,8 +609,9 @@ impl NumberingWriter {
         }
 
         // LVL data for all lists
+        let mut formatted = self.level_formatting.iter().peekable();
         for (index, list) in self.list_structures.iter().enumerate() {
-            if let Some(levels) = self.level_formatting.get(&index) {
+            if let Some((_, levels)) = formatted.next_if(|(list, _)| *list == index) {
                 for number in 0..if list.levels.len() <= 1 { 1 } else { 9 } {
                     lvl_buf.extend(encode_level(list, levels, number, properties)?);
                 }

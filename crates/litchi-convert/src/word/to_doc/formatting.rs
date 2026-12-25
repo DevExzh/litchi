@@ -1,5 +1,6 @@
 //! Character, paragraph and border formatting as DOC writer values.
 
+use litchi_doc::body_text::CharacterValue;
 use litchi_doc::parts::chp::{HighlightColor, UnderlineStyle};
 use litchi_doc::parts::pap::{
     Border as DocBorder, BorderStyle as DocBorderStyle, Borders as DocBorders,
@@ -12,8 +13,8 @@ use super::{MAX_TABS, Writer, tables};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason};
 use crate::word::model::{
-    Alignment, Border, BorderStyle, Highlight, LineSpacing, ParaProps, RunProps, StyleKind,
-    TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
+    Alignment, Border, BorderStyle, Emphasis, FontHint, Highlight, LineSpacing, ParaProps,
+    RunProps, StyleKind, TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
 };
 
 impl Writer<'_, '_, '_> {
@@ -36,11 +37,12 @@ impl Writer<'_, '_, '_> {
                 Alignment::Left => 0,
                 Alignment::Center => 1,
                 Alignment::Right => 2,
-                Alignment::Justify
-                | Alignment::JustifyLow
-                | Alignment::JustifyMedium
-                | Alignment::JustifyHigh => 3,
-                Alignment::Distribute | Alignment::ThaiDistribute => 4,
+                Alignment::Justify => 3,
+                Alignment::Distribute => 4,
+                Alignment::JustifyMedium => 5,
+                Alignment::JustifyHigh => 7,
+                Alignment::JustifyLow => 8,
+                Alignment::ThaiDistribute => 9,
             }),
             left_indent_chars: props.indent_left_chars.and_then(|n| i16::try_from(n).ok()),
             right_indent_chars: props.indent_right_chars.and_then(|n| i16::try_from(n).ok()),
@@ -54,6 +56,8 @@ impl Writer<'_, '_, '_> {
             first_line_indent: props.indent_first_line,
             space_before: props.space_before,
             space_after: props.space_after,
+            space_before_lines: props.space_before_lines,
+            space_after_lines: props.space_after_lines,
             space_before_auto: props.space_before_auto,
             space_after_auto: props.space_after_auto,
             widow_control: props.widow_control,
@@ -68,6 +72,8 @@ impl Writer<'_, '_, '_> {
             no_auto_hyphenation: props.suppress_auto_hyphens,
             kinsoku: props.kinsoku,
             word_wrap: props.word_wrap,
+            overflow_punctuation: props.overflow_punctuation,
+            top_line_punctuation: props.top_line_punctuation,
             line_spacing: props.line_spacing.and_then(|spacing| match spacing {
                 LineSpacing::Auto(value) => DocLineSpacing::multiple_240ths(value).ok(),
                 LineSpacing::AtLeast(value) => DocLineSpacing::at_least_twips(value).ok(),
@@ -124,13 +130,17 @@ impl Writer<'_, '_, '_> {
         if props.revision.is_some() {
             self.loss_once(Category::TrackedChanges, location, Reason::NotYetSupported)?;
         }
-        if props.emphasis.is_some() || props.border.is_some() || props.shading.is_some() {
-            self.loss_once(
-                Category::CharacterFormatting,
-                location,
-                Reason::NotYetSupported,
-            )?;
-        }
+        self.lost.note_all(
+            Category::CharacterFormatting,
+            &[
+                (props.complex_script == Some(true), "complex script text"),
+                (props.special_vanish == Some(true), "special hidden text"),
+                (
+                    props.border.is_some_and(|line| text_border(line) != line),
+                    "text border",
+                ),
+            ],
+        );
         if props
             .revision
             .as_ref()
@@ -152,6 +162,28 @@ impl Writer<'_, '_, '_> {
         // a plain "no double strike" would also switch off the strike. The
         // styles hold no formatting, so "off" needs no property.
         let on = |value: Option<bool>| value.filter(|on| *on);
+        let mut values = Vec::new();
+        if let Some(color) = props.underline_color {
+            values.push(CharacterValue::UnderlineColor(Some([
+                color.r, color.g, color.b,
+            ])));
+        }
+        if let Some(emphasis) = props.emphasis {
+            values.push(CharacterValue::Emphasis(emphasis_code(emphasis)));
+        }
+        if let Some(line) = props.border {
+            values.push(CharacterValue::Border(paragraph_border(text_border(line))));
+        }
+        if let Some(shading) = props.shading {
+            values.push(CharacterValue::Shading(tables::cell_shading(shading)));
+        }
+        if let Some(hint) = props.fonts.hint {
+            values.push(CharacterValue::FontHint(match hint {
+                FontHint::Default => 0,
+                FontHint::EastAsia => 1,
+                FontHint::ComplexScript => 2,
+            }));
+        }
         CharacterFormatting {
             style_index: props
                 .style
@@ -209,6 +241,7 @@ impl Writer<'_, '_, '_> {
             position: props
                 .position
                 .and_then(|position| litchi_doc::parts::chp::CharacterPosition::new(position).ok()),
+            values,
             ..CharacterFormatting::default()
         }
     }
@@ -243,18 +276,43 @@ pub(super) fn tab_stops(tabs: &[TabStop]) -> Vec<DocTabStop> {
 pub(super) const fn underline_style(underline: Underline) -> UnderlineStyle {
     match underline {
         Underline::None => UnderlineStyle::None,
-        Underline::Single | Underline::DashLong => UnderlineStyle::Single,
+        Underline::Single => UnderlineStyle::Single,
         Underline::Words => UnderlineStyle::WordsOnly,
-        Underline::Double | Underline::WavyDouble => UnderlineStyle::Double,
-        Underline::Dotted | Underline::DottedHeavy => UnderlineStyle::Dotted,
+        Underline::Double => UnderlineStyle::Double,
+        Underline::Dotted => UnderlineStyle::Dotted,
         Underline::Thick => UnderlineStyle::Thick,
-        Underline::Dash | Underline::DashedHeavy | Underline::DashLongHeavy => {
-            UnderlineStyle::Dashed
-        },
-        Underline::DotDash | Underline::DashDotHeavy => UnderlineStyle::DashDot,
-        Underline::DotDotDash | Underline::DashDotDotHeavy => UnderlineStyle::DashDotDot,
-        Underline::Wave | Underline::WavyHeavy => UnderlineStyle::Wavy,
+        Underline::Dash => UnderlineStyle::Dashed,
+        Underline::DotDash => UnderlineStyle::DashDot,
+        Underline::DotDotDash => UnderlineStyle::DashDotDot,
+        Underline::Wave => UnderlineStyle::Wavy,
+        Underline::DottedHeavy => UnderlineStyle::DottedHeavy,
+        Underline::DashedHeavy => UnderlineStyle::DashedHeavy,
+        Underline::DashDotHeavy => UnderlineStyle::DashDotHeavy,
+        Underline::DashDotDotHeavy => UnderlineStyle::DashDotDotHeavy,
+        Underline::WavyHeavy => UnderlineStyle::WavyHeavy,
+        Underline::DashLong => UnderlineStyle::DashLong,
+        Underline::WavyDouble => UnderlineStyle::WavyDouble,
+        Underline::DashLongHeavy => UnderlineStyle::DashLongHeavy,
     }
+}
+
+const fn emphasis_code(emphasis: Emphasis) -> u8 {
+    match emphasis {
+        Emphasis::None => 0,
+        Emphasis::Dot => 1,
+        Emphasis::Comma => 2,
+        Emphasis::Circle => 3,
+        Emphasis::UnderDot => 4,
+    }
+}
+
+/// A text border within the widths and distances DOC holds.
+fn text_border(mut line: Border) -> Border {
+    if line.style != BorderStyle::None {
+        line.width = line.width.clamp(2, 96);
+    }
+    line.space = line.space.min(31);
+    line
 }
 
 pub(super) const fn highlight(color: Highlight) -> HighlightColor {

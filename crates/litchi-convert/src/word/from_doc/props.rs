@@ -7,13 +7,15 @@ use litchi_doc::parts::chp::{
 };
 use litchi_doc::parts::pap::{
     Border as PapBorder, BorderStyle as PapBorderStyle, Justification, LineSpacingType,
-    ParagraphProperties, TabAlignment as PapTabAlignment, TabLeader as PapTabLeader,
+    ParagraphFlag, ParagraphFlags, ParagraphProperties, TabAlignment as PapTabAlignment,
+    TabLeader as PapTabLeader,
 };
 use litchi_doc::parts::tap::{BorderStyle as TapBorder, BorderType, CellShading};
 
 use crate::word::model::{
-    Alignment, Border, BorderStyle, FontHint, Highlight, LineSpacing, ParaProps, ParagraphBorders,
-    RunProps, Shading, ShadingPattern, TabAlignment, TabLeader, TabStop, Underline, VerticalAlign,
+    Alignment, Border, BorderStyle, Emphasis, FontHint, Highlight, LineSpacing, ParaProps,
+    ParagraphBorders, RunProps, Shading, ShadingPattern, TabAlignment, TabLeader, TabStop,
+    Underline, VerticalAlign,
 };
 
 /// Resolves font indices to names.
@@ -45,7 +47,7 @@ pub(super) fn run_props(chp: &CharacterProperties, fonts: &dyn FontNames) -> Run
         double_strike: chp.is_double_strikethrough,
         caps: chp.is_all_caps,
         small_caps: chp.is_small_caps,
-        hidden: chp.is_hidden,
+        hidden: chp.is_vanish.or(chp.is_hidden),
         outline: chp.is_outline,
         shadow: chp.is_shadow,
         emboss: chp.is_emboss,
@@ -87,6 +89,17 @@ pub(super) fn run_props(chp: &CharacterProperties, fonts: &dyn FontNames) -> Run
     props.language.east_asia = chp.language_id_fe;
     props.language.bidi = chp.language_id_bidi;
     props
+}
+
+/// The emphasis mark of a `sprmCKcd` code.
+pub(super) const fn emphasis(code: u8) -> Option<Emphasis> {
+    match code {
+        1 => Some(Emphasis::Dot),
+        2 => Some(Emphasis::Comma),
+        3 => Some(Emphasis::Circle),
+        4 => Some(Emphasis::UnderDot),
+        _ => None,
+    }
 }
 
 const fn underline(style: UnderlineStyle) -> Underline {
@@ -181,7 +194,11 @@ fn character_border(border: CharacterBorder) -> Border {
 }
 
 /// The model value of a DOC paragraph property set.
-pub(super) fn para_props(pap: &ParagraphProperties) -> ParaProps {
+///
+/// Some switches are on when a document does not state them, but read as off:
+/// `stated` tells such a switch from one that is really off.
+pub(super) fn para_props(pap: &ParagraphProperties, stated: ParagraphFlags) -> ParaProps {
+    let switch = |flag, on: bool| stated.get(flag, pap).or(on.then_some(true));
     ParaProps {
         alignment: Some(alignment(pap.justification)),
         indent_left: pap.indent_left,
@@ -200,18 +217,18 @@ pub(super) fn para_props(pap: &ParagraphProperties) -> ParaProps {
         keep_next: Some(pap.keep_with_next),
         keep_lines: Some(pap.keep_on_page),
         page_break_before: Some(pap.page_break_before),
-        widow_control: Some(pap.widow_control),
+        widow_control: switch(ParagraphFlag::WidowControl, pap.widow_control),
         contextual_spacing: Some(pap.contextual_spacing),
         suppress_line_numbers: Some(pap.no_line_numbering),
         suppress_auto_hyphens: Some(pap.no_auto_hyph),
         mirror_indents: Some(pap.mirror_indents),
         bidi: Some(pap.bi_directional),
-        kinsoku: Some(pap.kinsoku),
-        word_wrap: Some(pap.word_wrap),
-        overflow_punctuation: Some(pap.overflow_punct),
+        kinsoku: switch(ParagraphFlag::Kinsoku, pap.kinsoku),
+        word_wrap: switch(ParagraphFlag::WordWrap, pap.word_wrap),
+        overflow_punctuation: switch(ParagraphFlag::OverflowPunct, pap.overflow_punct),
         top_line_punctuation: Some(pap.top_line_punct),
-        auto_space_east_asian_latin: Some(pap.auto_space_de),
-        auto_space_east_asian_numbers: Some(pap.auto_space_dn),
+        auto_space_east_asian_latin: switch(ParagraphFlag::AutoSpaceDE, pap.auto_space_de),
+        auto_space_east_asian_numbers: switch(ParagraphFlag::AutoSpaceDN, pap.auto_space_dn),
         outline_level: pap.outline_level.filter(|level| *level < 9),
         tabs: pap.tab_stops.iter().map(tab_stop).collect(),
         borders: ParagraphBorders {
