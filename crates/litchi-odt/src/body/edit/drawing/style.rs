@@ -23,6 +23,11 @@ pub struct FrameStyle<'a> {
     ///
     /// [`FrameProperty`]: super::FrameProperty
     pub extra: bool,
+    /// The style is the standard text frame style with nothing but
+    /// [`FrameProperty`] changed, as a new text box has it.
+    ///
+    /// [`FrameProperty`]: super::FrameProperty
+    pub standard: bool,
 }
 
 impl<'a> FrameStyle<'a> {
@@ -56,6 +61,7 @@ impl<'a> Node<'a> {
             values.missing = true;
             return values;
         };
+        let mut own = false;
         for _ in 0..=self.body().tree().common_names.len().min(64) {
             if let Some(tag) = super::super::table::properties(style, "graphic-properties") {
                 let (_, p) = style.source();
@@ -67,14 +73,17 @@ impl<'a> Node<'a> {
                         values.values[i].get_or_insert(v);
                     } else {
                         values.extra |= !neutral(k, v);
+                        own |= !values.standard;
                     }
                 }
             }
+            values.standard |= style.parent_name().as_deref() == Some("Frame");
             let Some(parent) = style.parent_style() else {
                 break;
             };
             style = parent;
         }
+        values.standard &= !own;
         values
     }
 

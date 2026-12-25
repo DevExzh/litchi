@@ -175,14 +175,20 @@ fn warnings_keep_valid_assignments_and_invalid_values_fail() {
             assert_eq!(prop(edit.file(), IMAGE, "alt").as_deref(), Some("other"));
         }
     }
-    for args in [
-        [("hPosition", "28.35pt"), ("hAlign", "left")],
-        [("hAlign", "left"), ("hPosition", "28.35pt")],
-        [("wrap", "garbage"), ("alt", "other")],
+    for (args, code) in [
+        (
+            [("hPosition", "28.35pt"), ("hAlign", "left")],
+            Code::UnsupportedProperty,
+        ),
+        (
+            [("hAlign", "left"), ("hPosition", "28.35pt")],
+            Code::UnsupportedProperty,
+        ),
+        ([("wrap", "garbage"), ("alt", "other")], Code::InvalidValue),
     ] {
         assert_eq!(
             src.set(IMAGE, Props::from_wire(args)).unwrap_err().code(),
-            Code::InvalidValue
+            code
         );
     }
 }

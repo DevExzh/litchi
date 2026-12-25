@@ -106,7 +106,7 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
         if partial && !std::mem::replace(&mut out.frames.partial, true) {
             out.warnings.push(crate::Error::new(
                 crate::Code::UnsupportedProperty,
-                "dump left out borders, spacing, fills, crop or other formatting of ODT frames",
+                "dump left out borders, spacing, fills, crop, reference areas or other formatting of ODT frames",
             ));
         }
         out.add(path, kind, props);

@@ -20,11 +20,16 @@ fn frame(inner: &str) -> String {
         r#"<text:p>caption<draw:frame draw:style-name="G" text:anchor-type="paragraph" svg:width="3cm" svg:height="2cm" svg:y="1cm"><draw:text-box>{inner}</draw:text-box></draw:frame></text:p>"#
     )
 }
+/// `PARENT` in `style` gives the style of the frame the parent "Frame".
 fn package(style: &str, body: &str) -> File {
+    let (style, parent) = match style.replace("PARENT", "") {
+        own if own != style => (own, r#" style:parent-style-name="Frame""#),
+        own => (own, ""),
+    };
     let content = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <office:document-content {NS}>
-  <office:automatic-styles><style:style style:name="G" style:family="graphic"><style:graphic-properties {style}/></style:style></office:automatic-styles>
+  <office:automatic-styles><style:style style:name="G" style:family="graphic"{parent}><style:graphic-properties {style}/></style:style></office:automatic-styles>
   <office:body><office:text>{body}</office:text></office:body>
 </office:document-content>"#
     );
@@ -260,48 +265,55 @@ fn dump_warns_instead_of_flattening_frames() {
 }
 #[test]
 fn dump_keeps_exact_placement_and_names_lost_formatting_once() {
-    let plain = frame("<text:p>old</text:p>");
-    let inline = plain.replace("\"paragraph\"", "\"as-char\"");
-    let neutral = r#"style:wrap="none" fo:border="none" fo:clip="rect(0cm, 0cm, 0cm, 0cm)" fo:margin-left="0cm" style:mirror="none" draw:gamma="100%""#;
+    let text = frame("<text:p>old</text:p>");
+    let picture = text.replace(
+        "<draw:text-box><text:p>old</text:p></draw:text-box>",
+        &format!(
+            "<draw:image><office:binary-data>{}</office:binary-data></draw:image>",
+            PNG.split_once(',').unwrap().1
+        ),
+    );
+    let inline = picture.replace("\"paragraph\"", "\"as-char\"");
+    let character = picture.replace("\"paragraph\"", "\"char\"");
+    let neutral = r#"style:wrap="none" style:horizontal-rel="paragraph" fo:border="none" fo:clip="rect(0cm, 0cm, 0cm, 0cm)" fo:margin-left="0cm" style:mirror="none" draw:gamma="100%""#;
+    let with = |extra: &str| format!("style:wrap=\"none\" {extra}");
     for (style, body, warned) in [
-        (neutral, plain.clone(), false),
+        (neutral.to_owned(), picture.clone(), false),
         (
-            "style:wrap=\"none\" fo:clip=\"rect(1cm,0cm,0cm,0cm)\"",
-            plain.clone(),
+            with("fo:clip=\"rect(1cm,0cm,0cm,0cm)\""),
+            picture.clone(),
             true,
         ),
         (
-            "style:wrap=\"none\" fo:border=\"1pt solid #123456\"",
-            plain.repeat(2),
+            with("fo:border=\"1pt solid #123456\""),
+            picture.repeat(2),
             true,
         ),
+        (with("style:protect=\"size\""), picture.clone(), true),
+        (with("draw:image-opacity=\"0%\""), picture.clone(), true),
+        (with(""), character, true),
         (
-            "style:wrap=\"none\" style:protect=\"size\"",
-            plain.clone(),
-            true,
-        ),
-        (
-            "style:wrap=\"none\" draw:image-opacity=\"0%\"",
-            plain.clone(),
-            true,
-        ),
-        (
-            "style:wrap=\"none\"",
-            plain.replace("\"paragraph\"", "\"char\""),
-            true,
-        ),
-        (
-            r#"style:vertical-pos="top" style:vertical-rel="baseline""#,
+            r#"style:vertical-pos="top" style:vertical-rel="baseline""#.to_owned(),
             inline.clone(),
             false,
         ),
         (
-            r#"style:vertical-pos="middle" style:vertical-rel="line""#,
+            r#"style:vertical-pos="middle" style:vertical-rel="line""#.to_owned(),
             inline.clone(),
             true,
         ),
+        // A new text box has the border and padding of the style "Frame".
+        (with(""), text.clone(), true),
+        (with("fo:border=\"none\""), text.clone(), true),
+        (with("PARENT"), text.clone(), false),
+        (with("PARENT fo:border=\"none\""), text.clone(), true),
+        (
+            with("PARENT style:horizontal-rel=\"paragraph\""),
+            text.clone(),
+            true,
+        ),
     ] {
-        let source = package(style, &body);
+        let source = package(&style, &body);
         let dump = source.dump().unwrap();
         assert_eq!(
             dump.warnings().iter().map(|w| w.code()).collect::<Vec<_>>(),
@@ -313,18 +325,24 @@ fn dump_keeps_exact_placement_and_names_lost_formatting_once() {
             .batch(dump.items(), BatchMode::Atomic)
             .unwrap();
         let file = file.file();
-        assert_eq!(value(file, BOX, "width"), "3cm");
-        if body == inline {
-            assert_eq!(value(file, BOX, "anchor"), "false");
+        let path = if body == text {
+            BOX
         } else {
-            assert_eq!(value(file, BOX, "wrap"), "topAndBottom");
+            "/body/p[1]/frame[1]/picture[1]"
+        };
+        assert_eq!(value(file, path, "width"), "3cm");
+        if body == inline {
+            assert_eq!(value(file, path, "anchor"), "false");
+        } else {
+            assert_eq!(value(file, path, "wrap"), "topAndBottom");
             assert_eq!(
-                value(file, BOX, "vPosition"),
-                value(&source, BOX, "vPosition")
+                value(file, path, "vPosition"),
+                value(&source, path, "vPosition")
             );
         }
     }
 }
+
 #[test]
 fn aliases_and_inline_baseline() {
     let file = package("", &frame("<text:p>a</text:p>"));
@@ -479,7 +497,7 @@ fn a_batch_can_return_every_value_to_the_present_one() {
         ("wrap", "none", "square"),
         ("anchor", "false", "true"),
         ("relativeHeight", "7", "1"),
-        ("alt", "label", ""),
+        ("alt", "label", "old label"),
     ] {
         let start = file.set(BOX, Props::from_wire([(key, held)])).unwrap();
         for extra in [None, Some(("text", "old")), Some(("width", "3cm"))] {
@@ -491,7 +509,11 @@ fn a_batch_can_return_every_value_to_the_present_one() {
             let result = start
                 .batch(&[item(other), item(held)], BatchMode::Atomic)
                 .unwrap();
-            assert_eq!(value(result.file(), BOX, key), held, "{key} {extra:?}");
+            if key == "text" {
+                check_lines(result.file(), &[held]);
+            } else {
+                assert_eq!(value(result.file(), BOX, key), held, "{key} {extra:?}");
+            }
         }
     }
 }

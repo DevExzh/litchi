@@ -116,7 +116,13 @@ pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<(crate::node::Format<'a
     if style.missing {
         return None;
     }
-    let mut partial = style.extra || style.get(P::Protect).is_some_and(|p| p != "none");
+    // The standard text frame has a border and padding, so a value without
+    // effect on another box is a difference as well.
+    let mut partial = if node.kind == Kind::TextBox {
+        !style.standard
+    } else {
+        style.extra
+    } || style.get(P::Protect).is_some_and(|p| p != "none");
     let inline = match frame.attribute(Attribute::AnchorType).as_deref() {
         Some("as-char") => true,
         Some("page" | "frame") => return None,
@@ -135,6 +141,10 @@ pub(crate) fn dump_format<'a>(node: &Node<'a>) -> Option<(crate::node::Format<'a
                 P::VerticalRel => raw.is_some_and(|s| s != "baseline"),
                 _ => false,
             };
+        } else if *key == P::HorizontalRel && raw.as_deref() == Some("paragraph") {
+            // The default of a picture. A text box starts at the text of the
+            // paragraph, which differs where the paragraph has an indent.
+            partial |= node.kind == Kind::TextBox;
         } else if let Some(raw) = raw
             && !(map.iter().any(|(_, odf)| *odf == raw)
                 || AXES
