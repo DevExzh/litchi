@@ -273,7 +273,7 @@ fn implicit_numbering_uses_the_preceding_item_at_staging_time() {
     assert_eq!(xml.matches("start-value").count(), 1);
     assert_eq!(
         xml.matches(r#"text:continue-list="litchiList1""#).count(),
-        2
+        1
     );
 }
 

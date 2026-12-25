@@ -1,5 +1,7 @@
 //! Numbered paragraphs and shared automatic list styles.
-use super::{Body, Kind, Node, NodeId, Ns, Result, Splice, StyleAllocator, invalid, layout, xml};
+use super::{
+    Body, Kind, Node, NodeId, Ns, Result, Splice, StyleAllocator, invalid, layout, list_ids, xml,
+};
 use crate::body::Numbering;
 use std::fmt::Write;
 
@@ -155,8 +157,6 @@ impl super::BodyEdits {
         let t = body.prefixes().prefix(Ns::Text);
         let mut out = String::new();
         if group == 0 {
-            // An empty list carries the identity independently of the first
-            // item, so moving or deleting that item leaves a valid reference.
             if lists.last_id == 0 {
                 lists.last_id = body
                     .content()
@@ -164,29 +164,12 @@ impl super::BodyEdits {
                     .filter_map(super::super::numbering::group_id)
                     .max()
                     .unwrap_or_default();
-                if lists.last_id != 0
-                    && let Some(n) = target
-                    && body.content()[..n.block_range().start].ends_with(&format!(
-                        "<{t}:list xml:id=\"litchiList{}\"/>",
-                        lists.last_id
-                    ))
-                    && !body
-                        .tree()
-                        .numbered
-                        .iter()
-                        .any(|w| w.group == lists.last_id)
-                {
-                    group = lists.last_id;
-                }
             }
-            if group == 0 {
-                group = lists
-                    .last_id
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
-                lists.last_id = group;
-                let _ = write!(out, "<{t}:list xml:id=\"litchiList{group}\"/>");
-            }
+            group = lists
+                .last_id
+                .checked_add(1)
+                .ok_or_else(|| invalid("ODT list identifiers exhausted"))?;
+            lists.last_id = group;
         }
         if target.is_none() {
             lists.append[kind] = Some(group);
@@ -194,8 +177,13 @@ impl super::BodyEdits {
                 lists.append[0] = Some(0);
             }
         }
+        // Keep the form of an item that carries the identity of its list, so
+        // that an equal label compiles to the bytes of the source.
+        let first = target
+            .and_then(|n| n.wrapper().filter(|w| w.group == group))
+            .is_some_and(|w| w.is_first(body));
         let name = self.styles.list_name(body, bullet)?;
-        open(&mut out, t, name, group, level, start);
+        open(&mut out, t, name, group, first, level, start);
         Ok(Label {
             open: out,
             group,
@@ -228,37 +216,21 @@ impl super::BodyEdits {
         }
         None
     }
-
-    // A moved item must not precede its anchor or lose it when the old
-    // parent is removed. Move only our empty tag, retaining its exact bytes.
-    #[inline(never)]
-    pub(super) fn move_anchor(&mut self, node: Node<'_>) -> Result<()> {
-        let body = node.body();
-        if let Some(w) = node.wrapper().filter(|w| w.group != 0)
-            && let Some(id) = node.group_name(w)
-            && let Some(start) =
-                super::super::lookup(&body.tree().native_ids, &id).map(|n| n as usize)
-            && start >= super::first_offset(body.root()).unwrap_or_default()
-            && let Some(end) = xml::tag_end(body.content().as_bytes(), start)
-            && body.content()[start..end].ends_with("/>")
-            && !self.marker_removals.contains(&(start..end))
-        {
-            self.place(
-                body,
-                body.root(),
-                super::Placement::Start,
-                super::Fragment::Copy(start..end),
-            )?;
-            self.marker_removals.push(start..end);
-        }
-        Ok(())
-    }
 }
 
-fn open(out: &mut String, t: &str, name: &str, group: u32, level: u8, start: Option<u16>) {
+fn open(
+    out: &mut String,
+    t: &str,
+    name: &str,
+    group: u32,
+    first: bool,
+    level: u8,
+    start: Option<u16>,
+) {
     let _ = write!(
         out,
-        "<{t}:list {t}:style-name=\"{name}\" {t}:continue-list=\"litchiList{group}\">"
+        "<{t}:list {t}:style-name=\"{name}\" {}>",
+        list_ids::identity(t, group, first)
     );
     for _ in 0..level {
         let _ = write!(out, "<{t}:list-item><{t}:list>");
@@ -315,6 +287,7 @@ impl Node<'_> {
                     p.prefix(Ns::Text),
                     &name,
                     w.group,
+                    w.is_first(node.body()),
                     level,
                     start,
                 );

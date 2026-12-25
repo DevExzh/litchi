@@ -1740,8 +1740,11 @@ impl Edit {
             return Err(not_found());
         }
         let conformance = self.projected.conformance;
+        let stack = picture
+            .floating
+            .map(|pos| (pos, picture::height(pos, self.main_xml())));
         let (_, before) = self.insert_inline_counted(paragraph, at, b"r", true, |prefix| {
-            picture_markup(prefix, conformance, relationship, picture)
+            picture_markup(prefix, conformance, relationship, picture, stack)
         })?;
         Ok(Position::new(before))
     }
@@ -2136,12 +2139,13 @@ impl Edit {
     /// `start_after` starts the range after that direct run (a run the
     /// paragraph lacks keeps the paragraph start); `reference_only` writes the
     /// reference run alone, with no range markers, at the end of the range
-    /// (after `start_after` for a whole paragraph).
+    /// (after `start_after` for a whole paragraph). `style` is the character
+    /// style of that run.
     pub(crate) fn anchor_comment_at(
         &mut self,
         paragraph: &ElementPath,
         range: Option<(Position, Position)>,
-        id: u32,
+        (id, style): (u32, &str),
         start_after: Option<Position>,
         reference_only: bool,
     ) -> Result<&mut Self> {
@@ -2230,7 +2234,7 @@ impl Edit {
         open(&mut reference, &prefix, "rPr");
         reference.push(b'>');
         open(&mut reference, &prefix, "rStyle");
-        attribute(&mut reference, &prefix, "val", "CommentReference");
+        attribute(&mut reference, &prefix, "val", style);
         reference.extend_from_slice(b"/>");
         close(&mut reference, &prefix, "rPr");
         open(&mut reference, &prefix, "commentReference");
@@ -3008,6 +3012,7 @@ fn picture_markup(
     conformance: Conformance,
     relationship: &str,
     picture: &PictureMarkup<'_>,
+    floating: Option<(&crate::drawing::FloatingPosition, u32)>,
 ) -> Result<Vec<u8>> {
     let (prefix, declare) = if prefix.is_empty() {
         (b"w".as_slice(), true)
@@ -3016,8 +3021,8 @@ fn picture_markup(
     };
     let (wordprocessing, main, pic) = picture::namespaces(conformance);
     let crop = picture::crop_tag(conformance, &[], picture.crop)?;
-    let (frame, start, wrap) = if let Some(pos) = picture.floating {
-        let (start, wrap) = picture::anchor(pos, picture.id, wordprocessing);
+    let (frame, start, wrap) = if let Some((pos, height)) = floating {
+        let (start, wrap) = picture::anchor(pos, height, wordprocessing);
         ("anchor", start, wrap)
     } else {
         ("inline", ">".to_owned(), String::new())

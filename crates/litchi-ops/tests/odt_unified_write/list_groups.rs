@@ -1,11 +1,21 @@
 use super::{FileFormat, prop, props, regressions::document};
 use litchi_ops::{BatchItem, BatchMode, Key, Props};
 
+/// The list of each item, after checking that only its first item names it.
 fn groups(xml: &str) -> Vec<&str> {
-    xml.split("text:continue-list=\"")
-        .skip(1)
-        .map(|v| v.split('"').next().unwrap())
-        .collect()
+    let mut out = Vec::new();
+    for tag in xml.split("<text:list ").skip(1) {
+        let tag = tag.split('>').next().unwrap();
+        let Some(at) = tag.find("litchiList") else {
+            continue;
+        };
+        let id = tag[at..].split('"').next().unwrap();
+        assert!(!tag.ends_with('/'), "{tag}");
+        assert_eq!(tag.contains("xml:id="), !out.contains(&id), "{tag}");
+        assert_ne!(tag.contains("xml:id="), tag.contains("continue-list="));
+        out.push(id);
+    }
+    out
 }
 
 fn add(kind: &'static str, level: &'static str) -> BatchItem<'static> {
@@ -215,12 +225,6 @@ fn identities_precede_moves_and_swaps_and_survive_section_deletion() {
     let edited = moved.remove("/body/section[1]").unwrap();
     let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
     assert_eq!(groups(&xml).len(), 3);
-    for id in groups(&xml) {
-        let marker = format!("xml:id=\"{id}\"");
-        let reference = format!("text:continue-list=\"{id}\"");
-        assert_eq!(xml.matches(&marker).count(), 1);
-        assert!(xml.find(&marker).unwrap() < xml.find(&reference).unwrap());
-    }
     let plain = added
         .add(
             "/body",

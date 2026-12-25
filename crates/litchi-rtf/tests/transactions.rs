@@ -2025,8 +2025,8 @@ fn double_strike_property_preserves_single_strike_and_both_control_boundaries() 
     let bytes = commit.package().to_bytes().unwrap();
     assert!(
         bytes
-            .windows(br"\striked ".len())
-            .any(|window| window == br"\striked ")
+            .windows(br"\striked1 ".len())
+            .any(|window| window == br"\striked1 ")
     );
     assert!(
         bytes
