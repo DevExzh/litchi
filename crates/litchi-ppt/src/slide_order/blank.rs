@@ -54,6 +54,7 @@ impl Transaction {
                 name,
                 title: None,
                 body: None,
+                hidden: false,
             }),
         )
     }

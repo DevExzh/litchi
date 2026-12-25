@@ -1961,7 +1961,7 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         if same_name(SLIDE_PROPS[index].name, "name") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Name);
         } else if same_name(SLIDE_PROPS[index].name, "hidden") {
-            entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+            entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Hidden);
         } else if same_name(SLIDE_PROPS[index].name, "title") {
             entries[index].access = WriteAccess::SetAndAdd(SlideSetter::Title);
         } else if same_name(SLIDE_PROPS[index].name, "background")
