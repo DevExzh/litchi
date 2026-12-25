@@ -1,7 +1,6 @@
 //! Impress stroke presets. Match the definition, since the resource name
 //! can be localized or refer to a different pattern in another document.
 
-use super::{marker, stroke_dash as dash};
 use crate::core::{
     AuthoredXmlFragment, OwnedPackage, ResolvedReader, XmlSourcePart, XmlSplicePublication,
     XmlStreamLimits, private::XmlOffsets,
@@ -32,18 +31,19 @@ static DASHES: &[(&str, u16, u16, u32)] = &[
     ("LitchiSysDashDotDot", 300, 100, 2),
 ];
 
-static MARKERS: &[(&str, i64, &str)] = &[
-    ("LitchiTriangle", 300, "M150 0l150 300h-300z"),
-    ("LitchiStealth", 300, "M150 0l150 300-150-120-150 120z"),
-    ("LitchiDiamond", 300, "M150 0l150 150-150 150-150-150z"),
+// Name, extent of the square view box and path.
+static MARKERS: &[(&str, &str, &str)] = &[
+    ("LitchiTriangle", "300", "M150 0l150 300h-300z"),
+    ("LitchiStealth", "300", "M150 0l150 300-150-120-150 120z"),
+    ("LitchiDiamond", "300", "M150 0l150 150-150 150-150-150z"),
     (
         "LitchiOval",
-        300,
+        "300",
         "M150 0l75 21 54 54 21 75-21 75-54 54-75 21-75-21-54-54-21-75 21-75 54-54z",
     ),
     (
         "LitchiArrow",
-        350,
+        "350",
         "M175 0l175 274-76 76-49-75v75h-101v-75l-49 75-75-76z",
     ),
 ];
@@ -57,8 +57,8 @@ fn identify(
 ) -> Option<(String, Option<usize>)> {
     let mut name = None;
     let mut rect = true;
-    let mut counts = [None, None];
-    let mut lengths = [None, None, None];
+    // Two counts, then three lengths in percent of the line width.
+    let mut numbers = [None; 5];
     let mut view = None;
     let mut path = None;
     for attr in tag.attributes() {
@@ -70,28 +70,43 @@ fn identify(
         let value = attr
             .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
             .ok()?;
-        let percent = || value.strip_suffix('%')?.parse::<f64>().ok();
         if ns.as_ref() == DRAWNS.as_bytes() {
-            match local.as_ref() {
-                b"name" if value.len() <= 65536 => name = Some(value.into_owned()),
-                b"style" => rect = value == "rect",
-                b"dots1" => counts[0] = value.parse::<u32>().ok(),
-                b"dots2" => counts[1] = value.parse::<u32>().ok(),
-                b"dots1-length" => lengths[0] = percent(),
-                b"dots2-length" => lengths[1] = percent(),
-                b"distance" => lengths[2] = percent(),
-                _ => {},
-            }
+            let i = match local.as_ref() {
+                b"name" if value.len() <= 65536 => {
+                    name = Some(value.into_owned());
+                    continue;
+                },
+                b"style" => {
+                    rect = value == "rect";
+                    continue;
+                },
+                b"dots1" => 0,
+                b"dots2" => 1,
+                b"dots1-length" => 2,
+                b"dots2-length" => 3,
+                b"distance" => 4,
+                _ => continue,
+            };
+            let raw = if i < 2 {
+                Some(&*value)
+            } else {
+                value.strip_suffix('%')
+            };
+            numbers[i] = raw.and_then(|v| v.parse::<f64>().ok());
         } else if ns.as_ref() == SVGNS.as_bytes() {
             match local.as_ref() {
-                b"viewBox" => view = value.parse::<marker::ViewBox>().ok(),
+                b"viewBox" => view = Some(value.into_owned()),
                 b"d" if value.len() < 128 => path = Some(value.into_owned()),
                 _ => {},
             }
         }
     }
     let index = if marker {
-        if view == Some(marker::ViewBox::new(0, 0, 20, 30))
+        let boxed = |w, h| {
+            let view = view.as_deref().unwrap_or_default();
+            view.split_ascii_whitespace().eq(["0", "0", w, h])
+        };
+        if boxed("20", "30")
             && matches!(
                 path.as_deref(),
                 Some("M10 0l-10 30h20z" | "m10 0-10 30h20z")
@@ -99,17 +114,18 @@ fn identify(
         {
             Some(0)
         } else {
-            MARKERS.iter().position(|&(_, size, d)| {
-                view == Some(marker::ViewBox::new(0, 0, size, size)) && path.as_deref() == Some(d)
-            })
+            MARKERS
+                .iter()
+                .position(|&(_, size, d)| boxed(size, size) && path.as_deref() == Some(d))
         }
     } else {
         DASHES.iter().position(|&(_, len, gap, n)| {
-            rect && counts[0] == Some(1)
-                && counts[1].unwrap_or(0) == n
-                && lengths[0] == Some(f64::from(len))
-                && lengths[2] == Some(f64::from(gap))
-                && (n == 0 || lengths[1] == Some(100.))
+            let [dots1, dots2, len1, len2, distance] = numbers;
+            rect && dots1 == Some(1.)
+                && dots2.unwrap_or(0.) == f64::from(n)
+                && len1 == Some(f64::from(len))
+                && distance == Some(f64::from(gap))
+                && (n == 0 || len2 == Some(100.))
         })
     };
     Some((name?, index))
@@ -275,29 +291,29 @@ impl Required {
             if index.preset(key, name).is_some() {
                 continue;
             }
+            // The values need no escapes.
             if marker {
                 let (_, size, path) = MARKERS[id - 1];
-                let m = marker::Definition {
-                    name: name.into(),
-                    display_name: None,
-                    view_box: marker::ViewBox::new(0, 0, size, size),
-                    path_data: marker::PathData::new(path)?,
-                };
-                marker::write_marker(&mut added, &m, index.standalone);
+                added.push_str("<draw:marker");
+                if index.standalone {
+                    added.push_str(&format!(r#" xmlns:draw="{DRAWNS}" xmlns:svg="{SVGNS}""#));
+                }
+                added.push_str(&format!(
+                    r#" draw:name="{name}" svg:viewBox="0 0 {size} {size}" svg:d="{path}"/>"#
+                ));
             } else {
                 let (_, len, gap, n) = DASHES[i];
-                let percent = |v| dash::Measure::new(f64::from(v), dash::MeasureUnit::Percent);
-                let d = dash::Definition {
-                    name: name.into(),
-                    display_name: None,
-                    style: Some(dash::Style::Rect),
-                    dots1: Some(1),
-                    dots1_length: Some(percent(len)?),
-                    dots2: (n != 0).then_some(n),
-                    dots2_length: (n != 0).then_some(percent(100)?),
-                    distance: Some(percent(gap)?),
-                };
-                dash::write_dash(&mut added, &d, index.standalone);
+                added.push_str("<draw:stroke-dash");
+                if index.standalone {
+                    added.push_str(&format!(r#" xmlns:draw="{DRAWNS}""#));
+                }
+                added.push_str(&format!(
+                    r#" draw:name="{name}" draw:style="rect" draw:dots1="1" draw:dots1-length="{len}%""#
+                ));
+                if n != 0 {
+                    added.push_str(&format!(r#" draw:dots2="{n}" draw:dots2-length="100%""#));
+                }
+                added.push_str(&format!(r#" draw:distance="{gap}%"/>"#));
             }
         }
         if added.is_empty() {

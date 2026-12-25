@@ -583,7 +583,7 @@ fn validate_text(value: &str, name: &str, allow_empty: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn write_dash(output: &mut String, value: &Definition, standalone: bool) {
+fn write_dash(output: &mut String, value: &Definition, standalone: bool) {
     output.push_str("<draw:stroke-dash");
     if standalone {
         output.push_str(r#" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0""#);
