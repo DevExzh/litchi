@@ -2001,7 +2001,7 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
             .expect("hidden")
             .set()
     );
-    for name in ["presentation", "slide", "shape", "picture"] {
+    for name in ["presentation", "slide", "shape", "connector", "picture"] {
         let element = format
             .element_named(name)
             .unwrap_or_else(|| panic!("missing PPT {name}"));
@@ -2010,10 +2010,14 @@ fn ppt_reports_unified_reads_and_keeps_writes_granular() {
         assert!(operations.set, "PPT {name} setter");
         assert_eq!(
             operations.add,
-            matches!(name, "slide" | "shape"),
+            matches!(name, "slide" | "shape" | "connector"),
             "PPT {name} insertion"
         );
-        assert_eq!(operations.remove, name == "slide", "PPT {name} removal");
+        assert_eq!(
+            operations.remove,
+            matches!(name, "slide" | "shape" | "connector"),
+            "PPT {name} removal"
+        );
     }
 
     let bytes = std::fs::read(concat!(

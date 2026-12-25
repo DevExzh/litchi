@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
 - ODP and FODP users can rotate and mirror shapes and pictures and set the dash, arrowheads, caps, joins, color, width and opacity of their lines. `x`, `y`, `width` and `height` of a turned object describe the box before the turn, and dumps replay turned text boxes with their lines.
 - XLSB users can add, edit and remove worksheet charts with the same properties as in XLSX, and dumps replay the charts that `add` can build again. In both formats, setting `x`, `y`, `width` or `height` of a chart or shape moves it by whole cells and keeps its offsets inside the cells.
