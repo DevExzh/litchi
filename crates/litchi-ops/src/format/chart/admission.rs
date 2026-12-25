@@ -58,9 +58,9 @@ pub(crate) fn unsupported_categories() -> Error {
 }
 
 impl<S: Copy, const N: usize, const A: usize> ChartTable<S, N, A> {
-    /// XLSX and DOCX chart sets take the last assignment to each key.
+    /// Workbook and DOCX chart sets take the last assignment to each key.
     /// Resolve repeats before checking chart types or marker conflicts.
-    #[cfg(any(feature = "docx", feature = "xlsx"))]
+    #[cfg(any(feature = "docx", feature = "xlsx", feature = "xlsb"))]
     pub(crate) fn last_values<'p>(&self, props: &'p Props<'_>) -> Option<Props<'p>> {
         if props.len() < 2 {
             return None;
