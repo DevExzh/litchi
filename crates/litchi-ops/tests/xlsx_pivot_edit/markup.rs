@@ -3,7 +3,6 @@
 
 use super::*;
 
-const PATH: &str = "/Report/pivottable[1]";
 const SHEET: &str = "/xl/worksheets/sheet2.xml";
 const SOURCE: &str = "/xl/worksheets/sheet1.xml";
 const BOOK: &str = "/xl/workbook.xml";
@@ -34,9 +33,17 @@ fn edited(file: &File, edits: &[(&str, &dyn Fn(String) -> String)]) -> File {
 /// Three filters above a table at B8, with these attributes of the location
 /// and of the definition. The cells A4:J7 above the table hold own text.
 fn filtered(counts: &str, order: &str) -> File {
-    let pivot = add(r#""rows":"Region","filters":"Year,Channel,Units","position":"B4""#);
+    arranged("Year,Channel,Units", counts, order)
+}
+
+/// The same for these filters. More filters need more rows above the table.
+fn arranged(filters: &str, counts: &str, order: &str) -> File {
+    let count = filters.split(',').count();
+    let pivot = add(&format!(
+        r#""rows":"Region","filters":"{filters}","position":"B4""#
+    ));
     let file = run(&sales(), &format!("[{pivot}]"));
-    let stored = r#"rowPageCount="3" colPageCount="1""#;
+    let stored = &format!(r#"rowPageCount="{count}" colPageCount="1""#);
     assert!(part(&file, TABLE).contains(stored));
     let file = edited(
         &file,
@@ -52,18 +59,33 @@ fn filtered(counts: &str, order: &str) -> File {
             )
         })],
     );
-    let commands: Vec<_> = above()
+    let top = count as u32 + 5;
+    let commands: Vec<_> = rows(4..top)
         .map(|cell| {
             format!(r#"{{"command":"set","path":"/Report/{cell}","props":{{"value":"own"}}}}"#)
         })
         .collect();
     let file = run(&file, &format!("[{}]", commands.join(",")));
-    assert_eq!(prop(&file, PATH, "location").as_deref(), Some("B8:C12"));
+    let location = format!("B{top}:C{}", top + 4);
+    assert_eq!(prop(&file, PATH, "location").as_deref(), Some(&*location));
     file
 }
 
+fn rows(rows: std::ops::Range<u32>) -> impl Iterator<Item = String> {
+    rows.flat_map(|row| ('A'..='J').map(move |column| format!("{column}{row}")))
+}
+
 fn above() -> impl Iterator<Item = String> {
-    (4..=7).flat_map(|row| ('A'..='J').map(move |column| format!("{column}{row}")))
+    rows(4..8)
+}
+
+/// Whether a cell is one of the filters with these names or its selection.
+fn is_filter(names: &[&str], cell: &str) -> bool {
+    names.iter().any(|name| {
+        let (column, row) = name.split_at(1);
+        let next = char::from(column.as_bytes()[0] + 1);
+        cell == *name || *cell == format!("{next}{row}")
+    })
 }
 
 const DOWN: &str = "";
@@ -92,11 +114,7 @@ fn filters_side_by_side_leave_the_cells_between_them() {
     ] {
         let after = filtered(counts, order).remove(PATH).unwrap();
         for cell in above() {
-            let gone = names.iter().any(|name| {
-                let (column, row) = name.split_at(1);
-                let next = char::from(column.as_bytes()[0] + 1);
-                cell == *name || cell == format!("{next}{row}")
-            });
+            let gone = is_filter(&names, &cell);
             let left = prop(&after, &format!("/Report/{cell}"), "display");
             assert_eq!(
                 left.as_deref(),
@@ -139,6 +157,24 @@ fn filter_counts_that_contradict_each_other_refuse_the_removal() {
         // The cells go with the sheet, whatever the counts say.
         assert!(file.remove("/Report").is_ok(), "{counts} {order}");
     }
+}
+
+#[test]
+fn the_wrap_setting_arranges_four_filters_in_two_columns() {
+    let file = |order| arranged("Year,Channel,Units,Price", r#"colPageCount="2""#, order);
+    for (order, names) in [
+        (r#"pageWrap="2""#, ["B6", "B7", "E6", "E7"]),
+        (r#"pageWrap="3""#, ["B5", "B6", "B7", "E5"]),
+    ] {
+        let after = file(order).remove(PATH).unwrap();
+        for cell in rows(4..9) {
+            let left = prop(&after, &format!("/Report/{cell}"), "display");
+            let own = (!is_filter(&names, &cell)).then_some("own");
+            assert_eq!(left.as_deref(), own, "{order} {cell}");
+        }
+    }
+    let error = file(DOWN).remove(PATH).err().unwrap();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
 }
 
 #[test]

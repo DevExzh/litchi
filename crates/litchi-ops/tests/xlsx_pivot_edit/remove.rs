@@ -1,7 +1,5 @@
 use super::*;
 
-const PIVOT: &str = r#"{"command":"add","parent":"/Report","type":"pivottable","props":{"source":"Sheet1!A1:E6","rows":"Region","cols":"Year","filters":"Channel","values":"Price","position":"B2"}}"#;
-
 #[test]
 fn a_removed_pivot_leaves_the_file_as_before_it() {
     let base = sales();
