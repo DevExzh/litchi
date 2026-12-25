@@ -268,11 +268,17 @@ impl Builder<'_> {
                 return Ok(Open::Plain);
             }
             let tag = &self.xml[start as usize..end as usize];
+            let mut first = None;
             if local == b"list"
                 && tag.contains("xml:id")
                 && let Some(id) = attribute(tag, &self.prefixes, Ns::Xml, "id")
             {
-                let anchor = empty && id.starts_with("litchiList") && tag.matches('=').count() == 1;
+                // Earlier versions kept the identity in an empty list.
+                let own = id.starts_with("litchiList");
+                let anchor = own && empty && tag.matches('=').count() == 1;
+                if own && tag.contains("litchi_") {
+                    first = Some(id.clone());
+                }
                 self.native_ids
                     .push((id.into_owned().into_boxed_str(), start));
                 if anchor {
@@ -283,7 +289,7 @@ impl Builder<'_> {
             let id = if legacy {
                 attribute(tag, &self.prefixes, Ns::Text, "list-id")
             } else if local == b"list" && tag.contains("litchi_") {
-                attribute(tag, &self.prefixes, Ns::Text, "continue-list")
+                attribute(tag, &self.prefixes, Ns::Text, "continue-list").or(first)
             } else {
                 None
             };
