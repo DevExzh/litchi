@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC users can format runs with script fonts, languages, coloured underlines, borders and patterned shading, and apply text formatting to paragraphs, cells, footnotes and endnotes.
 - DOC users can edit page borders, line and note numbering, paper trays, form protection and text direction, and set metadata and page settings together, including in files saved by LibreOffice.
 - ODT and FODT runs, paragraphs and headings support script-specific fonts and languages, letter spacing and text effects. Dump replay preserves spaces around hyperlinks and after line breaks, tabs and explicit spaces.
+- ODT users can add and format headers, footers, footnotes and endnotes, add hyperlinks with anchors, tooltips and formatting, and replay them with bookmarks from a dump.
 - ODT users can add, resize, position and remove pictures and text boxes, change wrapping and alternative text, and replay supported frames from a dump.
 - In ODT and FODT, `/` edits the first master page’s paper size, orientation, margins, columns, numbering format and writing direction. Hyperlink edits respect local XLink prefixes, and dumps keep the visible text of links without a usable URL.
 - XLS users can crop pictures and add, replace or clear external hyperlinks. Dumps store each shared PNG or JPEG once and warn about omitted picture offsets and formatting.
