@@ -10,18 +10,19 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const LOCAL: &str = "local-table";
 
-/// The root of a chart document with the prefixes its parts use.
-const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles>"#;
+/// The root of a chart document with the prefixes its parts and later title
+/// edits use.
+const HEAD: &str = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content office:version="1.2" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:chart="urn:oasis:names:tc:opendocument:xmlns:chart:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles>"#;
 
-/// Append markup and values in turn, starting with markup.
+/// Append markup with an escaped value in place of each `{}`.
 #[inline(never)]
-fn put(out: &mut String, parts: &[&str]) {
-    for (i, part) in parts.iter().enumerate() {
-        if i % 2 == 0 {
-            out.push_str(part);
-        } else {
-            out.push_str(&escape_xml(part));
+fn put(out: &mut String, markup: &str, values: &[&str]) {
+    let mut values = values.iter();
+    for (i, part) in markup.split("{}").enumerate() {
+        if i > 0 {
+            out.push_str(&escape_xml(values.next().copied().unwrap_or_default()));
         }
+        out.push_str(part);
     }
 }
 
@@ -54,11 +55,8 @@ fn cell(out: &mut String, value: Option<f64>) {
     match value {
         Some(value) => put(
             out,
-            &[
-                r#"<table:table-cell office:value-type="float" office:value=""#,
-                &value.to_string(),
-                r#""/>"#,
-            ],
+            r#"<table:table-cell office:value-type="float" office:value="{}"/>"#,
+            &[&value.to_string()],
         ),
         None => out.push_str("<table:table-cell/>"),
     }
@@ -68,11 +66,8 @@ fn cell(out: &mut String, value: Option<f64>) {
 fn label(out: &mut String, text: &str) {
     put(
         out,
-        &[
-            r#"<table:table-cell office:value-type="string"><text:p>"#,
-            text,
-            "</text:p></table:table-cell>",
-        ],
+        r#"<table:table-cell office:value-type="string"><text:p>{}</text:p></table:table-cell>"#,
+        &[text],
     );
 }
 
@@ -83,11 +78,8 @@ fn cache(out: &mut String, spec: &Spec, n: usize, xy: bool, width: usize) {
     let columns = spec.series().len() * width + usize::from(xy);
     put(
         out,
-        &[
-            r#"<table:table table:name="local-table"><table:table-header-columns><table:table-column/></table:table-header-columns><table:table-columns><table:table-column table:number-columns-repeated=""#,
-            &columns.to_string(),
-            r#""/></table:table-columns><table:table-header-rows><table:table-row>"#,
-        ],
+        r#"<table:table table:name="local-table"><table:table-header-columns><table:table-column/></table:table-header-columns><table:table-columns><table:table-column table:number-columns-repeated="{}"/></table:table-columns><table:table-header-rows><table:table-row>"#,
+        &[&columns.to_string()],
     );
     for _ in 0..=usize::from(xy) {
         cell(out, None);
@@ -356,21 +348,17 @@ pub(super) fn frame(
     let mut body = String::new();
     put(
         &mut body,
+        r#"</office:automatic-styles><office:body><office:chart><chart:chart chart:class="{}" svg:width="{}cm" svg:height="{}cm" xlink:href="{}" xlink:type="simple"><chart:legend chart:legend-position="bottom"/><chart:plot-area"#,
         &[
-            r#"</office:automatic-styles><office:body><office:chart><chart:chart chart:class=""#,
             family,
-            r#"" svg:width=""#,
             &bounds[2].to_string(),
-            r#"cm" svg:height=""#,
             &bounds[3].to_string(),
-            r#"cm" xlink:href=""#,
             if range.is_some() { ".." } else { "." },
-            r#"" xlink:type="simple"><chart:legend chart:legend-position="bottom"/><chart:plot-area"#,
         ],
     );
     if !linked {
         if let Some(range) = &range {
-            put(&mut body, &[r#" table:cell-range-address=""#, range, "\""]);
+            put(&mut body, r#" table:cell-range-address="{}""#, &[range]);
         }
         body.push_str(if xy {
             r#" chart:data-source-has-labels="row""#
@@ -412,11 +400,8 @@ pub(super) fn frame(
     if !xy && !linked {
         put(
             &mut body,
-            &[
-                r#"<chart:categories table:cell-range-address=""#,
-                &column(col),
-                r#""/>"#,
-            ],
+            r#"<chart:categories table:cell-range-address="{}"/>"#,
+            &[&column(col)],
         );
     }
     body.push_str("</chart:axis>");
@@ -441,22 +426,18 @@ pub(super) fn frame(
         };
         put(
             &mut body,
-            &[
-                r#"<chart:series chart:class=""#,
-                class,
-                r#"" chart:values-cell-range-address=""#,
-                &cells.values,
-                "\"",
-            ],
+            r#"<chart:series chart:class="{}" chart:values-cell-range-address="{}""#,
+            &[class, &cells.values],
         );
         if let Some(label) = &cells.label {
-            put(&mut body, &[r#" chart:label-cell-address=""#, label, "\""]);
+            put(&mut body, r#" chart:label-cell-address="{}""#, &[label]);
         } else {
             // Calc keeps a name that is not in a cell as a quoted string.
             let name = data.name.replace('"', "\"\"");
             put(
                 &mut body,
-                &[r#" loext:label-string="&quot;"#, &name, "&quot;\""],
+                r#" loext:label-string="&quot;{}&quot;""#,
+                &[&name],
             );
         }
         // Excel marks the points of these charts unless told otherwise.
@@ -465,7 +446,7 @@ pub(super) fn frame(
         let name = format!("s{i}");
         let painted = paint(&mut styles, &name, data, palette, marked);
         if painted {
-            put(&mut body, &[r#" chart:style-name=""#, &name, "\""]);
+            put(&mut body, r#" chart:style-name="{}""#, &[&name]);
         }
         body.push('>');
         if xy {
@@ -476,11 +457,8 @@ pub(super) fn frame(
             for address in domains.into_iter().flatten() {
                 put(
                     &mut body,
-                    &[
-                        r#"<chart:domain table:cell-range-address=""#,
-                        address,
-                        r#""/>"#,
-                    ],
+                    r#"<chart:domain table:cell-range-address="{}"/>"#,
+                    &[address],
                 );
             }
         }
@@ -488,13 +466,8 @@ pub(super) fn frame(
             // Calc colors the slices one by one.
             put(
                 &mut body,
-                &[
-                    r#"<chart:data-point chart:repeated=""#,
-                    &cells.points.to_string(),
-                    r#"" chart:style-name=""#,
-                    &name,
-                    r#""/>"#,
-                ],
+                r#"<chart:data-point chart:repeated="{}" chart:style-name="{}"/>"#,
+                &[&cells.points.to_string(), &name],
             );
         }
         body.push_str("</chart:series>");
