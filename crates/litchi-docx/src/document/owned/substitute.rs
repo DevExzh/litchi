@@ -186,7 +186,7 @@ impl Edit<Package> {
         &mut self,
         story: &Story,
         replacements: &[Replacement],
-        format: F,
+        mut format: F,
     ) -> Result<Outcome> {
         let Some(part) = story.part() else {
             return self.substitute_formatted(story, replacements, format);
@@ -196,7 +196,7 @@ impl Edit<Package> {
             .ok_or_else(|| crate::Error::PartNotFound(part.to_owned()))?;
         let mut check = crate::document::BlockReadback::default();
         let (after, outcome) =
-            story::substitute_part(story, &current, replacements, format, &mut check)?;
+            story::substitute_part(story, &current, replacements, &mut format, &mut check)?;
         if let Some(after) = after {
             self.replace_part_with_splices(part, after, Some(check))?;
         }

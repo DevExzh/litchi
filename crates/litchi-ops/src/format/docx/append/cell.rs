@@ -49,7 +49,7 @@ impl Cell {
         {
             return None;
         }
-        structure::new_run(node.props()).ok()
+        structure::simple_run(node.props())
     }
 
     pub(crate) fn new(
