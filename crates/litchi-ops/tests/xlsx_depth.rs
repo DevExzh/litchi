@@ -681,7 +681,7 @@ fn x14_list_source_edit_preserves_the_other_worksheet_and_core_validation() {
 
 #[cfg(feature = "conversion")]
 #[test]
-fn conversion_reports_unrepresentable_rule_styles_and_chart_edits() {
+fn conversion_carries_rule_styles_and_reports_other_rules_and_chart_edits() {
     use litchi_convert::{Category, OnLoss, Options};
     let strict = Options::new().on_loss(OnLoss::Fail);
     for (from, to, bytes) in [
@@ -702,12 +702,31 @@ fn conversion_reports_unrepresentable_rule_styles_and_chart_edits() {
             .unwrap()
             .set(LINE, line_style())
             .unwrap();
-        let rules = cf_source(from)
+        let carried = cf_source(from)
             .set(
                 "/Sheet1/cf[1]",
                 props! {Key::wire("dxfId")=>1, Key::wire("priority")=>2},
             )
             .unwrap();
+        // The second rule has the first priority, so it leads the new block.
+        let converted = litchi_convert::convert(&carried.to_bytes().unwrap(), to, &strict).unwrap();
+        let reopened = litchi_ops::open_bytes(converted.output).unwrap();
+        for (key, value) in [("priority", "1"), ("value", "3"), ("fill", "#15B81D")] {
+            assert_eq!(
+                property(&reopened, "/Sheet1/cf[1]", key).as_deref(),
+                Some(value)
+            );
+        }
+        let rules = carried
+            .add(
+                "/Sheet1",
+                NewNode::wire("cf")
+                    .prop(Key::wire("type"), "duplicateValues")
+                    .prop(Key::wire("ref"), "B1:B10")
+                    .prop(Key::wire("fill"), "BA1616"),
+            )
+            .unwrap()
+            .file;
         for (source, category) in [
             (chart, Category::Charts),
             (rules, Category::ConditionalFormatting),
