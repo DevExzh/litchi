@@ -36,6 +36,23 @@ pub fn write_with_rels<W: Write>(
     external_data_relationship_id: Option<&str>,
     user_shapes_relationship_id: Option<&str>,
 ) -> Result<()> {
+    write_dyn(
+        writer,
+        chart,
+        limits,
+        external_data_relationship_id,
+        user_shapes_relationship_id,
+    )
+}
+
+// Not generic, so that the chart writer is compiled once for every caller.
+fn write_dyn(
+    mut writer: &mut dyn Write,
+    chart: &Chart,
+    limits: &Limits,
+    external_data_relationship_id: Option<&str>,
+    user_shapes_relationship_id: Option<&str>,
+) -> Result<()> {
     let limits = limits.validate()?;
     limits.validate_chart(chart)?;
     validate_structure(
@@ -44,7 +61,7 @@ pub fn write_with_rels<W: Write>(
         external_data_relationship_id,
         user_shapes_relationship_id,
     )?;
-    let mut bounded = LimitedWriter::new(writer, limits.max_output_bytes);
+    let mut bounded = LimitedWriter::new(&mut writer, limits.max_output_bytes);
     match write_chart_space(
         &mut bounded,
         chart,

@@ -204,15 +204,14 @@ impl Pptx {
         let slide = slide_parent(self, &parent, "speaker notes require a slide parent")?;
         end_only(&node, "notes take no placement")?;
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        let text = super::write::notes_add_text(node.props(), limits)?;
+        let values =
+            super::write::NotesValues::admit(node.props(), "text", Operation::Add, limits)?;
         let source = self.editable_owner()?;
         let base = self.eager_base(&source)?;
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let changed = edit
-            .set_notes_text(slide as usize, &text)
-            .map_err(|e| super::write::notes_error(e, node.props()))?;
+        let changed = values.stage(&mut edit, slide, node.props())?;
         let (target, patch) = edit.commit()?.into_parts();
         let changed = changed && !patch.is_noop();
         let target = Arc::new(target);
@@ -225,6 +224,14 @@ impl Pptx {
             Step::new("slide").with(Predicate::Index(Position::new(slide as usize))),
             Step::new("notes"),
         ]);
+        // Empty text adds no notes to a slide that has none.
+        if !changed && crate::path::resolve::get(&Nav::new(&after), &PathArg::from(&path)).is_err()
+        {
+            return Err(error(
+                Code::PathNotFound,
+                "the slide has no notes, and empty ones are not added; give their `text`",
+            ));
+        }
         Ok((
             Commit::new(
                 after,

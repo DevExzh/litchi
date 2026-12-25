@@ -27,6 +27,8 @@ pub(crate) mod merge;
 pub(crate) mod merge_value;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
+pub(crate) mod rule_cell;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods", feature = "xls"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]

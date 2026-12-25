@@ -1,6 +1,7 @@
 //! Source-preserving changes to the properties of a DrawingML text body.
 
 use super::{ChildChange, Result, child, qualified, rewrite_properties, root};
+use litchi_drawingml::geom::TextPreset;
 use litchi_drawingml::text::{Anchor, Autofit, Columns, Direction, Wrap};
 
 /// Local text frame edits. An absent field preserves its source value.
@@ -23,6 +24,9 @@ pub struct TextFrameFormat {
     pub font_scale: Option<Option<u32>>,
     /// Normal-autofit line space reduction, in thousandths of a percent.
     pub line_reduction: Option<Option<u32>>,
+    /// Preset shape the text follows. Another preset drops the adjustments
+    /// of the current one.
+    pub warp: Option<Option<TextPreset>>,
 }
 
 impl TextFrameFormat {
@@ -117,6 +121,36 @@ pub(super) fn rewrite(
         }
     }
     let mut changes = Vec::new();
+    if let Some(warp) = format.warp {
+        let bytes = match (warp, child(element, &kids, b"prstTxWarp")) {
+            (None, _) => None,
+            (Some(warp), Some(old))
+                if super::element_attribute(&element[old.span.clone()], b"prst")?
+                    .is_some_and(|name| name.trim() == warp.token()) =>
+            {
+                Some(element[old.span.clone()].to_vec())
+            },
+            (Some(warp), _) => {
+                let name = qualified(prefix, "prstTxWarp");
+                let guides = qualified(prefix, "avLst");
+                Some(
+                    [
+                        b"<",
+                        name.as_slice(),
+                        b" prst=\"",
+                        warp.token().as_bytes(),
+                        b"\"><",
+                        &guides,
+                        b"/></",
+                        &name,
+                        b">",
+                    ]
+                    .concat(),
+                )
+            },
+        };
+        changes.push(ChildChange { rank: 0, bytes });
+    }
     let normal = child(element, &kids, b"normAutofit");
     let scaling =
         format.font_scale.flatten().is_some() || format.line_reduction.flatten().is_some();

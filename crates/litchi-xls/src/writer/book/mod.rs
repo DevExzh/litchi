@@ -1193,15 +1193,13 @@ impl<'a> Writer<'a> {
 
     /// Encodes a validation or conditional-format formula, which carries no
     /// trailing array data.
+    #[inline(never)]
     fn encode_plain(
         &mut self,
         formula: &Expr,
         root: Root,
-        ranges: &[Range],
+        origin: Option<(u32, u32)>,
     ) -> Result<Vec<u8>, EncodeError> {
-        let origin = ranges
-            .first()
-            .map(|range| (range.first_row, range.first_column));
         formula_expr::encode_with_origin(formula, root, &mut self.links, origin).and_then(
             |encoded| {
                 if encoded.extra.is_empty() {
@@ -1235,7 +1233,13 @@ impl<'a> Writer<'a> {
                         formula_expr::encode(&Expr::Text(joined), Root::Cell, &mut self.links)
                             .map(|encoded| encoded.rgce)
                     },
-                    Some(formula) => self.encode_plain(formula, root, &validation.ranges),
+                    Some(formula) => {
+                        let origin = validation
+                            .ranges
+                            .first()
+                            .map(|range| (range.first_row, range.first_column));
+                        self.encode_plain(formula, root, origin)
+                    },
                 };
                 let formulas = encode(&validation.formula1)
                     .and_then(|first| encode(&validation.formula2).map(|second| (first, second)));
@@ -1266,15 +1270,18 @@ impl<'a> Writer<'a> {
                 });
             }
             for (rule_index, format) in sheet.conditional_formats.iter().enumerate() {
+                let origin = litchi_sheet::formula::rule_origin(
+                    format.ranges.iter().map(|r| (r.first_row, r.first_column)),
+                );
                 let rule = match &format.rule {
                     FormatRule::CellIs { operator, formulas } => {
                         let first = formulas
                             .first()
-                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, origin))
                             .transpose();
                         let second = formulas
                             .get(1)
-                            .map(|formula| self.encode_plain(formula, Root::Cell, &format.ranges))
+                            .map(|formula| self.encode_plain(formula, Root::Cell, origin))
                             .transpose();
                         match (first, second) {
                             (Ok(first), Ok(second)) => Some(feature::FormatRule::CellIs {
@@ -1285,7 +1292,7 @@ impl<'a> Writer<'a> {
                         }
                     },
                     FormatRule::Expression(formula) => self
-                        .encode_plain(formula, Root::Cell, &format.ranges)
+                        .encode_plain(formula, Root::Cell, origin)
                         .ok()
                         .map(feature::FormatRule::Expression),
                     FormatRule::Top { top, percent, rank } => Some(feature::FormatRule::TopN {
@@ -1304,9 +1311,7 @@ impl<'a> Writer<'a> {
                             let formula = threshold
                                 .formula
                                 .as_ref()
-                                .map(|formula| {
-                                    self.encode_plain(formula, Root::Cell, &format.ranges)
-                                })
+                                .map(|formula| self.encode_plain(formula, Root::Cell, origin))
                                 .transpose()
                                 .ok()?;
                             let bound = feature::Threshold {

@@ -23,7 +23,9 @@ use super::{Limits, Shape};
 use crate::leniency::ToleranceReport;
 use litchi_core::Position;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use std::{borrow::Cow, fmt, iter::FusedIterator, sync::Arc};
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+use std::{borrow::Cow, fmt, iter::FusedIterator};
 
 /// Semantic name or zero-based pre-order position within a scene.
 #[derive(Clone, PartialEq, Eq)]
@@ -273,6 +275,8 @@ struct Data {
     strings: String,
     limits: Limits,
     tolerance: ToleranceReport,
+    /// How the slide plays its media pictures, read at the first request.
+    playback: OnceLock<BTreeMap<u32, crate::opened::MediaPlayback>>,
 }
 enum Xml {
     Source(litchi_opc::PartData),
@@ -289,6 +293,16 @@ impl Xml {
     }
 }
 impl Scene {
+    /// How the slide plays the audio or video picture with the identifier
+    /// `shape`. The timing tree is read once for all pictures of the scene;
+    /// one this crate cannot edit counts as none.
+    #[must_use]
+    pub fn media_playback(&self, shape: u32) -> crate::opened::MediaPlayback {
+        let read = || crate::opened::MediaPlayback::read_slide(self.data.xml.bytes());
+        let slide = self.data.playback.get_or_init(read);
+        slide.get(&shape).copied().unwrap_or_default()
+    }
+
     /// Index owned XML with caller-selected finite limits.
     ///
     /// # Errors
@@ -348,6 +362,7 @@ impl Scene {
                 strings,
                 limits,
                 tolerance,
+                playback: OnceLock::new(),
             }),
         })
     }

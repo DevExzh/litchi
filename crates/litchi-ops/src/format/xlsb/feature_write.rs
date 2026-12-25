@@ -1735,10 +1735,9 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<String>> {
     Ok(ranges)
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[String]) -> String {
-    let range = ranges.first().map_or("A1", String::as_str);
-    range.split(':').next().unwrap_or("A1").to_owned()
+    crate::format::workbook::rule_cell::rule_cell_of(&mut ranges.iter().map(String::as_str))
 }
 
 fn quoted(text: &str) -> String {
@@ -2465,7 +2464,7 @@ impl Xlsb {
         })?;
         apply_cf(rule, &request, &ranges, false)?;
         // Formulas that only moved with their range are recompiled from the
-        // text they read as, relative to the new first cell.
+        // text they read as, relative to the new origin.
         if request.ranges.is_some() {
             for rule in format.rules.iter_mut().skip(1) {
                 if !rule.formula_texts.is_empty() {

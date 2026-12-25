@@ -15,7 +15,7 @@ use std::io::{self, Write};
 use std::mem::size_of;
 use std::path::Path as FilePath;
 
-use caseless::Caseless as _;
+use crate::path::vocabulary::caseless_key;
 use litchi_core::selector::{CellRange, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
 use litchi_xlsb::cell_values::Format as NativeFormat;
@@ -26,7 +26,6 @@ use litchi_xlsb::cell_values::{
     Scalar as NativeScalar, TransferLimits, structure::Patch as NativeStructurePatch,
 };
 use litchi_xlsb::sheet::{Rect, Selector as NativeSelector, State as SheetState};
-use unicode_normalization::UnicodeNormalization;
 
 use super::feature_write::table::headers::Headers;
 use super::node::{Item, Node};
@@ -2162,10 +2161,6 @@ fn validate_sheet_name(file: &Xlsb, targets: &[usize], name: &str) -> Result<()>
         );
     }
     Ok(())
-}
-
-fn caseless_key(value: &str) -> String {
-    value.nfd().default_case_fold().nfd().collect()
 }
 
 fn check_limits(

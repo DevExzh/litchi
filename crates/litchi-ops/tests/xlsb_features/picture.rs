@@ -1,7 +1,7 @@
 //! Picture source replacement and property admission.
 
 use super::{NewNode, PNG, prop, props, reopen, workbook};
-use litchi_ops::Key;
+use litchi_ops::{Code, Key};
 
 const GIF: &str = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 const PATH: &str = "/Sheet1/picture[1]";
@@ -214,7 +214,7 @@ fn only_unedited_handle_requires_current_source() {
     let err = file
         .set(PATH, props! {Key::wire("name")=>"new"})
         .unwrap_err();
-    assert_eq!(err.code(), super::Code::IoError);
+    assert_eq!(err.code(), Code::IoError);
 }
 
 #[test]
@@ -396,5 +396,63 @@ fn crop_conflicts_do_not_hide_other_assignments() {
             .unwrap_err();
         assert_eq!(err.code(), Code::InvalidValue);
         assert_eq!(err.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn an_equal_assignment_can_be_repeated_and_a_different_one_cannot() {
+    let shape = NewNode::wire("shape").prop(Key::wire("text"), "a");
+    let file = workbook().add("/Sheet1", picture()).unwrap().file;
+    let file = file.add("/Sheet1", shape).unwrap().file;
+    for path in [PATH, "/Sheet1/shape[1]"] {
+        let twice = props! {Key::wire("shadow") => "red", Key::wire("Shadow") => "red"};
+        let changed = file.set(path, twice).unwrap();
+        assert!(prop(&changed, path, "shadow").is_some());
+        let error = file
+            .set(
+                path,
+                props! {Key::wire("shadow") => "red", Key::wire("Shadow") => "blue"},
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("shadow"));
+    }
+}
+
+#[test]
+fn a_crop_without_a_visible_part_says_so() {
+    let file = workbook().add("/Sheet1", picture()).unwrap().file;
+    for (key, value) in [("crop", "50"), ("cropLeft", "100")] {
+        let error = file
+            .set(PATH, props! {Key::wire(key) => value})
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+        assert!(error.message().contains("opposite crop edges"), "{error}");
+    }
+}
+
+#[test]
+fn a_fill_with_a_placement_on_a_gradient_shape_is_refused_by_its_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let shape = NewNode::wire("shape").prop(Key::wire("gradientFill"), "FF0000-0000FF");
+    let file = workbook().add("/Sheet1", shape).unwrap().file;
+    let mut item = BatchItem::new("set");
+    item.path = Some("/Sheet1/shape[1]".into());
+    item.props = Some(
+        Props::from_props(props! {Key::wire("Fill") => "00FF00", Key::wire("x") => 2}).unwrap(),
+    );
+    let error = file.apply(&item).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("Fill"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let options = Options::new().unsupported(Unsupported::Warn).mode(mode);
+        let changed = file
+            .batch_with(std::slice::from_ref(&item), &options)
+            .unwrap();
+        let path = "/Sheet1/shape[1]";
+        assert_eq!(prop(changed.file(), path, "x").as_deref(), Some("2"));
+        assert!(prop(changed.file(), path, "gradientFill").is_some());
     }
 }

@@ -999,7 +999,7 @@ impl Formatting {
         let count = cursor.read_u32()?;
         let pivot_only = cursor.read_bool32()?;
         cursor.finish()?;
-        let base = (ranges[0].0, ranges[0].2);
+        let base = origin(&ranges);
         let ranges = ranges
             .into_iter()
             .map(|(first_row, last_row, first_col, last_col)| {
@@ -1050,6 +1050,13 @@ impl Formatting {
     }
 }
 
+/// The smallest row and column over all `(first row, last row, first column,
+/// last column)` ranges: the cell relative references count from.
+fn origin(ranges: &[(u32, u32, u32, u32)]) -> (u32, u32) {
+    litchi_sheet::formula::rule_origin(ranges.iter().map(|range| (range.0, range.2)))
+        .unwrap_or_default()
+}
+
 pub fn parse_classic_header(
     data: &[u8],
     limits: crate::raw::Limits,
@@ -1059,7 +1066,7 @@ pub fn parse_classic_header(
     let pivot_only = cursor.read_bool32()?;
     let ranges = cursor.read_ranges(1, 8_192)?;
     cursor.finish()?;
-    let base = (ranges[0].0, ranges[0].2);
+    let base = origin(&ranges);
     let ranges = ranges
         .into_iter()
         .map(|(first_row, last_row, first_col, last_col)| {
