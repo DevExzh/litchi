@@ -7,14 +7,15 @@ use litchi_drawingml::fill;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::name::NamespaceResolver;
 
-/// A fill of the glyphs other than one color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Fill and outline of the glyphs. An absent field leaves the property alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum GlyphFill<'a> {
-    /// No fill (`a:noFill`).
-    None,
-    /// A linear gradient.
-    Linear(&'a LinearGradient),
+pub struct GlyphFormat {
+    /// A fill other than one color: a linear gradient, or `None` for no fill
+    /// (`a:noFill`). Do not combine it with a color assignment.
+    pub fill: Option<Option<LinearGradient>>,
+    /// Changes to the outline. Assigning `None` removes it.
+    pub outline: Option<Option<GlyphOutline>>,
 }
 
 /// Changes to the outline of the glyphs. An absent field leaves the property
@@ -28,11 +29,18 @@ pub struct GlyphOutline {
     pub color: Option<Option<(Color, Option<u32>)>>,
 }
 
-impl GlyphFill<'_> {
-    pub(super) fn change(self, xml: &[u8], prefix: &[u8], strict: bool) -> Result<ChildChange> {
-        let bytes = match self {
-            Self::None => empty(prefix, "noFill"),
-            Self::Linear(gradient) => {
+impl GlyphFormat {
+    /// The change of the run properties `xml` that `gradient`, or no fill,
+    /// makes.
+    pub(super) fn fill_change(
+        gradient: Option<&LinearGradient>,
+        xml: &[u8],
+        prefix: &[u8],
+        strict: bool,
+    ) -> Result<ChildChange> {
+        let bytes = match gradient {
+            None => empty(prefix, "noFill"),
+            Some(gradient) => {
                 let bytes =
                     fill::linear_xml(prefix, &gradient.0, &gradient.1, gradient.2, strict, false)?
                         .into_bytes();

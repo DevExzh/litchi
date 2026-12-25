@@ -5,7 +5,7 @@ use crate::format::paint::{alpha, pt};
 use crate::format::pptx::text::drawing_color;
 use crate::value::{Color, ColorContext, Length, LengthContext};
 use litchi_drawingml::chart::edit::formatting::Color as LineBase;
-use litchi_pptx::opened::{GlyphFill, GlyphOutline, LinearGradient};
+use litchi_pptx::opened::{GlyphFormat, GlyphOutline, LinearGradient};
 
 /// A part of `textOutline` an assignment names.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,8 +21,8 @@ type LineColor = (LineBase, Option<u32>);
 /// Assignments to the fill and outline of glyphs.
 #[derive(Clone, Default)]
 pub(in crate::format::pptx) struct Glyph {
-    /// Outer `None`: not assigned. Inner `None`: no fill.
-    fill: Option<Option<LinearGradient>>,
+    /// What the assignments so far come to.
+    format: GlyphFormat,
     parts: u8,
     /// `textOutline=none` removes the whole line.
     removed: bool,
@@ -65,7 +65,7 @@ fn line_color(text: &str) -> Result<LineColor> {
 
 impl Glyph {
     pub(super) fn has_fill(&self) -> bool {
-        self.fill.is_some()
+        self.format.fill.is_some()
     }
 
     pub(super) fn has(&self, part: Part) -> bool {
@@ -75,17 +75,18 @@ impl Glyph {
     /// The bytes the assignments keep.
     pub(super) fn charge(&self) -> usize {
         let stops = |g: &LinearGradient| size_of_val(&*g.0).saturating_add(size_of_val(&*g.1));
-        self.fill.as_ref().and_then(Option::as_ref).map_or(0, stops)
+        self.format
+            .fill
+            .as_ref()
+            .and_then(Option::as_ref)
+            .map_or(0, stops)
     }
 
-    pub(super) fn fill(&self) -> Option<GlyphFill<'_>> {
-        Some(match self.fill.as_ref()? {
-            None => GlyphFill::None,
-            Some(gradient) => GlyphFill::Linear(gradient),
-        })
+    pub(super) const fn format(&self) -> &GlyphFormat {
+        &self.format
     }
 
-    pub(super) fn outline(&self) -> Option<Option<GlyphOutline>> {
+    fn outline(&self) -> Option<Option<GlyphOutline>> {
         if self.parts == 0 {
             return None;
         }
@@ -106,7 +107,7 @@ impl Glyph {
     pub(super) fn stage_fill(&mut self, text: &str) -> Result<bool> {
         let text = text.trim();
         if text.eq_ignore_ascii_case("none") {
-            self.fill = Some(None);
+            self.format.fill = Some(None);
             return Ok(true);
         }
         if !super::super::paint::is_gradient(text) {
@@ -118,7 +119,7 @@ impl Glyph {
                 "a text gradient is linear with opaque colors",
             )
         })?;
-        self.fill = Some(Some(gradient));
+        self.format.fill = Some(Some(gradient));
         Ok(true)
     }
 
@@ -176,6 +177,7 @@ impl Glyph {
         self.width = self.width.or(new_width);
         self.color = self.color.or(new_color);
         self.parts |= 1 << part as u8;
+        self.format.outline = self.outline();
         Ok(())
     }
 }

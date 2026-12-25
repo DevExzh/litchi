@@ -55,7 +55,7 @@ pub use picture_fill::{FillImage, PictureFill, RelativeRect};
 #[path = "shape_3d.rs"]
 pub mod shape_3d;
 pub use body_format::TextFrameFormat;
-pub use glyph_format::{GlyphFill, GlyphOutline};
+pub use glyph_format::{GlyphFormat, GlyphOutline};
 pub(super) mod advance;
 pub(super) mod background;
 mod background_attributes;
@@ -283,8 +283,9 @@ pub struct TextProperties<'a> {
     shape_fill: Option<Option<ShapeFill>>,
     geometry: Option<Preset>,
     adjustments: Option<&'a [Guide]>,
-    picture: Option<picture_fill::Resolved<'a>>,
-    cell_style: CellStyle,
+    // Few edits assign these, and a batch keeps one value for each target.
+    picture: Option<&'a PictureFill>,
+    cell_style: Option<&'a CellStyle>,
 }
 
 impl<'a> TextProperties<'a> {
@@ -449,19 +450,16 @@ impl<'a> TextProperties<'a> {
     }
     /// Change the opacity and bevel of a table cell.
     #[must_use]
-    pub const fn with_cell_style(mut self, style: CellStyle) -> Self {
-        self.cell_style = style;
+    pub const fn with_cell_style(mut self, style: &'a CellStyle) -> Self {
+        self.cell_style = Some(style);
         self
     }
     /// Change the picture fill of a shape or table cell. Adding or removing
     /// a picture needs an edit of an opened package, which owns the image
     /// parts.
     #[must_use]
-    pub const fn with_picture_fill(mut self, fill: PictureFill<'a>) -> Self {
-        self.picture = Some(picture_fill::Resolved {
-            fill,
-            relationship: None,
-        });
+    pub const fn with_picture_fill(mut self, fill: &'a PictureFill) -> Self {
+        self.picture = Some(fill);
         self
     }
     /// The replacement text, if any.
@@ -557,7 +555,7 @@ impl<'a> TextProperties<'a> {
             || self.anchor.is_some()
             || self.margins.iter().any(Option::is_some)
             || !self.borders.is_empty()
-            || self.cell_style != CellStyle::default()
+            || self.cell_style.is_some()
     }
     fn is_empty(&self) -> bool {
         !self.has_body_properties()
@@ -574,6 +572,10 @@ pub struct TextAssignment<'a> {
     target: TextTarget,
     properties: TextProperties<'a>,
 }
+
+// A batch keeps one assignment for each target, thousands for a large table.
+// Hold what few edits assign by reference.
+const _: () = assert!(size_of::<TextAssignment<'_>>() <= 768);
 
 impl<'a> TextAssignment<'a> {
     /// Assign `properties` to `target`.
@@ -592,7 +594,7 @@ impl<'a> TextAssignment<'a> {
     }
     /// The image the edit fills its target with.
     pub(super) fn picture_image(&self) -> Option<&'a [u8]> {
-        match self.properties.picture?.fill.image {
+        match &self.properties.picture?.image {
             Some(FillImage::Set(data)) => Some(data),
             _ => None,
         }
@@ -608,24 +610,30 @@ impl<'a> TextAssignment<'a> {
                     || style.pattern.as_ref().is_some_and(Option::is_some)
             })
     }
-    /// The same edit with the relationship of its image, which another fill
-    /// removes.
-    pub(super) fn with_relationship<'b>(&self, relationship: Option<&'b str>) -> TextAssignment<'b>
+    /// The picture fill of the edit with the relationship of its image.
+    /// Another fill removes the picture.
+    pub(super) fn resolved_picture(&self, relationship: Option<&str>) -> Option<PictureFill> {
+        if let Some(picture) = self.properties.picture {
+            return Some(PictureFill {
+                relationship: relationship.map(str::to_owned),
+                ..picture.clone()
+            });
+        }
+        self.paints().then(|| PictureFill {
+            image: Some(FillImage::Remove),
+            ..PictureFill::default()
+        })
+    }
+    /// The same edit with another picture fill.
+    pub(super) fn with_resolved_picture<'b>(
+        &self,
+        picture: Option<&'b PictureFill>,
+    ) -> TextAssignment<'b>
     where
         'a: 'b,
     {
         let mut edit: TextAssignment<'b> = *self;
-        if let Some(picture) = &mut edit.properties.picture {
-            picture.relationship = relationship;
-        } else if edit.paints() {
-            edit.properties.picture = Some(picture_fill::Resolved {
-                fill: PictureFill {
-                    image: Some(FillImage::Remove),
-                    ..PictureFill::default()
-                },
-                relationship: None,
-            });
-        }
+        edit.properties.picture = picture;
         edit
     }
     /// The addressed element.
@@ -676,7 +684,8 @@ pub(crate) fn stage_text_properties_with_limits(
             maximum: max_text_bytes,
         });
     }
-    stage_admitted_text_edits(xml, edits, max_output_bytes, None, shape_limits)
+    let edits: Vec<_> = edits.iter().collect();
+    stage_admitted_text_edits(xml, &edits, max_output_bytes, None, shape_limits)
 }
 
 /// Stage several already bounded batches of text formatting edits, applied
@@ -751,6 +760,7 @@ pub(crate) fn stage_text_property_chunks_with_limits(
     if total == 0 {
         return Ok((None, 0));
     }
+    // References: an assignment is large, and the caller keeps them all.
     let mut edits = Vec::new();
     edits
         .try_reserve_exact(total)
@@ -759,7 +769,7 @@ pub(crate) fn stage_text_property_chunks_with_limits(
             source,
         })?;
     for chunk in chunks {
-        edits.extend_from_slice(chunk);
+        edits.extend(*chunk);
     }
     stage_admitted_text_edits(xml, &edits, max_output_bytes, changes, shape_limits)
 }
@@ -771,7 +781,7 @@ pub(crate) fn stage_text_property_chunks_with_limits(
 /// is appended in order.
 fn stage_admitted_text_edits(
     xml: &[u8],
-    edits: &[TextAssignment<'_>],
+    edits: &[&TextAssignment<'_>],
     max_output_bytes: usize,
     mut changes: Option<&mut Vec<bool>>,
     shape_limits: crate::shape::Limits,
@@ -837,7 +847,7 @@ fn stage_admitted_text_edits(
         crate::table::shape::navigation_scope(xml, shape.common().namespace_offset())
     };
     let may_have_references = memchr::memchr(b'&', xml).is_some();
-    for edit in edits {
+    for &edit in edits {
         let shape = original.at(shape_position(edit.target).get())?;
         edit.properties.validate_drawing_target(shape)?;
         // Local text edits check only their addressed path during lookup.
@@ -883,7 +893,7 @@ fn stage_admitted_text_edits(
     // replaces the text of the matching runs, then formats the matches: the
     // replacement must keep every run's markup the split would refuse.
     let mut split_bodies = std::collections::HashSet::new();
-    for edit in edits {
+    for &edit in edits {
         if matches!(
             edit.target,
             TextTarget::RunSpan { .. } | TextTarget::CellRunSpan { .. }
@@ -894,7 +904,7 @@ fn stage_admitted_text_edits(
     }
     let mut changed = 0;
     let mut merge_cells = 0usize;
-    for original_edit in edits {
+    for &original_edit in edits {
         let mut adjusted;
         let keep_markup = !split_bodies.is_empty()
             && original_edit.properties.text.is_some()
@@ -2297,10 +2307,15 @@ fn rewrite_scoped_rpr(
         });
     }
     let extra = &properties.character;
-    if let Some(fill) = extra.fill {
-        changes.push(fill.change(element, prefix, properties.strict)?);
+    if let Some(fill) = extra.glyphs.and_then(|glyphs| glyphs.fill.as_ref()) {
+        changes.push(GlyphFormat::fill_change(
+            fill.as_ref(),
+            element,
+            prefix,
+            properties.strict,
+        )?);
     }
-    if let Some(outline) = extra.outline {
+    if let Some(outline) = extra.glyphs.and_then(|glyphs| glyphs.outline) {
         changes.push(GlyphOutline::change(
             outline,
             element,
@@ -4127,11 +4142,12 @@ fn rewrite_scoped_cell(
         }
         let creates = changes.iter().any(|change| change.bytes.is_some())
             || attributes.iter().any(|(_, value)| value.is_some())
-            || properties.cell_style.bevel.flatten().is_some()
-            || properties.cell_style.opacity.flatten().is_some()
+            || properties.cell_style.is_some_and(|style| {
+                style.bevel.flatten().is_some() || style.opacity.flatten().is_some()
+            })
             || properties
                 .picture
-                .is_some_and(|picture| !matches!(picture.fill.image, Some(FillImage::Remove)));
+                .is_some_and(|picture| !matches!(picture.image, Some(FillImage::Remove)));
         match child(cell, &kids, b"tcPr") {
             Some(tcpr) => {
                 let element = &cell[tcpr.span.clone()];
@@ -4149,9 +4165,8 @@ fn rewrite_scoped_cell(
                     tcpr_rank,
                     cell_scope.as_ref(),
                 )?;
-                let rewritten = match cell_scope.as_ref() {
-                    Some(scope) => {
-                        let style = properties.cell_style;
+                let rewritten = match properties.cell_style.zip(cell_scope.as_ref()) {
+                    Some((style, scope)) => {
                         style.apply(rewritten, prefix, scope, properties.strict)?
                     },
                     None => rewritten,
@@ -4172,8 +4187,7 @@ fn rewrite_scoped_cell(
                     )?;
                 }
                 let mut created = rewrite_properties(&empty, &attributes, &changes, tcpr_rank)?;
-                if let Some(scope) = cell_scope.as_ref() {
-                    let style = properties.cell_style;
+                if let Some((style, scope)) = properties.cell_style.zip(cell_scope.as_ref()) {
                     created = style.apply(created, prefix, scope, properties.strict)?;
                 }
                 if node.empty {

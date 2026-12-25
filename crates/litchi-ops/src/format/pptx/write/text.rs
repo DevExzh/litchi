@@ -97,11 +97,11 @@ pub(in crate::format::pptx) struct TextValues {
     pub(super) include_paragraph_mark: bool,
     tabs: Option<Box<[Tab]>>,
     frame: TextFrameFormat,
-    drawing: DrawingFormat,
+    drawing: Option<Box<DrawingFormat>>,
     style: Option<Box<super::super::style::Assignments>>,
     glyph: Option<Box<glyph::Glyph>>,
     picture: Option<Box<picture_fill::Assignments>>,
-    cell_style: CellStyle,
+    cell_style: Option<Box<CellStyle>>,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -176,6 +176,10 @@ pub(super) const fn border_charge(count: usize) -> usize {
     )>())
 }
 
+// A batch keeps these for each target, thousands for a large table. Box what
+// few edits assign.
+const _: () = assert!(size_of::<TextValues>() <= 592);
+
 impl TextValues {
     pub(in crate::format::pptx) fn take_geometry(&mut self) -> Option<Preset> {
         self.geometry.take()
@@ -235,10 +239,14 @@ impl TextValues {
         format.complex_script = self.complex_script.as_ref().map(|v| v.as_deref());
         format.language = self.language.as_ref().map(|v| v.as_deref());
         if let Some(glyph) = &self.glyph {
-            format.fill = glyph.fill();
-            format.outline = glyph.outline();
+            format.glyphs = Some(glyph.format());
         }
         format
+    }
+
+    fn leaves_drawing(&self) -> bool {
+        let drawing = self.drawing.as_deref();
+        drawing.is_none_or(|drawing| *drawing == DrawingFormat::default())
     }
 
     fn has_extended_format(&self) -> bool {
@@ -251,11 +259,11 @@ impl TextValues {
 
     fn has_separate_text(&self) -> bool {
         self.glyph.is_some()
-            || self.cell_style != CellStyle::default()
+            || self.cell_style.is_some()
             || self.adjustments.is_some()
             || self.span != [None; 2]
             || !self.borders.is_empty()
-            || self.drawing != DrawingFormat::default()
+            || !self.leaves_drawing()
             || self.frame != TextFrameFormat::default()
             || self.east_asian.is_some()
             || self.complex_script.is_some()
@@ -322,7 +330,7 @@ impl TextValues {
         self.adjustments.is_none()
             && self.span == [None; 2]
             && self.borders.is_empty()
-            && self.drawing == DrawingFormat::default()
+            && self.leaves_drawing()
             && self.east_asian.is_none()
             && self.complex_script.is_none()
             && frame == TextFrameFormat::default()
@@ -354,7 +362,11 @@ impl TextValues {
         !self.is_empty()
             && self.span == [None; 2]
             && self.picture.as_ref().is_none_or(|picture| picture.is_new())
-            && (colored || !matches!(self.cell_style.opacity, Some(Some(_))))
+            && (colored
+                || !self
+                    .cell_style
+                    .as_ref()
+                    .is_some_and(|style| matches!(style.opacity, Some(Some(_)))))
             && self.shape_fill.is_none()
             && self.geometry.is_none()
     }
@@ -464,9 +476,13 @@ impl TextValues {
             .with_kind_position()
             .with_character_format(self.character())
             .with_text_frame(self.frame)
-            .with_drawing_format(self.drawing)
-            .with_paragraph_format(self.paragraph)
-            .with_cell_style(self.cell_style);
+            .with_paragraph_format(self.paragraph);
+        if let Some(drawing) = &self.drawing {
+            properties = properties.with_drawing_format(**drawing);
+        }
+        if let Some(style) = &self.cell_style {
+            properties = properties.with_cell_style(style);
+        }
         if self.include_paragraph_mark {
             properties = properties.with_empty_paragraph_mark();
         }
@@ -577,13 +593,16 @@ impl TextValues {
             TextSetter::LineReduction => self.frame.line_reduction.is_some(),
             TextSetter::TextWarp => self.frame.warp.is_some(),
             TextSetter::TextFill => self.glyph.as_ref().is_some_and(|g| g.has_fill()),
-            TextSetter::CellOpacity => self.cell_style.opacity.is_some(),
-            TextSetter::CellBevel => self.cell_style.bevel.is_some(),
+            TextSetter::CellOpacity => self
+                .cell_style
+                .as_ref()
+                .is_some_and(|s| s.opacity.is_some()),
+            TextSetter::CellBevel => self.cell_style.as_ref().is_some_and(|s| s.bevel.is_some()),
             TextSetter::Picture(part) => self.picture.as_ref().is_some_and(|p| p.has(part)),
             TextSetter::TextOutline(part) => self.glyph.as_ref().is_some_and(|g| g.has(part)),
             TextSetter::Script(_) => self.character.baseline.is_some(),
             TextSetter::Style(key) => self.style.as_ref().is_some_and(|s| s.has(key)),
-            TextSetter::Drawing(key) => key.assigned(&self.drawing),
+            TextSetter::Drawing(key) => self.drawing.as_deref().is_some_and(|d| key.assigned(d)),
             TextSetter::Align => self.align.is_some(),
             TextSetter::Fill => self.fill.is_some(),
             TextSetter::Underline => self.underline.is_some(),
@@ -1027,7 +1046,7 @@ impl TextValues {
                 self.stage(TextSetter::Color, color, limits)?;
             },
             TextSetter::CellOpacity => {
-                self.cell_style.opacity = Some(match value {
+                let opacity = match value {
                     None => None,
                     Some(Scalar::Number(n)) if (0.0..=1.0).contains(&n) => {
                         Some((n * 100_000.0).round() as u32)
@@ -1041,7 +1060,8 @@ impl TextValues {
                             "use an opacity from 0 to 1, or a percentage from 2 to 100",
                         ));
                     },
-                });
+                };
+                self.cell_style.get_or_insert_default().opacity = Some(opacity);
             },
             TextSetter::CellBevel => {
                 let text = match value {
@@ -1058,7 +1078,7 @@ impl TextValues {
                         )
                     })
                 });
-                self.cell_style.bevel = Some(bevel.transpose()?);
+                self.cell_style.get_or_insert_default().bevel = Some(bevel.transpose()?);
             },
             TextSetter::Picture(part) => {
                 self.picture
@@ -1084,7 +1104,7 @@ impl TextValues {
                 });
             },
             TextSetter::Style(key) => self.style.get_or_insert_default().stage(key, value)?,
-            TextSetter::Drawing(key) => key.stage(&mut self.drawing, value)?,
+            TextSetter::Drawing(key) => key.stage(self.drawing.get_or_insert_default(), value)?,
             TextSetter::ShapeFill if matches!(value, Some(Scalar::Text(text)) if super::paint::is_gradient(text)) =>
             {
                 self.style

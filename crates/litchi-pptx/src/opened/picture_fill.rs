@@ -4,38 +4,41 @@ use super::{ChildChange, Result, child, drawing_children, element_attribute, qua
 use litchi_ooxml_common::relationships;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::name::{Namespace, NamespaceResolver, QName, ResolveResult};
+use std::sync::Arc;
 
 /// Distances from the left, top, right and bottom edge in thousandths of a
 /// percent. A negative distance lies outside the edge.
 pub type RelativeRect = [i32; 4];
 
 /// A change to which picture fills a shape or cell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum FillImage<'a> {
+pub enum FillImage {
     /// Keep the current picture. The target must have one.
     Keep,
     /// Remove the picture fill. Another fill stays.
     Remove,
     /// Fill with this encoded image, stretched over the target.
-    Set(&'a [u8]),
+    Set(Arc<[u8]>),
 }
 
 /// Changes to a picture fill. An absent field leaves the property alone, an
 /// inner `None` removes it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct PictureFill<'a> {
+pub struct PictureFill {
     /// The picture.
-    pub image: Option<FillImage<'a>>,
+    pub image: Option<FillImage>,
     /// The rectangle of the target the picture is stretched over
     /// (`a:stretch/a:fillRect`).
     pub fill_rect: Option<Option<RelativeRect>>,
     /// The part of the picture that is shown (`a:srcRect`).
     pub source_rect: Option<Option<RelativeRect>>,
+    /// The relationship of the edited part to the image, once it is embedded.
+    pub(super) relationship: Option<String>,
 }
 
-impl PictureFill<'_> {
+impl PictureFill {
     /// Read the rectangles of the `a:blipFill` element `xml`. One without
     /// sides is absent.
     #[must_use]
@@ -60,13 +63,6 @@ impl PictureFill<'_> {
             .map(sides);
         fill
     }
-}
-
-/// A picture fill whose image is a relationship of the edited part.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Resolved<'a> {
-    pub(super) fill: PictureFill<'a>,
-    pub(super) relationship: Option<&'a str>,
 }
 
 /// Whether every extension in `fill` holds a setting of the picture itself:
@@ -149,7 +145,7 @@ fn is_relationships(namespace: &ResolveResult<'_>) -> bool {
     )
 }
 
-impl Resolved<'_> {
+impl PictureFill {
     /// Rewrite the picture fill of the properties `owner` (`p:spPr` or
     /// `a:tcPr`), whose children `rank` orders. `prefix` is the DrawingML
     /// prefix of a new fill, which `bind` declares where it is unknown.
@@ -167,10 +163,10 @@ impl Resolved<'_> {
         let old = kids.iter().find(|kid| is_fill(kid.local(owner)));
         let picture = old.filter(|kid| kid.local(owner) == b"blipFill" && !kid.empty);
         let current = picture.map(|kid| &owner[kid.span.clone()]);
-        let next = match self.fill.image {
+        let next = match self.image {
             Some(FillImage::Remove) => None,
             Some(FillImage::Set(_)) => {
-                let Some(id) = self.relationship else {
+                let Some(id) = self.relationship.as_deref() else {
                     return Err(unsupported(
                         "image",
                         "this edit cannot add an image to the package",
@@ -185,7 +181,7 @@ impl Resolved<'_> {
             },
             Some(FillImage::Keep) | None => match current {
                 Some(fill) => Some(self.place(fill, &inner, strict)?),
-                None if self.fill.image.is_some() => {
+                None if self.image.is_some() => {
                     return Err(unsupported(
                         "image",
                         "the target has no picture fill; give an image file or data URI",
@@ -195,10 +191,8 @@ impl Resolved<'_> {
                     let assigned = |rect: Option<Option<RelativeRect>>| {
                         rect.is_some_and(|rect| rect.is_some())
                     };
-                    for (key, rect) in [
-                        ("fillRect", self.fill.fill_rect),
-                        ("srcRect", self.fill.source_rect),
-                    ] {
+                    for (key, rect) in [("fillRect", self.fill_rect), ("srcRect", self.source_rect)]
+                    {
                         if assigned(rect) {
                             return Err(unsupported(key, "the target has no picture fill"));
                         }
@@ -259,7 +253,7 @@ impl Resolved<'_> {
         xml.extend_from_slice(b" r:embed=\"");
         xml.extend_from_slice(litchi_drawingml::lexical::escape_attribute(id).as_bytes());
         xml.extend_from_slice(b"\"/>");
-        if let Some(rect) = self.fill.source_rect.flatten() {
+        if let Some(rect) = self.source_rect.flatten() {
             xml.extend(rect_xml(prefix, "srcRect", Some(rect), strict));
         }
         xml.push(b'<');
@@ -268,7 +262,7 @@ impl Resolved<'_> {
         xml.extend(rect_xml(
             prefix,
             "fillRect",
-            self.fill.fill_rect.flatten(),
+            self.fill_rect.flatten(),
             strict,
         ));
         for local in ["stretch", "blipFill"] {
@@ -287,7 +281,7 @@ impl Resolved<'_> {
         let find = |name| child(fill, &kids, name).map(|kid| kid.span.clone());
         // Edits in descending order keep the earlier spans valid.
         let mut fill_xml = fill.to_vec();
-        if let Some(rect) = self.fill.fill_rect {
+        if let Some(rect) = self.fill_rect {
             if find(b"tile").is_some() {
                 return Err(unsupported(
                     "fillRect",
@@ -322,7 +316,7 @@ impl Resolved<'_> {
                 fill_xml.splice(node.close_start..node.close_start, whole);
             }
         }
-        if let Some(rect) = self.fill.source_rect {
+        if let Some(rect) = self.source_rect {
             let rect = rect.filter(|rect| *rect != [0; 4]);
             let old = find(b"srcRect");
             let same = match &old {

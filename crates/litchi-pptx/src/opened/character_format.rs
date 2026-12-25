@@ -2,7 +2,7 @@
 
 use litchi_drawingml::text::{Caps, TextPoint};
 
-use super::{GlyphFill, GlyphOutline, Result, Rgb};
+use super::{GlyphFormat, Result, Rgb};
 
 /// Additional local run properties. An omitted assignment leaves the source
 /// intact. Assigning `None` clears the corresponding local override.
@@ -29,11 +29,8 @@ pub struct CharacterFormat<'a> {
     pub color_alpha: Option<u8>,
     /// Opacity byte of the assigned highlight.
     pub highlight_alpha: Option<u8>,
-    /// Fill of the glyphs other than one color. Do not combine it with a
-    /// color assignment.
-    pub fill: Option<GlyphFill<'a>>,
-    /// Outline of the glyphs. Assigning `None` removes it.
-    pub outline: Option<Option<GlyphOutline>>,
+    /// Fill and outline of the glyphs, which few runs assign.
+    pub glyphs: Option<&'a GlyphFormat>,
 }
 
 impl CharacterFormat<'_> {
@@ -49,8 +46,8 @@ impl CharacterFormat<'_> {
             ));
         }
         if self
-            .outline
-            .flatten()
+            .glyphs
+            .and_then(|glyphs| glyphs.outline.flatten())
             .and_then(|outline| outline.width?)
             .is_some_and(|width| width > 20_116_800)
         {

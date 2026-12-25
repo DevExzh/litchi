@@ -125,15 +125,22 @@ impl Edit {
             );
             added.insert(data, id);
         }
+        let pictures: Vec<_> = chunks
+            .iter()
+            .copied()
+            .flatten()
+            .map(|edit| {
+                let id = edit.picture_image().and_then(|data| added.get(data));
+                edit.resolved_picture(id.map(String::as_str))
+            })
+            .collect();
+        let mut pictures = pictures.iter().map(Option::as_ref);
         let resolved: Vec<Vec<TextAssignment<'_>>> = chunks
             .iter()
             .map(|chunk| {
-                chunk
-                    .iter()
-                    .map(|edit| {
-                        let id = edit.picture_image().and_then(|data| added.get(data));
-                        edit.with_relationship(id.map(String::as_str))
-                    })
+                let edits = chunk.iter().zip(&mut pictures);
+                edits
+                    .map(|(edit, picture)| edit.with_resolved_picture(picture))
                     .collect()
             })
             .collect();
