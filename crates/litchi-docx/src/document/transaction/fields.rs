@@ -1319,6 +1319,11 @@ impl Scanner<'_> {
                     b"tab" | b"ptab" => self.push_text("\t"),
                     b"br" | b"cr" => self.push_text(if self.read_forms { "\n" } else { " " }),
                     b"noBreakHyphen" => self.push_text("\u{2011}"),
+                    b"sym" => {
+                        if let Some(symbol) = crate::paragraph::run_symbol(element) {
+                            self.push_text(symbol.encode_utf8(&mut [0; 4]));
+                        }
+                    },
                     b"fldChar" => self.field_char(reader, element, start..end, empty)?,
                     _ => {},
                 }

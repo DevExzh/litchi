@@ -121,6 +121,10 @@ pub(super) fn paint(text: &str) -> Result<Option<[u8; 3]>> {
     }
     match color.base() {
         crate::value::Base::Rgb(c) if c.alpha() == 255 => Ok(Some([c.red(), c.green(), c.blue()])),
+        crate::value::Base::Rgb(_) => Err(Error::new(
+            Code::UnsupportedProperty,
+            "this PPT paint requires an opaque color",
+        )),
         _ => Err(invalid()),
     }
 }
@@ -173,14 +177,9 @@ fn shadow_color(text: &str) -> Result<(Change, Option<u8>)> {
     use crate::value::{Base, Scheme};
     use litchi_ppt::theme::{COLOR_SLOTS, SLIDE_SCHEME_SLOTS};
 
-    // OfficeCLI shadow hex always ends in alpha, even without a leading #.
     let text = text.trim();
-    let hex = text.strip_prefix('#').unwrap_or(text);
-    if hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        let [r, g, b, a] = u32::from_str_radix(hex, 16)
-            .map_err(|_| invalid())?
-            .to_be_bytes();
-        return Ok((Change::Shadow(Some([r, g, b])), Some(a)));
+    if let Some((rgb, alpha)) = crate::format::presentation_values::color_with_alpha(text) {
+        return Ok((Change::Shadow(Some(rgb)), Some(alpha)));
     }
     let color = Color::parse(text, ColorContext::Drawing).map_err(|_| invalid())?;
     if !color.transforms().is_empty() {

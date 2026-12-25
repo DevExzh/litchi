@@ -611,9 +611,10 @@ fn markdown_keeps_existing_cell_text_for_a_chart_without_pictures() {
     <text:p>x</text:p><draw:frame><draw:object/><svg:title>ctitle</svg:title><svg:desc>cdesc</svg:desc></draw:frame>
     </table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document>"#).unwrap();
     let md = expect(0, ["markdown", arg(&file)]).stdout;
-    // Calc keeps the title and description of an object apart from the cell text.
+    // Calc keeps the title and description of an object apart from the cell
+    // text. The description names the object, as it does a picture.
     assert!(md.contains("| x |"), "{md}");
-    assert!(md.contains("![Embedded object]"), "{md}");
+    assert!(md.contains("![cdesc]"), "{md}");
     assert!(!md.contains("xctitle"), "{md}");
 }
 

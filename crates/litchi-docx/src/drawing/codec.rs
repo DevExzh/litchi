@@ -67,10 +67,12 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
     let mut drawing_id = None;
     let mut text_content = String::new();
 
+    let mut removed = crate::paragraph::Removed::default();
     loop {
         let event = reader
             .read_event()
             .map_err(|error| Error::Xml(error.to_string()))?;
+        removed.observe(&event);
         let empty = matches!(event, Event::Empty(_));
         if matches!(event, Event::Start(_)) {
             depth = depth
@@ -224,6 +226,9 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                     },
                     b"tab" if in_text_content => text_content.push('\t'),
                     b"br" | b"cr" if in_text_content => text_content.push('\n'),
+                    b"sym" if in_text_content => {
+                        text_content.extend(removed.symbol(&element));
+                    },
                     _ => {},
                 }
             },

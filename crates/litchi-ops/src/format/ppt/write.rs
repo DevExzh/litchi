@@ -1883,10 +1883,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
                 ShapeSetter::Border(edge) => {
-                    values.drawing.push(
-                        super::styles::border(edge, value)
-                            .map_err(|e| e.with_property_wire(entry.spec.name))?,
-                    );
+                    values.drawing.push(super::styles::border(edge, value)?);
                     Ok(())
                 },
                 ShapeSetter::Drawing => {
@@ -1899,7 +1896,6 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                         value,
                         limits.max_staged_bytes(),
                     )
-                    .map_err(|e| e.with_property_wire(entry.spec.name))
                 },
                 ShapeSetter::Text => {
                     let text = match value {
@@ -1942,7 +1938,11 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
                     Ok(())
                 },
             })
-            .map_err(|error| error.with_format(FileFormat::Ppt))?;
+            .map_err(|error| {
+                error
+                    .with_format(FileFormat::Ppt)
+                    .with_property_wire(key.as_str())
+            })?;
     }
     for change in &values.drawing {
         use litchi_ppt::slide_order::DrawingChange;

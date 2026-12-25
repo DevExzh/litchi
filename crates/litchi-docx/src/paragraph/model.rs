@@ -597,6 +597,8 @@ pub struct OpaqueInline {
     source: XmlRef,
     pub(super) namespaces: Option<NamespaceBindings>,
     kind: super::InlineKind,
+    /// The child lies in a tracked deletion or is the source of a move.
+    pub(super) removed: bool,
 }
 
 impl OpaqueInline {
@@ -605,6 +607,7 @@ impl OpaqueInline {
             source,
             kind,
             namespaces: None,
+            removed: false,
         }
     }
 
@@ -947,6 +950,8 @@ pub struct Run {
     /// The raw XML data for this run
     pub(super) xml_data: RunXmlData,
     pub(super) namespaces: Option<NamespaceBindings>,
+    /// The run lies in a tracked deletion or is the source of a move.
+    pub(super) removed: bool,
 }
 
 /// An ordered direct child of a `WordprocessingML` run.
@@ -1023,6 +1028,7 @@ impl Run {
         Self {
             xml_data: RunXmlData::Owned(xml_bytes),
             namespaces: None,
+            removed: false,
         }
     }
 
@@ -1033,6 +1039,7 @@ impl Run {
         Self {
             xml_data: RunXmlData::Shared(slice),
             namespaces: None,
+            removed: false,
         }
     }
 
@@ -1040,6 +1047,7 @@ impl Run {
         Self {
             xml_data: RunXmlData::Retained(source),
             namespaces: None,
+            removed: false,
         }
     }
 

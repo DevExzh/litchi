@@ -13,12 +13,13 @@ pub fn drawing_layout(xml: &[u8], limits: &Limits, read_text: bool) -> Result<La
     if xml.len() > limits.max_drawing_bytes {
         return Err(Unsupported);
     }
+    let origin = litchi_core::xml::ReaderOrigin::of(xml);
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut layout = Layout::default();
     loop {
-        let start = usize::try_from(reader.buffer_position()).map_err(|_error| Unsupported)?;
+        let start = origin.offset(reader.buffer_position()).ok_or(Unsupported)?;
         let event = reader.read_event().map_err(|_error| Unsupported)?;
-        let end = usize::try_from(reader.buffer_position()).map_err(|_error| Unsupported)?;
+        let end = origin.offset(reader.buffer_position()).ok_or(Unsupported)?;
         let empty = matches!(event, Event::Empty(_));
         match event {
             Event::Start(tag) | Event::Empty(tag) => {

@@ -43,7 +43,7 @@ pub enum SectionValue {
     FooterDistance(u16),
     /// `sprmSDzaGutter`: gutter width in twips.
     Gutter(u16),
-    /// `sprmSCcolumns`: the column count (1 through 45).
+    /// `sprmSCcolumns`: the column count (1 through 44).
     Columns(u16),
     /// `sprmSDxaColumns`: the space between even columns in twips.
     ColumnSpace(u16),
@@ -165,6 +165,9 @@ impl SectionValue {
             Self::PageWidth(value) => (SPRM_S_XA_PAGE, value),
             Self::PageHeight(value) => (SPRM_S_YA_PAGE, value),
             Self::Landscape(value) => (SPRM_S_B_ORIENTATION, if value { 2 } else { 1 }),
+            Self::MarginTop(value) | Self::MarginBottom(value) if value.unsigned_abs() > 31_665 => {
+                return Err(Error::Refused(Refusal::InvalidProperty));
+            },
             Self::MarginTop(value) => (SPRM_S_DYA_TOP, value.cast_unsigned()),
             Self::MarginBottom(value) => (SPRM_S_DYA_BOTTOM, value.cast_unsigned()),
             Self::MarginLeft(value) => (SPRM_S_DXA_LEFT, value),
@@ -173,7 +176,7 @@ impl SectionValue {
             Self::FooterDistance(value) => (SPRM_S_DYA_HDR_BOTTOM, value),
             Self::Gutter(value) => (SPRM_S_DZA_GUTTER, value),
             Self::Columns(value) => {
-                if !(1..=45).contains(&value) {
+                if !(1..=44).contains(&value) {
                     return Err(Error::Refused(Refusal::InvalidProperty));
                 }
                 (SPRM_S_CCOLUMNS, value - 1)
