@@ -1322,6 +1322,10 @@ impl Writer<'_, '_, '_> {
 
     /// The writer's form of resolved run properties.
     fn character_values(&self, props: RunProps) -> CharacterFormatting {
+        // Readers take the last of two properties that share one attribute:
+        // a plain "no double strike" would also switch off the strike. The
+        // styles hold no formatting, so "off" needs no property.
+        let on = |value: Option<bool>| value.filter(|on| *on);
         CharacterFormatting {
             style_index: props
                 .style
@@ -1340,16 +1344,16 @@ impl Writer<'_, '_, '_> {
                 .underline
                 .map(|underline| underline != Underline::None),
             underline_style: props.underline.map(underline_style),
-            strike: props.strike,
-            double_strike: props.double_strike,
+            strike: on(props.strike),
+            double_strike: on(props.double_strike),
             superscript: props
                 .vertical
                 .map(|vertical| vertical == VerticalAlign::Superscript),
             subscript: props
                 .vertical
                 .map(|vertical| vertical == VerticalAlign::Subscript),
-            small_caps: props.small_caps,
-            all_caps: props.caps,
+            small_caps: on(props.small_caps),
+            all_caps: on(props.caps),
             hidden: props.hidden,
             font_size: props.size,
             font_name: props.fonts.ascii,

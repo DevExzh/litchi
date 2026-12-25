@@ -5,8 +5,8 @@
 use litchi_convert::{FileFormat, Options, Report, convert};
 use litchi_docx::compose::{
     self, Block, Border, BorderStyle, Cell, CellMargins, CellProps, CellVerticalAlign, Document,
-    Fonts, Inline, LevelAlignment, LevelSuffix, LevelText, ListDefinition, ListInstance, ListKind,
-    ListLevel, NumberFormat, NumberingRef, ParaProps, Paragraph, Row, RunProps, Shading,
+    Fonts, Highlight, Inline, LevelAlignment, LevelSuffix, LevelText, ListDefinition, ListInstance,
+    ListKind, ListLevel, NumberFormat, NumberingRef, ParaProps, Paragraph, Row, RunProps, Shading,
     ShadingPattern, Style, StyleKind, Table, TableBorders, TableProps, VerticalMerge,
 };
 
@@ -482,5 +482,41 @@ fn a_merged_cell_keeps_its_outer_lines_and_shading_in_every_format() {
             );
             assert!(cell.props.shading.is_some(), "{from:?} to {to:?}");
         }
+    }
+}
+
+/// The runs of a document with one paragraph, by their text.
+fn run_props(document: &Document, text: &str) -> RunProps {
+    paragraphs(document)
+        .into_iter()
+        .flat_map(|paragraph| &paragraph.inlines)
+        .find_map(|inline| match inline {
+            Inline::Text { text: own, props } if own.contains(text) => Some(props.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the run {text} was lost"))
+}
+
+#[test]
+fn a_doc_run_does_not_switch_off_the_other_kind_of_strike_or_capitals() {
+    for (text, on) in [
+        ("struck", r"\strike\striked0\b0"),
+        ("double", r"\strike0\striked1"),
+        ("small", r"\scaps\caps0"),
+        ("large", r"\scaps0\caps"),
+    ] {
+        let rtf = format!(r"{{\rtf1\ansi {{{on} {text}}}}}");
+        let doc = convert(rtf.as_bytes(), FileFormat::Doc, &Options::new())
+            .unwrap()
+            .output;
+        let props = run_props(&through(&doc, FileFormat::Docx).0, text);
+        let held = [
+            props.strike,
+            props.double_strike,
+            props.small_caps,
+            props.caps,
+        ];
+        assert!(!held.contains(&Some(false)), "{text}: {held:?}");
+        assert_eq!(held.iter().flatten().count(), 1, "{text}: {held:?}");
     }
 }
