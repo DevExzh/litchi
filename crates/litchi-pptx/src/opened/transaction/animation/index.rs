@@ -1,9 +1,9 @@
 //! Ranges in the physical timing fragment, in document order. The semantic
 //! reader provides values. A range never owns or reserializes its contents.
-use super::super::picture::unqualified_attribute;
+use super::super::picture::unqualified_value;
+use super::tags::{self, Kind, Markup};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
-use std::collections::HashSet;
 use std::ops::Range;
 
 // Only materialize the public error at the transaction boundary. Most
@@ -89,7 +89,6 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn read(xml: &'a [u8]) -> Plan<Self> {
-        let mut reader = quick_xml::Reader::from_reader(xml);
         let mut ix = Self {
             xml,
             tags: vec![Tag::default()],
@@ -100,62 +99,58 @@ impl<'a> Index<'a> {
             references: false,
         };
         let mut parent = 0;
-        let mut ids = HashSet::new();
+        let mut ids = Vec::new();
         let mut references = Vec::new();
-        loop {
-            let lo = reader.buffer_position() as usize;
-            let event = reader.read_event().map_err(|_| Issue::Structure)?;
-            let head = reader.buffer_position() as usize;
-            match event {
-                Event::Start(ref tag) | Event::Empty(ref tag) => {
-                    let i = ix.tags.len();
-                    let name = &xml[lo + 1..lo + 1 + tag.name().as_ref().len()];
-                    ix.tags.push(Tag {
-                        name,
-                        lo,
-                        head,
-                        tail: head,
-                        end: head,
-                        parent,
-                        next: i + 1,
-                    });
-                    if name == b"p:tn" {
-                        references.push(number(ix.attr(i, b"val").ok_or(Issue::Structure)?)?);
-                    } else if name == b"p:cTn" {
-                        if let Some(id) = ix.attr(i, b"id") {
-                            let id = number(id)?;
-                            if !ids.insert(id) {
-                                return Err(Issue::Structure);
-                            }
-                            ix.max_id = ix.max_id.max(id);
-                        }
-                        match ix.attr(i, b"nodeType") {
-                            Some(b"mainSeq") if ix.main == 0 => ix.main = i,
-                            Some(b"tmRoot") if ix.root == 0 => ix.root = i,
-                            Some(b"tmRoot" | b"mainSeq") => return Err(Issue::Structure),
-                            _ => {},
-                        }
-                        if ix.attr(i, b"presetID").is_some() {
-                            ix.effects.push(i);
-                        }
-                    }
-                    if matches!(event, Event::Start(_)) {
-                        parent = i;
-                    }
-                },
-                Event::End(_) => {
-                    let next = ix.tags.len();
-                    let tag = &mut ix.tags[parent];
-                    tag.tail = lo;
-                    tag.end = head;
-                    tag.next = next;
-                    parent = tag.parent;
-                },
-                Event::Eof => break,
-                _ => {},
+        let mut at = 0;
+        while let Some(Markup { kind, name, range }) = tags::next(xml, at)? {
+            at = range.end;
+            if matches!(kind, Kind::End) {
+                let next = ix.tags.len();
+                let tag = &mut ix.tags[parent];
+                if parent == 0 || tag.name != name {
+                    return Err(Issue::Structure);
+                }
+                tag.tail = range.start;
+                tag.end = range.end;
+                tag.next = next;
+                parent = tag.parent;
+                continue;
+            }
+            let i = ix.tags.len();
+            ix.tags.push(Tag {
+                name,
+                lo: range.start,
+                head: range.end,
+                tail: range.end,
+                end: range.end,
+                parent,
+                next: i + 1,
+            });
+            if name == b"p:tn" {
+                references.push(number(ix.attr(i, b"val").ok_or(Issue::Structure)?)?);
+            } else if name == b"p:cTn" {
+                if let Some(id) = ix.attr(i, b"id") {
+                    let id = number(id)?;
+                    ids.push(id);
+                    ix.max_id = ix.max_id.max(id);
+                }
+                match ix.attr(i, b"nodeType") {
+                    Some(b"mainSeq") if ix.main == 0 => ix.main = i,
+                    Some(b"tmRoot") if ix.root == 0 => ix.root = i,
+                    Some(b"tmRoot" | b"mainSeq") => return Err(Issue::Structure),
+                    _ => {},
+                }
+                if ix.attr(i, b"presetID").is_some() {
+                    ix.effects.push(i);
+                }
+            }
+            if matches!(kind, Kind::Start) {
+                parent = i;
             }
         }
-        if references.iter().any(|k| !ids.contains(k))
+        ids.sort_unstable();
+        if ids.windows(2).any(|pair| pair[0] == pair[1])
+            || references.iter().any(|k| ids.binary_search(k).is_err())
             || ix.tags.get(1).is_none_or(|t| t.name != b"p:timing")
             || parent != 0
         {
@@ -218,8 +213,7 @@ impl<'a> Index<'a> {
     pub(super) fn attr(&self, i: usize, key: &[u8]) -> Option<&'a [u8]> {
         let t = self.tag(i);
         let tag = &self.xml[t.lo..t.head];
-        let (r, _, _) = unqualified_attribute(tag, key)?;
-        Some(&tag[r])
+        Some(&tag[unqualified_value(tag, key)?])
     }
 
     #[inline(never)]
@@ -230,7 +224,7 @@ impl<'a> Index<'a> {
     pub(super) fn set(&self, edits: &mut Edits, i: usize, key: &str, value: String) {
         let t = self.tag(i);
         let tag = &self.xml[t.lo..t.head];
-        if let Some((r, _, _)) = unqualified_attribute(tag, key.as_bytes()) {
+        if let Some(r) = unqualified_value(tag, key.as_bytes()) {
             if tag[r.clone()] != *value.as_bytes() {
                 edits.push((t.lo + r.start..t.lo + r.end, value.into_bytes()));
             }

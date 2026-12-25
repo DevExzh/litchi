@@ -2,7 +2,7 @@
 //! (`p:video`, `p:audio`), the main-sequence command that starts it and the
 //! trim of its PowerPoint 2010 media element.
 use super::super::picture::unqualified_attribute;
-use super::index::{Edits, Index, Issue, Plan, number};
+use super::index::{Edits, Index, Issue, Plan, Tag, number};
 use super::{Edit, Playback, has_timing, read, targets};
 use crate::animations::{self, Limits, Sequence, Trigger, unsupported};
 use crate::media_parts::{Kind, Trim};
@@ -148,7 +148,8 @@ impl Index<'_> {
     /// starts it, in one pass.
     fn playbacks(&self) -> BTreeMap<u32, MediaPlayback> {
         let mut all = BTreeMap::new();
-        for i in (1..self.tags.len()).filter(|&i| self.is_media(i)) {
+        let media = |tag: &Tag<'_>| matches!(tag.name, b"p:video" | b"p:audio");
+        for (i, _) in self.tags.iter().enumerate().filter(|(_, tag)| media(tag)) {
             let node = self.child(i, b"p:cMediaNode").ok();
             let node = node.and_then(|node| Some((node, self.child(node, b"p:cTn").ok()?)));
             for shape in self.shapes(i) {

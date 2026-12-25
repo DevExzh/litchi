@@ -3,6 +3,7 @@ mod change;
 mod index;
 mod media;
 mod splice;
+mod tags;
 use super::Edit;
 use crate::animations::unsupported;
 use crate::animations::{self, Limits, Playback, Sequence};
