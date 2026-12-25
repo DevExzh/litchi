@@ -660,7 +660,7 @@ impl<'a> PropValue<'a> {
         feature = "xlsb",
         feature = "xlsx",
         feature = "odp",
-        feature = "xlsb",
+        feature = "ods",
         iwork_adapter,
         odf_objects
     ))]

@@ -85,7 +85,7 @@ fn add_set_and_replay_box_paragraphs() {
     check_lines(added.file(), &["a", "b", "c"]);
     let changed = added
         .file()
-        .apply(&set(BOX, &[("text", "first\nsecond")]))
+        .apply(set(BOX, &[("text", "first\nsecond")]))
         .unwrap();
     check_lines(changed.file(), &["first", "second"]);
     let source = package("", &frame("<text:p>x<text:line-break/>y</text:p>"));

@@ -1,5 +1,9 @@
 //! Add picture members without reserializing the producer's manifest.
-use super::{MAX_ADDITION_BYTES, preserve};
+use super::{
+    MAX_ADDITION_BYTES,
+    charts::{drop_members, elements, malformed},
+    preserve,
+};
 use crate::{
     constants::ODF_MANIFEST,
     core::{AuthoredXmlFragment, OwnedPackage, XmlSourcePart, XmlSplicePublication},
@@ -12,11 +16,6 @@ use litchi_core::{Error, Result};
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use soapberry_zip::RegeneratedEntry;
 use std::collections::HashSet;
-
-pub(super) enum Change<'a> {
-    Append(Vec<RegeneratedEntry>),
-    Remove(&'a HashSet<String>),
-}
 
 /// Publish the content edits before changing the picture inventory.
 ///
@@ -37,7 +36,7 @@ pub fn publish_picture_splices(
             "expected a content.xml picture splice".into(),
         ));
     }
-    if let Some(raw) = preserve(source, path, bytes.to_vec(), false, None) {
+    if let Some(raw) = preserve(source, path, bytes.to_vec(), false, Vec::new(), None) {
         return Ok(raw);
     }
     crate::core::rebuild_package_with_xml_splices(source, vec![part], limit)
@@ -82,6 +81,14 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
         ));
         additions.push(RegeneratedEntry::new(path, bytes));
     }
+    append_manifest(source, entries, additions)
+}
+
+pub(super) fn append_manifest(
+    source: &OwnedPackage,
+    entries: String,
+    additions: Vec<RegeneratedEntry>,
+) -> Result<Vec<u8>> {
     let part = XmlSourcePart::load(source, ODF_MANIFEST)?;
     let raw = part.bytes();
     let xml = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
@@ -105,15 +112,10 @@ pub fn append_pictures(source: &OwnedPackage, pictures: &[(&str, &[u8])]) -> Res
     let mut publication = XmlSplicePublication::new(part);
     publication.replace(proof, AuthoredXmlFragment::markup(entries.into_bytes())?)?;
     let (_, manifest, _) = publication.assemble()?;
-    preserve(
-        source,
-        ODF_MANIFEST,
-        manifest,
-        false,
-        Some(Change::Append(additions)),
-    )
-    .ok_or_else(|| {
-        Error::Unsupported("cannot preserve package members while adding pictures".into())
+    preserve(source, ODF_MANIFEST, manifest, false, additions, None).ok_or_else(|| {
+        Error::Unsupported(
+            "cannot preserve package members while appending manifest entries".into(),
+        )
     })
 }
 
@@ -129,118 +131,56 @@ pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
     }
     let source = OwnedPackage::from_bytes(bytes)?;
     let package = source.package()?;
-    let mut paths = HashSet::new();
-    for removed in removed {
-        if let Ok(path) = resolve_package_path(removed)
-            && path.starts_with("Pictures/")
-            && package.has_file(&path)
-            && package
-                .manifest()
-                .get_media_type(&path)
-                .is_some_and(|ty| ty.starts_with("image/"))
-        {
-            paths.insert(path);
-        }
-    }
+    let mut paths: Vec<_> = removed
+        .iter()
+        .filter_map(|removed| resolve_package_path(removed).ok())
+        .filter(|path| {
+            path.starts_with("Pictures/")
+                && package.has_file(path)
+                && package
+                    .manifest()
+                    .get_media_type(path)
+                    .is_some_and(|ty| ty.starts_with("image/"))
+        })
+        .collect();
     // Include links in master pages, fills, and embedded object parts. A
     // foreign or damaged part cannot prove that the picture is unused.
-    for path in package.files()? {
-        if paths.is_empty() {
-            return Ok(source.as_bytes().to_vec());
-        }
-        if path == ODF_MANIFEST || !(path.ends_with(".xml") || path.ends_with(".rdf")) {
+    for part in package.files()? {
+        if part == ODF_MANIFEST || !(part.ends_with(".xml") || part.ends_with(".rdf")) {
             continue;
         }
-        let Ok(xml) = package.get_file(&path) else {
-            return Ok(source.as_bytes().to_vec());
-        };
-        let mut reader = quick_xml::Reader::from_reader(xml.as_slice());
-        let dir = path.rsplit_once('/').map(|(d, _)| d);
-        loop {
-            match reader.read_event() {
-                Ok(Event::Start(tag) | Event::Empty(tag)) => {
-                    for attr in tag.attributes() {
-                        let Ok(attr) = attr else {
-                            return Ok(source.as_bytes().to_vec());
-                        };
-                        if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
-                            continue;
-                        }
-                        let Ok(value) = attr.decoded_and_normalized_value(
+        let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
+        let scan = package.get_file(&part).and_then(|xml| {
+            elements(&xml, &mut |reader, tag| {
+                for attr in tag.attributes() {
+                    let attr = attr.map_err(|_| malformed())?;
+                    if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
+                        continue;
+                    }
+                    let value = attr
+                        .decoded_and_normalized_value(
                             quick_xml::XmlVersion::Implicit1_0,
                             reader.decoder(),
-                        ) else {
-                            return Ok(source.as_bytes().to_vec());
-                        };
-                        let href = value.split(['#', '?']).next().unwrap_or_default();
-                        let relative;
-                        let href = if let Some(d) = dir {
-                            relative = format!("{d}/{href}");
-                            &relative
-                        } else {
-                            href
-                        };
-                        if let Ok(name) = resolve_package_path(href) {
-                            paths.remove(&name);
-                        }
+                        )
+                        .map_err(|_| malformed())?;
+                    let href = value.split(['#', '?']).next().unwrap_or_default();
+                    if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
+                        paths.retain(|path| *path != target);
                     }
-                },
-                Ok(Event::Eof) => break,
-                Err(_) => return Ok(source.as_bytes().to_vec()),
-                _ => {},
-            }
+                }
+                Ok(false)
+            })
+        });
+        if scan.is_err() || paths.is_empty() {
+            return Ok(source.as_bytes().to_vec());
         }
     }
     if paths.is_empty() {
         return Ok(source.as_bytes().to_vec());
     }
-    let part = XmlSourcePart::load(&source, ODF_MANIFEST)?;
-    let mut publication = XmlSplicePublication::new(part.clone());
-    let raw = part.bytes();
-    let xml = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(raw);
-    let mut reader = NsReader::from_reader(xml);
-    let offset = raw.len() - xml.len();
-    let bad = || Error::InvalidFormat("invalid ODF picture manifest".into());
-    loop {
-        let start = offset + reader.buffer_position() as usize;
-        let event = reader.read_event().map_err(|_| bad())?;
-        let paired = matches!(event, Event::Start(_));
-        match event {
-            Event::Start(tag) | Event::Empty(tag)
-                if tag.local_name().as_ref() == b"file-entry"
-                    && matches!(reader.resolver().resolve_element(tag.name()).0,ResolveResult::Bound(uri) if uri.as_ref()==MANIFESTNS.as_bytes()) =>
-            {
-                if let Some(name) = crate::namespace::namespaced_attribute(
-                    &reader,
-                    &tag,
-                    MANIFESTNS.as_bytes(),
-                    b"full-path",
-                    "manifest",
-                )? && paths.contains(&name)
-                {
-                    if paired {
-                        reader.read_to_end(tag.name()).map_err(|_| bad())?;
-                    }
-                    let range = start..offset + reader.buffer_position() as usize;
-                    publication.replace(
-                        part.checked_range(range.clone(), &raw[range])?,
-                        AuthoredXmlFragment::deletion(),
-                    )?;
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    let (_, manifest, _) = publication.assemble()?;
-    preserve(
+    drop_members(
         &source,
-        ODF_MANIFEST,
-        manifest,
-        false,
-        Some(Change::Remove(&paths)),
+        &|path| paths.iter().any(|p| p == path),
+        "cannot preserve package members while removing pictures",
     )
-    .ok_or_else(|| {
-        Error::Unsupported("cannot preserve package members while removing pictures".into())
-    })
 }

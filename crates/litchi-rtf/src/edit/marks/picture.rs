@@ -54,7 +54,7 @@ impl PicturePatch {
         Ok(self.plan(picture)?.is_some())
     }
 
-    fn plan(&self, picture: &Picture<'_>) -> Result<Option<Controls>, Error> {
+    pub(super) fn plan(&self, picture: &Picture<'_>) -> Result<Option<Controls>, Error> {
         let data = self.data.as_deref().filter(|b| *b != picture.data());
         let controls = geometry::resolve(picture, self, data.is_some())?;
         let alt = self
