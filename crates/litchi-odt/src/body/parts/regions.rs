@@ -46,6 +46,12 @@ fn find(xml: &[u8], name: &[u8]) -> Option<usize> {
     memchr::memmem::find(xml, name)
 }
 
+/// The bytes of `text` other than line breaks.
+#[inline(never)]
+fn visible(text: &str) -> usize {
+    text.split(['\n', '\u{b}']).map(str::len).sum()
+}
+
 /// The node at `index` when it formats text outside of the nested content that
 /// ends at `until`.
 #[inline(never)]
@@ -106,7 +112,12 @@ impl<'a> Region<'a> {
             }
             out.push_str(&xml::spell_breaks(&node.text()?, '\n', "\u{b}"));
         }
-        // Both spell a paragraph end and a line break as one byte.
-        Ok(if out.len() == whole.len() { out } else { whole })
+        // `text` leaves out an empty paragraph at either end, so only the
+        // visible text tells whether a list or table holds some of it.
+        Ok(if visible(&out) == visible(&whole) {
+            out
+        } else {
+            whole
+        })
     }
 }
