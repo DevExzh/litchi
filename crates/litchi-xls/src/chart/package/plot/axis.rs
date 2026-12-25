@@ -1,0 +1,511 @@
+//! Tick marks, labels, crossings and visibility of one chart axis.
+use super::draft::Draft;
+use super::read::{body, byte, join, split};
+use super::{Range, Result, refusal};
+use crate::chart::wire::{
+    AXIS, AXIS_LINE, BEGIN, CAT_SER_RANGE, END, LINE_FORMAT, TICK, VALUE_RANGE, f64_at, u16_at,
+    u32_at,
+};
+use litchi_core::mso_crc32;
+
+const AXC_EXT: u16 = 0x1062;
+const CAT_LAB: u16 = 0x0856;
+const NUMBER_FORMAT: u16 = 0x104e;
+const TEXT_STREAM: u16 = 0x08a5;
+const TEXT_MORE: u16 = 0x087f;
+const TOKENS: u16 = 0x089e;
+/// Excel's "choose the angle" value of `a:bodyPr@rot`.
+const AUTOMATIC: i32 = -60_000_000;
+
+/// Where the other axis of the group meets an axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AxisCrossing {
+    /// At zero or the closest value in range.
+    Automatic,
+    /// At the largest value or the last category.
+    Maximum,
+    /// At a value, or at a category counted from one.
+    At(f64),
+}
+
+/// Changes to one axis of an existing chart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum AxisChange {
+    /// Show the axis with its line, ticks and labels. Hiding it removes the
+    /// line, because Excel shows every axis that has one.
+    Visible(bool),
+    /// Major tick marks: none (0), inside (1), outside (2) or across (3).
+    MajorTick(u8),
+    /// Minor tick marks, with the same values.
+    MinorTick(u8),
+    /// Labels: none (0), at the low end (1), high end (2) or next to the axis (3).
+    Labels(u8),
+    /// Where the other axis meets this one.
+    Crossing(AxisCrossing),
+    /// Whether the value axis meets a category axis between two categories.
+    Between(bool),
+    /// Clockwise label angle in whole degrees from -90 to 90.
+    Rotation(i8),
+    /// Distance between labels and axis, from 0 to 1000 percent.
+    LabelOffset(u16),
+    /// Number of categories from one label to the next.
+    LabelInterval(u16),
+    /// Base 10 logarithmic (true) or linear scale.
+    Logarithmic(bool),
+    /// Identifier of a workbook number format.
+    NumberFormat(u16),
+}
+
+/// The settings of one axis, in the order of [`crate::builder::Chart::axes`].
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct AxisSettings {
+    /// Whether Excel draws the axis.
+    pub visible: bool,
+    /// Major marks, minor marks and label position, valued as in [`AxisChange`].
+    pub ticks: Option<[u8; 3]>,
+    /// Where the other axis meets this one.
+    pub crossing: Option<AxisCrossing>,
+    /// Whether the value axis meets this category axis between categories.
+    pub between: Option<bool>,
+    /// Clockwise angle of the labels in degrees, unless Excel chooses it.
+    pub rotation: Option<f64>,
+    /// Distance between the labels and the axis in percent.
+    pub label_offset: Option<u16>,
+    /// Categories from one label to the next, unless Excel chooses it.
+    pub label_interval: Option<u16>,
+    /// Base of a logarithmic scale.
+    pub log_base: Option<f64>,
+    /// Workbook number format, unless the labels follow the source cells.
+    pub number_format: Option<u16>,
+}
+
+#[cold]
+#[inline(never)]
+fn unsupported() -> crate::Error {
+    refusal("the axis has no editable BIFF record for this setting")
+}
+
+/// The records directly inside the collection that starts with `records[0]`.
+#[inline(never)]
+pub(super) fn children(records: &[Range]) -> Vec<&Range> {
+    let mut depth = 0;
+    let mut found = Vec::new();
+    for r in records.iter().skip(1) {
+        match r.kind {
+            BEGIN => depth += 1,
+            END if depth <= 1 => break,
+            END => depth -= 1,
+            _ if depth == 1 => found.push(r),
+            _ if depth == 0 => break,
+            _ => (),
+        }
+    }
+    found
+}
+
+fn starts(records: &[Range]) -> impl Iterator<Item = usize> + '_ {
+    (0..records.len()).filter(|&i| records[i].kind == AXIS)
+}
+
+pub(super) struct Axis<'a> {
+    input: &'a [u8],
+    /// The series axis of a 3-D chart, which has no text stream.
+    series: bool,
+    pub(super) records: Vec<&'a Range>,
+}
+
+impl<'a> Axis<'a> {
+    #[inline(never)]
+    pub(super) fn new(input: &'a [u8], records: &'a [Range], index: usize) -> Option<Self> {
+        Some(Self::at(input, &records[starts(records).nth(index)?..]))
+    }
+
+    #[inline(never)]
+    fn at(input: &'a [u8], records: &'a [Range]) -> Self {
+        Self {
+            input,
+            series: records
+                .first()
+                .is_some_and(|r| body(input, r).first() == Some(&2)),
+            records: children(records),
+        }
+    }
+
+    #[inline(never)]
+    fn find(&self, kind: u16) -> Option<&'a Range> {
+        self.records.iter().copied().find(|r| r.kind == kind)
+    }
+
+    /// The payload of a record with this length; 0 accepts any Tick record.
+    #[inline(never)]
+    fn sized(&self, kind: u16, len: usize) -> Result<usize> {
+        let r = self.find(kind).ok_or_else(unsupported)?;
+        let size = r.end - r.body_start;
+        (size == len || (len == 0 && size >= 26))
+            .then_some(r.body_start)
+            .ok_or_else(unsupported)
+    }
+
+    #[inline(never)]
+    fn data(&self, kind: u16, len: usize) -> Option<&'a [u8]> {
+        let r = self.find(kind)?;
+        body(self.input, r).get(..len)
+    }
+
+    /// The LineFormat after the AxisLine with this identifier.
+    #[inline(never)]
+    pub(super) fn line(&self, id: u16) -> Option<(&'a Range, &'a Range)> {
+        let owner = self.records.iter().position(|r| {
+            r.kind == AXIS_LINE && u16_at(self.input, r.body_start).ok() == Some(id)
+        })?;
+        let format = self.records.get(owner + 1)?;
+        (format.kind == LINE_FORMAT && format.end - format.body_start == 12)
+            .then_some((self.records[owner], *format))
+    }
+
+    #[inline(never)]
+    fn date(&self) -> bool {
+        self.data(AXC_EXT, 18).is_some_and(|v| v[16] & 0x10 != 0)
+    }
+
+    /// The payload of one value in Excel's extended axis chain.
+    #[inline(never)]
+    fn token(&self, tag: u16) -> Option<(usize, &'a [u8])> {
+        self.records
+            .iter()
+            .filter(|r| r.kind == TOKENS)
+            .find_map(|r| {
+                let data = body(self.input, r);
+                let end = 16 + u32_at(data, 12).ok()? as usize;
+                let mut at = 20;
+                while at + 4 <= end.min(data.len()) {
+                    let size = match data[at] {
+                        1 => 4,
+                        2 | 6 => 6,
+                        4 => 8,
+                        3 => 16,
+                        _ => return None,
+                    };
+                    if u16_at(data, at + 2).ok()? == tag {
+                        return Some((r.body_start + at, data.get(at..at + size)?));
+                    }
+                    at += size;
+                }
+                None
+            })
+    }
+
+    /// The label text stream, when it is stored in a single record.
+    #[inline(never)]
+    fn stream(&self) -> Option<(&'a Range, &'a str)> {
+        let r = self.find(TEXT_STREAM)?;
+        let data = body(self.input, r).get(20..)?;
+        (!self.records.iter().any(|r| r.kind == TEXT_MORE))
+            .then(|| std::str::from_utf8(data).ok())?
+            .map(|text| (r, text))
+    }
+
+    fn rotation(&self) -> Option<f64> {
+        if self.find(TEXT_STREAM).is_some() {
+            let (_, text) = self.stream()?;
+            let angle: i32 = angle(text)?[1].parse().ok()?;
+            return (angle != AUTOMATIC).then(|| f64::from(angle) / 60_000.0);
+        }
+        let tick = self.data(TICK, 26)?;
+        if tick[24] & 0x20 != 0 {
+            return None;
+        }
+        Some(match (tick.len(), self.data(TICK, 30)) {
+            (_, Some(tick)) => match u16_at(tick, 28).ok()? {
+                0 if self.series => return None,
+                0 => 0.0,
+                n @ 1..=90 => -f64::from(n),
+                n @ 91..=180 => f64::from(n) - 90.0,
+                _ => return None,
+            },
+            _ => match tick[24] >> 2 & 7 {
+                0 => 0.0,
+                2 => -90.0,
+                3 => 90.0,
+                _ => return None,
+            },
+        })
+    }
+
+    fn crossing(&self) -> Option<AxisCrossing> {
+        use AxisCrossing::{At, Automatic, Maximum};
+        if let Some(v) = self.data(VALUE_RANGE, 42) {
+            let flags = v[40];
+            return Some(if flags & 0x80 != 0 {
+                Maximum
+            } else if flags & 0x10 != 0 {
+                Automatic
+            } else {
+                let at = f64_at(v, 32).ok()?;
+                At(if flags & 0x20 != 0 {
+                    10_f64.powf(at)
+                } else {
+                    at
+                })
+            });
+        }
+        let range = self.data(CAT_SER_RANGE, 8)?;
+        let at = u16_at(range, 0).ok()?;
+        let extra = self.data(AXC_EXT, 18);
+        Some(if range[6] & 2 != 0 {
+            Maximum
+        } else if extra.map_or(at <= 1, |v| v[16] & 0x40 != 0) {
+            Automatic
+        } else if let Some(v) = extra.filter(|v| v[16] & 0x10 != 0) {
+            At(f64::from(u16_at(v, 14).ok()?))
+        } else {
+            At(f64::from(at))
+        })
+    }
+
+    #[inline(never)]
+    fn settings(&self) -> AxisSettings {
+        let labels = self.data(CAT_LAB, 12);
+        let format = self.data(NUMBER_FORMAT, 2);
+        let interval = self
+            .data(CAT_SER_RANGE, 8)
+            .and_then(|v| u16_at(v, 2).ok())
+            .filter(|&n| n > 1 && labels.is_none_or(|v| v[8] & 1 == 0) && !self.date());
+        AxisSettings {
+            visible: self.line(0).is_none_or(|(_, r)| {
+                let data = body(self.input, r);
+                byte(data, 8) & 4 != 0 || byte(data, 4) != 5
+            }),
+            ticks: self.data(TICK, 26).map(|v| [v[0], v[1], v[2]]),
+            crossing: self.crossing(),
+            between: self.data(CAT_SER_RANGE, 8).map(|v| v[6] & 1 != 0),
+            rotation: self.rotation(),
+            label_offset: labels.and_then(|v| u16_at(v, 4).ok()),
+            label_interval: interval,
+            log_base: self
+                .data(VALUE_RANGE, 42)
+                .filter(|v| v[40] & 0x20 != 0)
+                .map(|_| {
+                    self.token(0)
+                        .filter(|(_, v)| v.len() == 16)
+                        .and_then(|(_, v)| f64_at(v, 8).ok())
+                        .unwrap_or(10.0)
+                }),
+            number_format: format.and_then(|v| u16_at(v, 0).ok()),
+        }
+    }
+}
+
+/// The text up to the `rot` attribute of the text body properties, its value
+/// and the text after it.
+#[inline(never)]
+fn angle(text: &str) -> Option<[&str; 3]> {
+    let (head, tail) = split(text, "<a:bodyPr")?;
+    let (before, tail) = split(split(tail, ">")?.0, " rot=\"").map(|(v, _)| (v, tail))?;
+    let at = head.len() + "<a:bodyPr".len() + before.len() + " rot=\"".len();
+    let (value, _) = split(tail.get(before.len() + " rot=\"".len()..)?, "\"")?;
+    Some([text.get(..at)?, value, text.get(at + value.len()..)?])
+}
+
+pub(in crate::chart) fn read(input: &[u8], records: &[Range]) -> Vec<AxisSettings> {
+    starts(records)
+        .map(|at| Axis::at(input, &records[at..]).settings())
+        .collect()
+}
+
+#[inline(never)]
+fn rotate(axis: &Axis<'_>, draft: &mut Draft<'_>, degrees: i8) -> Result<()> {
+    let tick = axis.sized(TICK, 30)?;
+    // [MS-XLS] Tick.trot counts down from the horizontal up to 90 and
+    // clockwise angles from 91.
+    let old = byte(axis.input, tick + 28);
+    let new = if degrees > 0 {
+        90 + degrees as u8
+    } else {
+        degrees.unsigned_abs()
+    };
+    let turned = match new {
+        90 => 2 << 2,
+        180 => 3 << 2,
+        _ => 0,
+    };
+    draft.put(tick + 24, &[(byte(axis.input, tick + 24) & !0x3c) | turned]);
+    draft.put(tick + 28, &[new, 0]);
+    if axis.find(TEXT_STREAM).is_none() {
+        return Ok(());
+    }
+    let (r, text) = axis.stream().ok_or_else(unsupported)?;
+    let value = (i32::from(degrees) * 60_000).to_string();
+    let text = match angle(text) {
+        Some([head, _, tail]) => join(&[head, &value, tail]),
+        None => {
+            let (head, tail) = split(text, "<a:bodyPr").ok_or_else(unsupported)?;
+            join(&[head, "<a:bodyPr rot=\"", &value, "\"", tail])
+        },
+    };
+    // The text checksum covers the angle, followed by two alignment
+    // words and the reading order. CRC is linear.
+    let mut delta = [0; 10];
+    delta[0] = old ^ new;
+    let crc = u32_at(body(axis.input, r), 12)? ^ mso_crc32::compute(&delta);
+    draft.stream(r, 12, crc, &text);
+    Ok(())
+}
+
+#[inline(never)]
+fn cross(axis: &Axis<'_>, draft: &mut Draft<'_>, to: AxisCrossing) -> Result<()> {
+    use AxisCrossing::{At, Automatic, Maximum};
+    if let Ok(at) = axis.sized(VALUE_RANGE, 42) {
+        let flags = byte(axis.input, at + 40);
+        let log = flags & 0x20 != 0;
+        let (value, flags) = match to {
+            Maximum => {
+                draft.put(at + 40, &[flags | 0x80]);
+                return Ok(());
+            },
+            Automatic => (0.0, flags | 0x10),
+            At(n) if !n.is_finite() || log && n <= 0.0 => {
+                return Err(refusal(
+                    "a logarithmic axis can only be crossed at a positive value",
+                ));
+            },
+            At(n) => (if log { n.log10() } else { n }, flags & !0x10),
+        };
+        draft.put(at + 32, &value.to_le_bytes());
+        draft.put(at + 40, &[flags & !0x80]);
+        return Ok(());
+    }
+    let at = axis.sized(CAT_SER_RANGE, 8)?;
+    let number = match to {
+        Maximum => {
+            draft.flag(at + 6, 2, true);
+            return Ok(());
+        },
+        Automatic => 1,
+        At(_) if axis.date() => {
+            return Err(refusal(
+                "a date axis in an XLS chart is crossed automatically or at its end",
+            ));
+        },
+        At(n) if (1.0..=31_999.0).contains(&n) && n.fract() == 0.0 => n as u16,
+        At(_) => {
+            return Err(refusal(
+                "a category axis is crossed at a category number from 1 to 31999",
+            ));
+        },
+    };
+    draft.put(at, &number.to_le_bytes());
+    draft.flag(at + 6, 2, false);
+    if let Ok(at) = axis.sized(AXC_EXT, 18) {
+        draft.flag(at + 16, 0x40, to == Automatic);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn logarithmic(axis: &Axis<'_>, draft: &mut Draft<'_>, on: bool) -> Result<()> {
+    let at = axis
+        .sized(VALUE_RANGE, 42)
+        .map_err(|_| refusal("a logarithmic scale requires a value axis"))?;
+    if [0, 0x55, 0x56].iter().any(|&tag| axis.token(tag).is_some()) {
+        return Err(refusal(
+            "the scale of an axis with a logarithmic base other than 10 cannot be changed",
+        ));
+    }
+    let flags = byte(axis.input, at + 40);
+    if flags & 12 != 12 {
+        return Err(refusal(
+            "use automatic major and minor units when changing between a linear and a logarithmic scale",
+        ));
+    }
+    draft.flag(at + 40, 0x20, on);
+    for (i, mask) in [(0, 1), (1, 2), (4, 0x10)] {
+        if flags & mask == 0 {
+            rescale(draft, at + i * 8, on)?;
+        }
+    }
+    Ok(())
+}
+
+/// Explicit values on a logarithmic scale are stored as exponents.
+#[inline(never)]
+fn rescale(draft: &mut Draft<'_>, at: usize, on: bool) -> Result<()> {
+    let n = f64_at(draft.input, at)?;
+    if on && n <= 0.0 {
+        return Err(refusal("a logarithmic axis minimum must be greater than 0"));
+    }
+    let n = if on { n.log10() } else { 10_f64.powf(n) };
+    draft.put(at, &n.to_le_bytes());
+    Ok(())
+}
+
+pub(super) fn patch(
+    draft: &mut Draft<'_>,
+    records: &[Range],
+    palette: &crate::Palette,
+    index: usize,
+    change: AxisChange,
+) -> Result<()> {
+    use AxisChange::*;
+    let axis = Axis::new(draft.input, records, index).ok_or_else(unsupported)?;
+    let old = axis.settings();
+    match change {
+        Visible(on) if old.visible == on => (),
+        Visible(on) => match axis.line(0) {
+            Some((_, r)) if on => draft.flag(r.body_start + 8, 4, true),
+            // Excel hides an axis that has neither the flag nor a line.
+            Some((_, line)) => {
+                let old = super::line::Existing {
+                    line,
+                    shape: super::line::stream(draft.input, &axis.records, 0)?,
+                    area: &[],
+                };
+                super::line::restyle(draft, palette, old, None, 0)?;
+            },
+            None => {
+                let mut owners = axis.records.iter().rev();
+                let owner = owners
+                    .find(|r| matches!(r.kind, NUMBER_FORMAT | TICK | 0x1026))
+                    .ok_or_else(unsupported)?;
+                let line = super::line::classic(palette, None, 0, false)?;
+                super::line::insert(draft, owner.end, AXIS_LINE, 0, &line);
+            },
+        },
+        MajorTick(n @ 0..=3) => draft.put(axis.sized(TICK, 0)?, &[n]),
+        MinorTick(n @ 0..=3) => draft.put(axis.sized(TICK, 0)? + 1, &[n]),
+        Labels(n @ 0..=3) => draft.put(axis.sized(TICK, 0)? + 2, &[n]),
+        Crossing(v) if old.crossing == Some(v) => (),
+        Crossing(to) => return cross(&axis, draft, to),
+        Between(on) => draft.flag(axis.sized(CAT_SER_RANGE, 8)? + 6, 1, on),
+        Rotation(n) if old.rotation == Some(f64::from(n)) => (),
+        Rotation(n @ -90..=90) => return rotate(&axis, draft, n),
+        LabelOffset(n @ 0..=1000) => draft.put(axis.sized(CAT_LAB, 12)? + 4, &n.to_le_bytes()),
+        LabelInterval(n) if old.label_interval == Some(n) => (),
+        LabelInterval(_) if axis.date() => {
+            return Err(refusal("a date axis has no label interval in categories"));
+        },
+        LabelInterval(n @ 1..=31_999) => {
+            draft.put(axis.sized(CAT_SER_RANGE, 8)? + 2, &n.to_le_bytes());
+            if let Ok(at) = axis.sized(CAT_LAB, 12) {
+                draft.flag(at + 8, 1, false);
+            }
+            // Excel repeats the interval in its extended chain.
+            if let Some((at, [_, _, _, _, _, _, _, _])) = axis.token(0x51) {
+                draft.put(at + 4, &u32::from(n).to_le_bytes());
+            }
+        },
+        Logarithmic(on) if old.log_base == on.then_some(10.0) => (),
+        Logarithmic(on) => return logarithmic(&axis, draft, on),
+        NumberFormat(id) => match axis.sized(NUMBER_FORMAT, 2) {
+            Ok(at) => draft.put(at, &id.to_le_bytes()),
+            Err(_) => {
+                let at = axis.find(TICK).ok_or_else(unsupported)?.start;
+                draft.records(at, at, &[(NUMBER_FORMAT, &id.to_le_bytes())]);
+            },
+        },
+        _ => return Err(refusal("the axis setting is out of range")),
+    }
+    Ok(())
+}

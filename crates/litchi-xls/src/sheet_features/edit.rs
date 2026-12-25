@@ -449,6 +449,18 @@ impl Edit {
         self.apply_chart_change(location, replacement)
     }
 
+    /// Read a chart with the changes staged so far.
+    ///
+    /// # Errors
+    /// Refuses missing and ambiguous charts.
+    pub fn chart(
+        &mut self,
+        location: &crate::chart::Location,
+    ) -> Result<(crate::builder::Chart, crate::chart::ChartDetails)> {
+        self.ensure_ready()?;
+        Ok(crate::chart::staged(&self.stream, location)?)
+    }
+
     /// Change one plot option of an existing embedded chart or chart sheet.
     ///
     /// # Errors

@@ -2,6 +2,9 @@ use super::*;
 use crate::chart::wire::{AREA_FORMAT, LEGEND, PLOT_AREA};
 use std::path::Path;
 
+mod axis;
+mod line;
+
 const FAMILIES: &str = "microsoft-office/excel/excel-chart-families.xls";
 const FRT: u16 = 0x089e;
 type Records = Vec<(u16, Vec<u8>)>;

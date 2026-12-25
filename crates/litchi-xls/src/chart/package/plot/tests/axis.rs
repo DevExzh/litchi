@@ -1,0 +1,206 @@
+use super::{FAMILIES, Records, Sample, assert_records, index};
+use crate::chart::{AxisChange, AxisCrossing, PlotChange};
+
+const TICK: u16 = 0x101e;
+const TEXT: u16 = 0x08a5;
+
+fn axis(sample: &mut Sample, i: usize, change: AxisChange) {
+    sample.set(PlotChange::Axis(i, change));
+}
+
+/// The position of the nth axis, and a record of a kind after it.
+fn after(records: &Records, axis: usize, kind: u16) -> usize {
+    let at = (0..records.len())
+        .filter(|&i| records[i].0 == 0x101d)
+        .nth(axis)
+        .unwrap();
+    at + index(&records[at..].to_vec(), kind)
+}
+
+#[test]
+fn excel_hides_an_axis_without_a_line_and_flag() {
+    // The hidden secondary axis of the combo chart is Excel's own example.
+    let mut sample = Sample::open(FAMILIES, 18);
+    let shown: Vec<_> = sample
+        .chart()
+        .details
+        .axes
+        .iter()
+        .map(|a| a.visible)
+        .collect();
+    assert_eq!(shown, [true, true, false, true]);
+    // Excel still shows an axis that only lacks the flag.
+    let at = after(&sample.records(), 0, 0x1007);
+    assert_eq!(sample.records()[at].1[4], 0);
+    axis(&mut sample, 0, AxisChange::Visible(false));
+    let hidden = after(&sample.records(), 2, 0x1007);
+    let records = sample.records();
+    assert_eq!(records[at].1, records[hidden].1);
+    let shape = after(&records, 0, 0x08a4);
+    let text = String::from_utf8_lossy(&records[shape].1).into_owned();
+    assert!(text.contains("<a:ln><a:noFill/></a:ln>"));
+    let checksum = litchi_core::mso_crc32::compute(&[77, 255, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(records[shape].1[16..20], checksum.to_le_bytes());
+
+    let mut expected = sample.records();
+    expected[hidden].1[8] = 12;
+    axis(&mut sample, 2, AxisChange::Visible(true));
+    assert_records(&sample, &expected);
+    let shown = sample.chart().details.axes;
+    assert!(!shown[0].visible && shown[2].visible);
+}
+
+#[test]
+fn an_axis_without_a_line_record_can_be_hidden() {
+    let mut sample = Sample::open("poi/test-data/spreadsheet/50939.xls", 2);
+    let before = sample.stream.clone();
+    axis(&mut sample, 0, AxisChange::Visible(true));
+    assert_eq!(sample.stream, before);
+    let mut expected = sample.records();
+    let at = after(&expected, 0, TICK) + 1;
+    expected.insert(at, (0x1021, vec![0, 0]));
+    expected.insert(
+        at + 1,
+        (0x1007, vec![0, 0, 0, 0, 5, 0, 255, 255, 8, 0, 77, 0]),
+    );
+    axis(&mut sample, 0, AxisChange::Visible(false));
+    assert!(!sample.chart().details.axes[0].visible);
+    assert_records(&sample, &expected);
+}
+
+#[test]
+fn ticks_and_labels_change_single_bytes() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let mut expected = sample.records();
+    let tick = after(&expected, 1, TICK);
+    expected[tick].1[..3].copy_from_slice(&[3, 1, 2]);
+    axis(&mut sample, 1, AxisChange::MajorTick(3));
+    axis(&mut sample, 1, AxisChange::MinorTick(1));
+    axis(&mut sample, 1, AxisChange::Labels(2));
+    assert_records(&sample, &expected);
+    assert_eq!(sample.chart().details.axes[1].ticks, Some([3, 1, 2]));
+}
+
+#[test]
+fn a_category_axis_is_crossed_by_number_or_at_its_end() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let original = sample.stream.clone();
+    let expected = sample.records();
+    let range = after(&expected, 0, 0x1020);
+    let extra = after(&expected, 0, 0x1062);
+    for (to, start, flags, automatic) in [
+        (AxisCrossing::Maximum, 1, 3, 0xef),
+        (AxisCrossing::At(4.0), 4, 1, 0xaf),
+        (AxisCrossing::Automatic, 1, 1, 0xef),
+    ] {
+        axis(&mut sample, 0, AxisChange::Crossing(to));
+        let mut expected = expected.clone();
+        expected[range].1 = vec![start, 0, 1, 0, 1, 0, flags, 0];
+        expected[extra].1[16] = automatic;
+        assert_records(&sample, &expected);
+        assert_eq!(sample.chart().details.axes[0].crossing, Some(to));
+    }
+    axis(&mut sample, 0, AxisChange::Between(false));
+    assert_eq!(sample.chart().details.axes[0].between, Some(false));
+    axis(&mut sample, 0, AxisChange::Between(true));
+    assert_eq!(sample.stream, original);
+}
+
+#[test]
+fn a_value_axis_is_crossed_at_a_value() {
+    // The horizontal axis of a scatter chart holds values.
+    let mut sample = Sample::open(FAMILIES, 6);
+    let original = sample.stream.clone();
+    let mut expected = sample.records();
+    let range = after(&expected, 0, 0x101f);
+    axis(&mut sample, 0, AxisChange::Crossing(AxisCrossing::At(2.5)));
+    expected[range].1[32..41].copy_from_slice(&[0, 0, 0, 0, 0, 0, 4, 0x40, 0x0f]);
+    assert_records(&sample, &expected);
+    axis(
+        &mut sample,
+        0,
+        AxisChange::Crossing(AxisCrossing::Automatic),
+    );
+    assert_eq!(sample.stream, original);
+}
+
+#[test]
+fn a_logarithmic_scale_stores_exponents() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let original = sample.stream.clone();
+    let mut expected = sample.records();
+    let range = after(&expected, 1, 0x101f);
+    axis(
+        &mut sample,
+        1,
+        AxisChange::Crossing(AxisCrossing::At(1000.0)),
+    );
+    axis(&mut sample, 1, AxisChange::Logarithmic(true));
+    expected[range].1[32..41].copy_from_slice(&[0, 0, 0, 0, 0, 0, 8, 0x40, 0x2f]);
+    assert_records(&sample, &expected);
+    let settings = &sample.chart().details.axes[1];
+    assert_eq!(settings.log_base, Some(10.0));
+    assert_eq!(settings.crossing, Some(AxisCrossing::At(1000.0)));
+    axis(&mut sample, 1, AxisChange::Logarithmic(false));
+    axis(
+        &mut sample,
+        1,
+        AxisChange::Crossing(AxisCrossing::Automatic),
+    );
+    assert_eq!(sample.stream, original);
+}
+
+#[test]
+fn an_angle_keeps_the_text_stream_valid() {
+    // Excel stored both checksums for the same font in this workbook: the
+    // first for labels at 0 degrees, the second for labels turned by 45.
+    let mut sample = Sample::open(FAMILIES, 1);
+    let mut expected = sample.records();
+    let tick = after(&expected, 0, TICK);
+    let text = after(&expected, 0, TEXT);
+    assert_eq!(expected[text].1[12..16], [0xcc, 0x05, 0x40, 0x68]);
+    assert_eq!(sample.chart().details.axes[0].rotation, None);
+    axis(&mut sample, 0, AxisChange::Rotation(-45));
+    expected[tick].1[28] = 45;
+    expected[text].1[12..16].copy_from_slice(&[0x70, 0xd0, 0x7e, 0x85]);
+    let old = b"rot=\"-60000000\"";
+    let data = &mut expected[text].1;
+    let at = data.windows(old.len()).position(|w| w == old).unwrap();
+    data.splice(at..at + old.len(), *b"rot=\"-2700000\"");
+    let size = (data.len() - 20) as u32;
+    data[16..20].copy_from_slice(&size.to_le_bytes());
+    assert_records(&sample, &expected);
+    assert_eq!(sample.chart().details.axes[0].rotation, Some(-45.0));
+
+    axis(&mut sample, 0, AxisChange::Rotation(90));
+    let records = sample.records();
+    assert_eq!(records[tick].1[24], 12);
+    assert_eq!(records[tick].1[28..], [180, 0]);
+    assert_eq!(sample.chart().details.axes[0].rotation, Some(90.0));
+    // An angle of 0 matches Excel's checksum for the unturned labels again.
+    axis(&mut sample, 0, AxisChange::Rotation(0));
+    assert_eq!(sample.records()[text].1[12..16], [0xcc, 0x05, 0x40, 0x68]);
+}
+
+#[test]
+fn a_label_interval_updates_both_representations() {
+    let mut sample = Sample::open(FAMILIES, 1);
+    let original = sample.stream.clone();
+    assert_eq!(sample.chart().details.axes[0].label_interval, None);
+    axis(&mut sample, 0, AxisChange::LabelInterval(3));
+    axis(&mut sample, 0, AxisChange::LabelOffset(250));
+    let settings = &sample.chart().details.axes[0];
+    assert_eq!(settings.label_interval, Some(3));
+    assert_eq!(settings.label_offset, Some(250));
+    let records = sample.records();
+    let range = after(&records, 0, 0x1020);
+    assert_eq!(records[range].1, [1, 0, 3, 0, 1, 0, 1, 0]);
+    let chain = records[range..]
+        .iter()
+        .find(|r| r.0 == 0x089e && r.1[22] == 0x51)
+        .unwrap();
+    assert_eq!(chain.1[20..28], [4, 0, 0x51, 0, 3, 0, 0, 0]);
+    axis(&mut sample, 0, AxisChange::LabelInterval(1));
+    axis(&mut sample, 0, AxisChange::LabelOffset(100));
+    assert_eq!(sample.stream, original);
+}

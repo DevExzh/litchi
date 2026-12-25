@@ -37,7 +37,9 @@ fn invalid() -> Error {
 }
 
 fn checked(scale: &Scale, change: ValueAxisChange) -> Result<([f64; 4], u16)> {
-    if scale.flags & 0x20 != 0 {
+    // A logarithmic axis stores exponents of its base.
+    let log = scale.flags & 0x20 != 0;
+    if log && (change.major_unit.is_some() || change.minor_unit.is_some()) {
         return Err(unsupported());
     }
     let mut fields = [scale.minimum, scale.maximum, scale.major, scale.minor];
@@ -55,6 +57,14 @@ fn checked(scale: &Scale, change: ValueAxisChange) -> Result<([f64; 4], u16)> {
             if (!value.is_normal() && value != 0.0) || (i >= 2 && value <= 0.0) {
                 return Err(invalid());
             }
+            if log && value <= 0.0 {
+                return Err(Error::refused(
+                    RefusalKind::InvalidValue,
+                    "set chart scale",
+                    "a logarithmic axis minimum must be greater than 0",
+                ));
+            }
+            let value = if log { value.log10() } else { value };
             if fields[i] != value {
                 fields[i] = value;
             }
@@ -123,6 +133,8 @@ pub(super) fn for_chart(
                 }
                 start = Some(r.body_start);
             },
+            // Excel keeps the bounds of other bases in an extended chain.
+            0x089e if owner == Some(depth) && scale.flags & 0x20 != 0 => return Err(unsupported()),
             _ => {},
         }
     }

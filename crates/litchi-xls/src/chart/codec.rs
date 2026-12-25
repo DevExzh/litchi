@@ -700,6 +700,7 @@ pub(super) fn parse_formats(
     chart.validate(limits)?;
     if let Some(d) = details {
         d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
+        d.axes = super::package::plot::axis::read(input, &records);
     }
     Ok(chart)
 }

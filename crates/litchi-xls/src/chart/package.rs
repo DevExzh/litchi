@@ -3,7 +3,10 @@
 mod graph;
 pub use graph::Graph;
 pub(super) mod plot;
-pub use plot::{FrameFill, PlotChange};
+pub use plot::{
+    AxisChange, AxisCrossing, AxisSettings, FrameFill, LineChange, LineDash, LineStyle, LineTarget,
+    PlotChange,
+};
 mod property;
 pub use property::Property;
 pub(crate) use property::replacement;
