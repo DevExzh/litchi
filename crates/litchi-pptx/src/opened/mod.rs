@@ -97,9 +97,11 @@ pub(crate) use append::TextBoxCache;
 pub(crate) use text_format::advance::sync_advance;
 pub(crate) use text_format::guard as property_guard;
 pub use text_format::inheritance::{TableTextStyles, TextStyle, TextStyles};
+pub use text_format::shape_3d;
 pub use text_format::{
-    CellFill, CellMargin, CharacterFormat, DrawingFormat, LinearGradient, ListStyle, MAX_FONT_SIZE,
-    MAX_TYPEFACE_BYTES, MIN_FONT_SIZE, ParagraphFormat, Rgb, ShapeFill, ShapeStyle, TextAssignment,
+    CellFill, CellMargin, CellStyle, CharacterFormat, DrawingFormat, FillImage, GlyphFormat,
+    GlyphOutline, LinearGradient, ListStyle, MAX_FONT_SIZE, MAX_TYPEFACE_BYTES, MIN_FONT_SIZE,
+    ParagraphFormat, PictureFill, RelativeRect, Rgb, ShapeFill, ShapeStyle, TextAssignment,
     TextBody, TextFrameFormat, TextProperties, TextTarget,
 };
 pub(crate) use text_format::{
@@ -108,8 +110,8 @@ pub(crate) use text_format::{
 };
 pub(crate) use transaction::inserted_location;
 pub use transaction::{
-    BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, ModernCommentChange,
-    PresentationSettings, SmartArtParts,
+    BackgroundEdit, Commit, Diagnostics, Edit, InsertedKind, MediaFile, MediaPlayback,
+    MediaPlaybackChange, ModernCommentChange, PresentationSettings, SmartArtParts,
 };
 
 pub(crate) use chunks::{

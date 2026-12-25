@@ -942,7 +942,7 @@ fn allowed_child(parent: &[u8], name: &[u8]) -> bool {
         b"majorFont" | b"minorFont" => matches!(name, b"latin" | b"ea" | b"cs" | b"font"),
         n if theme_color(n) => matches!(name, b"srgbClr" | b"sysClr"),
         n if color(n) => litchi_drawingml::color::is_transform_name(name),
-        _ => false,
+        _ => shape::scene_child(parent, name),
     }
 }
 
