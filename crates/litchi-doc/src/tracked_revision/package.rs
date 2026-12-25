@@ -51,11 +51,14 @@ mod lists;
 mod paragraph_ends;
 mod pictures;
 mod properties;
+mod reclaim;
+mod story;
 mod styles;
 pub(crate) use styles::StyleUsers;
 
 pub(crate) use equation::ObjectFieldInsert;
 pub(crate) use properties::BookmarkRange;
+pub(crate) use story::{Splices, StorySlot, StoryText};
 
 /// Exact, deliberately narrow picture dependency closure shared with the
 /// ordinary body transaction. The wire blocks are accepted only after they
@@ -996,6 +999,10 @@ pub(crate) struct RevisionEditor {
     chpx_dirty: bool,
     // Section edits append SEPX records and can precede other deferred writes.
     pub(crate) section_bounds: SectionBounds,
+    /// Pages of character formatting no table names any more.
+    spare_pages: Vec<u32>,
+    /// Whether this edit wrote the last formatting pages itself.
+    own_pages: bool,
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
@@ -1218,6 +1225,8 @@ impl RevisionEditor {
             chpx,
             chpx_dirty: false,
             section_bounds: SectionBounds::Unchecked,
+            spare_pages: Vec::new(),
+            own_pages: false,
             papx,
             authors,
             cp_tables,
@@ -1691,6 +1700,7 @@ impl RevisionEditor {
         }
         let mut candidate = self.clone();
         let mut appended_runs = Vec::new();
+        let appending = candidate.begin_append()?;
         for &(start, end, replacement) in splices {
             if start > end
                 || end > candidate.main_ccp
@@ -1761,8 +1771,7 @@ impl RevisionEditor {
                 candidate.apply_saved_selection_splice(replacement)?;
             }
         }
-        candidate.rewrite_chpx()?;
-        candidate.cover_appended_runs(appended_runs)?;
+        candidate.finish_append(appending, appended_runs)?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         candidate.commit()?;
@@ -2015,12 +2024,28 @@ impl RevisionEditor {
     /// [`Self::cover_appended_text`] for several appended ranges at once,
     /// each run holding its range and its paragraph's properties.
     fn cover_appended_runs(&mut self, mut runs: Vec<PapxRun>) -> Result<()> {
-        runs.retain(|run| run.start < run.end);
         if runs.is_empty() {
             return Ok(());
         }
+        let plc = self.papx_bin_table(reclaim::Reclaimed::default())?;
+        self.write_appended_papx(&mut runs, &plc)?;
+        for run in runs {
+            let index = self
+                .papx
+                .partition_point(|existing| existing.start < run.start);
+            self.papx.insert(index, run);
+        }
+        Ok(())
+    }
+
+    /// Write pages for `runs` after the ones the bin table `plc` lists.
+    fn write_appended_papx(&mut self, runs: &mut Vec<PapxRun>, plc: &[u8]) -> Result<()> {
+        runs.retain(|run| run.start < run.end);
+        if runs.is_empty() {
+            return self.append_formatting_table(PLCFBTE_PAPX, plc);
+        }
         runs.sort_by_key(|run| run.start);
-        runs[0].start = self.papx_coverage_end(runs[0].start)?;
+        runs[0].start = self.papx_coverage_end(plc, runs[0].start)?;
         // One page describes consecutive FCs; alignment padding between two
         // appended ranges belongs to the later run, so that every run still
         // ends at its paragraph mark.
@@ -2031,17 +2056,12 @@ impl RevisionEditor {
             }
             runs[i].start = end;
         }
-        let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
-        let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
-        if plc.len() < 12 || (plc.len() - 4) % 8 != 0 {
-            return Err(corrupted("PlcfBtePapx shape is invalid"));
-        }
         let pages = (plc.len() - 4) / 8;
         let fcs = &plc[..(pages + 1) * 4];
         if u32_at(fcs, pages * 4)? > runs[0].start {
             return Err(corrupted("appended text precedes the PAPX coverage"));
         }
-        let built = build_papx_pages(&runs)?;
+        let built = build_papx_pages(runs)?;
         let base = align512(self.word.len())?;
         self.word.resize(base, 0);
         let mut extended = fcs[..pages * 4].to_vec();
@@ -2057,14 +2077,7 @@ impl RevisionEditor {
         }
         extended.extend_from_slice(&end.to_le_bytes());
         extended.extend_from_slice(&numbers);
-        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)?;
-        for run in runs {
-            let index = self
-                .papx
-                .partition_point(|existing| existing.start < run.start);
-            self.papx.insert(index, run);
-        }
-        Ok(())
+        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)
     }
 
     /// Test-only: the PAPX grpprl of the run covering the character at `cp`,
@@ -3910,10 +3923,19 @@ impl RevisionEditor {
             builder.add_entry(run.start, run.end, run.grpprl.clone());
         }
         let pages = builder.generate_pages().map_err(PackageError::from)?;
-        let base = align512(self.word.len())?;
-        self.word.resize(base, 0);
+        let mut spare = self.take_spare_pages();
         let mut pns = Vec::new();
         for page in &pages.pages {
+            if let Some(number) = spare.pop() {
+                let at = number as usize * 512;
+                if let Some(old) = self.word.get_mut(at..at + 512) {
+                    old.copy_from_slice(page);
+                    pns.push(number);
+                    continue;
+                }
+            }
+            let base = align512(self.word.len())?;
+            self.word.resize(base, 0);
             pns.push(
                 u32::try_from(self.word.len() / 512)
                     .map_err(|_| corrupted("CHPX page number exceeds u32"))?,
@@ -3944,7 +3966,9 @@ impl RevisionEditor {
     // after all pending pages have been flushed, retaining the admission
     // decision made before any edits changed the original stream bounds.
     fn append_formatting_table(&mut self, index: usize, plc: &[u8]) -> Result<()> {
-        append_table_block(&mut self.word, &mut self.table, index, plc)?;
+        if !self.replace_bin_table(index, plc)? {
+            append_table_block(&mut self.word, &mut self.table, index, plc)?;
+        }
         if self.section_bounds == SectionBounds::ValidSource {
             self.section_bounds = SectionBounds::Rewritten;
         }
@@ -4018,14 +4042,21 @@ impl RevisionEditor {
                 )?;
                 continue;
             }
+            let terminal = table.cps.len().saturating_sub(1);
             for (index, cp) in table.cps.iter_mut().enumerate() {
+                // Text inserted at the first position of a later section
+                // belongs to that section: the bound stays after the mark
+                // that ends the section before it.
+                if table.index == PLCFSED && removed == 0 && index < terminal && *cp == start {
+                    continue;
+                }
                 // These PLCs describe intervals from the beginning of the
                 // story. Inserting text at CP zero keeps their origin.
                 if index == 0
                     && *cp == 0
                     && start == 0
                     && removed == 0
-                    && matches!(table.index, PLCFSED | 55 | 90 | 98 | 132 | PLCFTCH)
+                    && matches!(table.index, 55 | 90 | 98 | 132 | PLCFTCH)
                 {
                     continue;
                 }

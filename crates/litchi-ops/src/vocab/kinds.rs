@@ -18,7 +18,7 @@ element_kinds! {
     Bookmark => "bookmark",
     /// The `bookmarkEnd` element (docx).
     BookmarkEnd => "bookmarkEnd",
-    /// The `break` element (docx).
+    /// The `break` element (doc, docx).
     Break => "break",
     /// The `cell` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Cell => "cell",

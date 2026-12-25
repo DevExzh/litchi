@@ -29,7 +29,7 @@ pub(crate) mod children;
 mod edit;
 mod equations;
 mod find;
-mod marks;
+pub(crate) mod marks;
 mod marks_write;
 mod metadata;
 mod nav;
@@ -41,13 +41,16 @@ mod spec;
 pub(crate) mod views;
 pub(crate) mod write;
 
+pub(crate) use edit::headers::slots as header_slots;
 pub(crate) use edit::integral_distance;
 pub(crate) use edit::numbering::{Target as ListTarget, replay};
+pub(crate) use marks_write::contents::PLACEHOLDER as CONTENTS_PLACEHOLDER;
 pub(crate) use marks_write::section::replay_section;
 pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::NodeProps;
+pub(crate) use spec::run_effect_key;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC};
 
 /// An opened legacy Word (`.doc`) document.
@@ -185,6 +188,7 @@ impl Doc {
     /// Fence a source-backed read or edit against a change made after open.
     /// Retained-source payload reads perform before/after version checks; an
     /// already released source has no external revision to fence.
+    #[inline(never)]
     pub(crate) fn check_source(&self) -> Result<()> {
         if let DocSource::Retained(package) = &self.0.source {
             package.source_version()?;
@@ -747,29 +751,6 @@ pub(crate) fn patch_snapshot_bytes(patch: &litchi_doc::Patch) -> usize {
         .saturating_add(endpoints)
         .saturating_add(descriptors)
         .saturating_add(text)
-}
-
-pub(crate) fn run_effect_key(key: &str) -> bool {
-    spec::RUN_PROPS[spec::RUN_SCRIPT..]
-        .iter()
-        .any(|p| p.name == key)
-        || matches!(
-            key,
-            "rStyle"
-                | "strike"
-                | "dstrike"
-                | "caps"
-                | "smallcaps"
-                | "vanish"
-                | "highlight"
-                | "outline"
-                | "shadow"
-                | "emboss"
-                | "imprint"
-                | "charSpacing"
-                | "superscript"
-                | "subscript"
-        )
 }
 
 #[cfg(test)]

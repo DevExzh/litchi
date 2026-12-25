@@ -61,18 +61,12 @@ pub(in crate::format::docx) static FIELD_REGISTRY: Table<S, 16, 9> = Table::new(
 );
 pub(in crate::format::docx) const FIELD_PROPS: &[PropSpec] = &FIELD_REGISTRY.readable();
 
-fn canonical(key: &str) -> &str {
-    if key.eq_ignore_ascii_case("bookmarkName") {
-        return "name";
-    }
-    FIELD_REGISTRY
-        .lookup(key)
-        .map_or(key, |(_, entry)| entry.spec.name)
-}
+use crate::format::field_code::instruction::{instruction_key, unsupported as refused};
+pub(in crate::format::docx) use crate::format::field_code::instruction::{keyword, operand};
 
-mod instruction;
-pub(super) use instruction::unsupported;
-pub(in crate::format::docx) use instruction::{keyword, operand};
+pub(super) fn unsupported(props: &Props<'_>, name: &str) -> Error {
+    refused(props, name).with_format(litchi_core::FileFormat::Docx)
+}
 
 impl MarkValues {
     pub(super) fn changed_code(
@@ -82,16 +76,19 @@ impl MarkValues {
         index: &Fields,
         position: usize,
     ) -> Result<Option<String>> {
-        let Some(key) = instruction::instruction_key(props) else {
+        let Some(key) = instruction_key(props) else {
             return Ok(None);
         };
-        let nested = if !index.accepts_instruction(position) && self.instruction.is_none() {
+        let nested = if !index.accepts_instruction(position) && self.field.instruction.is_none() {
             index.nested_instruction(position)
         } else {
             None
         };
         let source = nested.as_deref().unwrap_or(old);
-        let (new, _) = self.code(props, Some(source), None)?;
+        let (new, _) = self
+            .field
+            .code(props, Some(source), None)
+            .map_err(|e| e.with_format(litchi_core::FileFormat::Docx))?;
         if new.trim() == source.trim() {
             return Ok(None);
         }
@@ -120,14 +117,20 @@ impl Docx {
         node: &NewNode<'_>,
     ) -> Result<(Commit, Path<'static>)> {
         let values = admit_mark(&FIELD_REGISTRY, node.props(), Operation::Add)?;
-        if values.field_type.is_none() && shortcut.is_none() && values.instruction.is_none() {
+        if values.field.field_type.is_none()
+            && shortcut.is_none()
+            && values.field.instruction.is_none()
+        {
             return Err(error(
                 Code::MissingProperty,
                 "a field needs its fieldType or instruction",
             )
             .with_property_wire("fieldType"));
         }
-        let (instruction, result) = values.code(node.props(), None, shortcut)?;
+        let (instruction, result) = values
+            .field
+            .code(node.props(), None, shortcut)
+            .map_err(|e| e.with_format(litchi_core::FileFormat::Docx))?;
         let result = values.text.clone().or(result);
         // The result run follows the begin, instruction and separate runs;
         // without a result, the separate run is the last before the end.
