@@ -1375,6 +1375,26 @@ impl Edit {
         shape_text: bool,
         operation: impl FnOnce(&mut slide_order::Transaction) -> slide_order::Result<T>,
     ) -> Result<T> {
+        let mut operation = Some(operation);
+        let mut result = None;
+        self.stage_one(charge, shape_text, &mut |inner| {
+            if let Some(operation) = operation.take() {
+                result = Some(operation(inner)?);
+            }
+            Ok(())
+        })?;
+        result
+            .ok_or_else(|| Error::Package(PackageError::Corrupted("a PPT edit did not run".into())))
+    }
+
+    /// The part of [`Self::stage_with`] that all operations share, compiled
+    /// once.
+    fn stage_one(
+        &mut self,
+        charge: usize,
+        shape_text: bool,
+        operation: &mut dyn FnMut(&mut slide_order::Transaction) -> slide_order::Result<()>,
+    ) -> Result<()> {
         ensure_source_version(&self.package, self.expected_source)?;
         self.reserve_operations(charge)?;
         // On the first stage the freshly initialized transaction is already
@@ -1392,7 +1412,7 @@ impl Edit {
         // Check the retained source even when the native operation failed.
         // A source change must never be hidden by a later semantic refusal.
         ensure_source_version(&self.package, self.expected_source)?;
-        let result = result.map_err(Error::from)?;
+        result.map_err(Error::from)?;
         self.inner = Some(candidate);
         self.operation_count = self
             .operation_count
@@ -1402,7 +1422,7 @@ impl Edit {
                 observed: usize::MAX,
                 maximum: self.options.max_operations,
             })?;
-        Ok(result)
+        Ok(())
     }
 
     fn reserve_operations(&self, charge: usize) -> Result<()> {

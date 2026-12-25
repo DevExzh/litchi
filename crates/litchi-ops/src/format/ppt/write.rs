@@ -2337,6 +2337,22 @@ where
         &mut litchi_ppt::package::edit::Edit,
     ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
 {
+    let mut stage = Some(stage);
+    commit_structural(file, operations, limits, &mut |edit| match stage.take() {
+        Some(stage) => stage(edit),
+        None => Ok(()),
+    })
+}
+
+/// The part of [`stage_structural`] that all edits share, compiled once.
+fn commit_structural(
+    file: &Ppt,
+    operations: usize,
+    limits: &SemanticLimits,
+    stage: &mut dyn FnMut(
+        &mut litchi_ppt::package::edit::Edit,
+    ) -> std::result::Result<(), litchi_ppt::package::edit::Error>,
+) -> Result<litchi_ppt::Commit> {
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {

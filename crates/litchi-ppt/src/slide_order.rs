@@ -3413,6 +3413,21 @@ impl Transaction {
         document: bool,
         edit: impl FnOnce(records::View<'_>) -> Result<records::Replacement>,
     ) -> Result<bool> {
+        let mut edit = Some(edit);
+        self.replace_records(slide, document, &mut |view| match edit.take() {
+            Some(edit) => edit(view),
+            None => Ok(records::Replacement::default()),
+        })
+    }
+
+    /// The part of [`Self::stage_records`] that all edits share, compiled
+    /// once.
+    fn replace_records(
+        &mut self,
+        slide: Option<Position>,
+        document: bool,
+        edit: &mut dyn FnMut(records::View<'_>) -> Result<records::Replacement>,
+    ) -> Result<bool> {
         let slide = match slide {
             Some(position) => {
                 self.require_position(position)?;
