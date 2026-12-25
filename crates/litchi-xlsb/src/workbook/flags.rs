@@ -85,7 +85,7 @@ impl Flags {
         let mut protection_at = None;
         let (mut properties, mut protection) = (false, false);
         let mut records = Records::new(data, limits);
-        while let Some(record) = records.next() {
+        while let Some(record) = records.step() {
             let record = record?;
             let end = records.offset();
             let start = end - record.payload().len();

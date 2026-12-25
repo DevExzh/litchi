@@ -106,7 +106,7 @@ fn extension(bytes: &[u8], guid: &[u8; 16], limits: Limits) -> Result<Option<Spa
     let mut wanted = false;
     let mut thresholds = 0;
     let mut records = Records::new(bytes, limits);
-    while let Some(record) = records.next() {
+    while let Some(record) = records.step() {
         let record = record?;
         let span = record.offset()..records.offset();
         match record.kind() {
@@ -135,7 +135,8 @@ fn extension(bytes: &[u8], guid: &[u8; 16], limits: Limits) -> Result<Option<Spa
 /// end record.
 fn rule_end(bytes: &[u8], span: Range<usize>, rule: usize, limits: Limits) -> Result<usize> {
     let mut left = rule;
-    for record in Records::new(&bytes[span.clone()], limits) {
+    let mut records = Records::new(&bytes[span.clone()], limits);
+    while let Some(record) = records.step() {
         let record = record?;
         if record.kind() == kind::END_CF_RULE {
             if left == 0 {
@@ -155,7 +156,7 @@ fn extension_group(bytes: &[u8], guid: &[u8; 16], limits: Limits) -> Result<Rang
         let (mut start, mut rules, mut groups, mut found) = (0, 0, 0, None);
         let mut matched = false;
         let mut records = Records::new(&bytes[unit.span.clone()], limits);
-        while let Some(record) = records.next() {
+        while let Some(record) = records.step() {
             let record = record?;
             match record.kind() {
                 kind::BEGIN_COND_FORMATTING14 => {
@@ -193,7 +194,8 @@ fn extension_site(bytes: &[u8], limits: Limits) -> Result<(usize, bool, bool)> {
     for unit in layout.units_of(kind::FRT_BEGIN) {
         first.get_or_insert(unit.span.start);
         let mut held = false;
-        for record in Records::new(&bytes[unit.span.clone()], limits) {
+        let mut records = Records::new(&bytes[unit.span.clone()], limits);
+        while let Some(record) = records.step() {
             let record = record?;
             held |= record.kind() == kind::BEGIN_COND_FORMATTINGS;
             if held && record.kind() == kind::END_COND_FORMATTINGS {
@@ -449,7 +451,7 @@ fn classic_lengths(bar: &Bar14) -> (u8, u8) {
 fn store_classic_lengths(bytes: &mut [u8], bar: &Bar14, limits: Limits) -> Result<()> {
     let mut at = None;
     let mut records = Records::new(bytes, limits);
-    while let Some(record) = records.next() {
+    while let Some(record) = records.step() {
         let record = record?;
         if record.kind() == kind::BEGIN_DATABAR {
             at = Some(records.offset() - record.payload().len());

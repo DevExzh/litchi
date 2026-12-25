@@ -391,7 +391,7 @@ impl Edit {
         let mut calc_at = None;
         let mut records = Records::new(data, limits);
         // Optional records follow the workbook grammar in [MS-XLSB] 2.1.7.61.
-        while let Some(record) = records.next() {
+        while let Some(record) = records.step() {
             let record = record?;
             let end = records.offset();
             let start = end - record.len();

@@ -27,7 +27,7 @@ impl Edit {
         let limits = self.staged.raw_limits();
         let mut records = Records::new(book.blob(), limits);
         let mut left = ordinal;
-        while let Some(record) = records.next() {
+        while let Some(record) = records.step() {
             let record = record?;
             if record.kind() != kind::NAME {
                 continue;
