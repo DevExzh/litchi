@@ -226,6 +226,17 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .map_err(Error::from)
     }
 
+    /// Change the kind of the manual break at the document character position
+    /// `at`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no manual break is there, and as for
+    /// [`insert_break`](Self::insert_break).
+    pub fn set_break(&mut self, at: u32, kind: body_text::BreakKind) -> Result<()> {
+        self.inner_mut()?.set_break(at, kind).map_err(Error::from)
+    }
+
     /// Remove the manual break at the document character position `at`.
     ///
     /// # Errors

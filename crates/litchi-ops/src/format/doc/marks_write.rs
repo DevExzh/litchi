@@ -347,6 +347,7 @@ impl Doc {
                 | Kind::Picture
                 | Kind::Field
                 | Kind::Toc
+                | Kind::Break
         ) {
             return Ok(None);
         }
@@ -360,6 +361,9 @@ impl Doc {
         limit(LimitKind::Operations, props.len(), limits.max_operations())?;
         if kind == Kind::Field {
             return field::set(&node, props, limits).map(Some);
+        }
+        if kind == Kind::Break {
+            return breaks::set(&node, props, limits).map(Some);
         }
         if kind == Kind::Toc {
             return contents::set(&node, props, limits).map(Some);

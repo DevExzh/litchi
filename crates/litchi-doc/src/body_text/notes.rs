@@ -41,6 +41,16 @@ impl Edit {
     /// Insert a break before `at`, a CP of the main story, a note, a header
     /// or a footer. Only the main story has page and column breaks.
     pub(crate) fn insert_break(&mut self, at: u32, kind: BreakKind) -> Result<()> {
+        self.write_break((at, at), kind)
+    }
+
+    /// Change the kind of the break character at `at`.
+    pub(crate) fn set_break(&mut self, at: u32, kind: BreakKind) -> Result<()> {
+        self.expect_break(at)?;
+        self.write_break((at, at + 1), kind)
+    }
+
+    fn write_break(&mut self, (at, end): (u32, u32), kind: BreakKind) -> Result<()> {
         let (slot, _) = self.story_at(at)?;
         let mark = self
             .editor
@@ -59,11 +69,17 @@ impl Edit {
         let chpx = plain(&self.formatting_at(at)?)?;
         let mut text = StoryText::default();
         text.text(kind.character().encode_utf8(&mut [0; 4]), &chpx);
-        self.splice((at, at), &text)
+        self.splice((at, end), &text)
     }
 
     /// Remove the break character at `at`.
     pub(crate) fn remove_break(&mut self, at: u32) -> Result<()> {
+        self.expect_break(at)?;
+        self.splice((at, at + 1), &StoryText::default())
+    }
+
+    /// Refuse `at` unless it holds a break that does not end a section.
+    fn expect_break(&self, at: u32) -> Result<()> {
         let text = self
             .editor
             .decode_text_range(at, at + 1)
@@ -78,7 +94,7 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::TargetNotFound));
         }
-        self.splice((at, at + 1), &StoryText::default())
+        Ok(())
     }
 
     /// Insert a footnote or an endnote whose reference goes before `at`, a

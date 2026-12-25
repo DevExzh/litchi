@@ -1168,6 +1168,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "tab",
     "section",
     "equation",
+    "break",
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[

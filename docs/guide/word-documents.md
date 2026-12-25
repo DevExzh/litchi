@@ -561,7 +561,7 @@ a word processor.
 Add a `footnote` or `endnote` with `text` under a body paragraph or run, and
 edit it at `/footnote[N]` or `/endnote[N]`. Later notes are renumbered. The
 keys are those of DOCX notes. Add a `break` with `type` `page`, `column` or
-`line` to a paragraph. The binary format has no positional tabs, so `ptab`
+`line` to a paragraph, and set `breakType` to change it. The binary format has no positional tabs, so `ptab`
 is refused.
 
 DOC dumps recreate headers, footers, fields, links, notes, breaks and

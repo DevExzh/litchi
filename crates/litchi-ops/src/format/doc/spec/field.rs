@@ -40,6 +40,6 @@ pub(crate) static BREAK_TYPE: Tokens = Tokens::new(
 
 /// A manual break.
 pub(crate) const BREAK_PROPS: &[PropSpec] = &[
-    read("breakType", ValueType::Token(&BREAK_TYPE)),
+    prop("breakType", ValueType::Token(&BREAK_TYPE), READ_SET_ADD),
     prop("type", ValueType::Token(&BREAK_TYPE), ADD_ONLY),
 ];

@@ -184,11 +184,13 @@ fn doc_commands_do_not_drop_the_ones_before() {
         {"command":"add","parent":"/body","type":"p","props":{"text":"c"}},
         {"command":"add","parent":"/","type":"header","props":{"text":"head"}},
         {"command":"add","parent":"/body/p[3]","type":"footnote","props":{"text":"note"}},
-        {"command":"add","parent":"/body/p[4]","type":"field","props":{"fieldType":"page"}}]"#,
+        {"command":"add","parent":"/body/p[4]","type":"field","props":{"fieldType":"page"}},
+        {"command":"add","parent":"/body/p[2]","type":"break","props":{}}]"#,
     );
     check(
         seed,
         r##"[
+        {"command":"set","path":"/body/p[2]/break[1]","props":{"breakType":"line"}},
         {"command":"add","parent":"/","type":"footer","props":{"text":"foot","field":"page"}},
         {"command":"set","path":"/header[1]","props":{"text":"other","align":"center"}},
         {"command":"remove","path":"/header[1]"},

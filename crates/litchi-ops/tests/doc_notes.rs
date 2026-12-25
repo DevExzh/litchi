@@ -140,6 +140,62 @@ fn breaks_are_nodes_of_their_paragraph() {
     let line = [("type", "line")];
     let added = file.add("/header[1]/p[1]", node("break", &line)).unwrap();
     assert_eq!(added.path.to_string(), "/header[1]/p[1]/break[1]");
+    let error = added
+        .file
+        .set(
+            "/header[1]/p[1]/break[1]",
+            Props::from_wire([("breakType", "page")]),
+        )
+        .unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::UnsupportedProperty, Some("breakType"))
+    );
+}
+
+#[test]
+fn a_break_changes_its_type_in_place() {
+    let file = run(
+        &create(FileFormat::Doc).unwrap(),
+        r#"[
+        {"command":"add","parent":"/body","type":"paragraph","props":{"text":"One"}},
+        {"command":"add","parent":"/body/p[2]","type":"break","props":{"breakType":"column"}},
+        {"command":"add","parent":"/body/p[2]","type":"run","props":{"text":"two","bold":true}},
+        {"command":"add","parent":"/body/p[2]","type":"footnote","props":{"text":"Note"}},
+        {"command":"add","parent":"/body/p[2]","type":"break","props":{"type":"line"}}
+    ]"#,
+    );
+    let path = "/body/p[2]/break[1]";
+    for (index, same) in [(1, "column"), (2, "line"), (2, "textWrapping")] {
+        let path = format!("/body/p[2]/break[{index}]");
+        let kept = file
+            .set(path.as_str(), Props::from_wire([("breakType", same)]))
+            .unwrap();
+        assert!(kept.to_bytes().unwrap() == file.to_bytes().unwrap());
+    }
+    let set = |file: &File, kind: &str| {
+        run(
+            file,
+            &format!(r#"[{{"command":"set","path":"{path}","props":{{"breakType":"{kind}"}}}}]"#),
+        )
+    };
+    for (kind, wanted) in [("page", "page"), ("line", "textWrapping")] {
+        let changed = set(&file, kind);
+        assert_eq!(value(&changed, path, "breakType").as_deref(), Some(wanted));
+        assert_eq!(text(&changed, "/body/p[2]"), text(&file, "/body/p[2]"));
+        assert_eq!(text(&changed, "/footnote[1]"), "Note");
+        assert_eq!(changed.query("break").unwrap().count(), 2);
+    }
+    let error = file
+        .set(path, Props::from_wire([("type", "page")]))
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    let both = [("type", "page"), ("breakType", "line")];
+    let error = file.add("/body/p[2]", node("break", &both)).unwrap_err();
+    assert_eq!(
+        (error.code(), error.property_wire()),
+        (Code::InvalidValue, Some("breakType"))
+    );
 }
 
 #[test]
