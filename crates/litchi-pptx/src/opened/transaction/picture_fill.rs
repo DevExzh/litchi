@@ -14,20 +14,26 @@ use crate::media_parts::Conformance;
 use crate::{Error, ImageFormat, Result};
 
 /// The part that holds `data` in `package`: an equal image under
-/// `/ppt/media/`, or a new part.
+/// `/ppt/media/`, or a new part. Of several equal images the first by name is
+/// taken, so that equal edits write equal files.
 pub(super) fn embed_image(
     package: &mut OpcPackage,
     data: &[u8],
     format: &ImageFormat,
 ) -> Result<PackURI> {
+    let mut equal: Option<&PackURI> = None;
     for part in package.iter_parts() {
-        if part.content_type() == format.mime_type()
+        if equal.is_none_or(|name| part.partname().as_str() < name.as_str())
+            && part.content_type() == format.mime_type()
             && part.partname().as_str().starts_with("/ppt/media/")
             && part.payload_len()? == data.len()
             && package.get_part(part.partname())?.blob() == data
         {
-            return Ok(part.partname().clone());
+            equal = Some(part.partname());
         }
+    }
+    if let Some(name) = equal {
+        return Ok(name.clone());
     }
     let preferred = PackURI::new(format!("/ppt/media/image1.{}", format.extension()))?;
     let name = available_transfer_name(&preferred, &transfer_reservations(package))?;
