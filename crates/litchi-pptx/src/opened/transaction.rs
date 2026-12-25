@@ -24,6 +24,7 @@ mod table;
 mod text;
 mod theme;
 
+pub use animation::{MediaPlayback, MediaPlaybackChange};
 pub use background::BackgroundEdit;
 use litchi_core::xml::is_xml_char;
 pub use media::MediaFile;

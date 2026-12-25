@@ -379,11 +379,13 @@ pub(in crate::format::pptx) fn target_kind(target: &TargetArg<'_>) -> Option<Kin
 }
 
 /// Connector sides have OfficeCLI aliases in addition to their wire names.
-pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
+pub(in crate::format::pptx) fn frame_key(key: &str) -> &str {
     if key.eq_ignore_ascii_case("startSide") {
         "fromSide"
     } else if key.eq_ignore_ascii_case("endSide") {
         "toSide"
+    } else if key.eq_ignore_ascii_case("autoStart") {
+        "autoPlay"
     } else {
         key
     }
@@ -393,7 +395,7 @@ pub(in crate::format::pptx) fn connector_key(key: &str) -> &str {
 pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> crate::Error {
     if let Some(key) = err.property_wire()
         && let Some((name, _)) = props.iter().find(|(k, _)| {
-            connector_key(k.as_str()).eq_ignore_ascii_case(key)
+            frame_key(k.as_str()).eq_ignore_ascii_case(key)
                 || (key == "zorder" && super::super::stacking::key(k.as_str()))
                 || super::names_style(k.as_str(), key)
         })
@@ -408,7 +410,7 @@ pub(in crate::format::pptx) fn spelled(props: &Props<'_>, err: crate::Error) -> 
 
 fn canonical(kind: Kind, key: &str) -> &str {
     if kind == Kind::Connector {
-        let key = connector_key(key);
+        let key = frame_key(key);
         if let Some(p) = kind
             .spec()
             .props

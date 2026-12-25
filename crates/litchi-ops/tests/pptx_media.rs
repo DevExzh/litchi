@@ -1,0 +1,310 @@
+//! Playback of PPTX audio and video pictures: volume, automatic start,
+//! repetition and trim, next to the other animations of the slide.
+#![cfg(feature = "pptx")]
+
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, Props, create, open_bytes,
+};
+
+/// Not playable files: media payloads are stored as they are.
+const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
+const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const VIDEO: &str = "/slide[1]/video[1]";
+const KEYS: [&str; 5] = ["volume", "autoPlay", "loop", "trimStart", "trimEnd"];
+
+fn data(path: &str) -> File {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test-data/");
+    open_bytes(std::fs::read(format!("{root}{path}")).unwrap()).unwrap()
+}
+
+fn presentation() -> File {
+    let file = create(litchi_core::FileFormat::Pptx).unwrap();
+    if file.query("slide").unwrap().count() > 0 {
+        return file;
+    }
+    file.add("/", NewNode::wire("slide")).unwrap().file
+}
+
+fn media(
+    kind: &'static str,
+    src: &'static str,
+    props: &[(&'static str, &'static str)],
+) -> NewNode<'static> {
+    let mut node = NewNode::wire(kind)
+        .prop(Key::wire("src"), src)
+        .prop(Key::wire("poster"), PNG);
+    for (key, value) in props {
+        node = node.prop(Key::wire(*key), *value);
+    }
+    node
+}
+
+fn with_video(props: &[(&'static str, &'static str)]) -> File {
+    presentation()
+        .add("/slide[1]", media("video", MP4, props))
+        .unwrap()
+        .file
+}
+
+fn with_shape(file: &File) -> File {
+    let node = NewNode::wire("shape")
+        .prop(Key::wire("text"), "Box")
+        .prop(Key::wire("width"), "3cm")
+        .prop(Key::wire("height"), "2cm");
+    file.add("/slide[1]", node).unwrap().file
+}
+
+fn animate(file: &File, trigger: &'static str) -> File {
+    let node = NewNode::wire("animation")
+        .prop(Key::wire("effect"), "fade")
+        .prop(Key::wire("trigger"), trigger);
+    file.add("/slide[1]/shape[1]", node).unwrap().file
+}
+
+fn set(
+    file: &File,
+    path: &str,
+    props: &[(&'static str, &'static str)],
+) -> litchi_ops::Result<File> {
+    file.set(path, Props::from_wire(props.iter().copied()))
+}
+
+fn value(file: &File, path: &str, key: &'static str) -> Option<String> {
+    prop(&file.get(path).unwrap(), key)
+}
+
+fn prop(node: &litchi_ops::node::Node<'_>, key: &str) -> Option<String> {
+    let mut format = node.view().format().unwrap();
+    format.find(|p| p.key() == key).map(|p| p.to_string())
+}
+
+fn values(file: &File, path: &str) -> [Option<String>; 5] {
+    KEYS.map(|key| value(file, path, key))
+}
+
+fn some<const N: usize>(values: [&str; N]) -> [Option<String>; N] {
+    values.map(|value| (!value.is_empty()).then(|| value.to_owned()))
+}
+
+fn slide(file: &File) -> String {
+    let bytes = file.to_bytes().unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    String::from_utf8(package.get_part(&name).unwrap().blob().to_vec()).unwrap()
+}
+
+fn timing(file: &File) -> String {
+    let xml = slide(file);
+    match xml.find("<p:timing") {
+        Some(start) => xml[start..xml.find("</p:timing>").unwrap()].to_owned(),
+        None => String::new(),
+    }
+}
+
+/// Setting what the reader reports leaves the file as it is.
+fn assert_settled(file: &File, path: &str) {
+    let bytes = file.to_bytes().unwrap();
+    let file = open_bytes(bytes.clone()).unwrap();
+    for key in KEYS {
+        if let Some(text) = value(&file, path, key) {
+            let same = file
+                .set(path, Props::from_wire([(key, text.as_str())]))
+                .unwrap();
+            assert!(same.to_bytes().unwrap() == bytes, "{key}={text}");
+        }
+    }
+}
+
+#[test]
+fn a_new_clip_takes_its_playback() {
+    let plain = with_video(&[]);
+    assert_eq!(values(&plain, VIDEO), some(["", "", "", "", ""]));
+    assert_eq!(timing(&plain), "");
+    let file = with_video(&[
+        ("volume", "35"),
+        ("AutoStart", "true"),
+        ("loop", "true"),
+        ("trimStart", "1.5s"),
+        ("trimEnd", "00:00:02.250"),
+    ]);
+    let expected = some(["35", "true", "true", "1500", "2250"]);
+    assert_eq!(values(&file, VIDEO), expected);
+    let xml = slide(&file);
+    assert!(xml.contains(r#"<p14:trim st="1500" end="2250"/>"#));
+    assert!(xml.contains(
+        r#"<p:video><p:cMediaNode vol="35000"><p:cTn id="7" repeatCount="indefinite" fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst></p:cTn>"#
+    ));
+    assert!(xml.contains(
+        r#"presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="afterEffect""#
+    ));
+    let reopened = open_bytes(file.to_bytes().unwrap()).unwrap();
+    assert_eq!(values(&reopened, VIDEO), expected);
+    assert_settled(&file, VIDEO);
+    let audio = presentation()
+        .add("/slide[1]", media("audio", MP3, &[("volume", "100")]))
+        .unwrap()
+        .file;
+    assert_eq!(
+        value(&audio, "/slide[1]/audio[1]", "volume").as_deref(),
+        Some("100")
+    );
+    assert!(slide(&audio).contains("<p:audio><p:cMediaNode vol=\"100000\">"));
+    assert!(slide(&audio).contains(r#"evt="onStopAudio""#));
+}
+
+#[test]
+fn each_setting_is_changed_and_removed_again() {
+    let file = open_bytes(with_video(&[("volume", "80")]).to_bytes().unwrap()).unwrap();
+    for (key, on, off) in [
+        ("volume", "12.5", "80"),
+        ("autoPlay", "true", "false"),
+        ("loop", "true", "false"),
+        ("trimStart", "700", "0"),
+        ("trimEnd", "700", "none"),
+    ] {
+        let changed = set(&file, VIDEO, &[(key, on)]).unwrap();
+        assert_eq!(value(&changed, VIDEO, key).as_deref(), Some(on));
+        assert_settled(&changed, VIDEO);
+        let back = set(&changed, VIDEO, &[(key, off)]).unwrap();
+        assert_eq!(slide(&back), slide(&file), "{key}");
+        // An assignment of the value it has already changes nothing.
+        let same = set(&file, VIDEO, &[(key, off)]).unwrap();
+        assert!(
+            same.to_bytes().unwrap() == file.to_bytes().unwrap(),
+            "{key}"
+        );
+    }
+    // With the frame in one edit, and for the other names of the clip.
+    let both = set(
+        &file,
+        "/slide[1]/media[1]",
+        &[("x", "1cm"), ("alt", "Clip"), ("loop", "true")],
+    )
+    .unwrap();
+    assert_eq!(value(&both, VIDEO, "alt").as_deref(), Some("Clip"));
+    assert_eq!(value(&both, VIDEO, "loop").as_deref(), Some("true"));
+}
+
+#[test]
+fn an_automatic_start_leaves_the_other_effects_alone() {
+    let boxed = with_shape(&with_video(&[]));
+    for triggers in [
+        &["click"][..],
+        &["afterPrevious", "click"],
+        &["withPrevious"],
+        &["click", "afterPrevious"],
+    ] {
+        let file = triggers
+            .iter()
+            .fold(boxed.clone(), |file, trigger| animate(&file, trigger));
+        let started = set(&file, VIDEO, &[("autoPlay", "true"), ("volume", "50")]).unwrap();
+        assert_eq!(value(&started, VIDEO, "autoPlay").as_deref(), Some("true"));
+        let shape = |file: &File| -> Vec<Option<String>> {
+            file.query("animation")
+                .unwrap()
+                .map(|node| node.unwrap())
+                .filter(|node| prop(node, "class").is_none_or(|class| class != "mediacall"))
+                .map(|node| prop(&node, "trigger"))
+                .collect()
+        };
+        assert_eq!(shape(&started).len(), triggers.len());
+        assert_eq!(shape(&started), shape(&file));
+        // The effects of the slide start as before when the clip waits again.
+        let waits = set(&started, VIDEO, &[("autoPlay", "false")]).unwrap();
+        assert_eq!(value(&waits, VIDEO, "autoPlay"), None);
+        assert_eq!(shape(&waits), shape(&file));
+        // Removing the clip takes its player along and nothing else.
+        let gone = started.remove(VIDEO).unwrap();
+        assert!(!timing(&gone).contains("cMediaNode") && !timing(&gone).contains("playFrom"));
+        assert_eq!(shape(&gone), shape(&file));
+        open_bytes(gone.to_bytes().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_powerpoint_clip_keeps_its_click_sequence() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    assert_eq!(values(&file, VIDEO)[..3], some(["80", "", ""]));
+    assert_settled(&file, VIDEO);
+    let started = set(&file, VIDEO, &[("autoPlay", "true"), ("loop", "true")]).unwrap();
+    assert_eq!(values(&started, VIDEO)[..3], some(["80", "true", "true"]));
+    let xml = timing(&started);
+    // The command moved with its length; the click on the clip still pauses it.
+    assert_eq!(xml.matches("playFrom(0.0)").count(), 1);
+    assert!(xml.contains(r#"dur="3166""#) && xml.contains("togglePause"));
+    assert!(xml.contains(r#"evt="onBegin""#));
+    let gone = file.remove(VIDEO).unwrap();
+    assert_eq!(timing(&gone), "");
+    assert_eq!(timing(&started.remove(VIDEO).unwrap()), "");
+    let audio = data("poi/test-data/slideshow/EmbeddedAudio.pptx");
+    let path = "/slide[1]/audio[1]";
+    if audio.get(path).is_ok() {
+        let quiet = set(&audio, path, &[("volume", "5")]).unwrap();
+        assert_eq!(value(&quiet, path, "volume").as_deref(), Some("5"));
+    }
+}
+
+#[test]
+fn a_playback_edit_is_undone_exactly() {
+    let file = data("poi/test-data/slideshow/EmbeddedVideo.pptx");
+    let mut item = BatchItem::new("set");
+    item.path = Some(VIDEO.into());
+    item.props = Some(Props::from_wire([
+        ("autoPlay", "true"),
+        ("trimStart", "100"),
+        ("volume", "10"),
+    ]));
+    let commit = file.batch([&item], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        value(commit.file(), VIDEO, "trimStart").as_deref(),
+        Some("100")
+    );
+    let back = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert!(back.to_bytes().unwrap() == file.to_bytes().unwrap());
+}
+
+#[test]
+fn refused_settings_are_skipped_by_their_spelling() {
+    let file = with_video(&[]);
+    for (key, text) in [
+        ("volume", "101"),
+        ("trimStart", "soon"),
+        ("trimEnd", "0:61"),
+        ("loop", "twice"),
+    ] {
+        let error = set(&file, VIDEO, &[(key, text)]).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue, "{key}");
+        assert_eq!(error.property_wire(), Some(key));
+    }
+    // A clip without the PowerPoint 2010 element has no place for a trim.
+    let bytes = file.to_bytes().unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let name = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let part = package.get_part_mut(&name).unwrap();
+    let xml = String::from_utf8(part.blob().to_vec()).unwrap();
+    let start = xml
+        .find("<p:nvPr>")
+        .and_then(|at| xml[at..].find("<p:extLst>").map(|n| at + n))
+        .unwrap();
+    let end = xml.find("</p:extLst>").unwrap() + "</p:extLst>".len();
+    part.set_blob([&xml[..start], &xml[end..]].concat().into_bytes());
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    let old = open_bytes(out).unwrap();
+    let mut item = BatchItem::new("set");
+    item.path = Some(VIDEO.into());
+    item.props = Some(Props::from_wire([("TRIMSTART", "5"), ("volume", "20")]));
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let saved = old.apply_with(&item, &warn).unwrap();
+    assert_eq!(saved.value().warnings[0].property_wire(), Some("TRIMSTART"));
+    assert_eq!(value(saved.file(), VIDEO, "volume").as_deref(), Some("20"));
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let saved = old.batch_with([&item], &warn.clone().mode(mode)).unwrap();
+        let ItemResult::Applied(applied) = &saved.value()[0] else {
+            panic!("the volume is supported");
+        };
+        assert_eq!(applied.warnings.len(), 1);
+    }
+}

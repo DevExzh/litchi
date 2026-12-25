@@ -4,27 +4,28 @@
 //! media picture: `/slide[N]/video[M]`, `/slide[N]/audio[M]` and
 //! `/slide[N]/media[M]` (either kind) address it, each kind with its own
 //! counter, and it stays the picture it always was (`picture[K]`, and the
-//! slide's view lists it as a picture). It reads the frame keys and the
-//! PowerPoint 2010 playback trim (`trimStart`, `trimEnd`, in milliseconds).
+//! slide's view lists it as a picture). It reads and writes the frame keys,
+//! the PowerPoint 2010 playback trim (`trimStart`, `trimEnd`, in
+//! milliseconds) and, in the slide's timing tree, `volume` (percent),
+//! `autoPlay` and `loop`.
 //!
 //! - `add(/slide[N], video|audio|media, {src, poster, name, x, y, width,
 //!   height})` embeds the file with its poster image (`media` takes its
 //!   kind from the file); OfficeCLI generates a poster when none is given,
 //!   Litchi requires one.
 //! - `remove` deletes the picture (the ordinary shape removal).
-//!
-//! Volume, auto-play and loop live in the slide's timing tree and are gaps.
 
 use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_pptx::media_parts::{Kind as MediaKind, Summary};
-use litchi_pptx::opened::MediaFile;
+use litchi_pptx::opened::{MediaFile, MediaPlayback, MediaPlaybackChange};
 use litchi_pptx::shape::owned::Handle;
+use litchi_pptx::time::{Offset, Unit};
 
 use super::node::{Item, TreeContainer, TreeItem};
-use super::spec::{Kind, MEDIA_WRITE_TABLE, MediaSetter};
+use super::spec::{Kind, MEDIA_WRITE_TABLE, MediaSetter, Playback};
 use super::structure::{bound, error};
 use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options, validate_text};
 use super::{Editable, Nav, Pptx, steps};
@@ -32,7 +33,7 @@ use crate::path::PathArg;
 use crate::registry::Operation;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
-use crate::{Code, NewNode, Placement, Result};
+use crate::{Code, Error, NewNode, Placement, Props, Result};
 
 /// The default media frame: 1in from the top-left corner, 4in × 3in.
 const DEFAULT_BOUNDS: (i64, i64, i64, i64) = (914_400, 914_400, 3_657_600, 2_743_200);
@@ -88,6 +89,97 @@ pub(super) fn trim(tree: &TreeItem, start: bool) -> Result<Option<String>> {
         .and_then(|summary| summary.trim)
         .and_then(|trim| if start { trim.start } else { trim.end })
         .map(|offset| offset.as_str().to_owned()))
+}
+
+/// How the slide plays a media picture.
+pub(super) fn playback(tree: &TreeItem) -> MediaPlayback {
+    let scene = tree.handle.scene();
+    let xml = litchi_pptx::shape::owned::raw::xml(&scene);
+    let id = tree.handle.view().id();
+    id.map_or_else(MediaPlayback::default, |id| MediaPlayback::read(xml, id))
+}
+
+/// A trim: milliseconds, a number with a unit (`1.5s`, `500ms`) or a clock
+/// time (`0:01.5`, `00:00:01.500`).
+fn offset(text: &str) -> Option<Offset> {
+    let text = text.trim();
+    let Some((rest, seconds)) = text.rsplit_once(':') else {
+        return Offset::parse(text).ok();
+    };
+    let digits = |text: &str, two: bool| {
+        let part: u64 = text.parse().ok()?;
+        (text.bytes().all(|b| b.is_ascii_digit()) && (!two || (text.len() <= 2 && part < 60)))
+            .then_some(part)
+    };
+    let minutes = match rest.split_once(':') {
+        Some((hours, minutes)) => digits(hours, false)?
+            .checked_mul(60)?
+            .checked_add(digits(minutes, true)?)?,
+        None => digits(rest, false)?,
+    };
+    let (whole, fraction) = seconds.split_once('.').unwrap_or((seconds, "0"));
+    let whole = digits(whole, true)?.checked_add(minutes.checked_mul(60)?)?;
+    digits(fraction, false)?;
+    Offset::decimal(&format!("{whole}.{fraction}"), Unit::Second).ok()
+}
+
+/// Name the assignment a refused playback edit is about: the trim the
+/// refusal names, else the first setting that lives in the timing tree.
+pub(super) fn playback_error(source: litchi_pptx::Error, props: &Props<'_>) -> Error {
+    let refusal = source
+        .refusal()
+        .filter(|refusal| refusal.kind() != litchi_core::edit::RefusalKind::Protected);
+    let refused = refusal.map(|refusal| refusal.operation());
+    let reason = refusal.map(|refusal| refusal.reason());
+    let key = refused.and_then(|refused| {
+        props.iter().map(|(key, _)| key.as_str()).find(|key| {
+            if matches!(refused, "trimStart" | "trimEnd") {
+                key.eq_ignore_ascii_case(refused)
+            } else {
+                ["volume", "autoPlay", "autoStart", "loop"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+            }
+        })
+    });
+    match key.zip(reason) {
+        Some((key, reason)) => {
+            error(Code::UnsupportedProperty, reason).with_property_wire(key.to_owned())
+        },
+        None => super::write::native_error(source),
+    }
+}
+
+impl Playback {
+    /// Stage a playback setting.
+    pub(super) fn stage(
+        self,
+        change: &mut MediaPlaybackChange,
+        value: Option<Scalar<'_>>,
+    ) -> Result<()> {
+        let trim = |value| match value {
+            None => Ok(Offset::ZERO),
+            Some(Scalar::Text(text)) if text.eq_ignore_ascii_case("none") => Ok(Offset::ZERO),
+            Some(Scalar::Text(text)) => offset(text).ok_or_else(|| {
+                error(
+                    Code::InvalidValue,
+                    "a trim is a time in milliseconds, such as 1500, 1.5s or 00:00:01.500",
+                )
+            }),
+            Some(_) => Err(error(Code::InvalidValue, "a trim is a time")),
+        };
+        match (self, value) {
+            (Self::TrimStart, value) => change.trim_start = Some(trim(value)?),
+            (Self::TrimEnd, value) => change.trim_end = Some(trim(value)?),
+            (Self::Volume, Some(Scalar::Number(percent))) => {
+                change.volume = Some((percent * 1000.0).round() as u32);
+            },
+            (Self::AutoPlay, Some(Scalar::Bool(on))) => change.auto_play = Some(on),
+            (Self::Loop, Some(Scalar::Bool(on))) => change.repeat = Some(on),
+            _ => return Err(error(Code::InvalidValue, "invalid playback setting")),
+        }
+        Ok(())
+    }
 }
 
 /// The content type, extension and kind of a media file named `src`.
@@ -160,6 +252,7 @@ impl Pptx {
         let mut poster = None;
         let mut name = None;
         let mut geometry = [None; 4];
+        let mut playback = MediaPlaybackChange::default();
         let mut assigned = 0_u32;
         for (key, value) in node.props().iter() {
             let (index, entry) = MEDIA_WRITE_TABLE
@@ -176,6 +269,7 @@ impl Pptx {
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (MediaSetter::Playback(key), value) => key.stage(&mut playback, value)?,
                     (MediaSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
                     (MediaSetter::Poster, Some(Scalar::Text(value))) => {
                         poster = Some(value.to_owned());
@@ -280,6 +374,13 @@ impl Pptx {
             &name,
             bounds,
         )?;
+        if playback != MediaPlaybackChange::default() {
+            let kind = litchi_pptx::opened::InsertedKind::Picture;
+            let (shape, _) = native.inserted_shape_location(slide, id, kind)?;
+            native
+                .set_media_playback(slide, shape.get(), &playback)
+                .map_err(|e| playback_error(e, node.props()))?;
+        }
         let (target, patch) = native.commit()?.into_parts();
         let target = Arc::new(target);
         let after = self.adopt_eager(Arc::clone(&target));

@@ -1083,7 +1083,7 @@ props! {
 props! {
     /// A media picture (`media.json`): the frame keys of
     /// [`FRAME_PROPS`], in order, then the PowerPoint 2010 playback trim in
-    /// milliseconds.
+    /// milliseconds and the playback settings of the slide's timing.
     MEDIA_PROPS, MediaKey {
         Name = "name": ValueType::Text,
         Id = "id": ValueType::Int; raw,
@@ -1098,6 +1098,9 @@ props! {
         Zorder = "zorder": ValueType::Int,
         TrimStart = "trimStart": ValueType::Text,
         TrimEnd = "trimEnd": ValueType::Text,
+        Volume = "volume": ValueType::Number,
+        AutoPlay = "autoPlay": ValueType::Bool,
+        Loop = "loop": ValueType::Bool,
     }
 }
 
@@ -4025,6 +4028,40 @@ pub(super) enum MediaSetter {
     Y,
     Width,
     Height,
+    Playback(Playback),
+}
+
+/// How a slide plays a media picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Playback {
+    TrimStart,
+    TrimEnd,
+    Volume,
+    AutoPlay,
+    Loop,
+}
+
+/// The playback setting named `key`, its domain and whether `null` clears it.
+pub(super) const fn playback(key: &str) -> Option<(Playback, crate::registry::Constraint, bool)> {
+    use crate::registry::Constraint;
+    let none = Constraint::None;
+    Some(if const_eq(key, "trimStart") {
+        (Playback::TrimStart, none, true)
+    } else if const_eq(key, "trimEnd") {
+        (Playback::TrimEnd, none, true)
+    } else if const_eq(key, "volume") {
+        let percent = Constraint::Number {
+            min: 0.0,
+            max: 100.0,
+        };
+        (Playback::Volume, percent, false)
+    } else if const_eq(key, "autoPlay") {
+        (Playback::AutoPlay, none, false)
+    } else if const_eq(key, "loop") {
+        (Playback::Loop, none, false)
+    } else {
+        return None;
+    })
 }
 const MEDIA_WRITE_COUNT: usize = MEDIA_PROPS.len() + 2;
 const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WRITE_COUNT] {
@@ -4046,14 +4083,20 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
         } else {
             None
         };
-        entries[index] = match setter {
-            Some(setter) => Entry {
+        entries[index] = match (setter, playback(spec.name)) {
+            (Some(setter), _) => Entry {
                 spec,
                 access: Access::Add(setter),
                 constraint: bounds_constraint(spec.name, 1),
                 clear: false,
             },
-            None => Entry::read(spec),
+            (None, Some((key, constraint, clear))) => Entry {
+                spec,
+                access: Access::SetAndAdd(MediaSetter::Playback(key)),
+                constraint,
+                clear,
+            },
+            (None, None) => Entry::read(spec),
         };
         index += 1;
     }
@@ -4071,12 +4114,18 @@ const fn media_write_entries() -> [crate::registry::Entry<MediaSetter>; MEDIA_WR
     };
     entries
 }
-pub(super) const MEDIA_WRITE_TABLE: crate::registry::Table<MediaSetter, MEDIA_WRITE_COUNT, 1> =
+pub(super) const MEDIA_WRITE_TABLE: crate::registry::Table<MediaSetter, MEDIA_WRITE_COUNT, 2> =
     crate::registry::Table::new(
         media_write_entries(),
-        [crate::registry::Alias {
-            name: "path",
-            entry: MEDIA_PROPS.len(),
-        }],
+        [
+            crate::registry::Alias {
+                name: "path",
+                entry: MEDIA_PROPS.len(),
+            },
+            crate::registry::Alias {
+                name: "autoStart",
+                entry: MediaKey::AutoPlay as usize,
+            },
+        ],
     );
 pub(crate) const MEDIA_CAPABILITY_PROPS: &[PropSpec] = &MEDIA_WRITE_TABLE.readable();
