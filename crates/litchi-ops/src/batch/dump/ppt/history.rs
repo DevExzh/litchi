@@ -1,0 +1,113 @@
+//! The size of the replayed file and of its history.
+use crate::format::ppt::write::add_slide::{GROUP, GROUP_TEXT};
+use crate::{Props, transaction::SemanticLimits};
+
+/// The bytes of a text atom. TextBytesAtom stores Latin-1, TextCharsAtom
+/// UTF-16.
+fn stored(text: &str) -> usize {
+    let units = text.encode_utf16().count();
+    if text.chars().all(|c| c <= '\u{ff}') {
+        units
+    } else {
+        2 * units
+    }
+}
+
+pub(super) fn fits(text: &str) -> bool {
+    !text.contains('\0') && stored(text) <= 65_534
+}
+
+/// Each revision appends what it changes and the slide list with all
+/// outline text. The history keeps the file before and after it. A group of
+/// added slides is one revision.
+pub(super) struct History {
+    file: usize,
+    list: usize,
+    past: usize,
+    slides: usize,
+    text: usize,
+    /// The bytes of each slide record.
+    sizes: Vec<usize>,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            file: 8192,
+            list: 3072,
+            past: 0,
+            slides: 0,
+            text: 0,
+            sizes: Vec::new(),
+        }
+    }
+}
+
+/// A generous size for a slide with its drawing.
+const SLIDE: usize = 768;
+
+impl History {
+    /// The bytes held when the revision under way is complete.
+    fn total(&self) -> usize {
+        self.past + 2 * (self.file + self.list)
+    }
+
+    fn close(&mut self) {
+        self.past = self.total();
+        self.file += self.list;
+        self.slides = 0;
+        self.text = 0;
+    }
+
+    /// Whether a replay has room for one more slide, which is then counted.
+    pub(super) fn admits(&mut self, props: &Props<'_>) -> bool {
+        let (mut text, mut name, mut outline) = (0, 0, 0);
+        for (key, value) in props.iter() {
+            let value = value.as_text().unwrap_or_default();
+            text += value.len();
+            match key.as_str() {
+                "name" => name = 2 * value.len(),
+                "layout" => {},
+                _ => outline += stored(value),
+            }
+        }
+        if self.slides == GROUP || self.text + text > GROUP_TEXT {
+            self.close();
+        }
+        self.slides += 1;
+        self.text += text;
+        self.file += SLIDE + name;
+        self.sizes.push(SLIDE + name);
+        self.list += 112 + outline;
+        self.total() <= SemanticLimits::default().max_snapshot_bytes()
+    }
+
+    /// Whether a replay has room for a revision that rewrites `slides`, by
+    /// number, and adds `extra` bytes to each. With `text`, it also rewrites
+    /// the document, which grows by that many bytes. It is then counted.
+    pub(super) fn revision(&mut self, slides: &[usize], extra: usize, text: Option<usize>) -> bool {
+        if self.slides > 0 {
+            self.close();
+        }
+        // The changed records have a sector of padding.
+        let mut file = self.file + 768;
+        for &slide in slides {
+            file += self.sizes[slide - 1] + extra + 64;
+        }
+        let list = self.list + text.unwrap_or(0);
+        if text.is_some() {
+            file += list;
+        }
+        let total = self.past + 2 * file;
+        let fits = total <= SemanticLimits::default().max_snapshot_bytes();
+        if fits {
+            self.past = total;
+            self.file = file;
+            self.list = list;
+            for &slide in slides {
+                self.sizes[slide - 1] += extra;
+            }
+        }
+        fits
+    }
+}

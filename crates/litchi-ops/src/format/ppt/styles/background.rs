@@ -7,7 +7,7 @@ use crate::{
 };
 use litchi_ppt::slide_order::BackgroundEdit;
 
-pub(in crate::format::ppt) fn value(fill: &BackgroundEdit, key: &str) -> Option<Value<'static>> {
+pub(crate) fn value(fill: &BackgroundEdit, key: &str) -> Option<Value<'static>> {
     let paint = fill.paint.as_ref()?;
     let text = match key {
         "background.alpha" if !matches!(paint, Change::Fill(None)) => {
