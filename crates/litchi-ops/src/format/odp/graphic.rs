@@ -1,6 +1,8 @@
 //! Direct graphic properties of ODP shapes and text frames.
 
+pub(super) mod outline;
 use super::super::odf_units::odf_length;
+use super::super::outline::{LINE_DASH, LINE_END};
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
     Base, Color, ColorContext, Length, LengthContext, LengthSpec, Scalar, Tokens, ValueType,
@@ -16,7 +18,11 @@ pub(super) static VALIGN: Tokens = Tokens::new(
     &[("middle", 1)],
 );
 static FIT: Tokens = Tokens::new("text autofit", &["none", "shape"], &[("resize", 1)]);
-static CAP: Tokens = Tokens::new("stroke cap", &["flat", "round", "square"], &[("butt", 0)]);
+static CAP: Tokens = Tokens::new(
+    "stroke cap",
+    &["flat", "round", "square"],
+    &[("butt", 0), ("rnd", 1), ("sq", 2)],
+);
 
 static ORIENTATION: Tokens = Tokens::new(
     "text orientation",
@@ -44,6 +50,18 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
         Attr::StrokeLineJoin,
         PropSpec::new("lineJoin", ValueType::Text),
     ),
+    (
+        Attr::StrokeDash,
+        PropSpec::new("lineDash", ValueType::Token(&LINE_DASH)),
+    ),
+    (
+        Attr::MarkerStart,
+        PropSpec::new("headEnd", ValueType::Token(&LINE_END)),
+    ),
+    (
+        Attr::MarkerEnd,
+        PropSpec::new("tailEnd", ValueType::Token(&LINE_END)),
+    ),
     (Attr::Shadow, PropSpec::new("shadow", ValueType::Text)),
     (
         Attr::TextareaVerticalAlign,
@@ -60,6 +78,9 @@ pub(super) static SHAPE: &[(Attr, PropSpec)] = &[
     (Attr::WrapOption, PropSpec::new("wrap", ValueType::Bool)),
     (Attr::Padding, PropSpec::new("margin", ValueType::Text)),
 ];
+
+pub(super) const LINE_START: usize = 2;
+pub(super) static OUTLINE: &[(Attr, PropSpec)] = SHAPE.split_at(LINE_START).1.split_at(8).0;
 
 // ODF 1.3 Part 3 §§17.21, 20.158, 20.167. The paint mode is separate
 // from its colour. A disabled paint may retain a dormant colour.
@@ -161,11 +182,17 @@ fn already_painted(target: Option<&super::Node<'_>>) -> Result<bool> {
     ))
 }
 
+fn percent(n: f64) -> String {
+    let percent = (n * 1_000_000.0).round() / 10_000.0;
+    format!("{percent}%")
+}
+
 pub(super) fn stage(
     changes: &mut Vec<(Attr, String)>,
     target: Option<&super::Node<'_>>,
     key: Attr,
     value: Scalar<'_>,
+    outline: bool,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
     #[inline(never)]
@@ -185,7 +212,12 @@ pub(super) fn stage(
                     s
                 };
                 let unsupported = || {
-                    if key == Attr::Fill {
+                    if key == Attr::Stroke && outline {
+                        Error::new(
+                            Code::UnsupportedProperty,
+                            "ODP outlines require an RGB colour or none",
+                        )
+                    } else if key == Attr::Fill {
                         Error::new(
                             Code::UnsupportedProperty,
                             "ODP shape fill requires an opaque colour or none",
@@ -204,19 +236,26 @@ pub(super) fn stage(
                 let Base::Rgb(rgb) = parsed.base() else {
                     return Err(unsupported());
                 };
-                if !rgb.is_opaque() || !parsed.transforms().is_empty() {
+                if !outline && !rgb.is_opaque() || !parsed.transforms().is_empty() {
                     return Err(unsupported());
                 }
                 if key != Attr::Stroke || !already_painted(target)? {
                     put(key, on);
                 }
-                put(color, &rgb.to_string());
+                if !rgb.is_opaque() {
+                    put(
+                        color,
+                        &format!("#{:02X}{:02X}{:02X}", rgb.red(), rgb.green(), rgb.blue()),
+                    );
+                    put(Attr::StrokeOpacity, &percent(f64::from(rgb.alpha()) / 255.));
+                } else {
+                    put(color, &rgb.to_string());
+                }
             }
         },
         (Attr::StrokeWidth, Scalar::Length(length)) => put(key, &odf_length(length)),
         (Attr::Opacity | Attr::ImageOpacity | Attr::StrokeOpacity, Scalar::Number(n)) => {
-            let percent = (n * 1_000_000.0).round() / 10_000.0;
-            changes.push((key, format!("{percent}%")))
+            changes.push((key, percent(n)))
         },
         (Attr::StrokeLineCap, Scalar::Token(s)) => put(key, if s == "flat" { "butt" } else { s }),
         (Attr::StrokeLineJoin, Scalar::Text(s @ ("round" | "bevel" | "miter"))) => put(key, s),
