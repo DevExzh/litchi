@@ -1,11 +1,8 @@
 //! Placement and removal of embedded charts in worksheet drawing frames.
 use super::{DRAW, OFFICE, SVG, Splice, TABLE, XLINK, drawing::insert_drawing, scan, select_sheet};
-use crate::{
-    advanced::{Span, descendants, invalid_error, is_element, resolved_attribute},
-    charts::codec::content_inline,
-};
+use crate::advanced::{Span, descendants, invalid_error, is_element, resolved_attribute};
 use litchi_core::{Error, Result, xml::escape_xml};
-use litchi_odf_common::package::resolve_package_path;
+use litchi_odf_common::{chart::inline, package::resolve_package_path};
 
 /// A serialized chart with a page-relative rectangle in centimetres.
 #[derive(Debug)]
@@ -44,7 +41,7 @@ pub(crate) fn append(xml: &str, sheet: &str, frames: &[Frame], paths: &[String])
             markup.push_str(&format!(r#" xlink:href="./{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#));
         } else {
             markup.push('>');
-            markup.push_str(&content_inline(
+            markup.push_str(&inline::from_content(
                 frame
                     .xml
                     .split_once("?>")

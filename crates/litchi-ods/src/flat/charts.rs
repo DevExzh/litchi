@@ -3,11 +3,10 @@
 use super::{FamilyResult, FlatNamespace, Result, Workbook, invalid, office_attribute};
 use crate::{
     advanced::sheet_features::charts::{self, Frame},
-    charts::codec,
     model::protection::optional_attribute_resolved,
 };
 use litchi_core::xml::escape_xml;
-use litchi_odf_common::namespace as ns;
+use litchi_odf_common::{chart::inline, namespace as ns};
 use quick_xml::{NsReader, events::BytesStart, name::PrefixDeclaration};
 use std::{borrow::Cow, ops::Range, sync::Arc};
 
@@ -144,7 +143,7 @@ impl Workbook {
     }
 
     fn content(&self, chart: &Inline) -> Result<String> {
-        let mut xml = codec::inline_content(&self.state.source[chart.document.clone()])?;
+        let mut xml = inline::to_content(&self.state.source[chart.document.clone()])?;
         let at = xml
             .find(|c: char| c.is_whitespace() || c == '>')
             .ok_or_else(|| invalid("missing inline chart root"))?;
@@ -196,7 +195,7 @@ impl Workbook {
         let edit = if let Some(xml) = content {
             litchi_odf_common::chart::read(xml, self.options().xml_limits_value())?;
             // The host still declares the inherited prefixes.
-            let xml = codec::content_inline(xml)?.replacen(&*c.scope, "", 1);
+            let xml = inline::from_content(xml)?.replacen(&*c.scope, "", 1);
             (c.document.clone(), xml.into_bytes())
         } else {
             let host = self
