@@ -98,8 +98,12 @@ a name, type or binary layout number. For example, `Title Slide`,
 separately on an existing slide with an editable outline title. PPT dumps
 restore the slide size, slide names, layouts and backgrounds, and the first
 title and body with their positions, names, visibility, hyperlinks and
-uniform text formatting. The dump's warnings name the kinds of content that
-a replay leaves out.
+uniform text formatting. Shapes, text boxes and connectors that stand
+directly on a slide keep their place in the stacking order, and connectors
+stay attached to the shapes a replay has. A plain line becomes a straight
+connector. A typeface that a new presentation does not have falls back to
+the default one. The dump's warnings name the kinds of content that a replay
+leaves out, such as pictures, tables, charts and groups.
 
 On a PowerPoint 97 or later binary slide with a timing record,
 `advanceTime` sets the automatic delay in milliseconds and `advanceClick`
