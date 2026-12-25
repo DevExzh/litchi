@@ -127,8 +127,20 @@ impl Edit {
                 "use a line feed for a new paragraph in speaker notes",
             ));
         }
+        let master = self.working.get_part(&master)?;
+        let slide_image = crate::shape::Scene::read(master.blob(), self.semantic_limits().shape())?
+            .roots()
+            .any(|shape| {
+                shape
+                    .placeholder()
+                    .is_some_and(|p| p.kind() == Some("sldImg"))
+            });
+        let page = |text: &str| {
+            let conformance = crate::notes::Conformance::Transitional;
+            crate::notes::write_page(conformance, text, slide_image, self.notes_limits())
+        };
         let xml = if text.contains('\n') {
-            let template = crate::notes::write_text("", self.notes_limits())?;
+            let template = page("")?;
             rewrite_notes_body(
                 &template,
                 text,
@@ -138,11 +150,14 @@ impl Edit {
             )?
             .ok_or_else(|| invalid("the new notes body did not receive its text"))?
         } else {
-            crate::notes::write_text(text, self.notes_limits())?
+            page(text)?
         };
         let mut part = BlobPart::new(name.clone(), ct::PML_NOTES_SLIDE.to_owned(), xml);
         part.relate_to(&slide.relative_ref(name.base_uri()), rt::SLIDE);
-        part.relate_to(&master.relative_ref(name.base_uri()), rt::NOTES_MASTER);
+        part.relate_to(
+            &master.partname().relative_ref(name.base_uri()),
+            rt::NOTES_MASTER,
+        );
         let mut candidate = self.working.clone();
         candidate.try_add_part(Box::new(part))?;
         candidate

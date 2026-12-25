@@ -838,15 +838,11 @@ fn comments_refuse_outbound_relationships() {
 fn notes_refuse_duplicate_body_placeholders() {
     let duplicate_body = rewrite(&rich_deck(), |opc| {
         edit_blob(opc, NOTES, |xml| {
-            let start = xml.find("<p:sp><p:nvSpPr>").unwrap();
+            let start = xml.rfind("<p:sp><p:nvSpPr>").unwrap();
             let end = start + xml[start..].find("</p:sp>").unwrap() + "</p:sp>".len();
             let duplicate = xml[start..end]
-                .replacen("id=\"2\"", "id=\"3\"", 1)
-                .replacen(
-                    "name=\"Notes Placeholder\"",
-                    "name=\"Notes Placeholder 2\"",
-                    1,
-                );
+                .replacen("id=\"3\"", "id=\"4\"", 1)
+                .replacen("Notes Placeholder 2", "Notes Placeholder 3", 1);
             xml.replacen("</p:spTree>", &format!("{duplicate}</p:spTree>"), 1)
         });
     });
