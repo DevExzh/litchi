@@ -42,6 +42,15 @@ pub(in crate::format::odp) struct Edit<'a> {
     dash: Option<&'static str>,
     opacity: Option<(&'a str, f64)>,
     width: Option<Length>,
+    /// Whether the call changes the width, or gives the line another colour.
+    resized: bool,
+    recoloured: bool,
+}
+
+/// The marker width that goes with a line width: three times as wide, as the
+/// medium size of PowerPoint, or 3 mm without a line width.
+fn marker_width(line: Option<Length>) -> i64 {
+    line.map_or(108_000, |w| w.emu().saturating_mul(3).max(1))
 }
 
 impl<'a> Edit<'a> {
@@ -53,8 +62,14 @@ impl<'a> Edit<'a> {
         equal: bool,
     ) {
         match (attr, value) {
-            (Attr::Stroke, Some(Scalar::Text(s))) => self.off = s.eq_ignore_ascii_case("none"),
-            (Attr::StrokeWidth, Some(Scalar::Length(w))) => self.width = Some(w),
+            (Attr::Stroke, Some(Scalar::Text(s))) => {
+                self.off = s.eq_ignore_ascii_case("none");
+                self.recoloured = !self.off && !equal;
+            },
+            (Attr::StrokeWidth, Some(Scalar::Length(w))) => {
+                self.width = Some(w);
+                self.resized = !equal;
+            },
             (Attr::StrokeOpacity, Some(Scalar::Number(n))) => self.opacity = Some((name, n)),
             (Attr::StrokeDash, Some(Scalar::Token(s))) => {
                 self.enabled = Some(name);
@@ -108,7 +123,11 @@ impl<'a> Edit<'a> {
         Ok(())
     }
 
-    pub(in crate::format::odp) fn finish(self, out: &mut Vec<(Attr, String)>) -> Result<()> {
+    pub(in crate::format::odp) fn finish(
+        self,
+        target: Option<&super::super::Node<'_>>,
+        out: &mut Vec<(Attr, String)>,
+    ) -> Result<()> {
         use Attr::*;
         if self.off
             && let Some(key) = self.enabled
@@ -143,12 +162,45 @@ impl<'a> Edit<'a> {
                 }
             }
         }
-        for (attr, width) in [(MarkerStart, MarkerStartWidth), (MarkerEnd, MarkerEndWidth)] {
-            if out.iter().any(|(k, v)| *k == attr && !v.is_empty()) {
-                let size = self
-                    .width
-                    .map_or(108000, |w| w.emu().saturating_mul(3).max(1));
-                out.push((width, odf_length(Length::from_emu(size))));
+        let marked = |out: &[(Attr, String)], attr| {
+            let staged = out.iter().rfind(|(key, _)| *key == attr);
+            staged.map(|(_, name)| !name.is_empty())
+        };
+        let ends = [(MarkerStart, MarkerStartWidth), (MarkerEnd, MarkerEndWidth)];
+        if !self.resized && !self.recoloured && ends.iter().all(|e| marked(out, e.0).is_none()) {
+            return Ok(());
+        }
+        let style = match target.and_then(|node| Some((node, node.object()?))) {
+            Some((node, object)) => {
+                let file = node.file();
+                let styles = file.automatic_styles()?;
+                node.scene()
+                    .graphic_properties(file.content_xml()?, styles, object)
+            },
+            None => None,
+        };
+        let old = |key| style.as_ref().and_then(|s| s.get(key));
+        // As in PowerPoint, a new colour is opaque unless the call says more.
+        if self.recoloured
+            && self.opacity.is_none()
+            && marked(out, StrokeOpacity).is_none()
+            && old(StrokeOpacity).is_some_and(|raw| raw != "100%")
+        {
+            out.push((StrokeOpacity, "100%".into()));
+        }
+        let length = |key| Length::parse(&old(key)?).ok();
+        let before = length(StrokeWidth);
+        for (attr, width) in ends {
+            let write = marked(out, attr).unwrap_or_else(|| {
+                // Follow the line, but keep a size chosen in Impress. Two
+                // hundredths of a millimetre allow for its rounding.
+                self.resized
+                    && old(attr).is_some_and(|name| !name.is_empty())
+                    && length(width).is_some_and(|w| w.emu().abs_diff(marker_width(before)) <= 720)
+            });
+            if write {
+                let size = Length::from_emu(marker_width(self.width.or(before)));
+                out.push((width, odf_length(size)));
             }
         }
         Ok(())

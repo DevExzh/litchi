@@ -168,6 +168,10 @@ and `sysDashDotDot`. Use `headEnd` and `tailEnd` for `triangle`,
 on open paths. It stores the settings on closed shapes and picture
 frames without drawing arrowheads.
 
+As in PPTX, a new line color is opaque unless you also set `lineOpacity` or
+give the color an alpha. Arrowheads are three times as wide as the line and
+follow a new `lineWidth`. An arrowhead size chosen in Impress stays.
+
 Named dashes and markers need an `office:styles` section. A document
 without it can still use `lineDash=solid` or clear a marker with `none`.
 

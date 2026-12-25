@@ -111,6 +111,54 @@ fn added_shape_and_picture_share_presets_and_observe_staged_reversals() {
 }
 
 #[test]
+fn colour_and_width_changes_carry_opacity_and_arrowheads_along() {
+    let source = FLAT
+        .replace("<office:automatic-styles>", r##"<office:styles/><office:automatic-styles><style:style style:name="own" style:family="graphic"><style:graphic-properties d:stroke="solid" svg:stroke-color="#ababab" svg:stroke-width="0.1cm" d:marker-start="Custom" d:marker-start-width="0.9cm"/></style:style>"##)
+        .replace(r#"<d:frame p:class="title">"#, r#"<d:rect d:style-name="own"/><d:frame p:class="title">"#);
+    let set = |file: &litchi_ops::File, path: &str, props: &[(&str, &str)]| {
+        let mut cmd = BatchItem::new("set");
+        cmd.path = Some(path.to_owned().into());
+        cmd.props = Some(Props::from_wire(props.iter().copied()));
+        file.apply(&cmd).unwrap().file().clone()
+    };
+    for file in presentations(&source) {
+        let clear = set(&file, B, &[("line", "#11223344")]);
+        assert!(xml(&clear).contains(r#"stroke-opacity="26.6667%""#));
+        // The reported colour changes nothing, another one is opaque.
+        let same = set(&clear, B, &[("line", "#112233")]);
+        assert_eq!(same.to_bytes().unwrap(), clear.to_bytes().unwrap());
+        check(
+            &set(&clear, B, &[("line", "#00FF00")]),
+            B,
+            "lineOpacity",
+            "1",
+        );
+        for props in [
+            [("line", "#00FF00"), ("lineOpacity", "0.5")],
+            [("lineOpacity", "0.5"), ("line", "#00FF00")],
+        ] {
+            check(&set(&clear, B, &props), B, "lineOpacity", "0.5");
+        }
+
+        let wide = |file: &litchi_ops::File, width: &str| {
+            let raw = xml(file);
+            assert!(
+                raw.contains(&format!("marker-start-width=\"{width}\"")),
+                "{raw}"
+            );
+        };
+        let marked = set(&file, B, &[("headEnd", "arrow"), ("lineWidth", "5pt")]);
+        wide(&marked, "15pt");
+        wide(&set(&marked, B, &[("lineWidth", "1pt")]), "3pt");
+        // The marker takes the size of a line set before it.
+        let line = set(&file, B, &[("lineWidth", "5pt")]);
+        wide(&set(&line, B, &[("headEnd", "arrow")]), "15pt");
+        // This size was chosen in Impress.
+        wide(&set(&file, A, &[("lineWidth", "1pt")]), "0.9cm");
+    }
+}
+
+#[test]
 fn line_conflicts_name_the_skippable_key_in_either_order() {
     let source = FLAT.replace(
         "<office:automatic-styles>",

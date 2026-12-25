@@ -523,7 +523,7 @@ pub(super) fn admit(
             values.format.attributes = requested.attributes;
         }
     }
-    outline.finish(&mut values.graphic)?;
+    outline.finish(target, &mut values.graphic)?;
     if let Some(key) = crop_key {
         let before = values.graphic.len();
         crop.apply(target, &mut values.graphic)
