@@ -176,3 +176,93 @@ fn a_reference_spells_the_sheet_as_the_workbook_does() {
     let saved = content_xml(&formula(&file, "Data!A1+numbers!A1"));
     assert!(saved.contains("of:=Data!A1+[$Numbers.A1]"), "{saved}");
 }
+
+/// A workbook with these sheets after `Sheet1`. Names that fold alike are
+/// refused by `add`, but LibreOffice writes such workbooks.
+fn with_sheets(names: &[&str]) -> File {
+    let mut file = litchi_ops::create(FileFormat::Ods).must();
+    for position in 0..names.len() {
+        let name = format!("Placeholder{position}");
+        let sheet = litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), name);
+        file = file.add("/", sheet).must().file;
+    }
+    let mut xml = content_xml(&file);
+    for (position, name) in names.iter().enumerate() {
+        xml = xml.replace(&format!("Placeholder{position}"), name);
+    }
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer.add_file("content.xml", xml.as_bytes()).unwrap();
+    litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must()
+}
+
+fn assert_stored(file: &File, cases: &[(&'static str, &str)]) {
+    for (written, stored) in cases {
+        let saved = content_xml(&formula(file, written)).replace("&apos;", "'");
+        assert!(
+            saved.contains(&format!("table:formula=\"of:={stored}\"")),
+            "{written} is not {stored}: {saved}"
+        );
+    }
+}
+
+#[test]
+fn a_reference_finds_the_nearest_of_sheet_names_that_fold_alike() {
+    for names in [["Straße", "strasse"], ["strasse", "Straße"]] {
+        assert_stored(
+            &with_sheets(&names),
+            &[
+                ("strasse!B1", "[$strasse.B1]"),
+                ("'strasse'!B1", "[$'strasse'.B1]"),
+                ("Straße!B1", "[$Straße.B1]"),
+                ("'Straße'!B1", "[$'Straße'.B1]"),
+                ("STRASSE!B1", "[$strasse.B1]"),
+                ("'STRASSE'!B1", "[$'strasse'.B1]"),
+                ("STRAßE!B1", "[$Straße.B1]"),
+                ("'straße'!B1", "[$'Straße'.B1]"),
+            ],
+        );
+    }
+    for names in [["Straße", "Strasse"], ["Strasse", "Straße"]] {
+        assert_stored(
+            &with_sheets(&names),
+            &[
+                ("strasse!B1", "[$Strasse.B1]"),
+                ("STRASSE!B1", "[$Strasse.B1]"),
+                ("straße!B1", "[$Straße.B1]"),
+            ],
+        );
+    }
+    // The first sheet stands for a spelling that is neither.
+    assert_stored(
+        &with_sheets(&["DATA", "data"]),
+        &[
+            ("DATA!B1", "[$DATA.B1]"),
+            ("data!B1", "[$data.B1]"),
+            ("'data'!B1", "[$'data'.B1]"),
+            ("Data!B1", "[$DATA.B1]"),
+        ],
+    );
+}
+
+#[test]
+fn a_named_range_that_folds_like_a_sheet_hides_only_its_own_spellings() {
+    for names in [["Straße", "strasse"], ["strasse", "Straße"]] {
+        let range = litchi_ops::NewNode::wire("namedrange")
+            .prop(Key::wire("name"), "Strasse")
+            .prop(Key::wire("ref"), "Sheet1!$A$2:$C$2");
+        let file = with_sheets(&names).add("/", range).must().file;
+        assert_stored(
+            &file,
+            &[
+                ("strasse!B1:B3", "strasse!B1:B3"),
+                ("STRASSE!B1:B3", "STRASSE!B1:B3"),
+                ("'strasse'!B1", "[$'strasse'.B1]"),
+                ("Straße!B1", "[$Straße.B1]"),
+                ("'Straße'!B1", "[$'Straße'.B1]"),
+            ],
+        );
+    }
+}

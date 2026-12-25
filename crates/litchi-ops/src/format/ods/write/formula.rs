@@ -45,18 +45,13 @@ pub(super) fn sheet_name<'f>(file: &'f Ods, on: Option<u32>, word: &str) -> Opti
         // Without readable named ranges, only the sheets count.
         SheetNames::new(sheets, file.definitions().unwrap_or_default())
     });
-    let position = match word.strip_prefix('\'') {
-        Some(quoted) => names.find(&quoted.strip_suffix('\'')?.replace("''", "'"))?,
-        None => {
-            let position = names.find(word)?;
-            let on = on.and_then(|on| sheets.get(on as usize));
-            if names.is_range(position, on.map(|on| on.name.as_str())) {
-                return None;
-            }
-            position
-        },
-    };
-    sheets.get(position).map(|sheet| sheet.name.as_str())
+    if let Some(quoted) = word.strip_prefix('\'') {
+        let position = names.find(&quoted.strip_suffix('\'')?.replace("''", "'"))?;
+        return sheets.get(position).map(|sheet| sheet.name.as_str());
+    }
+    let sheet = sheets.get(names.find(word)?)?.name.as_str();
+    let on = on.and_then(|on| sheets.get(on as usize));
+    (!names.is_range(word, sheet, on.map(|on| on.name.as_str()))).then_some(sheet)
 }
 
 /// Whether a byte can be part of an unquoted name. Letters beyond ASCII can.
