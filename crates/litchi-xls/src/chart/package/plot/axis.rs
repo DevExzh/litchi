@@ -346,8 +346,8 @@ impl<'a> Axis<'a> {
 fn angle(text: &str) -> Option<[&str; 3]> {
     let tag = text.split('<').find(|tag| tag.starts_with("a:bodyPr"))?;
     let (tag, _) = tag.split_once('>')?;
-    let (_, tail) = split(tag, " rot=\"")?;
-    let (value, _) = tail.split_once('"')?;
+    let value = tag.split(' ').find_map(|v| v.strip_prefix("rot=\""))?;
+    let (value, _) = value.split_once('"')?;
     let at = value.as_ptr().addr() - text.as_ptr().addr();
     Some([text.get(..at)?, value, text.get(at + value.len()..)?])
 }
