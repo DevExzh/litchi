@@ -2,6 +2,8 @@
 use super::three_d::content;
 use super::*;
 use litchi_ops::PropValue::Null;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchItem, BatchMode, ItemResult, Props};
 
 const RUN: &str = "/slide[1]/shape[1]/paragraph[1]/run[1]";
 const PARAGRAPH: &str = "/slide[1]/shape[1]/paragraph[1]";
@@ -104,7 +106,7 @@ fn a_text_outline_has_a_width_and_a_color() {
             assert_eq!(content(&file.set(path, same).unwrap()), content(&parts));
             for (other, text) in [("textOutline.width", "2pt"), ("textOutline.color", "red")] {
                 for whole_first in [true, false] {
-                    let mut assigned = litchi_ops::Props::new();
+                    let mut assigned = Props::new();
                     let whole = (Key::wire("textOutline"), "1pt:00FF00");
                     let part = (Key::wire(other), text);
                     let (a, b) = if whole_first {
@@ -115,7 +117,7 @@ fn a_text_outline_has_a_width_and_a_color() {
                     assigned.push(a.0, a.1);
                     assigned.push(b.0, b.1);
                     let error = file.set(path, assigned).unwrap_err();
-                    assert_eq!(error.code(), Code::InvalidValue);
+                    assert_eq!(error.code(), Code::UnsupportedProperty);
                 }
             }
         }
@@ -221,10 +223,6 @@ fn new_text_takes_the_glyph_properties() {
 
 #[test]
 fn refused_glyph_keys_are_skipped_by_their_spelling() {
-    use litchi_ops::{
-        BatchItem, Props,
-        batch::{Options, Unsupported},
-    };
     let warn = Options::new().unsupported(Unsupported::Warn);
     let file = open_bytes(fixture(SHAPES)).unwrap();
     for path in [SHAPE, RUN] {
@@ -242,4 +240,142 @@ fn refused_glyph_keys_are_skipped_by_their_spelling() {
             assert_eq!(value(saved.file(), path, "bold").as_deref(), Some("true"));
         }
     }
+}
+
+/// Apply `props` in warning mode as one edit and in both kinds of batch.
+/// The property `skipped` alone is skipped.
+fn skips(file: &File, path: &str, props: &[(&'static str, &'static str)], skipped: &str) -> File {
+    let mut item = BatchItem::new("set");
+    item.path = Some(path.to_owned().into());
+    item.props = Some(Props::from_wire(props.iter().copied()));
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let one = file.apply_with(&item, &warn).unwrap();
+    let names = |applied: &litchi_ops::batch::Applied| -> Vec<Option<String>> {
+        let names = applied.warnings.iter();
+        names
+            .map(|w| w.property_wire().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(names(one.value()), [Some(skipped.to_owned())], "{props:?}");
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let many = file.batch_with([&item], &warn.mode(mode)).unwrap();
+        let ItemResult::Applied(applied) = &many.value()[0] else {
+            panic!("the other property is supported");
+        };
+        assert_eq!(names(applied), [Some(skipped.to_owned())], "{props:?}");
+        assert!(many.file().to_bytes().unwrap() == one.file().to_bytes().unwrap());
+    }
+    one.file().clone()
+}
+
+const GLYPHS: [(&str, &str); 5] = [
+    ("textOutline", "1pt:FF0000"),
+    ("textOutline.color", "FF0000"),
+    ("textOutline.width", "2pt"),
+    ("superscript", "true"),
+    ("subscript", "true"),
+];
+
+#[test]
+fn a_new_text_of_a_paragraph_is_skipped_beside_a_glyph_key() {
+    for file in owners(&fixture(SHAPES)) {
+        for glyph in GLYPHS {
+            for props in [[("text", "x"), glyph], [glyph, ("text", "x")]] {
+                let error = file.set(PARAGRAPH, Props::from_wire(props)).unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some("text"));
+                let next = skips(&file, PARAGRAPH, &props, "text");
+                let alone = file.set(PARAGRAPH, Props::from_wire([glyph])).unwrap();
+                assert!(next.to_bytes().unwrap() == alone.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn parts_that_contradict_the_whole_outline_can_be_skipped() {
+    let whole = ("textOutline", "1pt:FF0000");
+    for file in owners(&fixture(SHAPES)) {
+        for path in [SHAPE, PARAGRAPH, RUN] {
+            for (whole, part) in [
+                (whole, ("textOutline.width", "2pt")),
+                (whole, ("textOutline.width", "none")),
+                (whole, ("textOutline.color", "00FF00")),
+                (whole, ("textOutline.color", "none")),
+                (("textOutline", "none"), ("textOutline.width", "2pt")),
+                (("textOutline", "none"), ("textOutline.color", "00FF00")),
+                (("textOutline", "1pt:none"), ("textOutline.color", "00FF00")),
+            ] {
+                // The later of the two gives way.
+                for props in [[whole, part], [part, whole]] {
+                    let next = skips(&file, path, &props, props[1].0);
+                    let alone = file.set(path, Props::from_wire([props[0]])).unwrap();
+                    assert!(next.to_bytes().unwrap() == alone.to_bytes().unwrap());
+                }
+            }
+            // Parts that repeat the whole agree with it.
+            let same = [
+                whole,
+                ("textOutline.width", "1pt"),
+                ("textOutline.color", "FF0000"),
+            ];
+            file.set(path, Props::from_wire(same)).unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_outline_without_its_last_part_is_gone() {
+    for file in owners(&fixture(SHAPES)) {
+        for (key, text) in [
+            ("textOutline.color", "FF0000"),
+            ("textOutline.width", "1pt"),
+        ] {
+            let set = file.set(RUN, Props::from_wire([(key, text)])).unwrap();
+            let back = set.set(RUN, Props::from_wire([(key, "none")])).unwrap();
+            assert_eq!(value(&back, RUN, "textOutline"), None);
+            assert_eq!(content(&back), content(&file));
+        }
+    }
+}
+
+#[test]
+fn a_property_of_runs_alone_leaves_a_raised_shape_text_alone() {
+    for file in owners(&fixture(SHAPES)) {
+        let props = [("superscript", "true"), ("baseline", "30%")];
+        let next = skips(&file, SHAPE, &props, "baseline");
+        assert_eq!(value(&next, RUN, "baseline").as_deref(), Some("30%"));
+    }
+}
+
+#[test]
+fn a_dump_warns_about_glyph_paint_it_leaves_out() {
+    let run = "<a:rPr lang=\"en-US\"><a:gradFill><a:gsLst><a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"><a:alpha val=\"50000\"/></a:srgbClr></a:gs><a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs></a:gsLst><a:lin ang=\"0\"/></a:gradFill></a:rPr>";
+    let warns = |bytes: &[u8]| {
+        let dump = owners(bytes).next().unwrap().dump().unwrap();
+        let mut warnings = dump.warnings().iter();
+        warnings.any(|w| w.to_string().contains("shape paint"))
+    };
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
+    if file.query("slide").unwrap().count() == 0 {
+        file = file.add("/", NewNode::wire("slide")).unwrap().file;
+    }
+    let props = [("text", "words"), ("width", "4cm"), ("height", "2cm")];
+    let node = props
+        .iter()
+        .fold(NewNode::wire("shape"), |node, (key, text)| {
+            node.prop(Key::wire(*key), *text)
+        });
+    let bytes = file
+        .add("/slide[1]", node)
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    let painted = edit_part(&bytes, SLIDE, |xml| {
+        let at = xml.find("<a:t>").unwrap();
+        let start = xml[..at].rfind("<a:r>").unwrap() + "<a:r>".len();
+        [&xml[..start], run, &xml[at..]].concat()
+    });
+    assert_eq!((warns(&bytes), warns(&painted)), (false, true));
 }

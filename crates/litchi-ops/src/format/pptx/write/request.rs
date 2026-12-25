@@ -62,14 +62,21 @@ static PARAGRAPH_OVERRIDES: [&str; 8] = [
     "tabs",
     "lang",
 ];
+/// The formats of glyphs that a text replacement cannot carry along.
+static PARAGRAPH_GLYPHS: [&str; 5] = [
+    "textOutline",
+    "textOutline.color",
+    "textOutline.width",
+    "superscript",
+    "subscript",
+];
 const REPLACEMENT_RULES: &[Rules] = &[
     Rules {
         kinds: &[Kind::Paragraph],
-        rules: &[Rule::Covers(
-            "text",
-            &PARAGRAPH_OVERRIDES,
-            Code::UnsupportedProperty,
-        )],
+        rules: &[
+            Rule::Covers("text", &PARAGRAPH_OVERRIDES, Code::UnsupportedProperty),
+            Rule::Covers("text", &PARAGRAPH_GLYPHS, Code::UnsupportedProperty),
+        ],
     },
     Rules {
         kinds: &[Kind::Cell],
@@ -263,14 +270,17 @@ const RULES: &[Rules] = &[
             Code::UnsupportedProperty,
         )],
     },
+    // Shapes and paragraphs have no `baseline` to contradict.
     Rules {
-        kinds: &[
-            Kind::Shape,
-            Kind::Placeholder,
-            Kind::Paragraph,
-            Kind::Run,
-            Kind::Cell,
-        ],
+        kinds: &[Kind::Shape, Kind::Placeholder, Kind::Paragraph],
+        rules: &[Rule::Covers(
+            "superscript",
+            &["subscript"],
+            Code::UnsupportedProperty,
+        )],
+    },
+    Rules {
+        kinds: &[Kind::Run, Kind::Cell],
         rules: &[
             Rule::Covers(
                 "superscript",

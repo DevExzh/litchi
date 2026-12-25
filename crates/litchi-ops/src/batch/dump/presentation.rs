@@ -427,6 +427,19 @@ fn shape_props(
     let format = format.for_pptx_dump(kind, &mut _omitted.paint);
     let props = out.props_from(node, kind, command, exclude, Some(format))?;
     #[cfg(feature = "pptx")]
+    if !_omitted.paint
+        && let Some(paragraphs) = node
+            .as_pptx()
+            .and_then(|shape| shape.cached_shape_paragraphs())
+    {
+        // A gradient or outline of the glyphs with more than its keys say.
+        _omitted.paint = paragraphs
+            .iter()
+            .flat_map(|paragraph| &paragraph.runs)
+            .filter_map(|run| run.properties.paint.as_ref())
+            .any(|paint| paint.partial);
+    }
+    #[cfg(feature = "pptx")]
     if !_omitted.paragraphs
         && let Some(paragraphs) = node
             .as_pptx()

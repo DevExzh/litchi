@@ -129,8 +129,10 @@ impl Glyph {
             _ => unreachable!("text coercion"),
         };
         let conflict = || {
+            // Each value is good on its own, so warning mode can go on
+            // without this one.
             error(
-                Code::InvalidValue,
+                Code::UnsupportedProperty,
                 "the assignments to the text outline contradict each other",
             )
         };
@@ -153,9 +155,11 @@ impl Glyph {
             Part::Whole => {
                 if let Some((w, c)) = text.split_once(':') {
                     new_width = Some(Some(given(width(w))?));
-                    if !c.trim().eq_ignore_ascii_case("none") {
-                        new_color = Some(Some(line_color(c.trim())?));
-                    }
+                    new_color = Some(if c.trim().eq_ignore_ascii_case("none") {
+                        None
+                    } else {
+                        Some(line_color(c.trim())?)
+                    });
                 } else if let Some(w) = width(text) {
                     new_width = Some(Some(w));
                 } else {

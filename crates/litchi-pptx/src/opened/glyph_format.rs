@@ -4,6 +4,7 @@ use super::shape_style::LinearGradient;
 use super::{ChildChange, Node, Result, child, element_attribute, root};
 use litchi_drawingml::chart::edit::formatting::Color;
 use litchi_drawingml::fill;
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::name::NamespaceResolver;
 
 /// A fill of the glyphs other than one color.
@@ -105,15 +106,19 @@ impl GlyphOutline {
             };
             changes.push(ChildChange { rank: 0, bytes });
         }
+        let new = super::rewrite_scoped_properties(old, &attributes, &changes, line_rank, scope)?;
+        // An outline that loses its last part goes as a whole.
+        let bare = |xml: &[u8]| -> Result<bool> {
+            let node = root(xml)?;
+            let tag = super::guard::tag(xml, &node)?;
+            Ok(tag.unchecked_attributes().next().is_none()
+                && super::children(xml, &node)?.is_empty())
+        };
+        let clears = outline.width == Some(None) || outline.color == Some(None);
+        let gone = clears && bare(&new)? && (old == fresh.as_slice() || !bare(old)?);
         Ok(ChildChange {
             rank: 0,
-            bytes: Some(super::rewrite_scoped_properties(
-                old,
-                &attributes,
-                &changes,
-                line_rank,
-                scope,
-            )?),
+            bytes: (!gone).then_some(new),
         })
     }
 }
