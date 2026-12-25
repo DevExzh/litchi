@@ -246,14 +246,17 @@ fn a_new_level_runs_right_to_left() {
         "abstractNum",
         &[("format", "decimal")],
     );
-    let new = |direction: &str| {
-        add(
-            &file,
-            "/numbering/abstractNum[1]",
-            "level",
-            &[("ilvl", "7"), ("indent", "720"), ("direction", direction)],
-        )
+    let levels = "/numbering/abstractNum[1]";
+    let new = |key: &str, direction: &str| {
+        let input = [("ilvl", "7"), ("indent", "720"), (key, direction)];
+        part(&add(&file, levels, "level", &input), "word/numbering.xml")
     };
-    assert!(part(&new("rtl"), "word/numbering.xml").contains("<w:bidi/>"));
-    assert!(!part(&new("ltr"), "word/numbering.xml").contains("w:bidi"));
+    for key in ["direction", "dir", "bidi"] {
+        assert!(new(key, "rtl").contains("<w:bidi/>"), "{key}");
+        assert!(!new(key, "ltr").contains("w:bidi"), "{key}");
+    }
+    let both = [("ilvl", "7"), ("dir", "rtl"), ("direction", "ltr")];
+    let error = try_add(&file, levels, "level", &both).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidValue);
+    assert_eq!(error.property_wire(), Some("direction"));
 }

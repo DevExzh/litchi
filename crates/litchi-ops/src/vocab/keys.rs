@@ -543,7 +543,7 @@ pub const DATE: PropKey<Text> = PropKey::new("date");
 /// `dateAxis` (bool): sparkline in xlsb, xlsx.
 pub const DATE_AXIS: PropKey<bool> = PropKey::new("dateAxis");
 
-/// `decorative` (bool): picture in ods, xls, xlsb, xlsx.
+/// `decorative` (bool): picture in docx, ods, xls, xlsb, xlsx.
 pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
 
 /// `decreaseColor` (string): chart in docx, pptx, xlsx.
@@ -636,6 +636,9 @@ pub const EDITABLE: PropKey<bool> = PropKey::new("editable");
 /// `effect` (string): animation in ppt, pptx.
 pub const EFFECT: PropKey<Text> = PropKey::new("effect");
 
+/// `effectExtent` (string): picture in docx.
+pub const EFFECT_EXTENT: PropKey<Text> = PropKey::new("effectExtent");
+
 /// `element` (string, read only): field in odm, odt, oth.
 pub const ELEMENT: PropKey<Text> = PropKey::new("element");
 
@@ -695,6 +698,9 @@ pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
 /// `expression` (string): field in docx.
 pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
+
+/// `fallback` (string): picture in docx.
+pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
 /// `falseText` (string): field in docx.
 pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
@@ -1077,7 +1083,7 @@ pub const LINE_SPACING: PropKey<Text> = PropKey::new("lineSpacing");
 /// `lineWeight` (number): sparkline in xlsb, xlsx.
 pub const LINE_WEIGHT: PropKey<f64> = PropKey::new("lineWeight");
 
-/// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in odp, ods, ppt, pptx, xls, xlsb, xlsx.
+/// `link` (string): cell, group, hyperlink, picture, placeholder, run, shape in docx, odp, ods, ppt, pptx, xls, xlsb, xlsx.
 pub const LINK: PropKey<Text> = PropKey::new("link");
 
 /// `linked` (bool | string): ole, style in doc, docx, ppt.
@@ -2710,7 +2716,7 @@ pub mod border {
 pub mod break_ {
     use super::*;
 
-    /// `breakType` (enum, read only), scoped to the `break` element.
+    /// `breakType` (enum), scoped to the `break` element.
     /// Declared by docx.
     pub const BREAK_TYPE: PropKey<tokens::break_::BreakType> = PropKey::new("breakType");
 
@@ -6309,6 +6315,10 @@ pub mod level {
     /// Declared by doc, docx, odm, odt, oth.
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
+    /// `direction` (enum), scoped to the `level` element.
+    /// Declared by docx.
+    pub const DIRECTION: PropKey<tokens::level::Direction> = PropKey::new("direction");
+
     /// `font` (string), scoped to the `level` element.
     /// Declared by doc, docx, odm, odt, oth.
     pub const FONT: PropKey<Text> = PropKey::new("font");
@@ -8024,8 +8034,16 @@ pub mod picture {
     pub const CROP_TOP: PropKey<f64> = PropKey::new("cropTop");
 
     /// `decorative` (bool), scoped to the `picture` element.
-    /// Declared by ods, xls, xlsb, xlsx.
+    /// Declared by docx, ods, xls, xlsb, xlsx.
     pub const DECORATIVE: PropKey<bool> = PropKey::new("decorative");
+
+    /// `effectExtent` (string), scoped to the `picture` element.
+    /// Declared by docx.
+    pub const EFFECT_EXTENT: PropKey<Text> = PropKey::new("effectExtent");
+
+    /// `fallback` (string), scoped to the `picture` element.
+    /// Declared by docx.
+    pub const FALLBACK: PropKey<Text> = PropKey::new("fallback");
 
     /// `fileSize` (int, read only), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
@@ -8092,7 +8110,7 @@ pub mod picture {
     pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `link` (string), scoped to the `picture` element.
-    /// Declared by odp, ppt, pptx.
+    /// Declared by docx, odp, ppt, pptx.
     pub const LINK: PropKey<Text> = PropKey::new("link");
 
     /// `name` (string), scoped to the `picture` element.

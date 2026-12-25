@@ -1234,6 +1234,7 @@ impl Docx {
         let mut start = None;
         let mut justification = None;
         let mut suffix = None;
+        let mut direction = None;
         let mut paragraph = direct::Paragraph::default();
         for assignment in assignments
             .iter()
@@ -1249,7 +1250,14 @@ impl Docx {
                     PartSetter::Level(LevelKey::Suffix) => suffix = text_of(value),
                     // Left to right is a level's default.
                     PartSetter::Level(LevelKey::Direction) => {
-                        paragraph.bidi = (text_of(value).as_deref() == Some("rtl")).then_some(true);
+                        let rtl = text_of(value).as_deref() == Some("rtl");
+                        if direction.replace(rtl).is_some_and(|before| before != rtl) {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "the level states two directions",
+                            ));
+                        }
+                        paragraph.bidi = rtl.then_some(true);
                     },
                     PartSetter::Level(key @ (LevelKey::Indent | LevelKey::Hanging)) => {
                         set_indentation(&mut paragraph, key, int_of(value));

@@ -1447,7 +1447,7 @@ crate::registry::registry! {
     run("bold", "bold", S::RunBold),
     run("italic", "italic", S::RunItalic),
     add_only("direction", ValueType::Token(&super::spec::DIRECTION), PartSetter::Level(LevelKey::Direction), Constraint::None),
-    }
+    } aliases { "dir" => "direction", "bidi" => "direction" }
 }
 
 // `/header[N]` and `/footer[N]`, in `GetHeaderNode` order.
