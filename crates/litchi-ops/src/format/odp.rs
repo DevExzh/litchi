@@ -19,6 +19,7 @@ mod nav;
 mod node;
 mod parts;
 mod picture;
+pub(crate) mod placement;
 mod registry;
 mod slide;
 mod spec;

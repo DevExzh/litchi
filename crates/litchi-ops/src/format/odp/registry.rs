@@ -31,6 +31,8 @@ pub(crate) enum Setter {
     Width,
     /// `svg:height`.
     Height,
+    /// Turn and mirrors, in the order of `placement::KEYS`.
+    Placement(u8),
     /// Stacking order.
     ZIndex,
     /// A graphic style property and any associated mode attributes.
@@ -328,7 +330,7 @@ const NOTES_WRITABLE: &[&str] = &[
 ];
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + super::slide::SETTINGS.len();
-const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
+const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + super::placement::KEYS.len() + 1;
 const FRAME_WRITE_COUNT: usize = FRAME_PROPS.len();
 const GROUP_WRITE_COUNT: usize = GROUP_PROPS.len();
 const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
@@ -377,6 +379,7 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
         }
         i += 1;
     }
+    place_placement(&mut entries, SHAPE_PROPS.len());
     compact(
         entries,
         [Alias {
@@ -387,7 +390,31 @@ static SHAPE: Properties<SHAPE_WRITE_COUNT, 1> = {
 };
 pub(super) const CROP_START: usize = FRAME_WRITE_COUNT + 2;
 pub(super) const OUTLINE_START: usize = CROP_START + super::crop::KEYS.len();
-const PICTURE_COUNT: usize = OUTLINE_START + super::graphic::OUTLINE.len() + 1;
+pub(super) const PICTURE_PLACEMENT: usize = OUTLINE_START + super::graphic::OUTLINE.len();
+const PICTURE_COUNT: usize = PICTURE_PLACEMENT + super::placement::KEYS.len() + 1;
+
+/// Fill in the turn and mirrors before the trailing write-only key.
+const fn place_placement(entries: &mut [Entry<Setter>], start: usize) {
+    let mut i = 0;
+    while i < super::placement::KEYS.len() {
+        let ty = if i == 0 {
+            ValueType::Number
+        } else {
+            ValueType::Bool
+        };
+        let entry = &mut entries[start + i];
+        *entry = Entry::read(PropSpec::new(super::placement::KEYS[i], ty));
+        entry.access = Access::SetAndAdd(Setter::Placement(i as u8));
+        if i == 0 {
+            // The range PPTX can store.
+            entry.constraint = Constraint::Number {
+                min: i32::MIN as f64 / 60_000.0,
+                max: i32::MAX as f64 / 60_000.0,
+            };
+        }
+        i += 1;
+    }
+}
 static PICTURE: Properties<PICTURE_COUNT, 5> = {
     let mut entries = write_entries::<PICTURE_COUNT>(FRAME_PROPS, GEOMETRY);
     entries[2].access = Access::Set(Setter::Alt);
@@ -428,6 +455,7 @@ static PICTURE: Properties<PICTURE_COUNT, 5> = {
         entries[OUTLINE_START + i] = entry;
         i += 1;
     }
+    place_placement(&mut entries, PICTURE_PLACEMENT);
     compact(
         entries,
         [

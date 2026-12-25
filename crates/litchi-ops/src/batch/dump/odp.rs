@@ -3,7 +3,7 @@
 use super::{Code, ElementKind, Error, Out, Props, Result};
 use crate::{
     Key, PropValue,
-    format::odp::{Node, connector},
+    format::odp::{Node, connector, placement},
     node::Value,
     value::{Length, LengthContext, compare::DIMENSION_TOLERANCE},
 };
@@ -49,6 +49,17 @@ impl<'a> Targets<'a> {
         };
         Some((ordinal, point))
     }
+}
+
+// The corners of the box before its turn. Only shapes that a new text box
+// can stand for: no group, table or linked content.
+fn turned_box(object: &Object) -> Option<[i64; 4]> {
+    if !object.children().is_empty() || object.table().is_some() || object.href().is_some() {
+        return None;
+    }
+    let [x, y] = placement::turned_position(object)?.map(Length::emu);
+    let [w, h] = [object.width()?, object.height()?].map(|s| Length::parse(s).ok());
+    Some([x, y, x.checked_add(w?.emu())?, y.checked_add(h?.emu())?])
 }
 
 // Moving a shape leaves the old SVG coordinates in place. For one
@@ -185,11 +196,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             } else {
                 None
             };
-            let Some(bounds) = points.and_then(connector::bounds) else {
+            let turned = (!line).then(|| turned_box(object)).flatten();
+            let Some(bounds) = turned.or(points).and_then(connector::bounds) else {
                 omitted = true;
                 continue;
             };
-            if object.transform().is_some() || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
+            if object.transform().is_some() && turned.is_none()
+                || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
                 omitted = true;
                 continue;
@@ -204,6 +217,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let label = object.text();
             if !label.is_empty() {
                 put(&mut props, "text", label.into());
+            }
+            if turned.is_some()
+                && let Some(Value::Number(angle)) = placement::read(file, object, None, 0)
+            {
+                put(&mut props, "rotation", PropValue::Number(angle));
             }
             if !line && outlines && object.style_name().is_some() {
                 crate::format::odp::dump_outline(file, xml, object, &mut props);

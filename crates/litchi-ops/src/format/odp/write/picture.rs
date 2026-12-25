@@ -54,9 +54,14 @@ pub(super) fn add(
             .map_err(super::core_error)?
     };
     let geometry = size::geometry(values.geometry, extent);
+    let mut graphic = values.graphic;
+    let transform = values
+        .placement
+        .and_then(|request| request.of_new_picture(&geometry, &mut graphic));
     let change = Change::InsertPicture {
         page,
         name: values.name,
+        transform,
         geometry: Box::new(geometry),
         alt: values.alt,
         source,
@@ -75,10 +80,10 @@ pub(super) fn add(
         .page(page)
         .ok_or_else(|| super::unsupported_target("missing ODP slide"))?
         .objects();
-    if !values.graphic.is_empty() {
+    if !graphic.is_empty() {
         edit.splice_scene(&[Change::SetGraphicProperties {
             object: litchi_odp::scene::ObjectRef::new(page, objects.len()),
-            properties: values.graphic,
+            properties: graphic,
         }])
         .map_err(leaf_error)?;
     }

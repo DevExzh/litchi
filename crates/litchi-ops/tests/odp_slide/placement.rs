@@ -1,0 +1,270 @@
+//! Rotation and mirroring of ODP shapes and pictures.
+use super::{FIRST, FLAT, check, presentations, xml};
+use litchi_ops::{
+    BatchItem, BatchMode, Code, File, Key, NewNode, Props,
+    batch::{Options, Unsupported},
+    props,
+};
+
+const SHAPE: &str = "/slide[1]/shape[1]";
+const PICTURE: &str = "/slide[1]/picture[1]";
+
+/// What Impress writes for an arrow of 4 by 2 cm at 1 cm, turned by 30
+/// degrees, the same arrow mirrored first, and mirrored without a turn.
+const TURNED: &str = r#"<d:custom-shape svg:width="3.999cm" svg:height="1.999cm" d:transform="rotate (-0.523598775598299) translate (1.768cm 0.134cm)"><text:p>A</text:p><d:enhanced-geometry d:mirror-horizontal="false" d:mirror-vertical="false" d:type="ooxml-rightArrow"/></d:custom-shape>"#;
+const MIRRORED: &str = r#"<d:custom-shape svg:width="3.999cm" svg:height="1.999cm" d:transform="rotate (0.523598775598299) translate (0.768cm 2.134cm)"><text:p>A</text:p><d:enhanced-geometry d:mirror-horizontal="true" d:mirror-vertical="false" d:type="ooxml-rightArrow"/></d:custom-shape>"#;
+
+fn with(shape: &str) -> String {
+    FLAT.replacen(
+        r#"<d:frame p:class="title">"#,
+        &format!(r#"{shape}<d:frame p:class="title">"#),
+        1,
+    )
+}
+
+fn has(file: &File, path: &str, key: &str) -> bool {
+    let node = file.get(path).unwrap();
+    node.view().format().unwrap().any(|p| p.key() == key)
+}
+
+fn set(path: &str, props: &[(&str, &str)]) -> BatchItem<'static> {
+    let mut cmd = BatchItem::new("set");
+    cmd.path = Some(path.to_owned().into());
+    cmd.props = Some(Props::from_wire(
+        props
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect::<Vec<_>>(),
+    ));
+    cmd
+}
+
+#[test]
+fn impress_transforms_read_as_the_box_before_the_turn() {
+    for (source, flipped) in [(TURNED, false), (MIRRORED, true)] {
+        for file in presentations(&with(source)) {
+            check(&file, SHAPE, "rotation", "30");
+            check(&file, SHAPE, "x", "1cm");
+            check(&file, SHAPE, "y", "1cm");
+            assert_eq!(has(&file, SHAPE, "flipH"), flipped);
+            assert!(!has(&file, SHAPE, "flipV"));
+            for order in [["rotation", "x"], ["x", "rotation"]] {
+                let same = order.map(|k| (k, if k == "x" { "1cm" } else { "30" }));
+                let same = file.apply(&set(SHAPE, &same)).unwrap();
+                assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn turned_shapes_move_resize_and_mirror_about_their_own_box() {
+    for file in presentations(&with(TURNED)) {
+        let edit = file
+            .edit(|tx| {
+                tx.set(
+                    SHAPE,
+                    props! {Key::wire("x") => "3cm", Key::wire("width") => "6cm"},
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let next = edit.file();
+        for (key, value) in [
+            ("x", "3cm"),
+            ("y", "1cm"),
+            ("width", "6cm"),
+            ("rotation", "30"),
+        ] {
+            check(next, SHAPE, key, value);
+        }
+        let undone = edit.patch().inverse().apply(next).unwrap();
+        assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+
+        // One mirror reverses the stored angle, two do not.
+        let one = next
+            .set(SHAPE, props! {Key::wire("flipH") => true})
+            .unwrap();
+        check(&one, SHAPE, "rotation", "30");
+        assert!(xml(&one).contains("rotate (0.523598"), "{}", xml(&one));
+        assert!(xml(&one).contains(r#"d:mirror-horizontal="true""#));
+        let two = one.set(SHAPE, props! {Key::wire("flipV") => true}).unwrap();
+        check(&two, SHAPE, "rotation", "30");
+        check(&two, SHAPE, "x", "3cm");
+        assert!(xml(&two).contains("rotate (-0.523598"), "{}", xml(&two));
+
+        // Without a turn the position is stored as such again.
+        let upright = two.set(SHAPE, props! {Key::wire("rotation") => 0}).unwrap();
+        check(&upright, SHAPE, "x", "3cm");
+        assert!(!xml(&upright).contains("transform"));
+        assert!(!has(&upright, SHAPE, "rotation"));
+    }
+}
+
+#[test]
+fn pictures_store_the_mirror_and_half_turn_impress_reads() {
+    for file in presentations(FLAT) {
+        let node = NewNode::wire("picture")
+            .prop(Key::wire("src"), super::pictures::PNG)
+            .prop(Key::wire("x"), "2cm")
+            .prop(Key::wire("y"), "3cm")
+            .prop(Key::wire("width"), "4cm")
+            .prop(Key::wire("height"), "2cm")
+            .prop(Key::wire("rotation"), 30)
+            .prop(Key::wire("flipV"), true);
+        let file = file.add(FIRST, node).unwrap().file;
+        for (key, value) in [
+            ("x", "2cm"),
+            ("y", "3cm"),
+            ("rotation", "30"),
+            ("flipV", "true"),
+        ] {
+            check(&file, PICTURE, key, value);
+        }
+        assert!(xml(&file).contains(r#"mirror="horizontal""#));
+        assert!(xml(&file).contains("rotate (2.6179"), "{}", xml(&file));
+        let plain = file
+            .set(
+                PICTURE,
+                props! {Key::wire("flipV") => false, Key::wire("rotation") => -90},
+            )
+            .unwrap();
+        check(&plain, PICTURE, "rotation", "270");
+        check(&plain, PICTURE, "x", "2cm");
+        assert!(!has(&plain, PICTURE, "flipV"));
+    }
+}
+
+#[test]
+fn pictures_report_the_turn_and_mirrors_they_were_given() {
+    for file in presentations(FLAT) {
+        let node = NewNode::wire("picture")
+            .prop(Key::wire("src"), super::pictures::PNG)
+            .prop(Key::wire("width"), "4cm")
+            .prop(Key::wire("height"), "2cm");
+        let file = file.add(FIRST, node).unwrap().file;
+        for turn in [0, 30, 90, 180, 210, 300] {
+            for (h, v) in [(false, false), (true, false), (false, true), (true, true)] {
+                let turn = turn.to_string();
+                let mirror = [h, v].map(|m| m.to_string());
+                let cmd = set(
+                    PICTURE,
+                    &[
+                        ("rotation", &turn),
+                        ("flipH", &mirror[0]),
+                        ("flipV", &mirror[1]),
+                    ],
+                );
+                let edit = file.apply(&cmd).unwrap();
+                let next = edit.file();
+                if turn == "0" {
+                    assert!(!has(next, PICTURE, "rotation"));
+                } else {
+                    check(next, PICTURE, "rotation", &turn);
+                }
+                assert_eq!([h, v], ["flipH", "flipV"].map(|k| has(next, PICTURE, k)));
+                let again = next.apply(&cmd).unwrap();
+                assert!(again.file().to_bytes().unwrap() == next.to_bytes().unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn placement_edits_of_one_batch_see_each_other() {
+    let edits: [&[(&str, &str)]; 9] = [
+        &[("rotation", "45")],
+        &[("rotation", "30")],
+        &[("x", "5cm")],
+        &[("rotation", "0")],
+        &[("x", "1cm")],
+        &[("flipH", "true"), ("text", "B")],
+        &[("rotation", "30"), ("line", "#112233")],
+        &[("flipH", "false")],
+        &[("height", "4cm"), ("fill", "#445566")],
+    ];
+    for file in presentations(&with(TURNED)) {
+        let items = edits.map(|p| set(SHAPE, p));
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        let mut single = file.clone();
+        for item in &items {
+            single = single.apply(item).unwrap().file().clone();
+        }
+        for file in [batch.file(), &single] {
+            for (key, value) in [
+                ("rotation", "30"),
+                ("x", "1cm"),
+                ("y", "1cm"),
+                ("height", "4cm"),
+                ("line", "#112233"),
+                ("fill", "#445566"),
+            ] {
+                check(file, SHAPE, key, value);
+            }
+            assert!(!has(file, SHAPE, "flipH"));
+            assert!(xml(file).contains(">B</text:p>"));
+        }
+    }
+}
+
+#[test]
+fn a_mirror_or_turn_odf_cannot_hold_is_skipped_by_name() {
+    let skewed = TURNED.replace("rotate (-0.523598775598299)", "skewX (0.2)");
+    let frame = "/slide[1]/shape[2]";
+    for (source, path, key, value) in [
+        (TURNED, frame, "FlipV", "true"),
+        (skewed.as_str(), SHAPE, "Rotation", "15"),
+    ] {
+        for file in presentations(&with(source)) {
+            let cmd = set(path, &[(key, value), ("name", "Kept")]);
+            let error = file.apply(&cmd).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let edit = file.apply_with(&cmd, &warn).unwrap();
+            assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+            check(edit.file(), path, "name", "Kept");
+        }
+    }
+    let file = &presentations(FLAT)[0];
+    let node = || {
+        NewNode::wire("shape")
+            .prop(Key::wire("width"), "4cm")
+            .prop(Key::wire("height"), "2cm")
+    };
+    let error = file
+        .add(FIRST, node().prop(Key::wire("FlipH"), true))
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("FlipH"));
+    assert!(
+        file.add(FIRST, node().prop(Key::wire("flipH"), false))
+            .is_ok()
+    );
+}
+
+#[test]
+fn turned_boxes_replay() {
+    let mut deck = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for i in 0..6 {
+        let shape = NewNode::wire("shape")
+            .prop(Key::wire("x"), format!("{i}cm"))
+            .prop(Key::wire("y"), "3.5cm")
+            .prop(Key::wire("width"), "6cm")
+            .prop(Key::wire("height"), "72pt")
+            .prop(Key::wire("rotation"), 61 * i);
+        deck = deck.add(FIRST, shape).unwrap().file;
+    }
+    let dump = deck.dump().unwrap();
+    let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for i in 1..6 {
+        let path = format!("/slide[1]/shape[{}]", i + 1);
+        check(replay.file(), &path, "x", &format!("{i}cm"));
+        check(replay.file(), &path, "rotation", &(61 * i).to_string());
+    }
+    assert_eq!(replay.file().dump().unwrap().items(), dump.items());
+}

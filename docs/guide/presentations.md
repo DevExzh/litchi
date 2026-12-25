@@ -171,6 +171,18 @@ frames without drawing arrowheads.
 Named dashes and markers need an `office:styles` section. A document
 without it can still use `lineDash=solid` or clear a marker with `none`.
 
+## Rotation and mirroring in ODP and FODP
+
+Set `rotation` in degrees clockwise on a shape or picture. `x`, `y`,
+`width` and `height` describe the box before the turn, which keeps its center,
+as in PowerPoint. A turned object can be moved and resized with the same four
+properties. `rotation=0` removes the turn.
+
+`flipH=true` and `flipV=true` mirror pictures and custom shapes. ODF has no
+mirror for text boxes, rectangles and other basic shapes, so `true` is refused
+as unsupported there. An object that is skewed or has no fixed size keeps
+its transform, and a new rotation is refused.
+
 ## Pictures in ODP and FODP
 
 Add a `picture` to a slide with `src` set to a PNG, JPEG or GIF file path or

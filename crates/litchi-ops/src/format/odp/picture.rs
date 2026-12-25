@@ -33,6 +33,9 @@ impl<'a> Properties<'a> {
             return super::parts::click_link(file, &click).map(|s| Value::Text(Cow::Owned(s)));
         }
         let style = self.style.get_or_init(|| Style::read(file, object, xml));
+        if let Some(i) = index.checked_sub(super::registry::PICTURE_PLACEMENT) {
+            return super::placement::read(file, object, style.graphic.as_ref(), i);
+        }
         if index >= super::registry::OUTLINE_START {
             let attr = super::graphic::OUTLINE
                 .get(index - super::registry::OUTLINE_START)?

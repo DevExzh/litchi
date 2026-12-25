@@ -335,6 +335,14 @@ pub(super) fn admit(
                             }
                         }
                     },
+                    Setter::Placement(index) => {
+                        let value = value.expect("placement cannot be cleared");
+                        values.placement.get_or_insert_default().stage(
+                            usize::from(index),
+                            key,
+                            value,
+                        );
+                    },
                     Setter::ZIndex => {
                         let Some(Scalar::Int(index)) = value else {
                             unreachable!("ODP stacking order requires an integer")

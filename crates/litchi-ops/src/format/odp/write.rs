@@ -74,6 +74,8 @@ pub(crate) struct Plan {
     // property must also see the results of all earlier calls.
     separate: bool,
     pub(crate) changes: Vec<Change>,
+    /// The object whose place this plan was worked out from.
+    placement_read: Option<litchi_odp::scene::ObjectRef>,
     /// A positional set can depend on the original style even when it stages no changes.
     style_read: Option<(StoryRef, Option<usize>)>,
     /// Text bytes the changes stage.
@@ -97,6 +99,7 @@ struct Values {
     reads_style: bool,
     graphic: Vec<(litchi_odf_common::drawing::GraphicAttribute, String)>,
     z_index: Option<u32>,
+    placement: Option<Box<super::placement::Request>>,
     table: Vec<(litchi_odp::scene::TableAttribute, String)>,
 }
 
@@ -375,6 +378,13 @@ pub(crate) fn plan_set(
         if let Item::Object(object, Kind::Connector) = node.item() {
             connector::set(node, object, &mut values, props, &mut plan)?;
         }
+        if let Item::Object(object, kind) = node.item()
+            && (values.placement.is_some() || values.geometry.iter().any(Option::is_some))
+        {
+            plan.placement_read = Some(object.clone());
+            // The mirror of a picture belongs to its style.
+            values.reads_style |= values.placement.is_some() && *kind == Kind::Picture;
+        }
         // Only direct positional sets join a pending run. A suppressed
         // equal-value set still depends on the original style.
         if values.reads_style && nodes.len() == 1 {
@@ -515,6 +525,14 @@ fn plan_node(
             }
         },
         Item::Object(object, kind) => {
+            super::placement::plan(
+                node,
+                object,
+                values.placement.as_deref(),
+                &mut values.geometry,
+                &mut values.graphic,
+                &mut plan.changes,
+            )?;
             if let Some(link) = values.link {
                 plan.staged = plan.staged.saturating_add(link.len());
                 plan.changes
@@ -882,7 +900,8 @@ pub(crate) fn add_with_limits(
             }
             let values = admit(file,None, Kind::Shape, node.props(), limits)?;
             let text_box = new_text_box(values.geometry, values.name, values.text.unwrap_or_default())?;
-            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() {
+            let transform = values.placement.map_or(Ok(None), |p| p.of_new(&text_box.geometry))?;
+            let change = if values.graphic.is_empty() && values.format.is_empty() && values.z_index.is_none() && transform.is_none() {
                 Change::InsertTextBox { page: *page, text_box }
             } else {
                 Change::InsertStyledTextBox {
@@ -891,6 +910,7 @@ pub(crate) fn add_with_limits(
                     properties: values.graphic,
                     format: values.format,
                     z_index: values.z_index,
+                    transform,
                 }
             };
             let ordinal = scene
