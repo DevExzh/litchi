@@ -121,16 +121,27 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, frame: &Node<'_>, path: &str) 
 }
 
 pub(in crate::batch::dump) fn budget(out: &mut Out, blank: &crate::File) -> Result<()> {
-    if out.frames.emitted {
-        let limits = crate::transaction::SemanticLimits::default();
-        if out.items.len() >= limits.max_operations()
-            || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
-        {
-            out.items
-                .retain(|item| !matches!(item.kind.as_deref(), Some("picture" | "textbox")));
-            out.frames.nested = false;
+    if !fits(out, blank)? {
+        out.items
+            .retain(|item| !matches!(item.kind.as_deref(), Some("picture" | "textbox")));
+        out.frames.nested = false;
+        if std::mem::take(&mut out.frames.emitted) {
             warn(out);
+        }
+        if !fits(out, blank)? {
+            super::marks::remove(out);
         }
     }
     Ok(())
+}
+
+/// Whether the batch stays within the replay limits. Without frames and marks
+/// it is the plain text, which has its own checks.
+fn fits(out: &mut Out, blank: &crate::File) -> Result<bool> {
+    if !out.frames.emitted && !out.marks.emitted {
+        return Ok(true);
+    }
+    let limits = crate::transaction::SemanticLimits::default();
+    Ok(out.items.len() < limits.max_operations()
+        && super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?)
 }

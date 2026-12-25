@@ -178,6 +178,18 @@ impl<'a> TextField<'a> {
         })
     }
 
+    /// Whether a new field of this kind would show the same: the element has no
+    /// format, offset or fixed value of its own.
+    pub(super) fn has_default_display(&self) -> bool {
+        xml::attributes(self.start_tag).all(|(name, value)| {
+            value == "current"
+                && self
+                    .body
+                    .prefixes()
+                    .is(name.as_bytes(), Ns::Text, "select-page")
+        })
+    }
+
     /// The displayed text: the element's character data, with `text:s`,
     /// `text:tab` and `text:line-break` as spaces, a tab and a line feed.
     #[must_use]
