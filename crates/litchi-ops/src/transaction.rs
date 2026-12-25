@@ -17,6 +17,8 @@ use crate::{Code, File, IntoNode, IntoPlacement, IntoProps, IntoTarget, Result};
 mod data_bars;
 #[cfg(feature = "doc")]
 mod doc;
+#[cfg(feature = "doc")]
+pub(crate) use doc::Report as DocReport;
 mod import;
 mod limits;
 mod merge;

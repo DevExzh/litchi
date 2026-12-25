@@ -79,31 +79,12 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(feature = "ppt")]
+    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
     if result.changed
-        && let Some(message) = edit.preview_warning()
+        && let Some(warning) = step_warning(edit)
     {
         let mut warnings = result.warnings.into_vec();
-        warnings.push(
-            Error::new(Code::StalePreview, message)
-                .with_format(litchi_core::FileFormat::Ppt)
-                .with_item(index),
-        );
-        return Ok(Applied {
-            warnings: warnings.into_boxed_slice(),
-            ..result
-        });
-    }
-    #[cfg(feature = "xlsb")]
-    if result.changed
-        && let Some(message) = edit.dropped_warning()
-    {
-        let mut warnings = result.warnings.into_vec();
-        warnings.push(
-            Error::new(Code::UnsupportedProperty, message)
-                .with_format(litchi_core::FileFormat::Xlsb)
-                .with_item(index),
-        );
+        warnings.push(warning.with_item(index));
         return Ok(Applied {
             warnings: warnings.into_boxed_slice(),
             ..result
@@ -168,6 +149,40 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
         return error.with_warnings(std::mem::take(&mut applied.warnings));
     }
     error
+}
+
+/// What the latest native edit could not do although it succeeded.
+#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "ppt")]
+    if let Some(message) = edit.preview_warning() {
+        return Some(
+            Error::new(Code::StalePreview, message).with_format(litchi_core::FileFormat::Ppt),
+        );
+    }
+    #[cfg(feature = "xls")]
+    if let Some(rows) = edit.unfiltered_rows() {
+        return Some(
+            Error::new(
+                Code::UnsupportedCapability,
+                format!(
+                    "the filter left {rows} rows as they are: their formulas have no stored result"
+                ),
+            )
+            .with_suggestion(
+                "save the file in a spreadsheet application, then set reapply=true on the autofilter",
+            )
+            .with_format(litchi_core::FileFormat::Xls),
+        );
+    }
+    #[cfg(feature = "xlsb")]
+    if let Some(message) = edit.dropped_warning() {
+        return Some(
+            Error::new(Code::UnsupportedProperty, message)
+                .with_format(litchi_core::FileFormat::Xlsb),
+        );
+    }
+    None
 }
 
 /// [`Unsupported::Warn`]: run the item; while its target refuses one of its
@@ -324,7 +339,7 @@ pub(super) fn style_warning<'a>(
 
 /// `props` without the property `error` refused, when `error` is an
 /// `unsupported_property` refusal naming one of them.
-fn without_refused<'a>(
+pub(super) fn without_refused<'a>(
     format: Option<litchi_core::FileFormat>,
     props: &Props<'a>,
     error: &Error,

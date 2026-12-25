@@ -713,7 +713,7 @@ fn validations_autofilter_and_breaks() {
             "/Sheet1",
             NewNode::wire("autofilter")
                 .prop(litchi_ops::Key::wire("range"), "A1:B5")
-                .prop(litchi_ops::Key::wire("criteria0.equals"), "x"),
+                .prop(litchi_ops::Key::wire("criteria0.dynamic"), "today"),
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);

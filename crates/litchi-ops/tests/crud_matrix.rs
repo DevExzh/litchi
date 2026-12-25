@@ -543,6 +543,19 @@ const RECIPES: &[Recipe] = &[
         props: &[("ref", "A1:B3")],
         start: false,
     },
+    Recipe {
+        format: "xlsx",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsx",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",
@@ -2264,7 +2277,13 @@ fn run_format(spec: &Spec) -> Report {
                     Some(again) => again.file,
                     None => added.file,
                 };
-                walked.push(walk_one(&file, 3000));
+                let mut nodes = walk_one(&file, 3000);
+                // DOC styles are absent from the body walk. Try the added
+                // style before the fixed slots that cannot be removed.
+                if spec.format == FileFormat::Doc && element.name() == "style" {
+                    nodes.insert(0, ("style", added.path));
+                }
+                walked.push(nodes);
                 fixtures.push(Fixture { label, file });
             },
             None => {

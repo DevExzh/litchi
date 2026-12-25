@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS users can read, set, clear and replay the criteria of worksheet filters, which show and hide rows, set `autoFilter` on a sheet, and format cell ranges faster on large sheets.
+- XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
+- DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
 - PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
 - DOCX users can add, edit, remove and replay text and picture watermarks across section headers.
 - ODS and FODS users can insert, remove and move rows and columns in filtered sheets and keep database ranges with sheets they rename, move or copy.

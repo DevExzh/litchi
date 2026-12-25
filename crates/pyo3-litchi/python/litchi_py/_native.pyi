@@ -1451,6 +1451,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Pivottable],
+        props: Optional[_v.PivottableProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Placeholder],
         props: Optional[_v.PlaceholderProps] = None,
         *,
@@ -2581,6 +2592,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Picture],
         props: Optional[_v.PictureProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Pivottable],
+        props: Optional[_v.PivottableProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
