@@ -17,6 +17,7 @@ files are covered by the repository's Apache-2.0 license.
 | `frames.oth` | Web document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `marks.doc` | Legacy document with tabs and a text box | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `edits.doc` | Legacy document with an inline picture and tracked insertions and deletions | Litchi | Created in this repository | Apache-2.0 (repository) |
+| `open-paragraph-ends.doc` | Legacy document whose paragraph tables end a run in the middle of a paragraph | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `frames.odm` | Master document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.odt` | Text document with lists, fields, a table, shapes, and formulas | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.oth` | Web document containing the ODT fixture content | Litchi | Created in this repository | Apache-2.0 (repository) |
@@ -44,3 +45,4 @@ files are covered by the repository's Apache-2.0 license.
 | `parts.rtf` | 1,028 | `ce02b25cade06b8b67d67008ed848cb61e92bcdaed45a247294a7d300b851738` |
 | `video.ppt` | 43,520 | `f32f0614958a177a5195cd7537cdfd2efef52c57de4decc13cf65eadc66cdb8a` |
 | `shapes.key` | 456,779 | `72f0ff952c4f9838db8eac3ffd75d93cb8a7e66dfa778bb9b69bb44dddd016cb` |
+| `open-paragraph-ends.doc` | 29,696 | `61a7bf6be3b3ef9617ba04e6d9882f5405901b7aad8e0bba643b33a32db5e7c2` |
