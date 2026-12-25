@@ -3,6 +3,8 @@
 
 use crate::{Code, Error, Result};
 
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(in crate::format) mod instruction;
 pub(in crate::format) mod tokens;
 
 /// The fields a new header or footer can end with.
@@ -193,7 +195,7 @@ pub(in crate::format) fn typed(
 
 /// An instruction as OfficeCLI writes a raw one: with a leading and a
 /// trailing space.
-#[cfg(feature = "docx")]
+#[cfg(any(feature = "doc", feature = "docx"))]
 pub(in crate::format) fn spaced(instruction: &str) -> String {
     let mut out = String::with_capacity(instruction.len() + 2);
     if !instruction.starts_with(' ') {

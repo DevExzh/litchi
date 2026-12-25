@@ -206,22 +206,14 @@ fn bool_of(value: Option<Scalar<'_>>) -> Option<bool> {
 /// The admitted values of one bookmark, field or table-of-contents write.
 #[derive(Default)]
 struct MarkValues {
+    field: crate::format::field_code::instruction::FieldValues,
     name: Option<String>,
     text: Option<String>,
-    field_type: Option<String>,
     options: litchi_docx::document::fields::FieldOptions,
-    id: Option<String>,
-    instruction: Option<String>,
-    field_name: Option<String>,
-    format: Option<String>,
     levels: Option<String>,
     hyperlinks: Option<bool>,
     page_numbers: Option<bool>,
     title: Option<String>,
-    hyperlink: Option<bool>,
-    expression: Option<String>,
-    true_text: Option<String>,
-    false_text: Option<String>,
 }
 
 /// Admit `props` through `table` for `operation`.
@@ -271,7 +263,7 @@ fn admit_mark<const N: usize, const A: usize>(
                 }
                 seen |= 1 << setter as u32;
                 match setter {
-                    MarkSetter::FieldId => values.id = text_of(value),
+                    MarkSetter::FieldId => values.field.id = text_of(value),
                     MarkSetter::FieldLock => values.options.locked = bool_of(value) == Some(true),
                     MarkSetter::FieldAlign => {
                         let token = match bool_of(value) {
@@ -294,18 +286,18 @@ fn admit_mark<const N: usize, const A: usize>(
                     MarkSetter::BookmarkText | MarkSetter::FieldText => {
                         values.text = text_of(value)
                     },
-                    MarkSetter::FieldType => values.field_type = text_of(value),
-                    MarkSetter::FieldInstruction => values.instruction = text_of(value),
-                    MarkSetter::FieldName => values.field_name = text_of(value),
-                    MarkSetter::FieldFormat => values.format = text_of(value).map(picture),
+                    MarkSetter::FieldType => values.field.field_type = text_of(value),
+                    MarkSetter::FieldInstruction => values.field.instruction = text_of(value),
+                    MarkSetter::FieldName => values.field.field_name = text_of(value),
+                    MarkSetter::FieldFormat => values.field.format = text_of(value).map(picture),
                     MarkSetter::TocLevels => values.levels = text_of(value),
                     MarkSetter::TocHyperlinks => values.hyperlinks = bool_of(value),
                     MarkSetter::TocPageNumbers => values.page_numbers = bool_of(value),
                     MarkSetter::TocTitle => values.title = text_of(value),
-                    MarkSetter::FieldHyperlink => values.hyperlink = bool_of(value),
-                    MarkSetter::FieldExpression => values.expression = text_of(value),
-                    MarkSetter::FieldTrueText => values.true_text = text_of(value),
-                    MarkSetter::FieldFalseText => values.false_text = text_of(value),
+                    MarkSetter::FieldHyperlink => values.field.hyperlink = bool_of(value),
+                    MarkSetter::FieldExpression => values.field.expression = text_of(value),
+                    MarkSetter::FieldTrueText => values.field.true_text = text_of(value),
+                    MarkSetter::FieldFalseText => values.field.false_text = text_of(value),
                     MarkSetter::TabPosition
                     | MarkSetter::TabKind
                     | MarkSetter::TabLeader
