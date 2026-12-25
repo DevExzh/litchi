@@ -62,11 +62,11 @@ impl BodyEdits {
                     .derive(body, StyleFamily::Text, None, Some(&link.properties), None)?,
             )
         };
-        close_element(out, prefixes, Ns::Text, "a", |out| {
+        close_element(out, prefixes, Ns::Text, "a", &mut |out| {
             if let Some(name) = &span {
                 prefixes.tag(out, "<", Ns::Text, "span", "");
                 push_attribute(out, prefixes, Ns::Text, "style-name", name);
-                close_element(out, prefixes, Ns::Text, "span", |out| {
+                close_element(out, prefixes, Ns::Text, "span", &mut |out| {
                     xml::encode_text(out, prefixes, &link.text);
                 });
             } else {

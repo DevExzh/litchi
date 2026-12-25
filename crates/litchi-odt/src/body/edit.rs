@@ -1017,7 +1017,7 @@ impl BodyEdits {
                     check_style(body, style)?;
                     push_attribute(&mut out, prefixes, Ns::Text, "style-name", style);
                 }
-                close_element(&mut out, prefixes, Ns::Text, local, |out| {
+                close_element(&mut out, prefixes, Ns::Text, local, &mut |out| {
                     xml::encode_text(out, prefixes, text);
                 });
             },
@@ -1048,7 +1048,7 @@ impl BodyEdits {
                     )?;
                     push_attribute(&mut out, prefixes, Ns::Text, "style-name", &name);
                 }
-                close_element(&mut out, prefixes, Ns::Text, "span", |out| {
+                close_element(&mut out, prefixes, Ns::Text, "span", &mut |out| {
                     xml::encode_text(out, prefixes, text);
                 });
             },
@@ -1418,12 +1418,13 @@ fn push_attribute(out: &mut String, prefixes: &Prefixes, ns: Ns, local: &str, va
 
 /// Finish an open start tag with `content` and the end tag, or as an empty
 /// element when `content` writes nothing.
+#[inline(never)]
 fn close_element(
     out: &mut String,
     prefixes: &Prefixes,
     ns: Ns,
     local: &str,
-    content: impl FnOnce(&mut String),
+    content: &mut dyn FnMut(&mut String),
 ) {
     let mark = out.len();
     out.push('>');
@@ -1442,7 +1443,7 @@ fn render_paragraph(out: &mut String, prefixes: &Prefixes, style: Option<&str>, 
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
-    close_element(out, prefixes, Ns::Text, "p", |out| {
+    close_element(out, prefixes, Ns::Text, "p", &mut |out| {
         xml::encode_text(out, prefixes, text);
     });
 }
@@ -1460,7 +1461,7 @@ fn render_kept_paragraph(
     if let Some(style) = style {
         push_attribute(out, prefixes, Ns::Text, "style-name", style);
     }
-    close_element(out, prefixes, Ns::Text, "p", |out| {
+    close_element(out, prefixes, Ns::Text, "p", &mut |out| {
         super::kept::encode(out, prefixes, content, text, kept);
     });
 }

@@ -595,3 +595,115 @@ fn an_edit_of_a_mark_survives_every_following_edit() {
         }
     }
 }
+
+const RICH: &str = r#"<text:p>a<text:note text:id="n1" text:note-class="footnote"><text:note-citation text:label="*">*</text:note-citation><text:note-body><text:p text:style-name="N">note <text:span text:style-name="B">bold</text:span><text:bookmark text:name="in"/></text:p></text:note-body></text:note>b</text:p>"#;
+const RICH_STYLES: &str = r#"<style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="N" style:family="paragraph"><style:text-properties fo:font-size="8pt"/></style:style>"#;
+
+#[test]
+fn a_formatted_note_keeps_its_number_marks_and_nested_formatting() {
+    let file = document(RICH_STYLES, RICH);
+    let path = "/body/p[1]/footnote[1]";
+    let after = reopen(
+        &file
+            .set(
+                path,
+                Props::from_wire([("color", "#FF0000"), ("align", "center")]),
+            )
+            .unwrap(),
+    );
+    let xml = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"<text:note-citation text:label="*">*</text:note-citation>"#));
+    assert!(xml.contains(r#"<text:bookmark text:name="in"/>"#));
+    let span = "/body/p[1]/footnote[1]/p[1]/r[2]";
+    check(
+        &after,
+        span,
+        &[("text", "bold"), ("bold", "true"), ("color", "#FF0000")],
+    );
+    check(
+        &after,
+        path,
+        &[("size", "8pt"), ("color", "#FF0000"), ("align", "center")],
+    );
+    // The common styles are the ones of the source.
+    assert!(xml.contains(RICH_STYLES));
+}
+
+#[test]
+fn marks_work_in_flat_files_lists_cells_and_tracked_text() {
+    let file = document(
+        "",
+        r#"<text:tracked-changes><text:changed-region text:id="c1"><text:insertion><office:change-info/></text:insertion></text:changed-region></text:tracked-changes><text:p>a<text:change-start text:change-id="c1"/>new<text:change-end text:change-id="c1"/></text:p><text:list><text:list-item><text:p>item</text:p></text:list-item></text:list><table:table xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" table:name="T"><table:table-column/><table:table-row><table:table-cell office:value-type="string"><text:p>cell</text:p></table:table-cell></table:table-row></table:table>"#,
+    );
+    let paths: Vec<String> = file
+        .query("p")
+        .unwrap()
+        .map(|node| node.unwrap().path().to_string())
+        .collect();
+    assert!(paths.len() >= 3, "{paths:?}");
+    for parent in &paths {
+        let items = [
+            add(
+                parent,
+                "footnote",
+                &[("text", "n"), ("bold", "true"), ("align", "center")],
+            ),
+            add(
+                parent,
+                "hyperlink",
+                &[("anchor", "x"), ("text", "l"), ("italic", "true")],
+            ),
+        ];
+        let after = apply(&file, &items);
+        let xml = String::from_utf8(after.to_bytes().unwrap()).unwrap();
+        for kept in ["text:tracked-changes", "change-start", "change-end"] {
+            assert_eq!(
+                xml.matches(kept).count(),
+                String::from_utf8(file.to_bytes().unwrap())
+                    .unwrap()
+                    .matches(kept)
+                    .count()
+            );
+        }
+        let after = reopen(&after);
+        let note = format!("{parent}/footnote[1]");
+        check(
+            &after,
+            &note,
+            &[("text", "n"), ("bold", "true"), ("align", "center")],
+        );
+        check(
+            &after,
+            &format!("{parent}/hyperlink[1]"),
+            &[("url", "#x"), ("italic", "true")],
+        );
+        assert_eq!(prop(&after, parent, "align"), None);
+    }
+}
+
+#[test]
+fn a_dump_gives_up_notes_before_text_near_the_operation_limit() {
+    let base = create(FileFormat::Odt).unwrap();
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let note = r#"<text:note text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>n</text:p></text:note-body></text:note>"#;
+    // Each piece of text between two notes replays as a run of its own.
+    for (count, dropped) in [(limit / 4, false), (limit / 2 + 10, true)] {
+        let pieces: String = (0..count).map(|index| format!("t{index}{note}")).collect();
+        let file = document("", &format!("<text:p>{pieces}</text:p>"));
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .any(|warning| warning.to_string().contains("replay limits")),
+            dropped
+        );
+        assert!(dump.items().len() <= limit);
+        let copy = apply(&base, dump.items());
+        assert_eq!(
+            copy.query("footnote").unwrap().count(),
+            if dropped { 0 } else { count }
+        );
+        let last = format!("t{}", count - 1);
+        assert!(text(&copy, "/body/p[1]").contains(&last));
+    }
+}

@@ -1581,14 +1581,72 @@
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tgtFrame": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
+          "get": true
+        },
+        "anchor": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "rStyle": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single"
+          ],
+          "valueAliases": {
+            "false": "none",
+            "true": "single"
+          },
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": false,
           "get": true
         }
       },
@@ -2654,6 +2712,108 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "valueAliases": {
+            "both": "justify",
+            "end": "right",
+            "start": "left"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -2731,6 +2891,108 @@
           ],
           "add": false,
           "set": false,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "word",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify"
+          ],
+          "valueAliases": {
+            "both": "justify",
+            "end": "right",
+            "start": "left"
+          },
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.latin": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3373,6 +3635,11 @@
             "right",
             "justify"
           ],
+          "valueAliases": {
+            "both": "justify",
+            "end": "right",
+            "start": "left"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -3430,6 +3697,10 @@
             "time",
             "filename"
           ],
+          "valueAliases": {
+            "pagenum": "page",
+            "pagenumber": "page"
+          },
           "add": true,
           "set": false,
           "get": true
@@ -3491,6 +3762,11 @@
             "right",
             "justify"
           ],
+          "valueAliases": {
+            "both": "justify",
+            "end": "right",
+            "start": "left"
+          },
           "add": true,
           "set": true,
           "get": true
@@ -3548,6 +3824,10 @@
             "time",
             "filename"
           ],
+          "valueAliases": {
+            "pagenum": "page",
+            "pagenumber": "page"
+          },
           "add": true,
           "set": false,
           "get": true

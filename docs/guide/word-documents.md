@@ -388,6 +388,24 @@ after the text. Replacing text that contains a field is refused. You can
 still change its formatting. A dump replays the visible regions of the
 first master page with uniform formatting and a single trailing field.
 
+### Notes and links
+
+Add a `footnote`, `endnote` or `hyperlink` under a paragraph such as
+`/body/p[1]`. The new element follows the existing content of the paragraph.
+
+- **Notes:** besides `text`, set `font`, `size`, `bold`, `italic`, `color`,
+  `underline`, `align` and `direction`. `font.latin`, `font.ea`, `font.cs`,
+  `bold.cs`, `italic.cs` and `size.cs` override the general setting for one
+  script. The note number keeps its own formatting. A note inside a note or
+  comment is refused.
+- **Links:** give `url`, or `anchor` for a bookmark in the same document.
+  `tooltip`, `rStyle`, `color`, `font`, `size`, `underline` (`single` or
+  `none`), `bold` and `italic` are optional. To change the formatting of an
+  existing link, set it on the runs of the link.
+
+A dump keeps one paragraph per note with the formatting that all its text
+shares, and warns when a note has more.
+
 ## DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing

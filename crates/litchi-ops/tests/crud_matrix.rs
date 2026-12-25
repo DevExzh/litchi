@@ -545,6 +545,31 @@ const RECIPES: &[Recipe] = &[
         props: &[("type", "first"), ("text", "Page "), ("field", "page")],
         start: false,
     },
+    // A new link takes one target, and a character style only if it exists.
+    Recipe {
+        format: "odt",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.odt",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "oth",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
+    Recipe {
+        format: "odm",
+        element: "hyperlink",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        parent: "/body/p[1]",
+        props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
+        start: false,
+    },
     WRITER_PICTURE,
     WRITER_BOX,
     Recipe {
