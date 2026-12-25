@@ -258,13 +258,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 };
                 Ok(found(index.and_then(|index| runs.into_iter().nth(index))))
             },
-            (Kind::Paragraph, _, kind @ (Kind::Hyperlink | Kind::Tab | Kind::Equation)) => {
+            (
+                Kind::Paragraph,
+                _,
+                kind @ (Kind::Hyperlink | Kind::Tab | Kind::Break | Kind::Equation),
+            ) => {
                 let Some(paragraph) = parent.native_paragraph()? else {
                     return Ok(Lookup::Missing);
                 };
                 let nodes = match kind {
                     Kind::Hyperlink => link_nodes(parent, paragraph)?,
                     Kind::Equation => super::equations::equation_nodes(parent, paragraph)?,
+                    Kind::Break => break_nodes(parent, paragraph)?,
                     _ => tab_nodes(parent, paragraph),
                 };
                 let Some(index) = pick(select, nodes.len()) else {
@@ -884,4 +889,18 @@ pub(super) fn tab_nodes<'f>(parent: &Node<'f>, paragraph: &litchi_doc::Paragraph
         .enumerate()
         .map(|(index, stop)| parent.child(Kind::Tab, Item::Tab(*stop), Position::new(index)))
         .collect()
+}
+
+/// The manual breaks of a paragraph node.
+pub(super) fn break_nodes<'f>(
+    parent: &Node<'f>,
+    paragraph: &litchi_doc::Paragraph,
+) -> Result<Vec<Node<'f>>> {
+    Ok(super::marks::breaks(parent.doc, paragraph)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, (mark, at))| {
+            parent.child(Kind::Break, Item::Break(mark, at), Position::new(index))
+        })
+        .collect())
 }

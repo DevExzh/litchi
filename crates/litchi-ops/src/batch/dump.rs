@@ -185,14 +185,15 @@ impl File {
     /// Returns `unsupported_capability` naming the format for the other
     /// formats, `document_protected` for a locked file, and read errors.
     pub fn dump(&self) -> Result<Dump> {
-        self.dump_with(true)
+        self.dump_with(true, true)
     }
 
     // A DOC dump over the batch item limit is repeated without styles, so
-    // that the references to them go too.
-    fn dump_with(&self, doc_styles: bool) -> Result<Dump> {
+    // that the references to them go too, and one over the replay limits
+    // without fields, notes, headers and footers.
+    fn dump_with(&self, doc_styles: bool, doc_marks: bool) -> Result<Dump> {
         #[cfg(not(feature = "doc"))]
-        let _ = doc_styles;
+        let _ = (doc_styles, doc_marks);
         let Some(format) = self.format() else {
             return Err(refused(self));
         };
@@ -211,6 +212,7 @@ impl File {
         #[cfg(feature = "doc")]
         {
             out.doc_styles = doc_styles && format == FileFormat::Doc;
+            out.doc_marks.skip = !doc_marks;
         }
         #[cfg(feature = "rtf")]
         if let File::Rtf(rtf) = self {
@@ -255,7 +257,7 @@ impl File {
                     && out.items.len()
                         > crate::transaction::SemanticLimits::default().max_operations()
                 {
-                    return self.dump_with(false);
+                    return self.dump_with(false, doc_marks);
                 }
                 #[cfg(feature = "docx")]
                 if let File::Signed(signed) = self
@@ -280,8 +282,18 @@ impl File {
             file => file,
         } {
             doc::lists::emit(&mut out, doc)?;
-            doc_fonts(&mut out, doc)?;
+            // The text of headers and notes can name fonts that do not replay
+            // beside those of the body.
+            match doc_fonts(&mut out, doc) {
+                Err(error) if doc_marks && error.code() == Code::UnsupportedCapability => {
+                    return self.dump_with(doc_styles, false);
+                },
+                result => result?,
+            }
             doc::settings(&mut out, doc);
+            if !doc::marks::finish(&mut out) {
+                return self.dump_with(doc_styles, false);
+            }
             if let Some(key) = out.doc_border_effect {
                 out.warnings.push(
                     Error::new(
@@ -434,6 +446,8 @@ struct Out {
     #[cfg(feature = "doc")]
     doc_lists: doc::lists::Bindings,
     #[cfg(feature = "doc")]
+    doc_marks: doc::marks::Marks,
+    #[cfg(feature = "doc")]
     doc_border_effect: Option<&'static str>,
     items: Vec<BatchItem<'static>>,
     warnings: Vec<Error>,
@@ -503,6 +517,8 @@ impl Out {
             doc_inherited_slots: [false; 4],
             #[cfg(feature = "doc")]
             doc_lists: Default::default(),
+            #[cfg(feature = "doc")]
+            doc_marks: Default::default(),
             #[cfg(feature = "doc")]
             doc_border_effect: None,
             items: Vec::new(),
@@ -1120,6 +1136,18 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         {
             out.skip(&child);
         }
+        #[cfg(feature = "doc")]
+        if format == FileFormat::Doc
+            && matches!(
+                child.kind(),
+                ElementKind::Header
+                    | ElementKind::Footer
+                    | ElementKind::Footnote
+                    | ElementKind::Endnote
+            )
+        {
+            doc::marks::story(out, &child, &doc)?;
+        }
         // Other resources and stories (numbering, headers, notes,
         // comments) are not rebuilt; the created document has its own.
     }
@@ -1332,8 +1360,14 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
                     ));
                     warned_controls = true;
                 }
+                let paragraph_path = format!("{path}/p[{}]", paragraphs + 1);
+                #[cfg(feature = "doc")]
+                if let Node::Doc(node) = &child
+                    && doc::marks::covers(out, node, &paragraph_path, paragraphs, &doc.styles)?
+                {
+                    continue;
+                }
                 paragraphs += 1;
-                let paragraph_path = format!("{path}/p[{paragraphs}]");
                 if paragraph(
                     out,
                     &child,
@@ -1634,11 +1668,18 @@ fn paragraph(
             ),
         ).with_property_wire("numId"));
     }
-    let text = if doc.runs {
-        None
-    } else {
-        Some(text(node)?).filter(|text| !text.is_empty())
-    };
+    #[cfg(feature = "doc")]
+    let lead = out.doc_marks.lead.take();
+    #[cfg(feature = "doc")]
+    let marked = lead.as_ref().map(|lead| lead.text.clone());
+    #[cfg(not(feature = "doc"))]
+    let marked = None;
+    let text = match marked {
+        _ if doc.runs => None,
+        Some(text) => Some(text),
+        None => Some(text(node)?),
+    }
+    .filter(|text| !text.is_empty());
     // Only the blank template's actual values are redundant. In particular,
     // a zero-length indent is distinct from an absent indent. Keep overrides
     // if the paragraph will acquire a different style on replay.
@@ -1715,7 +1756,15 @@ fn paragraph(
         }
         Ok(false)
     } else {
-        first_run(out, node, path, &doc.styles)
+        #[cfg(feature = "doc")]
+        if let Some(lead) = lead {
+            doc::marks::format(out, path, lead);
+            return Ok(false);
+        }
+        #[cfg(feature = "doc")]
+        return doc::runs::first(out, node, path, &doc.styles);
+        #[cfg(not(feature = "doc"))]
+        Ok(false)
     }
 }
 
@@ -1814,98 +1863,6 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
         }
     }
     Ok(())
-}
-
-/// A format whose paragraphs are added with their text (DOC): the first
-/// run takes the run formatting; a paragraph whose runs differ loses the
-/// formatting of the others, reported.
-fn first_run(out: &mut Out, paragraph: &Node<'_>, path: &str, styles: &[String]) -> Result<bool> {
-    let mut first: Option<(Props<'static>, [Option<u16>; 5])> = None;
-    for child in children(paragraph) {
-        let child = child?;
-        if child.kind() != ElementKind::Run {
-            out.skip(&child);
-            continue;
-        }
-        let props = out.props(&child, ElementKind::Run, Command::Set, &["text"])?;
-        let props = out.known_styles(&child, props, styles);
-        #[cfg(feature = "doc")]
-        let (props, index) = if let Some(node) = child.as_doc() {
-            let mut props = props;
-            doc::one_effect(out, &child, &mut props, &|pair| {
-                node.last_effect(paragraph.as_doc(), pair)
-            });
-            let (slots, loss) = node.dump_run_fonts(&mut props)?;
-            if loss {
-                out.warnings.push(
-                    Error::new(
-                        Code::UnsupportedProperty,
-                        format!("DOC replay cannot preserve all font modifiers at {path}"),
-                    )
-                    .with_property_wire("font"),
-                );
-            }
-            (props, slots)
-        } else {
-            (props, [None; 5])
-        };
-        #[cfg(not(feature = "doc"))]
-        let index = [None; 5];
-        match &first {
-            None => first = Some((props, index)),
-            Some((first, font)) if *first == props && *font == index => {},
-            Some(_) => out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                format!(
-                    "dump kept the first run's formatting only for the {} at {}",
-                    paragraph.kind(),
-                    paragraph.positional_path()
-                ),
-            )),
-        }
-    }
-    // An empty paragraph is added without a run to format.
-    let Some((props, _font_index)) = first else {
-        return Ok(false);
-    };
-    let content = text(paragraph)?;
-    if content.is_empty() {
-        return Ok(false);
-    }
-    #[cfg(feature = "doc")]
-    {
-        // Include only records referenced by this assignment. A scalar
-        // carries a single name even on the warned, best-effort path.
-        match props.get(crate::Key::wire("font")) {
-            Some(PropValue::List(_)) => out
-                .doc_font_indices
-                .extend(_font_index.into_iter().flatten()),
-            Some(_) => out.doc_font_indices.extend(_font_index[1]),
-            None => {},
-        }
-        for (needed, slot) in out.doc_inherited_slots.iter_mut().zip(&_font_index[1..]) {
-            *needed |= slot.is_none();
-        }
-    }
-    if props.is_empty() {
-        return Ok(false);
-    }
-    // DOC replay inserts the whole text as one run, including ordinary
-    // tabs. Group the override on that reconstructed run even if the source
-    // split it across several runs. Preserve the loss warning above.
-    let groupable = !content.chars().any(|ch| ch.is_control() && ch != '\t')
-        && props.iter().all(|(key, _)| {
-            #[cfg(feature = "doc")]
-            if crate::format::doc::run_effect_key(key.as_str()) {
-                return true;
-            }
-            matches!(
-                key.as_str(),
-                "bold" | "italic" | "underline" | "size" | "color" | "font"
-            )
-        });
-    out.set(&format!("{path}/r[1]"), props);
-    Ok(groupable)
 }
 
 fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc) -> Result<()> {
