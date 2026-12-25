@@ -93,10 +93,10 @@ pub(super) fn trim(tree: &TreeItem, start: bool) -> Result<Option<String>> {
 
 /// How the slide plays a media picture.
 pub(super) fn playback(tree: &TreeItem) -> MediaPlayback {
-    let scene = tree.handle.scene();
-    let xml = litchi_pptx::shape::owned::raw::xml(&scene);
     let id = tree.handle.view().id();
-    id.map_or_else(MediaPlayback::default, |id| MediaPlayback::read(xml, id))
+    id.map_or_else(MediaPlayback::default, |id| {
+        tree.handle.scene().media_playback(id)
+    })
 }
 
 /// A trim: milliseconds, a number with a unit (`1.5s`, `500ms`) or a clock
@@ -269,7 +269,17 @@ impl Pptx {
             assigned |= bit;
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
-                    (MediaSetter::Playback(key), value) => key.stage(&mut playback, value)?,
+                    (MediaSetter::Playback(key), value) => {
+                        // As OfficeCLI's `add`: a volume of at most 1 is a
+                        // fraction. Its `set` reads every number as percent.
+                        let value = match value {
+                            Some(Scalar::Number(part)) if part > 0.0 && part <= 1.0 => {
+                                Some(Scalar::Number(part * 100.0))
+                            },
+                            value => value,
+                        };
+                        key.stage(&mut playback, value)?;
+                    },
                     (MediaSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
                     (MediaSetter::Poster, Some(Scalar::Text(value))) => {
                         poster = Some(value.to_owned());

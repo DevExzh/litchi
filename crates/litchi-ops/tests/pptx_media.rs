@@ -308,3 +308,42 @@ fn refused_settings_are_skipped_by_their_spelling() {
         assert_eq!(applied.warnings.len(), 1);
     }
 }
+
+#[test]
+fn a_volume_up_to_one_is_a_fraction_only_when_a_clip_is_added() {
+    for (text, added, assigned) in [
+        ("0.8", "80", "0.8"),
+        ("1", "100", "1"),
+        ("0", "0", "0"),
+        ("1.5", "1.5", "1.5"),
+        ("80", "80", "80"),
+    ] {
+        let file = with_video(&[("volume", text)]);
+        let found = value(&file, VIDEO, "volume");
+        assert_eq!(found.as_deref(), Some(added), "add {text}");
+        let file = set(&with_video(&[]), VIDEO, &[("volume", text)]).unwrap();
+        let found = value(&file, VIDEO, "volume");
+        assert_eq!(found.as_deref(), Some(assigned), "set {text}");
+    }
+}
+
+#[test]
+fn each_of_many_clips_reads_its_own_playback() {
+    let mut file = presentation();
+    for i in 0..6 {
+        let volume = ["10", "20", "30"][i % 3];
+        let on = ["true", "false"][i % 2];
+        let props = [("volume", volume), ("autoPlay", on), ("loop", on)];
+        let node = media("video", MP4, &props);
+        file = file.add("/slide[1]", node).unwrap().file;
+    }
+    let nodes: Vec<_> = file.query("video").unwrap().map(Result::unwrap).collect();
+    assert_eq!(nodes.len(), 6);
+    for (i, node) in nodes.iter().enumerate() {
+        let volume = ["10", "20", "30"][i % 3];
+        assert_eq!(prop(node, "volume").as_deref(), Some(volume));
+        for key in ["autoPlay", "loop"] {
+            assert_eq!(prop(node, key).as_deref() == Some("true"), i % 2 == 0);
+        }
+    }
+}

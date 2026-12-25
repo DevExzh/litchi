@@ -238,7 +238,7 @@ playback then or later, at a path such as `/slide[1]/video[1]`.
 
 | Property | Example | Meaning |
 | --- | --- | --- |
-| `volume` | `80` | Percent from 0 to 100. |
+| `volume` | `80` | Percent from 0 to 100. When a clip is added, a value above 0 and up to 1 is a fraction as in OfficeCLI: `0.8` and `1` give 80 and 100 percent. A later `set` reads the same numbers as percent. |
 | `autoPlay` | `true` | Start with the slide, along with its first automatic animation or before its first click. |
 | `loop` | `true` | Repeat until stopped. |
 | `trimStart`, `trimEnd` | `1.5s` | The time to skip at each end. A plain number is milliseconds, and `00:00:01.500` also works. `0` removes the trim. |
