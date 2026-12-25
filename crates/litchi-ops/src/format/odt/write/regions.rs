@@ -132,10 +132,9 @@ pub(super) fn stage(
     }
     if let Some(r) = source {
         if let Some(key) = names[3..10].iter().flatten().next()
-            && (r.xml().contains(":change-")
-                || r.xml().contains(":tracked-changes")
-                || r.xml().contains(":table")
-                || r.xml().contains(":list>"))
+            && [":change-", ":tracked-changes", ":table", ":list>"]
+                .iter()
+                .any(|name| r.xml().contains(name))
         {
             return Err(unsupported(key));
         }

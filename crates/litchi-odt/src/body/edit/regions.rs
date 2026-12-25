@@ -48,8 +48,7 @@ impl<'a> Region<'a> {
         }
         let range = p.content_range();
         let text = &p.body().content()[range.clone()];
-        let children = direct_children(text).ok()?;
-        let (_, last) = children.last()?;
+        let last = direct_children(text).ok()?.pop()?.1;
         if last.end != text.len() {
             return None;
         }

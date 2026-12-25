@@ -232,11 +232,11 @@ impl Run {
             LeafNew::Paragraph { .. } | LeafNew::FormattedParagraph { .. }
                 if self.frames.is_empty()
                     && id == NodeId::BODY
-                    && self
-                        .appended
-                        .iter()
-                        .flat_map(BTreeMap::keys)
-                        .all(|id| *id == NodeId::BODY) =>
+                    && self.appended.iter().all(|map| {
+                        // The body has the lowest identity.
+                        map.last_key_value()
+                            .is_none_or(|(id, _)| *id == NodeId::BODY)
+                    }) =>
             {
                 self.edit
                     .insert(Location::new(id, LeafPlacement::End), &new)
