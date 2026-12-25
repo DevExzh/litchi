@@ -172,7 +172,7 @@ litchi add deck.pptx "/slide[1]" --type group --prop "shapes=1,/slide[1]/picture
 The group needs at least two drawings with the same parent. It takes the
 place of the topmost one in the drawing order, its frame is the box around
 them, and nothing moves on the slide. Animations and connectors of the
-members keep working. Placeholders cannot be in a group, and a drawing with a
+members keep working. Placeholders and tables cannot be in a group, and a drawing with a
 comment is refused. `add` also takes the properties that `set` knows, such as
 `rotation`, `zorder` and `link`. Drawings that are now in the group have paths
 below it, and the numbers of the drawings after them change.
