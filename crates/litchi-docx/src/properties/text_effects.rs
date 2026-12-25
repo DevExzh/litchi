@@ -1,9 +1,15 @@
 //! The Word 2010 text effects of a run: glow, shadow, reflection, outline
 //! and fill, stored as `w14:` children of `w:rPr`.
 
+mod element;
+
+use std::sync::Arc;
+
 use super::scan::Resolution;
 use crate::error::{Error, Result};
 use crate::run_effects::{Effect, EffectKind, Effects, WORD_2010_NAMESPACE, codec};
+
+pub use element::EffectElement;
 
 const COUNT: usize = 5;
 /// The effects in the order Word writes them.
@@ -30,7 +36,7 @@ const IGNORABLE: &str = " xmlns:mc=\"http://schemas.openxmlformats.org/markup-co
 /// Reading keeps the stored elements as they are and interprets one only when
 /// [`Self::get`] asks for it, so a damaged effect hides nothing else and an
 /// edit of another property keeps every byte of an effect. Two values are
-/// equal when their effects mean the same.
+/// equal when they store the same elements.
 ///
 /// ```
 /// use litchi_docx::Run;
@@ -46,21 +52,23 @@ const IGNORABLE: &str = " xmlns:mc=\"http://schemas.openxmlformats.org/markup-co
 /// # Ok::<(), litchi_docx::Error>(())
 /// ```
 #[derive(Clone, Default)]
-pub struct TextEffects(Option<Box<[Option<Box<str>>; COUNT]>>);
+pub struct TextEffects(Option<Arc<[Option<Box<str>>; COUNT]>>);
 
 fn slot(kind: EffectKind) -> Option<usize> {
     KINDS.iter().position(|k| *k == kind)
 }
 
-fn parse(raw: &str, kind: EffectKind) -> Option<Effect> {
-    // The prefix is declared outside of the element. Attributes need one,
-    // so an element without a prefix cannot be read.
+fn not_an_effect() -> Error {
+    Error::Invalid("this run effect is not one of the five text effects".into())
+}
+
+/// The prefix of the element, which is declared outside of it.
+fn prefix(raw: &str) -> Option<&str> {
     let name = raw
         .get(1..)?
         .split([' ', '\t', '\r', '\n', '/', '>'])
         .next()?;
-    let (prefix, _) = name.split_once(':')?;
-    codec::parse_element(kind, prefix.as_bytes(), raw.as_bytes()).ok()
+    Some(name.split_once(':')?.0)
 }
 
 impl TextEffects {
@@ -73,35 +81,69 @@ impl TextEffects {
     /// The effect of this kind, or `None` when it is absent or not readable.
     #[must_use]
     pub fn get(&self, kind: EffectKind) -> Option<Effect> {
-        parse(self.raw(kind)?, kind)
+        let raw = self.raw(kind)?;
+        codec::parse_element(kind, prefix(raw)?.as_bytes(), raw.as_bytes()).ok()
     }
 
-    /// State an effect, replacing the one of its kind.
+    /// The effect of this kind as its element, for a caller that edits only
+    /// a part of it. `None` when it is absent or not a Word 2010 element.
+    #[must_use]
+    pub fn element(&self, kind: EffectKind) -> Option<EffectElement> {
+        let raw = self.raw(kind)?;
+        // Attributes need a prefix, so an element without one says nothing.
+        prefix(raw)?;
+        EffectElement::parse(raw)
+    }
+
+    /// State an effect as its element, replacing the one of its kind. The
+    /// values of the element are stored as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the element is not one of the five text effects
+    /// or holds a name that XML does not allow.
+    pub fn set_element(&mut self, element: &EffectElement) -> Result<()> {
+        let index = index_of(element.name.as_bytes()).filter(|_| element.is_valid());
+        let index = index.ok_or_else(not_an_effect)?;
+        let mut xml = String::new();
+        element.write(DECLARATION, &mut xml);
+        self.own()[index] = Some(xml.into());
+        Ok(())
+    }
+
+    /// State an effect, replacing the one of its kind. An effect that means
+    /// the same keeps its element.
     ///
     /// # Errors
     ///
     /// Returns an error for a kind this type does not hold and for a value
     /// outside its schema domain.
     pub fn set(&mut self, effect: Effect) -> Result<()> {
-        let index = slot(effect.kind()).ok_or_else(|| {
-            Error::Invalid("this run effect is not one of the five text effects".into())
-        })?;
+        let index = slot(effect.kind()).ok_or_else(not_an_effect)?;
+        if self.get(effect.kind()).as_ref() == Some(&effect) {
+            return Ok(());
+        }
         let mut effects = Effects::new();
         effects.push(effect)?;
         let mut xml = String::new();
         codec::write(&effects, &mut xml)?;
-        self.0.get_or_insert_default()[index] = Some(xml.into());
+        self.own()[index] = Some(xml.into());
         Ok(())
     }
 
     /// Stop stating the effect of this kind; a style may still supply one.
     pub fn remove(&mut self, kind: EffectKind) {
         if let (Some(all), Some(index)) = (self.0.as_mut(), slot(kind)) {
+            let all = Arc::make_mut(all);
             all[index] = None;
             if all.iter().all(Option::is_none) {
                 self.0 = None;
             }
         }
+    }
+
+    fn own(&mut self) -> &mut [Option<Box<str>>; COUNT] {
+        Arc::make_mut(self.0.get_or_insert_default())
     }
 
     fn raw(&self, kind: EffectKind) -> Option<&str> {
@@ -111,7 +153,7 @@ impl TextEffects {
     /// Keep the first element of each kind, as for other properties.
     pub(super) fn read(&mut self, local: &[u8], raw: &[u8]) {
         if let (Some(index), Ok(raw)) = (index_of(local), std::str::from_utf8(raw)) {
-            self.0.get_or_insert_default()[index].get_or_insert_with(|| raw.into());
+            self.own()[index].get_or_insert_with(|| raw.into());
         }
     }
 
@@ -133,7 +175,7 @@ impl TextEffects {
             .zip(NAMES)
             .filter_map(move |(kind, name)| {
                 let (old, new) = (self.raw(kind), target.raw(kind));
-                if same(old, new, kind) {
+                if same(old, new) {
                     return None;
                 }
                 let xml = new.map(|raw| match raw.split_once(DECLARATION) {
@@ -148,22 +190,19 @@ impl TextEffects {
     }
 }
 
-fn same(left: Option<&str>, right: Option<&str>, kind: EffectKind) -> bool {
-    match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => {
-            left == right || parse(left, kind).is_some_and(|l| parse(right, kind) == Some(l))
-        },
-        _ => false,
-    }
+/// Whether two elements say the same. Prefixes and declarations may differ.
+fn same(left: Option<&str>, right: Option<&str>) -> bool {
+    left == right
+        || left.zip(right).is_some_and(|(left, right)| {
+            let left = EffectElement::parse(left);
+            left.is_some() && left == EffectElement::parse(right)
+        })
 }
 
 impl PartialEq for TextEffects {
     fn eq(&self, other: &Self) -> bool {
         (self.0.is_none() && other.0.is_none())
-            || KINDS
-                .into_iter()
-                .all(|kind| same(self.raw(kind), other.raw(kind), kind))
+            || (KINDS.into_iter()).all(|kind| same(self.raw(kind), other.raw(kind)))
     }
 }
 

@@ -119,7 +119,7 @@ pub use table::{
     Cell, CellBorders, Height, HeightRule, Margins, Merge, Row, Table, TableBorders,
     TableJustification, TableLayout, TableLook, VerticalJc, Width,
 };
-pub use text_effects::TextEffects;
+pub use text_effects::{EffectElement, TextEffects};
 pub use value::{
     Border, BorderStyle, Color, EighthPoints, Emphasis, FontHint, Fonts, HalfPoints, HexColor,
     Highlight, Language, Points, Shading, ShadingPattern, TextEffect, ThemeFont, Twips,

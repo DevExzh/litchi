@@ -1,4 +1,8 @@
 use super::*;
+use litchi_docx::run_effects::{
+    Color as Stored, CompoundLine, Effect, Fill, LineCap, LineDash, LineJoin, PenAlignment,
+    RgbColor, TextOutline,
+};
 
 fn round(kind: EffectKind, input: &str) -> String {
     let mut run = direct::Run::default();
@@ -109,13 +113,16 @@ fn an_edit_keeps_what_the_value_does_not_name() {
         fill: Some(Fill::Solid(Some(Stored::Rgb(RgbColor::new([255, 0, 0]))))),
         join: Some(LineJoin::Bevel),
         compound: Some(CompoundLine::Double),
-        ..outline(9_525)
+        dash: Some(LineDash::Solid),
+        width: Some(9_525),
+        cap: Some(LineCap::Flat),
+        alignment: Some(PenAlignment::Center),
     };
     run.text_effects
         .set(Effect::TextOutline(line.clone()))
         .unwrap();
-    let before = run.clone();
     let kind = EffectKind::TextOutline;
+    let before = run.text_effects.element(kind);
     apply(&mut run, kind, Some(Scalar::Text("2pt;blue;dash"))).unwrap();
     let Some(Effect::TextOutline(edited)) = run.text_effects.get(kind) else {
         panic!("the outline is gone");
@@ -123,7 +130,7 @@ fn an_edit_keeps_what_the_value_does_not_name() {
     assert_eq!((edited.join, edited.compound), (line.join, line.compound));
     assert!(!replays(&run.text_effects, kind));
     apply(&mut run, kind, Some(Scalar::Text("0.75pt;#FF0000"))).unwrap();
-    assert!(run == before);
+    assert_eq!(run.text_effects.element(kind), before);
 }
 
 #[test]

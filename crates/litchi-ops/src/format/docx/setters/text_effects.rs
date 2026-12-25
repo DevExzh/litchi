@@ -6,19 +6,13 @@
 //! the value does not name, such as the line join of an outline.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
 
-use litchi_docx::properties::TextEffects;
-use litchi_docx::run_effects::{
-    Color as Stored, ColorTransform, CompoundLine, Effect, EffectKind, Fill, Glow, Gradient,
-    GradientStop, LineCap, LineDash, LineJoin, PathKind, PenAlignment, RectAlignment, Reflection,
-    RelativeRect, RgbColor, SchemeColor, SchemeColorValue as Slot, Shade, Shadow, TextFill,
-    TextOutline,
-};
+use litchi_docx::properties::{EffectElement as Element, TextEffects};
+use litchi_docx::run_effects::EffectKind;
 
 use super::{direct, text};
 use crate::node::Value;
-use crate::value::{Base, Color, ColorContext, Scalar, Scheme, Transform, TransformKind};
+use crate::value::{Base, Color, ColorContext, Scalar, TransformKind};
 use crate::{Code, Error, PropValue, Result};
 
 const EMU: f64 = 12_700.0;
@@ -40,48 +34,60 @@ pub(crate) const KEYS: [(&str, EffectKind); 5] = [
     ("w14reflection", EffectKind::Reflection),
 ];
 
-const DASHES: [(&str, LineDash); 11] = [
-    ("solid", LineDash::Solid),
-    ("dot", LineDash::Dot),
-    ("sysDot", LineDash::SysDot),
-    ("dash", LineDash::Dash),
-    ("sysDash", LineDash::SysDash),
-    ("lgDash", LineDash::LargeDash),
-    ("dashDot", LineDash::DashDot),
-    ("sysDashDot", LineDash::SysDashDot),
-    ("lgDashDot", LineDash::LargeDashDot),
-    ("lgDashDotDot", LineDash::LargeDashDotDot),
-    ("sysDashDotDot", LineDash::SysDashDotDot),
+/// The names of Word are those of the values.
+const DASHES: &str = "solid, dot, sysDot, dash, sysDash, lgDash, dashDot, sysDashDot, lgDashDot, \
+                      lgDashDotDot, sysDashDotDot";
+/// The values of the caps with the names Word stores.
+const CAPS: [(&str, &str); 3] = [("flat", "flat"), ("round", "rnd"), ("square", "sq")];
+const PATHS: [(&str, &str); 3] = [("radial:", "circle"), ("rect:", "rect"), ("path:", "shape")];
+const TRANSFORMS: [&str; 7] = [
+    "tint", "shade", "hueMod", "satMod", "satOff", "lumMod", "lumOff",
 ];
-const CAPS: [(&str, LineCap); 3] = [
-    ("flat", LineCap::Flat),
-    ("round", LineCap::Round),
-    ("square", LineCap::Square),
-];
-const PATHS: [(&str, PathKind); 3] = [
-    ("radial:", PathKind::Circle),
-    ("rect:", PathKind::Rect),
-    ("path:", PathKind::Shape),
-];
-const SLOTS: [(Slot, Scheme); 17] = [
-    (Slot::Background1, Scheme::Background1),
-    (Slot::Text1, Scheme::Text1),
-    (Slot::Background2, Scheme::Background2),
-    (Slot::Text2, Scheme::Text2),
-    (Slot::Dark1, Scheme::Dark1),
-    (Slot::Light1, Scheme::Light1),
-    (Slot::Dark2, Scheme::Dark2),
-    (Slot::Light2, Scheme::Light2),
-    (Slot::Accent1, Scheme::Accent1),
-    (Slot::Accent2, Scheme::Accent2),
-    (Slot::Accent3, Scheme::Accent3),
-    (Slot::Accent4, Scheme::Accent4),
-    (Slot::Accent5, Scheme::Accent5),
-    (Slot::Accent6, Scheme::Accent6),
-    (Slot::Hyperlink, Scheme::Hyperlink),
-    (Slot::FollowedHyperlink, Scheme::FollowedHyperlink),
-    (Slot::Placeholder, Scheme::Placeholder),
-];
+
+/// The effects of Word without what a value states.
+fn fresh(kind: EffectKind) -> &'static str {
+    match kind {
+        EffectKind::Glow => r#"<glow rad="0"/>"#,
+        EffectKind::Shadow => {
+            r#"<shadow blurRad="0" dist="0" dir="0" sx="100000" sy="100000" kx="0" ky="0" algn="tl"/>"#
+        },
+        EffectKind::Reflection => {
+            r#"<reflection blurRad="6350" stA="52000" stPos="0" endA="300" endPos="0" dist="0" dir="5400000" fadeDir="5400000" sx="100000" sy="-100000" kx="0" ky="0" algn="bl"/>"#
+        },
+        EffectKind::TextOutline => {
+            r#"<textOutline w="0" cap="flat" cmpd="sng" algn="ctr"><noFill/><prstDash val="solid"/></textOutline>"#
+        },
+        _ => "<textFill/>",
+    }
+}
+
+/// The form Word writes for an effect that is switched off although a style
+/// states it. Text always has a fill, so that one becomes a plain color.
+fn off(kind: EffectKind) -> &'static str {
+    match kind {
+        EffectKind::Glow => r#"<glow rad="0"><srgbClr val="000000"/></glow>"#,
+        EffectKind::Shadow => {
+            r#"<shadow blurRad="0" dist="0" dir="0" sx="0" sy="0" kx="0" ky="0" algn="none"><srgbClr val="000000"/></shadow>"#
+        },
+        EffectKind::Reflection => {
+            r#"<reflection blurRad="0" stA="0" stPos="0" endA="0" endPos="0" dist="0" dir="0" fadeDir="0" sx="0" sy="0" kx="0" ky="0" algn="none"/>"#
+        },
+        EffectKind::TextOutline => {
+            r#"<textOutline w="0" cap="flat" cmpd="sng" algn="ctr"><noFill/><prstDash val="solid"/><round/></textOutline>"#
+        },
+        _ => r#"<textFill><solidFill><srgbClr val="000000"/></solidFill></textFill>"#,
+    }
+}
+
+fn element(xml: &str) -> Element {
+    Element::parse(xml).unwrap_or_default()
+}
+
+fn stated(effects: &TextEffects, kind: EffectKind) -> Option<(Element, String)> {
+    let element = effects.element(kind)?;
+    let text = print(kind, &element)?;
+    Some((element, text))
+}
 
 /// The value `get` reports for a stored effect.
 pub(crate) fn read(effects: &TextEffects, kind: EffectKind) -> Option<Value<'static>> {
@@ -89,23 +95,25 @@ pub(crate) fn read(effects: &TextEffects, kind: EffectKind) -> Option<Value<'sta
     if !effects.states(kind) {
         return None;
     }
-    print(&effects.get(kind)?).map(|text| Value::Text(text.into()))
+    stated(effects, kind).map(|(_, text)| Value::Text(text.into()))
 }
 
 /// Whether adding the reported value to a new run stores the same effect.
 pub(crate) fn replays(effects: &TextEffects, kind: EffectKind) -> bool {
-    let Some(effect) = effects.get(kind) else {
+    let Some((element, text)) = stated(effects, kind) else {
         return !effects.states(kind);
     };
-    let Some(text) = print(&effect) else {
-        return false;
-    };
     // The ways to switch an effect off differ only in what is not drawn.
-    if text == "none" {
-        return true;
-    }
-    let built = parse(kind, &text, None).ok();
-    built.as_ref() == Some(&effect)
+    text == "none" || parse(kind, &text, None).is_ok_and(|built| same(&built, &element))
+}
+
+/// Whether two elements say the same, with their attributes in any order.
+fn same(left: &Element, right: &Element) -> bool {
+    left.name == right.name
+        && left.attributes.len() == right.attributes.len()
+        && left.children.len() == right.children.len()
+        && (left.attributes.iter()).all(|(name, value)| right.get(name) == Some(value))
+        && (left.children.iter().zip(&right.children)).all(|(left, right)| same(left, right))
 }
 
 pub(super) fn apply(
@@ -119,39 +127,50 @@ pub(super) fn apply(
     };
     let raw = raw.trim();
     let (word, inherited) = raw.split_once(MARK).unwrap_or((raw, ""));
-    let current = run.text_effects.get(kind);
+    let current = stated(&run.text_effects, kind);
+    let shown = current.as_ref().map(|(_, text)| text.as_str());
     if is_none(word) {
-        if kind != EffectKind::TextFill
-            && current.as_ref().and_then(print).as_deref() == Some("none")
-        {
+        if kind != EffectKind::TextFill && shown == Some("none") {
             return Ok(());
         }
-        let stated = inherited == "*"
+        let everywhere = inherited == "*"
             || run.style.as_deref().is_some_and(|style| {
                 !inherited.is_empty() && inherited.split(MARK).any(|id| id == style)
             });
-        return match off(kind, run.color.as_ref()).filter(|_| stated) {
-            Some(effect) => set(run, effect),
-            None => {
-                run.text_effects.remove(kind);
-                Ok(())
-            },
-        };
+        if !everywhere {
+            run.text_effects.remove(kind);
+            return Ok(());
+        }
+        let mut effect = element(off(kind));
+        if kind == EffectKind::TextFill
+            && let Some(Value::Color(color)) =
+                (run.color.as_ref()).map(crate::format::docx::props::word_color)
+            && let Base::Rgb(rgb) = color.base()
+        {
+            effect.children[0].children[0].set("val", hex(rgb));
+        }
+        return set(run, &effect);
     }
-    if current.as_ref().and_then(print).as_deref() == Some(raw) {
+    if shown == Some(raw) {
         return Ok(());
     }
+    let current = current
+        .filter(|(_, text)| text != "none")
+        .map(|(element, _)| element);
     let effect = parse(kind, raw, current.as_ref())?;
-    set(run, effect)
+    if current.is_some_and(|current| same(&current, &effect)) {
+        return Ok(());
+    }
+    set(run, &effect)
 }
 
 fn invalid(message: impl Into<Cow<'static, str>>) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
-fn set(run: &mut direct::Run, effect: Effect) -> Result<()> {
+fn set(run: &mut direct::Run, effect: &Element) -> Result<()> {
     run.text_effects
-        .set(effect)
+        .set_element(effect)
         .map_err(|error| invalid(error.to_string()))
 }
 
@@ -209,8 +228,7 @@ pub(crate) fn for_new_entry(
 /// Whether formatting switches the effect on, off or does not state it.
 pub(crate) fn state(effects: &TextEffects, kind: EffectKind) -> Option<bool> {
     effects.states(kind).then(|| {
-        kind == EffectKind::TextFill
-            || effects.get(kind).as_ref().and_then(print).as_deref() != Some("none")
+        kind == EffectKind::TextFill || stated(effects, kind).is_none_or(|(_, text)| text != "none")
     })
 }
 
@@ -221,74 +239,6 @@ pub(crate) fn switches_off(value: &PropValue<'_>) -> bool {
 /// Whether a caller's value holds the internal separator.
 pub(super) fn is_marked(value: &PropValue<'_>) -> bool {
     matches!(value, PropValue::Text(text) if text.contains(MARK))
-}
-
-/// The form Word writes for an effect that is switched off although a style
-/// states it. Text always has a fill, so that one becomes a plain color.
-fn off(kind: EffectKind, color: Option<&direct::Color>) -> Option<Effect> {
-    let black = || Some(Stored::Rgb(RgbColor::new([0; 3])));
-    Some(match kind {
-        EffectKind::Glow => Effect::Glow(Glow {
-            color: black(),
-            radius: Some(0),
-        }),
-        EffectKind::Shadow => Effect::Shadow(Shadow {
-            color: black(),
-            blur_radius: Some(0),
-            distance: Some(0),
-            direction: Some(0),
-            scale_x: Some(0),
-            scale_y: Some(0),
-            skew_x: Some(0),
-            skew_y: Some(0),
-            alignment: Some(RectAlignment::None),
-        }),
-        EffectKind::Reflection => Effect::Reflection(Reflection {
-            blur_radius: Some(0),
-            start_alpha: Some(0),
-            start_position: Some(0),
-            end_alpha: Some(0),
-            end_position: Some(0),
-            distance: Some(0),
-            direction: Some(0),
-            fade_direction: Some(0),
-            scale_x: Some(0),
-            scale_y: Some(0),
-            skew_x: Some(0),
-            skew_y: Some(0),
-            alignment: Some(RectAlignment::None),
-        }),
-        EffectKind::TextOutline => Effect::TextOutline(TextOutline {
-            fill: Some(Fill::NoFill),
-            join: Some(LineJoin::Round),
-            ..outline(0)
-        }),
-        EffectKind::TextFill => {
-            let rgb = match color.map(crate::format::docx::props::word_color) {
-                Some(Value::Color(color)) => match color.base() {
-                    Base::Rgb(rgb) => [rgb.red(), rgb.green(), rgb.blue()],
-                    _ => [0; 3],
-                },
-                _ => [0; 3],
-            };
-            Effect::TextFill(TextFill {
-                fill: Some(Fill::Solid(Some(Stored::Rgb(RgbColor::new(rgb))))),
-            })
-        },
-        _ => return None,
-    })
-}
-
-fn outline(width: u64) -> TextOutline {
-    TextOutline {
-        fill: None,
-        dash: Some(LineDash::Solid),
-        join: None,
-        width: Some(width),
-        cap: Some(LineCap::Flat),
-        compound: Some(CompoundLine::Single),
-        alignment: Some(PenAlignment::Center),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -344,59 +294,35 @@ const LENGTH: (&str, f64, f64) = ("pt", EMU, 1584.0);
 const ANGLE: (&str, f64, f64) = ("deg", DEGREE, 359.99999);
 const SHARE: (&str, f64, f64) = ("%", PERCENT, 100.0);
 
-/// A color to store, with its opacity as a separate number when it has one.
-fn color(text: &str) -> Result<(Stored, Option<u32>)> {
+fn hex(rgb: crate::value::Rgba) -> String {
+    format!("{:02X}{:02X}{:02X}", rgb.red(), rgb.green(), rgb.blue())
+}
+
+fn child(name: &str, attributes: &[(&str, &str)], children: Vec<Element>) -> Element {
+    let attributes = attributes
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+        .collect();
+    Element {
+        name: name.to_owned(),
+        attributes,
+        children,
+    }
+}
+
+/// A color to store without its opacity, which is a number of its own when
+/// the color has one.
+fn color(text: &str) -> Result<(Element, Option<u32>)> {
     let color = Color::parse(text, ColorContext::Drawing).map_err(Error::from)?;
     let mut opacity = None;
-    let mut transforms = Vec::new();
-    for transform in color.transforms() {
-        let value = transform.value();
-        let positive = || {
-            u32::try_from(value)
-                .map_err(|_| invalid(format!("`{}` cannot be negative", transform.kind().name())))
-        };
-        transforms.push(match transform.kind() {
-            TransformKind::Alpha => {
-                opacity = Some(positive()?);
-                continue;
-            },
-            TransformKind::Tint => ColorTransform::Tint(positive()?),
-            TransformKind::Shade => ColorTransform::Shade(positive()?),
-            TransformKind::HueMod => ColorTransform::HueMod(positive()?),
-            TransformKind::SatMod => ColorTransform::SaturationMod(positive()?),
-            TransformKind::SatOff => ColorTransform::SaturationOffset(value),
-            TransformKind::LumMod => ColorTransform::LuminanceMod(positive()?),
-            TransformKind::LumOff => ColorTransform::LuminanceOffset(value),
-            kind => {
-                return Err(Error::new(
-                    Code::UnsupportedProperty,
-                    format!(
-                        "Word text effects have no `{}` color transform",
-                        kind.name()
-                    ),
-                ));
-            },
-        });
-    }
-    let stored = match color.base() {
+    let (name, value) = match color.base() {
         Base::Rgb(rgb) => {
-            if rgb.alpha() != 255 {
+            if !rgb.is_opaque() {
                 opacity = Some((f64::from(rgb.alpha()) * 100_000.0 / 255.0).round() as u32);
             }
-            Stored::Rgb(RgbColor {
-                value: [rgb.red(), rgb.green(), rgb.blue()],
-                transforms,
-            })
+            ("srgbClr", hex(rgb))
         },
-        Base::Scheme(scheme) => {
-            let slot = SLOTS.iter().find(|(_, other)| *other == scheme);
-            Stored::Scheme(SchemeColor {
-                value: slot
-                    .ok_or_else(|| invalid("this theme color is not known to Word"))?
-                    .0,
-                transforms,
-            })
-        },
+        Base::Scheme(scheme) => ("schemeClr", scheme.drawing_token().to_owned()),
         _ => {
             return Err(Error::new(
                 Code::UnsupportedProperty,
@@ -404,34 +330,44 @@ fn color(text: &str) -> Result<(Stored, Option<u32>)> {
             ));
         },
     };
+    let mut stored = child(name, &[("val", &value)], Vec::new());
+    for transform in color.transforms() {
+        let (name, value) = (transform.kind().name(), transform.value());
+        if transform.kind() == TransformKind::Alpha {
+            opacity = Some(value.unsigned_abs());
+        } else if !TRANSFORMS.contains(&name) {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                format!("Word text effects have no `{name}` color transform"),
+            ));
+        } else if value < 0 && !name.ends_with("Off") {
+            return Err(invalid(format!("`{name}` cannot be negative")));
+        } else {
+            let value = value.to_string();
+            stored
+                .children
+                .push(child(name, &[("val", &value)], Vec::new()));
+        }
+    }
     Ok((stored, opacity))
 }
 
+/// The element of a color, or `current` when it already means that color.
 /// Word stores the transparency, in front of the other transforms.
-fn with_opacity(mut color: Stored, opacity: u32) -> Stored {
-    let (Stored::Rgb(RgbColor { transforms, .. }) | Stored::Scheme(SchemeColor { transforms, .. })) =
-        &mut color;
+fn colored(mut color: Element, opacity: u32, current: Option<&Element>) -> Element {
     if opacity < OPAQUE {
-        transforms.insert(0, ColorTransform::Alpha(OPAQUE - opacity));
+        let value = (OPAQUE - opacity).to_string();
+        let alpha = child("alpha", &[("val", &value)], Vec::new());
+        color.children.insert(0, alpha);
     }
-    color
-}
-
-/// `current` when it already means `next`.
-fn keep(current: Option<&Stored>, next: Stored) -> Stored {
     match current {
-        Some(current) if project(current) == project(&next) => current.clone(),
-        _ => next,
+        Some(current) if project(current) == project(&color) => current.clone(),
+        _ => color,
     }
 }
 
 /// The color of a shadow or glow, whose opacity is the field at `index`.
-fn effect_color(
-    fields: &[&str],
-    index: usize,
-    default: f64,
-    current: Option<&Stored>,
-) -> Result<Stored> {
+fn set_color(effect: &mut Element, fields: &[&str], index: usize, default: f64) -> Result<()> {
     let (color, own) = color(fields[0])?;
     let opacity = match own {
         Some(_) if fields.len() > index => {
@@ -442,47 +378,33 @@ fn effect_color(
         Some(opacity) => opacity,
         None => field(fields, index, SHARE, default, "opacity")?,
     };
-    Ok(keep(current, with_opacity(color, opacity)))
+    effect.children = vec![colored(color, opacity, effect.children.first())];
+    Ok(())
 }
 
-fn parse(kind: EffectKind, text: &str, current: Option<&Effect>) -> Result<Effect> {
+fn parse(kind: EffectKind, text: &str, current: Option<&Element>) -> Result<Element> {
     let fields = fields(text);
-    let count = |max: usize, form: &str| {
-        if fields.len() > max || fields.iter().any(|field| field.is_empty()) {
-            return Err(invalid(format!("expected {form} or none")));
-        }
-        Ok(())
+    let (max, form) = match kind {
+        EffectKind::Glow => (3, "color;radius;opacity"),
+        EffectKind::Shadow => (5, "color;blur;angle;distance;opacity"),
+        EffectKind::TextOutline => (4, "width;fill;dash;cap"),
+        _ => (usize::MAX, "a value"),
     };
-    Ok(match kind {
+    if fields.len() > max || fields.iter().any(|field| field.is_empty()) {
+        return Err(invalid(format!("expected {form} or none")));
+    }
+    let mut effect = current.map_or_else(|| element(fresh(kind)), Element::clone);
+    let mut set = |name: &str, value: u32| effect.set(name, value.to_string());
+    match kind {
         EffectKind::Glow => {
-            count(3, "color;radius;opacity")?;
-            let mut glow = match current {
-                Some(Effect::Glow(glow)) => glow.clone(),
-                _ => Glow::default(),
-            };
-            glow.color = Some(effect_color(&fields, 2, 75.0, glow.color.as_ref())?);
-            glow.radius = Some(field(&fields, 1, LENGTH, 8.0, "radius")?.into());
-            Effect::Glow(glow)
+            set("rad", field(&fields, 1, LENGTH, 8.0, "radius")?);
+            set_color(&mut effect, &fields, 2, 75.0)?;
         },
         EffectKind::Shadow => {
-            count(5, "color;blur;angle;distance;opacity")?;
-            let fresh = Shadow {
-                scale_x: Some(100_000),
-                scale_y: Some(100_000),
-                skew_x: Some(0),
-                skew_y: Some(0),
-                alignment: Some(RectAlignment::TopLeft),
-                ..Shadow::default()
-            };
-            let mut shadow = match current {
-                Some(Effect::Shadow(shadow)) if !is_hidden(shadow) => shadow.clone(),
-                _ => fresh,
-            };
-            shadow.color = Some(effect_color(&fields, 4, 40.0, shadow.color.as_ref())?);
-            shadow.blur_radius = Some(field(&fields, 1, LENGTH, 4.0, "blur")?.into());
-            shadow.direction = Some(field(&fields, 2, ANGLE, 45.0, "angle")?);
-            shadow.distance = Some(field(&fields, 3, LENGTH, 3.0, "distance")?.into());
-            Effect::Shadow(shadow)
+            set("blurRad", field(&fields, 1, LENGTH, 4.0, "blur")?);
+            set("dir", field(&fields, 2, ANGLE, 45.0, "angle")?);
+            set("dist", field(&fields, 3, LENGTH, 3.0, "distance")?);
+            set_color(&mut effect, &fields, 4, 40.0)?;
         },
         EffectKind::Reflection => {
             let size = match text.to_ascii_lowercase().as_str() {
@@ -495,97 +417,66 @@ fn parse(kind: EffectKind, text: &str, current: Option<&Effect>) -> Result<Effec
                         invalid("a reflection is tight, half, full, a percentage above 0 or none")
                     })?,
             };
-            let mut reflection = match current {
-                Some(Effect::Reflection(reflection)) if !is_flat(reflection) => reflection.clone(),
-                _ => Reflection {
-                    blur_radius: Some(6_350),
-                    start_alpha: Some(52_000),
-                    start_position: Some(0),
-                    end_alpha: Some(300),
-                    end_position: None,
-                    distance: Some(0),
-                    direction: Some(5_400_000),
-                    fade_direction: Some(5_400_000),
-                    scale_x: Some(100_000),
-                    scale_y: Some(-100_000),
-                    skew_x: Some(0),
-                    skew_y: Some(0),
-                    alignment: Some(RectAlignment::BottomLeft),
-                },
-            };
-            reflection.end_position = Some(size);
-            Effect::Reflection(reflection)
+            set("endPos", size);
         },
         EffectKind::TextOutline => {
-            count(4, "width;fill;dash;cap")?;
-            let width = field(&fields, 0, LENGTH, 0.0, "outline width")?;
-            let mut line = match current {
-                Some(Effect::TextOutline(line)) if !is_unlined(line) => line.clone(),
-                _ => outline(0),
-            };
-            line.width = Some(width.into());
-            line.fill = Some(match fields.get(1) {
-                Some(text) => fill(text, ',', line.fill.as_ref())?,
-                None => Fill::Solid(Some(Stored::Rgb(RgbColor::new([0; 3])))),
-            });
+            set("w", field(&fields, 0, LENGTH, 0.0, "outline width")?);
             let (mut dash, mut cap) = (None, None);
             for text in fields.iter().skip(2) {
-                if let Some(value) = named(&DASHES, text).filter(|_| dash.is_none()) {
+                let mut dashes = DASHES.split(", ");
+                if let Some(value) = dashes.find(|name| name.eq_ignore_ascii_case(text))
+                    && dash.is_none()
+                {
                     dash = Some(value);
-                } else if let Some(value) = named(&CAPS, text).filter(|_| cap.is_none()) {
-                    cap = Some(value);
+                } else if let Some((_, value)) =
+                    (CAPS.iter()).find(|(name, _)| name.eq_ignore_ascii_case(text))
+                    && cap.is_none()
+                {
+                    cap = Some(*value);
                 } else {
                     return Err(invalid(format!(
-                        "`{text}` is not one dash ({}) or one cap ({}) of an outline",
-                        names(&DASHES),
-                        names(&CAPS),
+                        "`{text}` is not one dash ({DASHES}) or one cap (flat, round, square) of \
+                         an outline"
                     )));
                 }
             }
-            let dash = dash.unwrap_or(LineDash::Solid);
-            if line.dash.unwrap_or(LineDash::Solid) != dash {
-                line.dash = Some(dash);
+            let text = fields.get(1).copied().unwrap_or("000000");
+            let old = effect.children.iter().position(is_fill);
+            let fill = fill(text, ',', old.map(|index| &effect.children[index]))?;
+            match old {
+                Some(index) => effect.children[index] = fill,
+                None => effect.children.insert(0, fill),
             }
-            let cap = cap.unwrap_or(LineCap::Flat);
-            if line.cap.unwrap_or(LineCap::Flat) != cap {
-                line.cap = Some(cap);
+            let (dash, cap) = (dash.unwrap_or("solid"), cap.unwrap_or("flat"));
+            match effect.children.iter_mut().find(|c| c.name == "prstDash") {
+                Some(old) => old.set("val", dash.to_owned()),
+                None if dash != "solid" => {
+                    let dash = child("prstDash", &[("val", dash)], Vec::new());
+                    effect.children.insert(1, dash);
+                },
+                None => {},
             }
-            Effect::TextOutline(line)
+            if effect.get("cap").unwrap_or("flat") != cap {
+                effect.set("cap", cap.to_owned());
+            }
         },
-        EffectKind::TextFill => {
-            let current = match current {
-                Some(Effect::TextFill(fill)) => fill.fill.as_ref(),
-                _ => None,
-            };
-            let fill = if text.eq_ignore_ascii_case("noFill") {
-                Fill::NoFill
+        _ => {
+            let legacy = !text.contains(';')
+                && text.contains('-')
+                && Color::parse(text, ColorContext::Drawing).is_err();
+            let separator = if legacy { '-' } else { ';' };
+            effect.children = vec![if text.eq_ignore_ascii_case("noFill") {
+                child("noFill", &[], Vec::new())
             } else {
-                let legacy = !text.contains(';')
-                    && Color::parse(text, ColorContext::Drawing).is_err()
-                    && text.contains('-');
-                fill(text, if legacy { '-' } else { ';' }, current)?
-            };
-            Effect::TextFill(TextFill { fill: Some(fill) })
+                fill(text, separator, effect.children.first())?
+            }];
         },
-        _ => return Err(invalid("this is not a text effect")),
-    })
+    }
+    Ok(effect)
 }
 
-fn named<T: Copy>(names: &[(&str, T)], text: &str) -> Option<T> {
-    let found = names
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(text));
-    found.map(|(_, value)| *value)
-}
-
-fn name_of<T: PartialEq>(names: &[(&'static str, T)], value: &T) -> &'static str {
-    let found = names.iter().find(|(_, other)| other == value);
-    found.map_or("", |(name, _)| name)
-}
-
-fn names<T>(names: &[(&str, T)]) -> String {
-    let names: Vec<_> = names.iter().map(|(name, _)| *name).collect();
-    names.join(", ")
+fn is_fill(element: &Element) -> bool {
+    matches!(element.name.as_str(), "noFill" | "solidFill" | "gradFill")
 }
 
 fn even(index: usize, count: usize) -> u32 {
@@ -593,7 +484,7 @@ fn even(index: usize, count: usize) -> u32 {
 }
 
 /// A color, or the colors of a gradient with its angle or path.
-fn fill(text: &str, separator: char, current: Option<&Fill>) -> Result<Fill> {
+fn fill(text: &str, separator: char, current: Option<&Element>) -> Result<Element> {
     let path = PATHS.iter().find(|(prefix, _)| {
         let head = text.get(..prefix.len());
         head.is_some_and(|head| head.eq_ignore_ascii_case(prefix))
@@ -602,12 +493,10 @@ fn fill(text: &str, separator: char, current: Option<&Fill>) -> Result<Fill> {
     let mut parts = split(body, separator);
     if path.is_none() && parts.len() == 1 {
         let (color, opacity) = color(parts[0])?;
-        let old = match current {
-            Some(Fill::Solid(color)) => color.as_ref(),
-            _ => None,
-        };
-        let color = with_opacity(color, opacity.unwrap_or(OPAQUE));
-        return Ok(Fill::Solid(Some(keep(old, color))));
+        let old = current.filter(|old| old.name == "solidFill");
+        let old = old.and_then(|old| old.children.first());
+        let color = colored(color, opacity.unwrap_or(OPAQUE), old);
+        return Ok(child("solidFill", &[], vec![color]));
     }
     // Six and eight digits are a color.
     let angle = parts.last().filter(|last| {
@@ -631,10 +520,9 @@ fn fill(text: &str, separator: char, current: Option<&Fill>) -> Result<Fill> {
             "Word text gradients hold at most 10 colors",
         ));
     }
-    let old = match current {
-        Some(Fill::Gradient(gradient)) => Some(gradient),
-        _ => None,
-    };
+    let old = current.filter(|old| old.name == "gradFill");
+    let old = |name: &str| old?.children.iter().find(|child| child.name == name);
+    let old_stops = old("gsLst").map_or(&[][..], |list| &list.children);
     let mut stops = Vec::with_capacity(parts.len());
     for (index, part) in parts.iter().enumerate() {
         let (text, position) = match part.split_once('@') {
@@ -646,214 +534,208 @@ fn fill(text: &str, separator: char, current: Option<&Fill>) -> Result<Fill> {
             None => (*part, even(index, parts.len())),
         };
         let (color, opacity) = color(text)?;
-        let color = with_opacity(color, opacity.unwrap_or(OPAQUE));
-        let old = old
-            .and_then(|old| old.stops.get(index))
-            .map(|old| &old.color);
-        stops.push(GradientStop {
-            position,
-            color: keep(old, color),
-        });
+        let old = old_stops.get(index).and_then(|old| old.children.first());
+        let color = colored(color, opacity.unwrap_or(OPAQUE), old);
+        stops.push(child("gs", &[("pos", &position.to_string())], vec![color]));
     }
-    let old = old.and_then(|old| old.shade.as_ref());
-    let shade = match (path, old) {
-        (None, old) => Shade::Linear {
-            angle: Some(angle.unwrap_or(0) % (360 * 60_000)),
-            scaled: match old {
-                Some(Shade::Linear { scaled, .. }) => *scaled,
-                _ => Some(false),
+    let shade = match path {
+        None => {
+            let angle = (angle.unwrap_or(0) % (360 * 60_000)).to_string();
+            let mut line = old("lin").map_or_else(
+                || child("lin", &[("ang", ""), ("scaled", "0")], Vec::new()),
+                Element::clone,
+            );
+            line.set("ang", angle);
+            line
+        },
+        Some((_, kind)) => match old("path") {
+            Some(old) if old.get("path") == Some(kind) => old.clone(),
+            _ => {
+                let center = ["l", "t", "r", "b"].map(|side| (side, "50000"));
+                let center = child("fillToRect", &center, Vec::new());
+                child("path", &[("path", kind)], vec![center])
             },
         },
-        (Some((_, kind)), Some(old @ Shade::Path { path, .. })) if *path == Some(*kind) => {
-            old.clone()
-        },
-        (Some((_, kind)), _) => Shade::Path {
-            path: Some(*kind),
-            fill_to: Some(CENTER),
-        },
     };
-    Ok(Fill::Gradient(Gradient {
-        stops,
-        shade: Some(shade),
-    }))
+    let stops = child("gsLst", &[], stops);
+    Ok(child("gradFill", &[], vec![stops, shade]))
 }
-
-const CENTER: RelativeRect = {
-    let mut rect = RelativeRect {
-        left: None,
-        top: None,
-        right: None,
-        bottom: None,
-    };
-    rect.left = Some(50_000);
-    rect.top = Some(50_000);
-    rect.right = Some(50_000);
-    rect.bottom = Some(50_000);
-    rect
-};
 
 // ---------------------------------------------------------------------------
 // Printing stored effects
 // ---------------------------------------------------------------------------
 
+/// A number the element states, `0` without one, `None` when it is not one.
+fn stored(element: &Element, name: &str) -> Option<u32> {
+    element.get(name).map_or(Some(0), |text| text.parse().ok())
+}
+
 /// The color without its transparency, and its opacity.
-fn project(color: &Stored) -> (Color, u32) {
-    let (mut result, transforms) = match color {
-        Stored::Rgb(rgb) => {
-            let [red, green, blue] = rgb.value;
-            (Color::rgb(red, green, blue), &rgb.transforms)
-        },
-        Stored::Scheme(scheme) => {
-            let slot = SLOTS.iter().find(|(slot, _)| *slot == scheme.value);
-            let scheme_color = slot.map_or(Scheme::Text1, |(_, scheme)| *scheme);
-            (Color::scheme(scheme_color), &scheme.transforms)
-        },
+fn project(color: &Element) -> Option<(String, u32)> {
+    let value = color.get("val")?;
+    let scheme = color.name == "schemeClr";
+    let mut text = if scheme {
+        value.to_owned()
+    } else {
+        format!("#{value}")
     };
     let mut opacity = OPAQUE;
-    for transform in transforms {
-        let (kind, value) = match *transform {
-            ColorTransform::Alpha(value) => {
-                opacity = OPAQUE.saturating_sub(value);
-                continue;
-            },
-            ColorTransform::Tint(value) => (TransformKind::Tint, i64::from(value)),
-            ColorTransform::Shade(value) => (TransformKind::Shade, value.into()),
-            ColorTransform::HueMod(value) => (TransformKind::HueMod, value.into()),
-            ColorTransform::SaturationMod(value) => (TransformKind::SatMod, value.into()),
-            ColorTransform::SaturationOffset(value) => (TransformKind::SatOff, value.into()),
-            ColorTransform::LuminanceMod(value) => (TransformKind::LumMod, value.into()),
-            ColorTransform::LuminanceOffset(value) => (TransformKind::LumOff, value.into()),
+    for transform in &color.children {
+        let value = transform.get("val")?;
+        match transform.name.as_str() {
+            "alpha" => opacity = OPAQUE.saturating_sub(value.parse().ok()?),
             // The value has no word for an absolute saturation or luminance.
-            ColorTransform::Saturation(_) | ColorTransform::Luminance(_) => continue,
-        };
-        let transform = i32::try_from(value)
-            .ok()
-            .and_then(|value| Transform::new(kind, value));
-        if let Some(next) = transform.and_then(|transform| result.with_transform(transform)) {
-            result = next;
+            "sat" | "lum" => {},
+            name if TRANSFORMS.contains(&name) => {
+                for part in ["+", name, "=", value] {
+                    text.push_str(part);
+                }
+            },
+            _ => return None,
         }
     }
-    (result, opacity)
+    let known = match color.name.as_str() {
+        "srgbClr" => value.len() == 6,
+        _ => scheme,
+    };
+    let color = Color::parse(&text, ColorContext::Drawing).ok()?;
+    let known = known && matches!(color.base(), Base::Scheme(_)) == scheme;
+    known.then(|| (color.to_string(), opacity))
 }
 
 /// `value / scale` with the digits that read back as `value`.
-fn decimal(value: impl Into<u64>, scale: f64) -> f64 {
-    let exact = value.into() as f64 / scale;
+fn decimal(value: u32, scale: f64) -> String {
+    let exact = f64::from(value) / scale;
     let short = (exact * 100.0).round() / 100.0;
-    if (short * scale).round() == (exact * scale).round() {
+    let short = if (short * scale).round() == f64::from(value) {
         short
     } else {
         (exact * 1e6).round() / 1e6
-    }
+    };
+    short.to_string()
 }
 
-fn percentage(value: u32) -> f64 {
-    f64::from(value) / PERCENT
-}
-
-fn color_text(color: Option<&Stored>) -> String {
+fn color_text(color: Option<&Element>) -> Option<String> {
     let Some(color) = color else {
-        return "#000000".into();
+        return Some("#000000".into());
     };
-    let (color, opacity) = project(color);
-    let alpha = i32::try_from(opacity)
-        .ok()
-        .filter(|_| opacity < OPAQUE)
-        .and_then(|value| Transform::new(TransformKind::Alpha, value));
-    match alpha {
-        Some(alpha) => format!("{color}+{alpha}"),
-        None => color.to_string(),
+    let (mut text, opacity) = project(color)?;
+    if opacity < OPAQUE {
+        text.push_str("+alpha");
+        if opacity % 1_000 == 0 {
+            text.push_str(&(opacity / 1_000).to_string());
+        } else {
+            text.push('=');
+            text.push_str(&opacity.to_string());
+        }
     }
+    Some(text)
 }
 
-fn fill_text(fill: &Fill, separator: char) -> String {
-    let gradient = match fill {
-        Fill::NoFill => return "noFill".into(),
-        Fill::Solid(color) => return color_text(color.as_ref()),
-        Fill::Gradient(gradient) => gradient,
-    };
-    let mut text = String::new();
-    if let Some(Shade::Path { path, .. }) = &gradient.shade {
-        text.push_str(name_of(&PATHS, &path.unwrap_or(PathKind::Shape)));
+fn fill_text(fill: &Element, separator: char) -> Option<String> {
+    match fill.name.as_str() {
+        "noFill" => return Some("noFill".into()),
+        "solidFill" => return color_text(fill.children.first()),
+        "gradFill" => {},
+        _ => return None,
     }
-    let count = gradient.stops.len();
-    let spaced = (gradient.stops.iter().enumerate())
-        .all(|(index, stop)| count > 1 && stop.position == even(index, count));
-    for (index, stop) in gradient.stops.iter().enumerate() {
+    let part = |name: &str| fill.children.iter().find(|child| child.name == name);
+    let mut text = String::new();
+    if let Some(path) = part("path") {
+        let kind = path.get("path").unwrap_or("shape");
+        text.push_str(PATHS.iter().find(|(_, stored)| *stored == kind)?.0);
+    }
+    let stops = &part("gsLst")?.children;
+    let mut positions = Vec::with_capacity(stops.len());
+    for stop in stops {
+        positions.push(stored(stop, "pos")?);
+    }
+    let count = positions.len();
+    if count < 2 {
+        return None;
+    }
+    let mut numbered = positions.iter().enumerate();
+    let spaced = numbered.all(|(index, position)| *position == even(index, count));
+    for (index, stop) in stops.iter().enumerate() {
         if index > 0 {
             text.push(separator);
         }
-        text.push_str(&color_text(Some(&stop.color)));
+        text.push_str(&color_text(stop.children.first())?);
         if !spaced {
-            let _ = write!(text, "@{}", percentage(stop.position));
+            text.push('@');
+            text.push_str(&decimal(positions[index], PERCENT));
         }
     }
-    match &gradient.shade {
-        Some(Shade::Path { .. }) => {},
-        Some(Shade::Linear { angle, .. }) => {
-            let _ = write!(text, "{separator}{}", decimal(angle.unwrap_or(0), DEGREE));
-        },
-        None => {
-            let _ = write!(text, "{separator}0");
-        },
+    if part("path").is_none() {
+        let angle = part("lin").map_or(Some(0), |line| stored(line, "ang"))?;
+        text.push(separator);
+        text.push_str(&decimal(angle, DEGREE));
     }
-    text
+    Some(text)
 }
 
-fn is_hidden(shadow: &Shadow) -> bool {
-    shadow.scale_x == Some(0) && shadow.scale_y == Some(0)
-}
-
-fn is_flat(reflection: &Reflection) -> bool {
-    reflection.start_alpha.unwrap_or(0) == 0 && reflection.end_position.unwrap_or(0) == 0
-}
-
-fn is_unlined(line: &TextOutline) -> bool {
-    matches!(line.fill, None | Some(Fill::NoFill))
-}
-
-fn print(effect: &Effect) -> Option<String> {
-    let points = |value: Option<u64>| decimal(value.unwrap_or(0), EMU);
-    Some(match effect {
-        Effect::Glow(glow) if glow.radius.unwrap_or(0) == 0 => "none".into(),
-        Effect::Glow(glow) => {
-            let (color, opacity) = project(glow.color.as_ref()?);
-            format!("{color};{};{}", points(glow.radius), percentage(opacity))
+/// The value of an effect, `None` when it holds something without a value.
+fn print(kind: EffectKind, effect: &Element) -> Option<String> {
+    let number = |name: &str, scale: f64| Some(decimal(stored(effect, name)?, scale));
+    let is_zero = |name: &str| effect.get(name).is_none_or(|value| value == "0");
+    let none = || Some("none".to_owned());
+    let mut parts = Vec::with_capacity(5);
+    match kind {
+        EffectKind::Glow | EffectKind::Shadow => {
+            let glow = kind == EffectKind::Glow;
+            let hidden = |name: &str| effect.get(name) == Some("0");
+            if glow && is_zero("rad") || !glow && hidden("sx") && hidden("sy") {
+                return none();
+            }
+            let (color, opacity) = project(effect.children.first()?)?;
+            parts.push(color);
+            if glow {
+                parts.push(number("rad", EMU)?);
+            } else {
+                parts.push(number("blurRad", EMU)?);
+                parts.push(number("dir", DEGREE)?);
+                parts.push(number("dist", EMU)?);
+            }
+            parts.push(decimal(opacity, PERCENT));
         },
-        Effect::Shadow(shadow) if is_hidden(shadow) => "none".into(),
-        Effect::Shadow(shadow) => {
-            let (color, opacity) = project(shadow.color.as_ref()?);
-            format!(
-                "{color};{};{};{};{}",
-                points(shadow.blur_radius),
-                decimal(shadow.direction.unwrap_or(0), DEGREE),
-                points(shadow.distance),
-                percentage(opacity)
-            )
-        },
-        Effect::Reflection(reflection) if is_flat(reflection) => "none".into(),
-        Effect::Reflection(reflection) => match reflection.end_position.unwrap_or(0) {
+        EffectKind::Reflection if is_zero("stA") && is_zero("endPos") => return none(),
+        EffectKind::Reflection => parts.push(match stored(effect, "endPos")? {
             55_000 => "tight".into(),
             90_000 => "half".into(),
             100_000 => "full".into(),
-            size => percentage(size).to_string(),
-        },
-        Effect::TextOutline(line) if is_unlined(line) => "none".into(),
-        Effect::TextOutline(line) => {
-            let fill = fill_text(line.fill.as_ref()?, ',');
-            let mut text = format!("{}pt;{fill}", points(line.width));
-            if let Some(dash) = line.dash.filter(|dash| *dash != LineDash::Solid) {
-                let _ = write!(text, ";{}", name_of(&DASHES, &dash));
+            size => decimal(size, PERCENT),
+        }),
+        EffectKind::TextOutline => {
+            let fill = match effect.children.iter().find(|child| is_fill(child)) {
+                Some(fill) if fill.name != "noFill" => fill,
+                _ => return none(),
+            };
+            parts.push(number("w", EMU)? + "pt");
+            parts.push(fill_text(fill, ',')?);
+            let dash = effect.children.iter().find(|c| c.name == "prstDash");
+            let dash = dash.and_then(|dash| dash.get("val")).unwrap_or("solid");
+            if !DASHES.split(", ").any(|name| name == dash) {
+                return None;
             }
-            if let Some(cap) = line.cap.filter(|cap| *cap != LineCap::Flat) {
-                let _ = write!(text, ";{}", name_of(&CAPS, &cap));
+            if dash != "solid" {
+                parts.push(dash.to_owned());
             }
-            text
+            let cap = effect.get("cap").unwrap_or("flat");
+            let (name, _) = CAPS.iter().find(|(_, stored)| *stored == cap)?;
+            if *name != "flat" {
+                parts.push((*name).to_owned());
+            }
         },
-        Effect::TextFill(TextFill { fill: Some(fill) }) => fill_text(fill, ';'),
-        Effect::TextFill(_) => "#000000".into(),
-        _ => return None,
-    })
+        _ => return fill_text_of(effect),
+    }
+    Some(parts.join(";"))
+}
+
+fn fill_text_of(effect: &Element) -> Option<String> {
+    match effect.children.first() {
+        Some(fill) => fill_text(fill, ';'),
+        None => Some("#000000".into()),
+    }
 }
 
 #[cfg(test)]

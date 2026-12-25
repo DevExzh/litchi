@@ -109,3 +109,35 @@ fn a_property_edit_keeps_the_bytes_of_effects_and_the_mark_has_its_own() {
     let output = String::from_utf8(output.unwrap()).unwrap();
     assert!(output.contains(&format!("<w:b/>{SHADOW}<w14:textFill><w14:solidFill>")));
 }
+
+#[test]
+fn an_element_is_read_by_its_local_names_and_written_with_the_usual_prefix() {
+    let raw = SHADOW.replace("w14:", "x:");
+    let element = EffectElement::parse(&raw).unwrap();
+    assert_eq!(element, EffectElement::parse(SHADOW).unwrap());
+    assert_eq!(element.children[0].children[0].get("val"), Some("60000"));
+    let mut effects = TextEffects::default();
+    effects.set_element(&element).unwrap();
+    assert_eq!(effects.element(EffectKind::Shadow), Some(element.clone()));
+    let xml = effects.raw(EffectKind::Shadow).unwrap();
+    assert_eq!(xml.replacen(DECLARATION, "", 1), SHADOW);
+    let mut other = element.clone();
+    other.set("bad name", String::new());
+    assert!(effects.set_element(&other).is_err());
+    other = element;
+    other.name = "ligatures".into();
+    assert!(effects.set_element(&other).is_err());
+    let deep = "<glow>".repeat(65) + &"</glow>".repeat(65);
+    for bad in [
+        "",
+        "<glow>",
+        "<glow>text</glow>",
+        "<glow a='1' a='2'/>",
+        "<w14:glow rad='1'/>",
+        "<w14:glow><a:srgbClr/></w14:glow>",
+        "<?xml version='1.0'?><glow/>",
+        &deep,
+    ] {
+        assert_eq!(EffectElement::parse(bad), None, "{bad}");
+    }
+}
