@@ -485,7 +485,7 @@ fn validate_text(value: &str, name: &str, allow_empty: bool, limit: usize) -> Re
     Ok(())
 }
 
-fn write_marker(output: &mut String, marker: &Definition, standalone: bool) {
+pub(super) fn write_marker(output: &mut String, marker: &Definition, standalone: bool) {
     output.push_str("<draw:marker");
     if standalone {
         output.push_str(
