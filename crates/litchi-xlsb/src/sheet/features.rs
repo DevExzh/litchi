@@ -85,6 +85,7 @@ pub struct Features {
 }
 
 /// Record what a unit after the cell table says about the kinds of content.
+#[inline(never)]
 fn note_content(kind: crate::raw::Kind, content: &mut litchi_sheet::content::Content) {
     use crate::raw::kind;
     let flag = match kind {
@@ -238,10 +239,14 @@ pub(crate) fn read(
             }
         }
         content.page |= fit == Some(true);
-        let related = |kind| relationships.iter().any(|rel| rel.reltype() == kind);
-        use litchi_opc::constants::relationship_type as rt;
-        content.notes = related(rt::COMMENTS) || related(rt::STRICT_COMMENTS);
-        content.threads = related(rt::THREADED_COMMENTS);
+        for rel in relationships.iter() {
+            use litchi_opc::constants::relationship_type as rt;
+            match rel.reltype() {
+                rt::COMMENTS | rt::STRICT_COMMENTS => content.notes = true,
+                rt::THREADED_COMMENTS => content.threads = true,
+                _ => {},
+            }
+        }
         if let Some(view) = &view {
             content.panes = view.pane.is_some();
             content.view = !view.display.grid_lines

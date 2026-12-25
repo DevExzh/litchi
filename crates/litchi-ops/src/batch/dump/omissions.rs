@@ -85,14 +85,14 @@ pub(super) fn xls_names(out: &mut Out, book: &crate::format::xls::Xls) {
             matches!(name.kind, litchi_xls::DefinedNameKind::User)
         };
         let all = reader.defined_names().iter().filter(user);
-        names(out, all.map(|name| name.name.as_str()));
+        names(out, &mut all.map(|name| name.name.as_str()));
     }
 }
 
 /// Warn about defined names, print areas and print titles, which belong to
 /// the workbook. Names that start with `_xl` are Excel's own, and the dump
 /// writes the filter that `_FilterDatabase` belongs to.
-pub(super) fn names<'n>(out: &mut Out, names: impl Iterator<Item = &'n str>) {
+pub(super) fn names(out: &mut Out, names: &mut dyn Iterator<Item = &str>) {
     let (mut user, mut area, mut titles) = (false, false, false);
     for name in names {
         // XLSB stores its built-in names without the prefix.
@@ -105,8 +105,6 @@ pub(super) fn names<'n>(out: &mut Out, names: impl Iterator<Item = &'n str>) {
             user |= !name.starts_with("_xl");
         }
     }
-    // An XLSX dump reports its print titles with the workbook settings.
-    titles &= out.format != FileFormat::Xlsx;
     for (present, what) in [
         (user, "defined names"),
         (area, "print areas"),

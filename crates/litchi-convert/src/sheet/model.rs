@@ -130,20 +130,13 @@ pub(crate) fn spans<'a>(
 pub(crate) fn place_notes(
     sheet: &mut Sheet,
     index: usize,
-    boxes: Vec<litchi_xlsx::authoring::NoteBox>,
+    boxes: litchi_xlsx::authoring::NoteBoxes,
     objects: &mut litchi_xlsx::authoring::ObjectParts,
 ) {
-    let boxes: std::collections::HashMap<_, _> = boxes
-        .into_iter()
-        .map(|note| ((note.row, note.column), note))
-        .collect();
     for comment in &mut sheet.comments {
-        let Some(note) = boxes.get(&(comment.row, comment.column)) else {
-            continue;
-        };
-        comment.visible = note.visible;
-        if let Some(anchor) = note.anchor {
-            objects.set_note_anchor(index, comment.row, comment.column, anchor);
+        if let Some(note) = boxes.get(&(comment.row, comment.column)) {
+            comment.visible = note.visible;
         }
     }
+    objects.set_note_boxes(index, boxes);
 }

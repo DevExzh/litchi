@@ -2148,7 +2148,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         if let File::Xlsb(book) = file {
             // Unreadable names must not stop a dump that has no use for them.
             let names = book.defined_names().unwrap_or_default();
-            omissions::names(out, names.iter().map(String::as_str));
+            omissions::names(out, &mut names.iter().map(String::as_str));
         }
         std::mem::take(&mut out.xlsb_styles).emit(out);
         std::mem::take(&mut out.xlsb_charts).emit(out);
@@ -2172,13 +2172,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
         let mut settings = Props::new();
         let workbook = root.as_xlsx().ok_or_else(|| refused(file))?;
         let (properties, palette) = workbook.workbook_dump_props()?;
-        omissions::names(out, workbook.dump_names());
-        if workbook.dump_omits_print_titles() {
-            out.warnings.push(Error::new(
-                Code::UnsupportedProperty,
-                "dump skipped XLSX print titles",
-            ));
-        }
+        omissions::names(out, &mut workbook.dump_names());
         let mut calculation = Props::new();
         let defaults = litchi_xlsx::calculation_properties::Properties::new();
         for prop in properties {

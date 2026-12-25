@@ -48,7 +48,6 @@ pub(crate) fn new_chart(
     let mut edits = ChartEdit::default();
     let mut range_series: Vec<(usize, String, &'static str)> = Vec::new();
     let mut numbers: Vec<usize> = Vec::new();
-    let mut named = Vec::new();
     for (key, value) in shared::defaults::type_first(given) {
         let (index, entry) = table
             .resolve(key.as_str())
@@ -130,9 +129,6 @@ pub(crate) fn new_chart(
                     staged.add(value.len(), entry.spec.name)?;
                     if field != shared::SeriesField::Color {
                         numbers.push(number);
-                    }
-                    if field == shared::SeriesField::Name {
-                        named.push(number);
                     }
                     if field == shared::SeriesField::Values && shared::is_range_reference(&value) {
                         range_series.push((number, value, entry.spec.name));
@@ -218,14 +214,8 @@ pub(crate) fn new_chart(
     }
     if let Some((binding, headers)) = binding {
         spec = spec.with_binding(binding).with_shared_x();
-        for (index, (header, reference)) in headers.into_iter().enumerate() {
-            // A name given with the command stays a literal.
-            if !named.contains(&(index + 1))
-                && let Some(reference) = reference
-                && spec.series().get(index).is_some_and(|s| s.name == header)
-            {
-                spec = spec.with_series_name_reference(index, reference);
-            }
+        for (index, reference) in headers {
+            spec = spec.with_series_name_reference(index, reference);
         }
         spec.validate().map_err(|error| {
             Error::new(Code::InvalidValue, error.to_string()).with_property_wire("dataRange")

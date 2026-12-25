@@ -706,10 +706,9 @@ impl Builder {
                     }
                 }
 
-                let comments_part = if worksheet.comments().is_empty() {
-                    worksheet.legacy_drawing_rel_id = None;
-                    None
-                } else {
+                let mut related_parts = Vec::new();
+                worksheet.legacy_drawing_rel_id = None;
+                if !worksheet.comments().is_empty() {
                     let comments_name = format!("comments{}.bin", i + 1);
                     sheet_part.relate_to(&format!("../{comments_name}"), rel::COMMENTS);
                     let mut comments_data = Vec::new();
@@ -721,13 +720,14 @@ impl Builder {
                     let vml_name = format!("drawings/vmlDrawing{}.vml", i + 1);
                     worksheet.legacy_drawing_rel_id =
                         Some(sheet_part.relate_to(&format!("../{vml_name}"), rel::VML_DRAWING));
-                    let vml = vml::notes_drawing(worksheet.comments().iter().map(|note| {
-                        let mut shape = vml::NoteBox::new(note.row, note.col);
-                        shape.visible = note.visible;
-                        shape.anchor = worksheet.note_anchors.get(&(note.row, note.col)).copied();
-                        shape
-                    }));
-                    Some([
+                    let vml = vml::notes_drawing(
+                        &mut worksheet
+                            .comments()
+                            .iter()
+                            .map(|c| (c.row, c.col, c.visible)),
+                        worksheet.note_boxes.as_deref(),
+                    );
+                    related_parts.extend([
                         BlobPart::new(
                             PackURI::new(format!("/xl/{comments_name}"))?,
                             "application/vnd.ms-excel.comments".to_string(),
@@ -738,19 +738,18 @@ impl Builder {
                             ct::OFC_VML_DRAWING.to_string(),
                             vml.into_bytes(),
                         ),
-                    ])
-                };
+                    ]);
+                }
 
                 // Structured tables: one part per table, related from the
                 // worksheet so the BrtListPart records can carry valid rIds.
-                let mut table_parts = Vec::new();
                 if !worksheet.tables().is_empty() {
                     let mut rel_ids = Vec::with_capacity(worksheet.tables().len());
                     for table_ordinal in 0..worksheet.tables().len() {
                         let table_name = format!("tables/table{next_table_index}.bin");
                         next_table_index += 1;
                         rel_ids.push(sheet_part.relate_to(&format!("../{table_name}"), rel::TABLE));
-                        table_parts.push(BlobPart::new(
+                        related_parts.push(BlobPart::new(
                             PackURI::new(format!("/xl/{table_name}"))?,
                             "application/vnd.ms-excel.table".to_string(),
                             std::mem::take(
@@ -923,10 +922,7 @@ impl Builder {
 
                 package.add_part(Box::new(sheet_part));
                 package.add_part(Box::new(binary_index_part));
-                for part in comments_part.into_iter().flatten() {
-                    package.add_part(Box::new(part));
-                }
-                for part in table_parts {
+                for part in related_parts {
                     package.add_part(Box::new(part));
                 }
                 if let Some(part) = single_cell_part {

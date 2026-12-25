@@ -110,7 +110,7 @@ fn validation_of(v: &dv::Validation) -> Option<Validation> {
 fn conditional_of(
     group: &cf::Formatting,
     rule: &cf::Rule,
-    styles: &Styles,
+    styles: &[(Dxf, bool)],
 ) -> Option<(ConditionalFormat, bool)> {
     if group.pivot_only
         || rule.extension14.is_some()
@@ -161,34 +161,28 @@ fn conditional_of(
 }
 
 /// Differential formats with whether the model lacks a part of each.
-type Styles = Vec<(Dxf, bool)>;
+pub(super) type Styles = Vec<(Dxf, bool)>;
 
-/// The differential formats of a workbook, read when its first conditional
-/// format needs them.
-pub(super) fn differentials(book: &litchi_xlsb::Workbook) -> Styles {
-    use crate::sheet::xls::binary_styles::model;
-    let partial = book
-        .partial_differential_formats()
-        .unwrap_or_default()
-        .into_iter()
-        .collect::<HashSet<_>>();
-    let styles = book.differential_formats().unwrap_or_default();
-    styles
-        .iter()
-        .enumerate()
-        .map(|(id, style)| {
-            let lacking = style.size.is_some() || style.name.is_some();
-            (model(style), lacking || partial.contains(&id))
-        })
-        .collect()
+fn differentials(book: &litchi_xlsb::Workbook) -> Styles {
+    let (styles, partial) = book.differential_formats_with_gaps().unwrap_or_default();
+    let mut out = Styles::new();
+    for style in styles {
+        let lacking = style.size.is_some()
+            || style.name.is_some()
+            || partial.binary_search(&out.len()).is_ok();
+        out.push((crate::sheet::xls::binary_styles::model(&style), lacking));
+    }
+    out
 }
 
+/// `styles` holds the differential formats of the workbook once a
+/// conditional format has needed them.
 pub(super) fn read(
     source: &litchi_xlsb::sheet::Worksheet,
     sheet: usize,
     target: &mut Sheet,
     objects: Option<&mut litchi_xlsx::authoring::ObjectParts>,
-    styles: impl FnOnce() -> Styles,
+    (book, styles): (&litchi_xlsb::Workbook, &mut Option<Styles>),
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let mut validations = Vec::new();
@@ -212,17 +206,16 @@ pub(super) fn read(
         }
     }
     rules.sort_by_key(|(_, _, v)| v.priority);
-    let styles = if rules.iter().any(|(_, _, rule)| rule.dxf_id.is_some()) {
-        styles()
-    } else {
-        Styles::new()
-    };
+    if styles.is_none() && rules.iter().any(|(_, _, rule)| rule.dxf_id.is_some()) {
+        *styles = Some(differentials(book));
+    }
+    let styles = styles.as_deref().unwrap_or_default();
     let mut objects = objects;
     let mut formats = Vec::new();
     for (index, g, v) in rules {
         let category = Category::ConditionalFormatting;
         let location = Location::SheetObject { sheet, index };
-        let lossy = if let Some((format, lossy)) = conditional_of(g, v, &styles) {
+        let lossy = if let Some((format, lossy)) = conditional_of(g, v, styles) {
             formats.push(index);
             target.conditional_formats.push(format);
             lossy
@@ -325,6 +318,13 @@ fn add_validation(target: &mut litchi_xlsb::builder::Worksheet, out: dv::Validat
     true
 }
 
+/// Whether the leaf writer takes the group.
+#[inline(never)]
+pub(super) fn writable(group: &cf::Formatting) -> bool {
+    let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
+    cf::write_conditional_formattings(&mut sink, std::slice::from_ref(group)).is_ok()
+}
+
 pub(super) fn write(
     source: &Sheet,
     sheet: usize,
@@ -405,8 +405,9 @@ pub(super) fn write(
             }
             let mut out = cf::Formatting::new(v.ranges.iter().map(Range::text).collect());
             out.rules.push(rule);
-            let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
-            cf::write_conditional_formattings(&mut sink, std::slice::from_ref(&out)).ok()?;
+            if !writable(&out) {
+                return None;
+            }
             if v.style != Dxf::default() {
                 let (style, partial) = crate::sheet::xls::binary_styles::style(&v.style);
                 // A source that has not compared its styles with the model may

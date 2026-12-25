@@ -3,7 +3,7 @@
 
 use litchi_convert::{Options, convert};
 use litchi_core::FileFormat;
-use litchi_xlsx::authoring::{NoteBox, note_boxes};
+use litchi_xlsx::authoring::{NoteBoxes, note_boxes};
 use std::path::Path;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -16,7 +16,7 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 /// The boxes of each worksheet of an XLSX or XLSB package, in part order.
-fn boxes(bytes: &[u8]) -> Vec<Vec<NoteBox>> {
+fn boxes(bytes: &[u8]) -> Vec<NoteBoxes> {
     let package = litchi_opc::OpcPackage::from_vec(bytes.to_vec(), Default::default()).unwrap();
     let mut names: Vec<_> = package
         .iter_parts()
@@ -46,20 +46,14 @@ fn xlsx_and_xlsb_keep_the_box_of_every_note() {
         "poi/test-data/spreadsheet/testVarious.xlsb",
     ] {
         let source = fixture(name);
-        let mut expected = boxes(&source);
+        let expected = boxes(&source);
         assert!(expected.iter().any(|sheet| !sheet.is_empty()), "{name}");
-        for sheet in &mut expected {
-            sheet.sort_by_key(|note| (note.row, note.column));
-        }
         for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
             if name.ends_with("xlsx") == (format == FileFormat::Xlsx) {
                 continue;
             }
             let converted = to(&source, format);
-            let mut found = boxes(&converted);
-            for sheet in &mut found {
-                sheet.sort_by_key(|note| (note.row, note.column));
-            }
+            let found = boxes(&converted);
             assert_eq!(found, expected, "{name} to {format:?}");
         }
     }
@@ -74,11 +68,10 @@ fn xls_keeps_which_notes_are_shown() {
             .collect()
     };
     let source = fixture("ooxml/xlsx/SimpleWithComments.xlsx");
-    let mut expected: Vec<_> = boxes(&source)[0]
+    let expected: Vec<_> = boxes(&source)[0]
         .iter()
-        .map(|note| (note.row, note.column, note.visible))
+        .map(|((row, column), note)| (*row, *column, note.visible))
         .collect();
-    expected.sort_unstable();
     assert!(expected.iter().any(|note| note.2) && expected.iter().any(|note| !note.2));
     let xls = to(&source, FileFormat::Xls);
     let package = litchi_xls::Package::from_bytes(&xls).unwrap();
@@ -92,7 +85,7 @@ fn xls_keeps_which_notes_are_shown() {
     for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
         let mut found: Vec<_> = boxes(&to(&xls, format))[0]
             .iter()
-            .map(|note| (note.row, note.column, note.visible))
+            .map(|((row, column), note)| (*row, *column, note.visible))
             .collect();
         found.sort_unstable();
         assert_eq!(found, expected, "{format:?}");

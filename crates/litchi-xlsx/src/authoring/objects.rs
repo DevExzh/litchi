@@ -41,7 +41,7 @@ pub(super) struct SheetObjects {
     pub(super) drawings: Vec<Drawing>,
     pub(super) code_name: Option<String>,
     pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
-    pub(super) note_boxes: BTreeMap<(u32, u32), [u32; 8]>,
+    pub(super) note_boxes: Option<Arc<super::NoteBoxes>>,
 }
 
 pub(super) enum Format<'a> {
@@ -193,26 +193,16 @@ impl ObjectParts {
         self.sheets.get(&sheet)?.first_page
     }
 
-    /// Place the box of the note on a zero-based cell; without a place the
-    /// note gets Excel's default box beside its cell.
-    pub fn set_note_anchor(&mut self, sheet: usize, row: u32, column: u32, anchor: [u32; 8]) {
-        self.sheets
-            .entry(sheet)
-            .or_default()
-            .note_boxes
-            .insert((row, column), anchor);
+    /// Place the boxes of the sheet's notes; a note without a place gets
+    /// Excel's default box beside its cell.
+    pub fn set_note_boxes(&mut self, sheet: usize, boxes: super::NoteBoxes) {
+        self.sheets.entry(sheet).or_default().note_boxes = Some(boxes.into());
     }
 
-    /// The place given to the note on a zero-based cell: left column and
-    /// pixel offset, top row and offset, right column and offset, bottom row
-    /// and offset.
+    /// The boxes given to the notes of a sheet.
     #[must_use]
-    pub fn note_anchor(&self, sheet: usize, row: u32, column: u32) -> Option<[u32; 8]> {
-        self.sheets
-            .get(&sheet)?
-            .note_boxes
-            .get(&(row, column))
-            .copied()
+    pub fn note_boxes(&self, sheet: usize) -> Option<&Arc<super::NoteBoxes>> {
+        self.sheets.get(&sheet)?.note_boxes.as_ref()
     }
 
     /// Render a cell formula now so its expression tree can be dropped.

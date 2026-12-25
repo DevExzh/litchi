@@ -107,11 +107,6 @@ impl super::Node<'_> {
         Some(totals)
     }
 
-    pub(crate) fn dump_omits_print_titles(&self) -> bool {
-        self.dump_names()
-            .any(|name| name.eq_ignore_ascii_case("_xlnm.Print_Titles"))
-    }
-
     /// The defined names of the workbook, built-in ones included.
     pub(crate) fn dump_names(&self) -> impl Iterator<Item = &str> {
         super::defined_names(self.file())

@@ -445,8 +445,8 @@ fn property_streams(
 struct SheetFeatures {
     validations: Vec<feature::Validation>,
     formats: Vec<feature::Format>,
-    /// Positions of the notes whose box is always shown.
-    shown_notes: std::collections::BTreeSet<usize>,
+    /// Whether the box of each note is always shown.
+    shown_notes: Vec<bool>,
 }
 
 fn area(range: &Range) -> Area {
@@ -1243,9 +1243,9 @@ impl<'a> Writer<'a> {
         let mut out = Vec::new();
         for (index, sheet) in book.sheets.iter().enumerate() {
             let mut features = SheetFeatures::default();
-            features
-                .shown_notes
-                .extend((0..sheet.notes.len()).filter(|note| (self.shown_note)(index, *note)));
+            for note in 0..sheet.notes.len() {
+                features.shown_notes.push((self.shown_note)(index, note));
+            }
             self.links.current_sheet = Some(index);
             for (rule_index, validation) in sheet.validations.iter().enumerate() {
                 let list = validation.kind == ValidationKind::List
@@ -1422,7 +1422,7 @@ impl Prepared {
                         let author: String = note.author.chars().take(54).collect();
                         let shown = features
                             .get(index)
-                            .is_some_and(|sheet| sheet.shown_notes.contains(&position));
+                            .is_some_and(|sheet| sheet.shown_notes.get(position) == Some(&true));
                         edit.add_shown_note(index, (row, column), &author, &note.text, shown)
                             .is_ok()
                     });

@@ -1,7 +1,7 @@
 //! Color scales, data bars and icon sets between BIFF12 and SpreadsheetML.
 
 use crate::sheet::model::Range;
-use litchi_xlsb::{conditional_formatting as bin, raw::Limits};
+use litchi_xlsb::conditional_formatting as bin;
 use litchi_xlsx::{authoring::VisualRule, color::Rgb, conditional_formatting as xml};
 
 /// `CFVOtype` codes of the threshold kinds both formats have.
@@ -27,6 +27,14 @@ fn threshold_to_binary(value: &xml::Value) -> Option<bin::Value> {
     };
     let mut out = bin::Value::new(code, text);
     out.greater_than_or_equal = value.greater_than_or_equal;
+    Some(out)
+}
+
+fn thresholds_to_binary(values: &[xml::Value]) -> Option<Vec<bin::Value>> {
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        out.push(threshold_to_binary(value)?);
+    }
     Some(out)
 }
 
@@ -73,16 +81,10 @@ pub(in crate::sheet) fn to_binary(
     ranges: &[Range],
     stop: bool,
 ) -> Option<bin::Formatting> {
-    let values = |source: &[xml::Value]| {
-        source
-            .iter()
-            .map(threshold_to_binary)
-            .collect::<Option<Vec<_>>>()
-    };
     let mut rule;
     match source {
         VisualRule::IconSet(icons) => {
-            let thresholds = values(&icons.thresholds)?;
+            let thresholds = thresholds_to_binary(&icons.thresholds)?;
             if thresholds.iter().any(|value| value.value.is_none()) {
                 return None;
             }
@@ -94,13 +96,18 @@ pub(in crate::sheet) fn to_binary(
             rule.icon_set = Some(set);
         },
         VisualRule::ColorScale(scale) => {
-            let mut colors = scale.colors.iter().map(color_to_binary);
-            let mut points = values(&scale.thresholds)?
-                .into_iter()
-                .map(|value| Some((value, colors.next()??)))
-                .collect::<Option<Vec<_>>>()?;
-            let middle = (points.len() == 3).then(|| points.remove(1));
-            let [low, high] = <[_; 2]>::try_from(points).ok()?;
+            let mut points = thresholds_to_binary(&scale.thresholds)?.into_iter();
+            let mut colors = scale.colors.iter();
+            let mut next = || Some((points.next()?, color_to_binary(colors.next()?)?));
+            let low = next()?;
+            let mut high = next()?;
+            let mut middle = None;
+            if scale.thresholds.len() > 2 {
+                middle = Some(std::mem::replace(&mut high, next()?));
+            }
+            if points.next().is_some() {
+                return None;
+            }
             let mut scale = bin::Scale::new(low.0, high.0, low.1, high.1);
             if let Some((value, color)) = middle {
                 scale = scale.with_middle(value, color);
@@ -109,7 +116,10 @@ pub(in crate::sheet) fn to_binary(
             rule.color_scale = Some(scale);
         },
         VisualRule::DataBar(bar) => {
-            let [low, high] = <[_; 2]>::try_from(values(&bar.thresholds)?).ok()?;
+            let [low, high] = bar.thresholds.as_slice() else {
+                return None;
+            };
+            let (low, high) = (threshold_to_binary(low)?, threshold_to_binary(high)?);
             let fill = bar
                 .colors
                 .iter()
@@ -126,9 +136,7 @@ pub(in crate::sheet) fn to_binary(
     rule.stop_if_true = stop;
     let mut group = bin::Formatting::new(ranges.iter().map(Range::text).collect());
     group.add_rule(rule);
-    let mut sink = litchi_xlsb::raw::Encoder::new(std::io::sink(), Limits::DEFAULT);
-    bin::write_conditional_formattings(&mut sink, std::slice::from_ref(&group)).ok()?;
-    Some(group)
+    super::rules::writable(&group).then_some(group)
 }
 
 /// The SpreadsheetML form of a visual BIFF12 rule.
@@ -137,18 +145,17 @@ pub(super) fn to_xml(rule: &bin::Rule) -> Option<VisualRule> {
     match rule.rule_type {
         bin::RuleType::ColorScale => {
             let scale = rule.color_scale.as_ref()?;
-            let points = [
-                Some((&scale.min_cfvo, &scale.min_color_record)),
-                scale.mid_cfvo.as_ref().zip(scale.mid_color_record.as_ref()),
-                Some((&scale.max_cfvo, &scale.max_color_record)),
-            ];
-            let points = points.iter().flatten();
+            let mut thresholds = vec![value(&scale.min_cfvo)?];
+            let mut colors = vec![color_to_xml(&scale.min_color_record)];
+            if let (Some(point), Some(color)) = (&scale.mid_cfvo, &scale.mid_color_record) {
+                thresholds.push(value(point)?);
+                colors.push(color_to_xml(color));
+            }
+            thresholds.push(value(&scale.max_cfvo)?);
+            colors.push(color_to_xml(&scale.max_color_record));
             Some(VisualRule::ColorScale(xml::ColorScale {
-                thresholds: points
-                    .clone()
-                    .map(|(point, _)| value(point))
-                    .collect::<Option<_>>()?,
-                colors: points.map(|(_, color)| color_to_xml(color)).collect(),
+                thresholds,
+                colors,
             }))
         },
         bin::RuleType::DataBar => {
@@ -174,13 +181,13 @@ pub(super) fn to_xml(rule: &bin::Rule) -> Option<VisualRule> {
             if usize::from(set.len()) != icons.cfvos.len() {
                 return None;
             }
+            let mut thresholds = Vec::with_capacity(icons.cfvos.len());
+            for point in &icons.cfvos {
+                thresholds.push(threshold_to_xml(point, point.greater_than_or_equal)?);
+            }
             Some(VisualRule::IconSet(xml::Icons {
                 set,
-                thresholds: icons
-                    .cfvos
-                    .iter()
-                    .map(|point| threshold_to_xml(point, point.greater_than_or_equal))
-                    .collect::<Option<_>>()?,
+                thresholds,
                 show_value: icons.show_value,
                 percent: true,
                 reverse: icons.reverse,

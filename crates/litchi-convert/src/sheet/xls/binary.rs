@@ -13,7 +13,7 @@ use litchi_xlsx::authoring::{ObjectParts, PivotParts};
 
 /// The worksheet part of each authored BrtBundleSh, keyed by the tab name
 /// in the BIFF12 record. The relationship id is local to the workbook.
-pub(in crate::sheet) fn worksheets(package: &OpcPackage) -> Option<BTreeMap<String, PackURI>> {
+fn worksheets(package: &OpcPackage) -> Option<BTreeMap<String, PackURI>> {
     let book = package.main_document_part().ok()?;
     let mut sheets = BTreeMap::new();
     for record in Records::new(book.blob(), Limits::DEFAULT) {

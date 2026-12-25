@@ -5,16 +5,15 @@
 //! text, so the chart follows the cell.
 
 use std::io::Write as _;
-
-use quick_xml::{Reader, events::Event};
+use std::sync::Arc;
 
 use super::{Series, Spec};
 use crate::chart::writer::escaped_text;
 use crate::{Error, Result};
 
-/// `(series position, cell reference, text of the cell)`.
+/// `(series position, cell reference, text of the cell)`; few charts have any.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(super) struct Cells(Vec<(usize, String, String)>);
+pub(super) struct Cells(Option<Arc<Vec<(usize, String, String)>>>);
 
 impl Spec {
     /// Take the name of series `index` from the worksheet cell `reference`
@@ -50,53 +49,42 @@ impl Spec {
 
 impl Cells {
     pub(super) fn set(&mut self, index: usize, reference: String, text: String) {
-        self.0.retain(|(held, ..)| *held != index);
-        self.0.push((index, reference, text));
+        let cells = Arc::make_mut(self.0.get_or_insert_default());
+        cells.retain(|(held, ..)| *held != index);
+        cells.push((index, reference, text));
     }
 
     /// Replace the literal name of each series that still has the text of its
     /// cell.
     pub(super) fn bind(&self, xml: &mut Vec<u8>, series: &[Series], maximum: usize) -> Result<()> {
-        if self.0.is_empty() {
+        let Some(cells) = self.0.as_deref() else {
             return Ok(());
-        }
-        let malformed = |error: quick_xml::Error| Error::Xml(error.to_string());
-        let mut reader = Reader::from_reader(xml.as_slice());
-        let mut out = Vec::with_capacity(xml.len() + self.0.len() * 128);
+        };
+        const SERIES: &[u8] = b"<c:ser><c:idx val=\"";
+        let mut out = Vec::with_capacity(xml.len() + cells.len() * 128);
         let mut copied = 0;
-        // The writer puts the name directly after the index and the order.
-        let mut index: Option<usize> = None;
-        loop {
-            let start = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-            match reader.read_event().map_err(malformed)? {
-                Event::Empty(element) if element.name().as_ref() == b"c:idx" => {
-                    index = element
-                        .try_get_attribute("val")
-                        .ok()
-                        .flatten()
-                        .and_then(|value| std::str::from_utf8(&value.value).ok()?.parse().ok());
-                },
-                Event::Empty(element) if element.name().as_ref() == b"c:order" => {},
-                Event::Start(element) if element.name().as_ref() == b"c:tx" => {
-                    let Some(index) = index.take() else { continue };
-                    let Some((_, reference, text)) = self.0.iter().find(|(held, _, text)| {
-                        *held == index && series.get(index).is_some_and(|s| s.name == *text)
-                    }) else {
-                        continue;
-                    };
-                    reader.read_to_end(element.name()).map_err(malformed)?;
-                    out.extend_from_slice(&xml[copied..start]);
-                    write!(
-                        out,
-                        r#"<c:tx><c:strRef><c:f>{}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx>"#,
-                        escaped_text(reference),
-                        escaped_text(text)
-                    )?;
-                    copied = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-                },
-                Event::Eof => break,
-                _ => index = None,
-            }
+        let mut cursor = 0;
+        while let Some(end) = after(xml, SERIES, cursor) {
+            cursor = end;
+            let held = cells.iter().find(|(index, _, text)| {
+                xml[cursor..].starts_with(format!("{index}\"").as_bytes())
+                    && series.get(*index).is_some_and(|s| s.name == *text)
+            });
+            let Some((_, reference, text)) = held else {
+                continue;
+            };
+            let Some((start, end)) = name_span(xml, cursor) else {
+                continue;
+            };
+            out.extend_from_slice(&xml[copied..start]);
+            write!(
+                out,
+                r#"<c:tx><c:strRef><c:f>{}</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>{}</c:v></c:pt></c:strCache></c:strRef></c:tx>"#,
+                escaped_text(reference),
+                escaped_text(text)
+            )?;
+            copied = end;
+            cursor = end;
         }
         out.extend_from_slice(&xml[copied..]);
         if out.len() > maximum {
@@ -105,4 +93,21 @@ impl Cells {
         *xml = out;
         Ok(())
     }
+}
+
+/// The position after the first `needle` from `at` on.
+#[inline(never)]
+fn after(xml: &[u8], needle: &[u8], at: usize) -> Option<usize> {
+    let found = xml[at..]
+        .windows(needle.len())
+        .position(|window| window == needle)?;
+    Some(at + found + needle.len())
+}
+
+/// The bytes of a series name. The writer puts it directly after the index, in
+/// which `at` lies, and the order.
+fn name_span(xml: &[u8], at: usize) -> Option<(usize, usize)> {
+    let start = after(xml, b"/>", after(xml, b"/>", at)?)?;
+    xml[start..].starts_with(b"<c:tx>").then_some(())?;
+    Some((start, after(xml, b"</c:tx>", start)?))
 }

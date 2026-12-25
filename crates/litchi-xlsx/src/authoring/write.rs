@@ -188,15 +188,10 @@ pub fn write_to_with_parts<W: Write>(
         };
         if !sheet.comments.is_empty() {
             let comments = comments_xml(sheet);
-            let vml = litchi_spreadsheet_drawing::vml::notes_drawing(sheet.comments.iter().map(
-                |comment| {
-                    let (row, column) = (comment.row, comment.column);
-                    let mut note = super::NoteBox::new(row, column);
-                    note.visible = comment.visible;
-                    note.anchor = extra.note_boxes.get(&(row, column)).copied();
-                    note
-                },
-            ));
+            let vml = litchi_spreadsheet_drawing::vml::notes_drawing(
+                &mut sheet.comments.iter().map(|c| (c.row, c.column, c.visible)),
+                extra.note_boxes.as_deref(),
+            );
             parts.push(PartSpec {
                 name: format!("/xl/comments{number}.xml"),
                 content_type: CT_COMMENTS,

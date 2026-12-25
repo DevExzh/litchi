@@ -249,7 +249,6 @@ pub(crate) fn read(
     #[cfg(feature = "ods")]
     let mut storage = Vec::new();
     let mut objects = litchi_xlsx::authoring::ObjectParts::default();
-    let mut parts = None;
     let mut differentials = None;
     use litchi_xlsx::calculation_properties::Mode;
     objects.set_calculation_mode(match source.calc().mode() {
@@ -720,15 +719,13 @@ pub(crate) fn read(
                 visible: false,
             });
         }
-        if !sheet.comments.is_empty()
-            && let Some(part) = parts
-                .get_or_insert_with(|| {
-                    crate::sheet::xls::binary::worksheets(package.opc_package()).unwrap_or_default()
-                })
-                .get(&sheet.name)
-        {
-            let boxes = litchi_xlsx::authoring::note_boxes(package.opc_package(), part);
-            crate::sheet::model::place_notes(&mut sheet, index, boxes, &mut objects);
+        if !sheet.comments.is_empty() {
+            crate::sheet::model::place_notes(
+                &mut sheet,
+                index,
+                source.note_boxes(index),
+                &mut objects,
+            );
         }
         let location = Location::Sheet { sheet: index };
         if projection.is_some() {
@@ -737,11 +734,7 @@ pub(crate) fn read(
                 index,
                 &mut sheet,
                 (target == FileFormat::Xlsx).then_some(&mut objects),
-                || {
-                    differentials
-                        .get_or_insert_with(|| super::rules::differentials(source))
-                        .clone()
-                },
+                (source, &mut differentials),
                 recorder,
             )?;
         } else {

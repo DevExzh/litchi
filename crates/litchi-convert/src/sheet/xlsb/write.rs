@@ -1047,9 +1047,9 @@ fn write_workbook(
             );
             note.set_visible(comment.visible);
             target.add_comment(note);
-            if let Some(anchor) = objects.note_anchor(sheet_index, comment.row, comment.column) {
-                target.set_note_anchor(comment.row, comment.column, anchor);
-            }
+        }
+        if let Some(boxes) = objects.note_boxes(sheet_index) {
+            target.set_note_boxes(boxes.clone());
         }
         recorder.converted(Category::Comments, sheet.comments.len() as u64);
         builder.add_worksheet(target);

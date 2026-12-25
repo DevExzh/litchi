@@ -18,17 +18,14 @@ pub(crate) fn write(
     objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
-    let shown: std::collections::BTreeSet<_> = workbook
-        .sheets
-        .iter()
-        .enumerate()
-        .flat_map(|(sheet, value)| {
-            let notes = value.comments.iter().enumerate();
-            notes
-                .filter(|(_, note)| note.visible)
-                .map(move |(note, _)| (sheet, note))
-        })
-        .collect();
+    let mut shown = Vec::new();
+    for (index, sheet) in workbook.sheets.iter().enumerate() {
+        for (note, comment) in sheet.comments.iter().enumerate() {
+            if comment.visible {
+                shown.push((index, note));
+            }
+        }
+    }
     let book = translate_book(workbook, recorder)?;
     use litchi_xlsx::calculation_properties::Mode;
     let mode = match objects.calculation_mode() {
@@ -42,7 +39,7 @@ pub(crate) fn write(
         external_links,
         mode,
         &|sheet| objects.first_page_number(sheet),
-        &|sheet, note| shown.contains(&(sheet, note)),
+        &|sheet, note| shown.binary_search(&(sheet, note)).is_ok(),
     )
     .map_err(map_write_error)?;
     let mut indices = indices.into_iter();

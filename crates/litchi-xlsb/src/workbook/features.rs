@@ -169,6 +169,16 @@ impl Workbook {
         litchi_spreadsheet_drawing::edit::eager_elements(&self.package, &worksheet)
     }
 
+    /// The place and visibility of each note's box on the worksheet at
+    /// complete-catalog position `sheet`, from its VML drawing. A note
+    /// without a readable box is absent.
+    #[must_use]
+    pub fn note_boxes(&self, sheet: usize) -> litchi_spreadsheet_drawing::vml::NoteBoxes {
+        crate::part_edit::worksheet_uri(self, sheet)
+            .map(|part| litchi_spreadsheet_drawing::vml::note_boxes(&self.package, &part))
+            .unwrap_or_default()
+    }
+
     /// Inspect media and chart links without decoding drawing objects.
     ///
     /// # Errors
@@ -220,29 +230,23 @@ impl Workbook {
     ///
     /// Returns an error for a malformed styles part.
     pub fn differential_formats(&self) -> Result<Vec<DifferentialStyle>> {
+        Ok(self.differential_formats_with_gaps()?.0)
+    }
+
+    /// The differential formats with the ascending positions of those that
+    /// have properties [`DifferentialStyle`] does not hold, such as borders,
+    /// number formats and theme colors.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a malformed styles part.
+    pub fn differential_formats_with_gaps(&self) -> Result<(Vec<DifferentialStyle>, Vec<usize>)> {
         match crate::conditional_formatting::edit::styles_part(&self.package)? {
             Some(styles) => crate::conditional_formatting::edit::read_differentials(
                 self.package.get_part(&styles)?.blob(),
                 self.raw_limits,
             ),
-            None => Ok(Vec::new()),
-        }
-    }
-
-    /// Positions of the differential formats with properties that
-    /// [`DifferentialStyle`] does not hold, such as borders, number formats
-    /// and theme colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for a malformed styles part.
-    pub fn partial_differential_formats(&self) -> Result<Vec<usize>> {
-        match crate::conditional_formatting::edit::styles_part(&self.package)? {
-            Some(styles) => crate::conditional_formatting::edit::partial_differentials(
-                self.package.get_part(&styles)?.blob(),
-                self.raw_limits,
-            ),
-            None => Ok(Vec::new()),
+            None => Ok(Default::default()),
         }
     }
 }

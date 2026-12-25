@@ -41,14 +41,12 @@ pub(crate) fn probe(xml: &[u8], rels: &Relationships) -> Content {
             continue;
         }
         let value = |name| attribute(attributes, name);
-        let on = |name| matches!(value(name), Some(b"1" | b"true" | b"on"));
-        let off = |name| matches!(value(name), Some(b"0" | b"false" | b"off"));
         match local {
             b"pane" => content.panes = true,
             b"sheetView" => {
-                content.view |= off(b"showGridLines")
-                    || off(b"showRowColHeaders")
-                    || on(b"rightToLeft")
+                content.view |= flag(attributes, b"showGridLines") == Some(false)
+                    || flag(attributes, b"showRowColHeaders") == Some(false)
+                    || flag(attributes, b"rightToLeft") == Some(true)
                     || value(b"zoomScale").is_some_and(|zoom| zoom != b"100");
             },
             b"cfRule" => {
@@ -57,7 +55,7 @@ pub(crate) fn probe(xml: &[u8], rels: &Relationships) -> Content {
             b"dataValidation" => content.validation = true,
             b"hyperlink" => content.hyperlinks = true,
             b"mergeCell" => content.merges = true,
-            b"sheetProtection" => content.protection |= on(b"sheet"),
+            b"sheetProtection" => content.protection |= flag(attributes, b"sheet") == Some(true),
             b"brk" => content.breaks = true,
             b"pageSetup" | b"printOptions" | b"headerFooter" => content.page = true,
             b"pageMargins" => {
@@ -77,6 +75,15 @@ pub(crate) fn probe(xml: &[u8], rels: &Relationships) -> Content {
         }
     }
     content
+}
+
+#[inline(never)]
+fn flag(attributes: &[u8], name: &[u8]) -> Option<bool> {
+    match attribute(attributes, name)? {
+        b"1" | b"true" | b"on" => Some(true),
+        b"0" | b"false" | b"off" => Some(false),
+        _ => None,
+    }
 }
 
 /// The raw value of an attribute in the text after an element name.
