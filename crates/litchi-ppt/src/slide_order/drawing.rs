@@ -282,7 +282,8 @@ impl Transaction {
             .any(|change| matches!(change, DrawingChange::Scalar(Id::Rotation, _)))
             && slide.is_attached_connector(id)?;
         let limits = crate::odraw::limits_for_source(self.source.limits());
-        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
+        let model = self.model.clone();
+        let defaults = super::effective::Defaults::for_shape(&model, &presentation, &slide);
         if let Some(paint) = changes.iter().find(|change| change.is_bitmap()) {
             use super::records::{Owner, Rewrite};
             let store = pictures::FillStore::register(&presentation, &[paint])?;

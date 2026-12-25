@@ -76,10 +76,14 @@ pub(super) enum Joined {
 }
 
 impl super::Transaction {
-    /// Let the element edits that follow share one user edit. Each of them is
-    /// still checked by itself.
-    pub(crate) fn join_elements(&mut self) {
-        self.joined = Joined::Next;
+    /// Let the element edits that follow share one user edit, and give their
+    /// shapes the fonts and inherited styles of a slide of `model`. Each edit
+    /// is still checked by itself.
+    pub(crate) fn draft_for(&mut self, model: crate::Presentation, slide: Position) {
+        if matches!(self.joined, Joined::No) {
+            self.joined = Joined::Next;
+        }
+        self.model = Some((super::OpenedProjection(model), slide));
     }
 
     /// Publish and record the rewrites of one element edit.

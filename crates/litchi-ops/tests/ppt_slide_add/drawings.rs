@@ -289,3 +289,37 @@ fn mixed_additions_on_many_slides_equal_single_commands() {
         single.dump().unwrap().items()
     );
 }
+
+/// A group keeps a value that equals the default of a new presentation but
+/// not the one of the file.
+#[test]
+fn a_group_of_shapes_uses_the_defaults_and_fonts_of_the_file() {
+    let file = litchi_ops::open_bytes(fixture("poi/test-data/slideshow/45543.ppt")).unwrap();
+    let items: Vec<_> = [
+        ("size", "18"),
+        ("color", "#000000"),
+        ("color", "#FFFFFF"),
+        ("font", "Arial"),
+        ("font", "Times New Roman"),
+        ("font", "Wingdings"),
+        ("align", "left"),
+        ("fill", "#FFFFFF"),
+        ("line", "#000000"),
+    ]
+    .map(|value| {
+        let mut shape = box_at("Box", "10pt", "10pt");
+        shape.extend([("text", "A"), value]);
+        add("/slide[1]", "shape", &shape)
+    })
+    .into();
+    let grouped = file.batch(&items, BatchMode::Atomic).unwrap().into_file();
+    let single = items
+        .iter()
+        .fold(file, |file, item| file.apply(item).unwrap().into_file());
+    assert_eq!(drawings(&grouped), drawings(&single));
+    let last = drawings(&grouped);
+    assert!(
+        last.iter()
+            .any(|(_, format)| format.get("font").is_some_and(|v| v == "Arial"))
+    );
+}

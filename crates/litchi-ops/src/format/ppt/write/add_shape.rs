@@ -185,27 +185,28 @@ impl Drawing {
         Ok(self.order.unwrap_or(target.shape()).get())
     }
 
-    /// Whether the finished shape refers to nothing in its presentation but
-    /// the shapes at its ends, so that it can be made in another one.
+    /// Whether the shape can be made in another presentation. It keeps the
+    /// numbers of its fonts, which are those of this one.
     fn stands_alone(&self) -> bool {
         use litchi_ppt::slide_order::DrawingChange::{Image, KeepImage};
-        self.style.font.is_none()
-            && self.style.east_asian_font.is_none()
-            && !self
-                .values
-                .drawing
-                .iter()
-                .any(|change| matches!(change, Image { .. } | KeepImage))
+        !self
+            .values
+            .drawing
+            .iter()
+            .any(|change| matches!(change, Image { .. } | KeepImage))
     }
 }
 
 /// Make shapes on the one slide of a small presentation, to copy them from
 /// there. An error names the shape, or none.
 fn donor(
+    file: &Ppt,
     drawings: Vec<Drawing>,
     limits: &SemanticLimits,
 ) -> std::result::Result<litchi_ppt::Package, Option<usize>> {
-    let Ok(crate::File::Ppt(small)) = crate::create(FileFormat::Ppt) else {
+    let (Ok(crate::File::Ppt(small)), Ok(presentation)) =
+        (crate::create(FileFormat::Ppt), file.reader())
+    else {
         return Err(None);
     };
     let made = stage_structural(&small, 1, limits, |edit| {
@@ -215,9 +216,9 @@ fn donor(
     let mut edit = made.package().edit().map_err(|_| None)?;
     let mut taken = None;
     let made = (|| {
-        edit.join_drawing_changes()?;
         for (at, drawing) in drawings.into_iter().enumerate() {
             taken = Some(at);
+            edit.draft_shapes_for(presentation, drawing.slide)?;
             Drawing {
                 slide: Position::new(0),
                 order: None,
@@ -380,6 +381,9 @@ pub(crate) fn append(
                 let props = item.props.as_ref().unwrap_or(&empty);
                 let drawing =
                     Drawing::prepare(file, &parent, name, props, None, Some(page), limits)?;
+                if !drawing.stands_alone() {
+                    return Err(unsupported_target("a picture needs its own presentation"));
+                }
                 let at = drawing.order.map_or(page.shapes.len(), Position::get);
                 if at > page.shapes.len() {
                     return Err(invalid_geometry("invalid stacking position"));
@@ -392,20 +396,12 @@ pub(crate) fn append(
             };
             drawings.push(prepare().map_err(|_| Refused::Item(i))?);
         }
-        if !drawings.iter().all(Drawing::stands_alone) {
-            // These are changed in place, one block at a time.
-            return if start > 0 || part.len() < items.len() {
-                Err(Refused::Item(start.max(part.len())))
-            } else {
-                in_place(file, drawings, limits).map(|commit| (commit, paths))
-            };
-        }
         copies.extend(drawings.iter().map(|drawing| ShapeCopy {
             slide: drawing.slide,
             order: drawing.order,
             attachment: drawing.attachment,
         }));
-        donors.push(donor(drawings, limits).map_err(|at| match at {
+        donors.push(donor(file, drawings, limits).map_err(|at| match at {
             Some(at) => Refused::Item(start + at),
             None => Refused::Group,
         })?);
@@ -417,37 +413,4 @@ pub(crate) fn append(
     finish_commit(file, native, limits)
         .map(|commit| (commit, paths))
         .map_err(group)
-}
-
-/// Make the drawings in the file itself, which has the fonts and pictures
-/// that they use.
-fn in_place(
-    file: &Ppt,
-    drawings: Vec<Drawing>,
-    limits: &SemanticLimits,
-) -> std::result::Result<WriteCommit, Refused> {
-    let copy = drawings.iter().position(|drawing| {
-        let ends = drawing.attachment.iter().flat_map(|line| line.ends);
-        ends.flatten()
-            .any(|(shape, _)| matches!(shape, ShapeRef::Copy(_)))
-    });
-    if let Some(at) = copy {
-        return Err(Refused::Item(at));
-    }
-    let mut taken = 0;
-    let mut accepted = false;
-    let native = stage_structural(file, drawings.len(), limits, |edit| {
-        edit.join_drawing_changes()?;
-        for drawing in drawings {
-            taken += 1;
-            drawing.stage(edit)?;
-        }
-        accepted = true;
-        Ok(())
-    });
-    let native = native.map_err(|_| match taken {
-        taken if taken > 0 && !accepted => Refused::Item(taken - 1),
-        _ => Refused::Group,
-    })?;
-    finish_commit(file, native, limits).map_err(|_| Refused::Group)
 }

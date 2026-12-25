@@ -808,15 +808,20 @@ impl Edit {
         self.stage(copies.len(), |inner| inner.copy_shapes(&snapshots, copies))
     }
 
-    /// Let the changes of drawings and their text that follow share one user
-    /// edit, so that many of them do not repeat their slide in the file.
+    /// Make the shapes that follow for a slide of another presentation, which
+    /// takes them with [`Self::copy_shapes`]. They have the fonts, colors and
+    /// inherited styles of that slide, and their changes share one user edit.
     ///
     /// # Errors
     ///
     /// As for any change, when the source cannot be edited.
-    pub fn join_drawing_changes(&mut self) -> Result<()> {
+    pub fn draft_shapes_for(
+        &mut self,
+        presentation: &crate::Presentation,
+        slide: Position,
+    ) -> Result<()> {
         self.stage(0, |inner| {
-            inner.join_elements();
+            inner.draft_for(presentation.clone(), slide);
             Ok(())
         })
     }

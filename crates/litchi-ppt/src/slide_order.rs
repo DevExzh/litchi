@@ -1240,6 +1240,7 @@ impl Snapshot {
             opened: None,
             verified_shapes: None,
             joined: Default::default(),
+            model: None,
         })
     }
 
@@ -1978,6 +1979,9 @@ pub(crate) struct Transaction {
     /// by the last batch text publication's incremental readback.
     verified_shapes: Option<VerifiedShapes>,
     joined: records::Joined,
+    /// The presentation and the slide that will take a copy of the shapes
+    /// edited here. Its styles decide which values a shape has to store.
+    model: Option<(OpenedProjection, Position)>,
 }
 
 /// Shapes a parse of slide `persist_id` of exactly `bytes` returns.
