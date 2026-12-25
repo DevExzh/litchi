@@ -1700,7 +1700,7 @@ impl Threshold {
 fn icon_set<'a>(
     rule: &mut Rule12,
     (set, reverse, show_value): (u8, bool, bool),
-    thresholds: impl ExactSizeIterator<Item = (&'a Threshold, bool)>,
+    thresholds: &mut dyn ExactSizeIterator<Item = (&'a Threshold, bool)>,
 ) -> Result<()> {
     rule.ct = 6;
     rule.template = 4;
@@ -1850,7 +1850,7 @@ impl Format {
                     } => icon_set(
                         &mut cf12,
                         (*set, *reverse, *show_value),
-                        thresholds.iter().map(|threshold| (threshold, true)),
+                        &mut thresholds.iter().map(|threshold| (threshold, true)),
                     )?,
                     FormatRule::ComparedIconSet {
                         set,
@@ -1860,7 +1860,7 @@ impl Format {
                     } => icon_set(
                         &mut cf12,
                         (*set, *reverse, *show_value),
-                        thresholds
+                        &mut thresholds
                             .iter()
                             .map(|(threshold, equal)| (threshold, *equal)),
                     )?,

@@ -109,7 +109,11 @@ fn set_comment(
         .named_ranges()?
         .physical(index)
         .ok_or_else(ambiguous_name)?;
-    file.edit_settings(limits, |edit| edit.set_name_comment(ordinal, comment))
+    let base = file.editor_for_write()?;
+    file.edit_settings(&base, limits, &mut |edit| {
+        edit.set_name_comment(ordinal, comment)
+            .map_err(super::feature_write::authored)
+    })
 }
 
 /// Resolve `Sheet!$A$1:$B$2` to a worksheet's catalog position and range.

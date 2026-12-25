@@ -451,10 +451,11 @@ pub fn rewrite(
         });
     }
     let mut updated = (!edits.is_empty()).then(|| {
-        edits.sort_by_key(|(span, _)| span.start);
         let mut out = Vec::with_capacity(xml.len() + 64);
         let mut cursor = 0;
-        for (span, text) in edits {
+        // At most twelve edits, in the order of the document.
+        while let Some(next) = (0..edits.len()).min_by_key(|&i| edits[i].0.start) {
+            let (span, text) = edits.swap_remove(next);
             out.extend_from_slice(&xml[cursor..span.start]);
             out.extend_from_slice(text.as_bytes());
             cursor = span.end;

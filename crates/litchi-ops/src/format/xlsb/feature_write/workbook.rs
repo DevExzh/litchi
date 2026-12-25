@@ -76,47 +76,46 @@ impl Xlsb {
                 _ => return Err(invalid(key, "invalid workbook setting")),
             }
         }
-        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
-            settings,
-            limits.max_snapshot_bytes()
-        ))?;
         let changed = &calculation != previous;
-        edit.set_workbook_settings(date, changed.then_some(&calculation))?;
-        if flags != xlsb::workbook::Flags::default() {
-            edit.set_workbook_flags(&flags)?;
-        }
-        if colors.iter().any(Option::is_some) || fonts.iter().any(Option::is_some) {
-            edit.set_theme_fields(&colors, &fonts).map_err(|refusal| {
-                // The workbook has no theme that can hold the value.
-                let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
-                    key.get(..6)
-                        .is_some_and(|s| s.eq_ignore_ascii_case("theme."))
-                });
-                match (refusal, key) {
-                    (xlsb::package::PackageError::Refused(refusal), Some(key)) => {
-                        error(Code::UnsupportedProperty, refusal.reason())
-                            .with_property_wire(key.to_owned())
-                    },
-                    (other, _) => native(other),
-                }
-            })?;
-        }
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
+        self.edit_settings(&base, limits, &mut |edit| {
+            edit.set_workbook_settings(date, changed.then_some(&calculation))?;
+            if flags != xlsb::workbook::Flags::default() {
+                edit.set_workbook_flags(&flags)?;
+            }
+            if colors.iter().any(Option::is_some) || fonts.iter().any(Option::is_some) {
+                edit.set_theme_fields(&colors, &fonts).map_err(|refusal| {
+                    // The workbook has no theme that can hold the value.
+                    let key = props.iter().map(|(key, _)| key.as_str()).find(|key| {
+                        key.get(..6)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("theme."))
+                    });
+                    match (refusal, key) {
+                        (xlsb::package::PackageError::Refused(refusal), Some(key)) => {
+                            error(Code::UnsupportedProperty, refusal.reason())
+                                .with_property_wire(key.to_owned())
+                        },
+                        (other, _) => native(other),
+                    }
+                })?;
+            }
+            Ok(())
+        })
+        .map(Some)
     }
 
-    /// Publish one edit of the workbook settings.
+    /// Publish one edit of the workbook and worksheet settings of `base`,
+    /// this handle's editor.
     pub(in crate::format::xlsb) fn edit_settings(
         &self,
+        base: &xlsb::Package,
         limits: &SemanticLimits,
-        change: impl FnOnce(&mut xlsb::sheet::settings::Edit) -> xlsb::package::error::Result<()>,
+        change: &mut dyn FnMut(&mut xlsb::sheet::settings::Edit) -> Result<()>,
     ) -> Result<Commit> {
-        let base = self.editor_for_write()?;
         let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
             settings,
             limits.max_snapshot_bytes()
         ))?;
-        change(&mut edit).map_err(authored)?;
+        change(&mut edit)?;
         self.publish(
             edit.commit().map_err(native)?,
             1,

@@ -68,7 +68,7 @@ fn invalid(key: &'static str, message: impl Into<String>) -> Error {
 
 /// A leaf refusal of authored input: an invalid value, not a corrupt file.
 #[cold]
-fn authored(error: xlsb::package::PackageError) -> Error {
+pub(super) fn authored(error: xlsb::package::PackageError) -> Error {
     use xlsb::package::PackageError as Leaf;
     match error {
         Leaf::InvalidFormat(message)
@@ -219,6 +219,10 @@ trait FeatureCommit: Sized {
         max_snapshot_bytes: usize,
     ) -> Result<(xlsb::Package, NativeFeatureProof, usize)>;
 }
+
+/// A package to publish and, for a signed workbook, the proof that it is
+/// unchanged with the bytes the proof retains.
+type StagedPackage = (xlsb::Package, Option<(NativeFeatureProof, usize)>);
 
 macro_rules! feature_commit {
     ($commit:path, $edit:ident, $edit_with_options:ident, $family:ident, $proof:ident) => {
@@ -490,25 +494,19 @@ impl Xlsb {
             auto_filter,
         };
         let base = middle.editor_for_write()?;
-        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
-            settings,
-            limits.max_snapshot_bytes()
-        ))?;
-        for pos in positions {
-            if print.is_empty() {
-                edit.set(pos.tab, &change).map_err(authored)?;
-            } else {
-                edit.set_print_settings(pos.tab, &print).map_err(authored)?;
+        let last = middle.edit_settings(&base, limits, &mut |edit| {
+            for pos in &positions {
+                if print.is_empty() {
+                    edit.set(pos.tab, &change).map_err(authored)?;
+                } else {
+                    edit.set_print_settings(pos.tab, &print).map_err(authored)?;
+                }
+                if let Some(areas) = &c.print_area {
+                    edit.set_print_areas(pos.tab, areas).map_err(authored)?;
+                }
             }
-            if let Some(areas) = &c.print_area {
-                edit.set_print_areas(pos.tab, areas).map_err(authored)?;
-            }
-        }
-        let last = middle.publish(
-            edit.commit().map_err(native)?,
-            1,
-            limits.max_snapshot_bytes(),
-        )?;
+            Ok(())
+        })?;
         self.combine(prior, last, limits).map(Some)
     }
     /// Publish one leaf feature commit: the new package (or this handle for
@@ -519,37 +517,65 @@ impl Xlsb {
         authored_operations: usize,
         max_snapshot_bytes: usize,
     ) -> Result<Commit> {
+        let (parts, retained) = (commit.parts(), commit.retained_bytes());
+        let mut commit = Some(commit);
+        self.publish_staged(
+            (parts, retained),
+            authored_operations,
+            max_snapshot_bytes,
+            &mut |signed| {
+                let Some(commit) = commit.take() else {
+                    return Err(Error::new(
+                        Code::InternalError,
+                        "a feature edit was published twice",
+                    ));
+                };
+                if !signed {
+                    return Ok((commit.into_package(), None));
+                }
+                // Drop the staged candidate before rebuilding the identity, so
+                // that two endpoint graphs are never live together.
+                drop(commit);
+                let (package, native, retained) = C::canonical_identity(self, max_snapshot_bytes)?;
+                Ok((package, Some((native, retained))))
+            },
+        )
+    }
+
+    /// The part of [`Self::publish`] that every feature family shares. `take`
+    /// gives the staged package or, for a signed workbook, the unchanged
+    /// package with its identity proof.
+    fn publish_staged(
+        &self,
+        (parts, staged_retained): (usize, usize),
+        authored_operations: usize,
+        max_snapshot_bytes: usize,
+        take: &mut dyn FnMut(bool) -> Result<StagedPackage>,
+    ) -> Result<Commit> {
         self.check_source_for_replay()?;
-        let parts = commit.parts();
         let signed = self.signature() == super::Signature::Signed;
         if parts != 0 && signed {
             return Err(Error::signed(FileFormat::Xlsb));
         }
         let (package, native, retained) = if signed {
-            let staged_retained = commit.retained_bytes();
-            // The staged candidate is a private probe for a signed
-            // cancellation.  Drop its package and native proof before
-            // rebuilding the original-owner identity patch so the peak is
-            // represented by the explicit max below, not by two live
-            // endpoint graphs hidden behind that max.
-            drop(commit);
-            let (package, native, canonical_retained) =
-                C::canonical_identity(self, max_snapshot_bytes)?;
-            let retained = staged_retained.max(canonical_retained);
+            let (package, proof) = take(true)?;
+            let (native, canonical_retained) = proof.unzip();
+            // The staged candidate was a private probe for a signed
+            // cancellation; the maximum below covers both peaks.
+            let retained = staged_retained.max(canonical_retained.unwrap_or(0));
             if retained > max_snapshot_bytes {
                 return Err(snapshot_limit(retained, max_snapshot_bytes));
             }
-            (package, Some(native), retained)
+            (package, native, retained)
         } else {
             // Native feature patches retain their changed part payloads even
             // for an unsigned publication.  Keep that cheap, already-cached
             // charge in the facade diagnostics so a snapshot limit cannot be
             // bypassed by the ordinary unsigned route.
-            let retained = commit.retained_bytes();
-            if retained > max_snapshot_bytes {
-                return Err(snapshot_limit(retained, max_snapshot_bytes));
+            if staged_retained > max_snapshot_bytes {
+                return Err(snapshot_limit(staged_retained, max_snapshot_bytes));
             }
-            (commit.into_package(), None, retained)
+            (take(false)?.0, None, staged_retained)
         };
         let after_file = if parts == 0 {
             None

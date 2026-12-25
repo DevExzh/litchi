@@ -962,16 +962,12 @@ impl Rule {
         guid: &[u8; 16],
         limits: crate::raw::Limits,
     ) -> bool {
-        Self::parse_extension14_with_tolerance(
-            payload,
-            (0, 0),
-            &EmptyFormulaResolution,
-            limits,
-            &mut crate::leniency::Tolerance::recording(&mut Default::default()),
-        )
-        .ok()
-        .and_then(|rule| rule.extension14)
-        .is_some_and(|meta| meta.guid_present && meta.guid == *guid)
+        // The identifier and its flag follow 46 bytes of fixed fields.
+        const IDENTIFIER: usize = 46;
+        parse_formula_header(payload, "BrtBeginCFRule14", 2, limits)
+            .ok()
+            .and_then(|(_, header)| payload.get(header + IDENTIFIER..)?.split_first_chunk())
+            .is_some_and(|(id, flag): (&[u8; 16], _)| id == guid && flag.starts_with(&[1, 0, 0, 0]))
     }
 }
 
