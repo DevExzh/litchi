@@ -1,5 +1,7 @@
 //! Individual cell hyperlinks and binary style records.
 
+#[path = "font_names.rs"]
+mod font_names;
 #[path = "format_runs.rs"]
 mod format_runs;
 

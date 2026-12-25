@@ -5,8 +5,9 @@
 //! records, patches the named fields in copies of those records, and interns
 //! the results in the styles part (an equal existing record is reused). Every
 //! attribute a format does not name keeps its exact bytes, including the
-//! parent cell style, protection, the font family, charset and scheme, and
-//! gradient or theme-colored resources the change does not touch.
+//! parent cell style, protection and gradient or theme-colored resources the
+//! change does not touch. A new font name clears the font family, charset and
+//! theme scheme of the old one.
 //!
 //! [`super::structure::AuthoredStyle`] remains the complete-style input for
 //! newly authored cells; a `Format` is the partial change of an existing or
@@ -258,6 +259,9 @@ const APPLY_PROTECTION: u8 = 0x20;
 /// `BrtFont` field offsets (MS-XLSB 2.4.661).
 const FONT_NAME: usize = 21;
 const FONT_COLOR: usize = 12;
+/// The family byte, followed by the character set.
+const FONT_FAMILY: usize = 9;
+const FONT_SCHEME: usize = 20;
 
 /// `BrtBorder` side offsets (MS-XLSB 2.4.43): top, bottom, left, right.
 const BORDER_LEN: usize = 51;
@@ -399,8 +403,14 @@ fn patch_font(font: &mut Vec<u8>, format: &Format, limits: crate::raw::Limits) -
         patch_color(&mut font[FONT_COLOR..FONT_COLOR + 8], color);
     }
     if let Some(name) = &format.font_name {
-        font.truncate(FONT_NAME);
+        let old = font.split_off(FONT_NAME);
         Encoder::new(&mut *font, limits).write_wide_string(name)?;
+        if font[FONT_NAME..] != old {
+            // The family, character set and theme scheme describe the old
+            // typeface. With a scheme, Excel shows the theme font instead.
+            font[FONT_FAMILY..FONT_FAMILY + 2].fill(0);
+            font[FONT_SCHEME] = 0;
+        }
     }
     Ok(())
 }
