@@ -68,14 +68,26 @@ pub(super) fn chart(
         .filter(|part| part.content_type().ends_with("chart+xml"))
         .filter(|part| !ignored.contains(part.partname()))
         .map(|part| blob(package, part.partname()))
-        .filter(|xml| memchr::memmem::find(xml, b"pivotSource").is_some())
-        .any(|xml| match crate::pivot::chart::parse_binding(xml) {
-            Ok(Some(binding)) => {
-                let (owner, pivot) = split_pivot_source_name(&binding.source.name);
+        .any(|xml| {
+            // The source is a small element in a large part.
+            memchr::memmem::find_iter(xml, b"pivotSource").any(|at| {
+                let start = memchr::memrchr(b'<', &xml[..at]).unwrap_or(at);
+                if xml.get(start + 1) == Some(&b'/') {
+                    return false;
+                }
+                // An unreadable source could name any report.
+                let Ok(source) = Element::parse(&xml[start..]) else {
+                    return true;
+                };
+                let Some(text) = source.child("name") else {
+                    return false;
+                };
+                let text = String::from_utf8_lossy(&xml[start..][text.span.clone()]);
+                let text = text.split(['<', '>']).nth(2).unwrap_or_default();
+                let text = litchi_core::xml::unescape_xml(text);
+                let (owner, pivot) = split_pivot_source_name(&text);
                 equivalent(&pivot, name) && owner.is_none_or(|owner| equivalent(&owner, sheet))
-            },
-            Ok(None) => false,
-            Err(_) => true,
+            })
         })
 }
 

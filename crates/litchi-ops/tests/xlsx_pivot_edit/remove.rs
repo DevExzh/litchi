@@ -239,3 +239,27 @@ fn selections_and_conditional_formats_of_the_report_go_with_it() {
     assert!(sheet.contains(r#"<selection activeCell="B4"/>"#), "{sheet}");
     assert!(sheet.contains(r#"<conditionalFormatting sqref="C6:D8">"#));
 }
+
+#[test]
+fn a_refused_removal_names_its_item_and_the_others_are_applied() {
+    let file = run(
+        &sales(),
+        &format!(
+            r#"[{PIVOT},{{"command":"set","path":"/Sheet1/G1","props":{{"formula":"GETPIVOTDATA(\"Price\",Report!B4)"}}}}]"#
+        ),
+    );
+    let items = batch::from_bytes(
+        br#"[{"command":"remove","path":"/Report/pivottable[1]"},{"command":"set","path":"/Sheet1/H1","props":{"value":"after"}}]"#,
+        &batch::SourceLimits::default(),
+    )
+    .unwrap();
+    assert!(file.batch(&items, BatchMode::Atomic).is_err());
+    let commit = file.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(!matches!(commit.value()[0], ItemResult::Applied(_)));
+    assert!(matches!(commit.value()[1], ItemResult::Applied(_)));
+    assert_eq!(parts(commit.file(), "pivotTables").len(), 1);
+    assert_eq!(
+        prop(commit.file(), "/Sheet1/H1", "display").as_deref(),
+        Some("after")
+    );
+}

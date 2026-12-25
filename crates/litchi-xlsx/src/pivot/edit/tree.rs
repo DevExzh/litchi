@@ -66,6 +66,7 @@ impl Element {
         }
     }
 
+    #[inline(never)]
     pub(super) fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
@@ -73,20 +74,24 @@ impl Element {
             .map(|(_, value)| &**value)
     }
 
+    #[inline(never)]
     pub(super) fn number(&self, name: &str) -> Option<u32> {
         self.attr(name)?.parse().ok()
     }
 
+    #[inline(never)]
     pub(super) fn flag(&self, name: &str, default: bool) -> bool {
         self.attr(name)
             .map_or(default, |v| matches!(v, "1" | "true"))
     }
 
+    #[inline(never)]
     pub(super) fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|child| &*child.name == name)
     }
 
     /// The children of the child `name`.
+    #[inline(never)]
     pub(super) fn list(&self, name: &str) -> &[Self] {
         self.child(name).map_or(&[], |child| &child.children)
     }

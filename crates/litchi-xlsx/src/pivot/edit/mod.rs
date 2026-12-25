@@ -82,6 +82,7 @@ impl Existing {
 }
 
 #[cold]
+#[inline(never)]
 fn refused(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedContent, "edit_pivot", reason)
 }

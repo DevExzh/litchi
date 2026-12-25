@@ -11,6 +11,7 @@ use crate::raw::worksheet::edit::{Action, MergePlan, rewrite, rewrite_merges};
 use crate::sheet::settings::Commit;
 use crate::workbook::worksheet::related_names;
 use crate::{Address, EditOptions, Package, Rect, Worksheet};
+use litchi_ooxml_common::xml::attributes::first_wins;
 use litchi_opc::constants::relationship_type as rt;
 use litchi_opc::{OpcPackage, PackURI};
 use quick_xml::events::Event;
@@ -227,8 +228,7 @@ fn without_reference(xml: &[u8], name: &[u8], id: &str) -> Result<Vec<u8>> {
             break;
         }
         let named = tag.local_name().as_ref() == name
-            && tag
-                .attributes()
+            && first_wins(&tag)
                 .flatten()
                 .any(|a| a.key.local_name().as_ref() == b"id" && *a.value == *id.as_bytes());
         if named {
