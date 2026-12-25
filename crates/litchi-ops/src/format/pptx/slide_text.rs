@@ -224,6 +224,14 @@ impl Pptx {
             Step::new("slide").with(Predicate::Index(Position::new(slide as usize))),
             Step::new("notes"),
         ]);
+        // Empty text adds no notes to a slide that has none.
+        if !changed && crate::path::resolve::get(&Nav::new(&after), &PathArg::from(&path)).is_err()
+        {
+            return Err(error(
+                Code::PathNotFound,
+                "the slide has no notes, and empty ones are not added; give their `text`",
+            ));
+        }
         Ok((
             Commit::new(
                 after,

@@ -94,6 +94,9 @@ fn what_notes_do_not_take_is_named_and_can_be_skipped() {
     let error = try_add(&[("Direction", "rtl")]).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
     assert_eq!(error.property_wire(), Some("Direction"));
+    let error = try_add(&[]).unwrap_err();
+    assert_eq!(error.code(), Code::PathNotFound);
+    assert!(error.to_string().contains("give their `text`"), "{error}");
 
     let item = item(&[("Bevel", "circle"), ("lang", "fr-FR")]);
     let warn = Options::new().unsupported(Unsupported::Warn);
