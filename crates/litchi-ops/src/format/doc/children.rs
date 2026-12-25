@@ -114,6 +114,9 @@ impl<'f> Children<'f> {
                 if wants(Kind::Tab) {
                     nodes.extend(super::nav::tab_nodes(parent, paragraph));
                 }
+                if wants(Kind::Break) {
+                    nodes.extend(super::nav::break_nodes(parent, paragraph)?);
+                }
                 if wants(Kind::Picture) {
                     nodes.extend(super::objects::pictures(parent, paragraph)?);
                 }

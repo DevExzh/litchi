@@ -48,6 +48,15 @@ impl StorySlot {
         }
     }
 
+    /// The table of the references to the notes of the story.
+    const fn references(self) -> Option<usize> {
+        match self {
+            Self::Footnote => Some(2),
+            Self::Endnote => Some(46),
+            _ => None,
+        }
+    }
+
     const fn fields(self) -> usize {
         match self {
             Self::Main => PLCFFLD_MOM,
@@ -225,6 +234,20 @@ impl RevisionEditor {
         (start, end): (u32, u32),
         text: &StoryText,
     ) -> Result<()> {
+        if start < end && !self.story_range_is_free(start, end)? {
+            return Err(corrupted("the text change would split an anchored range"));
+        }
+        self.splice_checked(work, slot, part, (start, end), text)
+    }
+
+    fn splice_checked(
+        &mut self,
+        work: &mut Splices,
+        slot: StorySlot,
+        part: usize,
+        (start, end): (u32, u32),
+        text: &StoryText,
+    ) -> Result<()> {
         if !self.unmodeled_cp_tables.is_empty() {
             return Err(corrupted(
                 "the text change has unmodeled CP-indexed dependencies",
@@ -234,9 +257,6 @@ impl RevisionEditor {
         let added = text.len()?;
         if start > end || start < first || end > limit {
             return Err(corrupted("the text change is outside its story"));
-        }
-        if start != end && !self.story_range_is_free(start, end)? {
-            return Err(corrupted("the text change would split an anchored range"));
         }
         let removed = end - start;
         let selection = if slot == StorySlot::Main {
@@ -456,14 +476,18 @@ impl RevisionEditor {
         Ok(())
     }
 
-    /// Create the header document, which `work` already has empty stories
-    /// for: the mark that ends it and, after the last story of all, the
+    /// Create the header document or the document of a kind of notes, which
+    /// `work` already has `parts` empty parts for: the mark that ends it and, after the last story of all, the
     /// mark that ends the document.
-    pub(crate) fn create_headers(&mut self, work: &mut Splices, stories: usize) -> Result<()> {
-        let slot = StorySlot::Header;
+    pub(crate) fn create_story(
+        &mut self,
+        work: &mut Splices,
+        slot: StorySlot,
+        parts: usize,
+    ) -> Result<()> {
         let (start, end) = self.story_range(slot as usize)?;
         if start != end {
-            return Err(corrupted("the document already has a header document"));
+            return Err(corrupted("the document already has this story"));
         }
         let last = self.pieces.last().map_or(0, |p| p.end);
         let alone = start == last;
@@ -471,12 +495,13 @@ impl RevisionEditor {
         for _ in 0..=u32::from(alone) {
             text.paragraph(&[], &[0, 0])?;
         }
-        self.splice_story(work, slot, stories, (start, start), &text)?;
+        self.splice_story(work, slot, parts, (start, start), &text)?;
         put_u32(&mut self.word, FIB_CCP_TEXT + slot as usize * 4, 1)?;
-        if let Some(table) = self.story_table(work, slot, PLCFHDD)?
+        if let Some(index) = slot.bounds()
+            && let Some(table) = self.story_table(work, slot, index)?
             && let Some(terminal) = table.cps.last_mut()
         {
-            // Word ends the bounds two CPs after the header document.
+            // Word ends the bounds two CPs after the story.
             *terminal = 3;
         }
         Ok(())
@@ -589,33 +614,128 @@ impl RevisionEditor {
         Ok(output)
     }
 
-    /// Remove the header document when none of its stories has text, with
+    /// Remove a header or note document when none of its parts has text, with
     /// the last mark of a document that then has no story after the main one.
-    pub(crate) fn drop_empty_headers(&mut self, work: &mut Splices) -> Result<()> {
-        let (start, end) = self.story_range(StorySlot::Header as usize)?;
-        let slot = StorySlot::Header;
+    pub(crate) fn drop_empty_story(&mut self, work: &mut Splices, slot: StorySlot) -> Result<()> {
+        let (start, end) = self.story_range(slot as usize)?;
+        let Some(bounds) = slot.bounds() else {
+            return Ok(());
+        };
         let empty = self
-            .story_table(work, slot, PLCFHDD)?
+            .story_table(work, slot, bounds)?
             .is_none_or(|t| t.cps[..t.cps.len() - 1].iter().all(|&cp| cp == 0));
         if !empty || end - start > 1 {
             return Ok(());
         }
         let last = self.pieces.last().map_or(0, |p| p.end);
         let mut others = 0u32;
-        for story in [1, 4, 5, 6, 7] {
-            others = others.saturating_add(self.story_length(story)?);
+        for story in [1, 2, 4, 5, 6, 7] {
+            if story != slot as usize {
+                others = others.saturating_add(self.story_length(story)?);
+            }
         }
         let end = if others == 0 { last } else { end };
         if start < end {
             delete_piece_range(&mut self.pieces, start, end)?;
             self.shift_story_cps(slot, start, end - start, 0, last)?;
         }
-        put_u32(&mut self.word, FIB_CCP_TEXT + 2 * 4, 0)?;
+        put_u32(&mut self.word, FIB_CCP_TEXT + slot as usize * 4, 0)?;
         for &(index, _) in slot.tables() {
             work.tables.retain(|t| t.index != index);
             put_fib_pair(&mut self.word, index, 0, 0)?;
         }
         Ok(())
+    }
+
+    /// The CP of the reference of a note.
+    pub(crate) fn note_reference(&self, slot: StorySlot, index: usize) -> Option<u32> {
+        let table = self
+            .cp_tables
+            .iter()
+            .find(|t| Some(t.index) == slot.references())?;
+        let (_, cps) = table.cps.split_last()?;
+        cps.get(index).copied()
+    }
+
+    /// Insert the text of a note whose reference is at `at` already, and
+    /// return its place among the notes.
+    pub(crate) fn insert_note_text(
+        &mut self,
+        work: &mut Splices,
+        slot: StorySlot,
+        at: u32,
+        text: &StoryText,
+    ) -> Result<usize> {
+        let (Some(references), Some(bounds)) = (slot.references(), slot.bounds()) else {
+            return Err(corrupted("the story has no notes"));
+        };
+        let main = self.main_ccp;
+        let table = self.cp_table_mut(references, 2, main);
+        let index = table.cps[..table.cps.len() - 1].partition_point(|&cp| cp < at);
+        // A number other than zero marks a numbered note.
+        super::properties::insert_entry(table, at, &1u16.to_le_bytes())?;
+        if self.story_length(slot as usize)? == 0 {
+            Self::put_story_bounds(work, slot, vec![0, 0]);
+            self.create_story(work, slot, 1)?;
+        }
+        let table = self
+            .story_table(work, slot, bounds)?
+            .ok_or_else(|| corrupted("the notes have no bounds"))?;
+        let start = *table
+            .cps
+            .get(index)
+            .filter(|_| index + 1 < table.cps.len())
+            .ok_or_else(|| corrupted("the notes disagree with their references"))?;
+        table.cps.insert(index, start);
+        let (origin, _) = self.story_range(slot as usize)?;
+        let start = origin + start;
+        self.splice_checked(work, slot, index, (start, start), text)?;
+        Ok(index)
+    }
+
+    /// Remove a note and its reference at `at`.
+    pub(crate) fn remove_note_text(
+        &mut self,
+        work: &mut Splices,
+        slot: StorySlot,
+        index: usize,
+        at: u32,
+    ) -> Result<()> {
+        let (Some(references), Some(bounds)) = (slot.references(), slot.bounds()) else {
+            return Err(corrupted("the story has no notes"));
+        };
+        let main = self.main_ccp;
+        let table = self.cp_table_mut(references, 2, main);
+        super::properties::remove_entries(table, at, at + 1, 2)?;
+        if table.cps.len() == 1 {
+            self.cp_tables.retain(|t| t.index != references);
+            put_fib_pair(&mut self.word, references, 0, 0)?;
+        }
+        self.splice_checked(
+            work,
+            StorySlot::Main,
+            0,
+            (at, at + 1),
+            &StoryText::default(),
+        )?;
+        let table = self
+            .story_table(work, slot, bounds)?
+            .ok_or_else(|| corrupted("the notes have no bounds"))?;
+        let (Some(&from), Some(&to)) = (table.cps.get(index), table.cps.get(index + 1)) else {
+            return Err(corrupted("the notes disagree with their references"));
+        };
+        let (origin, _) = self.story_range(slot as usize)?;
+        self.splice_checked(
+            work,
+            slot,
+            index,
+            (origin + from, origin + to),
+            &StoryText::default(),
+        )?;
+        if let Some(table) = self.story_table(work, slot, bounds)? {
+            table.cps.remove(index);
+        }
+        self.drop_empty_story(work, slot)
     }
 
     /// Write the tables the splices changed, and publish them together.

@@ -40,8 +40,8 @@ pub(in crate::format::doc) fn set(
     limits: &SemanticLimits,
 ) -> Result<Option<WriteCommit>> {
     let (story, specs) = match node.kind {
-        Kind::Footnote => (Story::Footnote, &spec::NOTE_PROPS[2..]),
-        Kind::Endnote => (Story::Endnote, &spec::NOTE_PROPS[2..]),
+        Kind::Footnote => (Story::Footnote, &spec::NOTE_PROPS[2..spec::NOTE_TEXT]),
+        Kind::Endnote => (Story::Endnote, &spec::NOTE_PROPS[2..spec::NOTE_TEXT]),
         Kind::Cell => (Story::Main, &spec::CELL_PROPS[spec::CELL_TEXT..]),
         _ => return Ok(None),
     };
@@ -50,7 +50,7 @@ pub(in crate::format::doc) fn set(
     for (key, value) in props.iter() {
         let name = key.as_str();
         if !specs.iter().any(|s| key.eq_ignore_ascii_case(s.name)) {
-            if story != Story::Main {
+            if story != Story::Main && !super::notes::sets(name) {
                 return Err(unsupported(
                     name,
                     "DOC supports direct note text formatting only",
@@ -83,10 +83,15 @@ pub(in crate::format::doc) fn set(
     if story != Story::Main {
         note_defaults(&mut requested);
     }
-    let Some(&(first, _)) = requested.first() else {
-        return Ok(None);
-    };
     let doc = node.doc;
+    let Some(&(first, _)) = requested.first() else {
+        if story == Story::Main || layout.is_empty() {
+            return Ok(None);
+        }
+        let mut edit = doc.native_edit(limits)?;
+        super::notes::stage(&mut edit, node, &layout, limits)?;
+        return doc.publish(edit, props.len(), limits).map(Some);
+    };
     let mut edit = doc.native_edit(limits)?;
     let mut count = 0usize;
     for r in runs(node, first)? {
@@ -114,7 +119,9 @@ pub(in crate::format::doc) fn set(
         count,
         limits.max_expanded_targets(),
     )?;
-    if !layout.is_empty() {
+    if story != Story::Main && !layout.is_empty() {
+        super::notes::stage(&mut edit, node, &layout, limits)?;
+    } else if !layout.is_empty() {
         marks_write::table::stage(&mut edit, node, &layout, limits)?;
     }
     let saved = doc.publish(edit, props.len(), limits)?;
@@ -139,7 +146,7 @@ pub(in crate::format::doc) fn set(
 
 // As in DOCX, a note's general settings also apply to complex scripts.
 // Resolve explicit overrides before comparing any run with its old values.
-fn note_defaults(requested: &mut Vec<(&str, Format)>) {
+pub(super) fn note_defaults(requested: &mut Vec<(&str, Format)>) {
     for index in 0..requested.len() {
         let (key, format) = &requested[index];
         let fallback = match format {

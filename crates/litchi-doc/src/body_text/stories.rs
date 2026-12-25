@@ -121,7 +121,7 @@ impl StoryText {
 }
 
 impl Edit {
-    fn story_character_grpprl(
+    pub(super) fn story_character_grpprl(
         &self,
         base: &[u8],
         values: &[CharacterValue<'_>],
@@ -136,12 +136,21 @@ impl Edit {
     }
 
     fn story_paragraph(&self, content: &StoryParagraph<'_>, out: &mut StoryText) -> Result<()> {
+        self.story_paragraph_in(0, content, out)
+    }
+
+    pub(super) fn story_paragraph_in(
+        &self,
+        style: u16,
+        content: &StoryParagraph<'_>,
+        out: &mut StoryText,
+    ) -> Result<()> {
         let chpx = self.story_character_grpprl(&[], content.characters)?;
         out.text(&stored(content.text)?, &chpx);
         if let Some(field) = content.field {
             out.field(field, &chpx)?;
         }
-        let mut papx = vec![0, 0];
+        let mut papx = style.to_le_bytes().to_vec();
         if !content.layout.is_empty() {
             let sheet = self.editor.stylesheet().map_err(Error::Invalid)?;
             papx = Self::updated_layout(&papx, None, content.layout, &sheet)?;
@@ -247,12 +256,12 @@ impl Edit {
         RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, story.cps);
         if !story.exists {
             candidate
-                .create_headers(&mut work, stories)
+                .create_story(&mut work, StorySlot::Header, stories)
                 .map_err(Error::Invalid)?;
         }
         candidate
             .splice_story(&mut work, StorySlot::Header, story.part, range, text)
-            .and_then(|()| candidate.drop_empty_headers(&mut work))
+            .and_then(|()| candidate.drop_empty_story(&mut work, StorySlot::Header))
             .map_err(anchored)?;
         self.adopt_stories(candidate, work, added)
     }
@@ -370,7 +379,7 @@ impl Edit {
 
     /// The story of `cp` that can change its length, and the part of the
     /// story (a header, a note) that holds the CP.
-    fn story_at(&self, cp: u32) -> Result<(StorySlot, usize)> {
+    pub(super) fn story_at(&self, cp: u32) -> Result<(StorySlot, usize)> {
         for slot in [
             StorySlot::Main,
             StorySlot::Footnote,
@@ -394,7 +403,7 @@ impl Edit {
         Err(Error::Refused(Refusal::TargetNotFound))
     }
 
-    fn splice(&mut self, range: (u32, u32), text: &StoryText) -> Result<()> {
+    pub(super) fn splice(&mut self, range: (u32, u32), text: &StoryText) -> Result<()> {
         let (slot, part) = self.story_at(range.0)?;
         self.splice_part(slot, part, range, text)
     }
@@ -420,7 +429,7 @@ impl Edit {
 
     /// The formatting new text at `at` continues: that of the ordinary
     /// text before it in its paragraph, else of the text after it.
-    fn formatting_at(&self, at: u32) -> Result<Vec<u8>> {
+    pub(super) fn formatting_at(&self, at: u32) -> Result<Vec<u8>> {
         let previous = at.checked_sub(1).filter(|&cp| {
             self.editor
                 .decode_text_range(cp, at)

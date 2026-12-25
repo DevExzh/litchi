@@ -166,6 +166,8 @@ pub(crate) enum Item<'f> {
     Section(&'f litchi_doc::section::Section),
     /// A tab stop of a paragraph.
     Tab(litchi_doc::parts::pap::TabStop),
+    /// A break character and its document character position.
+    Break(char, u32),
     TextBox(Arc<super::marks::TextBox>),
     Shape(&'f litchi_doc::parts::spa::ShapeAnchor),
     /// An equation object of a paragraph.
@@ -614,6 +616,7 @@ impl<'f> Node<'f> {
                 ),
             ),
             Item::Tab(stop) => (spec::TAB_PROPS, NodeProps::Tab(stop)),
+            Item::Break(mark, _) => (spec::BREAK_PROPS, NodeProps::Break(*mark)),
             Item::TextBox(text_box) => (spec::TEXT_BOX_PROPS, NodeProps::TextBox(text_box)),
             Item::Shape(anchor) => (spec::SHAPE_PROPS, NodeProps::Shape(anchor)),
             Item::Equation(equation) => {
@@ -652,6 +655,7 @@ const fn kind_step(kind: Kind) -> &'static str {
         Kind::Toc => "toc",
         Kind::Section => "section",
         Kind::Tab => "tab",
+        Kind::Break => "break",
         Kind::TextBox => "textbox",
         Kind::Shape => "shape",
         Kind::Equation => "equation",
@@ -724,6 +728,7 @@ pub(crate) enum NodeProps<'a> {
         Option<&'a [Option<litchi_doc::parts::pap::Border>; 4]>,
     ),
     Tab(&'a litchi_doc::parts::pap::TabStop),
+    Break(char),
     TextBox(&'a super::marks::TextBox),
     Shape(&'a litchi_doc::parts::spa::ShapeAnchor),
     Equation {
@@ -874,6 +879,7 @@ impl<'a> NodeProps<'a> {
             },
             Self::Section(section, ..) => super::marks::section_value(section, index),
             Self::Tab(stop) => super::marks::tab_value(stop, index),
+            Self::Break(mark) => super::marks::break_value(mark, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
             Self::Picture(pic) => super::objects::picture_value(pic, index),
             Self::FormField(form) => super::objects::form_value(form, index),
@@ -953,6 +959,7 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::Toc(_)
             | Item::Section(_)
             | Item::Tab(_)
+            | Item::Break(..)
             | Item::TextBox(_)
             | Item::Shape(_)
             | Item::Picture(_)

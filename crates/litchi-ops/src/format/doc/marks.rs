@@ -286,6 +286,41 @@ pub(super) fn toc_value(field: &FieldText, index: usize) -> Option<Value<'static
     }
 }
 
+/// The manual breaks of a paragraph and their document character positions.
+/// The mark that ends a section is none.
+pub(super) fn breaks(doc: &Doc, paragraph: &litchi_doc::Paragraph) -> Result<Vec<(char, u32)>> {
+    let text = paragraph.text()?;
+    let Some(range) = paragraph
+        .content_cp_range()
+        .filter(|_| text.contains(BREAKS))
+    else {
+        return Ok(Vec::new());
+    };
+    let sections = doc.reader()?.sections();
+    let mut at = range.start();
+    let mut found = Vec::new();
+    for mark in text.chars() {
+        if BREAKS.contains(&mark) && !sections.iter().any(|section| section.start_cp == at + 1) {
+            found.push((mark, at));
+        }
+        at += mark.len_utf16() as u32;
+    }
+    Ok(found)
+}
+
+const BREAKS: [char; 3] = ['\u{b}', '\u{c}', '\u{e}'];
+
+pub(super) const fn break_value(mark: char, index: usize) -> Option<Value<'static>> {
+    match index {
+        0 => Some(Value::Token(match mark {
+            '\u{c}' => "page",
+            '\u{e}' => "column",
+            _ => "textWrapping",
+        })),
+        _ => None,
+    }
+}
+
 /// The value at `index` of the bookmark table.
 pub(super) fn bookmark_value(bookmark: &litchi_doc::Bookmark, index: usize) -> Option<Value<'_>> {
     match index {

@@ -269,7 +269,11 @@ pub(in crate::format::doc) fn set(
     doc.publish(edit, props.len(), limits)
 }
 
-fn child_path(parent: &Node<'_>, name: &'static str, index: usize) -> Path<'static> {
+pub(in crate::format::doc) fn child_path(
+    parent: &Node<'_>,
+    name: &'static str,
+    index: usize,
+) -> Path<'static> {
     Path::from_steps(
         parent
             .path()

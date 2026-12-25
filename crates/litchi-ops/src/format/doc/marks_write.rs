@@ -7,6 +7,7 @@
 //! commit, as the paragraph and run writes do. A value a target already has
 //! is not staged, so a call that changes nothing returns the source handle.
 
+mod breaks;
 mod contents;
 pub(super) mod field;
 pub(crate) mod section;
@@ -283,6 +284,10 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
                 "link",
                 "field",
                 "toc",
+                "break",
+                "br",
+                "pagebreak",
+                "endnote",
                 "bookmark",
                 "tab",
                 "section",
@@ -514,6 +519,9 @@ impl Doc {
         limits: &SemanticLimits,
     ) -> Result<Option<(WriteCommit, Path<'static>)>> {
         let kind = node.kind_name();
+        if let Some(added) = self.add_break(parent, node, limits)? {
+            return Ok(Some(added));
+        }
         if let Some(added) = self.add_toc(parent, node, limits)? {
             return Ok(Some(added));
         }
@@ -812,15 +820,22 @@ impl Doc {
             Kind::Header | Kind::Footer => {
                 return super::edit::headers::remove(&node, limits).map(Some);
             },
-            Kind::Hyperlink | Kind::Bookmark | Kind::Tab | Kind::Field | Kind::Toc => {
-                self.native_edit(limits)?
+            Kind::Footnote | Kind::Endnote => {
+                return super::edit::notes::remove(&node, limits).map(Some);
             },
+            Kind::Hyperlink
+            | Kind::Bookmark
+            | Kind::Tab
+            | Kind::Break
+            | Kind::Field
+            | Kind::Toc => self.native_edit(limits)?,
             _ => return Ok(None),
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
             Item::Field(field) => edit.remove_field(field.field.start_cp)?,
+            Item::Break(_, at) => edit.remove_break(*at)?,
             Item::Toc(field) => edit.remove_contents(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,
             Item::Tab(stop) => {

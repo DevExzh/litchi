@@ -2,7 +2,9 @@
 #![allow(clippy::unwrap_used, reason = "fixed fixtures")]
 
 use litchi_core::Position;
-use litchi_doc::body_text::{CharacterValue, FieldInsert, ParagraphValue, Refusal, StoryParagraph};
+use litchi_doc::body_text::{
+    BreakKind, CharacterValue, FieldInsert, ParagraphValue, Refusal, StoryParagraph,
+};
 use litchi_doc::parts::pap::Justification;
 use litchi_doc::{Commit, HeaderFooterType as Kind, Package};
 
@@ -244,5 +246,93 @@ fn fields_go_into_every_story() {
         let field = fields.iter().find(|f| f.instruction == " AUTHOR ").unwrap();
         assert_eq!(field.result.as_deref(), Some("Ada"));
         assert!(!field.field.end_flags.locked);
+    }
+}
+
+/// Headers and footers with their text.
+fn headers(package: &Package) -> Vec<String> {
+    package
+        .document()
+        .headers_footers()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            let text: Vec<_> = h.paragraphs.iter().map(|p| p.text().unwrap()).collect();
+            format!("{:?} {text:?}", h.header_footer_type)
+        })
+        .collect()
+}
+
+#[test]
+fn notes_and_breaks_come_and_go() {
+    for name in FIXTURES {
+        let package = open(name);
+        let (before, stories) = (others(&package), headers(&package));
+        for endnote in [false, true] {
+            let count = |package: &Package| {
+                let doc = package.document();
+                if endnote {
+                    doc.endnote_count()
+                } else {
+                    doc.footnote_count()
+                }
+            };
+            let text = |package: &Package, index| {
+                let (doc, index) = (package.document(), Position::new(index));
+                let note = if endnote {
+                    doc.endnote(index)
+                } else {
+                    doc.footnote(index)
+                };
+                note.unwrap().unwrap().text().to_owned()
+            };
+            let paragraph = package
+                .document()
+                .body_paragraph(Position::new(0))
+                .unwrap()
+                .unwrap();
+            let end = paragraph.content_cp_range().unwrap().end();
+            let mut edit = package.edit().unwrap();
+            let at = edit
+                .insert_note(end, endnote, &story("First", None))
+                .unwrap();
+            let next = edit
+                .insert_note(end + 1, endnote, &story("Zweitens – ß", None))
+                .unwrap();
+            assert_eq!(next, at + 1, "{name}");
+            edit.insert_break(end, BreakKind::Page).unwrap();
+            let commit = edit.commit().unwrap();
+            undone(&commit, &package);
+            let added = commit.into_package();
+            assert_eq!(count(&added), count(&package) + 2, "{name}");
+            assert!(text(&added, at).contains("First"), "{name}");
+            assert!(text(&added, next).contains("Zweitens – ß"), "{name}");
+            assert_eq!(headers(&added), stories, "{name}");
+            let changed = added
+                .document()
+                .body_paragraph(Position::new(0))
+                .unwrap()
+                .unwrap();
+            assert!(
+                changed.text().unwrap().contains("\u{c}\u{2}\u{2}"),
+                "{name}"
+            );
+
+            let mut edit = added.edit().unwrap();
+            edit.remove_break(end).unwrap();
+            assert!(edit.remove_break(end).is_err());
+            edit.remove_note(Position::new(next), endnote).unwrap();
+            edit.remove_note(Position::new(at), endnote).unwrap();
+            let commit = edit.commit().unwrap();
+            undone(&commit, &added);
+            let removed = commit.into_package();
+            same(&others(&removed), &before, name);
+            assert_eq!(headers(&removed), stories, "{name}");
+            let mut edit = removed.edit().unwrap();
+            assert!(
+                edit.remove_note(Position::new(count(&package)), endnote)
+                    .is_err()
+            );
+        }
     }
 }

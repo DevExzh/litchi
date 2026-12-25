@@ -64,6 +64,8 @@ pub enum Kind {
     Section,
     /// A paragraph tab stop (`/body/p[N]/tab[M]`).
     Tab,
+    /// A manual page, column or line break (`/body/p[N]/break[M]`).
+    Break,
     /// A main-story text box (`/body/textbox[N]`).
     TextBox,
     /// A main-story floating shape anchor (`/body/shape[N]`).
@@ -114,6 +116,7 @@ impl Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -163,6 +166,7 @@ impl ElementKind for Kind {
             "toc" | "tableofcontents" => Some(Self::Toc),
             "section" => Some(Self::Section),
             "tab" => Some(Self::Tab),
+            "break" | "br" | "pagebreak" => Some(Self::Break),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
             "picture" | "img" | "image" => Some(Self::Picture),
@@ -200,6 +204,7 @@ impl ElementKind for Kind {
             Self::Toc => "toc",
             Self::Section => "section",
             Self::Tab => "tab",
+            Self::Break => "break",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
@@ -346,27 +351,8 @@ pub(crate) const STORY_PROPS: &[PropSpec] = &[
     ),
 ];
 
-/// Footnote and endnote properties, in [`super::node::NodeProps`] index order.
-pub(crate) static NOTE_PROPS: &[PropSpec] = &[
-    prop("text", ValueType::Text, Access::READ),
-    prop("number", ValueType::Int, Access::READ),
-    prop("font", ValueType::Text, READ_SET),
-    prop("size", ValueType::Length(LengthSpec::FONT_SIZE), READ_SET),
-    prop("bold", ValueType::Bool, READ_SET),
-    prop("italic", ValueType::Bool, READ_SET),
-    prop("color", ValueType::Color(ColorContext::Word), READ_SET),
-    prop("underline", ValueType::Token(&UNDERLINE), SET_ONLY),
-    prop("font.latin", ValueType::Text, SET_ONLY),
-    prop("font.ea", ValueType::Text, SET_ONLY),
-    prop("font.cs", ValueType::Text, SET_ONLY),
-    prop("bold.cs", ValueType::Bool, SET_ONLY),
-    prop("italic.cs", ValueType::Bool, SET_ONLY),
-    prop(
-        "size.cs",
-        ValueType::Length(LengthSpec::FONT_SIZE),
-        SET_ONLY,
-    ),
-];
+mod note;
+pub(crate) use note::{NOTE_PROPS, NOTE_TEXT};
 
 /// Comment properties, in [`super::node::NodeProps`] index order.
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
@@ -542,7 +528,7 @@ pub(crate) const BOOKMARK_PROPS: &[PropSpec] = &[
 ];
 
 mod field;
-pub(crate) use field::{FIELD_PROPS, TOC_PROPS};
+pub(crate) use field::{BREAK_PROPS, BREAK_TYPE, FIELD_PROPS, TOC_PROPS};
 
 mod section;
 pub(crate) use section::SECTION_PROPS;
@@ -634,6 +620,7 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Run,
         Kind::Hyperlink,
         Kind::Tab,
+        Kind::Break,
         Kind::Equation,
         Kind::Picture,
     ],
@@ -1000,6 +987,17 @@ const TAB: ElementSpec<Kind> = element(
     TAB_PROPS,
 );
 
+const BREAK: ElementSpec<Kind> = element(
+    Kind::Break,
+    "break",
+    &["br", "break", "pagebreak"],
+    &[Kind::Paragraph],
+    &[],
+    &[],
+    &["/body/p[N]/break[M]"],
+    BREAK_PROPS,
+);
+
 const TEXT_BOX: ElementSpec<Kind> = element(
     Kind::TextBox,
     "textbox",
@@ -1052,6 +1050,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         TOC,
         SECTION,
         TAB,
+        BREAK,
         TEXT_BOX,
         SHAPE,
         EQUATION,
@@ -1146,6 +1145,8 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "footnote",
+    "endnote",
     "toc",
     "field",
     "header",
@@ -1154,8 +1155,6 @@ pub(crate) const SETTABLE: &[&str] = &[
     "level",
     "num",
     "style",
-    "footnote",
-    "endnote",
     "document",
     "tbl",
     "tr",
@@ -1172,6 +1171,8 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "footnote",
+    "endnote",
     "toc",
     "field",
     "header",
@@ -1186,9 +1187,12 @@ pub(crate) const ADDABLE: &[&str] = &[
     "bookmark",
     "tab",
     "equation",
+    "break",
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "footnote",
+    "endnote",
     "toc",
     "field",
     "header",
@@ -1200,6 +1204,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "bookmark",
     "tab",
     "equation",
+    "break",
 ];
 
 /// A gap for an OfficeCLI Word element the table has no kind for:

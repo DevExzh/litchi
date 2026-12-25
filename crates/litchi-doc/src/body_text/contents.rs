@@ -221,11 +221,12 @@ impl Edit {
             .story_mark_after(end)
             .map_err(Error::Invalid)?
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
-        let papx = self.editor.paragraph_grpprl(mark).map_err(Error::Invalid)?;
-        let in_table = crate::parts::pap::ParagraphProperties::from_sprm(&papx[2..])
+        if self
+            .editor
+            .is_in_table_at_cp(mark)
             .map_err(Error::Invalid)?
-            .in_table;
-        if in_table || text.contains(['\u{7}', '\u{c}']) {
+            || text.contains(['\u{7}', '\u{c}'])
+        {
             return Err(refusal);
         }
         Ok(())

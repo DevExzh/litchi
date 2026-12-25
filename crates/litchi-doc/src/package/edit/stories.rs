@@ -212,4 +212,57 @@ impl<S: DeferredOpenState> Edit<'_, S> {
             .remove_contents(start)
             .map_err(Error::from)
     }
+
+    /// Insert a manual break before the document character position `at` of
+    /// the main story, a note, a header or a footer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for a page or column break outside the body
+    /// text and in a table.
+    pub fn insert_break(&mut self, at: u32, kind: body_text::BreakKind) -> Result<()> {
+        self.inner_mut()?
+            .insert_break(at, kind)
+            .map_err(Error::from)
+    }
+
+    /// Remove the manual break at the document character position `at`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when no manual break is there.
+    pub fn remove_break(&mut self, at: u32) -> Result<()> {
+        self.inner_mut()?.remove_break(at).map_err(Error::from)
+    }
+
+    /// Insert a footnote or an endnote, whose reference goes before the
+    /// document character position `at` of the main story. Returns its place
+    /// among the notes of its kind.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal inside a field, at tracked text and for
+    /// values that cannot be encoded.
+    pub fn insert_note(
+        &mut self,
+        at: u32,
+        endnote: bool,
+        content: &StoryParagraph<'_>,
+    ) -> Result<usize> {
+        self.inner_mut()?
+            .insert_note(at, endnote, content)
+            .map_err(Error::from)
+    }
+
+    /// Remove a footnote or an endnote with its reference.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal when there is no such note, or when it holds
+    /// tracked text or the end of another range.
+    pub fn remove_note(&mut self, index: Position, endnote: bool) -> Result<()> {
+        self.inner_mut()?
+            .remove_note(index.get(), endnote)
+            .map_err(Error::from)
+    }
 }

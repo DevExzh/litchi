@@ -1,4 +1,4 @@
-//! Fields and tables of contents.
+//! Fields, tables of contents and manual breaks.
 
 use super::*;
 
@@ -28,4 +28,18 @@ pub(crate) const TOC_PROPS: &[PropSpec] = &[
     prop("hyperlinks", ValueType::Bool, READ_SET_ADD),
     prop("pageNumbers", ValueType::Bool, READ_SET_ADD),
     prop("title", ValueType::Text, ADD_ONLY),
+];
+
+/// The breaks of `ST_BrType`, and `line` for the break that DOCX reads as
+/// `textWrapping`.
+pub(crate) static BREAK_TYPE: Tokens = Tokens::new(
+    "break type",
+    &["page", "column", "textWrapping", "line"],
+    &[],
+);
+
+/// A manual break.
+pub(crate) const BREAK_PROPS: &[PropSpec] = &[
+    read("breakType", ValueType::Token(&BREAK_TYPE)),
+    prop("type", ValueType::Token(&BREAK_TYPE), ADD_ONLY),
 ];

@@ -19,6 +19,7 @@ mod assignment;
 pub(crate) mod decoration;
 pub(super) mod headers;
 pub(super) mod lists;
+pub(super) mod notes;
 pub(crate) mod numbering;
 mod run;
 pub(super) mod story;
@@ -1333,6 +1334,9 @@ impl Doc {
                 return self.add_style(&node, limits);
             }
             if let Some(added) = self.add_header(&parent, &node, limits)? {
+                return Ok(added);
+            }
+            if let Some(added) = self.add_note(&parent, &node, limits)? {
                 return Ok(added);
             }
             if let Some(added) = self.add_story_text(&parent, &node, limits)? {
