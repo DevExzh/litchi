@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `comment` | `comments::edit` (notes and their VML note shapes) |
 //! | `hyperlink` | `hyperlinks::edit` (`BrtHLink` and its relationship) |
-//! | `picture`, `shape` | `drawing::edit` |
+//! | `picture`, `shape`, `chart` | `drawing::edit` |
 //! | `cf` | `conditional_formatting::edit` (with a `BrtDXF` for its formatting) |
 //! | `dataValidation` | `data_validation::edit` |
 //! | `autofilter` | `auto_filter::edit` |
@@ -19,6 +19,7 @@
 //! handler; where this adapter is stricter (an unknown CF `type`, a list
 //! literal with quotes) it refuses rather than guesses.
 
+pub(crate) mod chart;
 mod dimensions;
 pub(super) mod sparkline;
 pub(super) mod table;
@@ -79,16 +80,6 @@ fn authored(error: xlsb::package::PackageError) -> Error {
             Error::new(Code::InvalidValue, format!("{typ}: {val}")).with_format(FileFormat::Xlsb)
         },
         error => Error::from(error).with_format(FileFormat::Xlsb),
-    }
-}
-
-#[cold]
-fn authored_axis(error: xlsb::package::PackageError) -> Error {
-    match error {
-        xlsb::package::PackageError::Drawing(litchi_drawingml::Error::Invalid(message)) => {
-            invalid("axis", message)
-        },
-        _ => authored(error),
     }
 }
 
@@ -386,149 +377,6 @@ impl Xlsb {
                 warning: None,
             },
         ))
-    }
-
-    pub(super) fn try_set_chart(
-        &self,
-        target: &TargetArg<'_>,
-        props: &Props<'_>,
-        limits: &SemanticLimits,
-    ) -> Result<Option<Commit>> {
-        use litchi_drawingml::chart::TitleText;
-        let Some(path) = target.path() else {
-            return Ok(None);
-        };
-        if !path
-            .path()
-            .steps()
-            .last()
-            .is_some_and(|v| matches!(v.name(), "chart" | "axis" | "series"))
-        {
-            return Ok(None);
-        }
-        let node = crate::path::resolve::get(&Nav::new(self), path)?;
-        let (item, kind) = match node.item() {
-            Item::Chart(c) => (c, Kind::Chart),
-            Item::Axis(c) => (c, Kind::Axis),
-            Item::Series(c) => (c, Kind::Series),
-            _ => return Ok(None),
-        };
-        use crate::format::chart as shared;
-        let summary = item.summary()?;
-        let mut changes = shared::ChartEdit::default();
-        appearance::check_staged(
-            props,
-            size_of::<litchi_sheet::drawing::plot::Change>(),
-            limits,
-            FileFormat::Xlsb,
-        )?;
-        match kind {
-            Kind::Series => {
-                let index = summary
-                    .series
-                    .get(item.child as usize)
-                    .ok_or_else(|| error(Code::PathNotFound, "series missing"))?
-                    .index;
-                for (key, value) in props.iter() {
-                    changes.set_series(Some(index), key.as_str(), value)?;
-                }
-            },
-            Kind::Chart => super::chart::assign(&mut changes, summary, props)?,
-            _ => {
-                let axis = summary
-                    .axes
-                    .get(item.child as usize)
-                    .ok_or_else(|| invalid("axis", "missing axis"))?;
-                let mut seen = shared::Assigned::default();
-                for (key, value) in props.iter() {
-                    let entry = shared::axis::resolve(key.as_str())?;
-                    entry.prepare(Operation::Set, value, |index, scalar| {
-                        if !seen.insert(index) {
-                            return Err(invalid(entry.spec.name, "duplicate chart axis property"));
-                        }
-                        // Existing binary charts can carry bounds on non-value axes too.
-                        if matches!(entry.spec.name, "min" | "max") {
-                            let n = match scalar {
-                                Some(Scalar::Number(n)) => Some(n),
-                                _ => None,
-                            };
-                            if changes.axis_ranges.is_empty() {
-                                changes.axis_ranges.push((axis.id, axis.min, axis.max));
-                            }
-                            if entry.spec.name == "min" {
-                                changes.axis_ranges[0].1 = n;
-                            } else {
-                                changes.axis_ranges[0].2 = n;
-                            }
-                            return Ok(());
-                        }
-                        changes.set_axis(axis, entry.spec.name, scalar)
-                    })?;
-                }
-            },
-        }
-        if let Some(f) = &mut changes.formatting {
-            f.check_binary(
-                summary,
-                changes
-                    .title
-                    .as_ref()
-                    .map_or(summary.title.is_some(), Option::is_some),
-                changes.legend.unwrap_or(summary.legend).is_some(),
-            )?;
-            if f.is_empty() {
-                changes.formatting = None;
-            }
-        }
-        if kind == Kind::Axis
-            || (props.len() == 1
-                && props
-                    .iter()
-                    .any(|(k, _)| k.as_str().eq_ignore_ascii_case("majorUnit")))
-        {
-            item.part.check_intervals(&changes.axis_changes)?;
-        }
-        let base = self.editor_for_write()?;
-        let mut edit = base.edit_drawings_with_options(feature_edit_options!(
-            drawing,
-            limits.max_snapshot_bytes()
-        ))?;
-        changes.resolve_theme(|| Ok(shared::has_theme(base.opc_package())))?;
-        if let Some((id, formats)) = changes.worksheet_formats() {
-            edit.format_series(node.sheet_position(), item.part.digest, id, &formats)
-                .map_err(authored)?;
-        } else {
-            let by_digest = kind == Kind::Series
-                || !changes.formats.is_empty()
-                || !changes.axis_changes.is_empty()
-                || (kind == Kind::Chart
-                    && (!changes.axis_titles.is_empty() || !changes.axis_ranges.is_empty()));
-            let apply = |editor: &mut litchi_drawingml::chart::edit::Edit| {
-                changes.apply_series(editor).map_err(|(_, e)| e)?;
-                shared::axis::apply(editor, &changes.axis_ranges, &changes.axis_changes)?;
-                for (id, title) in changes.axis_titles {
-                    editor.set_axis_title(id, title.map(TitleText::from_string))?;
-                }
-                if let Some(title) = changes.title {
-                    editor.set_title(title.map(TitleText::from_string))?;
-                }
-                if let Some(legend) = changes.legend {
-                    editor.set_legend(legend)?;
-                }
-                if let Some(change) = changes.formatting {
-                    editor.format(&change.format)?;
-                }
-                Ok(())
-            };
-            if by_digest {
-                edit.update_matching_chart(node.sheet_position(), item.part.digest, apply)
-            } else {
-                edit.update_chart(node.sheet_position(), item.chart as usize, apply)
-            }
-            .map_err(authored_axis)?;
-        }
-        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
-            .map(Some)
     }
 
     pub(super) fn try_set_workbook(
@@ -1595,6 +1443,10 @@ impl Geometry {
         };
         x = self.x.unwrap_or(x);
         y = self.y.unwrap_or(y);
+        let (old_width, old_height) = match current {
+            Some(Placement::TwoCell { .. }) => (width, height),
+            _ => (Measure::Cells(1), Measure::Cells(1)),
+        };
         width = self.width.unwrap_or(width);
         height = self.height.unwrap_or(height);
         let mode = self
@@ -1611,7 +1463,7 @@ impl Geometry {
                 .iter()
                 .all(|measure| matches!(measure, Measure::Cells(_)))
         };
-        match mode.as_deref() {
+        let placement = match mode.as_deref() {
             Some("absolute") => Ok(Placement::Absolute {
                 x: emu(x, COLUMN_EMU),
                 y: emu(y, ROW_EMU),
@@ -1634,7 +1486,9 @@ impl Geometry {
                     Measure::Emu(_) => 0,
                 };
                 let (col, row) = (cells(x), cells(y));
-                if cells(width) == 0 || cells(height) == 0 {
+                // An object inside one column or row reports a size of zero.
+                let empty = |size, old| cells(size) == 0 && cells(old) != 0;
+                if empty(width, old_width) || empty(height, old_height) {
                     return Err(invalid("width", "a size must be positive"));
                 }
                 Ok(Placement::TwoCell {
@@ -1659,7 +1513,8 @@ impl Geometry {
                 "anchorMode",
                 "anchorMode is oneCell, twoCell or absolute",
             )),
-        }
+        }?;
+        Ok(placement.with_offsets_of(current))
     }
 }
 

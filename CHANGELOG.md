@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
+- XLSB users can add, edit and remove worksheet charts with the same properties as in XLSX, and dumps replay the charts that `add` can build again. In both formats, setting `x`, `y`, `width` or `height` of a chart or shape moves it by whole cells and keeps its offsets inside the cells.
 - DOC users can number paragraphs, restart and continue lists, add and change list definitions, levels and instances, and replay them from dumps. A paragraph added to a DOC no longer passes its layout on to the next one.
 - RTF users can add and remove inline PNG and JPEG pictures, hyperlinks, fields with cached results, and point bookmarks in body paragraphs.
 - ODS and FODS users can add and remove charts with the inputs of XLSX charts, from sheet ranges or literal values. Flat spreadsheets also support chart edits.
@@ -875,6 +876,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
+- Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.
 - DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them. A command that sets the text of a single run keeps them, like its tabs and breaks.
 - With `--unsupported warn`, large DOCX and RTF batches that skip properties run as one edit, and an item that fails still lists what it skipped.
 - PPT shape shadows read eight bare digits as `AARRGGBB`. PPT fills, lines and table borders report translucent colors as unsupported.

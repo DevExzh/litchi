@@ -640,6 +640,7 @@ fn xlsb_capabilities_advertise_removal_for_cells_and_sheets() {
             "cell",
             "namedrange",
             "comment",
+            "chart",
             "sparkline",
             "dataValidation",
             "conditionalFormatting",
