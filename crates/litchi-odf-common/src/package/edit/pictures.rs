@@ -1,5 +1,9 @@
 //! Add picture members without reserializing the producer's manifest.
-use super::{MAX_ADDITION_BYTES, preserve};
+use super::{
+    MAX_ADDITION_BYTES,
+    charts::{drop_members, elements, malformed},
+    preserve,
+};
 use crate::{
     constants::ODF_MANIFEST,
     core::{AuthoredXmlFragment, OwnedPackage, XmlSourcePart, XmlSplicePublication},
@@ -88,4 +92,70 @@ pub(super) fn append_manifest(
             "cannot preserve package members while appending manifest entries".into(),
         )
     })
+}
+
+/// Drop only the picture members whose last reference disappeared in this edit.
+///
+/// # Errors
+/// Returns an error if the retained XML or ZIP members cannot be preserved.
+#[cold]
+#[inline(never)]
+pub fn prune_pictures(bytes: Vec<u8>, removed: &[String]) -> Result<Vec<u8>> {
+    if removed.is_empty() {
+        return Ok(bytes);
+    }
+    let source = OwnedPackage::from_bytes(bytes)?;
+    let package = source.package()?;
+    let mut paths: Vec<_> = removed
+        .iter()
+        .filter_map(|removed| resolve_package_path(removed).ok())
+        .filter(|path| {
+            path.starts_with("Pictures/")
+                && package.has_file(path)
+                && package
+                    .manifest()
+                    .get_media_type(path)
+                    .is_some_and(|ty| ty.starts_with("image/"))
+        })
+        .collect();
+    // Include links in master pages, fills, and embedded object parts. A
+    // foreign or damaged part cannot prove that the picture is unused.
+    for part in package.files()? {
+        if part == ODF_MANIFEST || !(part.ends_with(".xml") || part.ends_with(".rdf")) {
+            continue;
+        }
+        let base = part.rsplit_once('/').map_or(".", |(base, _)| base);
+        let scan = package.get_file(&part).and_then(|xml| {
+            elements(&xml, &mut |reader, tag| {
+                for attr in tag.attributes() {
+                    let attr = attr.map_err(|_| malformed())?;
+                    if !matches!(attr.key.local_name().as_ref(), b"href" | b"resource") {
+                        continue;
+                    }
+                    let value = attr
+                        .decoded_and_normalized_value(
+                            quick_xml::XmlVersion::Implicit1_0,
+                            reader.decoder(),
+                        )
+                        .map_err(|_| malformed())?;
+                    let href = value.split(['#', '?']).next().unwrap_or_default();
+                    if let Ok(target) = resolve_package_path(&format!("{base}/{href}")) {
+                        paths.retain(|path| *path != target);
+                    }
+                }
+                Ok(false)
+            })
+        });
+        if scan.is_err() || paths.is_empty() {
+            return Ok(source.as_bytes().to_vec());
+        }
+    }
+    if paths.is_empty() {
+        return Ok(source.as_bytes().to_vec());
+    }
+    drop_members(
+        &source,
+        &|path| paths.iter().any(|p| p == path),
+        "cannot preserve package members while removing pictures",
+    )
 }

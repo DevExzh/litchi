@@ -33,7 +33,9 @@ use litchi_core::{FileFormat, Position};
 use std::fmt;
 
 #[cfg(feature = "docx")]
-pub(crate) use text::{has_text_controls, inline_text_props};
+pub(crate) use text::has_text_controls;
+#[cfg(any(feature = "docx", feature = "odt"))]
+pub(crate) use text::inline_text_props;
 
 /// The result of one successful command.
 #[derive(Clone)]
@@ -591,6 +593,7 @@ impl File {
                             Err(error)
                                 if unsupported == Unsupported::Warn
                                     && (error.code() == Code::UnsupportedProperty
+                                        || warnings::box_text_refusal(self.format(), &error)
                                         || warnings::formula_refusal(self.format(), &error)
                                         || style_warning(&item, self.format(), &error)
                                             .is_some()) =>

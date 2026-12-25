@@ -46,6 +46,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
 pub(crate) mod coalesce;
+pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
 pub(crate) mod find;
@@ -182,18 +183,20 @@ fn odf_color(color: Color, key: &'static str) -> Result<RGBColor> {
 #[derive(Default)]
 pub(crate) struct Staged {
     table: Option<Box<table::Update>>,
+    frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
     reads_paragraph: bool,
     text: Option<String>,
     text_properties: TextPropertyUpdate,
     paragraph_properties: ParagraphPropertyUpdate,
     attributes: Vec<(Attribute, Option<String>)>,
-    url_name: Option<Box<str>>,
+    wire_name: Option<Box<str>>,
 }
 
 impl Staged {
     fn operations(&self) -> usize {
         usize::from(self.table.is_some())
+            + usize::from(self.frame.is_some())
             + usize::from(self.text.is_some())
             + usize::from(!self.text_properties.is_empty())
             + usize::from(!self.paragraph_properties.is_empty())
@@ -213,6 +216,7 @@ impl Staged {
                 .map(|(_, value)| value.as_ref().map_or(0, String::len))
                 .sum::<usize>()
             + size_of::<Self>()
+            + self.frame.as_deref().map_or(0, drawing::bytes)
             + self.table.as_ref().map_or(0, |t| t.bytes())
             + self
                 .paragraph_properties
@@ -438,7 +442,7 @@ fn translate(
                     .push((Attribute::OutlineLevel, Some(level.to_string())));
             },
             "url" => {
-                if staged.url_name.replace(name.into()).is_some() {
+                if staged.wire_name.replace(name.into()).is_some() {
                     return Err(refusal(Code::InvalidArgument, "repeated hyperlink URL")
                         .with_property_wire(name));
                 }
@@ -509,7 +513,7 @@ fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
         edit.set_attribute(id, *attribute, value.as_deref())
             .map_err(|err| {
                 if *attribute == Attribute::Href
-                    && let Some(key) = staged.url_name.as_deref()
+                    && let Some(key) = staged.wire_name.as_deref()
                 {
                     if matches!(
                         err,
@@ -593,6 +597,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     file.check_source()?;
     let props = Props::from_props(props)?;
     let nodes = resolve_targets(file, &target, limits.max_expanded_targets())?;
+    if nodes
+        .iter()
+        .all(|n| matches!(n.kind, Kind::Picture | Kind::TextBox))
+    {
+        return drawing::set(file, &nodes, &props, limits);
+    }
     if nodes.iter().any(|node| node.element_kind() == Kind::Style) {
         return styles::modify(file, &nodes, Some(&props), limits);
     }
@@ -1335,6 +1345,9 @@ pub(crate) fn add_with_limits<'p, 'n>(
         };
         return add_tab(file, &parent, node.props(), limits);
     }
+    if matches!(kind, Kind::Picture | Kind::TextBox) {
+        return drawing::add(file, &parent, kind, &node, limits);
+    }
     let leaf_child = leaf_kind(kind)
         .ok_or_else(|| refusal(Code::UnsupportedElement, "this ODT element cannot be added"))?;
     let parent = match node.placement() {
@@ -1485,6 +1498,11 @@ pub(crate) fn remove_with_limits<'p>(
                 "only elements of the ODT body can be removed",
             )
         })?;
+        let id = if matches!(node.kind, Kind::Picture | Kind::TextBox) {
+            leaf(node)?.removal_target()
+        } else {
+            id
+        };
         edit.remove(id).map_err(staging_error)?;
     }
     finish(file, edit, nodes.len(), limits)
@@ -1698,8 +1716,16 @@ impl BodyPlan {
     }
 
     /// Stage the plan on a run's leaf edit.
-    pub(crate) fn stage(&self, edit: &mut Edit) -> Result<()> {
-        stage(edit, self.id, &self.staged)
+    pub(crate) fn stage(&mut self, edit: &mut Edit) -> Result<()> {
+        stage(edit, self.id, &self.staged).map_err(|e| match self.staged.wire_name.as_deref() {
+            Some(name) if name.eq_ignore_ascii_case("text") => e.with_property_wire(name),
+            _ => e,
+        })?;
+        if let Some(frame) = self.staged.frame.take() {
+            edit.update_frame(litchi_odt::body::FrameTarget::Existing(self.id), *frame)
+                .map_err(staging_error)?;
+        }
+        Ok(())
     }
 }
 
@@ -1711,6 +1737,7 @@ pub(crate) fn plan(
     file: &Odt,
     target: &TargetArg<'_>,
     props: &Props<'_>,
+    limits: &SemanticLimits,
 ) -> Result<Option<Planned>> {
     let Some(path) = target.path() else {
         return Ok(None);
@@ -1725,6 +1752,9 @@ pub(crate) fn plan(
     let (Some(id), Some(leaf)) = (node.id(), node.leaf()) else {
         return Ok(None);
     };
+    if matches!(node.kind, Kind::Picture | Kind::TextBox) {
+        return drawing::plan(&node, leaf, props, limits, false).map(|p| Some(Planned::Body(p)));
+    }
     let mut staged = translate(node.element_kind(), props, file.body()?, Some(&node))?;
     if formatting::unchanged(&node, props, &staged)? {
         staged.text_properties = TextPropertyUpdate::default();
