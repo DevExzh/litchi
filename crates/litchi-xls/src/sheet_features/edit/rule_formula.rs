@@ -80,6 +80,16 @@ pub(crate) fn compile_cell(formula: &str) -> Option<Vec<u8>> {
 
 fn tokens(formula: &str, origin: Option<(u32, u32)>, root: Root) -> Option<Vec<u8>> {
     let expr: Expr = text::parse(formula).ok()?;
+    // These run code outside the workbook.
+    let mut admitted = true;
+    expr.walk(&mut |node| {
+        if let Expr::Call(Function::Named(name), _) = node {
+            admitted &= !matches!(name.as_str(), "CALL" | "REGISTER.ID" | "EXEC");
+        }
+    });
+    if !admitted {
+        return None;
+    }
     let encoded = encode_with_origin(&expr, root, &mut SameSheet, origin).ok()?;
     encoded.extra.is_empty().then_some(encoded.rgce)
 }

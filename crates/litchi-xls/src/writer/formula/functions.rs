@@ -45,6 +45,9 @@ fn functions_outside_the_workbook_format_stay_refused() {
         "IFERROR(A1,0)",
         "NOSUCH(1)",
         "TEXT(A1)",
+        "CALL(\"x\")",
+        "1+TEXT(EXEC(\"x\"),\"0\")",
+        "REGISTER.ID(\"x\",\"y\")",
     ] {
         assert!(
             FormulaTokenizer::new().compile_cell(formula).is_err(),
