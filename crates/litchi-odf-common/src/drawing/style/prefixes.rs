@@ -57,14 +57,19 @@ impl StyleTags {
                         ) == Some(crate::namespace::OFFICENS.as_bytes())
                     {
                         break;
-                    } else if matches!(tag.local_name().as_ref(), b"style" | b"default-style")
-                        || tag.local_name().as_ref().ends_with(b"-properties")
+                    } else if matches!(
+                        tag.local_name().as_ref(),
+                        b"style" | b"default-style" | b"tab-stop"
+                    ) || tag.local_name().as_ref().ends_with(b"-properties")
                     {
                         let end = bom + reader.buffer_position() as usize;
                         if let Some(raw) = xml.get(at..end)
-                            && let Some((tag, safe)) = project(raw, &bindings, names)
+                            && let Some((projected, safe)) = project(raw, &bindings, names)
                         {
-                            result.0.push((at, tag, safe));
+                            // Tab stops use the projection only for reading.
+                            // Writers copy the original or replace the whole list.
+                            let safe = safe || tag.local_name().as_ref() == b"tab-stop";
+                            result.0.push((at, projected, safe));
                         }
                     }
                     if empty {

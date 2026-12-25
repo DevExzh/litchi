@@ -235,6 +235,18 @@ impl<'p> Workspace<'p> {
             + registry
     }
 
+    /// Cell assignments replace existing messages. Compare all of them,
+    /// including string tables and formula caches, before dropping previews.
+    pub(in crate::package) fn unchanged_cell_components(&self) -> bool {
+        self.created.is_empty()
+            && self.inserted == 0
+            && self.removed.is_empty()
+            && self
+                .changed
+                .iter()
+                .all(|(name, archive)| self.package.structure_component(name) == Some(archive))
+    }
+
     /// Insert a new object into an existing or created component.
     pub(in crate::package) fn insert(
         &mut self,

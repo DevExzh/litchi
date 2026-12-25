@@ -63,8 +63,11 @@ impl<'a> BudgetedOutput<'a> {
 }
 
 pub(super) enum SinkFailure {
+    /// Cancellation or reservation failure overrides both local causes.
     Execution(ExecutionError),
+    /// Preserve the rejected byte count even if cleanup fails at the sink.
     Limit { observed: u64 },
+    /// A sink error or write of zero bytes. A later typed cause wins.
     Sink,
 }
 
@@ -128,6 +131,8 @@ impl Write for BudgetedOutput<'_> {
             .context
             .reserve(Resource::OutputBytes, amount)
             .map_err(|error| self.execution(error))?;
+        // A failed write acknowledges no bytes. Dropping the reservation
+        // releases its full budget and leaves the accepted prefix unchanged.
         let written = self
             .sink
             .write(bytes)

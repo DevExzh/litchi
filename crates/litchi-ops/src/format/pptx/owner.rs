@@ -949,11 +949,11 @@ impl super::node::Node<'_> {
             return Ok(None);
         };
         let Some(name) = transition_name(transition) else {
-            return Ok(None);
+            return Ok((transition.preserved_len() != 0).then_some((None, false)));
         };
         use super::write::transition;
         Ok(Some(match transition::shorthand(transition) {
-            Some(text) => (Some(text), true),
+            Some(text) => (Some(text), transition.preserved_len() == 0),
             None => (transition::parse(&name).is_ok().then_some(name), false),
         }))
     }
