@@ -3203,7 +3203,7 @@ impl Edit {
             return None;
         }
         let moves = order::repair(xml).ok().filter(|moves| !moves.is_empty())?;
-        let bytes = splice::publish(&self.package, moves).ok()?.into_bytes();
+        let bytes = splice::publish(&self.package, &moves).ok()?.into_bytes();
         let mut ordered = self.clone();
         ordered
             .stage_spliced("definition.edit", "definitions", bytes)

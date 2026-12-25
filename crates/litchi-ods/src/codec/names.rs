@@ -63,7 +63,7 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Definition>> {
 
 /// Replace the complete named-definition catalog without rewriting unrelated XML.
 pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
-    apply(xml, &mut changes(xml, definitions)?)
+    apply(xml, &changes(xml, definitions)?)
 }
 
 /// The changes that give `xml` this named-definition catalog.
@@ -85,10 +85,7 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
         {
             content = Content::Markup(container_xml(values)?);
         }
-        edits.push(Edit {
-            range: container.start..container.end,
-            content,
-        });
+        Edit::put(&mut edits, container.start..container.end, content);
     }
 
     for (scope, values) in &groups {
@@ -105,16 +102,14 @@ pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>
         }
         .ok_or_else(|| missing_host(scope))?;
 
-        edits.push(match host.place.at {
-            Some(at) => Edit {
-                range: at..at,
-                content: Content::Markup(container),
-            },
-            None => Edit {
-                range: host.start..host.end,
-                content: Content::Expanded(expand_empty_host(xml, host, &container)?),
-            },
-        });
+        let (range, content) = match host.place.at {
+            Some(at) => (at..at, Content::Markup(container)),
+            None => (
+                host.start..host.end,
+                Content::Expanded(expand_empty_host(xml, host, &container)?),
+            ),
+        };
+        Edit::put(&mut edits, range, content);
     }
     Ok(edits)
 }

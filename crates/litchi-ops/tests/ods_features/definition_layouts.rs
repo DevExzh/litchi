@@ -153,6 +153,42 @@ fn all_other_bytes_stay() {
 }
 
 #[test]
+fn a_file_without_names_of_a_sheet_is_ordered_too() {
+    for (layout, spell) in LAYOUTS {
+        let xml = spell(&content("document-content", true, GLOBAL, ""));
+        let new = packed(&xml)
+            .must()
+            .set("/S/A1", props! {Key::wire("value") => 9})
+            .must();
+        assert_ordered(&part(&new, "content.xml"), layout);
+    }
+}
+
+#[test]
+fn an_archive_whose_members_cannot_be_copied_is_no_obstacle() {
+    for (layout, spell) in LAYOUTS {
+        let xml = spell(&content("document-content", true, GLOBAL, LOCAL));
+        let bytes = packed(&xml).must().to_bytes().must();
+        let mut source = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for index in 0..source.len() {
+            let mut member = source.by_index(index).unwrap();
+            // The media type must be stored without compression.
+            let deflated = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(member.name().unwrap(), deflated).unwrap();
+            std::io::copy(&mut member, &mut writer).unwrap();
+        }
+        let old = litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).must();
+        for (change, apply) in &CHANGES[3..] {
+            let what = format!("{layout}, {change}");
+            let new = apply(&old).unwrap_or_else(|error| panic!("{what}: {error}"));
+            assert_ordered(&part(&new, "content.xml"), &what);
+        }
+    }
+}
+
+#[test]
 fn a_moved_definition_can_be_undone() {
     for (layout, spell) in LAYOUTS {
         let old = packed(&spell(&content("document-content", true, GLOBAL, LOCAL))).must();

@@ -76,8 +76,9 @@ pub(crate) fn has_early(xml: &str) -> bool {
     let mut rest = xml;
     while let Some(after) = behind(rest, ":named-expressions>") {
         rest = after;
-        while rest.starts_with("<!--") {
-            rest = behind(rest, "-->").unwrap_or_default();
+        while rest.starts_with("<!--") || rest.starts_with("<?") {
+            let end = if rest.starts_with("<?") { "?>" } else { "-->" };
+            rest = behind(rest, end).unwrap_or_default();
         }
         let Some(tag) = rest.strip_prefix('<') else {
             continue;
@@ -121,14 +122,8 @@ pub(crate) fn repair(xml: &str) -> Result<Vec<Edit>> {
             .at
             .ok_or_else(|| missing_host(&container.scope))?;
         let range = container.start..container.end;
-        edits.push(Edit {
-            range: at..at,
-            content: Content::Moved(range.clone()),
-        });
-        edits.push(Edit {
-            range,
-            content: Content::Nothing,
-        });
+        Edit::put(&mut edits, at..at, Content::Moved(range.clone()));
+        Edit::put(&mut edits, range, Content::Nothing);
     }
     Ok(edits)
 }
@@ -165,7 +160,7 @@ mod tests {
             ));
             let right = page(NAMES, NAMES);
             assert!(has_early(&early) && !has_early(&right));
-            assert_eq!(apply(&early, &mut repair(&early).unwrap()).unwrap(), right);
+            assert_eq!(apply(&early, &repair(&early).unwrap()).unwrap(), right);
             assert!(repair(&right).unwrap().is_empty());
             // Adding and changing definitions gives the same places.
             let definitions = parse(&right).unwrap();
@@ -184,7 +179,7 @@ mod tests {
     fn text_about_definitions_is_no_container() {
         assert!(!has_early("x:named-expressions></text:p><table:table>"));
         assert!(has_early(
-            "<table:named-expressions></table:named-expressions><!-- a --> <!--b--><table:table>"
+            "<table:named-expressions></table:named-expressions><!-- a --> <?b?><!--c--><table:table>"
         ));
         assert!(!has_early(
             "<table:named-expressions><table:named-range/></table:named-expressions></office:spreadsheet>"

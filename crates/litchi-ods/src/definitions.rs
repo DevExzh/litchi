@@ -279,7 +279,7 @@ impl Edit {
             self.before.xml_limits,
         )?;
         let changes = codec::changes(package.content_xml(), &self.draft)?;
-        let target_package = codec::splice::publish(&package, changes)?;
+        let target_package = codec::splice::publish(&package, &changes)?;
         let target = Snapshot::from_bytes_with_xml_limits(
             target_package.into_bytes(),
             self.before.xml_limits,

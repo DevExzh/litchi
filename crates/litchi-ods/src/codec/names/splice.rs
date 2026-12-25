@@ -3,7 +3,9 @@
 use std::ops::Range;
 
 use litchi_core::Result;
-use litchi_odf_common::core::{AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication};
+use litchi_odf_common::core::{
+    AuthoredXmlFragment, XmlSourcePart, XmlSplicePublication, rebuild_package_with_xml_splices,
+};
 
 use super::{MAX_CONTENT_BYTES, invalid, invalid_error};
 use crate::package::Archive;
@@ -28,6 +30,14 @@ pub(super) enum Content {
 }
 
 impl Edit {
+    /// Put an edit in its place among `edits`, behind one of the same range.
+    #[inline(never)]
+    pub(super) fn put(edits: &mut Vec<Self>, range: Range<usize>, content: Content) {
+        let place = (range.start, range.end);
+        let at = edits.partition_point(|edit| (edit.range.start, edit.range.end) <= place);
+        edits.insert(at, Self { range, content });
+    }
+
     fn text<'a>(&'a self, xml: &'a str) -> Option<&'a str> {
         match &self.content {
             Content::Nothing => Some(""),
@@ -38,8 +48,8 @@ impl Edit {
 }
 
 /// The text after `edits`.
-pub(super) fn apply(xml: &str, edits: &mut [Edit]) -> Result<String> {
-    edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
+#[inline(never)]
+pub(super) fn apply(xml: &str, edits: &[Edit]) -> Result<String> {
     let mut output = String::with_capacity(xml.len());
     let mut cursor = 0;
     for edit in edits {
@@ -61,28 +71,41 @@ pub(super) fn apply(xml: &str, edits: &mut [Edit]) -> Result<String> {
 }
 
 /// The package after `edits`. The rest of `content.xml` can have any layout.
-pub(crate) fn publish(package: &Archive, mut edits: Vec<Edit>) -> Result<Archive> {
-    let xml = package.content_xml();
-    let target = apply(xml, &mut edits)?;
+pub(crate) fn publish(package: &Archive, edits: &[Edit]) -> Result<Archive> {
+    let target = apply(package.content_xml(), edits)?;
     let part = XmlSourcePart::load(package.package(), "content.xml")?;
+    package
+        .replace_spliced_content_xml(&target, publication(&part, edits)?)
+        .or_else(|_| {
+            // This writer takes archives whose members cannot be copied.
+            let publications = vec![publication(&part, edits)?];
+            let bytes =
+                rebuild_package_with_xml_splices(package.package(), publications, usize::MAX)?;
+            Archive::from_bytes_with_xml_limits(bytes, package.xml_limits_value())
+        })
+}
+
+#[inline(never)]
+fn publication(part: &XmlSourcePart, edits: &[Edit]) -> Result<XmlSplicePublication> {
     let mut publication = XmlSplicePublication::new(part.clone());
-    let mut edits = edits.into_iter().peekable();
+    let mut edits = edits.iter().peekable();
     while let Some(Edit { range, content }) = edits.next() {
-        let expected = xml.as_bytes().get(range.clone()).unwrap_or_default();
+        let expected = part.bytes().get(range.clone()).unwrap_or_default();
         let proof = part.checked_range(range.clone(), expected)?;
         let fragment = match content {
             Content::Nothing => AuthoredXmlFragment::deletion(),
-            Content::Markup(text) => AuthoredXmlFragment::markup(text)?,
+            Content::Markup(text) => AuthoredXmlFragment::markup(text.as_bytes())?,
             Content::Expanded(text) => {
-                publication.expand_empty(proof, text.into_bytes())?;
+                publication.expand_empty(proof, text.clone().into_bytes())?;
                 continue;
             },
             Content::Moved(from) => {
-                let mut moved = AuthoredXmlFragment::relocated(&part, from)?;
+                let mut moved = AuthoredXmlFragment::relocated(part, from.clone())?;
                 // Several elements can go to one place.
-                while let Some(next) = edits.next_if(|next| next.range == range) {
-                    if let Content::Moved(from) = next.content {
-                        moved = moved.followed_by(AuthoredXmlFragment::relocated(&part, from)?);
+                while let Some(next) = edits.next_if(|next| next.range == *range) {
+                    if let Content::Moved(from) = &next.content {
+                        let next = AuthoredXmlFragment::relocated(part, from.clone())?;
+                        moved = moved.followed_by(next);
                     }
                 }
                 moved
@@ -90,5 +113,5 @@ pub(crate) fn publish(package: &Archive, mut edits: Vec<Edit>) -> Result<Archive
         };
         publication.replace(proof, fragment)?;
     }
-    package.replace_spliced_content_xml(&target, publication)
+    Ok(publication)
 }
