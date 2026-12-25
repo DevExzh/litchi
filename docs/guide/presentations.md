@@ -205,8 +205,8 @@ the color or gradient it is filled with, `bevel`, and `image`.
 
 ## PPTX text fills, outlines and warps
 
-Set these on a shape, paragraph, run or table cell. On all but a run they
-apply to every run inside.
+Set these on a shape or run. A paragraph or table cell takes the outline and
+the position. On all but a run they apply to every run inside.
 
 | Property | Example | Meaning |
 | --- | --- | --- |
