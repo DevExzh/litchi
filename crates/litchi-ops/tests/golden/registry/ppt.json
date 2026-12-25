@@ -664,7 +664,7 @@
         },
         "title": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -674,6 +674,12 @@
             "min": 1,
             "max": 4294967295
           },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "text": {
+          "type": "string",
           "add": true,
           "set": false,
           "get": false
@@ -5152,10 +5158,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "slide",
-      "context": "blank-layout",
+      "context": "layout-placeholders",
       "code": "unsupported_capability",
-      "followUp": "Add a blank slide, then set layout or layoutType",
-      "reason": "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication."
+      "followUp": "Use a binary layout name, type or number with matching master placeholders",
+      "reason": "Title and text default to Title and Content. A slide without content defaults to Blank. Use duplicateFrom alone to copy a self-contained slide."
     },
     {
       "subject": "operation",

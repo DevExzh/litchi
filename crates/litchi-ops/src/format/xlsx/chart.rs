@@ -560,19 +560,13 @@ impl Xlsx {
         // and for the final chart edit.
         let mut range_series: Vec<(usize, String, &'static str)> = Vec::new();
         let mut numbers: Vec<usize> = Vec::new();
-        for (key, value) in node.props().iter() {
+        for (key, value) in shared::defaults::type_first(node.props()) {
             let (index, entry) = CHART_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            if !assigned.insert(index) {
-                return Err(error(
-                    Code::InvalidArgument,
-                    "a chart property was assigned more than once",
-                )
-                .with_property_wire(entry.spec.name));
-            }
+            assigned.assign(index, entry.spec.name, key.as_str())?;
             let entry = shared::axis::input(&entry);
-            entry.prepare(Operation::Add, value, |setter, scalar| {
+            let result = entry.prepare(Operation::Add, value, |setter, scalar| {
                 match setter {
                     ChartSetter::ChartType => {
                         let value = text(scalar).unwrap_or_default();
@@ -648,7 +642,9 @@ impl Xlsx {
                         if field != shared::SeriesField::Color {
                             numbers.push(number);
                         }
-                        if field == shared::SeriesField::Values && is_range(&value) {
+                        if field == shared::SeriesField::Values
+                            && shared::is_range_reference(&value)
+                        {
                             range_series.push((number, value, entry.spec.name));
                         } else {
                             props.dotted_series(number, field, &value)?;
@@ -656,7 +652,8 @@ impl Xlsx {
                     },
                 }
                 Ok(())
-            })?;
+            });
+            result.map_err(|e| e.with_property_wire(key.as_str()))?;
         }
         if let Some([x, y, w, h]) = placement {
             origin = [x, y];
@@ -737,7 +734,9 @@ impl Xlsx {
                 super::XlsxOwner::Eager(p) => p.has_theme()?,
             })
         })?;
-        let (mut spec, axes, formatting) = props.into_chart()?;
+        let (mut spec, axes, formatting) = props
+            .into_chart()
+            .map_err(|e| CHART_WRITE_TABLE.named(e, node.props()))?;
         for (number, cache, key) in references {
             let index = numbers.iter().position(|held| *held == number).unwrap_or(0);
             edits.source(index as u32, key, cache);
@@ -1220,7 +1219,13 @@ impl Xlsx {
         let mut geometry = [None::<u32>; 4];
         let mut placement = None;
         let summary = || item.summary();
-        for (key, value) in props.iter() {
+        let last = if matches!(node.item(), Item::Chart(_)) {
+            CHART_WRITE_TABLE.last_values(props)
+        } else {
+            None
+        };
+        let props = last.as_ref().unwrap_or(props);
+        for (key, value) in shared::defaults::type_first(props) {
             match node.item() {
                 Item::Chart(_) => {
                     let (_, entry) = CHART_WRITE_TABLE
@@ -1228,7 +1233,7 @@ impl Xlsx {
                         .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
                     let name = entry.spec.name;
                     let entry = shared::axis::input(&entry);
-                    entry.prepare(Operation::Set, value, |setter, scalar| {
+                    let result = entry.prepare(Operation::Set, value, |setter, scalar| {
                         staged.add(scalar_text_bytes(scalar), name)?;
                         match setter {
                             ChartSetter::Title => edit.title = Some(text(scalar)),
@@ -1250,7 +1255,7 @@ impl Xlsx {
                                 };
                                 let summary = summary()?;
                                 let axis = summary.axis(role).ok_or_else(|| {
-                                    error(Code::UnsupportedCapability, "the chart has no such axis")
+                                    error(Code::UnsupportedProperty, "the chart has no such axis")
                                         .with_property_wire(name)
                                 })?;
                                 edit.axis_titles.push((axis.id, text(scalar)));
@@ -1285,7 +1290,8 @@ impl Xlsx {
                             },
                         }
                         Ok(())
-                    })?;
+                    });
+                    result.map_err(|e| e.with_property_wire(key.as_str()))?;
                 },
                 Item::Series(_) => {
                     let index = item
@@ -1304,7 +1310,7 @@ impl Xlsx {
                     };
                     if let Some(key) = range_key
                         && let Some(range) = value.as_text()
-                        && is_range(range)
+                        && shared::is_range_reference(range)
                     {
                         Self::admit_series_range(range, key, &mut expanded, &staged)?;
                         let source =
@@ -1354,6 +1360,7 @@ impl Xlsx {
         if !axis_format && series.is_none() {
             return self
                 .publish_chart(sheet, item, edit, geometry, placement, limits)
+                .map_err(|e| CHART_WRITE_TABLE.named(e, props))
                 .map(Some);
         }
 
@@ -1541,26 +1548,6 @@ impl Xlsx {
             limits.max_snapshot_bytes(),
         )?))
     }
-}
-
-/// Whether a series value is a cell range (`Sheet1!B2:B5`, `B2:B5`), as
-/// the shared admission tells one from inline values.
-fn is_range(text: &str) -> bool {
-    let text = text.trim();
-    if text.contains('!') {
-        return true;
-    }
-    let mut cells = text.split(':');
-    let cell = |part: Option<&str>| {
-        part.is_some_and(|part| {
-            let part = part.trim().replace('$', "");
-            let letters = part.bytes().take_while(u8::is_ascii_alphabetic).count();
-            letters > 0
-                && part.len() > letters
-                && part.bytes().skip(letters).all(|byte| byte.is_ascii_digit())
-        })
-    };
-    cell(cells.next()) && cell(cells.next()) && cells.next().is_none()
 }
 
 /// A sheet name in a formula reference: quoted unless it is a plain name.

@@ -187,6 +187,14 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
         return crate::format::docx::settings::ALIASES;
     }
     #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "watermark" {
+        return crate::format::docx::WATERMARK_ALIASES;
+    }
+    #[cfg(feature = "docx")]
+    if adapter == Adapter::Docx && canonical == "field" {
+        return crate::format::docx::FIELD_ALIASES;
+    }
+    #[cfg(feature = "docx")]
     if adapter == Adapter::Docx && canonical == "formfield" {
         return crate::format::docx::FORM_ALIASES;
     }
@@ -199,7 +207,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
             "run" => SHEET_RUN_ALIASES,
             "row" => XLSX_ROW_ALIASES,
             "col" => XLSX_COLUMN_ALIASES,
-            "picture" => XLSX_PICTURE_ALIASES,
+            "picture" => SHEET_PICTURE_ALIASES,
             "table" => crate::format::xlsx::tables::ALIASES,
             _ => &[],
         };
@@ -219,6 +227,7 @@ pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropA
     if adapter == Adapter::Xlsb {
         return match canonical {
             "workbook" => XLSB_WORKBOOK_ALIASES,
+            "picture" => SHEET_PICTURE_ALIASES,
             "sparkline" => SPARKLINE_ALIASES,
             "cell" | "range" => XLSB_CELL_ALIASES,
             "row" => crate::format::xlsb::ROW_ALIASES,
@@ -297,8 +306,9 @@ const XLSX_ROW_ALIASES: &[PropAlias] = &crate::format::xlsx::ROW_WRITE_TABLE.pro
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 static SHEET_RUN_ALIASES: &[PropAlias] =
     &crate::format::workbook::runs::RUN_WRITE_TABLE.prop_aliases();
-#[cfg(feature = "xlsx")]
-static XLSX_PICTURE_ALIASES: &[PropAlias] = &crate::format::xlsx::PICTURE_TABLE.prop_aliases();
+#[cfg(any(feature = "xlsb", feature = "xlsx"))]
+static SHEET_PICTURE_ALIASES: &[PropAlias] =
+    &crate::format::workbook::drawing::PICTURE_TABLE.prop_aliases();
 #[cfg(feature = "xlsx")]
 const XLSX_COLUMN_ALIASES: &[PropAlias] = &crate::format::xlsx::COLUMN_WRITE_TABLE.prop_aliases();
 

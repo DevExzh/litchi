@@ -69,10 +69,7 @@
       "supported": true
     },
     "dump": {
-      "supported": false,
-      "code": "unsupported_capability",
-      "followUp": "follow-up: dump plans for the remaining formats",
-      "reason": "this format's write verbs cannot yet rebuild its node tree on a created document"
+      "supported": true
     },
     "raw": {
       "supported": false,
@@ -727,7 +724,7 @@
         },
         "title": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -747,6 +744,12 @@
             "medium",
             "fast"
           ]
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -4765,10 +4768,10 @@
       "subject": "operation",
       "verb": "add",
       "element": "slide",
-      "context": "blank-layout",
+      "context": "layout-placeholders",
       "code": "unsupported_capability",
-      "followUp": "Add a blank slide, then set layout or layoutType",
-      "reason": "New slides start blank. To duplicate a self-contained slide, supply its one-based number in duplicateFrom alone. Speaker notes, pictures, animations, comments and external object dependencies prevent duplication."
+      "followUp": "Use a binary layout name, type or number with matching master placeholders",
+      "reason": "Title and text default to Title and Content. A slide without content defaults to Blank. Use duplicateFrom alone to copy a self-contained slide."
     },
     {
       "code": "unsupported_capability",

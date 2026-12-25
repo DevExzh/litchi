@@ -48,7 +48,7 @@ pub(super) fn proofed_break(
 }
 
 /// Whether `xml` is a paragraph whose removal loses only text: its
-/// properties and runs of text, tabs and breaks.
+/// properties and runs of text, symbols, tabs and breaks.
 pub(super) fn is_plain_text_block(xml: &[u8]) -> bool {
     let mut reader = quick_xml::Reader::from_reader(xml);
     // Depth inside a `w:pPr` or `w:rPr` subtree, whose content is formatting.
@@ -82,6 +82,7 @@ pub(super) fn is_plain_text_block(xml: &[u8]) -> bool {
                         | b"cr"
                         | b"noBreakHyphen"
                         | b"softHyphen"
+                        | b"sym"
                         | b"lastRenderedPageBreak"
                 ),
             };

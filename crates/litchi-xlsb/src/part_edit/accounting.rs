@@ -36,14 +36,10 @@ impl RetainedAccounting {
     }
 
     pub(super) fn add_relationship_state(&mut self, state: &RelationshipState, xml_changed: bool) {
-        if xml_changed && let Some(bytes) = &state.xml {
+        if xml_changed && let Some(bytes) = state.xml() {
             self.add_arc(bytes);
         }
-        for relationship in &state.entries {
-            self.add_str(&relationship.id);
-            self.add_str(&relationship.kind);
-            self.add_str(&relationship.target);
-        }
+        self.add_bytes(state.entry_bytes());
     }
 
     pub(super) fn add_state(&mut self, state: &State, xml_changed: bool) {

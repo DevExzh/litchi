@@ -62,6 +62,7 @@ use litchi_cfb::{
 use litchi_core::{ReadAt, SourceVersion};
 use litchi_ole_common::source_backed_overlay::SourceBackedOverlayPublisher;
 
+mod anchor;
 mod body;
 mod dual;
 mod family;
@@ -70,6 +71,7 @@ mod readback;
 mod readback_tests;
 pub(crate) mod runs;
 mod source_range;
+pub(crate) use anchor::replace_shape_anchors;
 
 pub use family::{Commit, Diagnostics, Edit, LimitKind, Patch};
 pub use runs::language::TextLanguage;
@@ -2319,13 +2321,6 @@ fn durable_operation(
     )
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct AnchorRewrite {
-    pub(crate) bytes: Vec<u8>,
-    pub(crate) before: crate::Anchor,
-    pub(crate) after: crate::Anchor,
-}
-
 struct ShapeLocation {
     persist_id: u32,
     shape_id: u32,
@@ -3660,66 +3655,6 @@ fn resolve_shape_record(
     })
 }
 
-pub(crate) fn replace_shape_anchor(
-    bytes: &[u8],
-    target: Target,
-    replacement: crate::Anchor,
-) -> Result<AnchorRewrite> {
-    let source_presentation = presentation(bytes)?;
-    let location = resolve_shape_in_presentation(bytes, target, &source_presentation)?;
-    let before = inspect_anchor(&location.slide_record, location.shape_id)?;
-    if before == replacement {
-        return Ok(AnchorRewrite {
-            bytes: bytes.to_vec(),
-            before,
-            after: replacement,
-        });
-    }
-    let slide = source_presentation
-        .slide_at(target.slide().get())?
-        .ok_or(Error::Refused(Refusal::UnsupportedDependency))?;
-    if slide.is_attached_connector(location.shape_id)? {
-        return Err(Error::Refused(Refusal::UnsupportedDependency));
-    }
-    let rewritten = rewrite_anchor(
-        &location.slide_record,
-        location.shape_id,
-        &before.to_bytes(),
-        &replacement.to_bytes(),
-    )?;
-    let mut editor = crate::embedded::object::Editor::open_records(
-        bytes.to_vec(),
-        source_presentation.source_limits(),
-    )?;
-    if editor.persisted_record(location.persist_id)? != location.slide_record {
-        return Err(PackageError::Corrupted(
-            "PPT shape-anchor source changed before publication".into(),
-        )
-        .into());
-    }
-    let rewritten = crate::slide_order::connector::follow(
-        rewritten,
-        location.shape_id,
-        source_presentation.source_limits(),
-    )
-    .map_err(|_| Error::Refused(Refusal::UnsupportedDependency))?;
-    editor.replace_persisted_record(location.persist_id, rewritten)?;
-    let candidate = editor.finish()?;
-    crate::font::validate_unrelated_streams(bytes, &candidate)?;
-    let _ = presentation(&candidate)?;
-    if inspect_shape_anchor(&candidate, target)? != replacement {
-        return Err(PackageError::Corrupted(
-            "published PPT shape anchor did not round-trip".into(),
-        )
-        .into());
-    }
-    Ok(AnchorRewrite {
-        bytes: candidate,
-        before,
-        after: replacement,
-    })
-}
-
 pub(crate) fn inspect_shape_anchor(bytes: &[u8], target: Target) -> Result<crate::Anchor> {
     let location = resolve_shape(bytes, target)?;
     inspect_anchor(&location.slide_record, location.shape_id)
@@ -4268,6 +4203,16 @@ pub(crate) fn check_slide_text_bytes(bytes: usize) -> PackageResult<()> {
         ));
     }
     Ok(())
+}
+
+/// The smallest text atom that holds a new text.
+pub(crate) fn encode_slide_text(value: &str) -> Result<(RecordType, Vec<u8>)> {
+    let kind = replacement_kind(value, TextKind::Bytes);
+    let record = match kind {
+        TextKind::Bytes => RecordType::TextBytesAtom,
+        TextKind::Chars => RecordType::TextCharsAtom,
+    };
+    Ok((record, encode_replacement(value, kind)?))
 }
 
 /// Preflight the encoding the outline writer will select. In particular a

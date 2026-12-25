@@ -174,7 +174,7 @@ impl<'a> Layout<'a> {
         };
         // The original page-setup setter accepts repeated assignments.
         // Its SEPX encoder selects the last value of each property.
-        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value)? {
+        if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)? {
             return Ok(());
         }
         let key = name;
@@ -250,8 +250,8 @@ impl<'a> Layout<'a> {
             11 => V::Columns(
                 u16::try_from(int(value, key)?)
                     .ok()
-                    .filter(|count| (1..=45).contains(count))
-                    .ok_or_else(|| invalid("a DOC section has 1 through 45 columns", key))?,
+                    .filter(|count| (1..=44).contains(count))
+                    .ok_or_else(|| invalid("a DOC section has 1 through 44 columns", key))?,
             ),
             12 => V::ColumnSpace(unsigned_twips(value, key)?),
             13 => V::ColumnSeparator(boolean(value, key)?),
@@ -440,12 +440,20 @@ pub(in crate::format::doc) fn repeated<'a>(
     first: &mut Option<&'a PropValue<'a>>,
     key: &str,
     value: &'a PropValue<'a>,
+    ty: crate::value::ValueType,
 ) -> Result<bool> {
     match first {
-        Some(previous) if *previous != value => Err(refused(
-            key,
-            "the values for this repeated DOC property differ",
-        )),
+        Some(previous) if *previous != value => {
+            let equal = previous.with_coerced(ty, |a| value.with_coerced(ty, |b| Ok(a == b)));
+            if matches!(equal, Ok(true)) {
+                Ok(true)
+            } else {
+                Err(refused(
+                    key,
+                    "the values for this repeated DOC property differ",
+                ))
+            }
+        },
         Some(_) => Ok(true),
         None => {
             *first = Some(value);

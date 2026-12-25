@@ -954,3 +954,12 @@ mod outline;
 
 #[path = "ods_features/group_edits.rs"]
 mod group_edits;
+
+#[path = "ods_features/structure.rs"]
+mod structure;
+
+#[path = "ods_features/sheet_views.rs"]
+mod sheet_views;
+
+#[path = "ods_features/sheet_references.rs"]
+mod sheet_references;

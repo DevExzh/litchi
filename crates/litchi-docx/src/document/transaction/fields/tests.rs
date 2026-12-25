@@ -395,3 +395,121 @@ fn a_repeated_separator_is_accepted_and_the_last_one_bounds_text_updates() {
     let fields = target.edit().fields().unwrap();
     assert_eq!(fields.fields()[0].result(), "firstX");
 }
+
+#[test]
+fn field_data_stays_with_its_marker_on_edit_and_removal() {
+    const CODE: &str = r#"<w:instrText> PAGEREF _Toc3 \h </w:instrText>"#;
+    const SEP: &str = r#"<w:fldChar w:fldCharType="separate"/>"#;
+    const END: &str = r#"<w:fldChar w:fldCharType="end"/>"#;
+    let data = r#"<w:fldData xml:space="preserve">AAAA</w:fldData>"#;
+    let begin = format!(r#"<w:fldChar w:fldCharType="begin">{data}</w:fldChar>"#);
+    let field = format!(
+        "<w:r>{begin}</w:r><w:r>{CODE}</w:r><w:r>{SEP}</w:r><w:r><w:t>3</w:t></w:r><w:r>{END}</w:r>"
+    );
+    let nested = format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>REF x</w:instrText>{SEP}</w:r>{field}<w:r>{END}</w:r>"#
+    );
+    for (markup, field_index) in [
+        (field.clone(), 0),
+        (field.replace(data, "<w:fldData/>"), 0),
+        (
+            format!(r#"<w:hyperlink w:anchor="_Toc3">{field}</w:hyperlink>"#),
+            0,
+        ),
+        (
+            format!("<w:r><w:t>L</w:t>{begin}{CODE}{SEP}<w:t>3</w:t>{END}<w:t>R</w:t></w:r>"),
+            0,
+        ),
+        (nested.clone(), 1),
+    ] {
+        let body = format!(
+            "<w:p><w:r><w:t>Before</w:t></w:r>{markup}<w:r><w:t>After</w:t></w:r></w:p>\
+             <w:p><w:r><w:t>Next</w:t></w:r></w:p>"
+        );
+        let source = Snapshot::from_xml(document(&body)).unwrap();
+        let changed = commit(&source, |_| {
+            vec![Update::Instruction {
+                field: field_index,
+                instruction: " NUMPAGES ".into(),
+            }]
+        });
+        let changed = commit(&changed, |_| {
+            vec![Update::Text {
+                field: field_index,
+                text: "7".into(),
+            }]
+        });
+        let index = changed.edit().fields().unwrap();
+        assert_eq!(index.fields()[field_index].instruction().trim(), "NUMPAGES");
+        assert_eq!(index.fields()[field_index].result(), "7");
+        assert!(text(&changed).contains(if markup.contains(data) {
+            data
+        } else {
+            "<w:fldData/>"
+        }));
+        for target in 0..=field_index {
+            let removed = commit(&changed, |_| vec![Update::RemoveField { field: target }]);
+            let xml = text(&removed);
+            for marker in ["begin", "separate", "end"] {
+                assert_eq!(
+                    xml.matches(&format!(r#"fldCharType="{marker}""#)).count(),
+                    target,
+                    "{xml}"
+                );
+            }
+            assert_eq!(removed.edit().fields().unwrap().fields().len(), target);
+            for value in ["Before", "After", "Next"] {
+                assert!(xml.contains(value));
+            }
+            if markup.contains(">L<") {
+                assert!(xml.contains(">L<") && xml.contains(">R<"));
+            }
+            assert!(!xml.contains("fldData") && !xml.contains("NUMPAGES") && !xml.contains(">7<"));
+        }
+    }
+}
+
+#[test]
+fn marker_children_are_opaque_but_simple_field_data_is_removed() {
+    for child in [
+        r#"<w:ffData><w:name w:val="form"/></w:ffData>"#,
+        r#"<w:numberingChange w:id="4" w:author="A"/>"#,
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="w"><w:fldData>AA==</w:fldData></mc:Choice><mc:Fallback/></mc:AlternateContent>"#,
+        r#"<x:extension xmlns:x="urn:test"><w:fldData/></x:extension>"#,
+    ] {
+        let body = format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin">{child}</w:fldChar><w:instrText>PAGE</w:instrText><w:fldChar w:fldCharType="separate">{child}</w:fldChar><w:br>{child}</w:br><w:fldChar w:fldCharType="end">{child}</w:fldChar></w:r></w:p>"#
+        );
+        let source = Snapshot::from_xml(document(&body)).unwrap();
+        let removed = commit(&source, |_| vec![Update::RemoveField { field: 0 }]);
+        assert!(!text(&removed).contains("fldChar"));
+        assert!(!text(&removed).contains(child));
+    }
+    let source = Snapshot::from_xml(document(
+        r#"<w:p><w:fldSimple w:instr="PAGE"><w:fldData>AAAA</w:fldData><w:r><w:t>3</w:t></w:r></w:fldSimple></w:p>"#,
+    ))
+    .unwrap();
+    let removed = commit(&source, |_| vec![Update::RemoveField { field: 0 }]);
+    assert!(!text(&removed).contains("fld"));
+}
+
+#[test]
+fn removal_refuses_to_leave_any_delimiter_behind() {
+    let source = Snapshot::from_xml(document(TOC_PLACEHOLDER)).unwrap();
+    for missing in [0, 2, 4] {
+        let mut edit = source.edit();
+        let mut index = edit.fields().unwrap();
+        index.parts.remove(missing);
+        assert!(matches!(
+            edit.refresh_fields(&index, &[Update::RemoveField { field: 0 }]),
+            Err(super::Error::Refused {
+                reason: super::Refusal::OpenRange,
+                ..
+            })
+        ));
+        assert_eq!(
+            edit.commit().unwrap().into_parts().0.xml_bytes(),
+            source.xml_bytes()
+        );
+    }
+}

@@ -342,6 +342,11 @@ fn unrelated_animations_do_not_block_the_removal_of_a_connector() {
     let file = open("unified-ops/ppt-lazy-native-fixture.ppt");
     let error = file.remove("/slide[1]/shape[2]").unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability);
-    let reason = format!("{:?}", std::error::Error::source(&error));
+    let mut source = std::error::Error::source(&error);
+    let mut reason = String::new();
+    while let Some(e) = source {
+        reason.push_str(&e.to_string());
+        source = e.source();
+    }
     assert!(reason.contains("animations"), "{reason}");
 }

@@ -166,24 +166,19 @@ impl Ods {
         })
     }
 
-    /// Explain an existing structural refusal without blocking operations
-    /// the leaf writer can perform in the presence of database ranges.
     pub(super) fn structural_error(
         &self,
         error: litchi_odf_common::Error,
         key: Option<&str>,
     ) -> Error {
         let error = write::odf_leaf(error, Code::UnsupportedCapability);
-        if error.code() == Code::UnsupportedCapability
-            && self.layout_index().is_some_and(|i| i.has_auto_filter())
+        if let Some(key) = key
+            && matches!(
+                error.code(),
+                Code::UnsupportedCapability | Code::DocumentProtected
+            )
         {
-            let reason = "ODS structural edits cannot update filter ranges. Clear the auto-filter first with autoFilter=none.";
-            return match key {
-                Some(key) => unsupported(key, reason),
-                None => {
-                    Error::new(Code::UnsupportedCapability, reason).with_format(FileFormat::Ods)
-                },
-            };
+            return unsupported(key, error.message());
         }
         if let Some(key) = key {
             error.with_property_wire(key)

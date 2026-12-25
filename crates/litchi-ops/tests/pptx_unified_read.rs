@@ -15,6 +15,8 @@ use litchi_ops::node::{Node, Value, ViewOptions};
 use litchi_ops::view::Mode;
 use litchi_ops::{Code, File, OpenOptions, SourceMode};
 
+#[path = "pptx_unified_read/effective.rs"]
+mod effective;
 #[path = "support/pptx_presentation.rs"]
 mod presentation;
 

@@ -6,8 +6,8 @@
 //! elements [`Edit::story_within`] names), a header, a footer, the footnotes,
 //! the endnotes or the comments. Each [`Paragraph`] reads as one string.
 //! `w:t` text is replaceable; every other run content is fixed: a tab is
-//! `\t`, a break `\n`, and anything without text (a drawing, a symbol, a note
-//! reference, a field marker) is [`OBJECT`]. Field markers bracket each
+//! `\t`, a break `\n`, a symbol its character, and anything without text (a
+//! drawing, a note reference, a field marker) is [`OBJECT`]. Field markers bracket each
 //! field's [`Field::range`]. A paragraph's text is also split into
 //! [`Segment`]s, one per `w:t` element, grouped so that a search never joins
 //! text across a boundary the markup draws.
@@ -53,8 +53,8 @@ mod write;
 use scan::{Phase, Scope, Start, xml_error};
 
 /// The character that stands for run content without text: a drawing, an
-/// embedded object, a symbol, a note reference, a field marker. It is never
-/// part of a replaceable range.
+/// embedded object, a note reference, a field marker. It is never part of a
+/// replaceable range.
 pub const OBJECT: char = '\u{FFFC}';
 
 /// How a field is written.

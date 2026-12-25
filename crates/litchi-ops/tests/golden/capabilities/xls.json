@@ -508,6 +508,12 @@
           "set": true,
           "get": true
         },
+        "autoFilter": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "password": {
           "type": "string",
           "add": false,
@@ -1089,6 +1095,40 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "font.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "fill": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "numberformat": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "alignment.horizontal": {
+          "type": "enum",
+          "values": [
+            "general",
+            "left",
+            "center",
+            "right",
+            "fill",
+            "justify",
+            "centerContinuous",
+            "distributed"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },
@@ -1574,6 +1614,66 @@
           "get": true
         },
         "minorGridlines": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "legend.overlay": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "chartFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "plotFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gapdepth": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "firstSliceAngle": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "explosion": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "holeSize": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bubbleScale": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "dispBlanksAs": {
           "type": "string",
           "add": false,
           "set": true,
@@ -2392,8 +2492,14 @@
         },
         "criteria0": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "reapply": {
+          "type": "bool",
+          "add": true,
+          "set": true,
           "get": false
         }
       },

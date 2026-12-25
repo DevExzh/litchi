@@ -226,7 +226,14 @@ impl Serialize for NodeOut<'_, '_, '_> {
             Some(count) => out.serialize_field("childCount", &count)?,
             None => out.skip_field("childCount")?,
         }
-        out.serialize_field("format", &FormatOut { walk, node })?;
+        out.serialize_field(
+            "format",
+            &FormatOut {
+                walk,
+                node,
+                options,
+            },
+        )?;
         out.serialize_field(
             "children",
             &ChildrenOut {
@@ -241,14 +248,18 @@ impl Serialize for NodeOut<'_, '_, '_> {
 
 /// A node's `format` member, streamed as a map in property-table order.
 struct FormatOut<'w, 'n, 'f> {
+    options: ViewOptions,
     walk: &'w Walk,
     node: &'n Node<'f>,
 }
 
 impl Serialize for FormatOut<'_, '_, '_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let format =
-            Project::format(self.node).map_err(|error| self.walk.fail::<S::Error>(error))?;
+        let format = self
+            .node
+            .view_with(self.options)
+            .format()
+            .map_err(|error| self.walk.fail::<S::Error>(error))?;
         let mut map = serializer.serialize_map(None)?;
         format.visit_all(|prop| {
             if matches!(prop.value(), super::Value::Number(value) if !value.is_finite()) {

@@ -109,3 +109,14 @@ use model::{
     GraphAction, GraphChange, PartChange, StyleGuard, defaults_after, ensure_merge_area,
     merge_conflicts, project_merges,
 };
+
+/// Use the cell editor's calculation-chain checks and graph changes when
+/// a structural edit publishes its worksheet through the part editor.
+pub(super) fn drop_chain(book: &Workbook, staged: &mut crate::part_edit::Staged) -> Result<()> {
+    for change in codec::calculation_chain_removal(book)? {
+        change.apply(staged.opc_mut()?)?;
+        staged.touch(&change.source);
+        staged.touch(change.part.partname());
+    }
+    Ok(())
+}

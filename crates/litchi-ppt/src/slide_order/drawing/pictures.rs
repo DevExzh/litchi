@@ -382,6 +382,7 @@ pub(in crate::slide_order) fn release_slots(
             if refs == 0 && rest.len() > usize::from(fixed[41]) {
                 header = [0; 44];
                 header[..8].copy_from_slice(&[2, 0, 7, 0xf0, 36, 0, 0, 0]);
+                header[8..].copy_from_slice(&crate::odraw::EMPTY_FBSE);
                 entry = &[];
             } else {
                 header = *fixed;

@@ -17,7 +17,7 @@ pub use crate::document_structure::CustomTableStylesPlacement;
 pub use crate::external_media::Playback;
 use crate::slide_order;
 pub use crate::slide_order::{
-    ShapeTextReplacement, SlideAdvance, SlideTransitionVisual, TransferPlan,
+    NewSlide, ShapeTextReplacement, SlideAdvance, SlideTransitionVisual, TransferPlan,
 };
 pub use crate::text_edit::Target;
 pub use litchi_core::Position;
@@ -752,6 +752,16 @@ impl Edit {
     /// Set one existing shape's complete checked client anchor.
     pub fn set_shape_anchor(&mut self, target: Target, anchor: crate::Anchor) -> Result<()> {
         self.stage(1, |inner| inner.set_shape_anchor(target, anchor))
+    }
+
+    /// Move shapes in order. The package is rewritten once for all of them.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::set_shape_anchor`]. A failed call moves
+    /// no shape.
+    pub fn set_shape_anchors(&mut self, anchors: &[(Target, crate::Anchor)]) -> Result<()> {
+        self.stage(anchors.len(), |inner| inner.set_shape_anchors(anchors))
     }
 
     /// Mirror a shape horizontally or vertically within its existing anchor.
