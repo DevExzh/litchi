@@ -71,6 +71,48 @@ pub(super) fn border(source: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
     })
 }
 
+/// The border around text, if the source draws one.
+pub(super) fn text_border(source: &r::CharacterBorder, raw: &r::Tree<'_>) -> Option<Border> {
+    use BorderStyle as B;
+    use r::CharacterBorderStyle as R;
+    let style = match source.style {
+        R::None => return None,
+        R::Single => B::Single,
+        R::Thick => B::Thick,
+        R::Dotted => B::Dotted,
+        R::Dashed => B::Dashed,
+        R::DashSmallGap => B::DashSmallGap,
+        R::DotDash => B::DotDash,
+        R::DotDotDash => B::DotDotDash,
+        R::Double => B::Double,
+        R::Triple => B::Triple,
+        R::ThinThickSmallGap => B::ThinThickSmall,
+        R::ThickThinSmallGap => B::ThickThinSmall,
+        R::ThinThickThinSmallGap => B::ThinThickThinSmall,
+        R::ThinThickMediumGap => B::ThinThickMedium,
+        R::ThickThinMediumGap => B::ThickThinMedium,
+        R::ThinThickThinMediumGap => B::ThinThickThinMedium,
+        R::ThinThickLargeGap => B::ThinThickLarge,
+        R::ThickThinLargeGap => B::ThickThinLarge,
+        R::ThinThickThinLargeGap => B::ThinThickThinLarge,
+        R::Wavy => B::Wave,
+        R::DoubleWavy => B::DoubleWave,
+        R::Striped => B::DashDotStroked,
+        R::Embossed => B::ThreeDEmboss,
+        R::Engraved => B::ThreeDEngrave,
+        R::Outset => B::Outset,
+        R::Inset => B::Inset,
+        R::Hairline => B::Hairline,
+    };
+    Some(Border {
+        style,
+        width: ((u32::from(source.width) * 8 + 10) / 20).min(255) as u8,
+        space: (source.space / 20).min(31) as u8,
+        color: rgb(raw, source.color_ref),
+        shadow: source.shadow,
+    })
+}
+
 /// A cell border: an explicit "no border" hides the one of the table.
 pub(super) fn cell_border(source: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
     border(source, raw).or(Some(Border {

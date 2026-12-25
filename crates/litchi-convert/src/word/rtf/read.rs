@@ -1,7 +1,7 @@
 //! Read the leaf's formatted runs and merge its UTF-8 positioned story events
 //! before projecting paragraphs into Word blocks.
 
-use super::format::{Styles, rgb};
+use super::format::{Styles, page_numbers, rgb};
 use super::table_props;
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder, Story};
@@ -1752,16 +1752,14 @@ fn section_props(
         || p.section_rsid.is_some()
         || p.rendering.is_some()
         || !p.balance_columns
-        || p.page_number_format != default.page_number_format
-        || p.page_number_restart.is_some()
+        || page_numbers(p.page_number_format).is_none()
         || p.page_number_start != default.page_number_start
+            && p.page_number_restart != Some(r::PageNumberRestart::Restart)
         || p.page_number_offset_x.is_some()
         || p.page_number_offset_y.is_some()
         || p.page_number_heading != default.page_number_heading
-        || p.document_grid != default.document_grid
         || p.paper_source != default.paper_source
         || p.revision != default.revision
-        || p.line_numbering != default.line_numbering
         || p.page_borders != default.page_borders
     {
         unsupported(rec, Category::Sections)?;
@@ -1813,7 +1811,41 @@ fn section_props(
                 })
                 .collect(),
         },
-        ..Default::default()
+        page_number_format: page_numbers(p.page_number_format)
+            .filter(|format| *format != NumberFormat::DECIMAL),
+        line_numbering: p
+            .line_numbering
+            .increment
+            .filter(|count| *count > 0)
+            .map(|count_by| LineNumbering {
+                count_by,
+                start: p
+                    .line_numbering
+                    .start
+                    .and_then(|start| u16::try_from(start).ok())
+                    .unwrap_or(1),
+                distance: p
+                    .line_numbering
+                    .distance
+                    .and_then(|distance| u16::try_from(distance).ok())
+                    .unwrap_or(0),
+                restart: match p.line_numbering.restart {
+                    Some(r::SectionLineNumberRestart::Section) => LineNumberRestart::EachSection,
+                    Some(r::SectionLineNumberRestart::Continuous) => LineNumberRestart::Continuous,
+                    Some(r::SectionLineNumberRestart::Page) | None => LineNumberRestart::EachPage,
+                },
+            }),
+        line_pitch: p
+            .document_grid
+            .line_grid
+            .and_then(|pitch| u32::try_from(pitch).ok()),
+        document_grid: match p.document_grid.grid_type {
+            Some(r::SectionDocumentGridType::LinesAndCharacters) => DocumentGrid::Lines,
+            Some(r::SectionDocumentGridType::CharactersOnly) => DocumentGrid::LinesAndCharacters,
+            Some(r::SectionDocumentGridType::SnapToGrid) => DocumentGrid::SnapToCharacters,
+            Some(r::SectionDocumentGridType::Default) | None => DocumentGrid::None,
+        },
+        text_direction: None,
     };
     for hf in &s.headers_footers {
         use r::HeaderFooterType as H;
@@ -2095,22 +2127,16 @@ fn audit_run(
             && f.east_asian_language_no_proof != f.east_asian_language)
         || f.underline == r::UnderlineStyle::Hairline
         || f.character_shading.is_some_and(|s| {
-            s.amount.is_some_and(|n| n != 0)
-                || s.pattern.is_some()
-                || s.foreground_color.is_some()
-                || (f.background_color.is_some()
-                    && s.background_color.is_some()
-                    && f.background_color != s.background_color)
+            f.background_color.is_some()
+                && s.background_color.is_some()
+                && f.background_color != s.background_color
         })
         || differs!(
             f,
             base,
             animated_text,
             fit_text,
-            emphasis_mark,
-            character_border,
             character_grid,
-            character_type,
             insert_rsid,
             delete_rsid,
             char_style_rsid
@@ -2126,20 +2152,12 @@ fn audit_run(
 }
 fn audit_paragraph(p: &r::Paragraph, location: Location, rec: &mut Recorder<'_>) -> Result<()> {
     let para = r::Paragraph::default();
-    let mut shading = p.shading;
-    // The background is mapped separately. Source index checks use raw tokens.
-    shading.background_color = None;
-    if shading != Default::default()
-        || p.spacing_policy.list_before.is_some()
-        || p.spacing_policy.list_after.is_some()
-        || !p.spacing_policy.snap_to_line_grid
+    if !p.spacing_policy.snap_to_line_grid
         || p.line_breaking.adjust_right_indent
-        || p.line_breaking.wrapping != Default::default()
         || p.line_breaking.font_alignment != Default::default()
         || differs!(
             p,
             para,
-            borders,
             frame,
             drop_cap,
             revision,

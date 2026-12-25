@@ -1,9 +1,27 @@
+use super::decoration;
 use crate::word::direction;
 use crate::word::highlight;
 use crate::word::model::*;
 use litchi_core::RGBColor;
 use litchi_rtf::raw as r;
 use std::collections::HashMap;
+
+/// Page number formats, by their Word code.
+pub(super) const PAGE_NUMBERS: [(r::PageNumberFormat, &str); 5] = [
+    (r::PageNumberFormat::Decimal, "pgndec"),
+    (r::PageNumberFormat::UpperRoman, "pgnucrm"),
+    (r::PageNumberFormat::LowerRoman, "pgnlcrm"),
+    (r::PageNumberFormat::UpperLetter, "pgnucltr"),
+    (r::PageNumberFormat::LowerLetter, "pgnlcltr"),
+];
+
+/// The Word code of a page number format, if it has one here.
+pub(super) fn page_numbers(format: r::PageNumberFormat) -> Option<NumberFormat> {
+    PAGE_NUMBERS
+        .iter()
+        .position(|(known, _)| *known == format)
+        .map(|code| NumberFormat(code as u8))
+}
 
 #[derive(Default)]
 pub(super) struct Styles {
@@ -39,23 +57,26 @@ pub(super) fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<RGBColor> {
 impl Styles {
     pub(super) fn run(&self, f: &r::Formatting, raw: &r::Tree<'_>) -> RunProps {
         let color = |index| rgb(raw, index);
-        let font = raw
-            .font_table()
-            .get(f.font_ref)
-            .map(|font| font.name.to_string());
+        let name = |id| raw.font_table().get(id).map(|font| font.name.to_string());
+        let font = name(f.font_ref);
+        // Each script can name its own font. `\af` alone is that of complex
+        // text; after `\loch`, `\hich` or `\dbch` it belongs to these.
+        let [low, high, east, complex] = f.script_fonts.map(|slot| slot.map(|id| id.get() - 1));
+        let split = low.is_some() || high.is_some() || east.is_some();
+        let complex = complex.or(f.associated.font_ref.filter(|_| !split));
         // Highlight and character shading can coexist. An arbitrary RTF
         // highlight outside the Word palette can only be shown as shading.
         let highlight = f.highlight_color.and_then(|id| highlight(raw, id));
-        let shading = f
-            .character_shading
-            .and_then(|s| s.background_color)
-            .or(f.background_color)
-            .or(f.highlight_color.filter(|_| highlight.is_none()))
-            .map(|index| Shading {
-                color: None,
-                fill: color(index),
-                pattern: ShadingPattern(0),
-            });
+        let own = f.character_shading.unwrap_or_default();
+        let shading = decoration::shading(
+            raw,
+            own.amount,
+            own.pattern,
+            own.foreground_color,
+            own.background_color
+                .or(f.background_color)
+                .or(f.highlight_color.filter(|_| highlight.is_none())),
+        );
         RunProps {
             style: f
                 .character_style
@@ -90,14 +111,11 @@ impl Styles {
             },
             size: Some(f.font_size.get()),
             fonts: Fonts {
-                ascii: font.clone(),
-                high_ansi: font,
-                complex_script: f
-                    .associated
-                    .font_ref
-                    .and_then(|id| raw.font_table().get(id))
-                    .map(|font| font.name.to_string()),
-                ..Default::default()
+                ascii: low.and_then(name).or_else(|| font.clone()),
+                high_ansi: high.and_then(name).or(font),
+                east_asia: east.and_then(name),
+                complex_script: complex.and_then(name),
+                hint: None,
             },
             color: Some(color(f.color_ref)),
             underline_color: f.underline_color.and_then(color),
@@ -126,6 +144,16 @@ impl Styles {
             },
             right_to_left: f.direction.map(|v| v == r::TextDirection::RightToLeft),
             complex_script: f.complex_script,
+            border: f
+                .character_border
+                .and_then(|border| decoration::text_border(&border, raw)),
+            emphasis: match f.emphasis_mark {
+                r::EmphasisMark::None => None,
+                r::EmphasisMark::Dot => Some(Emphasis::Dot),
+                r::EmphasisMark::Comma => Some(Emphasis::Comma),
+                r::EmphasisMark::Circle => Some(Emphasis::Circle),
+                r::EmphasisMark::UnderDot => Some(Emphasis::UnderDot),
+            },
             ..Default::default()
         }
     }
@@ -138,15 +166,37 @@ impl Styles {
                 .and_then(|id| self.paragraphs.get(&id).copied()),
             // Without a colour table, cbpat0 is the implicit background.
             // A populated table can instead define an actual colour at zero.
-            shading: p
-                .shading
-                .background_color
-                .filter(|&id| id != 0 || !raw.color_table().colors().is_empty())
-                .map(|id| Shading {
-                    fill: rgb(raw, id),
-                    color: None,
-                    pattern: ShadingPattern(0),
-                }),
+            shading: decoration::shading(
+                raw,
+                p.shading.amount,
+                p.shading.pattern,
+                p.shading.foreground_color,
+                p.shading
+                    .background_color
+                    .filter(|&id| id != 0 || !raw.color_table().colors().is_empty()),
+            ),
+            borders: ParagraphBorders {
+                top: decoration::border(&p.borders.top, raw),
+                left: decoration::border(&p.borders.left, raw),
+                bottom: decoration::border(&p.borders.bottom, raw),
+                right: decoration::border(&p.borders.right, raw),
+                between: decoration::border(&p.borders.between, raw),
+                bar: decoration::border(&p.borders.bar, raw),
+            },
+            space_before_lines: p
+                .spacing_policy
+                .list_before
+                .and_then(|lines| i16::try_from(lines).ok()),
+            space_after_lines: p
+                .spacing_policy
+                .list_after
+                .and_then(|lines| i16::try_from(lines).ok()),
+            kinsoku: (p.line_breaking.wrapping == r::ParagraphWrapping::NoCharacterWrap)
+                .then_some(false),
+            word_wrap: (p.line_breaking.wrapping == r::ParagraphWrapping::NoWordWrap)
+                .then_some(false),
+            overflow_punctuation: (p.line_breaking.wrapping == r::ParagraphWrapping::NoOverflow)
+                .then_some(false),
             alignment: Some(match p.alignment {
                 r::Alignment::Left => Alignment::Left,
                 r::Alignment::Right => Alignment::Right,

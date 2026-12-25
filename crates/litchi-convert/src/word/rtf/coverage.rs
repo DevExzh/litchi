@@ -900,6 +900,8 @@ impl Tracker {
             {
                 true
             },
+            // The native model has no value for this switch.
+            D::Text | D::Styles if name == "hyphpar" && arg == Some("0") => false,
             D::Text if name == "pard" => {
                 f.cell = false;
                 true
@@ -1195,7 +1197,27 @@ fn run_control(name: &str) -> bool {
             | "rtlch"
             | "cs"
             | "fcs"
-    )
+            | "ulthd"
+            | "ulthdash"
+            | "ulthdashd"
+            | "ulthdashdd"
+            | "ulhwave"
+            | "ulldash"
+            | "ulthldash"
+            | "ululdbwave"
+            | "loch"
+            | "hich"
+            | "dbch"
+            | "accnone"
+            | "accdot"
+            | "acccomma"
+            | "acccircle"
+            | "accunderdot"
+            | "chbrdr"
+            | "chcfpat"
+            | "chshdng"
+    ) || name.starts_with("chbg")
+        || border_control(name)
 }
 pub(in crate::word) fn paragraph_control(name: &str) -> bool {
     matches!(
@@ -1246,7 +1268,23 @@ pub(in crate::word) fn paragraph_control(name: &str) -> bool {
             | "tlhyph"
             | "tlul"
             | "tlmdot"
-    )
+            | "tlth"
+            | "lisb"
+            | "lisa"
+            | "nocwrap"
+            | "nowwrap"
+            | "nooverflow"
+            | "brdrt"
+            | "brdrl"
+            | "brdrb"
+            | "brdrr"
+            | "brdrbtw"
+            | "brdrbar"
+            | "box"
+            | "cfpat"
+            | "shading"
+    ) || name.starts_with("bg")
+        || border_control(name)
 }
 fn section_control(name: &str) -> bool {
     matches!(
@@ -1287,6 +1325,24 @@ fn section_control(name: &str) -> bool {
             | "colw"
             | "colsr"
             | "pgnstarts"
+            | "pgnrestart"
+            | "pgncont"
+            | "pgndec"
+            | "pgnucrm"
+            | "pgnlcrm"
+            | "pgnucltr"
+            | "pgnlcltr"
+            | "linemod"
+            | "linex"
+            | "linestarts"
+            | "lineppage"
+            | "linerestart"
+            | "linecont"
+            | "sectlinegrid"
+            | "sectspecifyl"
+            | "sectspecifycl"
+            | "sectspecifygenN"
+            | "sectdefaultcl"
             | "vertalt"
             | "vertalc"
             | "vertalj"

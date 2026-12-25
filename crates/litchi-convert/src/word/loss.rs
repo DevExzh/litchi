@@ -9,7 +9,9 @@ use crate::report::{Category, Location, Reason, Recorder};
 pub(super) struct Ledger(Vec<(Category, &'static str, u32)>);
 
 impl Ledger {
-    /// Notes that one place lost `property`.
+    /// Notes that one place lost `property`. Out of line because it has many
+    /// callers.
+    #[inline(never)]
     pub(super) fn note(&mut self, category: Category, property: &'static str) {
         match self
             .0
@@ -18,6 +20,15 @@ impl Ledger {
         {
             Some(entry) => entry.2 = entry.2.saturating_add(1),
             None => self.0.push((category, property, 1)),
+        }
+    }
+
+    /// Notes each property whose condition holds.
+    pub(super) fn note_all(&mut self, category: Category, losses: &[(bool, &'static str)]) {
+        for &(lost, property) in losses {
+            if lost {
+                self.note(category, property);
+            }
         }
     }
 

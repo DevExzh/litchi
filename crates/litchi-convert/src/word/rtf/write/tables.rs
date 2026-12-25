@@ -1,52 +1,87 @@
 //! Tables of the RTF target.
 
 use super::super::decoration::{MAX_BORDER_WIDTH, Pattern, border_control, pattern};
-use super::{Writer, background, io_error};
+use super::{Writer, background};
 use crate::error::Result;
 use crate::report::{Category, Location, Reason};
 use crate::word::model::*;
 use crate::word::table_format::{self, Edges};
 use std::collections::BTreeSet;
-use std::io::Write;
 
 impl Writer<'_, '_, '_> {
     /// Writes a border after the control that selects its side.
-    pub(super) fn border(&mut self, category: Category, border: Border) -> Result<()> {
-        put!(self, "\\{}", border_control(border.style));
+    pub(super) fn border(&mut self, category: Category, width_name: &'static str, border: Border) {
+        self.put("\\");
+        self.put(border_control(border.style));
         if border.style == BorderStyle::None {
-            return Ok(());
+            return;
         }
         let width = i32::from(border.width) * 20 / 8;
         if width > MAX_BORDER_WIDTH {
-            self.lost.note(category, "border width");
+            self.lost.note(category, width_name);
         }
-        put!(self, "\\brdrw{}", width.min(MAX_BORDER_WIDTH));
+        self.number("\\brdrw", width.min(MAX_BORDER_WIDTH));
         if border.space > 0 {
-            put!(self, "\\brsp{}", u16::from(border.space) * 20);
+            self.number("\\brsp", u16::from(border.space) * 20);
         }
         if border.shadow {
-            self.raw("\\brdrsh")?;
+            self.put("\\brdrsh");
         }
         if let Some(color) = border.color {
-            put!(self, "\\brdrcf{}", self.res.color_id(color));
+            self.number("\\brdrcf", self.res.color_id(color));
         }
-        Ok(())
     }
 
-    fn row_properties(&mut self, table: &TableProps, row: &RowProps) -> Result<()> {
-        self.raw("\\trowd")?;
+    /// Writes the distances at the left, top, bottom and right, each followed
+    /// by the control `unit` of the same side for twips.
+    #[inline(never)]
+    fn edges(&mut self, controls: [&str; 4], unit: &str, distances: &CellMargins) {
+        let values = [
+            distances.left,
+            distances.top,
+            distances.bottom,
+            distances.right,
+        ];
+        for (control, value) in controls.into_iter().zip(values) {
+            if let Some(value) = value {
+                self.number(control, value.max(0));
+                self.put(unit);
+                self.put(&control[control.len() - 1..]);
+                self.put("3");
+            }
+        }
+    }
+
+    /// Writes each border there is after the control of its side.
+    #[inline(never)]
+    pub(super) fn borders(
+        &mut self,
+        category: Category,
+        width_name: &'static str,
+        sides: &[(&str, Option<Border>)],
+    ) {
+        for &(side, border) in sides {
+            if let Some(border) = border {
+                self.put(side);
+                self.border(category, width_name, border);
+            }
+        }
+    }
+
+    fn row_properties(&mut self, table: &TableProps, row: &RowProps) {
+        self.put("\\trowd");
         if let Some(i) = table.style {
-            put!(self, "\\ts{}", i + 1);
+            self.number("\\ts", i + 1);
         }
         if let Some(left) = table.indent {
-            put!(self, "\\trleft{left}");
+            self.number("\\trleft", left);
         }
         if let Some(v) = table.alignment {
-            self.raw(match v {
+            self.put(match v {
                 TableAlignment::Left => "\\trql",
                 TableAlignment::Right => "\\trqr",
                 TableAlignment::Center => "\\trqc",
-            })?;
+            });
         }
         if let Some(v) = table.width {
             let (unit, w) = match v {
@@ -54,135 +89,112 @@ impl Writer<'_, '_, '_> {
                 Width::Twips(v) => (3, v),
                 Width::Percent(v) => (2, v),
             };
-            put!(self, "\\trftsWidth{unit}\\trwWidth{w}");
+            self.number("\\trftsWidth", unit);
+            self.number("\\trwWidth", w);
         }
         if !table.fixed_layout {
-            self.raw("\\trautofit1")?;
+            self.put("\\trautofit1");
         }
         if table.bidi_visual {
-            self.raw("\\taprtl")?;
+            self.put("\\taprtl");
         }
-        for (side, border) in [
-            ("t", table.borders.top),
-            ("l", table.borders.left),
-            ("b", table.borders.bottom),
-            ("r", table.borders.right),
-            ("h", table.borders.inside_horizontal),
-            ("v", table.borders.inside_vertical),
-        ] {
-            if let Some(border) = border {
-                put!(self, "\\trbrdr{side}");
-                self.border(Category::Tables, border)?;
-            }
-        }
-        for (side, margin) in [
-            ("l", table.cell_margins.left),
-            ("t", table.cell_margins.top),
-            ("b", table.cell_margins.bottom),
-            ("r", table.cell_margins.right),
-        ] {
-            if let Some(margin) = margin {
-                put!(self, "\\trpadd{side}{}\\trpaddf{side}3", margin.max(0));
-            }
-        }
-        if let Some(spacing) = table.cell_spacing.filter(|spacing| *spacing > 0) {
-            for side in ["l", "t", "b", "r"] {
-                put!(self, "\\trspd{side}{spacing}\\trspdf{side}3");
-            }
-        }
+        self.borders(
+            Category::Tables,
+            "table border width",
+            &[
+                ("\\trbrdrt", table.borders.top),
+                ("\\trbrdrl", table.borders.left),
+                ("\\trbrdrb", table.borders.bottom),
+                ("\\trbrdrr", table.borders.right),
+                ("\\trbrdrh", table.borders.inside_horizontal),
+                ("\\trbrdrv", table.borders.inside_vertical),
+            ],
+        );
+        self.edges(
+            ["\\trpaddl", "\\trpaddt", "\\trpaddb", "\\trpaddr"],
+            "\\trpaddf",
+            &table.cell_margins,
+        );
+        let spacing = table.cell_spacing.filter(|spacing| *spacing > 0);
+        self.edges(
+            ["\\trspdl", "\\trspdt", "\\trspdb", "\\trspdr"],
+            "\\trspdf",
+            &CellMargins {
+                top: spacing,
+                left: spacing,
+                bottom: spacing,
+                right: spacing,
+            },
+        );
         if row.header {
-            self.raw("\\trhdr")?;
+            self.put("\\trhdr");
         }
         if row.cant_split {
-            self.raw("\\trkeep")?;
+            self.put("\\trkeep");
         }
         if let Some(h) = row.height {
             let h = match h {
                 RowHeight::AtLeast(v) => i32::from(v),
                 RowHeight::Exact(v) => -i32::from(v),
             };
-            put!(self, "\\trrh{h}");
+            self.number("\\trrh", h);
         }
-        Ok(())
     }
 
     /// The properties of a cell that do not depend on its grid column.
-    fn cell_properties(&mut self, own: &CellMargins, cell: &CellProps) -> Result<()> {
+    fn cell_properties(&mut self, own: &CellMargins, cell: &CellProps) {
         if cell.fit_text {
-            self.raw("\\clFitText")?;
+            self.put("\\clFitText");
         }
         if cell.no_wrap {
-            self.raw("\\clNoWrap")?;
+            self.put("\\clNoWrap");
         }
         if let Some(flow) = cell.text_direction {
             if flow == CellTextDirection::TopToBottomLeftToRightRotated {
                 self.lost.note(Category::Tables, "cell text direction");
             }
-            self.raw(match flow {
+            self.put(match flow {
                 CellTextDirection::LeftToRightTopToBottom => "\\cltxlrtb",
                 CellTextDirection::TopToBottomRightToLeft => "\\cltxtbrl",
                 CellTextDirection::BottomToTopLeftToRight => "\\cltxbtlr",
                 CellTextDirection::LeftToRightTopToBottomRotated => "\\cltxlrtbv",
                 CellTextDirection::TopToBottomRightToLeftRotated => "\\cltxtbrlv",
                 CellTextDirection::TopToBottomLeftToRightRotated => "\\cltxbtlr",
-            })?;
+            });
         }
         // Word exchanges the left and top controls of a cell's own margins,
         // so readers take `clpadl` as the top margin.
-        for (side, margin) in [
-            ("t", own.left),
-            ("l", own.top),
-            ("b", own.bottom),
-            ("r", own.right),
-        ] {
-            if let Some(margin) = margin {
-                put!(self, "\\clpad{side}{}\\clpadf{side}3", margin.max(0));
-            }
-        }
+        self.edges(
+            ["\\clpadt", "\\clpadl", "\\clpadb", "\\clpadr"],
+            "\\clpadf",
+            own,
+        );
         if let Some(v) = cell.vertical_align {
-            self.raw(match v {
+            self.put(match v {
                 CellVerticalAlign::Top => "\\clvertalt",
                 CellVerticalAlign::Center => "\\clvertalc",
                 CellVerticalAlign::Bottom => "\\clvertalb",
-            })?;
+            });
         }
-        for (side, border) in [
-            ("t", cell.borders.top),
-            ("l", cell.borders.left),
-            ("b", cell.borders.bottom),
-            ("r", cell.borders.right),
-        ] {
-            if let Some(border) = border {
-                put!(self, "\\clbrdr{side}");
-                self.border(Category::Tables, border)?;
-            }
-        }
+        self.borders(
+            Category::Tables,
+            "table border width",
+            &[
+                ("\\clbrdrt", cell.borders.top),
+                ("\\clbrdrl", cell.borders.left),
+                ("\\clbrdrb", cell.borders.bottom),
+                ("\\clbrdrr", cell.borders.right),
+            ],
+        );
         let Some(shading) = cell.shading else {
-            return Ok(());
+            return;
         };
-        match pattern(shading.pattern) {
-            Pattern::Clear => {
-                if let Some(color) = background(shading) {
-                    put!(self, "\\clcbpat{}", self.res.color_id(color));
-                }
-            },
-            lines => {
-                if let Some(color) = shading.color {
-                    put!(self, "\\clcfpat{}", self.res.color_id(color));
-                }
-                if let Some(color) = shading.fill {
-                    put!(self, "\\clcbpat{}", self.res.color_id(color));
-                }
-                match lines {
-                    Pattern::Amount(amount) => put!(self, "\\clshdng{amount}"),
-                    // The cell control shortens this one name.
-                    Pattern::Lines("dkhoriz") => self.raw("\\clbgdkhor")?,
-                    Pattern::Lines(name) => put!(self, "\\clbg{name}"),
-                    Pattern::Clear => {},
-                }
-            },
+        // A cell without a background needs no control.
+        if pattern(shading.pattern) == Pattern::Clear && background(shading).is_none() {
+            return;
         }
-        Ok(())
+        let controls = ["\\clcbpat", "\\clcfpat", "\\clshdng", "\\clbg"];
+        self.shading(Category::Tables, "cell shading", controls, shading)
     }
 
     pub(super) fn table(&mut self, t: &Table) -> Result<()> {
@@ -190,7 +202,8 @@ impl Writer<'_, '_, '_> {
         let mut vertical = BTreeSet::new();
         for (index, row) in t.rows.iter().enumerate() {
             let mut next_vertical = BTreeSet::new();
-            self.row_properties(&table, &row.props)?;
+            self.row_properties(&table, &row.props);
+            self.flush()?;
             let mut right = table.indent.unwrap_or(0);
             let mut col = 0usize;
             for (position, c) in row.cells.iter().enumerate() {
@@ -208,7 +221,7 @@ impl Writer<'_, '_, '_> {
                 let span = usize::from(props.grid_span.max(1));
                 for i in 0..span {
                     if span > 1 {
-                        self.raw(if i == 0 { "\\clmgf" } else { "\\clmrg" })?;
+                        self.put(if i == 0 { "\\clmgf" } else { "\\clmrg" });
                     }
                     let left = right;
                     let width = t
@@ -221,11 +234,11 @@ impl Writer<'_, '_, '_> {
                     if let Some(m) = props.vertical_merge {
                         let span = (left, right);
                         if m == VerticalMerge::Restart || vertical.contains(&span) {
-                            self.raw(if m == VerticalMerge::Restart {
+                            self.put(if m == VerticalMerge::Restart {
                                 "\\clvmgf"
                             } else {
                                 "\\clvmrg"
-                            })?;
+                            });
                             next_vertical.insert(span);
                         } else {
                             self.rec.degraded(
@@ -235,9 +248,10 @@ impl Writer<'_, '_, '_> {
                             )?;
                         }
                     }
-                    self.cell_properties(&c.props.margins, &props)?;
+                    self.cell_properties(&c.props.margins, &props);
                     col += 1;
-                    put!(self, "\\cellx{right}");
+                    self.number("\\cellx", right);
+                    self.flush()?;
                 }
             }
             self.raw(" ")?;

@@ -1561,7 +1561,7 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
-                    if state.formatting != State::default().formatting {
+                    if state.formatting != Formatting::default() {
                         level.formatting = Some(Box::new(state.formatting));
                     }
                     return Ok(level);
@@ -1636,9 +1636,9 @@ impl<'a> Parser<'a> {
                     // A level takes any character control. One that is not
                     // valid here leaves the label's formatting as it is.
                     _ => {
-                        let before = state.clone();
+                        let before = state.formatting;
                         if Self::apply_style_property(&mut state, control).is_err() {
-                            state = before;
+                            state.formatting = before;
                         }
                     },
                 },

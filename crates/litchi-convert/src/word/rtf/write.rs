@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 macro_rules! put {
-    ($w:expr,$($arg:tt)*)=>{write!($w.out,$($arg)*).map_err(io_error)?}
+    ($w:expr,$($arg:tt)*)=>{$w.print(format_args!($($arg)*))?}
 }
 mod formatting;
 mod tables;
@@ -71,6 +71,17 @@ fn background(shading: Shading) -> Option<RGBColor> {
     }
 }
 
+const fn edges(borders: &TableBorders) -> [Option<Border>; 6] {
+    [
+        borders.top,
+        borders.left,
+        borders.bottom,
+        borders.right,
+        borders.inside_horizontal,
+        borders.inside_vertical,
+    ]
+}
+
 #[derive(Default)]
 struct Resources {
     fonts: BTreeMap<String, usize>,
@@ -96,7 +107,7 @@ impl Resources {
         for color in [
             p.color.flatten(),
             p.underline_color,
-            p.shading.and_then(background),
+            p.border.and_then(|border| border.color),
             p.highlight.and_then(highlight::color),
         ]
         .into_iter()
@@ -104,6 +115,7 @@ impl Resources {
         {
             self.color(color);
         }
+        self.shading(p.shading);
         if let Some(r) = &p.revision {
             let i = self.authors.len();
             self.authors.entry(r.author.clone()).or_insert(i);
@@ -114,9 +126,16 @@ impl Resources {
         self.colors.entry([c.r, c.g, c.b]).or_insert(i);
     }
     fn paragraph(&mut self, p: &ParaProps) {
-        if let Some(color) = p.shading.and_then(background) {
-            self.color(color);
-        }
+        self.shading(p.shading);
+        let lines = &p.borders;
+        self.borders([
+            lines.top,
+            lines.left,
+            lines.bottom,
+            lines.right,
+            lines.between,
+            lines.bar,
+        ]);
     }
     fn shading(&mut self, shading: Option<Shading>) {
         let Some(shading) = shading else { return };
@@ -124,22 +143,15 @@ impl Resources {
             self.color(color);
         }
     }
-    fn borders(&mut self, borders: &TableBorders) {
-        for border in [
-            borders.top,
-            borders.left,
-            borders.bottom,
-            borders.right,
-            borders.inside_horizontal,
-            borders.inside_vertical,
-        ] {
+    fn borders(&mut self, borders: [Option<Border>; 6]) {
+        for border in borders {
             if let Some(color) = border.and_then(|border| border.color) {
                 self.color(color);
             }
         }
     }
     fn table(&mut self, props: &TableProps) {
-        self.borders(&props.borders);
+        self.borders(edges(&props.borders));
         self.shading(props.shading);
     }
     fn blocks(&mut self, blocks: &[Block]) {
@@ -167,7 +179,7 @@ impl Resources {
                     self.table(&t.props);
                     for row in &t.rows {
                         for c in &row.cells {
-                            self.borders(&c.props.borders);
+                            self.borders(edges(&c.props.borders));
                             self.shading(c.props.shading);
                             self.blocks(&c.blocks);
                         }
@@ -228,6 +240,8 @@ struct Writer<'a, 'r, 'o> {
     extra: &'a CompositionResources,
     rec: &'r mut Recorder<'o>,
     out: &'r mut LimitedOutput,
+    /// The formatting controls to write next.
+    controls: String,
     res: Resources,
     cascade: Cascade<'a>,
     lost: Ledger,
@@ -248,6 +262,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             extra,
             rec,
             out,
+            controls: String::new(),
             res: Resources::collect(doc, extra),
             cascade: Cascade::new(doc),
             lost: Ledger::default(),
@@ -261,8 +276,47 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         self.rec
             .degraded(c, Location::Document, Reason::NotYetSupported)
     }
+    // These are out of line because they have many callers.
+    #[inline(never)]
     fn raw(&mut self, s: &str) -> Result<()> {
         self.out.write_all(s.as_bytes()).map_err(io_error)
+    }
+    #[inline(never)]
+    fn print(&mut self, text: std::fmt::Arguments<'_>) -> Result<()> {
+        self.out.write_fmt(text).map_err(io_error)
+    }
+    /// Adds to the formatting controls.
+    #[inline(never)]
+    fn put(&mut self, s: &str) {
+        self.controls.push_str(s);
+    }
+    /// Adds a control and its number to the formatting controls.
+    fn number(&mut self, name: &str, value: impl TryInto<i64>) {
+        self.put_number(name, value.try_into().unwrap_or(0));
+    }
+    #[inline(never)]
+    fn put_number(&mut self, name: &str, value: i64) {
+        // Writing to a string does not fail.
+        let _ = std::fmt::Write::write_fmt(&mut self.controls, format_args!("{name}{value}"));
+    }
+    /// Adds the controls that have a number.
+    #[inline(never)]
+    fn put_numbers(&mut self, controls: &[(&str, Option<i32>)]) {
+        for &(name, value) in controls {
+            if let Some(value) = value {
+                self.put_number(name, value.into());
+            }
+        }
+    }
+    /// Writes the formatting controls.
+    #[inline(never)]
+    fn flush(&mut self) -> Result<()> {
+        let written = self
+            .out
+            .write_all(self.controls.as_bytes())
+            .map_err(io_error);
+        self.controls.clear();
+        written
     }
     fn text(&mut self, s: &str) -> Result<()> {
         let mut at = 0;
@@ -544,12 +598,6 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             if let Some(priority) = s.priority {
                 put!(self, "\\spriority{priority}");
             }
-            if s.table
-                .as_ref()
-                .is_some_and(|t| *t != TableProps::default())
-            {
-                self.loss(Category::Tables)?;
-            }
             self.para_props(&s.paragraph)?;
             self.run_props(&s.run)?;
             self.raw(" ")?;
@@ -707,13 +755,7 @@ impl Writer<'_, '_, '_> {
         if p.right_to_left {
             self.raw("\\rtlsect")?;
         }
-        if p.line_numbering.is_some()
-            || p.document_grid != DocumentGrid::None
-            || p.page_number_format.is_some()
-            || p.vertical_align != SectionVerticalAlign::Top
-        {
-            self.loss(Category::Sections)?;
-        }
+        self.section_props(p)?;
         for (name, story, blocks) in [
             ("header", Story::Header, &s.headers.default),
             ("headerl", Story::Header, &s.headers.even),
