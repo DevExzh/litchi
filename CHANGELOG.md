@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 - ODS and FODS users can add and remove charts with the inputs of XLSX charts, from sheet ranges or literal values. Flat spreadsheets also support chart edits.
 - PPT users can add slides with a layout, title and body text, then dump and replay the slide size, slide names, layouts, backgrounds, and titles and bodies with their positions, names, visibility, hyperlinks and text formatting.
 - XLS users can read, set, clear and replay the criteria of worksheet filters, which show and hide rows, set `autoFilter` on a sheet, and format cell ranges faster on large sheets.
+- XLSX users can remove pivot tables with their report cells and unused caches. Removing a sheet removes its pivot tables. Pivot tables that slicers, timelines, pivot charts or `GETPIVOTDATA` formulas use are kept with an error.
 - XLSX users can create pivot tables from a range, table or defined name, with row, column and filter fields, eleven aggregates, subtotals and grand totals. The sheet shows the results at once.
 - DOC users can create, rename, format and link paragraph and character styles, remove unused custom styles, and replay styles with the text that uses them.
 - PPTX users can add, edit, and remove main-sequence animations on shapes, pictures, charts, and paragraphs, including motion paths and chart builds.
