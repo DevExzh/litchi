@@ -877,6 +877,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
 - Removing an XLSX chart keeps the other members of its group, and chart ranges quote sheet names such as `A1` or `R1C1`.
 - DOCX text, search results and dumps include characters of symbol fonts, and text edits replace them with the text around them. A command that sets the text of a single run keeps them, like its tabs and breaks.
