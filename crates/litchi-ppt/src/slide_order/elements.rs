@@ -287,8 +287,14 @@ impl Transaction {
                     set_fsp_flip(shape, horizontal, vertical, placeholder)
                 })?;
             if attached && updated != original {
+                let mut mirrored = false;
+                crate::hyperlink::edit::rewrite_slide_shape(original, shape_id, &mut |shape| {
+                    let changed = set_fsp_flip(shape, horizontal, None, placeholder)?;
+                    mirrored = changed != shape;
+                    Ok(changed)
+                })?;
                 return Err(Error::Refused(Refusal::UnsupportedElement {
-                    element: "connector",
+                    element: if mirrored { "flipH" } else { "flipV" },
                     reason: "a solver rule controls the connector endpoints",
                 }));
             }
@@ -846,8 +852,12 @@ impl Transaction {
         }
         let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         let presentation = self.working_presentation()?;
+        let model = self.model.clone();
         if style.font.is_some() || style.east_asian_font.is_some() {
-            let fonts = presentation.base_fonts()?;
+            let fonts = model
+                .as_ref()
+                .map_or(&presentation, |model| &model.0.0)
+                .base_fonts()?;
             for index in [style.font, style.east_asian_font].into_iter().flatten() {
                 if fonts.as_ref().and_then(|base| base.get(index)).is_none() {
                     return Err(invalid(
@@ -864,7 +874,7 @@ impl Transaction {
             .position(|s| s.persist_id() == persist_id)
             .ok_or(Error::Refused(Refusal::UncommittedSlideDependency))?;
         let slide = presentation.slide_at(index)?.ok_or_else(missing_record)?;
-        let defaults = super::effective::Defaults::for_slide(&presentation, &slide);
+        let defaults = super::effective::Defaults::for_shape(&model, &presentation, &slide);
         let id = if let Some((row, column)) = cell {
             self.table_cell_shape_id(target, row, column)?
         } else {

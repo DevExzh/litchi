@@ -12,7 +12,7 @@ fn substitute_part(
         story,
         current,
         replacements,
-        |_run| {},
+        &mut |_run| {},
         &mut crate::document::BlockReadback::default(),
     )
 }
@@ -624,7 +624,7 @@ mod unified {
             &story,
             xml.as_bytes(),
             &[Replacement::new(1, 0..6, "2nd").formatted()],
-            |run| run.italic = Some(true),
+            &mut |run| run.italic = Some(true),
             &mut crate::document::BlockReadback::default(),
         )
         .unwrap();

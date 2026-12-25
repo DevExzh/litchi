@@ -458,6 +458,14 @@ impl Cell {
             && self.hyperlinks == other.hyperlinks
             && self.merge == other.merge
     }
+
+    /// Whether `other` can become part of this cell's repeat count.
+    ///
+    /// LibreOffice reads the formula of a repeated cell only for its first
+    /// cell, so equal cells with formulas stay separate.
+    pub(crate) fn joins(&self, other: &Self) -> bool {
+        self.formula.is_none() && self.equivalent_run(other)
+    }
 }
 
 /// One physical ODF row run.
@@ -561,6 +569,14 @@ impl Row {
                 .iter()
                 .zip(&other.cells)
                 .all(|(left, right)| left.repeat() == right.repeat() && left.equivalent_run(right))
+    }
+
+    /// Whether `other` can become part of this row's repeat count.
+    ///
+    /// LibreOffice reads the formulas of a repeated row only for its first
+    /// row, so equal rows with formulas stay separate.
+    pub(crate) fn joins(&self, other: &Self) -> bool {
+        self.equivalent_run(other) && self.cells.iter().all(|cell| cell.formula.is_none())
     }
 }
 
@@ -998,7 +1014,7 @@ fn compact_cells(cells: &mut Vec<Cell>) -> Result<()> {
     let mut compacted: Vec<Cell> = Vec::with_capacity(cells.len());
     for cell in cells.drain(..) {
         if let Some(previous) = compacted.last_mut()
-            && previous.equivalent_run(&cell)
+            && previous.joins(&cell)
         {
             let repeat = previous
                 .repeat()
@@ -1019,7 +1035,7 @@ fn compact_rows(rows: &mut Vec<Row>) -> Result<()> {
     let mut compacted: Vec<Row> = Vec::with_capacity(rows.len());
     for row in rows.drain(..) {
         if let Some(previous) = compacted.last_mut()
-            && previous.equivalent_run(&row)
+            && previous.joins(&row)
         {
             let repeat = previous
                 .repeat()

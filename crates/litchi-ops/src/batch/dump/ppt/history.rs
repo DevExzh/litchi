@@ -86,12 +86,18 @@ impl History {
     /// number, and adds `extra` bytes to each. With `text`, it also rewrites
     /// the document, which grows by that many bytes. It is then counted.
     pub(super) fn revision(&mut self, slides: &[usize], extra: usize, text: Option<usize>) -> bool {
+        let slides: Vec<_> = slides.iter().map(|&slide| (slide, extra)).collect();
+        self.rewrite(&slides, text)
+    }
+
+    /// Like [`Self::revision`], with the bytes added to each slide.
+    pub(super) fn rewrite(&mut self, slides: &[(usize, usize)], text: Option<usize>) -> bool {
         if self.slides > 0 {
             self.close();
         }
         // The changed records have a sector of padding.
         let mut file = self.file + 768;
-        for &slide in slides {
+        for &(slide, extra) in slides {
             file += self.sizes[slide - 1] + extra + 64;
         }
         let list = self.list + text.unwrap_or(0);
@@ -104,7 +110,7 @@ impl History {
             self.past = total;
             self.file = file;
             self.list = list;
-            for &slide in slides {
+            for &(slide, extra) in slides {
                 self.sizes[slide - 1] += extra;
             }
         }
