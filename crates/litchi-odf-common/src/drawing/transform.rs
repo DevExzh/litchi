@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn a_turn_after_a_move_also_turns_the_move() {
-        let read = |s| Motion::parse(s, centimetres);
+        let read = |s: &str| Motion::parse(s, centimetres);
         let motion = read("rotate (-1.5707963267949) translate (3cm 4cm)").unwrap();
         assert!((motion.clockwise - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         assert_eq!(motion.offset, [3.0, 4.0]);
@@ -100,7 +100,7 @@ mod tests {
         assert!((motion.offset[0] + 4.0).abs() < 1e-12 && (motion.offset[1] - 3.0).abs() < 1e-12);
         assert!(read("skewX (0) translate (1cm)").is_some());
         // As LibreOffice writes it, and the same noise in a scale and a turn.
-        let motion = |s| {
+        let motion = |s: &str| {
             let Motion { clockwise, offset } = read(s).unwrap();
             [clockwise, offset[0], offset[1]]
         };
