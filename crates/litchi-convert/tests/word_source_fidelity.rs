@@ -1665,9 +1665,7 @@ fn strict_rtf_text_requires_matching_readback() {
         r"{\rtf1\ansi \trowd\cellx2400\cellx4800\pard\intbl One\cell Two\cell\row}",
     ] {
         for target in [F::Docx, F::Doc] {
-            if input.contains(r"\fonttbl")
-                || (target == F::Doc && (input.contains(r"\tab") || input.contains(r"\trowd")))
-            {
+            if input.contains(r"\fonttbl") || (target == F::Doc && input.contains(r"\trowd")) {
                 require_readback_refusal(input.as_bytes(), target);
                 continue;
             }
@@ -1679,6 +1677,12 @@ fn strict_rtf_text_requires_matching_readback() {
             assert!(result.is_ok(), "{input} {target:?} {:?}", result.err());
         }
     }
+    // A new DOC has the default tab distance of RTF, half an inch.
+    loss(
+        br"{\rtf1\ansi\deftab1440 First\tab Last}",
+        F::Doc,
+        Category::ParagraphFormatting,
+    );
 }
 
 #[test]

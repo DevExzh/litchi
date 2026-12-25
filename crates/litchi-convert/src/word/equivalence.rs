@@ -614,7 +614,9 @@ fn resolve(doc: &mut Document, format: FileFormat) -> Check<Option<u16>> {
             (None, _) => Ok(Some(720)),
         }
     } else {
-        Ok(stop)
+        // Without a tab the default distance of a new document and no
+        // distance at all look the same.
+        Ok(stop.filter(|n| *n != 720))
     }
 }
 
