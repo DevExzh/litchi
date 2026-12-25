@@ -25,6 +25,9 @@ pub(super) type Bounds = (i32, i32, i32, i32);
 
 /// A title (slot 0) or body (slot 1) of a slide.
 pub(super) struct Placed {
+    pub(super) id: u32,
+    /// Its position among the drawings of the source slide.
+    pub(super) source: usize,
     pub(super) slide: usize,
     pub(super) slot: usize,
     pub(super) layout: Layout,

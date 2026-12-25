@@ -21,7 +21,7 @@ fn unsupported() -> Error {
 }
 
 /// Return the actual FSP of a shape or of the header of a group.
-fn identity(container: &[u8]) -> Result<(u32, u32)> {
+pub(super) fn identity(container: &[u8]) -> Result<(u32, u32)> {
     let header = match wire::record_type(container)? {
         GROUP => wire::children(container)?
             .next()

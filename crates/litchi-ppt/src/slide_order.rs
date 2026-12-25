@@ -679,6 +679,10 @@ use artifact::Artifact;
 
 mod add_shape;
 mod blank;
+pub(crate) mod connector;
+mod copy_shapes;
+pub use connector::ConnectionSite;
+pub use copy_shapes::{Attachment, ShapeCopy, ShapeRef};
 mod drawing;
 mod duplicate;
 pub(crate) mod effective;
@@ -1235,6 +1239,8 @@ impl Snapshot {
             live_document_changed: false,
             opened: None,
             verified_shapes: None,
+            joined: Default::default(),
+            model: None,
         })
     }
 
@@ -1972,6 +1978,10 @@ pub(crate) struct Transaction {
     /// Shapes of one slide of the working artifact, proven equal to a parse
     /// by the last batch text publication's incremental readback.
     verified_shapes: Option<VerifiedShapes>,
+    joined: records::Joined,
+    /// The presentation and the slide that will take a copy of the shapes
+    /// edited here. Its styles decide which values a shape has to store.
+    model: Option<(OpenedProjection, Position)>,
 }
 
 /// Shapes a parse of slide `persist_id` of exactly `bytes` returns.
@@ -2303,19 +2313,34 @@ impl Transaction {
         present: bool,
     ) -> Result<()> {
         self.require_position(position)?;
-        let slide = self.document.slides()?[position.get()];
-        let before = slide.flags() & (1 << 2) != 0;
-        if before == present {
+        self.set_slides_non_outline_data(&[position.get()], present)
+    }
+
+    /// As [`Self::set_slide_non_outline_data`], for the slides at many
+    /// positions, all of them present.
+    fn set_slides_non_outline_data(&mut self, positions: &[usize], present: bool) -> Result<()> {
+        let slides = self.document.slides()?;
+        let changed: Vec<usize> = positions
+            .iter()
+            .copied()
+            .filter(|&at| (slides[at].flags() & (1 << 2) != 0) != present)
+            .collect();
+        if changed.is_empty() {
             return Ok(());
         }
         self.require_change_allowed()?;
         self.document
-            .set_slide_non_outline_data(position.get(), present)?;
-        self.push_document(DocumentChange::NonOutlineData {
-            position: position.get(),
-            before,
-            after: present,
-        })?;
+            .set_slides_non_outline_data(&changed, present)?;
+        let order = order_digest(&self.document)?;
+        for position in changed {
+            let change = DocumentChange::NonOutlineData {
+                position,
+                before: !present,
+                after: present,
+            };
+            self.structural
+                .push(StructuralChange::Document(change, order));
+        }
         Ok(())
     }
 
@@ -3407,6 +3432,21 @@ impl Transaction {
         document: bool,
         edit: impl FnOnce(records::View<'_>) -> Result<records::Replacement>,
     ) -> Result<bool> {
+        let mut edit = Some(edit);
+        self.replace_records(slide, document, &mut |view| match edit.take() {
+            Some(edit) => edit(view),
+            None => Ok(records::Replacement::default()),
+        })
+    }
+
+    /// The part of [`Self::stage_records`] that all edits share, compiled
+    /// once.
+    fn replace_records(
+        &mut self,
+        slide: Option<Position>,
+        document: bool,
+        edit: &mut dyn FnMut(records::View<'_>) -> Result<records::Replacement>,
+    ) -> Result<bool> {
         let slide = match slide {
             Some(position) => {
                 self.require_position(position)?;
@@ -3459,15 +3499,11 @@ impl Transaction {
         {
             return Ok(false);
         }
-        self.working = records::publish(&self.working, &rewrites)?;
+        self.publish_element(rewrites)?;
         if document_changed {
             // Staged structure is rebased over the changed live document.
             self.live_document_changed = true;
         }
-        self.formatting
-            .push(FormattingChange::Element(records::ElementChange {
-                rewrites,
-            }));
         Ok(true)
     }
 
@@ -5626,12 +5662,18 @@ fn persisted_record(snapshot: &Snapshot, persist_id: u32) -> Result<Vec<u8>> {
     if snapshot.has_signature {
         return persisted_record_readonly(snapshot, persist_id);
     }
+    records_of(snapshot)?
+        .persisted_record(persist_id)
+        .map_err(Error::from)
+}
+
+/// The persisted records of an artifact.
+fn records_of(snapshot: &Snapshot) -> Result<crate::embedded::object::Editor> {
     crate::embedded::object::Editor::open_records_arc_with_limit(
         snapshot.shared_bytes(),
         snapshot.limits.max_package_bytes,
         snapshot.limits,
-    )?
-    .persisted_record(persist_id)
+    )
     .map_err(Error::from)
 }
 
@@ -8009,8 +8051,32 @@ fn replay_structural_changes(
     document: &mut document_structure::Transaction,
     changes: &[StructuralChange],
 ) -> Result<()> {
-    for structural_change in changes {
+    let mut changes = changes.iter().peekable();
+    while let Some(structural_change) = changes.next() {
         match structural_change {
+            // Additions to many slides set the flag of each of them.
+            StructuralChange::Document(
+                DocumentChange::NonOutlineData {
+                    position, after, ..
+                },
+                _,
+            ) => {
+                let mut positions = vec![*position];
+                while let Some(StructuralChange::Document(
+                    DocumentChange::NonOutlineData {
+                        position,
+                        after: next,
+                        ..
+                    },
+                    _,
+                )) = changes.peek()
+                    && next == after
+                {
+                    positions.push(*position);
+                    changes.next();
+                }
+                document.set_slides_non_outline_data(&positions, *after)?;
+            },
             StructuralChange::Move(move_change) => {
                 document.move_slide(move_change.from.get(), move_change.destination.get())?;
             },
