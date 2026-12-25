@@ -39,7 +39,7 @@ fn ranges(scene: &Scene<'_>, xml: &[u8], positions: &[usize]) -> Result<Vec<Rang
     }
     positions
         .iter()
-        .map(|&at| Ok(scene.at(at)?.span()?.range(xml.len())?))
+        .map(|&at| scene.at(at)?.span()?.range(xml.len()))
         .collect()
 }
 
