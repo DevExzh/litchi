@@ -23,11 +23,10 @@ const NONE: usize = usize::MAX;
 /// name that differs only in the case of its letters, which is how
 /// LibreOffice compares, and the folded name last.
 pub(super) struct SheetNames {
-    exact: HashMap<String, usize>,
     /// Positions by the lower-case and by the folded name.
     caseless: HashMap<String, usize>,
-    /// The answers for names in other spellings, because a batch asks for
-    /// the same few again and folding costs more than finding.
+    /// The exact names, and the answers for other spellings, because a batch
+    /// asks for the same few again and folding costs more than finding.
     spellings: Mutex<HashMap<String, usize>>,
     ranges: Vec<Range>,
 }
@@ -52,32 +51,28 @@ impl SheetNames {
             caseless.insert(caseless_key(&sheet.name), position);
         }
         for (position, sheet) in sheets.iter().enumerate().rev() {
-            caseless.insert(lowercase(&sheet.name), position);
+            caseless.insert(sheet.name.to_lowercase(), position);
         }
-        let ranges = definitions
-            .iter()
-            .filter_map(|definition| {
-                let folded = caseless_key(definition.name());
-                caseless.contains_key(&folded).then(|| Range {
-                    lowercase: lowercase(definition.name()),
+        let mut ranges = Vec::new();
+        for definition in definitions {
+            let folded = caseless_key(definition.name());
+            if caseless.contains_key(&folded) {
+                ranges.push(Range {
+                    lowercase: definition.name().to_lowercase(),
                     folded,
                     scope: definition.scope().sheet_name().map(str::to_owned),
-                })
-            })
-            .collect();
+                });
+            }
+        }
         Self {
-            exact,
             caseless,
-            spellings: Mutex::default(),
+            spellings: Mutex::new(exact),
             ranges,
         }
     }
 
     /// The position of the sheet that this name means.
     pub(super) fn find(&self, name: &str) -> Option<usize> {
-        if let Some(position) = self.exact.get(name) {
-            return Some(*position);
-        }
         let mut spellings = self
             .spellings
             .lock()
@@ -85,10 +80,12 @@ impl SheetNames {
         if let Some(position) = spellings.get(name) {
             return Some(*position).filter(|position| *position != NONE);
         }
-        let position = [lowercase, caseless_key]
-            .iter()
-            .find_map(|form| self.caseless.get(&form(name)).copied());
-        if spellings.len() < MAX_SPELLINGS {
+        let position = self
+            .caseless
+            .get(&name.to_lowercase())
+            .or_else(|| self.caseless.get(&caseless_key(name)))
+            .copied();
+        if spellings.len() < self.caseless.len() + MAX_SPELLINGS {
             spellings.insert(name.to_owned(), position.unwrap_or(NONE));
         }
         position
@@ -101,18 +98,12 @@ impl SheetNames {
         if self.ranges.is_empty() {
             return false;
         }
-        let (lower, folded) = (lowercase(word), caseless_key(word));
-        let near = lowercase(sheet) == lower;
+        let (lower, folded) = (word.to_lowercase(), caseless_key(word));
+        let near = sheet.to_lowercase() == lower;
         self.ranges.iter().any(|range| {
             range.folded == folded
                 && (range.lowercase == lower || !near)
                 && (range.scope.is_none() || range.scope.as_deref() == on)
         })
     }
-}
-
-/// The name with each letter in lower case, whatever stands next to it.
-#[inline(never)]
-fn lowercase(name: &str) -> String {
-    name.chars().flat_map(char::to_lowercase).collect()
 }
