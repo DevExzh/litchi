@@ -79,6 +79,15 @@ fn warning_mode_preserves_only_supported_assignments() {
             (PICTURE, "link", "javascript:x", Invalid),
             (PICTURE, "link", "", Skip),
             (SHAPE, "link", "slide[99]", Skip),
+            (SHAPE, "LineDash", "dash", Skip),
+            (SHAPE, "HeadEnd", "oval", Skip),
+            (SHAPE, "TailEnd", "stealth", Skip),
+            (SHAPE, "LineColor", "accent1", Skip),
+            (SHAPE, "LineDash", "bogus", Invalid),
+            (SHAPE, "TailEnd", "bogus", Invalid),
+            (PICTURE, "lineColor", "garbage", Invalid),
+            (PICTURE, "lineJoin", "bogus", Invalid),
+            (PICTURE, "LineOpacity", "50%", Skip),
             (SHAPE, "link", "file:///x", Invalid),
             (SHAPE, "link", "", Skip),
             ("/slide[1]/shape[2]", "link", "nextslide", Skip),
@@ -309,5 +318,28 @@ fn paragraph_paint_can_mix_drawing_prefixes_on_one_element() {
         check(changed.file(), SHAPE, "name", "New");
         check(changed.file(), SHAPE, "fill", "#112233");
         check(changed.file(), SHAPE, "opacity", "0.8");
+    }
+}
+
+#[test]
+fn an_unavailable_svg_prefix_does_not_block_a_name_or_a_solid_stroke() {
+    let source = FLAT.replace(
+        r#"xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0""#,
+        "",
+    );
+    for file in presentations(&source) {
+        let cmd = item(
+            SHAPE,
+            &[
+                ("name", "Kept"),
+                ("LineWidth", "3pt"),
+                ("lineDash", "solid"),
+            ],
+        );
+        let warn = Options::new().unsupported(Unsupported::Warn);
+        let edit = file.apply_with(&cmd, &warn).unwrap();
+        assert_eq!(edit.value().warnings[0].property_wire(), Some("LineWidth"));
+        check(edit.file(), SHAPE, "name", "Kept");
+        check(edit.file(), SHAPE, "lineDash", "solid");
     }
 }

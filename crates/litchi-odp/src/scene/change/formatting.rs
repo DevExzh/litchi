@@ -371,6 +371,7 @@ impl Planner<'_> {
                 text_box,
                 format,
                 z_index,
+                transform,
                 ..
             } = drawing
             {
@@ -393,6 +394,7 @@ impl Planner<'_> {
                     graphic.as_deref(),
                     paragraph.as_deref(),
                     *z_index,
+                    transform.as_deref(),
                 )?;
             }
         }
