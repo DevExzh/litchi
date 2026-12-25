@@ -202,6 +202,19 @@ fn marks_beyond_the_limits_are_left_out() {
     assert_eq!(texts(&copy, "p")[1].1, "x1");
 }
 
+/// Text that switches off the formatting before it is one command.
+#[test]
+fn a_run_is_not_split_into_characters() {
+    let path = format!(
+        "{}/../../test-data/govdocs1/doc/522584.doc",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let file = open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let (items, _) = items(&file);
+    let runs = items.iter().filter(|item| item.contains(r#""type":"r"#));
+    assert!((1..10).contains(&runs.count()));
+}
+
 /// A thousand marks in one paragraph keep the file small, and their dump
 /// replays.
 #[test]

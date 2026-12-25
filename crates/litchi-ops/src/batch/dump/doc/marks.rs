@@ -305,6 +305,8 @@ fn pieces(
         } else {
             (Props::new(), [None; 5])
         };
+        // The number of pieces when the last one is text of this run.
+        let mut own_text = 0;
         for c in content.chars() {
             let cp = at;
             at += c.len_utf16() as u32;
@@ -375,8 +377,11 @@ fn pieces(
                 '\u{1}' | '\u{5}' | '\u{8}' => out.doc_marks.lost |= OBJECT,
                 _ => {
                     let Some(c) = plain(c) else { continue };
+                    let same = pieces.len() == own_text;
                     match pieces.last_mut() {
-                        Some(Piece::Text(text, last, used)) if *last == props && *used == fonts => {
+                        Some(Piece::Text(text, last, used))
+                            if same || *last == props && *used == fonts =>
+                        {
                             text.push(c);
                         },
                         _ => {
@@ -389,6 +394,7 @@ fn pieces(
                             pieces.push(Piece::Text(c.to_string(), own, fonts));
                         },
                     }
+                    own_text = pieces.len();
                 },
             }
         }
