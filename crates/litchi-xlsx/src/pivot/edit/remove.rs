@@ -282,6 +282,18 @@ pub(super) fn links(rels: &litchi_opc::Relationships, uri: &PackURI) -> Vec<Stri
         .collect()
 }
 
+/// Remove a saved selection inside the report, which would point nowhere.
+pub(super) fn deselect(stage: &mut Staged, owner: &PackURI, uri: &PackURI) -> Result<()> {
+    for id in links(stage.opc().get_part(owner)?.rels(), uri) {
+        let xml = stage.blob(owner)?;
+        if memchr::memmem::find(xml, b"pivotSelection").is_some() {
+            let xml = without_reference(xml, b"pivotSelection", &id)?;
+            stage.replace_blob(owner, xml)?;
+        }
+    }
+    Ok(())
+}
+
 /// Remove a report part, its link from the sheet and its unused cache.
 fn unlink(stage: &mut Staged, owner: &PackURI, uri: &PackURI) -> Result<()> {
     let caches: Vec<_> = stage
@@ -292,13 +304,8 @@ fn unlink(stage: &mut Staged, owner: &PackURI, uri: &PackURI) -> Result<()> {
         .filter(|rel| !rel.is_external() && rel.reltype().ends_with("/pivotCacheDefinition"))
         .filter_map(|rel| rel.target_partname().ok())
         .collect();
+    deselect(stage, owner, uri)?;
     for id in links(stage.opc().get_part(owner)?.rels(), uri) {
-        // A saved selection inside the report would point nowhere.
-        let xml = stage.blob(owner)?;
-        if memchr::memmem::find(xml, b"pivotSelection").is_some() {
-            let xml = without_reference(xml, b"pivotSelection", &id)?;
-            stage.replace_blob(owner, xml)?;
-        }
         stage.opc_mut()?.get_part_mut(owner)?.rels_mut().remove(&id);
         stage.touch(owner);
     }

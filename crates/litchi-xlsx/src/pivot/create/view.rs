@@ -108,7 +108,7 @@ impl View {
                 field.axis.take(),
                 Some(AxisType::AxisRow | AxisType::AxisCol)
             ) {
-                field.subtotal_top = layout != Layout::Tabular;
+                field.subtotal_top = true;
             }
             field.show_all = false;
             field.compact = layout == Layout::Compact;
@@ -144,7 +144,7 @@ impl View {
                         cap: None,
                     }),
                 }
-                field.num_fmt_id = columns[i].num_fmt_id;
+                field.num_fmt_id = columns[i].num_fmt_id.or(field.num_fmt_id);
                 // Excel requires the default item wherever the flag is set,
                 // which it always is on a report filter.
                 let kept = keep.fields.get(&fold(&columns[i].name));

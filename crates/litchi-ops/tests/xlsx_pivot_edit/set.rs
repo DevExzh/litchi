@@ -189,6 +189,21 @@ fn settings_and_fields_change_together_in_any_order() {
 }
 
 #[test]
+fn a_layout_changed_before_is_that_of_the_new_report() {
+    let first = PIVOT.replace(r#""rows""#, r#""layout":"tabular","rows""#);
+    let file = run(&sales(), &format!("[{first}]"));
+    for layout in ["compact", "outline"] {
+        let next = set(&file, &format!(r#""layout":"{layout}""#));
+        let next = set(&next, r#""rows":"Region,Units""#);
+        let fresh = PIVOT
+            .replace(r#""rows":"Region""#, r#""rows":"Region,Units""#)
+            .replace(r#""cols""#, &format!(r#""layout":"{layout}","cols""#));
+        let fresh = run(&sales(), &format!("[{fresh}]"));
+        assert_eq!(cells(&next, "A1:H20"), cells(&fresh, "A1:H20"), "{layout}");
+    }
+}
+
+#[test]
 fn another_report_keeps_the_shared_cache() {
     let second = PIVOT.replace("\"B2\"", "\"B20\"");
     let file = run(&sales(), &format!("[{PIVOT},{second}]"));

@@ -231,6 +231,9 @@ fn selections_and_conditional_formats_of_the_report_go_with_it() {
         .set_blob(edited.into_bytes());
     let file =
         litchi_ops::open_bytes(litchi_opc::PackageWriter::to_bytes(&package).unwrap()).unwrap();
+    // The selection may name a field that a changed report does not have.
+    let changed = part(&set(&file, r#""cols":"""#), "/xl/worksheets/sheet2.xml");
+    assert!(!changed.contains("pivotSelection") && changed.contains(rules));
     let after = file.remove("/Report/pivottable[1]").unwrap();
     let sheet = part(&after, "/xl/worksheets/sheet2.xml");
     assert!(!sheet.contains("pivotSelection") && !sheet.contains("pivot=\"1\""));

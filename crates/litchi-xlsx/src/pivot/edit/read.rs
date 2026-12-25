@@ -140,6 +140,7 @@ fn field(element: &Element, members: &[Item], table: Layout) -> Result<Kept> {
             include_new_items_in_filter: (element.attr("includeNewItemsInFilter"))
                 .map(|_| element.flag("includeNewItemsInFilter", false)),
             default_subtotal: element.flag("defaultSubtotal", true),
+            num_fmt_id: element.number("numFmtId").filter(|id| *id > 0),
             subtotal_top: element.flag("subtotalTop", true),
             axis,
             ..Field::default()
@@ -190,13 +191,13 @@ impl Saved<'_> {
         }
     }
 
-    /// The format of a cell and whether it has no number format.
+    /// The format of a cell and its number format.
     #[inline(never)]
-    fn style(&self, row: u32, column: u32) -> Option<(u32, bool)> {
+    fn style(&self, row: u32, column: u32) -> Option<(u32, u32)> {
         let style = self.sheet.style(self.at(row, column)?).ok()??;
         let format = style.format().ok()?;
         let number = crate::style::cell_format::raw::number_format_id(&format.number_format());
-        (style.raw() > 0).then_some((style.raw(), number == 0))
+        (style.raw() > 0).then_some((style.raw(), number))
     }
 }
 
@@ -294,13 +295,13 @@ impl Existing {
                     .ok_or_else(|| unavailable("an unknown measure"))?,
                 caption: data.text("name")?,
                 number_format,
-                // The first formatted figure of the measure.
-                style: number_format
-                    .and_then(|_| {
-                        (dy..height)
-                            .find_map(|row| saved.style(row, column).filter(|(_, plain)| !plain))
-                    })
-                    .map(|(style, _)| style),
+                // Later columns repeat the format, and blanks may have none.
+                style: number_format.and_then(|format| {
+                    (dy..height)
+                        .filter_map(|row| saved.style(row, column))
+                        .find(|(_, number)| *number == format)
+                        .map(|(style, _)| style)
+                }),
             });
         }
 
@@ -314,11 +315,12 @@ impl Existing {
             let first = item.number("r").unwrap_or(0) as usize;
             for level in first..first + item.children.len() {
                 if let Some(label @ None) = labels.get_mut(level) {
-                    let column = if compact { 0 } else { level as u32 };
-                    *label = saved.style(row, column).map(|(style, plain)| Label {
+                    // A compact report has all levels in one column.
+                    let column = (level as u32).min(dx.saturating_sub(1));
+                    *label = saved.style(row, column).map(|(style, number)| Label {
                         style,
                         field: key(&table.row_fields[level].field_name),
-                        plain,
+                        plain: number == 0,
                     });
                 }
             }
@@ -336,30 +338,38 @@ impl Existing {
                 .map(|(style, _)| style)
         };
         // Excel saves the captions in the language of the user.
-        let caption = |name, row, column, shown: bool| {
-            let stored = || root.text(name).ok().flatten();
-            saved.text(row, column).filter(|_| shown).or_else(stored)
+        // Until a refresh, a report that has become compact shows field names
+        // instead of the captions.
+        let is_field = |text: &String| {
+            kept.contains_key(&key(text))
+                || (kept.values()).any(|kept| kept.field.name.as_ref() == Some(text))
         };
+        let heading = |name, row, column, shown: bool| {
+            let text = saved
+                .text(row, column)
+                .filter(|text| shown && !is_field(text));
+            text.or_else(|| root.text(name).ok().flatten())
+        };
+        let row_caption = heading("rowHeaderCaption", dy - 1, 0, rows && compact);
+        let col_caption = heading("colHeaderCaption", 0, dx, cols && compact);
         let outer = table.row_fields.first().or(table.column_fields.first());
         let mut settings = Settings {
             layout: Some(layout),
             ..report.settings.clone()
         };
-        let total = caption(
-            "grandTotalCaption",
-            height - 1,
-            0,
-            rows && before.flag("rowGrandTotals", true),
-        );
-        settings.grand_total_caption = settings.grand_total_caption.or(total);
+        let total = || {
+            let shown = rows && before.flag("rowGrandTotals", true);
+            saved.text(height - 1, 0).filter(|_| shown)
+        };
+        settings.grand_total_caption = settings.grand_total_caption.or_else(total);
         let keep = Keep {
             subtotal: outer
                 .and_then(|outer| kept.get(&key(&outer.field_name)))
                 .map(|kept| kept.field.default_subtotal),
             fields: kept,
             measures,
-            row_caption: caption("rowHeaderCaption", dy - 1, 0, rows && compact),
-            col_caption: caption("colHeaderCaption", 0, dx, cols && compact),
+            row_caption,
+            col_caption,
             data_caption: root.text("dataCaption")?,
             all: page.text(0, 1).filter(|_| filters > 0),
             headless,

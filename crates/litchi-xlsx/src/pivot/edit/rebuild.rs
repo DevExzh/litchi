@@ -1,6 +1,6 @@
 //! Write a report again with other fields, measures, filters or places.
 
-use super::remove::{drop_cache, links, recalculate, vacated};
+use super::remove::{deselect, drop_cache, links, recalculate, vacated};
 use super::{Element, Existing};
 use crate::error::{Result, invalid};
 use crate::part_edit::Staged;
@@ -102,6 +102,7 @@ impl Package {
         }
         let xml = rewrite(stage.blob(&owner)?, target.name(), cells)?;
         stage.replace_blob(&owner, xml)?;
+        deselect(&mut stage, &owner, &pivot.uri)?;
 
         let cache = &mut source.cache;
         cache.refresh_on_load = stored.refresh_on_load;
