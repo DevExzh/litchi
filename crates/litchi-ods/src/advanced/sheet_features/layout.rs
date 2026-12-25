@@ -288,6 +288,8 @@ pub(crate) fn set(
     }
     let (xml, spans) = content(source)?;
     let table = select_sheet(&xml, &spans, sheet)?;
+    // Excel shows a hidden row that has no style, whatever the style says.
+    let hides_row = matches!(target, Target::Row(_)) && changes.hidden == Some(true);
     let mut edits = Vec::new();
     let mut retag = |mut tag: String| -> Result<String> {
         if changes.size_cm.is_some()
@@ -295,6 +297,7 @@ pub(crate) fn set(
             || changes.tab_color.is_some()
             || changes.rtl.is_some()
             || (target == Target::Sheet && changes.hidden.is_some())
+            || (hides_row && !tag.contains(" table:style-name="))
         {
             let (_, attrs, _) = super::tag_parts(&tag)?;
             let base = attrs
@@ -376,6 +379,7 @@ pub(crate) fn set(
             && changes.optimal.is_none()
             && changes.default_style.is_none()
             && attribute(&xml, span, b"table:visibility")?.as_deref() == Some("collapse")
+            && (!hides_row || attribute(&xml, span, b"table:style-name")?.is_some())
         {
             return Ok(source.to_vec());
         }

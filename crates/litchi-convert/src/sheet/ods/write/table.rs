@@ -211,6 +211,9 @@ pub(super) fn rows<'a>(
             let _ = write!(out, r#" table:style-name="ro{height}""#);
         }
         if info.hidden || height == Some(0) {
+            if height.is_none_or(|h| h == 0) {
+                out.push_str(r#" table:style-name="ro0""#);
+            }
             out.push_str(r#" table:visibility="collapse""#);
         }
         let defaults = CellDefaults {

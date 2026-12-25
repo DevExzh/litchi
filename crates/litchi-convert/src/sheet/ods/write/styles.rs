@@ -138,6 +138,18 @@ impl Styles {
                 r#"<style:style style:name="{name}" style:family="text">{props}</style:style>"#
             );
         }
+        // Excel hides a row only if the row has a style.
+        if book.sheets.iter().any(|sheet| {
+            sheet.default_row_height == Some(0)
+                || sheet
+                    .rows
+                    .values()
+                    .any(|row| row.height == Some(0) || (row.hidden && row.height.is_none()))
+        }) {
+            result.xml.push_str(
+                r#"<style:style style:name="ro0" style:family="table-row"><style:table-row-properties/></style:style>"#,
+            );
+        }
         for height in heights.into_iter().filter(|h| *h != 0) {
             let _ = write!(
                 result.xml,
@@ -467,7 +479,7 @@ fn rich_fonts_share_a_face_and_apply_to_all_scripts() {
 
 #[cfg(test)]
 #[test]
-fn excel_finds_the_font_of_a_cell() {
+fn excel_finds_the_font_of_a_cell_and_the_style_of_a_hidden_row() {
     let mut book = Workbook::default();
     book.styles.fonts.push(Font {
         name: "Georgia".into(),
@@ -493,4 +505,11 @@ fn excel_finds_the_font_of_a_cell() {
     let styles = new(&book);
     assert!(styles.faces.contains(r#"style:name="Georgia""#));
     assert!(styles.xml.contains(r#"style:font-name="Georgia""#));
+    assert!(!styles.xml.contains("ro0"));
+    let hidden = RowInfo {
+        hidden: true,
+        ..RowInfo::default()
+    };
+    book.sheets[0].rows.insert(3, hidden);
+    assert!(new(&book).xml.contains(r#"style:name="ro0""#));
 }

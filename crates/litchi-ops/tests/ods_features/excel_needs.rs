@@ -50,3 +50,30 @@ fn a_cell_font_is_written_as_name_and_family() {
     let xml = part(&new, "content.xml");
     assert!(xml.contains(written), "{xml}");
 }
+
+#[test]
+fn a_hidden_row_gets_a_style() {
+    let file = input("", "", ROWS, "", "");
+    let hidden = file
+        .set("/S/row[3]", props! {Key::wire("hidden") => true})
+        .must();
+    let xml = part(&hidden, "content.xml");
+    let (_, tag) = xml.split_once(r#"table:visibility="collapse""#).unwrap();
+    assert!(!tag.is_empty());
+    let row = xml.split("<table:table-row").nth(2).unwrap();
+    assert!(row.contains(r#"table:style-name="LitchiLayout1""#), "{xml}");
+    assert_eq!(prop(&hidden, "/S/row[3]", "height"), None);
+    // Hiding it again changes nothing.
+    let again = hidden
+        .set("/S/row[3]", props! {Key::wire("hidden") => true})
+        .must();
+    assert_eq!(again.to_bytes().must(), hidden.to_bytes().must());
+    // A row that an older version hid gets the style.
+    let rows =
+        r#"<table:table-row table:visibility="collapse"><table:table-cell/></table:table-row>"#;
+    let old = input("", "", rows, "", "");
+    let new = old
+        .set("/S/row[1]", props! {Key::wire("hidden") => true})
+        .must();
+    assert!(part(&new, "content.xml").contains(r#"table:style-name="LitchiLayout1""#));
+}
