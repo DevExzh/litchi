@@ -18,6 +18,13 @@ fn a_new_chart_has_a_styles_part() {
     assert!(styles.contains("<office:document-styles "));
     let manifest = part(&added.file, "META-INF/manifest.xml");
     assert!(manifest.contains(r#"full-path="Object 1/styles.xml""#));
+    for kind in ["pie", "doughnut"] {
+        let chart = NewNode::wire("chart")
+            .prop(Key::wire("chartType"), kind)
+            .prop(Key::wire("dataRange"), "S!A1:B2");
+        let xml = part(&file.add("/S", chart).must().file, "Object 1/content.xml");
+        assert!(xml.contains(r#"<chart:axis chart:dimension="y""#), "{xml}");
+    }
     let removed = added.file.remove(added.path).must();
     let manifest = part(&removed, "META-INF/manifest.xml");
     assert!(!manifest.contains("Object 1"), "{manifest}");
