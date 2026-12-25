@@ -54,6 +54,7 @@ pub(super) fn style_chain(model: &Document, style: Option<usize>) -> Vec<usize> 
 }
 
 /// The sides of a cell that lie on the edge of its table.
+#[cfg(any(feature = "odt", feature = "rtf"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Edges {
     pub(super) top: bool,
