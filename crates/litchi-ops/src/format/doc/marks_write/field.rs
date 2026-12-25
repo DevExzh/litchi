@@ -279,7 +279,7 @@ pub(in crate::format::doc) fn result(doc: &Doc, instruction: &str) -> Result<Opt
             .into_iter()
             .find(|b| b.name.eq_ignore_ascii_case(name))?;
         let range = CpRange::new(bookmark.start, bookmark.end)?;
-        Some(super::super::marks::result_text(&reader.text_in_range(range)).into_owned())
+        Some(super::super::marks::result_text(reader.text_in_range(range)).into_owned())
     };
     let counts = || super::super::refresh::story_counts(doc);
     Ok(word_field(
