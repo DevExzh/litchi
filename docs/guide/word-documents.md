@@ -477,6 +477,48 @@ the displayed text and stored value. Changing either property requires
 an unlocked control with no data binding. Set `lock=unlocked` in a
 separate edit before renaming a locked control.
 
+## Headers, fields and notes in binary Word documents
+
+Add a `header` or `footer` at `/` for the first section or at `/section[N]`
+for another one. `type` is `default`, `first` or `even`, and a section holds
+one of each. A section without its own shows that of the section before it.
+Adding a `first` header switches on `titlePage`, and an `even` one
+`evenAndOddHeaders`. `text`, `align`, `direction`, `font`, `size`, `bold`,
+`italic`, `underline` and `color` work on add and set. On add, `field`
+appends a field such as `page` or `numpages` to the text. For example,
+
+```sh
+litchi add report.doc / --type header --prop text="Annual report" --prop align=center
+litchi add report.doc / --type footer --prop text="Page " --prop field=page
+litchi add report.doc /body --type p --prop text=Overview --prop outlineLvl=0
+litchi add report.doc '/body/p[last()]' --type footnote --prop text="Unaudited figures."
+litchi add report.doc /body --type toc --prop title=Contents --index 1
+litchi refresh report.doc
+```
+
+You can also edit the paragraphs and runs inside, such as
+`/header[1]/p[1]/r[1]`, and add fields, links and line breaks to them.
+
+A `field` goes into a paragraph and takes `fieldType` with its operands, or
+the whole code in `instruction`, as in DOCX. It stores the given `text` as
+its result, or a placeholder until you run `refresh` or update the field in
+Word. Set a field at `/field[N]`. A `hyperlink` accepts `rStyle`, `color`,
+`font`, `size`, `underline`, `bold` and `italic` on add.
+
+A `toc` takes `levels`, `title`, `hyperlinks` and `pageNumbers`. `refresh`
+builds its entries from the headings and outline levels. Page numbers need
+a word processor.
+
+Add a `footnote` or `endnote` with `text` under a body paragraph or run, and
+edit it at `/footnote[N]` or `/endnote[N]`. Later notes are renumbered. The
+keys are those of DOCX notes. Add a `break` with `type` `page`, `column` or
+`line` to a paragraph. The binary format has no positional tabs, so `ptab`
+is refused.
+
+DOC dumps recreate headers, footers, fields, links, notes, breaks and
+contents tables. A warning names what a dump leaves out. If the commands for
+them would exceed the limits of one replay, the dump omits them and says so.
+
 ## Section settings in binary Word documents
 
 Use `/` to set document properties and layout together. For example, this

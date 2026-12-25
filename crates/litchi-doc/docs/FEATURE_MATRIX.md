@@ -56,6 +56,11 @@
 | CP, PLC, STTB, SPRM/PRL, and property storage primitives | ✅ | ✅ | ✅ |
 | Piece table, compressed/uncompressed Unicode text, FKPs, BTEs, and BinTable | ✅ | ✅ | ✅ |
 | Main, footnote, endnote, header, comment, textbox, and header-textbox parts | ✅ | ✅ | ✅ |
+| Default, first-page and even-page headers and footers | ✅ | ✅ | ✅ |
+| Footnotes and endnotes | ✅ | ✅ | ✅ |
+| Page, column and line breaks | ✅ | ✅ | ✅ |
+| Hyperlinks | ✅ | ✅ | ✅ |
+| Contents tables | 🟡 | ✅ | 🟡 |
 | Bookmark PLCs and names | ✅ | ✅ | ✅ |
 | Field PLCs and non-Plcfld text-only fields | ✅ | ✅ | ✅ |
 | Field evaluation, document navigation, and generated results | 🟡 | 🟡 | 🟡 |
