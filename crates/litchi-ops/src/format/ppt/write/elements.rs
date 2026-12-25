@@ -37,7 +37,7 @@ struct CommentValues {
     y: Option<i32>,
 }
 
-fn invalid(message: &'static str) -> Error {
+pub(super) fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message).with_format(FileFormat::Ppt)
 }
 

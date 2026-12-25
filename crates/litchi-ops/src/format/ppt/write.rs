@@ -20,7 +20,7 @@ pub(crate) mod coalesce;
 pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
-mod fonts;
+pub(crate) mod fonts;
 pub(super) mod picture;
 use text::native_edit_error;
 mod table;

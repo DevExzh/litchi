@@ -96,7 +96,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
         if page.shapes()?.iter().any(drawings::supported) {
             let drawings = match &mut drawings {
                 Some(drawings) => drawings,
-                slot => slot.insert(Drawings::new()?),
+                slot => slot.insert(Drawings::new(placeholder::crowded(reader))?),
             };
             let placeholders = drawings::placeholders(layout, added, &bodies);
             let source = (source, reader);
@@ -158,7 +158,7 @@ pub(super) fn slides(out: &mut Out, source: &File) -> Result<()> {
             losses.exceed(Kept::Position, moved.len());
         }
     }
-    if !probe.formatted(&placed, &mut commands)? {
+    if !probe.formatted(&placed, &mut commands, reader)? {
         losses.add(Loss::Formatting);
     }
     for place in placed {
@@ -189,7 +189,8 @@ fn keep(out: &mut Out, history: &mut History, losses: &mut Losses, command: Comm
     let bytes = placeholder::text_bytes(&props);
     let (extra, text) = match kept {
         Kept::Look => (64 + 2 * bytes, None),
-        Kept::Format => (64, Some(64)),
+        // The text style and a font of the document.
+        Kept::Format => (64, Some(160)),
         // The hyperlink object, with its address three times in UTF-16.
         Kept::Link => (64, Some(256 + 6 * bytes)),
         Kept::Position | Kept::Background | Kept::Drawing => (64, None),

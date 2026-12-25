@@ -1,8 +1,16 @@
 //! The fonts that an edit adds to a presentation. Text names its typeface by
 //! a position in the font list of the document.
 
-use super::{Ppt, Result, unsupported_target};
+use super::{Ppt, Result, elements::invalid, unsupported_target};
 use litchi_ppt::package::edit;
+
+/// The most typefaces that a presentation can list.
+pub(crate) const MAX: usize = 129;
+
+/// Whether a presentation can list a typeface of this name.
+pub(crate) fn valid(name: &str) -> bool {
+    !name.is_empty() && name.encode_utf16().count() < 32 && !name.contains(char::is_control)
+}
 
 /// The typefaces of an edit that the presentation does not have yet.
 #[derive(Default)]
@@ -18,6 +26,9 @@ impl NewFonts {
         let same = |other: &str| other.eq_ignore_ascii_case(name);
         let index = match base.fonts.iter().position(|font| same(&font.name)) {
             Some(index) => index,
+            None if !valid(name) => {
+                return Err(invalid("a PPT typeface name has 1 to 31 characters"));
+            },
             None => {
                 let new = self.0.iter().position(|other| same(other));
                 base.fonts.len()
@@ -27,9 +38,15 @@ impl NewFonts {
                     })
             },
         };
+        if index >= MAX {
+            return Err(unsupported_target(
+                "the presentation already has the most typefaces that a PPT file can list",
+            ));
+        }
         u16::try_from(index).map_err(|_| unsupported_target("the font list is too long"))
     }
 
+    /// How many typefaces are new.
     pub(super) fn len(&self) -> usize {
         self.0.len()
     }

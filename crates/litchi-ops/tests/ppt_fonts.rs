@@ -130,3 +130,61 @@ fn a_name_that_the_format_cannot_hold_is_refused() {
         assert_eq!(error.code(), Code::InvalidValue, "{name:?}");
     }
 }
+
+#[test]
+fn a_replayed_dump_keeps_the_typefaces() {
+    let mut slide = BatchItem::new("add");
+    slide.parent = Some("/".into());
+    slide.kind = Some("slide".into());
+    slide.props = Some(
+        Props::new()
+            .with(Key::wire("title"), "Head")
+            .with(Key::wire("text"), "Body"),
+    );
+    let mut title = BatchItem::new("set");
+    title.path = Some("/slide[1]/shape[1]".into());
+    title.props = Some(Props::new().with(Key::wire("font"), "Lora"));
+    let fonts = |names: [&'static str; 2]| {
+        let [latin, asian] = names.map(str::to_owned);
+        let props = Props::new().with(Key::wire("font"), latin);
+        text_box(props.with(Key::wire("font.ea"), asian))
+    };
+    let items = [
+        slide,
+        title,
+        fonts(["Inter", "Yu Mincho"]),
+        fonts(["Lora", "Yu Gothic"]),
+    ];
+    let new = || litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    let source = new().batch(&items, BatchMode::Atomic).unwrap();
+    let dump = source.file().dump().unwrap();
+    let replay = new().batch(dump.items(), BatchMode::Atomic).unwrap();
+    for (path, key) in [
+        ("/slide[1]/shape[1]", "font"),
+        ("/slide[1]/shape[3]", "font"),
+        ("/slide[1]/shape[3]", "font.ea"),
+        ("/slide[1]/shape[4]", "font"),
+        ("/slide[1]/shape[4]", "font.ea"),
+    ] {
+        let expected = font(source.file(), path, key);
+        assert!(expected.is_some(), "{path} {key}");
+        assert_eq!(font(replay.file(), path, key), expected, "{path} {key}");
+    }
+}
+
+#[test]
+fn a_dump_leaves_out_a_typeface_without_a_name() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/poi/test-data/slideshow/bug61881.ppt"
+    );
+    let source = litchi_ops::open_bytes(std::fs::read(path).unwrap()).unwrap();
+    let dump = source.dump().unwrap();
+    let kept = dump.items().iter().any(|item| {
+        let props = item.props.as_ref();
+        let text = props.and_then(|props| props.get(Key::wire("text")));
+        text.and_then(|text| text.as_text())
+            .is_some_and(|text| text.contains("Highly probable"))
+    });
+    assert!(kept, "the text box stays without its font");
+}
