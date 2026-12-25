@@ -1,0 +1,349 @@
+//! Whole inline destinations spliced into the retained main story.
+
+use super::{Bump, Commit, Error, Package, Source};
+use crate::edit::{
+    Edit, byte_offsets, ensure_changed_publication_allowed, producer_paragraphs::opens_destination,
+    run_transport, same_source_runs, splice_body_ranges,
+};
+use std::borrow::Cow;
+use std::ops::Range;
+
+mod bookmark;
+mod field;
+mod picture;
+mod places;
+pub use places::{InlinePlace, InlinePlaces};
+
+type Splices = Vec<(Range<usize>, Vec<u8>)>;
+/// Sets the number of fallback characters that a picture's description
+/// relies on.
+const SCOPE: &[u8] = br"{\uc1";
+const UNSAFE: Error =
+    Error::unsupported_source("cannot isolate the RTF inline object in its body paragraph");
+
+/// The refusal without the code that drops one that is not used.
+#[cold]
+#[inline(never)]
+fn refused() -> Error {
+    UNSAFE
+}
+
+/// The kinds of objects that are counted on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InlineKind {
+    /// A picture of the body text.
+    Picture,
+    /// A field that is a link.
+    Hyperlink,
+    /// Any field.
+    Field,
+    /// The start of a bookmark.
+    Bookmark,
+}
+
+/// A complete, escaped group to insert into a body paragraph.
+#[derive(Debug)]
+pub struct InlineObject {
+    bytes: Vec<u8>,
+    expected: Expected,
+}
+
+#[derive(Debug)]
+enum Expected {
+    Picture(Box<super::picture::PicturePatch>),
+    Field(String, String),
+    Bookmark(String),
+}
+
+impl InlineObject {
+    const fn new(bytes: Vec<u8>, expected: Expected) -> Self {
+        Self { bytes, expected }
+    }
+
+    /// The instruction of a field or a link.
+    #[must_use]
+    pub fn instruction(&self) -> Option<&str> {
+        match &self.expected {
+            Expected::Field(code, _) => Some(code),
+            _ => None,
+        }
+    }
+
+    /// Number of encoded source bytes.
+    #[must_use]
+    pub fn encoded_len(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
+/// An atomic edit using zero-based source indices.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum InlineChange<'a> {
+    /// Objects in source order, each with its place in the edited package.
+    /// The places must come from the same source bytes.
+    Insert(&'a InlinePlaces, Vec<(InlinePlace, InlineObject)>),
+    /// Native picture indices, excluding compatibility copies.
+    RemovePictures(&'a [usize]),
+    /// Native field indices.
+    RemoveFields(&'a [usize]),
+}
+
+/// Paragraph state that decides which story a `\par` belongs to. Each group
+/// restores the state of the group around it.
+#[derive(Clone, Copy, Default)]
+struct Scope {
+    destination: bool,
+    in_table: bool,
+    level: i32,
+}
+
+/// Whether the group whose `{` precedes `after` holds no text of the body:
+/// another destination, a generated list marker or an equation.
+fn holds_no_text(after: Option<&[u8]>) -> bool {
+    let after = after.unwrap_or_default().trim_ascii_start();
+    opens_destination(after)
+        || [
+            br"\listtext".as_slice(),
+            br"\pntext",
+            br"\mmath",
+            br"\moMath",
+        ]
+        .iter()
+        .any(|word| after.starts_with(word))
+}
+
+/// The source and its text, if inline objects can be edited in it.
+fn source_text(package: &Package) -> Result<(&[u8], Cow<'_, str>), Error> {
+    if !package.revisions().is_empty() {
+        return Err(Error::unsupported_source(
+            "RTF inline editing requires resolved revisions",
+        ));
+    }
+    let bytes = package.source_bytes().ok_or_else(refused)?;
+    if crate::compressed::is_compressed_rtf(bytes) {
+        return Err(Error::unsupported_source(
+            "RTF inline edits require uncompressed source",
+        ));
+    }
+    Ok((
+        bytes,
+        match run_transport(bytes)? {
+            Some(view) => view.into(),
+            None => std::str::from_utf8(bytes).map_err(|_| UNSAFE)?.into(),
+        },
+    ))
+}
+
+/// Whether `input` ends in a control word without its delimiter.
+fn undelimited(input: &[u8]) -> bool {
+    let digits = input
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    let mut rest = input.get(..input.len() - digits).unwrap_or_default();
+    if digits > 0 {
+        rest = rest.strip_suffix(b"-").unwrap_or(rest);
+    }
+    let letters = rest
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    let rest = rest.get(..rest.len() - letters).unwrap_or_default();
+    letters > 0 && rest.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1
+}
+
+/// The removed groups that leave a space behind: a control word that a group
+/// delimited would run into the text that follows. `removed` is in source order.
+pub(super) fn delimiters(input: &[u8], removed: &[Range<usize>]) -> Vec<usize> {
+    let mut spaces = Vec::new();
+    let mut run = 0;
+    for (i, range) in removed.iter().enumerate() {
+        // Adjacent groups go as one, and the first one leaves the space.
+        if removed
+            .get(i + 1)
+            .is_some_and(|next| next.start == range.end)
+        {
+            continue;
+        }
+        let first = std::mem::replace(&mut run, i + 1);
+        let start = removed.get(first).map_or(0, |range| range.start);
+        if input
+            .get(range.end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'-'))
+            && undelimited(input.get(..start).unwrap_or_default())
+        {
+            spaces.push(first);
+        }
+    }
+    spaces
+}
+
+impl Edit {
+    /// Publish whole inline groups without reserializing any neighboring content.
+    ///
+    /// # Errors
+    /// Refuses protected or revised sources, ambiguous anchors, overlapping
+    /// groups, conflicting operations, limit violations and failed readback.
+    /// Refuses places of another source, and a new bookmark whose name is in
+    /// use in the package or occurs twice in the change.
+    pub fn commit_inline(mut self, mut change: InlineChange<'_>) -> Result<Commit, Error> {
+        if !self.operations.is_empty() || !self.marks.is_empty() {
+            return Err(Error::PatchConflict);
+        }
+        let count = match &change {
+            InlineChange::Insert(_, items) => items.len(),
+            InlineChange::RemovePictures(indices) | InlineChange::RemoveFields(indices) => {
+                indices.len()
+            },
+        };
+        self.ensure_operation_room_for(count)?;
+        let package = self.source.clone();
+        if count == 0 {
+            return Ok(Commit::new(self.source, package, 0, Vec::new()));
+        }
+        ensure_changed_publication_allowed(&package)?;
+        let (bytes, view) = source_text(&package)?;
+        let input = view.as_ref();
+        let mut edits = Vec::with_capacity(count);
+        let mut removed = Vec::new();
+        if let InlineChange::Insert(places, items) = &mut change {
+            if !places.belong_to(bytes) {
+                return Err(Error::unsupported_source(
+                    "the places for RTF objects come from another document",
+                ));
+            }
+            bookmark::admit(&package, items)?;
+            picture::unwrap_neighbors(&package, items);
+            for (ordinal, (place, object)) in items.iter_mut().enumerate() {
+                self.charge_replacement(object.encoded_len())
+                    .map_err(|e| e.at_update(ordinal))?;
+                edits.push((place.at..place.at, std::mem::take(&mut object.bytes)));
+            }
+        } else {
+            let arena = Bump::new();
+            let source = Source::new(&package, input, &arena)?;
+            match change {
+                InlineChange::RemovePictures(indices) => {
+                    picture::remove(&source, &package, indices, &mut edits)?
+                },
+                InlineChange::RemoveFields(indices) => {
+                    removed = field::remove(&source, &package, indices, &mut edits)?
+                },
+                InlineChange::Insert(..) => {},
+            }
+            let ranges: Vec<_> = edits.iter().map(|(range, _)| range.clone()).collect();
+            for i in delimiters(input.as_bytes(), &ranges) {
+                if let Some((_, bytes)) = edits.get_mut(i).filter(|(_, bytes)| bytes.is_empty()) {
+                    bytes.push(b' ');
+                }
+            }
+        }
+        if matches!(view, Cow::Owned(_)) {
+            byte_offsets(
+                input,
+                &mut edits
+                    .iter_mut()
+                    .flat_map(|(r, _)| [&mut r.start, &mut r.end]),
+            )?;
+        }
+        let output = splice_body_ranges(bytes, &edits, package.limits())?;
+        let next = Package::from_bytes_with_options(&output, package.options())?;
+        if next.text() != package.text()
+            || next.paragraph_count() != package.paragraph_count()
+            || !same_source_runs(&package, &next)
+            || next.tables().len() != package.tables().len()
+        {
+            return Err(refused());
+        }
+        match change {
+            InlineChange::Insert(places, items) => verify(&package, &next, places, &items)?,
+            InlineChange::RemovePictures(indices) => {
+                if picture::count(&next) + indices.len() != picture::count(&package) {
+                    return Err(refused());
+                }
+            },
+            InlineChange::RemoveFields(_) => field::verify_removal(&package, &next, &removed)?,
+        }
+        Ok(Commit::new(self.source, next, count, Vec::new()))
+    }
+}
+
+/// The native index and the text position of every picture, field and
+/// bookmark of the body and its cells.
+fn positions(package: &Package) -> [Vec<(usize, usize)>; 3] {
+    let fields = package.fields().iter().enumerate();
+    let marks = package.model().bookmarks().bookmarks().iter().enumerate();
+    [
+        package.inline_pictures_from(0, 0).collect(),
+        fields
+            .filter(|(_, f)| {
+                matches!(
+                    f.owner,
+                    crate::FieldOwner::Body | crate::FieldOwner::TableCell(_)
+                )
+            })
+            .map(|(i, f)| (i, f.position))
+            .collect(),
+        marks.map(|(i, mark)| (i, mark.position)).collect(),
+    ]
+}
+
+fn verify(
+    old: &Package,
+    new: &Package,
+    places: &InlinePlaces,
+    items: &[(InlinePlace, InlineObject)],
+) -> Result<(), Error> {
+    let after = positions(new);
+    let mut added = [0; 3];
+    for (i, (place, object)) in items.iter().enumerate() {
+        let (list, kind) = match object.expected {
+            Expected::Picture(_) => (0, InlineKind::Picture),
+            Expected::Field(..) => (1, InlineKind::Field),
+            Expected::Bookmark(_) => (2, InlineKind::Bookmark),
+        };
+        let earlier = added.get_mut(list).ok_or_else(refused)?;
+        let valid = places
+            .preceding(kind, *place)
+            .and_then(|kept| after.get(list)?.get(kept + *earlier))
+            .is_some_and(|(index, position)| {
+                *position == place.position && object.expected.matches(new, *index)
+            });
+        *earlier += 1;
+        if !valid {
+            return Err(UNSAFE.at_update(i));
+        }
+    }
+    for ((before, added), after) in positions(old).iter().zip(added).zip(&after) {
+        if before.len() + added != after.len() {
+            return Err(refused());
+        }
+    }
+    Ok(())
+}
+
+impl Expected {
+    fn matches(&self, package: &Package, index: usize) -> bool {
+        match self {
+            Self::Picture(patch) => package.pictures().get(index).is_some_and(|pic| {
+                Some(pic.data()) == patch.data.as_deref()
+                    && pic.alt_text().unwrap_or_default()
+                        == patch.alt.as_deref().unwrap_or_default()
+                    && pic.display_twips() == patch.extent
+            }),
+            Self::Field(code, text) => package
+                .fields()
+                .get(index)
+                .is_some_and(|f| f.instruction == *code && f.result == *text),
+            Self::Bookmark(name) => package
+                .model()
+                .bookmarks()
+                .bookmarks()
+                .get(index)
+                .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+        }
+    }
+}

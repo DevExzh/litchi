@@ -1,0 +1,260 @@
+//! Where objects go in the source, and how many others precede each place.
+
+use super::{
+    Bump, Error, InlineKind, Package, SCOPE, Scope, Source, field, holds_no_text, picture, refused,
+    source_text,
+};
+use crate::lexer::{ControlWord, Token};
+use crate::parser::control_symbol_text;
+use std::ops::Range;
+
+/// The source offsets of a paragraph of the body.
+#[derive(Debug)]
+struct Paragraph {
+    /// Its first object or character.
+    start: usize,
+    /// Its first character.
+    text: usize,
+    /// Its terminator.
+    end: usize,
+    /// Its characters in the body text.
+    range: Range<usize>,
+}
+
+/// The objects and the paragraphs of one RTF body, as places for new objects.
+#[derive(Debug)]
+pub struct InlinePlaces {
+    /// The package that the offsets belong to.
+    package: Package,
+    paragraphs: Vec<Paragraph>,
+    /// For each kind, where every object of the body and its cells ends, or
+    /// nothing if the source cannot tell.
+    ends: [Option<Vec<usize>>; 4],
+}
+
+/// A place beside the text of a body paragraph.
+#[derive(Debug, Clone, Copy)]
+pub struct InlinePlace {
+    pub(super) at: usize,
+    /// The place in the body text.
+    pub(super) position: usize,
+}
+
+fn before(ends: &[usize], at: usize) -> usize {
+    ends.partition_point(|end| *end <= at)
+}
+
+impl InlinePlaces {
+    /// Locate the paragraphs and the objects of a package.
+    ///
+    /// # Errors
+    /// Refuses sources that `commit_inline` cannot edit.
+    pub fn new(package: &Package) -> Result<Self, Error> {
+        let (_, view) = source_text(package)?;
+        let arena = Bump::new();
+        let source = Source::new(package, &view, &arena)?;
+        let paragraphs = paragraphs(&source, package)?;
+        let groups = field::groups(&source, package).ok();
+        let mut fields = groups.is_some().then(Vec::new);
+        let mut links = fields.clone();
+        for (field, group) in package.fields().iter().zip(groups.unwrap_or_default()) {
+            let body = field.owner == crate::FieldOwner::Body;
+            if body && field.field_type == crate::FieldType::Hyperlink {
+                links.get_or_insert_default().push(group.range.end);
+            }
+            if body || matches!(field.owner, crate::FieldOwner::TableCell(_)) {
+                fields.get_or_insert_default().push(group.range.end);
+            }
+        }
+        let marks = super::super::bookmark_starts(&source);
+        let held = package.model().bookmarks().bookmarks().len();
+        Ok(Self {
+            package: package.clone(),
+            paragraphs,
+            ends: [
+                picture::ends(&source, package),
+                links,
+                fields,
+                (marks.len() == held)
+                    .then(|| marks.into_iter().map(|group| group.range.end).collect()),
+            ],
+        })
+    }
+
+    /// Whether the places were located in this source.
+    pub(super) fn belong_to(&self, source: &[u8]) -> bool {
+        self.package.source_bytes() == Some(source)
+    }
+
+    /// The place at the end of a paragraph.
+    #[must_use]
+    pub fn end(&self, paragraph: usize) -> Option<InlinePlace> {
+        let p = self.paragraphs.get(paragraph)?;
+        Some(InlinePlace {
+            at: p.end,
+            position: p.range.end,
+        })
+    }
+
+    /// The place after the first `index` pictures and links of a paragraph,
+    /// if they precede its text. Zero is the start of the paragraph.
+    #[must_use]
+    pub fn leading(&self, paragraph: usize, index: usize) -> Option<InlinePlace> {
+        let p = self.paragraphs.get(paragraph)?;
+        let mut at = p.start;
+        if index > 0 {
+            let pictures = self.ends.first()?.as_deref()?;
+            let links = self.ends.get(1)?.as_deref()?;
+            let children = |at| before(pictures, at) + before(links, at);
+            let first = self.previous(paragraph);
+            let wanted = children(first) + index;
+            at = [pictures, links]
+                .into_iter()
+                .flat_map(|ends| ends.get(before(ends, first)..).unwrap_or_default())
+                .copied()
+                .find(|&end| end <= p.text && children(end) == wanted)?;
+        }
+        Some(InlinePlace {
+            at,
+            position: p.range.start,
+        })
+    }
+
+    /// The number of objects of a kind before a place: pictures and links
+    /// from the start of the paragraph, fields and bookmarks from the start
+    /// of the document. Returns nothing if the source cannot tell.
+    #[must_use]
+    pub fn count(&self, kind: InlineKind, paragraph: usize, place: InlinePlace) -> Option<usize> {
+        let count = self.preceding(kind, place)?;
+        Some(match kind {
+            InlineKind::Picture | InlineKind::Hyperlink => {
+                let first = InlinePlace {
+                    at: self.previous(paragraph),
+                    ..place
+                };
+                count - self.preceding(kind, first)?
+            },
+            _ => count,
+        })
+    }
+
+    pub(super) fn preceding(&self, kind: InlineKind, place: InlinePlace) -> Option<usize> {
+        let ends = self.ends.get(kind as usize)?.as_deref()?;
+        Some(before(ends, place.at))
+    }
+
+    /// The end of the previous paragraph.
+    fn previous(&self, paragraph: usize) -> usize {
+        let previous = paragraph.checked_sub(1);
+        previous
+            .and_then(|p| self.paragraphs.get(p))
+            .map_or(0, |p| p.end)
+    }
+}
+
+/// Whether a paragraph can start with a group that has this first word.
+fn is_object(word: &[u8]) -> bool {
+    matches!(
+        word,
+        b"field" | b"pict" | b"shppict" | b"bkmkstart" | b"shp" | b"object"
+    )
+}
+
+/// The places of every body paragraph. An empty one has its first character
+/// at its terminator.
+fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, Error> {
+    let mut found = Vec::with_capacity(package.paragraph_count());
+    let mut scopes = Vec::new();
+    let mut scope = Scope::default();
+    let mut start = None;
+    let mut text = None;
+    let mut root = None;
+    let mut groups = source.groups.iter();
+    // The paragraph mark that closes a table is no paragraph of the body.
+    let mut separators = package
+        .model()
+        .text_provenance()
+        .table_starts
+        .iter()
+        .filter_map(|table| table.separator)
+        .peekable();
+    for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
+        let structural = separators.next_if_eq(&i).is_some();
+        let body = !(scope.destination || scope.in_table || scope.level >= 2 || structural);
+        match token {
+            Token::OpenBrace => {
+                scopes.push(scope);
+                scope.destination |= holds_no_text(source.bytes().get(span.end..));
+                if groups.next().is_some_and(|group| is_object(&group.word)) && body {
+                    // The scope that the encoder writes belongs to its picture.
+                    let outside = source.bytes().get(..span.start).unwrap_or_default();
+                    let outside = outside.strip_suffix(SCOPE).unwrap_or(outside);
+                    _ = start.get_or_insert(outside.len());
+                }
+            },
+            Token::CloseBrace => {
+                scope = scopes.pop().ok_or_else(refused)?;
+                if scopes.is_empty() {
+                    root = Some(span.start);
+                    break;
+                }
+            },
+            Token::Control(ControlWord::Pard) => {
+                scope.in_table = false;
+                scope.level = 0;
+            },
+            Token::Control(ControlWord::InTable) => {
+                scope.in_table = true;
+                if !scope.destination {
+                    // What precedes a table is no part of the next paragraph.
+                    start = None;
+                    text = None;
+                }
+            },
+            Token::Control(ControlWord::TableNestingLevel(level)) => {
+                scope.level = level.unwrap_or(1)
+            },
+            _ if !body => {},
+            Token::Control(ControlWord::Par) => {
+                found.push((start.take(), text.take(), span.start));
+            },
+            // A line break of the source is no character.
+            Token::Text(chars) if chars.bytes().any(|b| !matches!(b, b'\r' | b'\n')) => {
+                _ = text.get_or_insert(span.start)
+            },
+            Token::Control(control)
+                if matches!(
+                    control,
+                    ControlWord::Unicode(_) | ControlWord::Tab | ControlWord::Line
+                ) || control_symbol_text(control).is_some() =>
+            {
+                _ = text.get_or_insert(span.start)
+            },
+            _ => {},
+        }
+    }
+    let ranges = package.body().paragraphs().map(|p| p.text_range());
+    let ranges: Vec<_> = ranges.collect();
+    if ranges
+        .last()
+        .is_some_and(|range| range.end == package.body().len())
+    {
+        found.push((start, text, root.ok_or_else(refused)?));
+    }
+    if found.len() != ranges.len() {
+        return Err(refused());
+    }
+    Ok(found
+        .into_iter()
+        .zip(ranges)
+        .map(|((start, text, end), range)| {
+            let text = text.unwrap_or(end);
+            Paragraph {
+                start: start.map_or(text, |start: usize| start.min(text)),
+                text,
+                end,
+                range,
+            }
+        })
+        .collect())
+}

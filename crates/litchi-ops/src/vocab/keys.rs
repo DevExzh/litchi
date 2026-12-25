@@ -693,10 +693,10 @@ pub const EVEN_AND_ODD_HEADERS: PropKey<bool> = PropKey::new("evenAndOddHeaders"
 /// `explosion` (int): chart in docx, pptx, xls, xlsx.
 pub const EXPLOSION: PropKey<i64> = PropKey::new("explosion");
 
-/// `expression` (string): field in docx.
+/// `expression` (string): field in docx, rtf.
 pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
 
-/// `falseText` (string): field in docx.
+/// `falseText` (string): field in docx, rtf.
 pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
 
 /// `family` (string, read only): style in odm, odt, oth.
@@ -789,7 +789,7 @@ pub const FOOTER_REF: PropKey<Text> = PropKey::new("footerRef");
 /// `formProt` (bool): section in doc, docx.
 pub const FORM_PROT: PropKey<bool> = PropKey::new("formProt");
 
-/// `format` (string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, xlsb, xlsx.
+/// `format` (string): abstractNum, axis, field, level, num, picture, sdt in doc, docx, odm, odt, oth, pptx, rtf, xlsb, xlsx.
 pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
 /// `formula` (string): cell, conditionalFormatting, range, tc in keynote, numbers, ods, pages, xls, xlsb, xlsx.
@@ -2052,7 +2052,7 @@ pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
 /// `trimStart` (string, read only): audio, media, video in pptx.
 pub const TRIM_START: PropKey<Text> = PropKey::new("trimStart");
 
-/// `trueText` (string): field in docx.
+/// `trueText` (string): field in docx, rtf.
 pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
 
 /// `typeName` (string, read only): column in odb.
@@ -5299,11 +5299,11 @@ pub mod field {
     pub const EVALUATED: PropKey<bool> = PropKey::new("evaluated");
 
     /// `expression` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const EXPRESSION: PropKey<Text> = PropKey::new("expression");
 
     /// `falseText` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const FALSE_TEXT: PropKey<Text> = PropKey::new("falseText");
 
     /// `fieldType` (string), scoped to the `field` element.
@@ -5315,15 +5315,15 @@ pub mod field {
     pub const FLD_LOCK: PropKey<bool> = PropKey::new("fldLock");
 
     /// `format` (string), scoped to the `field` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx, odm, odt, oth, rtf.
     pub const FORMAT: PropKey<Text> = PropKey::new("format");
 
     /// `hyperlink` (bool), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const HYPERLINK: PropKey<bool> = PropKey::new("hyperlink");
 
     /// `id` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const ID: PropKey<Text> = PropKey::new("id");
 
     /// `instruction` (string), scoped to the `field` element.
@@ -5331,7 +5331,7 @@ pub mod field {
     pub const INSTRUCTION: PropKey<Text> = PropKey::new("instruction");
 
     /// `name` (string), scoped to the `field` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx, odm, odt, oth, rtf.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `subscript` (bool), scoped to the `field` element.
@@ -5343,11 +5343,11 @@ pub mod field {
     pub const SUPERSCRIPT: PropKey<bool> = PropKey::new("superscript");
 
     /// `text` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const TEXT: PropKey<Text> = PropKey::new("text");
 
     /// `trueText` (string), scoped to the `field` element.
-    /// Declared by docx.
+    /// Declared by docx, rtf.
     pub const TRUE_TEXT: PropKey<Text> = PropKey::new("trueText");
 
     /// `vertAlign` (enum), scoped to the `field` element.

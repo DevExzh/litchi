@@ -88,11 +88,20 @@ pub(crate) fn hyperlinks(
     doc: &Rtf,
     range: std::ops::RangeInclusive<usize>,
 ) -> impl Iterator<Item = usize> + '_ {
+    hyperlinks_from(doc, range, 0)
+}
+
+pub(crate) fn hyperlinks_from(
+    doc: &Rtf,
+    range: std::ops::RangeInclusive<usize>,
+    first: usize,
+) -> impl Iterator<Item = usize> + '_ {
     doc.0
         .package
         .fields()
         .iter()
         .enumerate()
+        .skip(first)
         .filter(move |(_, field)| {
             field.owner == litchi_rtf::field::FieldOwner::Body
                 && field.field_type == litchi_rtf::field::FieldType::Hyperlink
