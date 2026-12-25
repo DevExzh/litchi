@@ -10,11 +10,14 @@ pub(super) mod request;
 use request::{Owner, Request};
 pub(crate) mod refresh;
 mod slides;
+mod style;
+pub(super) use style::shape_error;
+pub(crate) use style::{names_style, style_warning};
 pub(super) mod text;
 pub(in crate::format) mod transition;
 
 use super::node::Item;
-use super::spec::{CELL_WRITE_TABLE, Kind, SHAPE_WRITE_TABLE, ShapeSetter};
+use super::spec::{Kind, SHAPE_WRITE_TABLE, ShapeSetter};
 use super::{Editable, Nav, Pptx};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -920,62 +923,6 @@ fn allocation(source: std::collections::TryReserveError) -> Error {
 }
 fn error(code: Code, message: &'static str) -> Error {
     Error::new(code, message).with_format(FileFormat::Pptx)
-}
-
-fn is_style(key: &str) -> bool {
-    use super::spec::ShapeKey;
-    SHAPE_WRITE_TABLE.lookup(key).is_some_and(|(i, _)| {
-        (ShapeKey::Opacity as usize..=ShapeKey::SourceRect as usize).contains(&i)
-    })
-}
-
-/// Whether the caller's spelling `name` is the shape style `key`.
-pub(crate) fn names_style(name: &str, key: &str) -> bool {
-    is_style(key)
-        && [
-            SHAPE_WRITE_TABLE.lookup(name).map(|(_, entry)| entry.spec),
-            CELL_WRITE_TABLE.lookup(name).map(|(_, entry)| entry.spec),
-        ]
-        .iter()
-        .any(|spec| spec.is_some_and(|spec| spec.name == key))
-}
-
-/// In warning mode a shape style whose value isn't supported can be
-/// skipped without discarding the other fields of the shape. A value that
-/// is wrong on its own (`invalid`) stays an error on a table cell.
-pub(crate) fn style_warning(item: &crate::BatchItem<'_>, key: &str, invalid: bool) -> bool {
-    if !is_style(key) {
-        return false;
-    }
-    if let Some(kind) = item.kind.as_deref() {
-        return ["shape", "textbox", "title"]
-            .iter()
-            .any(|s| kind.eq_ignore_ascii_case(s));
-    }
-    match item
-        .path
-        .as_deref()
-        .and_then(|s| TargetArg::parse(s).ok())
-        .as_ref()
-        .and_then(request::target_kind)
-    {
-        Some(Kind::Shape | Kind::Placeholder) => true,
-        Some(Kind::Cell) => !invalid,
-        _ => false,
-    }
-}
-
-// Shape-specific refusals identify the assignment that warning mode can remove.
-pub(super) fn shape_error(source: litchi_pptx::Error) -> Error {
-    let key = source.refusal().map(|r| r.operation());
-    let err = native_error(source);
-    if let Some(k) = key
-        && is_style(k)
-    {
-        err.with_property_wire(k)
-    } else {
-        err
-    }
 }
 
 /// Warning retries must remove the key as spelled by the caller.
