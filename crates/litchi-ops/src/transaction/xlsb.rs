@@ -33,7 +33,7 @@ impl Edit {
             else {
                 return Ok(None);
             };
-            self.begin(super::RunState::XlsbCharts(Box::new(run)));
+            self.begin(super::RunState::XlsbCharts(Box::new(run)))?;
         }
         let super::RunState::XlsbCharts(run) = &mut self.pending else {
             return Err(pending());
@@ -114,7 +114,7 @@ impl Edit {
                     .map_err(|error| error.with_item(index))?);
                 self.operations += 1;
             }
-            self.begin(super::RunState::XlsbCells(run));
+            self.begin(super::RunState::XlsbCells(run))?;
         }
         Ok(results)
     }
