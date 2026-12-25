@@ -80,7 +80,7 @@ mod tests {
     fn a_turn_after_a_move_also_turns_the_move() {
         let read = |s| Motion::parse(s, centimetres);
         let motion = read("rotate (-1.5707963267949) translate (3cm 4cm)").unwrap();
-        assert!((motion.clockwise - 1.570_796_326_794_9).abs() < 1e-12);
+        assert!((motion.clockwise - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
         assert_eq!(motion.offset, [3.0, 4.0]);
         let motion = read("translate(3cm,4cm), rotate(-90deg)").unwrap();
         assert!((motion.offset[0] + 4.0).abs() < 1e-12 && (motion.offset[1] - 3.0).abs() < 1e-12);

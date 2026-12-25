@@ -50,7 +50,7 @@ fn impress_transforms_read_as_the_box_before_the_turn() {
             assert!(!has(&file, SHAPE, "flipV"));
             for order in [["rotation", "x"], ["x", "rotation"]] {
                 let same = order.map(|k| (k, if k == "x" { "1cm" } else { "30" }));
-                let same = file.apply(&set(SHAPE, &same)).unwrap();
+                let same = file.apply(set(SHAPE, &same)).unwrap();
                 assert_eq!(same.file().to_bytes().unwrap(), file.to_bytes().unwrap());
             }
         }
@@ -217,7 +217,7 @@ fn a_batch_can_return_to_the_first_position() {
                 ("width", "3cm"),
                 ("height", "4cm"),
             ];
-            let file = file.apply(&set(path, &first)).unwrap();
+            let file = file.apply(set(path, &first)).unwrap();
             for (key, value) in first {
                 let steps = [set(path, &[(key, "9cm")]), set(path, &[(key, value)])];
                 let done = file.file().batch(&steps, BatchMode::Atomic).unwrap();
