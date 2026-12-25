@@ -170,8 +170,8 @@ fn unsupported(key: &str) -> Error {
 }
 
 #[inline(never)]
-fn assign(update: &mut FrameUpdate, key: P, value: String) {
-    update.properties.push((key, value));
+fn assign(update: &mut FrameUpdate, key: P, value: &str) {
+    update.properties.push((key, value.to_owned()));
 }
 
 #[cold]
@@ -329,22 +329,22 @@ fn prepare(
                     wrap = Some(raw);
                 }
                 if style.get(k).as_deref() != Some(raw) {
-                    assign(&mut result, k, raw.into());
+                    assign(&mut result, k, raw);
                 }
             },
             (10 | 11, Coerced::Length(n)) => {
                 offsets[i - 10] = Some(supplied);
                 if !equal {
                     let (offset, mode, absolute) = AXES[i - 10];
-                    assign(&mut result, offset, odf_length(n));
-                    assign(&mut result, mode, absolute.into());
+                    assign(&mut result, offset, &odf_length(n));
+                    assign(&mut result, mode, absolute);
                 }
             },
             (12, Coerced::Bool(b)) => behind = Some((b, supplied)),
             (13, Coerced::Int(n)) => {
                 let z = u32::try_from(n).map_err(|_| wrong(key))?;
                 if !equal {
-                    assign(&mut result, P::Z, z.to_string());
+                    assign(&mut result, P::Z, &z.to_string());
                 }
             },
             _ => return Err(wrong(key)),
@@ -388,12 +388,12 @@ fn prepare(
     if result.properties.iter().any(|(key, raw)| {
         matches!(key, P::HorizontalRel | P::VerticalRel) && matches!(raw.as_str(), "char" | "line")
     }) {
-        assign(&mut result, P::Anchor, "char".into());
+        assign(&mut result, P::Anchor, "char");
     } else if frame.is_none_or(|f| floating(f) != anchor) {
         assign(
             &mut result,
             P::Anchor,
-            if anchor { "paragraph" } else { "as-char" }.into(),
+            if anchor { "paragraph" } else { "as-char" },
         );
     }
     if let Some((alias, key)) = alias_layer
@@ -407,14 +407,14 @@ fn prepare(
         }
         let layer = if b { "background" } else { "foreground" };
         if b && wrap.is_none() && style.get(P::Wrap).as_deref() != Some("run-through") {
-            assign(&mut result, P::Wrap, "run-through".into());
+            assign(&mut result, P::Wrap, "run-through");
         }
         if (b
             || wrap == Some("run-through")
             || style.get(P::Wrap).as_deref() == Some("run-through"))
             && style.get(P::Layer).as_deref().unwrap_or("foreground") != layer
         {
-            assign(&mut result, P::Layer, layer.into());
+            assign(&mut result, P::Layer, layer);
         }
     }
     let mut extent = [1_800_000, 900_000];
@@ -439,7 +439,7 @@ fn prepare(
     }
     for (key, v) in [P::Width, P::Height].into_iter().zip(size) {
         if let Some(raw) = v {
-            assign(&mut result, key, raw);
+            assign(&mut result, key, &raw);
         }
     }
     Ok(result)

@@ -2181,11 +2181,10 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             ));
         }
         let mut publication = XmlSplicePublication::new(part.clone());
-        let single_part = edits.named_inserts.is_empty()
+        let candidate = if edits.named_inserts.is_empty()
             && edits.named_splices.is_empty()
             && edits.regions.is_empty()
-            && edits.metadata.is_empty();
-        let candidate = if single_part
+            && edits.metadata.is_empty()
             && edits.pictures.is_none()
             && node_edits.values().any(layout::changes_layout)
         {
@@ -2198,21 +2197,12 @@ pub(crate) fn apply(document: &Document, edits: BodyEdits) -> Result<Option<Vec<
             let proof = part.checked_range(splice.range.clone(), source)?;
             publication.replace(proof, classify(splice.bytes, splice.start_tag)?)?;
         }
-        if single_part && (edits.pictures.is_some() || candidate.is_some()) {
-            let bytes = if let Some(candidate) = candidate {
-                litchi_odf_common::package::edit::replace_content_xml_spliced(
-                    package,
-                    &candidate,
-                    publication,
-                )?
-            } else {
-                litchi_odf_common::package::edit::publish_picture_splices(
-                    package,
-                    publication,
-                    MAX_PACKAGE_BYTES,
-                )?
-            };
-            let bytes = drawing::publish(edits.pictures, bytes)?;
+        if let Some(candidate) = candidate {
+            let bytes = litchi_odf_common::package::edit::replace_content_xml_spliced(
+                package,
+                &candidate,
+                publication,
+            )?;
             if bytes.len() > MAX_PACKAGE_BYTES {
                 return Err(invalid("paragraph layout exceeds the package limit"));
             }

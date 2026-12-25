@@ -17,31 +17,6 @@ use quick_xml::{NsReader, events::Event, name::ResolveResult};
 use soapberry_zip::RegeneratedEntry;
 use std::collections::HashSet;
 
-/// Publish the content edits before changing the picture inventory.
-///
-/// # Errors
-/// Refuses foreign splices, invalid XML or a failed package rebuild.
-#[doc(hidden)]
-pub fn publish_picture_splices(
-    source: &OwnedPackage,
-    mut part: XmlSplicePublication,
-    limit: usize,
-) -> Result<Vec<u8>> {
-    if !part.belongs_to(source) {
-        return Err(Error::InvalidFormat("foreign ODF picture splice".into()));
-    }
-    let (path, bytes) = part.checked_bytes()?;
-    if path != crate::constants::ODF_CONTENT {
-        return Err(Error::InvalidFormat(
-            "expected a content.xml picture splice".into(),
-        ));
-    }
-    if let Some(raw) = preserve(source, path, bytes.to_vec(), false, Vec::new(), None) {
-        return Ok(raw);
-    }
-    crate::core::rebuild_package_with_xml_splices(source, vec![part], limit)
-}
-
 /// Append raster images and their manifest entries to an ODF package.
 ///
 /// # Errors
