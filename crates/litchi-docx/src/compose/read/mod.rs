@@ -7,6 +7,7 @@
 
 mod dom;
 mod props;
+mod theme;
 
 use std::collections::HashMap;
 
@@ -129,6 +130,7 @@ fn read_document(
         ids: Ids {
             styles: HashMap::new(),
             lists: HashMap::new(),
+            theme: theme::ThemeFonts::default(),
         },
         images: HashMap::new(),
         image_mode,
@@ -144,6 +146,15 @@ fn read_document(
         reader.model.metadata = metadata.clone();
     }
     let parts = reader.related_parts(&main);
+    if let Some(tree) = parts.get("theme").and_then(|part| reader.part_tree(part)) {
+        let settings = parts
+            .get("settings")
+            .and_then(|part| reader.part_tree(part));
+        let language = settings
+            .as_ref()
+            .and_then(|tree| tree.root().child("themeFontLang"));
+        reader.ids.theme = theme::ThemeFonts::read(tree.root(), language);
+    }
     if let Some(styles) = parts.get("styles") {
         reader.read_styles(styles);
     }

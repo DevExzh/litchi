@@ -21,6 +21,7 @@ use crate::compose::vocab;
 pub(super) struct Ids {
     pub(super) styles: HashMap<String, usize>,
     pub(super) lists: HashMap<u32, usize>,
+    pub(super) theme: super::theme::ThemeFonts,
 }
 
 /// An on/off property: present without `w:val`, or with a true value.
@@ -190,10 +191,18 @@ pub(super) fn run(node: Option<Node<'_>>, ids: &Ids) -> RunProps {
         _ => VerticalAlign::Baseline,
     });
     if let Some(fonts) = fonts {
-        props.fonts.ascii = fonts.attr("ascii").map(str::to_owned);
-        props.fonts.high_ansi = fonts.attr("hAnsi").map(str::to_owned);
-        props.fonts.east_asia = fonts.attr("eastAsia").map(str::to_owned);
-        props.fonts.complex_script = fonts.attr("cs").map(str::to_owned);
+        // A theme slot replaces the font named beside it.
+        let font = |name, slot| {
+            fonts
+                .attr(slot)
+                .and_then(|slot| ids.theme.font(slot))
+                .or_else(|| fonts.attr(name))
+                .map(str::to_owned)
+        };
+        props.fonts.ascii = font("ascii", "asciiTheme");
+        props.fonts.high_ansi = font("hAnsi", "hAnsiTheme");
+        props.fonts.east_asia = font("eastAsia", "eastAsiaTheme");
+        props.fonts.complex_script = font("cs", "cstheme");
         props.fonts.hint = fonts.attr("hint").map(|hint| match hint {
             "eastAsia" => FontHint::EastAsia,
             "cs" => FontHint::ComplexScript,
@@ -604,6 +613,7 @@ fn repeated_properties_keep_the_first_even_if_its_value_is_missing() {
     let ids = Ids {
         styles: HashMap::new(),
         lists: HashMap::new(),
+        theme: Default::default(),
     };
     let tree = super::dom::parse(br#"<root><rPr><b val="0"/><b/><sz/><sz val="12"/><rFonts ascii="a"/><rFonts ascii="b"/></rPr><pPr><jc/><jc val="left"/><keepNext/><keepNext val="0"/></pPr></root>"#).unwrap();
     let run = run(tree.root().child("rPr"), &ids);
