@@ -434,9 +434,11 @@ mod tests {
 
     #[test]
     fn number_text_places_only_available_levels() {
-        let (units, positions) = number_text("(%1.%2) 100%", 1).unwrap();
-        assert_eq!(units[..5], [40, 0, 46, 1, 41]);
-        assert_eq!(positions, [2, 4, 0, 0, 0, 0, 0, 0, 0]);
+        let units = [40, 0, 46, 1, 41, 32, 49, 48, 48, 37].to_vec();
+        assert_eq!(
+            number_text("(%1.%2) 100%", 1),
+            Some((units, [2, 4, 0, 0, 0, 0, 0, 0, 0]))
+        );
         assert!(number_text("%2", 0).is_none());
         assert!(number_text("%1%1", 0).is_none());
         assert!(number_text("\u{3}", 8).is_none());
