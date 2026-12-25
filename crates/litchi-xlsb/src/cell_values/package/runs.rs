@@ -55,7 +55,10 @@ impl Edit {
                 Scalar::Text(self.shared_string(index)?.text)
             },
             Value::Blank => Scalar::Blank,
-            _ => return Ok(None),
+            Value::FormulaStringCache(_)
+            | Value::FormulaNumberCache(_)
+            | Value::FormulaBooleanCache(_)
+            | Value::FormulaErrorCache(_) => return Ok(None),
         }))
     }
 
@@ -88,8 +91,9 @@ impl Edit {
             // without any marker is not rich text.
             if index > 0 || runs.len() == 1 || usize::from(font_id) != base {
                 string.runs.push(SharedStringRun {
-                    character_index: u16::try_from(offset)
-                        .map_err(|_| Error::InvalidFormat("the text has too many characters"))?,
+                    character_index: u16::try_from(offset).map_err(|_error| {
+                        Error::InvalidFormat("the text has too many characters")
+                    })?,
                     font_id,
                 });
             }

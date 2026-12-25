@@ -127,7 +127,7 @@ impl Xlsb {
         limits: &SemanticLimits,
         change: &mut dyn FnMut(&mut xlsb::sheet::settings::Edit) -> Result<()>,
     ) -> Result<Commit> {
-        let mut edit = xlsb::sheet::settings::Edit::open(&base, limits.max_snapshot_bytes())?;
+        let mut edit = xlsb::sheet::settings::Edit::open(base, limits.max_snapshot_bytes())?;
         change(&mut edit)?;
         self.publish(edit, 1, limits.max_snapshot_bytes())
     }

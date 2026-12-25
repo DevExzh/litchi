@@ -1697,10 +1697,10 @@ impl Threshold {
 
 /// The visual part of an Office 2007 icon-set rule. Each threshold carries
 /// `fEqual`, whether the bound itself belongs to its icon.
-fn icon_set<'a>(
+fn icon_set(
     rule: &mut Rule12,
     (set, reverse, show_value): (u8, bool, bool),
-    thresholds: &mut dyn ExactSizeIterator<Item = (&'a Threshold, bool)>,
+    thresholds: &mut dyn ExactSizeIterator<Item = (&Threshold, bool)>,
 ) -> Result<()> {
     rule.ct = 6;
     rule.template = 4;
