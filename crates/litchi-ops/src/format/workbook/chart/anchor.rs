@@ -93,7 +93,10 @@ impl Geometry {
 
     /// The new anchor of a chart that sits at `current`; `None` stands for a
     /// chart without a two-cell anchor.
-    pub(crate) fn resolve(&self, current: Option<[u32; 4]>, format: FileFormat) -> Result<Anchor> {
+    ///
+    /// The single measures count cells, so the chart keeps the offsets of its
+    /// markers; an `anchor` range starts and ends at cell borders.
+    pub(crate) fn resolve(&self, current: Option<&Anchor>, format: FileFormat) -> Result<Anchor> {
         let current = current.ok_or_else(|| {
             error(
                 Code::UnsupportedCapability,
@@ -102,9 +105,25 @@ impl Geometry {
             )
             .with_property_wire(if self.range.is_some() { "anchor" } else { "x" })
         })?;
-        let cells = self
-            .range
-            .unwrap_or_else(|| [0, 1, 2, 3].map(|slot| self.cells[slot].unwrap_or(current[slot])));
-        chart_bounds(cells, self.range.is_some(), format)
+        if let Some(range) = self.range {
+            return chart_bounds(range, true, format);
+        }
+        let old = anchor_cells(current);
+        let cells = [0, 1, 2, 3].map(|slot| self.cells[slot].unwrap_or(old[slot]));
+        if cells == old {
+            return Ok(current.clone());
+        }
+        let mut anchor = chart_bounds(cells, false, format)?;
+        anchor.from_col_offset = current.from_col_offset;
+        anchor.from_row_offset = current.from_row_offset;
+        // An offset that stands for the outer edge of the grid is no offset
+        // into a cell.
+        if anchor.to_col_offset == 0 && old[2] == current.to_col.saturating_sub(current.from_col) {
+            anchor.to_col_offset = current.to_col_offset;
+        }
+        if anchor.to_row_offset == 0 && old[3] == current.to_row.saturating_sub(current.from_row) {
+            anchor.to_row_offset = current.to_row_offset;
+        }
+        Ok(anchor)
     }
 }

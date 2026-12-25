@@ -407,11 +407,11 @@ impl Xlsx {
             super::feature_write::part_edit_options(&source, limits.max_snapshot_bytes()),
         )?;
         if !geometry.is_empty() {
-            let current = self.sheet_chart_cells(sheet, item.chart as usize)?;
+            let current = self.sheet_chart_anchor(sheet, item.chart as usize)?;
             native.set_anchor(
                 sheet,
                 item.chart as usize,
-                &geometry.resolve(current, FileFormat::Xlsx)?,
+                &geometry.resolve(current.as_ref(), FileFormat::Xlsx)?,
             )?;
         }
         let xml = native.chart(sheet, item.chart as usize)?;

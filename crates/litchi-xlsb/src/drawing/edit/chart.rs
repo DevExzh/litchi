@@ -199,6 +199,21 @@ impl Edit {
         self.staged.blob(&frame.target)
     }
 
+    /// The two-cell anchor of the chart at `index` on a staged worksheet;
+    /// `None` for another kind of anchor.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a missing sheet or chart, or a malformed anchor.
+    pub fn chart_anchor(&self, sheet: usize, index: usize) -> Result<Option<Anchor>> {
+        let (drawing, frame) = self.chart_frame(sheet, index)?;
+        let frame = frames::Frame {
+            anchor: frame.span,
+            relationship_id: frame.relationship_id,
+        };
+        frames::anchor_of(self.staged.blob(&drawing)?, &frame).map_err(shared)
+    }
+
     fn ordinary_chart(&self, sheet: usize, index: usize) -> Result<&[u8]> {
         let xml = self.chart(sheet, index)?;
         if litchi_drawingml::chart::chartex::is_chartex(xml) {

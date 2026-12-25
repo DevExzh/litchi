@@ -1463,6 +1463,10 @@ impl Geometry {
         };
         x = self.x.unwrap_or(x);
         y = self.y.unwrap_or(y);
+        let (old_width, old_height) = match current {
+            Some(Placement::TwoCell { .. }) => (width, height),
+            _ => (Measure::Cells(1), Measure::Cells(1)),
+        };
         width = self.width.unwrap_or(width);
         height = self.height.unwrap_or(height);
         let mode = self
@@ -1479,7 +1483,7 @@ impl Geometry {
                 .iter()
                 .all(|measure| matches!(measure, Measure::Cells(_)))
         };
-        match mode.as_deref() {
+        let placement = match mode.as_deref() {
             Some("absolute") => Ok(Placement::Absolute {
                 x: emu(x, COLUMN_EMU),
                 y: emu(y, ROW_EMU),
@@ -1502,7 +1506,9 @@ impl Geometry {
                     Measure::Emu(_) => 0,
                 };
                 let (col, row) = (cells(x), cells(y));
-                if cells(width) == 0 || cells(height) == 0 {
+                // An object inside one column or row reports a size of zero.
+                let empty = |size, old| cells(size) == 0 && cells(old) != 0;
+                if empty(width, old_width) || empty(height, old_height) {
                     return Err(invalid("width", "a size must be positive"));
                 }
                 Ok(Placement::TwoCell {
@@ -1527,7 +1533,8 @@ impl Geometry {
                 "anchorMode",
                 "anchorMode is oneCell, twoCell or absolute",
             )),
-        }
+        }?;
+        Ok(placement.with_offsets_of(current))
     }
 }
 

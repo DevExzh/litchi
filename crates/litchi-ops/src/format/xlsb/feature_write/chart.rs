@@ -320,7 +320,8 @@ impl Xlsb {
         let (sheet, index) = (host.sheet, item.chart as usize);
         let mut edit = edit_drawings(host.editor()?, limits)?;
         if !geometry.is_empty() {
-            let anchor = geometry.resolve(item.cells, FileFormat::Xlsb)?;
+            let current = edit.chart_anchor(sheet, index).map_err(native)?;
+            let anchor = geometry.resolve(current.as_ref(), FileFormat::Xlsb)?;
             edit.move_chart(sheet, index, &anchor).map_err(native)?;
         }
         let formatting = !change.formats.is_empty()

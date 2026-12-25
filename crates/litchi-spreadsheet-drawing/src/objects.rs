@@ -235,6 +235,27 @@ pub enum Placement {
 }
 
 impl Placement {
+    /// This placement with the marker offsets of `current`, when both have
+    /// the same kind of anchor. A caller that names cells only moves an
+    /// object by whole cells.
+    #[must_use]
+    pub fn with_offsets_of(mut self, current: Option<Self>) -> Self {
+        let keep = |marker: &mut Marker, old: Marker| {
+            (marker.col_offset, marker.row_offset) = (old.col_offset, old.row_offset);
+        };
+        match (&mut self, current) {
+            (Self::OneCell { from, .. }, Some(Self::OneCell { from: old, .. })) => {
+                keep(from, old);
+            },
+            (Self::TwoCell { from, to }, Some(Self::TwoCell { from: a, to: b })) => {
+                keep(from, a);
+                keep(to, b);
+            },
+            _ => {},
+        }
+        self
+    }
+
     /// Check that the markers lie in the worksheet, offsets are not negative,
     /// a two-cell anchor is not descending and extents are positive.
     ///
