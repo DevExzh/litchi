@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLSX and XLSB charts added with `dataRange` name their series by the header cells, so renaming a header in Excel renames the series. Setting `name` makes the name literal text again.
+- XLS cell formulas can use `TEXT`, `COUNTIF`, `SUMIF`, `INDEX`, `MATCH` and the other built-in functions of Excel 97.
+- XLSX, XLSB and XLS dumps warn once per sheet about each kind of content they leave out: notes, conditional formats, data validation, hyperlinks, merged cells, panes, page settings and breaks, protection and drawings. They also name defined names they leave out.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
@@ -524,6 +527,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The `name` of an XLSX, DOCX or PPTX chart series that refers to a cell is the text the file stores for that cell. It was the reference itself, which `nameRef` still gives.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
 - Shared XML character checks, name validation, entity decoding and attribute escaping across Office and OpenDocument formats.
 - ODT, ODS and ODP streaming writers now share code for tracking output bytes, reporting failures and writing plain text.
@@ -885,6 +889,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Microsoft Word shows double strikethrough in RTF files, superscript note marks and the text defaults of new DOCX files, and new DOCX shapes, text boxes and pictures above the earlier ones. ODT tables without column widths fill the text width in DOCX, and new ODT links are blue and underlined.
 - New DOC files have default tab stops every half inch, so Word shows the gap after list numbers and at tabs. In a DOC created by an older version, set `defaultTabStop` to `36pt`.
 - Text, links, fields and pictures that Litchi puts into a DOC paragraph no longer end the paragraph in Word, also after find and replace. In documents with headers, notes, comments or text boxes, Word shows the last body paragraph with its own formatting. DOC files edited with an older version show extra paragraphs in Word; the next change of text or formatting with this version repairs them.
+- Real Excel shows every note of an XLSB file converted from XLSX, XLSB or XLS, and conversions between the Excel formats keep whether a note is always shown. Between XLSX and XLSB they also keep its place and size.
+- Conversions to XLSB keep color scales, data bars, more icon sets and the colors, bold, italic, underline and strikethrough of conditional formats, and conversions from XLSB no longer drop them. The conversion report names rules that lose a part.
+- Excel applies the formula rules of conditional formats that litchi writes to XLS. It ignored them before, because the formula referred to cells in a way that Excel accepts only in cells.
+- `validate` accepts XLS files with embedded charts, padding after the last record, or both an Excel 5 and an Excel 97 stream, as Excel writes them.
 - Conditional formats with several areas keep their cells through XLSB, XLS and ODS conversions, moved XLSX tables keep column names and header cells equal, XLSX scatter and bubble charts take their X values from the first column of `dataRange`, LibreOffice reads formulas in ODS files that litchi creates, and editing an ODF 1.2 file that an older litchi rewrote makes LibreOffice open it again.
 - An edit of an ODS or FODS sheet no longer joins equal neighbouring rows or cells with formulas. LibreOffice read the formula of joined rows and cells only once, showed the others empty or in the wrong place, and lost them when it saved the file.
 - An RTF batch that adds a picture and then removes another one removes the picture it names, not the new one. A batch that removes more than 64 pictures no longer takes a wrong one.
