@@ -6,6 +6,7 @@
 //! change of length moves every later CP of that space, the CPs relative to
 //! the edited story, and the length the FIB records for it.
 
+use super::reclaim::Reclaimed;
 use super::{
     CpTable, FIB_CCP_TEXT, FcRun, MAX_TEXT_UNITS, PLCFFLD_MOM, PapxRun, Result, RevisionEditor,
     align2, append_table_block, corrupted, delete_piece_range, insert_piece, parse_cp_table,
@@ -123,7 +124,8 @@ impl StoryText {
 /// What several splices of one publication share.
 #[derive(Default)]
 pub(crate) struct Splices {
-    text: bool,
+    /// Set by the first new text.
+    text: Option<Reclaimed>,
     papx: Vec<PapxRun>,
     tables: Vec<CpTable>,
 }
@@ -279,7 +281,9 @@ impl RevisionEditor {
         }
         let last = self.pieces.last().map_or(0, |p| p.end);
         if added != 0 {
-            work.text = true;
+            if work.text.is_none() {
+                work.text = Some(self.reclaim_pages(&mut work.papx)?);
+            }
             let fc = align2(self.word.len())?;
             self.word.resize(fc, 0);
             for unit in &text.units {
@@ -740,11 +744,17 @@ impl RevisionEditor {
 
     /// Write the tables the splices changed, and publish them together.
     pub(crate) fn finish_splices(&mut self, mut work: Splices) -> Result<()> {
-        if work.text {
-            self.rewrite_chpx()?;
-            self.write_appended_papx(&mut work.papx)?;
-        }
-        self.append_clx_and_cp_tables()?;
+        // An edit of another story does not write the tables of this one
+        // again, so they precede the ones that every edit writes.
+        let papx = match work.text {
+            Some(reclaimed) => {
+                let plc = self.papx_bin_table(reclaimed)?;
+                let tables: Vec<usize> = work.tables.iter().map(|table| table.index).collect();
+                self.reclaim_tables(&tables)?;
+                Some(plc)
+            },
+            None => None,
+        };
         for table in &work.tables {
             if table.cps.len() == 1 {
                 put_fib_pair(&mut self.word, table.index, 0, 0)?;
@@ -757,6 +767,12 @@ impl RevisionEditor {
             bytes.extend_from_slice(&table.records);
             append_table_block(&mut self.word, &mut self.table, table.index, &bytes)?;
         }
+        if let Some(plc) = papx {
+            self.rewrite_chpx()?;
+            self.write_appended_papx(&mut work.papx, &plc)?;
+            self.own_pages = true;
+        }
+        self.append_clx_and_cp_tables()?;
         if self.section_bounds == super::SectionBounds::ValidSource {
             self.section_bounds = super::SectionBounds::Rewritten;
         }
