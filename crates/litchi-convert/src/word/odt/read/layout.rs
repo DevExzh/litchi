@@ -182,6 +182,9 @@ impl<'a> Reader<'a, '_, '_> {
             } else {
                 self.loss(Category::Numbering)?;
             }
+            self.level_labels
+                .push((self.doc.numbering.definitions.len(), usize::from(level), c));
+            let l = &mut levels[usize::from(level)];
             if let Some(p) = child(c, STYLENS, "list-level-properties") {
                 l.alignment = match p.attribute((FONS, "text-align")) {
                     Some("end" | "right") => LevelAlignment::Right,
@@ -214,6 +217,8 @@ impl<'a> Reader<'a, '_, '_> {
                     l.paragraph.indent_left = a.attribute((FONS, "margin-left")).and_then(twips);
                     l.paragraph.indent_first_line =
                         a.attribute((FONS, "text-indent")).and_then(twips);
+                } else {
+                    levels::width_and_position(p, l);
                 }
             }
         }
@@ -449,6 +454,7 @@ impl<'a> Reader<'a, '_, '_> {
                 outline.attribute((STYLENS, "name")).unwrap_or("Outline"),
                 outline,
             )?;
+            self.level_labels()?;
             let sequence = self.new_sequence()?;
             let pos = ListPosition {
                 definition,

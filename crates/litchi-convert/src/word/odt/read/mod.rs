@@ -6,6 +6,7 @@ mod coverage;
 mod drawings;
 mod fidelity;
 mod layout;
+mod levels;
 mod styles;
 
 use std::collections::HashMap;
@@ -213,6 +214,9 @@ struct Reader<'a, 'r, 'o> {
     list_defs: HashMap<&'a str, usize>,
     outline: Option<Element<'a>>,
     list_styles: litchi_odt::elements::text::ListStyles<'a>,
+    /// List levels whose label formatting is still to be resolved, by
+    /// definition and level.
+    level_labels: Vec<(usize, usize, Element<'a>)>,
     lists: layout::ListStory<'a>,
     sequences: Vec<layout::Sequence>,
     last_instance: [HashMap<usize, usize>; 2],
@@ -258,6 +262,7 @@ fn lower<'a>(
         reader.index(dom.root_element().consume())?;
     }
     reader.styles.link(&mut reader.doc, reader.rec)?;
+    reader.level_labels()?;
     // Resolve percentage styles against declared parents first. The
     // renderer fallback is twelve points, expressed in half points.
     reader.doc.defaults.run.size.get_or_insert(24);
@@ -310,6 +315,7 @@ impl<'a, 'r, 'o> Reader<'a, 'r, 'o> {
             list_defs: HashMap::new(),
             outline: None,
             list_styles: Default::default(),
+            level_labels: Vec::new(),
             lists: Default::default(),
             sequences: Vec::new(),
             last_instance: Default::default(),

@@ -87,6 +87,13 @@ fn package_bytes(
                 _ => {},
             }
         }
+        if symbol_font(font)
+            || faces.get(font.as_str()).is_some_and(
+                |face| matches!(face.charset(), Some(charset) if charset.legacy_code() == 2),
+            )
+        {
+            attr(&mut hints, "style:font-charset", "x-symbol");
+        }
         let font = escaped(font);
         let _ = write!(
             shell.font_faces,
@@ -363,6 +370,21 @@ fn literal(out: &mut String, text: &str) -> bool {
     } else {
         push_escaped(out, text)
     }
+}
+
+/// Fonts whose characters are symbol codes instead of Unicode text. Readers
+/// draw their private-use characters only if the face says so.
+fn symbol_font(name: &str) -> bool {
+    [
+        "Symbol",
+        "Webdings",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "ZapfDingbats",
+    ]
+    .iter()
+    .any(|font| name.eq_ignore_ascii_case(font))
 }
 
 fn element(name: &str, attrs: &str, children: &str) -> String {

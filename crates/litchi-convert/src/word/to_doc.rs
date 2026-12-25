@@ -5,6 +5,8 @@
 //! paragraph and run; the style names and hierarchy are kept as user
 //! styles. What the writer cannot hold is reported.
 
+mod lists;
+
 use std::collections::HashMap;
 
 use litchi_core::{FileFormat, Position};
@@ -23,9 +25,8 @@ use litchi_doc::parts::tap::{
 use litchi_doc::writer::{
     BookmarkEntry, CharacterFormatting, CommentEntry, FloatingPosition, FootnoteEntry,
     HeaderFooterBlock, HeaderFooterParagraph, HeaderFooterTable, HeaderFooterTableCell,
-    HeaderFooterTableRow, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ListFormatOverride,
-    ListLevel as DocListLevel, ListStructure, ParagraphFormatting, ParagraphItem,
-    Picture as DocPicture, Shape as DocShape, StyleDefinition,
+    HeaderFooterTableRow, Kind as DocShapeKind, LineSpacing as DocLineSpacing, ParagraphFormatting,
+    ParagraphItem, Picture as DocPicture, Shape as DocShape, StyleDefinition,
 };
 
 use crate::error::{Error, Result};
@@ -35,8 +36,8 @@ use crate::word::bridge;
 use crate::word::cascade::Cascade;
 use crate::word::model::{
     Alignment, Block, Border, BorderStyle, BreakKind, Document, Highlight, HorizontalFrom, Inline,
-    LevelText, LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
-    SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader, Table, Underline,
+    LineSpacing, NoteKind, ParaProps, Paragraph, RunProps, SectionProps, SectionStart,
+    SectionVerticalAlign, Shading, StyleKind, TabAlignment, TabLeader, TabStop, Table, Underline,
     VerticalAlign, VerticalFrom, VerticalMerge, Wrap,
 };
 
@@ -511,61 +512,6 @@ impl Writer<'_, '_, '_> {
                 Reason::FlattenedToText,
             )?;
         }
-        Ok(())
-    }
-
-    fn lists(&mut self) -> Result<()> {
-        for definition in &self.model.numbering.definitions {
-            let mut structure = ListStructure::new(definition.id);
-            structure.template_id = definition.template.unwrap_or(0);
-            structure.levels = (0..9u8)
-                .map(|number| {
-                    let Some(level) = definition.levels.get(usize::from(number)) else {
-                        return DocListLevel::new(1, litchi_doc::writer::NumberFormat::Arabic);
-                    };
-                    let format = litchi_doc::writer::NumberFormat::try_from(level.format.0)
-                        .unwrap_or(litchi_doc::writer::NumberFormat::Arabic);
-                    let mut doc = DocListLevel::new(level.start, format);
-                    doc.number_text = level
-                        .text
-                        .iter()
-                        .map(|part| match part {
-                            LevelText::Literal(text) => text.clone(),
-                            LevelText::Level(level) => format!("%{}", u16::from(*level) + 1),
-                        })
-                        .collect();
-                    doc.indent_left = level.paragraph.indent_left.unwrap_or(0);
-                    doc.indent_hanging =
-                        level.paragraph.indent_first_line.map_or(0, |first| -first);
-                    doc
-                })
-                .collect();
-            self.builder.add_list(structure);
-        }
-        for (index, instance) in self.model.numbering.instances.iter().enumerate() {
-            let Some(definition) = self.model.numbering.definitions.get(instance.definition) else {
-                continue;
-            };
-            let lfo_id = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            let lfo = ListFormatOverride::new(definition.id, lfo_id);
-            if instance.start_overrides.is_empty() {
-                self.builder.add_list_override(lfo);
-            } else if self
-                .builder
-                .add_list_override_start_values(lfo, &instance.start_overrides)
-                .is_err()
-            {
-                self.recorder.degraded(
-                    Category::Numbering,
-                    Location::Document,
-                    Reason::NotRepresentable,
-                )?;
-            }
-        }
-        self.recorder.converted(
-            Category::Numbering,
-            self.model.numbering.definitions.len() as u64,
-        );
         Ok(())
     }
 
@@ -1964,6 +1910,21 @@ impl Writer<'_, '_, '_> {
             ..ParagraphFormatting::default()
         };
         if let Some(numbering) = props.numbering {
+            // The list level places the paragraph. Repeating its indents
+            // makes other readers treat the paragraph as moved and restart
+            // its number.
+            if let Some(level) = self.cascade.level(numbering) {
+                let level = &level.paragraph;
+                if props.indent_left == level.indent_left {
+                    formatting.left_indent = None;
+                }
+                if props.indent_right == level.indent_right {
+                    formatting.right_indent = None;
+                }
+                if props.indent_first_line == level.indent_first_line {
+                    formatting.first_line_indent = None;
+                }
+            }
             formatting.ilvl = Some(numbering.level.min(8));
             formatting.ilfo = Some(
                 numbering
@@ -1982,30 +1943,7 @@ impl Writer<'_, '_, '_> {
             between: props.borders.between.map(paragraph_border),
             bar: props.borders.bar.map(paragraph_border),
         };
-        formatting.tab_stops_to_add = props
-            .tabs
-            .iter()
-            .filter(|tab| tab.alignment != TabAlignment::Clear)
-            .take(MAX_TABS)
-            .map(|tab| DocTabStop {
-                position: tab.position,
-                alignment: match tab.alignment {
-                    TabAlignment::Center => DocTabAlignment::Center,
-                    TabAlignment::Right => DocTabAlignment::Right,
-                    TabAlignment::Decimal => DocTabAlignment::Decimal,
-                    TabAlignment::Bar => DocTabAlignment::Bar,
-                    TabAlignment::Left | TabAlignment::Clear => DocTabAlignment::Left,
-                },
-                leader: match tab.leader {
-                    TabLeader::None => DocTabLeader::None,
-                    TabLeader::Dot => DocTabLeader::Dots,
-                    TabLeader::Hyphen => DocTabLeader::Hyphens,
-                    TabLeader::Underscore => DocTabLeader::Underline,
-                    TabLeader::Heavy => DocTabLeader::Heavy,
-                    TabLeader::MiddleDot => DocTabLeader::MiddleDot,
-                },
-            })
-            .collect();
+        formatting.tab_stops_to_add = tab_stops(&props.tabs);
         let _ = direct;
         formatting
     }
@@ -2039,7 +1977,12 @@ impl Writer<'_, '_, '_> {
                 ..CharacterFormatting::default()
             });
         }
-        Ok(CharacterFormatting {
+        Ok(self.character_values(props))
+    }
+
+    /// The writer's form of resolved run properties.
+    fn character_values(&self, props: RunProps) -> CharacterFormatting {
+        CharacterFormatting {
             style_index: props
                 .style
                 .filter(|style| {
@@ -2097,8 +2040,34 @@ impl Writer<'_, '_, '_> {
                 .position
                 .and_then(|position| litchi_doc::parts::chp::CharacterPosition::new(position).ok()),
             ..CharacterFormatting::default()
-        })
+        }
     }
+}
+
+/// The tab stops of a paragraph or list level.
+fn tab_stops(tabs: &[TabStop]) -> Vec<DocTabStop> {
+    tabs.iter()
+        .filter(|tab| tab.alignment != TabAlignment::Clear)
+        .take(MAX_TABS)
+        .map(|tab| DocTabStop {
+            position: tab.position,
+            alignment: match tab.alignment {
+                TabAlignment::Center => DocTabAlignment::Center,
+                TabAlignment::Right => DocTabAlignment::Right,
+                TabAlignment::Decimal => DocTabAlignment::Decimal,
+                TabAlignment::Bar => DocTabAlignment::Bar,
+                TabAlignment::Left | TabAlignment::Clear => DocTabAlignment::Left,
+            },
+            leader: match tab.leader {
+                TabLeader::None => DocTabLeader::None,
+                TabLeader::Dot => DocTabLeader::Dots,
+                TabLeader::Hyphen => DocTabLeader::Hyphens,
+                TabLeader::Underscore => DocTabLeader::Underline,
+                TabLeader::Heavy => DocTabLeader::Heavy,
+                TabLeader::MiddleDot => DocTabLeader::MiddleDot,
+            },
+        })
+        .collect()
 }
 
 fn custom_property_value(

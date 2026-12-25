@@ -4,6 +4,7 @@ use super::format::highlight_color;
 use crate::convert::{LimitedOutput, write_limited};
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
+use crate::word::cascade::Cascade;
 use crate::word::{inline_props, model::*};
 use litchi_core::{FileFormat, RGBColor};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -162,6 +163,11 @@ impl Resources {
     }
     fn collect(d: &Document, extra: &CompositionResources) -> Self {
         let mut r = Self::default();
+        // Text without a font takes font 0: Word's default for a document
+        // that names none.
+        if d.defaults.run.fonts.ascii.is_none() {
+            r.fonts.insert("Times New Roman".to_owned(), 0);
+        }
         r.run(&d.defaults.run);
         r.paragraph(&d.defaults.paragraph);
         for font in extra.font_faces.iter() {
@@ -205,6 +211,7 @@ struct Writer<'a, 'r, 'o> {
     rec: &'r mut Recorder<'o>,
     out: &'r mut LimitedOutput,
     res: Resources,
+    cascade: Cascade<'a>,
     fields: Vec<bool>,
     comments: HashSet<usize>,
     notes: BTreeSet<(bool, usize)>,
@@ -223,6 +230,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             rec,
             out,
             res: Resources::collect(doc, extra),
+            cascade: Cascade::new(doc),
             fields: Vec::new(),
             comments: HashSet::new(),
             notes: BTreeSet::new(),
@@ -1011,13 +1019,16 @@ impl Writer<'_, '_, '_> {
         for (i, b) in blocks.iter().enumerate() {
             match b {
                 Block::Paragraph(p) => {
-                    self.raw("\\pard")?;
+                    // A style names formatting but does not apply it: the
+                    // paragraph repeats what its style and list level set.
+                    self.raw("\\pard\\plain")?;
                     if cell {
                         self.raw("\\intbl")?;
                     }
-                    self.para_props(&self.doc.defaults.paragraph)?;
-                    self.para_props(&p.props)?;
-                    self.run_props(&self.doc.defaults.run)?;
+                    let props = self.cascade.paragraph(&p.props);
+                    self.para_props(&props)?;
+                    let run = self.cascade.run(p.props.style, &RunProps::default());
+                    self.run_props(&run)?;
                     self.raw(" ")?;
                     for item in &p.inlines {
                         self.inline(item)?;
@@ -1130,11 +1141,12 @@ impl Writer<'_, '_, '_> {
                 )
             {
                 self.loss(Category::TrackedChanges)?;
-                let mut props = p.clone();
+                let mut props = self.cascade.character(p).into_owned();
                 props.revision = None;
                 self.run_props(&props)?;
             } else {
-                self.run_props(p)?;
+                let styled = self.cascade.character(p);
+                self.run_props(&styled)?;
             }
         }
         self.raw(" ")?;

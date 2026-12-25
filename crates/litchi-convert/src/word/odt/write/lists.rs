@@ -139,6 +139,19 @@ impl Writer<'_, '_, '_> {
         overrides: &[(u8, u32)],
     ) -> Result<()> {
         let loc = Location::Document;
+        // A label takes its formatting from a text style; the properties
+        // inside a level choose the font of a bullet only.
+        let mut labels = Vec::new();
+        for level in &def.levels {
+            let properties = self.run_properties(&level.run, loc)?;
+            let mut label = String::new();
+            if !properties.is_empty() {
+                label = self.names.automatic("Label");
+                styled(out, "style:style", "style:name", &label);
+                let _ = write!(out, " style:family=\"text\">{properties}</style:style>");
+            }
+            labels.push((label, properties));
+        }
         styled(out, "text:list-style", "style:name", name);
         if let Some(name) = &def.name {
             attr(out, "style:display-name", name);
@@ -147,6 +160,10 @@ impl Writer<'_, '_, '_> {
         for (i, level) in def.levels.iter().enumerate() {
             let mut a = String::new();
             attr(&mut a, "text:level", &(i + 1).to_string());
+            let (style, run) = &labels[i];
+            if !style.is_empty() {
+                attr(&mut a, "text:style-name", style);
+            }
             let label = level
                 .text
                 .iter()
@@ -226,7 +243,9 @@ impl Writer<'_, '_, '_> {
                 &props,
                 &element("style:list-level-label-alignment", &align, ""),
             );
-            children.push_str(&self.run_properties(&level.run, loc)?);
+            if level.format.0 == 23 {
+                children.push_str(run);
+            }
             out.push_str(&element(tag, &a, &children));
             let rest = ParaProps {
                 indent_left: p.indent_left,
@@ -235,7 +254,9 @@ impl Writer<'_, '_, '_> {
                 ..ParaProps::default()
             };
             if level.legal
-                || level.restart_after.is_some()
+                || level
+                    .restart_after
+                    .is_some_and(|after| usize::from(after) < i)
                 || level.style.is_some()
                 || *p != rest
                 || level.run.style.is_some()

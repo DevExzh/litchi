@@ -1344,10 +1344,25 @@ fn resources(
                 legal: item.legal_format,
                 restart_after: item.no_restart.then_some(0),
                 style: None,
-                run: RunProps::default(),
+                run: item
+                    .formatting
+                    .as_deref()
+                    .map_or_else(RunProps::default, |f| {
+                        let plain = styles.run(&r::Formatting::default(), source.raw());
+                        styles.run(f, source.raw()).minus(&plain)
+                    }),
                 paragraph: ParaProps {
                     indent_left: item.left_indent,
                     indent_first_line: item.first_line_indent,
+                    tabs: item
+                        .tabs
+                        .iter()
+                        .map(|&position| TabStop {
+                            position,
+                            alignment: TabAlignment::Left,
+                            leader: TabLeader::None,
+                        })
+                        .collect(),
                     ..Default::default()
                 },
             });

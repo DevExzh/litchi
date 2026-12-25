@@ -529,7 +529,12 @@ impl<'a> Catalog<'a> {
         Ok(true)
     }
 
-    fn run_props(&self, n: Element<'_>, p: &mut RunProps, rec: &mut Recorder<'_>) -> Result<()> {
+    pub(super) fn run_props(
+        &self,
+        n: Element<'_>,
+        p: &mut RunProps,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
         let style = n.attribute((STYLENS, "text-underline-style"));
         let kind = n.attribute((STYLENS, "text-underline-type"));
         if style.is_some() || kind.is_some() {

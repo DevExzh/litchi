@@ -2,9 +2,14 @@
 //! defaults, the style chain, then the direct properties.
 //!
 //! Targets that take every property on the paragraph or run itself (DOC and
-//! RTF) write what this module resolves.
+//! RTF) write what this module resolves. A numbered paragraph also takes the
+//! indents and tabs of its list level: they replace those of the styles below
+//! the one that sets the numbering, and yield to that style's own indents and
+//! to the paragraph's.
 
-use super::model::{Defaults, Document, ParaProps, RunProps, StyleKind, TabAlignment};
+use super::model::{
+    Defaults, Document, ListLevel, NumberingRef, ParaProps, RunProps, StyleKind, TabAlignment,
+};
 
 /// Overlays `over` on `base`: every property `over` sets wins.
 macro_rules! overlay {
@@ -49,7 +54,31 @@ pub(super) struct Cascade<'m> {
     default_paragraph: Option<usize>,
     // The same base applies to every run in a paragraph, and often to the
     // next paragraph too. Retain just one resolved chain per document.
-    last: Option<(usize, Defaults)>,
+    last: Option<Base>,
+}
+
+/// The formatting of a paragraph style over its chain and the defaults.
+struct Base {
+    style: usize,
+    defaults: Defaults,
+    /// The paragraph properties without the list level a style applies, for
+    /// a paragraph that leaves that list. `None` if no style is numbered.
+    unlisted: Option<ParaProps>,
+}
+
+/// Overlays the indents and tabs of a list level.
+fn overlay_level(base: &mut ParaProps, level: &ParaProps) {
+    let placement = ParaProps {
+        indent_left: level.indent_left,
+        indent_right: level.indent_right,
+        indent_first_line: level.indent_first_line,
+        indent_left_chars: level.indent_left_chars,
+        indent_right_chars: level.indent_right_chars,
+        indent_first_line_chars: level.indent_first_line_chars,
+        tabs: level.tabs.clone(),
+        ..ParaProps::default()
+    };
+    overlay_paragraph(base, &placement);
 }
 
 impl<'m> Cascade<'m> {
@@ -83,26 +112,87 @@ impl<'m> Cascade<'m> {
         chain
     }
 
-    /// Defaults and the chain of paragraph style `style` (or the default one).
-    fn base(&mut self, style: Option<usize>) -> &Defaults {
-        let Some(index) = style.or(self.default_paragraph) else {
-            return &self.model.defaults;
-        };
-        if self.last.as_ref().is_none_or(|(last, _)| *last != index) {
-            let mut defaults = self.model.defaults.clone();
-            for base in self.chain(Some(index)) {
-                let style = &self.model.styles[base];
-                overlay_paragraph(&mut defaults.paragraph, &style.paragraph);
-                overlay_run(&mut defaults.run, &style.run);
-            }
-            self.last = Some((index, defaults));
+    /// The list level `numbering` refers to.
+    pub(super) fn level(&self, numbering: NumberingRef) -> Option<&'m ListLevel> {
+        let lists = &self.model.numbering;
+        let instance = lists.instances.get(numbering.instance?)?;
+        let definition = lists.definitions.get(instance.definition)?;
+        definition.levels.get(usize::from(numbering.level))
+    }
+
+    /// The numbering style `index` applies. A numbered style does not name
+    /// its level: that is the one linked to the style.
+    fn style_numbering(&self, index: usize) -> Option<NumberingRef> {
+        let mut numbering = self.model.styles[index].paragraph.numbering?;
+        let lists = &self.model.numbering;
+        if let Some(definition) = numbering
+            .instance
+            .and_then(|instance| lists.instances.get(instance))
+            .and_then(|instance| lists.definitions.get(instance.definition))
+            && let Some(level) = definition
+                .levels
+                .iter()
+                .position(|level| level.style == Some(index))
+        {
+            numbering.level = u8::try_from(level).unwrap_or(numbering.level);
         }
-        &self.last.as_ref().expect("resolved paragraph style").1
+        Some(numbering)
+    }
+
+    fn resolve(&self, style: usize) -> Base {
+        let mut defaults = self.model.defaults.clone();
+        let mut unlisted: Option<ParaProps> = None;
+        for index in self.chain(Some(style)) {
+            let style = &self.model.styles[index];
+            let numbering = self.style_numbering(index);
+            if let Some(numbering) = numbering {
+                if let Some(unlisted) = &unlisted {
+                    defaults.paragraph.clone_from(unlisted);
+                }
+                unlisted.get_or_insert_with(|| defaults.paragraph.clone());
+                if let Some(level) = self.level(numbering) {
+                    overlay_level(&mut defaults.paragraph, &level.paragraph);
+                }
+            }
+            overlay_paragraph(&mut defaults.paragraph, &style.paragraph);
+            if numbering.is_some() {
+                defaults.paragraph.numbering = numbering;
+            }
+            if let Some(unlisted) = &mut unlisted {
+                overlay_paragraph(unlisted, &style.paragraph);
+            }
+            overlay_run(&mut defaults.run, &style.run);
+        }
+        Base {
+            style,
+            defaults,
+            unlisted,
+        }
+    }
+
+    /// The formatting under paragraph style `style` (or the default one).
+    fn base(&mut self, style: Option<usize>) -> (&Defaults, Option<&ParaProps>) {
+        let Some(index) = style.or(self.default_paragraph) else {
+            return (&self.model.defaults, None);
+        };
+        if self.last.as_ref().is_none_or(|last| last.style != index) {
+            self.last = Some(self.resolve(index));
+        }
+        let base = self.last.as_ref().expect("resolved paragraph style");
+        (&base.defaults, base.unlisted.as_ref())
     }
 
     /// The paragraph properties in effect under direct properties `props`.
     pub(super) fn paragraph(&mut self, props: &ParaProps) -> ParaProps {
-        let mut effective = self.base(props.style).paragraph.clone();
+        let level = props.numbering.and_then(|numbering| self.level(numbering));
+        let (defaults, unlisted) = self.base(props.style);
+        let mut effective = unlisted
+            .filter(|_| props.numbering.is_some())
+            .unwrap_or(&defaults.paragraph)
+            .clone();
+        if let Some(level) = level {
+            overlay_level(&mut effective, &level.paragraph);
+        }
         overlay_paragraph(&mut effective, props);
         effective.style = props.style.or(self.default_paragraph);
         effective
@@ -111,12 +201,28 @@ impl<'m> Cascade<'m> {
     /// The run properties in effect under direct properties `props` in a
     /// paragraph of `paragraph_style`.
     pub(super) fn run(&mut self, paragraph_style: Option<usize>, props: &RunProps) -> RunProps {
-        let mut effective = self.base(paragraph_style).run.clone();
+        let mut effective = self.base(paragraph_style).0.run.clone();
         for index in self.chain(props.style) {
             overlay_run(&mut effective, &self.model.styles[index].run);
         }
         overlay_run(&mut effective, props);
         effective.style = props.style;
         effective
+    }
+
+    /// `props` over the character style they name, without the paragraph's
+    /// formatting.
+    #[cfg(feature = "rtf")]
+    pub(super) fn character<'p>(&self, props: &'p RunProps) -> std::borrow::Cow<'p, RunProps> {
+        if props.style.is_none() {
+            return std::borrow::Cow::Borrowed(props);
+        }
+        let mut styled = RunProps::default();
+        for index in self.chain(props.style) {
+            overlay_run(&mut styled, &self.model.styles[index].run);
+        }
+        overlay_run(&mut styled, props);
+        styled.style = props.style;
+        std::borrow::Cow::Owned(styled)
     }
 }

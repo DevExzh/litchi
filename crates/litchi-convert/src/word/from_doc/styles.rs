@@ -287,11 +287,7 @@ impl Reader<'_, '_, '_> {
                     }
                 });
                 let restart_after = level_metadata.and_then(|metadata| {
-                    if metadata.no_restart {
-                        Some(0)
-                    } else {
-                        metadata.restart_limit
-                    }
+                    metadata.restart_limit.or(metadata.no_restart.then_some(0))
                 });
                 start_out_of_range |= !matches!(
                     level.number_format,

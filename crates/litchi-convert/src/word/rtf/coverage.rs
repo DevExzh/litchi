@@ -1058,6 +1058,7 @@ impl Tracker {
                 name,
                 "listid" | "listtemplateid" | "listsimple" | "listhybrid"
             ),
+            D::Level if run_control(name) => true,
             D::Level => matches!(
                 name,
                 "levelnfc"
@@ -1070,6 +1071,7 @@ impl Tracker {
                     | "levelnorestart"
                     | "li"
                     | "fi"
+                    | "tx"
             ),
             D::Override => matches!(
                 name,

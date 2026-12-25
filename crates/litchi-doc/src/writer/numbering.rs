@@ -8,6 +8,8 @@ use crate::parts::numbering::{
     ListFormatOverrideMetadata, ListLevelMetadata, ListLevelOverrideMetadata, ListStructureMetadata,
 };
 use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable};
+use crate::writer::list_levels::{ListLevelFormatting, encode_level};
+use std::collections::BTreeMap;
 use std::io::Write;
 
 /// List level definition
@@ -77,32 +79,7 @@ impl ListLevel {
                 self.start_at
             )));
         }
-        // Convert user-facing number_text to internal xst format.
-        // "%1" → char 0x0000 (level 0 placeholder), "%2" → 0x0001, etc.
-        let mut xst_chars: Vec<u16> = Vec::new();
-        // rgbxchNums: the 1-based xst positions of the placeholders, in
-        // ascending order and zero-terminated ([MS-DOC] 2.9.150 LVLF).
-        let mut rgbxch_nums = [0u8; 9];
-        let mut placeholder_count = 0usize;
-        let src: Vec<char> = self.number_text.chars().collect();
-        let mut i = 0;
-        while i < src.len() {
-            if src[i] == '%'
-                && i + 1 < src.len()
-                && ('1'..='9').contains(&src[i + 1])
-                && placeholder_count < rgbxch_nums.len()
-            {
-                let level_idx = (src[i + 1] as u8 - b'1') as usize; // 0-based
-                rgbxch_nums[placeholder_count] = (xst_chars.len() + 1) as u8;
-                placeholder_count += 1;
-                xst_chars.push(level_idx as u16); // placeholder char = 0-based level
-                i += 2;
-            } else {
-                let mut encoded = [0u16; 2];
-                xst_chars.extend_from_slice(src[i].encode_utf16(&mut encoded));
-                i += 1;
-            }
-        }
+        let (mut xst_chars, mut rgbxch_nums) = level_text(&self.number_text);
 
         // For bullet format, override with bullet character (no level placeholder)
         if self.number_format == NumberFormat::Bullet {
@@ -180,6 +157,37 @@ impl ListLevel {
 
         Ok(buf)
     }
+}
+
+/// The `xst` code units of a level text and `rgbxchNums`: the 1-based
+/// positions of its placeholders, in ascending order and zero-terminated
+/// ([MS-DOC] 2.9.150 LVLF).
+///
+/// "%1" becomes the character U+0000 (level 0 placeholder), "%2" U+0001, etc.
+pub(super) fn level_text(text: &str) -> (Vec<u16>, [u8; 9]) {
+    let mut xst_chars: Vec<u16> = Vec::new();
+    let mut positions = [0u8; 9];
+    let mut placeholder_count = 0usize;
+    let src: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < src.len() {
+        if src[i] == '%'
+            && i + 1 < src.len()
+            && ('1'..='9').contains(&src[i + 1])
+            && placeholder_count < positions.len()
+        {
+            let level_idx = (src[i + 1] as u8 - b'1') as usize; // 0-based
+            positions[placeholder_count] = (xst_chars.len() + 1) as u8;
+            placeholder_count += 1;
+            xst_chars.push(level_idx as u16); // placeholder char = 0-based level
+            i += 2;
+        } else {
+            let mut encoded = [0u16; 2];
+            xst_chars.extend_from_slice(src[i].encode_utf16(&mut encoded));
+            i += 1;
+        }
+    }
+    (xst_chars, positions)
 }
 
 /// List structure definition
@@ -424,6 +432,9 @@ impl ListFormatOverride {
 pub struct NumberingWriter {
     list_structures: Vec<ListStructure>,
     list_metadata: Vec<Option<ListDefinitionMetadata>>,
+    /// Level formatting by list position; its fonts resolve when the
+    /// document is saved.
+    level_formatting: BTreeMap<usize, Vec<ListLevelFormatting>>,
     list_overrides: Vec<ListFormatOverride>,
     override_headers: Vec<Option<Vec<u8>>>,
     override_data: Vec<Option<Vec<u8>>>,
@@ -438,6 +449,7 @@ impl NumberingWriter {
         Self {
             list_structures: Vec::new(),
             list_metadata: Vec::new(),
+            level_formatting: BTreeMap::new(),
             list_overrides: Vec::new(),
             override_headers: Vec::new(),
             override_data: Vec::new(),
@@ -460,6 +472,24 @@ impl NumberingWriter {
     ) {
         self.list_structures.push(list);
         self.list_metadata.push(Some(metadata));
+    }
+
+    /// Add a list whose levels carry label and paragraph formatting.
+    pub(crate) fn add_formatted_list(
+        &mut self,
+        list: ListStructure,
+        definition: ListStructureMetadata,
+        levels: Vec<ListLevelFormatting>,
+    ) {
+        self.level_formatting
+            .insert(self.list_structures.len(), levels);
+        self.add_list_with_metadata(
+            list,
+            ListDefinitionMetadata {
+                definition,
+                levels: Vec::new(),
+            },
+        );
     }
 
     /// Add a list format override
@@ -546,6 +576,19 @@ impl NumberingWriter {
     /// - `lvl_data` = LVL array for all lists — appended immediately after but
     ///   NOT counted in `lcbPlfLst` per MS-DOC spec / Apache POI.
     pub fn build_plflst(&self) -> Result<(Vec<u8>, Vec<u8>), WriteError> {
+        self.build_plflst_with(&mut |formatting| {
+            Err(WriteError::InvalidData(format!(
+                "the formatting of a list level ({formatting:?}) needs the document's font table"
+            )))
+        })
+    }
+
+    /// [`Self::build_plflst`] with `properties` giving the paragraph and
+    /// number property groups of a formatted level.
+    pub(crate) fn build_plflst_with(
+        &self,
+        properties: &mut dyn FnMut(&ListLevelFormatting) -> Result<(Vec<u8>, Vec<u8>), WriteError>,
+    ) -> Result<(Vec<u8>, Vec<u8>), WriteError> {
         let mut header_buf = Vec::new();
         let mut lvl_buf = Vec::new();
 
@@ -568,6 +611,12 @@ impl NumberingWriter {
 
         // LVL data for all lists
         for (index, list) in self.list_structures.iter().enumerate() {
+            if let Some(levels) = self.level_formatting.get(&index) {
+                for number in 0..if list.levels.len() <= 1 { 1 } else { 9 } {
+                    lvl_buf.extend(encode_level(list, levels, number, properties)?);
+                }
+                continue;
+            }
             lvl_buf.extend_from_slice(
                 &list.levels_to_bytes_with_metadata(
                     self.list_metadata

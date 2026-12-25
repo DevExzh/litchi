@@ -452,6 +452,14 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
     if let Some(position) = fmt.legacy_border_position {
         push_byte(&mut grp, SPRM_P_BRCP, position as u8);
     }
+    // List level and list format override. Like Word, before the indents: the
+    // paragraph's own indents then replace those of the list level.
+    if let Some(ilvl) = fmt.ilvl {
+        push_byte(&mut grp, SPRM_P_ILVL, ilvl);
+    }
+    if let Some(ilfo) = fmt.ilfo {
+        push_u16(&mut grp, SPRM_P_ILFO, ilfo);
+    }
     // Indents (twips). Emit legacy and modern variants. Values are signed twips.
     if let Some(dxa_left) = fmt.left_indent {
         let v = dxa_left.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
@@ -680,13 +688,6 @@ pub(super) fn build_papx_grpprl(fmt: &ParagraphFormatting) -> Vec<u8> {
         push_bool(&mut grp, SPRM_P_F_NUM_RM_INS, applied);
     }
 
-    // List numbering: ilvl (list level) and ilfo (list format override)
-    if let Some(ilvl) = fmt.ilvl {
-        push_byte(&mut grp, SPRM_P_ILVL, ilvl);
-    }
-    if let Some(ilfo) = fmt.ilfo {
-        push_u16(&mut grp, SPRM_P_ILFO, ilfo);
-    }
     if let Some(autonumbering) = &fmt.legacy_autonumbering {
         append_legacy_autonumbering(&mut grp, autonumbering);
     }

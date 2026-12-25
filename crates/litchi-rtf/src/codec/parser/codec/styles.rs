@@ -1531,6 +1531,7 @@ impl<'a> Parser<'a> {
         self.pos += 2; // opening brace and `listlevel`
         let mut level = super::super::super::list::ListLevel::new(level_index);
         let mut explicit_indent = false;
+        let mut state = State::default();
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::OpenBrace)
@@ -1560,6 +1561,9 @@ impl<'a> Parser<'a> {
                 },
                 Some(Token::CloseBrace) => {
                     self.pos += 1;
+                    if state.formatting != State::default().formatting {
+                        level.formatting = Some(Box::new(state.formatting));
+                    }
                     return Ok(level);
                 },
                 Some(Token::Control(control)) => match control {
@@ -1594,6 +1598,7 @@ impl<'a> Parser<'a> {
                                     .to_string(),
                             )
                         })?;
+                        state.formatting.font_ref = level.font_ref;
                     },
                     ControlWord::LeftIndent(value) => {
                         level.left_indent = Some(*value);
@@ -1628,7 +1633,14 @@ impl<'a> Parser<'a> {
                             )
                         })?);
                     },
-                    _ => {},
+                    // A level takes any character control. One that is not
+                    // valid here leaves the label's formatting as it is.
+                    _ => {
+                        let before = state.clone();
+                        if Self::apply_style_property(&mut state, control).is_err() {
+                            state = before;
+                        }
+                    },
                 },
                 Some(_) => {},
                 None => break,
