@@ -1223,6 +1223,13 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
             "shape" | "picture" | "table" | "connector" | "group" | "chart"
         );
     }
+    let outlined = property.starts_with("textOutline");
+    if outlined || matches!(property, "superscript" | "subscript") {
+        return matches!(
+            element,
+            "shape" | "placeholder" | "paragraph" | "run" | "tc"
+        );
+    }
     let paragraph = matches!(
         property,
         "direction"
@@ -1277,11 +1284,22 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                         | "glow"
                         | "softEdge"
                         | "reflection"
+                        | "bevel"
+                        | "bevelBottom"
+                        | "depth"
+                        | "material"
+                        | "lighting"
+                        | "textWarp"
+                        | "textFill"
+                        | "image"
+                        | "fillRect"
+                        | "srcRect"
                 ) =>
         {
             true
         },
-        "run" if character || property == "baseline" => true,
+        "run" if character || matches!(property, "baseline" | "textFill") => true,
+        "picture" if matches!(property, "shadow" | "glow") => true,
         "tc" if property.starts_with("border.")
             || matches!(
                 property,
@@ -1295,6 +1313,9 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                     | "lineSpacing"
                     | "spaceBefore"
                     | "spaceAfter"
+                    | "opacity"
+                    | "bevel"
+                    | "image"
             ) =>
         {
             true
@@ -1428,7 +1449,7 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
                 | "underline"
                 | "strike"
         ),
-        "notes" => property == "text",
+        "notes" => matches!(property, "text" | "direction" | "lang"),
         "slide" => matches!(
             property,
             "notes"
@@ -1521,11 +1542,17 @@ fn pptx_shape_add(property: &str) -> bool {
 #[cfg(feature = "pptx")]
 /// Write-only rich text entries (no ordinary read of the same key).
 fn pptx_write_only(element: &str, property: &str) -> bool {
+    if matches!(property, "superscript" | "subscript") {
+        return true;
+    }
     match element {
-        "paragraph" => matches!(
-            property,
-            "text" | "bold" | "italic" | "color" | "font" | "underline" | "strike"
-        ),
+        "paragraph" => {
+            matches!(
+                property,
+                "text" | "bold" | "italic" | "color" | "font" | "underline" | "strike"
+            ) || property.starts_with("textOutline")
+        },
+        "notes" => property != "text",
         "run" => matches!(property, "text" | "font"),
         "tc" => {
             !property.starts_with("border.")
@@ -1548,6 +1575,9 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
                         | "spaceBefore"
                         | "spaceAfter"
                         | "vmerge"
+                        | "opacity"
+                        | "bevel"
+                        | "image"
                 )
         },
         "shape" => property == "animation",
@@ -1658,7 +1688,7 @@ fn pptx_reports_selection_and_structural_writes() {
                         | "background"
                 );
             // Notes and placeholders on add.
-            let notes_add = element.name() == "notes" && property.name() == "text";
+            let notes_add = element.name() == "notes";
             let placeholder_add =
                 element.name() == "placeholder" && matches!(property.name(), "phType" | "text");
             let shape_add = element.name() == "shape" && pptx_shape_add(property.name());
