@@ -1052,8 +1052,8 @@ impl crate::Worksheet {
     /// Projects conditional rules and visual thresholds using the supplied
     /// workbook name and external-sheet indices. A missing rule indicates
     /// a formula the projection could not represent. Range lists are ordered
-    /// by position and relative operands use the top-left cell of the first
-    /// output range.
+    /// by position and relative operands count from the smallest row and column
+    /// over all output ranges.
     pub fn visual_rules_with_context<R: std::io::Read + std::io::Seek>(
         &self,
         workbook: &crate::raw::Reader<R>,
@@ -1141,14 +1141,13 @@ impl crate::Worksheet {
                     Source::Classic(r, ..) => [r.formula1_tokens(), r.formula2_tokens()],
                     Source::Future(r) => [r.formula1_tokens(), r.formula2_tokens()],
                 };
-                let origins = ranges
-                    .iter()
-                    .flat_map(|v| {
-                        [
-                            (v.first_row().into(), v.first_column().into()),
-                            (v.last_row().into(), v.last_column().into()),
-                        ]
-                    })
+                let (row, column) = corner(ranges);
+                let origins = std::iter::once((row.into(), column.into()))
+                    .chain(
+                        ranges
+                            .iter()
+                            .map(|v| (v.last_row().into(), v.last_column().into())),
+                    )
                     .collect::<Vec<_>>();
                 if crate::formula_expr::rule_needs_separate_origins(&operands, &origins, ctx) {
                     split_ranges.insert(canonical(ranges));
@@ -1166,7 +1165,7 @@ impl crate::Worksheet {
                 if context.is_some() {
                     output
                         .sort_by_key(|r| (r.first_column, r.first_row, r.last_column, r.last_row));
-                    origin.output = (output[0].first_row, output[0].first_column as u8);
+                    origin.output = corner(part);
                 }
                 let mut details = VisualDetails::default();
                 let converted = match rule {
@@ -1440,11 +1439,19 @@ struct FormulaOrigin<'a> {
     split: bool,
 }
 
+/// The cell a conditional format's relative references count from: the
+/// smallest row and column over all its ranges.
+fn corner(ranges: &[crate::ConditionalFormatRange]) -> (u16, u8) {
+    ranges
+        .iter()
+        .map(|range| (range.first_row(), range.first_column()))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+        .unwrap_or_default()
+}
+
 impl<'a> FormulaOrigin<'a> {
     fn new(context: Option<&'a FormulaContext>, ranges: &[crate::ConditionalFormatRange]) -> Self {
-        let (row, column) = ranges
-            .first()
-            .map_or((0, 0), |range| (range.first_row(), range.first_column()));
+        let (row, column) = corner(ranges);
         Self {
             decode: None,
             context,

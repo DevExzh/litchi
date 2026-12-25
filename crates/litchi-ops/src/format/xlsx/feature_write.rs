@@ -1724,10 +1724,9 @@ fn cf_ranges(key: &'static str, value: &str) -> Result<Vec<CfRange>> {
     Ok(ranges)
 }
 
-/// The top-left cell of the first range, the anchor of generated formulas.
+/// The cell generated formulas name.
 fn first_cell(ranges: &[CfRange]) -> String {
-    let range = ranges.first().map_or("A1", CfRange::as_str);
-    range.split(':').next().unwrap_or("A1").to_owned()
+    crate::format::workbook::rule_cell::rule_cell_of(ranges.iter().map(CfRange::as_str))
 }
 
 fn quoted(text: &str) -> String {

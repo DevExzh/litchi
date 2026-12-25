@@ -639,8 +639,34 @@ impl Rule {
                 period: PERIODS.iter().position(|(_, held)| *held == date.date),
                 ..Self::new(CfKind::TimePeriod)
             },
-            cf::Rule::Condition(condition) => Self::condition(&condition.condition)?,
+            cf::Rule::Condition(condition) => {
+                let mut rule = Self::condition(&condition.condition)?;
+                rule.restate(condition.base_cell_address.as_deref(), format);
+                rule
+            },
         })
+    }
+
+    /// State the formulas for the corner of the box around all areas when
+    /// the file counts them from another cell, as LibreOffice does.
+    fn restate(&mut self, base: Option<&str>, format: &cf::Format) {
+        let formulas = self.values.iter_mut().chain(&mut self.formula);
+        let Some((_, from)) = base.and_then(sf::parse_address) else {
+            return;
+        };
+        let from = (from.0, from.1);
+        let areas = &format.target_range_addresses;
+        let cells = areas
+            .iter()
+            .filter_map(|area| sf::parse_address(area).map(|(_, rect)| (rect.0, rect.1)));
+        let Some(to) = litchi_sheet::formula::rule_origin(cells).filter(|to| *to != from) else {
+            return;
+        };
+        for formula in formulas {
+            if let Some(text) = crate::format::workbook::rule_cell::restate(formula, from, to) {
+                *formula = text;
+            }
+        }
     }
 
     /// The projection of a `calcext:condition` value.
