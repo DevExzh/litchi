@@ -1441,6 +1441,36 @@ impl Edit {
         node: impl IntoNode<'n>,
         _item: usize,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "ods")]
+        if matches!(self.current, File::Ods(_)) {
+            let node = node.into_node()?;
+            if !node.kind_name().eq_ignore_ascii_case("chart") {
+                return Ok(None);
+            }
+            let parent = parent.into_path()?;
+            let path = if let RunState::OdsCells(run) = &mut self.pending
+                && run.appending_charts()
+            {
+                run.chart(&parent, &node, _item)
+            } else {
+                self.flush_pending()?;
+                let File::Ods(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let mut run = crate::format::ods::write::coalesce::Run::new(handle, &self.limits)?;
+                let path = run.chart(&parent, &node, _item);
+                if matches!(path, Ok(Some(_))) {
+                    self.begin(RunState::OdsCells(run));
+                }
+                path
+            };
+            // Let ordinary admission handle warnings and retries for a refused item.
+            if let Ok(Some(path)) = path {
+                self.operations += 1;
+                return Ok(Some(path));
+            }
+            return Ok(None);
+        }
         #[cfg(feature = "odp")]
         if let File::Odp(handle) = &self.current {
             let parent = parent.into_path()?;
@@ -1593,6 +1623,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "ods")]
+        if matches!(self.current, File::Ods(_)) && self.limits == SemanticLimits::default() {
+            return true;
+        }
         #[cfg(feature = "odp")]
         if matches!(self.current, File::Odp(_)) && self.limits == SemanticLimits::default() {
             return true;
@@ -2680,7 +2714,8 @@ impl Edit {
             // A run plans every set against its base handle (the current
             // candidate until the run is flushed). A set the run cannot plan
             // runs on its own after the run is published.
-            let mut planned = crate::format::odt::write::plan(&handle, _target, _props);
+            let mut planned =
+                crate::format::odt::write::plan(&handle, _target, _props, &self.limits);
             if let RunState::Odt(run) = &self.pending
                 && match &planned {
                     Ok(Some(plan)) => run.requires_barrier(plan),
@@ -2689,7 +2724,7 @@ impl Edit {
             {
                 self.flush_pending()?;
                 let handle = self.current.odt_family().ok_or_else(pending)?;
-                planned = crate::format::odt::write::plan(handle, _target, _props);
+                planned = crate::format::odt::write::plan(handle, _target, _props, &self.limits);
             }
             let Ok(Some(plan)) = planned else {
                 self.flush_pending()?;

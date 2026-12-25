@@ -11,6 +11,7 @@ pub mod authoring;
 pub mod axis;
 pub mod class;
 pub mod grid;
+pub mod inline;
 pub mod legend;
 pub mod plot_area;
 pub mod reader;

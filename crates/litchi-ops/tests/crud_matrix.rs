@@ -481,7 +481,60 @@ const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB
 const MP4: &str = "data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDJpc29t";
 const MP3: &str = "data:audio/mpeg;base64,SUQzAwAAAAAAAA==";
 
+// Both elements create their enclosing frame when added to a paragraph.
+const WRITER_PICTURE: Recipe = Recipe {
+    format: "odt",
+    element: "picture",
+    fixture: "unified-ops/acceptance-fixtures/parts.odt",
+    parent: "/body/p[1]",
+    props: &[("src", PNG)],
+    start: false,
+};
+const WRITER_BOX: Recipe = Recipe {
+    element: "textbox",
+    props: &[("text", "Frame")],
+    ..WRITER_PICTURE
+};
+
 const RECIPES: &[Recipe] = &[
+    Recipe {
+        format: "doc",
+        element: "level",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering/abstractNum[1]",
+        props: &[("ilvl", "2"), ("format", "upperRoman")],
+        start: false,
+    },
+    Recipe {
+        format: "doc",
+        element: "num",
+        fixture: "ole/doc/Lists.doc",
+        parent: "/numbering",
+        props: &[("abstractNumId", "0")],
+        start: false,
+    },
+    WRITER_PICTURE,
+    WRITER_BOX,
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "oth",
+        fixture: "unified-ops/acceptance-fixtures/parts.oth",
+        ..WRITER_BOX
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_PICTURE
+    },
+    Recipe {
+        format: "odm",
+        fixture: "unified-ops/acceptance-fixtures/parts.odm",
+        ..WRITER_BOX
+    },
     // The web template already declares the generic "Litchi" name and
     // references both paragraph styles. Add an unused character style.
     Recipe {
@@ -688,6 +741,48 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    // Exercise a root-level tab definition even when the first paragraph
+    // candidates are grouped runs containing inline objects.
+    Recipe {
+        format: "rtf",
+        element: "tab",
+        fixture: "unified-ops/acceptance-fixtures/parts.rtf",
+        parent: "/body/p[1]",
+        props: &[("pos", "2880"), ("val", "decimal")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "picture",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "field",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("fieldType", "page")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "hyperlink",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("url", "https://example.test/"), ("text", "link")],
+        start: false,
+    },
+    Recipe {
+        format: "rtf",
+        element: "bookmark",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[("name", "Intro")],
         start: false,
     },
     Recipe {
@@ -1308,6 +1403,14 @@ const RECIPES: &[Recipe] = &[
         fixture: "create()",
         parent: "/",
         props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
+    Recipe {
+        format: "ods",
+        element: "chart",
+        fixture: "create()",
+        parent: "/Sheet1",
+        props: &[("chartType", "column"), ("data", "A:1,2;B:3,4")],
         start: false,
     },
     Recipe {

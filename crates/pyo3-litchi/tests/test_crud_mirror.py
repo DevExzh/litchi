@@ -88,12 +88,11 @@ Row = Dict[str, str]
 #: Properties as the TSV records them: JSON values by property key.
 JsonProps = Dict[PropertyKey, BatchPropValue]
 PROPERTY_KEYS: frozenset[str] = frozenset(typing.get_args(PropertyKey))
-#: Keys the Rust checklist writes that the registry does not list, so they
-#: are not ``PropertyKey`` members: the docx ``level`` add takes the level
-#: index ``ilvl``, which the level element's registry entry lacks.
+#: Property keys the TSV uses that no registry element lists, which the typed
+#: ``PropertyKey`` therefore lacks. There are none at present.
 #: ``test_unregistered_keys_are_still_unregistered`` drops an entry once the
 #: registry lists it.
-UNREGISTERED_KEYS: frozenset[str] = frozenset({"ilvl"})
+UNREGISTERED_KEYS: frozenset[str] = frozenset()
 
 
 #: ``PNG`` of crud_matrix.rs; the TSV abbreviates it to ``<PNG>``.

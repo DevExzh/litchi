@@ -1744,7 +1744,14 @@ pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> R
     splice_content(source, at..at, markup.into_bytes(), max_output)
 }
 
-pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Result<Vec<u8>> {
+/// Remove a sheet, unless something beside it still names it. `charts` are
+/// the places and contents of charts that the package does not hold.
+pub(crate) fn remove_sheet(
+    source: &[u8],
+    sheet: &str,
+    charts: &[(String, String)],
+    max_output: usize,
+) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(source.to_vec())?;
     let xml = package.content_xml();
     let spans = scan(xml)?;
@@ -1756,9 +1763,13 @@ pub(crate) fn remove_sheet(source: &[u8], sheet: &str, max_output: usize) -> Res
         table,
         sheet,
     };
+    for (place, xml) in charts {
+        grid.check_chart(xml, place)?;
+    }
     let mut edits = grid.plan(Change::Drop)?;
     edits.push((spans[table].start..spans[table].end, Vec::new()));
-    grid.publish(source, Change::Drop, edits, max_output)
+    let bytes = grid.publish(source, Change::Drop, edits, max_output)?;
+    grid.drop_charts(bytes)
 }
 
 /// Reorder one complete worksheet owner while retaining every source fragment byte.

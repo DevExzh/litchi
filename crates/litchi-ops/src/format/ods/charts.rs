@@ -1,4 +1,6 @@
 //! Workbook bindings for the shared embedded chart editor.
+pub(super) mod create;
+pub(super) mod publish;
 use super::{
     Ods, OdsOwner,
     features::{Data, Feature},
@@ -58,21 +60,33 @@ pub(super) fn paths(file: &Ods, sheet: u32) -> Result<Vec<Option<String>>> {
         OdsOwner::Eager { workbook, .. } => workbook.chart_paths(sheet as usize),
         #[cfg(any(unix, windows))]
         OdsOwner::Source { spreadsheet, .. } => spreadsheet.chart_paths(sheet as usize),
-        OdsOwner::Flat(_) => Ok(Vec::new()),
+        OdsOwner::Flat(flat) => Ok(vec![None; flat.chart_count(sheet as usize)]),
     }
     .map_err(odf_error)
 }
 
 #[inline(never)]
-fn chart_feature(file: &Ods, index: usize, path: Option<String>) -> Result<Feature> {
-    let path = path.ok_or_else(inline)?;
-    let resource = file
-        .materialized()?
-        .resource(&path)
-        .map_err(odf_error)?
-        .ok_or_else(|| Error::new(Code::CorruptFile, "missing chart part"))?;
-    let xml = std::str::from_utf8(resource.as_bytes())
-        .map_err(|_| Error::new(Code::CorruptFile, "invalid chart encoding"))?;
+fn chart_feature(file: &Ods, sheet: u32, index: usize, path: Option<String>) -> Result<Feature> {
+    let owned;
+    let resource;
+    let path = path.unwrap_or_default();
+    let xml = if let OdsOwner::Flat(flat) = file.owner() {
+        owned = flat
+            .chart_content(sheet as usize, index)
+            .map_err(odf_error)?;
+        &owned
+    } else {
+        if path.is_empty() {
+            return Err(inline());
+        }
+        resource = file
+            .materialized()?
+            .resource(&path)
+            .map_err(odf_error)?
+            .ok_or_else(|| Error::new(Code::CorruptFile, "missing chart part"))?;
+        std::str::from_utf8(resource.as_bytes())
+            .map_err(|_| Error::new(Code::CorruptFile, "invalid chart encoding"))?
+    };
     let model = Model::read(xml, file.odf_options().xml_limits_value())?;
     let values = model.values(xml, None)?;
     Ok(Feature {
@@ -162,6 +176,7 @@ pub(super) fn axis<'f>(
 
 pub(super) fn set(
     file: &Ods,
+    sheet: u32,
     f: &Feature,
     props: &Props<'_>,
     limits: &SemanticLimits,
@@ -175,6 +190,20 @@ pub(super) fn set(
         props,
         &chart.values,
     )?;
+    if let OdsOwner::Flat(flat) = file.owner() {
+        let bytes = xml
+            .as_deref()
+            .map(|content| {
+                flat.edit_chart(
+                    sheet as usize,
+                    parent.unwrap_or(f.index) as usize,
+                    Some(content),
+                )
+            })
+            .transpose()
+            .map_err(odf_error)?;
+        return publish::flat_commit(file, bytes, 1, limits);
+    }
     let mut edit = file.leaf_edit()?;
     let Some(xml) = xml else {
         return write::finish(file, edit, 0, limits);
@@ -196,7 +225,7 @@ pub(super) fn set(
 pub(super) fn list(file: &Ods, sheet: u32) -> Result<Vec<Feature>> {
     let mut out = Vec::new();
     for (index, path) in paths(file, sheet)?.into_iter().enumerate() {
-        out.push(chart_feature(file, index, path)?);
+        out.push(chart_feature(file, sheet, index, path)?);
     }
     Ok(out)
 }
@@ -206,9 +235,6 @@ pub(super) fn lookup_chart(
     sheet: u32,
     index: Option<usize>,
 ) -> Result<Lookup<Node<'_>, GapSpec>> {
-    if file.flat_bytes().is_some() {
-        return Err(inline());
-    }
     let mut entries = paths(file, sheet)?.into_iter().enumerate();
     let Some((index, path)) = (match index {
         Some(i) => entries.nth(i),
@@ -219,6 +245,6 @@ pub(super) fn lookup_chart(
     Ok(Lookup::Found(Node::new_feature(
         file,
         sheet,
-        chart_feature(file, index, path)?,
+        chart_feature(file, sheet, index, path)?,
     )))
 }

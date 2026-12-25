@@ -296,7 +296,17 @@ pub(crate) use paragraph::PARAGRAPH_PROPS;
 pub(super) use paragraph::{FLAG_START, FLAGS};
 
 /// A paragraph's list kind, as DOCX reports it.
-pub(crate) static LIST_STYLE: Tokens = Tokens::new("list style", &["bullet", "ordered"], &[]);
+pub(crate) static LIST_STYLE: Tokens = Tokens::new(
+    "list style",
+    &["bullet", "ordered", "none"],
+    &[
+        ("clear", 2),
+        ("decimal", 1),
+        ("remove", 2),
+        ("ul", 0),
+        ("unordered", 0),
+    ],
+);
 
 pub(super) static VERT_ALIGN: Tokens = Tokens::new(
     "vertical alignment",
@@ -386,20 +396,7 @@ pub(crate) static HIGHLIGHT: Tokens = Tokens::new(
     &[],
 );
 
-/// A list definition's kind (`LSTF.fSimpleList`, `LSTF.fHybrid`).
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
-
-/// A level's number alignment (`LVLF.jc`).
-pub(crate) static LEVEL_JUSTIFICATION: Tokens =
-    Tokens::new("level justification", &["left", "center", "right"], &[]);
-
-/// The character after a level's number (`LVLF.ixchFollow`).
-pub(crate) static LEVEL_SUFFIX: Tokens =
-    Tokens::new("level suffix", &["tab", "space", "nothing"], &[("none", 2)]);
+pub(crate) use crate::format::word::numbering::{LEVEL_SUFFIX, MULTI_LEVEL_TYPE};
 
 /// A tab stop's alignment (`TBD.jc`), under the `ST_TabJc` spelling.
 pub(crate) static TAB_VAL: Tokens = Tokens::new(
@@ -483,53 +480,10 @@ pub(crate) const STYLES_PROPS: &[PropSpec] = &[read("count", ValueType::Int)];
 mod style;
 pub(crate) use style::{STYLE_PARAGRAPH, STYLE_PROPS};
 
-/// `/numbering`: the numbers of list definitions and instances.
-pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
-    read("abstractNumCount", ValueType::Int),
-    read("numCount", ValueType::Int),
-];
-
-/// A list definition (`LSTF`). Its `id` is the native index, a raw
-/// identity.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-    read("name", ValueType::Text),
-];
-
-/// A list instance (`LFO`): the definition it uses and its start overrides.
-pub(crate) const NUM_PROPS: &[PropSpec] = &[
-    raw("id", ValueType::Int),
-    read("abstractNumId", ValueType::Int),
-    read("startOverride.0", ValueType::Int),
-    read("startOverride.1", ValueType::Int),
-    read("startOverride.2", ValueType::Int),
-    read("startOverride.3", ValueType::Int),
-    read("startOverride.4", ValueType::Int),
-    read("startOverride.5", ValueType::Int),
-    read("startOverride.6", ValueType::Int),
-    read("startOverride.7", ValueType::Int),
-    read("startOverride.8", ValueType::Int),
-];
-
-/// A list level (`LVL`), in the DOCX level order.
-pub(crate) const LEVEL_PROPS: &[PropSpec] = &[
-    raw("ilvl", ValueType::Int),
-    read("start", ValueType::Int),
-    read("format", ValueType::Text),
-    read("lvlText", ValueType::Text),
-    read("justification", ValueType::Token(&LEVEL_JUSTIFICATION)),
-    read("suff", ValueType::Token(&LEVEL_SUFFIX)),
-    read("lvlRestart", ValueType::Int),
-    read("isLgl", ValueType::Bool),
-    read("indent", ValueType::Int),
-    read("hanging", ValueType::Int),
-    read("font", ValueType::Text),
-    read("size", ValueType::Length(LengthSpec::FONT_SIZE)),
-    read("color", ValueType::Color(ColorContext::Word)),
-    read("bold", ValueType::Bool),
-    read("italic", ValueType::Bool),
-];
+mod numbering;
+pub(crate) use numbering::{
+    ABSTRACT_NUM_PROPS, LEVEL_JUSTIFICATION, LEVEL_PROPS, NUM_PROPS, NUMBERING_PROPS,
+};
 
 /// A `HYPERLINK` field: its instruction switches, then the formatting of
 /// its first result run, as DOCX reads a hyperlink's first run.
@@ -1187,6 +1141,9 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "abstractNum",
+    "level",
+    "num",
     "style",
     "footnote",
     "endnote",
@@ -1206,6 +1163,9 @@ pub(crate) const SETTABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "abstractNum",
+    "level",
+    "num",
     "style",
     "p",
     "r",
