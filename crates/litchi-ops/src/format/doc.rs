@@ -50,6 +50,7 @@ pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;
 pub use node::Node;
 pub(crate) use node::NodeProps;
+pub(crate) use spec::run_effect_key;
 pub(crate) use spec::{ADDABLE, REMOVABLE, SETTABLE, SPEC};
 
 /// An opened legacy Word (`.doc`) document.
@@ -750,29 +751,6 @@ pub(crate) fn patch_snapshot_bytes(patch: &litchi_doc::Patch) -> usize {
         .saturating_add(endpoints)
         .saturating_add(descriptors)
         .saturating_add(text)
-}
-
-pub(crate) fn run_effect_key(key: &str) -> bool {
-    spec::RUN_PROPS[spec::RUN_SCRIPT..]
-        .iter()
-        .any(|p| p.name == key)
-        || matches!(
-            key,
-            "rStyle"
-                | "strike"
-                | "dstrike"
-                | "caps"
-                | "smallcaps"
-                | "vanish"
-                | "highlight"
-                | "outline"
-                | "shadow"
-                | "emboss"
-                | "imprint"
-                | "charSpacing"
-                | "superscript"
-                | "subscript"
-        )
 }
 
 #[cfg(test)]
