@@ -36,13 +36,11 @@ pub(crate) struct ListRecord {
 }
 
 /// One instance: its `LFO` and `LFOData`.
-#[derive(Clone)]
 pub(crate) struct InstanceRecord {
     pub(crate) head: [u8; 16],
     data: Vec<u8>,
 }
 
-#[derive(Clone)]
 pub(crate) struct ListRecords {
     pub(crate) definitions: Vec<ListRecord>,
     pub(crate) instances: Vec<InstanceRecord>,
@@ -50,8 +48,6 @@ pub(crate) struct ListRecords {
     pub(crate) names: Option<Vec<String>>,
     // Bytes that no instance claims.
     tail: Vec<u8>,
-    // List and template identifiers in use, and the last new one.
-    used: std::collections::HashSet<u32>,
 }
 
 /// A list that a paragraph assignment creates. One level can start at a
@@ -67,13 +63,11 @@ pub(crate) struct NewList {
 pub(crate) struct ListChanges {
     pub(crate) stored: ListTables,
     pub(crate) added: Vec<NewList>,
-    /// The tables to extend, read for the first new list.
-    pub(crate) records: Option<ListRecords>,
 }
 
 impl ListChanges {
-    pub(crate) fn extended(&self) -> Result<ListRecords> {
-        let mut records = self.records.clone().ok_or_else(corrupted)?;
+    /// Append the new lists to the tables they extend.
+    pub(crate) fn extend(&self, records: &mut ListRecords) -> Result<()> {
         for list in &self.added {
             let mut record = ListRecord::template(list.bullet, false);
             if let Some(level) = record.levels.get_mut(usize::from(list.level)) {
@@ -82,7 +76,7 @@ impl ListChanges {
             let definition = records.push_definition(record)?;
             records.push_instance(definition, &[])?;
         }
-        Ok(records)
+        Ok(())
     }
 }
 
@@ -186,7 +180,6 @@ impl ListRecords {
             instances: Vec::new(),
             names,
             tail: Vec::new(),
-            used: Default::default(),
         };
         if let Some((count, heads)) = definitions.split_first_chunk::<2>() {
             let count = usize::from(u16::from_le_bytes(*count));
@@ -229,14 +222,6 @@ impl ListRecords {
         {
             return Err(corrupted());
         }
-        for definition in &records.definitions {
-            for id in definition.head[..8].as_chunks::<4>().0 {
-                records.used.insert(u32::from_le_bytes(*id));
-            }
-        }
-        for instance in &records.instances {
-            records.used.insert(instance.list_id());
-        }
         Ok(records)
     }
 
@@ -264,19 +249,16 @@ impl ListRecords {
 
     /// Word keeps the definitions in the order of their signed identifiers,
     /// so a new one takes an identifier above all others.
-    fn next_id(&mut self, even: bool) -> Result<u32> {
-        let top = (self.definitions.iter())
-            .map(|record| record.list_id() as i32)
-            .max()
-            .unwrap_or(0)
-            .max(0) as u32;
-        let free = |id: &u32| !self.used.contains(id) && (!even || id.is_multiple_of(2));
-        let id = (top + 1..=i32::MAX as u32)
-            .find(free)
-            .or_else(|| (1..top).find(free))
-            .ok_or_else(corrupted)?;
-        self.used.insert(id);
-        Ok(id)
+    fn next_id(&self) -> Option<u32> {
+        let ids = || {
+            (self.definitions.iter().map(ListRecord::list_id))
+                .chain(self.instances.iter().map(InstanceRecord::list_id))
+        };
+        let top = ids().map(|id| id as i32).fold(0, i32::max);
+        match top.checked_add(1) {
+            Some(id) => Some(id as u32),
+            None => (1..top as u32).find(|id| !ids().any(|used| used == *id)),
+        }
     }
 
     /// Append a definition under a new identifier and return its index.
@@ -285,9 +267,9 @@ impl ListRecords {
         if index >= MAX_DEFINITIONS {
             return Err(corrupted());
         }
-        let id = self.next_id(false)?;
+        let id = self.next_id().ok_or_else(corrupted)?;
         // An even template code stands for a user-defined format.
-        let template = self.next_id(true)?;
+        let template = id << 1;
         record.head[..4].copy_from_slice(&id.to_le_bytes());
         record.head[4..8].copy_from_slice(&template.to_le_bytes());
         self.definitions.push(record);

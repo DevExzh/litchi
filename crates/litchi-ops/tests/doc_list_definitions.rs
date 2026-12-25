@@ -177,7 +177,7 @@ fn levels_change_in_place_and_undo_exactly() {
         "level",
         &[("ilvl", "0"), ("format", "upperLetter")],
     );
-    assert_eq!(labels(&replaced), ["D."]);
+    assert_eq!(labels(&replaced), ["A."]);
     assert_eq!(
         prop(&replaced, "/numbering/abstractNum[1]/level[1]", "indent"),
         None

@@ -10,8 +10,8 @@ use crate::node::spec::PropSpec;
 use crate::props::{Key, PropValue, Props};
 use crate::transaction::{DocReport as Report, LimitKind, SemanticLimits};
 use crate::{NewNode, TargetArg};
-use litchi_core::Position;
 use litchi_core::selector::{Path, Predicate, Step};
+use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::{ListDefinition, ListEdits, ListLevelUpdate};
 use litchi_doc::parts::numbering::{ListAlignment, ListFollowCharacter, NumberFormat};
 
@@ -366,19 +366,27 @@ fn seed(name: &'static str) -> Option<(u8, &'static str)> {
     Some((level.parse().ok()?, field))
 }
 
-fn numbering_path(step: &'static str, index: usize) -> Path<'static> {
-    Path::from_steps([
-        Step::new("numbering"),
-        Step::new(step).with(Predicate::Index(Position::new(index))),
-    ])
+/// The path of an element below `/numbering`, given by names and indexes.
+fn numbering_path(steps: &[(&'static str, usize)]) -> Path<'static> {
+    let mut path = vec![Step::new("numbering")];
+    for &(name, index) in steps {
+        path.push(Step::new(name).with(Predicate::Index(Position::new(index))));
+    }
+    Path::from_steps(path)
 }
 
-fn missing(key: &'static str, message: &'static str) -> Error {
-    Error::new(Code::MissingProperty, message).with_property_wire(key)
+#[cold]
+#[inline(never)]
+fn fail(code: Code, key: Option<&str>, message: &'static str) -> Error {
+    let error = Error::new(code, message).with_format(FileFormat::Doc);
+    match key {
+        Some(key) => error.with_property_wire(key),
+        None => error,
+    }
 }
 
 fn gone() -> Error {
-    Error::new(Code::PathNotFound, "the DOC list is gone")
+    fail(Code::PathNotFound, None, "the DOC list is gone")
 }
 
 /// Stage one command. Nothing is staged when it is refused.
@@ -404,7 +412,7 @@ fn assign(
         Target::AddDefinition => {
             let bullet = matches!(request.format, Some((NumberFormat::Bullet, _)));
             request.define(group, next, ListDefinition::new(bullet), true)?;
-            Ok((true, Some(numbering_path("abstractNum", next))))
+            Ok((true, Some(numbering_path(&[("abstractNum", next)]))))
         },
         Target::Definition(index) => {
             let definition = group.definition(index).ok_or_else(gone)?;
@@ -417,9 +425,13 @@ fn assign(
                 group.start(index, ilvl).ok_or_else(gone)?;
                 ilvl
             } else {
-                let (ilvl, key) = request
-                    .id
-                    .ok_or_else(|| missing("ilvl", "a new numbering level needs its ilvl (0-8)"))?;
+                let (ilvl, key) = request.id.ok_or_else(|| {
+                    fail(
+                        Code::MissingProperty,
+                        Some("ilvl"),
+                        "a new numbering level needs its ilvl (0-8)",
+                    )
+                })?;
                 let ilvl = ilvl as u8;
                 (definition.reset_level(ilvl))
                     .map_err(|_error| unsupported(key, "this DOC list has only level zero"))?;
@@ -427,13 +439,8 @@ fn assign(
             };
             level.apply(group, &mut definition, ilvl)?;
             let changed = group.write_definition(index, definition, None)?;
-            let path = target.adds().then(|| {
-                let level = Predicate::Index(Position::new(usize::from(ilvl)));
-                let list = numbering_path("abstractNum", index);
-                Path::from_steps(
-                    (list.steps().iter().cloned()).chain([Step::new("level").with(level)]),
-                )
-            });
+            let path = (target.adds())
+                .then(|| numbering_path(&[("abstractNum", index), ("level", usize::from(ilvl))]));
             Ok((changed || target.adds(), path))
         },
         Target::Instance(index) => {
@@ -456,21 +463,23 @@ fn assign(
             if let Some((_, key)) = named
                 && request.describes
             {
-                return Err(Error::new(
+                return Err(fail(
                     Code::InvalidArgument,
+                    Some(key),
                     "a numbering instance names its definition or describes a new one, not both",
-                )
-                .with_property_wire(key));
+                ));
             }
             if next > 2046 {
-                return Err(Error::new(
+                return Err(fail(
                     Code::UnsupportedCapability,
+                    None,
                     "a DOC document has at most 2046 numbering instances",
                 ));
             }
             if named.is_none() && !request.describes {
-                return Err(missing(
-                    "abstractNumId",
+                return Err(fail(
+                    Code::MissingProperty,
+                    Some("abstractNumId"),
                     "a new numbering instance needs the definition it instantiates",
                 )
                 .with_suggestion(
@@ -498,15 +507,21 @@ fn assign(
                 index
             };
             let mut starts: Vec<_> = wanted.iter().map(|&(l, start, _)| (l, start)).collect();
-            // A new instance restarts at the first number of its definition
-            // unless it continues the list.
-            if !continues && starts.iter().all(|(level, _)| *level != 0) {
+            if named.is_none() {
+                // Nothing else uses the definition, so its own numbers need
+                // no override. LibreOffice splits lists that repeat them.
+                starts.retain(|(level, start)| {
+                    group.start(definition, *level) != Some(u32::from(*start))
+                });
+            } else if !continues && starts.iter().all(|(level, _)| *level != 0) {
+                // A new instance restarts at the first number of its
+                // definition unless it continues the list.
                 let first = group.start(definition, 0).unwrap_or(1).min(32_767);
                 starts.push((0, first as u16));
             }
             starts.sort_unstable();
             let index = group.add_instance(definition, &starts)?;
-            Ok((true, Some(numbering_path("num", index))))
+            Ok((true, Some(numbering_path(&[("num", index)]))))
         },
     }
 }
@@ -564,8 +579,9 @@ impl Doc {
             return Ok(None);
         };
         if !matches!(node.placement(), None | Some(crate::Placement::End)) {
-            return Err(Error::new(
+            return Err(fail(
                 Code::UnsupportedCapability,
+                None,
                 "DOC lists are appended in the order of their numbers",
             ));
         }

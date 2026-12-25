@@ -42,7 +42,7 @@ pub(crate) mod views;
 pub(crate) mod write;
 
 pub(crate) use edit::integral_distance;
-pub(crate) use edit::numbering::{Target as ListTarget, replay::lists as replay_lists};
+pub(crate) use edit::numbering::{Target as ListTarget, replay};
 pub(crate) use marks_write::section::replay_section;
 pub(crate) use metadata::{Settings, replay_document};
 pub(crate) use nav::Nav;

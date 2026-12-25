@@ -3,7 +3,7 @@
 use super::{Out, Props, SemanticLimits};
 use crate::Key;
 use crate::error::Result;
-use crate::format::doc::replay_lists;
+use crate::format::doc::replay::{self, Element};
 use litchi_doc::parts::numbering::ParagraphListBinding;
 
 #[derive(Default)]
@@ -31,10 +31,12 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
     let mut left = (limits.max_operations()).saturating_sub(out.items.len() + items.len());
     // Leave room for the settings.
     left = left.saturating_sub(2);
-    let mut lists = replay_lists(source, None)?;
+    let mut lists = replay::lists(source, None)?;
     if lists.as_ref().is_some_and(|lists| lists.items.len() > left) {
-        let used = items.iter().map(|(_, number, _)| *number).collect();
-        lists = replay_lists(source, Some(&used))?;
+        let mut used: Vec<_> = items.iter().map(|(_, number, _)| *number).collect();
+        used.sort_unstable();
+        used.dedup();
+        lists = replay::lists(source, Some(&used))?;
     }
     let Some(lists) = lists else {
         return Ok(());
@@ -52,14 +54,15 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
     }
     let added = lists.items.len();
     for (parent, kind, props) in lists.items {
+        let parent = parent.map_or_else(|| "/numbering".to_owned(), definition);
         out.add(&parent, kind, props);
     }
     // The font declaration stays first.
     out.items[1..].rotate_right(added);
     out.doc_font_indices.extend(lists.fonts);
     for (path, number, level) in items {
-        match lists.numbers.get(&number) {
-            Some(&(number, deep)) if deep || level == 0 => out.set(
+        match lists.numbers.get(number as usize - 1) {
+            Some(&Some((number, deep))) if deep || level == 0 => out.set(
                 &path,
                 Props::new()
                     .with(Key::wire("numId"), number)
@@ -69,6 +72,13 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
         }
     }
     if let Some((element, key)) = lists.lost {
+        let element = match element {
+            Element::Instance(index) => format!("/numbering/num[{}]", index + 1),
+            Element::Definition(index) => definition(index),
+            Element::Level(index, level) => {
+                format!("{}/level[{}]", definition(index), level + 1)
+            },
+        };
         super::warn_key(
             out,
             format!("dump skipped parts of DOC numbering, the first `{key}` of `{element}`"),
@@ -81,4 +91,8 @@ pub(in crate::batch::dump) fn emit(out: &mut Out, source: &crate::format::doc::D
         );
     }
     Ok(())
+}
+
+fn definition(index: usize) -> String {
+    format!("/numbering/abstractNum[{}]", index + 1)
 }

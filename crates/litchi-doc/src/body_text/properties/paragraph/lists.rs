@@ -26,7 +26,6 @@ impl ListChanges {
     pub(super) fn new(edit: &Edit) -> Result<Self> {
         Ok(Self {
             stored: edit.editor.list_tables().map_err(|_error| UNAVAILABLE)?,
-            records: None,
             added: Vec::new(),
         })
     }

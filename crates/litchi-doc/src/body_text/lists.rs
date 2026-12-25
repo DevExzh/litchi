@@ -265,7 +265,9 @@ impl ListEdits<'_> {
         let mut record = head;
         record.extend_from_slice(&layout);
         record.extend_from_slice(&format);
-        record.extend((text.len() as u16).to_le_bytes());
+        // The count of units, which is at most 255 here or as stored.
+        let count = u16::try_from(text.len()).map_err(|_error| INVALID)?;
+        record.extend(count.to_le_bytes());
         for unit in text {
             record.extend(unit.to_le_bytes());
         }
@@ -406,17 +408,17 @@ fn number_text(text: &str, level: u8) -> Option<(Vec<u16>, [u8; 9])> {
     let mut count = 0;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
-        let digit = (chars.peek().filter(|_| c == '%'))
-            .and_then(|next| next.to_digit(10))
-            .filter(|digit| *digit != 0);
-        if let Some(digit) = digit {
+        let placeholder = (chars.peek().filter(|_| c == '%'))
+            .and_then(|next| "123456789".find(*next))
+            .and_then(|above| u8::try_from(above).ok());
+        if let Some(above) = placeholder {
             chars.next();
-            if digit > u32::from(level) + 1 || count > usize::from(level) {
+            if above > level || count > usize::from(level) {
                 return None;
             }
             *positions.get_mut(count)? = u8::try_from(units.len() + 1).ok()?;
             count += 1;
-            units.push(digit as u16 - 1);
+            units.push(above.into());
         } else if c <= '\u{8}' {
             return None;
         } else {

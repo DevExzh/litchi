@@ -3,8 +3,8 @@
 use super::{
     FileInformationBlock, Result, RevisionEditor, append_table_block, corrupted, fib_pair, slice,
 };
+use crate::parts::list_names::ListNamesTable;
 use crate::parts::numbering::{ListRecords, ListTables};
-use crate::parts::{list_names::ListNamesTable, list_templates::ListTemplateTable};
 
 const DEFINITIONS: usize = 73;
 const INSTANCES: usize = 74;
@@ -54,17 +54,21 @@ impl RevisionEditor {
             let names = ListNamesTable::try_new(names.clone())?.to_bytes()?;
             append_table_block(&mut self.word, &mut self.table, NAMES, &names)?;
         }
-        let fib = FileInformationBlock::parse(&self.word)?;
-        // The template codes run parallel to the definitions. An empty entry
-        // leaves the level formats to the definition itself.
-        if let Some(table) = ListTemplateTable::parse(&fib, &self.table)?
-            && table.len() < records.definitions.len()
-        {
-            let mut entries = table.entries().to_vec();
-            entries.resize(records.definitions.len(), None);
-            let codes = ListTemplateTable::try_new(entries)?.to_bytes()?;
-            append_table_block(&mut self.word, &mut self.table, TEMPLATES, &codes)?;
+        // The template codes run parallel to the definitions, as a table of
+        // strings ([MS-DOC] 2.9.294). An empty one leaves the level formats
+        // to the definition itself.
+        let (offset, length) = fib_pair(&self.word, TEMPLATES)?;
+        let mut codes = slice(&self.table, offset, length, "SttbRgtplc")?.to_vec();
+        if let Some(count) = codes.get_mut(2..4) {
+            let old = usize::from(u16::from_le_bytes([count[0], count[1]]));
+            let new = records.definitions.len();
+            if old < new {
+                count.copy_from_slice(&(new as u16).to_le_bytes());
+                codes.resize(codes.len() + 2 * (new - old), 0);
+                append_table_block(&mut self.word, &mut self.table, TEMPLATES, &codes)?;
+            }
         }
+        let fib = FileInformationBlock::parse(&self.word)?;
         let tables = ListTables::parse(&fib, &self.table)?;
         if tables.structures().len() != records.definitions.len()
             || tables.overrides().len() != records.instances.len()

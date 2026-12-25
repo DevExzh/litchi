@@ -6,88 +6,88 @@ use crate::error::Result;
 use crate::format::doc::metadata::replay_value;
 use crate::props::{Key, PropValue, Props};
 use crate::transaction::SemanticLimits;
+use litchi_doc::body_text::ListEdits;
 use litchi_doc::parts::numbering::{ListLevel, ListTables, NumberFormat};
-use std::collections::{HashMap, HashSet};
 
 /// Commands that create lists on a document without any.
+#[derive(Default)]
 pub(crate) struct Lists {
-    /// The parent path, the kind and the properties of each new element.
-    pub(crate) items: Vec<(String, ElementKind, Props<'static>)>,
+    /// The definition that is the parent, the kind and the properties of
+    /// each new element.
+    pub(crate) items: Vec<(Option<usize>, ElementKind, Props<'static>)>,
     /// The new number of each instance, and whether it has all levels.
-    pub(crate) numbers: HashMap<u32, (i64, bool)>,
+    pub(crate) numbers: Vec<Option<(i64, bool)>>,
     /// The font records that the levels use.
     pub(crate) fonts: Vec<u16>,
-    /// The first element and key that the commands do not reproduce.
-    pub(crate) lost: Option<(String, &'static str)>,
+    /// The first key that the commands do not reproduce, after its element:
+    /// a number of an instance, or a definition and perhaps its level.
+    pub(crate) lost: Option<(Element, &'static str)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Element {
+    Instance(usize),
+    Definition(usize),
+    Level(usize, u8),
 }
 
 impl Lists {
-    fn lose(&mut self, element: &str, key: &'static str) {
-        self.lost.get_or_insert_with(|| (element.to_owned(), key));
+    fn lose(&mut self, element: Element, key: &'static str) {
+        self.lost.get_or_insert((element, key));
+    }
+
+    /// Try a command on a new document and keep the properties it accepts.
+    fn add(
+        &mut self,
+        group: &mut ListEdits<'_>,
+        element: Element,
+        target: Target,
+        mut props: Props<'static>,
+    ) -> Result<()> {
+        let (parent, kind) = match target {
+            Target::AddLevel(definition) => (Some(definition), ElementKind::Level),
+            Target::AddInstance => (None, ElementKind::Num),
+            _ => (None, ElementKind::AbstractNum),
+        };
+        while let Err(error) = assign(group, target, &props, &SemanticLimits::default()) {
+            let Some(spec) = (target.keys().iter())
+                .find(|spec| Some(spec.name) == error.property_wire() && spec.name != "ilvl")
+            else {
+                return Err(error);
+            };
+            self.lose(element, spec.name);
+            let before = props.len();
+            props.retain(&mut |key, _| key != spec.name);
+            if props.len() == before {
+                return Err(error);
+            }
+        }
+        self.items.push((parent, kind, props));
+        Ok(())
     }
 }
 
 /// The lists of `doc`, or only those with an instance in `used`.
-pub(crate) fn lists(doc: &Doc, used: Option<&HashSet<u32>>) -> Result<Option<Lists>> {
+pub(crate) fn lists(doc: &Doc, used: Option<&[u32]>) -> Result<Option<Lists>> {
     let Some(tables) = doc.parsed().list_tables() else {
         return Ok(None);
     };
-    let mut lists = Lists {
-        items: Vec::new(),
-        numbers: HashMap::new(),
-        fonts: Vec::new(),
-        lost: None,
-    };
-    let instances = || {
-        (tables.overrides().iter())
-            .filter(|instance| used.is_none_or(|used| used.contains(&instance.lfo_id)))
-    };
-    let wanted: Option<HashSet<_>> =
-        used.map(|_| instances().map(|instance| instance.list_id).collect());
+    let mut lists = Lists::default();
+    let skipped = |number: u32| used.is_some_and(|used| !used.contains(&number));
     // Each command is tried on a new document, so that the ones returned
     // hold nothing it refuses.
     let blank = Doc::create(&crate::CreateOptions::default())?;
-    let limits = SemanticLimits::default();
-    let mut edit = blank.native_edit(&limits)?;
+    let mut edit = blank.native_edit(&SemanticLimits::default())?;
     let mut group = edit.lists()?;
-    let mut add = |lists: &mut Lists, element: &str, kind, target, mut props: Props<'static>| {
-        let parent = match target {
-            Target::AddLevel(index) => format!("/numbering/abstractNum[{}]", index + 1),
-            _ => "/numbering".to_owned(),
-        };
-        loop {
-            let error = match assign(&mut group, target, &props, &limits) {
-                Ok(_) => break,
-                Err(error) => error,
-            };
-            let refused = (props.iter())
-                .find(|(key, _)| error.property_wire() == Some(key.as_str()))
-                .and_then(|(key, _)| (target.keys().iter()).find(|spec| spec.name == key.as_str()));
-            let Some(spec) = refused.filter(|spec| spec.name != "ilvl") else {
-                return Err(error);
-            };
-            lists.lose(element, spec.name);
-            props.retain(&mut |key, _| key != spec.name);
-        }
-        lists.items.push((parent, kind, props));
-        Ok(())
-    };
-    let mut definitions = HashMap::new();
+    // The source and the new index of each definition.
+    let mut definitions = Vec::new();
     for (index, structure) in tables.structures().iter().enumerate() {
-        if wanted
-            .as_ref()
-            .is_some_and(|ids| !ids.contains(&structure.list_id))
-        {
-            lists.lose(
-                &format!("/numbering/abstractNum[{}]", index + 1),
-                "abstractNum",
-            );
+        let element = Element::Definition(index);
+        let mut users =
+            (tables.overrides().iter()).filter(|instance| instance.list_id == structure.list_id);
+        if used.is_some() && users.all(|instance| skipped(instance.lfo_id)) {
+            lists.lose(element, "abstractNum");
             continue;
-        }
-        let element = format!("/numbering/abstractNum[{}]", index + 1);
-        let new = definitions.len();
-        if definitions.contains_key(&structure.list_id) {
-            lists.lose(&element, "id");
         }
         let bullet = structure.level(0).is_some_and(ListLevel::is_bullet);
         let mut props = Props::new();
@@ -101,64 +101,47 @@ pub(crate) fn lists(doc: &Doc, used: Option<&HashSet<u32>>) -> Result<Option<Lis
                 props.push(Key::wire(key), replay_value(value));
             }
         }
-        add(
-            &mut lists,
-            &element,
-            ElementKind::AbstractNum,
-            Target::AddDefinition,
-            props,
-        )?;
-        if (tables.metadata().definition(index))
-            .is_some_and(|d| d.style_links.iter().any(Option::is_some))
-        {
-            lists.lose(&element, "styleLink");
+        let new = definitions.len();
+        lists.add(&mut group, element, Target::AddDefinition, props)?;
+        definitions.push(index);
+        let metadata = tables.metadata().definition(index);
+        if metadata.is_some_and(|list| list.style_links.iter().any(Option::is_some)) {
+            lists.lose(element, "styleLink");
         }
-        definitions.insert(structure.list_id, (new, !structure.is_simple));
         for level in &structure.levels {
-            let Some(props) = level_props(doc, tables, index, level, bullet, &mut lists) else {
-                continue;
-            };
-            let element = format!("{element}/level[{}]", level.level + 1);
-            add(
-                &mut lists,
-                &element,
-                ElementKind::Level,
-                Target::AddLevel(new),
-                props,
-            )?;
+            if let Some(props) = level_props(doc, tables, index, level, bullet, &mut lists) {
+                let element = Element::Level(index, level.level);
+                lists.add(&mut group, element, Target::AddLevel(new), props)?;
+            }
         }
     }
-    for instance in instances() {
-        let index = instance.lfo_id as usize - 1;
-        let element = format!("/numbering/num[{}]", instance.lfo_id);
-        let Some(&(definition, deep)) = definitions.get(&instance.list_id) else {
-            lists.lose(&element, "abstractNumId");
+    let mut number = 0;
+    for (index, instance) in tables.overrides().iter().enumerate() {
+        let element = Element::Instance(index);
+        // The first definition with an identifier is the one it names.
+        let definition = (definitions.iter())
+            .position(|&source| tables.structures()[source].list_id == instance.list_id);
+        let Some(definition) = definition.filter(|_| !skipped(instance.lfo_id)) else {
+            lists.lose(element, "abstractNumId");
+            lists.numbers.push(None);
             continue;
         };
         let mut props = Props::new().with(Key::wire("abstractNumId"), definition as i64);
-        let mut continues = true;
-        for change in &instance.level_overrides {
-            if change.format.is_some() {
-                lists.lose(&element, "level");
-            }
-            if let Some(value) = parts::num_value(doc, index, 2 + usize::from(change.level)) {
-                continues &= change.level != 0;
-                let key = spec::NUM_READ[2 + usize::from(change.level)].name;
-                props.push(Key::wire(key), replay_value(value));
+        for (at, key) in spec::NUM_READ.iter().enumerate().skip(2) {
+            if let Some(value) = parts::num_value(doc, index, at) {
+                props.push(Key::wire(key.name), replay_value(value));
             }
         }
-        if continues {
+        if props.get(Key::wire("startOverride.0")).is_none() {
             props.push(Key::wire("continue"), true);
         }
-        let number = lists.numbers.len() as i64 + 1;
-        add(
-            &mut lists,
-            &element,
-            ElementKind::Num,
-            Target::AddInstance,
-            props,
-        )?;
-        lists.numbers.insert(instance.lfo_id, (number, deep));
+        if (instance.level_overrides.iter()).any(|change| change.format.is_some()) {
+            lists.lose(element, "level");
+        }
+        lists.add(&mut group, element, Target::AddInstance, props)?;
+        number += 1;
+        let deep = !tables.structures()[definitions[definition]].is_simple;
+        lists.numbers.push(Some((number, deep)));
     }
     Ok(Some(lists))
 }
@@ -173,12 +156,6 @@ fn level_props(
     lists: &mut Lists,
 ) -> Option<Props<'static>> {
     let metadata = tables.metadata().level(definition, level.level)?;
-    let element = || {
-        format!(
-            "/numbering/abstractNum[{definition}]/level[{}]",
-            level.level
-        )
-    };
     let depth = i64::from(level.level);
     let view = parts::LevelView::of(doc, definition, level.level);
     let mut props = Props::new();
@@ -190,7 +167,7 @@ fn level_props(
     let (fonts, left, lost) =
         other_formatting(&metadata.paragraph_properties, &metadata.number_properties);
     if let Some(key) = lost {
-        lists.lose(&element(), key);
+        lists.lose(Element::Level(definition, level.level), key);
     }
     lists.fonts.extend(fonts);
     let plain = format!("%{}.", depth + 1);
