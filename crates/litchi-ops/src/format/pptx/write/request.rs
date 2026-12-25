@@ -235,7 +235,7 @@ impl Request {
             if kind == Kind::Connector && key.eq_ignore_ascii_case("text") {
                 return Err(error(
                     Code::UnsupportedProperty,
-                    "PresentationML connectors have no text body",
+                    "PowerPoint shows no text on a connector; put a text box beside it",
                 )
                 .with_property_wire(name.as_str()));
             }
