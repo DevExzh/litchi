@@ -290,6 +290,8 @@ fn later_formats_that_exceed_the_replay_history_warn_and_the_rest_replays() {
 fn every_property_of_a_slide_and_a_placeholder_is_dumped_or_named() {
     const DERIVED: &str = "";
     let placeholder: &[(&str, &str)] = &[
+        // A new placeholder gets its own.
+        ("id", DERIVED),
         ("name", "Foo"),
         ("alt", "Hello"),
         // It follows from the layout.
