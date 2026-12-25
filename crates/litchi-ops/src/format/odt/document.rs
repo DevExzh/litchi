@@ -12,7 +12,7 @@ use crate::value::{Length, LengthContext, LengthSpec, Tokens, ValueType};
 use litchi_odt::page_layout::{Geometry, Property as P};
 
 static ORIENTATION: Tokens = Tokens::new("orientation", &["portrait", "landscape"], &[]);
-static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
+pub(super) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 static NUMBERS: Tokens = Tokens::new(
     "page format",
     &[

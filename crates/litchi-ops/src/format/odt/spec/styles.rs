@@ -7,7 +7,7 @@ static POSITION: Tokens = Tokens::new(
     &["baseline", "superscript", "subscript"],
     &[],
 );
-static UNDERLINE: Tokens = Tokens::new(
+pub(super) static UNDERLINE: Tokens = Tokens::new(
     "underline",
     &["none", "single"],
     &[("false", 0), ("true", 1)],
