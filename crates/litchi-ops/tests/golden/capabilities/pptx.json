@@ -1280,6 +1280,48 @@
           "set": true,
           "get": true
         },
+        "textFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline.width": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "textWarp": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "opacity": {
           "type": "number",
           "add": true,
@@ -1335,6 +1377,54 @@
           "get": true
         },
         "reflection": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bevel": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bevelBottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "depth": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "lighting": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "material": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "image": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fillRect": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "srcRect": {
           "type": "string",
           "add": true,
           "set": true,
@@ -1531,96 +1621,6 @@
           "add": false,
           "set": true,
           "get": false
-        },
-        "bevel": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "bevelBottom": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "depth": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "fillRect": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "image": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "lighting": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "material": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "srcRect": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "subscript": {
-          "add": true,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "superscript": {
-          "add": true,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "textFill": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.color": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.width": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textWarp": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
         }
       },
       "predicates": {
@@ -2145,6 +2145,48 @@
           "set": true,
           "get": true
         },
+        "textFill": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textOutline.color": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "textOutline.width": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "textWarp": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "opacity": {
           "type": "number",
           "add": false,
@@ -2200,6 +2242,54 @@
           "get": true
         },
         "reflection": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bevel": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bevelBottom": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "depth": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "lighting": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "material": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "image": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "fillRect": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "srcRect": {
           "type": "string",
           "add": false,
           "set": true,
@@ -2402,96 +2492,6 @@
           "add": true,
           "set": true,
           "get": false
-        },
-        "bevel": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "bevelBottom": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "depth": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "fillRect": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "image": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "lighting": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "material": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "srcRect": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "subscript": {
-          "add": false,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "superscript": {
-          "add": false,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "textFill": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.color": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.width": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textWarp": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
         }
       },
       "predicates": {
@@ -2674,23 +2674,23 @@
           "set": true,
           "get": true
         },
+        "shadow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "glow": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
           "set": true,
           "get": false
-        },
-        "glow": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "shadow": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
         }
       },
       "predicates": {
@@ -3271,6 +3271,24 @@
           "set": true,
           "get": true
         },
+        "opacity": {
+          "type": "number",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bevel": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "image": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": false,
@@ -3377,53 +3395,35 @@
           "set": true,
           "get": false
         },
-        "bevel": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "image": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "opacity": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "number"
-        },
-        "subscript": {
-          "add": false,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "superscript": {
-          "add": false,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
         "textOutline": {
+          "type": "string",
           "add": false,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
         },
         "textOutline.color": {
+          "type": "string",
           "add": false,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
         },
         "textOutline.width": {
+          "type": "string",
           "add": false,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -5508,35 +5508,35 @@
           "set": true,
           "get": false
         },
-        "subscript": {
-          "add": true,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
-        "superscript": {
-          "add": true,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
         "textOutline": {
+          "type": "string",
           "add": true,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
         },
         "textOutline.color": {
+          "type": "string",
           "add": true,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
         },
         "textOutline.width": {
+          "type": "string",
           "add": true,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
+        },
+        "superscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "subscript": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -5684,6 +5684,30 @@
           "get": true
         },
         "lang": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textFill": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline.color": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "textOutline.width": {
           "type": "string",
           "add": true,
           "set": true,
@@ -5893,41 +5917,17 @@
           "set": true,
           "get": false
         },
-        "subscript": {
-          "add": true,
-          "get": false,
-          "set": true,
-          "type": "bool"
-        },
         "superscript": {
+          "type": "bool",
           "add": true,
-          "get": false,
           "set": true,
-          "type": "bool"
+          "get": false
         },
-        "textFill": {
+        "subscript": {
+          "type": "bool",
           "add": true,
-          "get": true,
           "set": true,
-          "type": "string"
-        },
-        "textOutline": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.color": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "textOutline.width": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
+          "get": false
         }
       },
       "predicates": {
@@ -5992,20 +5992,20 @@
           "get": true
         },
         "direction": {
-          "add": true,
-          "get": false,
-          "set": true,
           "type": "enum",
           "values": [
             "ltr",
             "rtl"
-          ]
+          ],
+          "add": true,
+          "set": true,
+          "get": false
         },
         "lang": {
+          "type": "string",
           "add": true,
-          "get": false,
           "set": true,
-          "type": "string"
+          "get": false
         }
       },
       "predicates": {
@@ -6188,6 +6188,24 @@
           "set": true,
           "get": true
         },
+        "volume": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6199,24 +6217,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "autoPlay": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "loop": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "volume": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "number"
         }
       },
       "predicates": {
@@ -6321,6 +6321,24 @@
           "set": true,
           "get": true
         },
+        "volume": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6332,24 +6350,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "autoPlay": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "loop": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "volume": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "number"
         }
       },
       "predicates": {
@@ -6454,6 +6454,24 @@
           "set": true,
           "get": true
         },
+        "volume": {
+          "type": "number",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "autoPlay": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "loop": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "src": {
           "type": "string",
           "add": true,
@@ -6465,24 +6483,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "autoPlay": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "loop": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "bool"
-        },
-        "volume": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "number"
         }
       },
       "predicates": {
@@ -8009,10 +8009,10 @@
     {
       "subject": "property",
       "element": "slide",
+      "key": "notes",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "the slide's notes live in another part; read /slide[N]/notes",
-      "key": "notes"
+      "reason": "the slide's notes live in another part; read /slide[N]/notes"
     },
     {
       "subject": "property",
