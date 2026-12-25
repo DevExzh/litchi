@@ -414,7 +414,7 @@ impl Edit {
             }
             remove.extend_from_slice(value.opcodes());
         }
-        if values.is_empty() {
+        if values.is_empty() && requested_style.is_none() {
             return Err(Error::Refused(Refusal::InvalidProperty));
         }
         let body = &before[2..];

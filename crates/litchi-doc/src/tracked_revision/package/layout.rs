@@ -56,7 +56,7 @@ impl RevisionEditor {
         }))
     }
 
-    fn crosses_section(&self, start: u32, end: u32) -> bool {
+    pub(crate) fn crosses_section(&self, start: u32, end: u32) -> bool {
         self.cp_tables.iter().any(|table| {
             table.index == super::PLCFSED && table.cps.iter().any(|&cp| start < cp && cp < end)
         })
