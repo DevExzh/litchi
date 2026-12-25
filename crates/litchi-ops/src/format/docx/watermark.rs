@@ -14,6 +14,10 @@ use litchi_docx::{
     header_footer::Role,
 };
 
+/// The picture of a watermark that has one; the inner value is missing when
+/// its part cannot be found.
+type Picture = Option<Option<std::sync::Arc<Vec<u8>>>>;
+
 const fn key(name: &'static str, index: u8) -> Entry<u8> {
     let mut spec = PropSpec::new(
         name,
@@ -297,32 +301,37 @@ impl Docx {
         edit.commit(self)
     }
 
-    /// The first watermark, and whether another header has a different one.
-    pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
-        let mut first: Option<(WatermarkShape, _)> = None;
-        let (mut next, mut others) = (0, false);
-        while !others && let Some((mut mark, index, part)) = find(self, next)? {
-            next = index + 1;
-            // Each header names its own relationship to the picture.
-            let picture = match (mark.image_id.take(), self.owner()) {
-                (None, _) => None,
-                (Some(id), owner) => {
-                    // Every dump has the owning package by now.
-                    let package = match owner {
-                        DocxOwner::Eager(package) => package.clone(),
-                        DocxOwner::Source(package) => self.promoted(package)?,
-                    };
-                    Some(package.related_part_payload(Some(part), &id)?)
-                },
-            };
-            match &first {
-                None => first = Some((mark, picture)),
-                Some((held, held_picture)) => others = mark != *held || picture != *held_picture,
-            }
-        }
-        let Some((mark, picture)) = first else {
+    /// The next watermark from story `next` on, with its picture in place of
+    /// the relationship, which each header names on its own.
+    #[inline(never)]
+    fn next_watermark(&self, next: &mut usize) -> Result<Option<(WatermarkShape, Picture)>> {
+        let Some((mut mark, index, part)) = find(self, *next)? else {
             return Ok(None);
         };
+        *next = index + 1;
+        let Some(id) = mark.image_id.take() else {
+            return Ok(Some((mark, None)));
+        };
+        // Every dump has the owning package by now.
+        let package = match self.owner() {
+            DocxOwner::Eager(package) => package.clone(),
+            DocxOwner::Source(package) => self.promoted(package)?,
+        };
+        let picture = package.related_part_payload(Some(part), &id)?;
+        Ok(Some((mark, Some(picture))))
+    }
+
+    /// The first watermark, and whether another header has a different one.
+    pub(crate) fn dump_watermark(&self) -> Result<Option<(Props<'static>, bool)>> {
+        let mut next = 0;
+        let Some(first) = self.next_watermark(&mut next)? else {
+            return Ok(None);
+        };
+        let mut others = false;
+        while !others && let Some(other) = self.next_watermark(&mut next)? {
+            others = other != first;
+        }
+        let (mark, picture) = first;
         let is_picture = picture.is_some();
         let mut props = Props::new();
         for (i, spec) in PROPS.iter().enumerate() {

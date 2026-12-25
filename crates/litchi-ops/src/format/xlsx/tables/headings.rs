@@ -7,15 +7,25 @@
 use super::{Cell, Error, Result, SemanticLimits, part_edit_options, unsupported, xlsx};
 use litchi_xlsx::Cell as Stored;
 
-/// The text a header cell shows; empty for a cell without content.
-pub(super) fn shown(grid: &xlsx::Worksheet, at: Cell, date_1904: bool) -> Result<String> {
+/// The text a header cell shows, empty for a cell without content. For a
+/// formula, also whether it has a calculated value.
+pub(super) fn shown(
+    grid: &xlsx::Worksheet,
+    at: Cell,
+    date_1904: bool,
+) -> Result<(String, Option<bool>)> {
     let Some(cell) = grid.cell(at)?.stored() else {
-        return Ok(String::new());
+        return Ok((String::new(), None));
+    };
+    let formula = match cell {
+        Stored::Formula(formula) => Some(formula.cached().is_some()),
+        _ => None,
     };
     let format = grid.style(at)?.map(|s| s.format()).transpose()?;
     let code = crate::view::sheet::display::xlsx(format.as_ref());
     let value = crate::format::xlsx::sheet::cached_value(cell, code, date_1904);
-    Ok(litchi_sheet::number_format::display(&value, code, date_1904).to_string())
+    let text = litchi_sheet::number_format::display(&value, code, date_1904).to_string();
+    Ok((text, formula))
 }
 
 /// Make the header cells and the column names of a table agree. `returned`
@@ -41,11 +51,7 @@ pub(in crate::format::xlsx) fn follow(
     for (offset, column) in (0..).zip(&table.columns) {
         let at =
             Cell::at(start.row().get(), start.column().get() + offset).map_err(|_| missing())?;
-        let text = shown(&grid, at, date_1904)?;
-        let formula = match grid.cell(at)?.stored() {
-            Some(Stored::Formula(formula)) => Some(formula.cached().is_some()),
-            _ => None,
-        };
+        let (text, formula) = shown(&grid, at, date_1904)?;
         let name = if returned {
             let name = column.heading();
             if formula.is_some() || !text.is_empty() && text != name {

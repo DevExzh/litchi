@@ -223,7 +223,7 @@ impl Xlsx {
                 .map_err(|_| invalid(range_key, "invalid table range"))?;
             let title = match next_field(&mut titles) {
                 Some(s) => s.to_owned(),
-                None if flags[8] => headings::shown(&grid, at, date_1904)?,
+                None if flags[8] => headings::shown(&grid, at, date_1904)?.0,
                 None => String::new(),
             };
             let function = match next_field(&mut functions).map(str::trim) {
