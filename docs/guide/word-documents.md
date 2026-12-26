@@ -467,8 +467,11 @@ With a header, `marginTop` measures the distance from the page edge to
 the header. Without a header it measures the distance to the body text.
 Use `marginHeader` when a header is active and `marginFooter` when a footer
 is active. These are the same distances as `marginTop` and `marginBottom`
-respectively. Set each distance once. When an offset needs a region height
-for Word and none is present, the edit supplies a 24 pt minimum.
+respectively. Set each distance once. Changing an offset adjusts the
+region’s minimum height to keep the body margin in place. If no height
+is specified, the calculation uses Writer’s 0.5 cm default. Word needs
+an explicit height to recognize the offset. Content that no longer fits
+can push the body farther from the edge.
 
 In Writer, `mirrorMargins` enables facing pages and `marginGutter` sets the
 binding offset within the page margin. Word ignores these two ODT settings.

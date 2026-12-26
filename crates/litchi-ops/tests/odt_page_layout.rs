@@ -495,7 +495,7 @@ fn offsets_preserve_explicit_heights_and_nested_columns() {
     let xml = std::str::from_utf8(&bytes).unwrap();
     assert!(xml.contains(r#"<s:columns f:column-count="2"/>"#));
     assert!(xml.contains(
-        r#"<s:header-style><s:header-footer-properties f:min-height="24pt"/></s:header-style>"#
+        r#"<s:header-style><s:header-footer-properties f:min-height="14.15pt"/></s:header-style>"#
     ));
     assert!(xml.contains(
         r#"<s:footer-style><s:header-footer-properties f:min-height="30pt"/></s:footer-style>"#
@@ -529,4 +529,60 @@ fn invalid_region_height_does_not_hide_unrelated_page_edits() {
         .unwrap();
     assert_eq!(prop(edited.file(), "pageWidth").as_deref(), Some("20cm"));
     assert_eq!(prop(edited.file(), "marginTop").as_deref(), Some("24pt"));
+}
+
+#[test]
+fn offset_edits_keep_region_and_body_boundaries() {
+    for (styles, expected) in [
+        ("", ["26.15pt", "20.15pt"]),
+        (
+            r#"<s:header-style><s:header-footer-properties f:min-height="0.5in"/></s:header-style><s:footer-style><s:header-footer-properties f:min-height="42pt"/></s:footer-style>"#,
+            ["48pt", "48pt"],
+        ),
+    ] {
+        let file = flat(&format!(
+            r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-top="36pt" f:margin-bottom="30pt"/>{styles}</s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:header><t:p>Header</t:p></s:header><s:footer><t:p>Footer</t:p></s:footer></s:master-page></o:master-styles>"#
+        ));
+        let same = file
+            .set(
+                "/",
+                Props::from_wire([("marginHeader", "36pt"), ("marginFooter", "30pt")]),
+            )
+            .unwrap();
+        let same_bytes = same.to_bytes().unwrap();
+        if styles.is_empty() {
+            assert_eq!(
+                std::str::from_utf8(&same_bytes)
+                    .unwrap()
+                    .matches(r#"f:min-height="14.15pt""#)
+                    .count(),
+                2
+            );
+        } else {
+            assert_eq!(same_bytes, file.to_bytes().unwrap());
+        }
+        let mut changes = [("marginHeader", "24pt"), ("marginFooter", "24pt")];
+        for _ in 0..2 {
+            changes.reverse();
+            let saved = file.set("/", Props::from_wire(changes)).unwrap();
+            let bytes = saved.to_bytes().unwrap();
+            let xml = std::str::from_utf8(&bytes).unwrap();
+            for (kind, h) in ["header", "footer"].iter().zip(expected) {
+                assert!(
+                    xml.contains(&format!(
+                        r#"<s:{kind}-style><s:header-footer-properties f:min-height="{h}""#
+                    )),
+                    "{xml}"
+                );
+            }
+            assert_eq!(
+                saved
+                    .set("/", Props::from_wire(changes))
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                bytes
+            );
+        }
+    }
 }
