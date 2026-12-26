@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - XLS users can read and query pivot table sources, fields, filters, aggregates, layouts, totals and styles, and remove a standalone range-backed pivot with its result cells and cache. Dumps and conversions warn when they omit pivot tables.
+- RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
 - XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
@@ -531,6 +532,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The CLI is smaller because compound file readers, Office Open XML writers and OpenDocument writers share more compiled code.
 - **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`, and `litchi_xls::sheet_features::edit::FormatRule` has the new variant `ComparedIconSet`. Add these cases to exhaustive matches.
 - `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.

@@ -1550,11 +1550,11 @@
       "element": "header",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1567,7 +1567,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1579,8 +1579,102 @@
             "even",
             "odd"
           ],
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "right",
+            "center",
+            "justify"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "color": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "color"
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "add": true,
           "set": false,
+          "get": false
+        },
+        "font": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "italic": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "size": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "font-size"
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double",
+            "dotted",
+            "dashed",
+            "dashDot",
+            "dashDotDot",
+            "words",
+            "thick",
+            "wave",
+            "hairline",
+            "thickDotted",
+            "thickDashed",
+            "thickDashDot",
+            "thickDashDotDot",
+            "thickLongDash",
+            "longDash",
+            "heavyWave",
+            "doubleWave"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -1597,11 +1691,11 @@
       "element": "footer",
       "parent": "document",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -1614,7 +1708,7 @@
       "properties": {
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -1626,8 +1720,102 @@
             "even",
             "odd"
           ],
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "right",
+            "center",
+            "justify"
+          ],
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "color": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "color"
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "field": {
+          "type": "enum",
+          "values": [
+            "page",
+            "numpages",
+            "date",
+            "author",
+            "title",
+            "time",
+            "filename"
+          ],
+          "add": true,
           "set": false,
+          "get": false
+        },
+        "font": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "italic": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "size": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "font-size"
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double",
+            "dotted",
+            "dashed",
+            "dashDot",
+            "dashDotDot",
+            "words",
+            "thick",
+            "wave",
+            "hairline",
+            "thickDotted",
+            "thickDashed",
+            "thickDashDot",
+            "thickDashDotDot",
+            "thickLongDash",
+            "longDash",
+            "heavyWave",
+            "doubleWave"
+          ],
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -1648,7 +1836,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1666,6 +1854,85 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "right",
+            "center",
+            "justify"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bold": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "color": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "color"
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "italic": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "size": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "font-size"
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double",
+            "dotted",
+            "dashed",
+            "dashDot",
+            "dashDotDot",
+            "words",
+            "thick",
+            "wave",
+            "hairline",
+            "thickDotted",
+            "thickDashed",
+            "thickDashDot",
+            "thickDashDotDot",
+            "thickLongDash",
+            "longDash",
+            "heavyWave",
+            "doubleWave"
+          ],
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -1686,7 +1953,7 @@
         "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -1704,6 +1971,85 @@
           "type": "int",
           "add": false,
           "set": false,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "right",
+            "center",
+            "justify"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bold": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "color": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "color"
+        },
+        "direction": {
+          "type": "enum",
+          "values": [
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "font": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "italic": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "size": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "font-size"
+        },
+        "underline": {
+          "type": "enum",
+          "values": [
+            "none",
+            "single",
+            "double",
+            "dotted",
+            "dashed",
+            "dashDot",
+            "dashDotDot",
+            "words",
+            "thick",
+            "wave",
+            "hairline",
+            "thickDotted",
+            "thickDashed",
+            "thickDashDot",
+            "thickDashDotDot",
+            "thickLongDash",
+            "longDash",
+            "heavyWave",
+            "doubleWave"
+          ],
+          "add": false,
+          "set": true,
           "get": true
         }
       },
@@ -3326,15 +3672,6 @@
     },
     {
       "subject": "operation",
-      "verb": "get",
-      "element": "run",
-      "context": "header-footer-runs",
-      "code": "unsupported_capability",
-      "followUp": "RTF rich run preservation",
-      "reason": "header/footer paragraphs expose text only; their character runs are not projected"
-    },
-    {
-      "subject": "operation",
       "verb": "set",
       "element": "cell",
       "context": "native-source-closure",
@@ -3358,16 +3695,7 @@
       "context": "native-source-closure",
       "code": "unsupported_capability",
       "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "header/footer text is spliced per paragraph; a multi-paragraph story is set through `/header[N]/p[M]`, and stories with drawings, fields or page-number events are refused"
-    },
-    {
-      "subject": "operation",
-      "verb": "add",
-      "element": "header",
-      "context": "native-story-lifecycle",
-      "code": "unsupported_capability",
-      "followUp": "follow-up: native RTF story lifecycle editor",
-      "reason": "the native RTF editor cannot create or remove header/footer stories"
+      "reason": "text of a header or footer with several paragraphs is set through `/header[N]/p[M]`; tables and bookmarks cannot be added there"
     },
     {
       "subject": "operation",
@@ -3470,17 +3798,17 @@
     },
     {
       "subject": "view",
+      "mode": "forms",
       "code": "unsupported_capability",
       "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides",
-      "mode": "forms"
+      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",
+      "mode": "html",
       "code": "unsupported_capability",
       "followUp": "rendering is out of scope",
-      "reason": "visual rendering is outside the unified layer",
-      "mode": "html"
+      "reason": "visual rendering is outside the unified layer"
     },
     {
       "subject": "view",
