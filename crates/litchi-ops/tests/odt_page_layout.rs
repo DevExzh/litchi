@@ -604,3 +604,32 @@ fn offsets_account_for_missing_page_margins() {
         assert!(xml.contains(&format!(r#"f:min-height="{h}""#)), "{xml}");
     }
 }
+
+#[test]
+fn invalid_stored_offset_names_only_the_unavailable_region() {
+    for (key, side, region) in [
+        ("marginHEADER", "top", "header"),
+        ("marginFOOTER", "bottom", "footer"),
+    ] {
+        for value in ["bad", "5%", "10000000000pt"] {
+            let file = flat(&format!(
+                r#"<o:automatic-styles><s:page-layout s:name="P"><s:page-layout-properties f:margin-{side}="{value}"/></s:page-layout></o:automatic-styles><o:master-styles><s:master-page s:name="M" s:page-layout-name="P"><s:{region}><t:p>Text</t:p></s:{region}></s:master-page></o:master-styles>"#
+            ));
+            let mut pair = [(key, "24pt"), ("pageWidth", "20cm")];
+            for _ in 0..2 {
+                pair.reverse();
+                let props = Props::from_wire(pair);
+                let error = file.set("/", props.clone()).unwrap_err();
+                assert_eq!(error.code(), Code::UnsupportedProperty);
+                assert_eq!(error.property_wire(), Some(key));
+                let result = file
+                    .batch_with(
+                        &[set_root(props)],
+                        &Options::new().unsupported(Unsupported::Warn),
+                    )
+                    .unwrap();
+                assert_eq!(prop(result.file(), "pageWidth").as_deref(), Some("20cm"));
+            }
+        }
+    }
+}

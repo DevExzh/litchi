@@ -371,6 +371,22 @@ impl<'a> Geometry<'a> {
         self.additional
     }
 
+    pub(crate) fn twips(raw: &str) -> litchi_core::Result<f64> {
+        use litchi_odf_common::value::{LengthUnit, parse_length};
+        let length = parse_length(raw)?;
+        let n = if length.unit() == LengthUnit::Pixel {
+            length.value() * 15.
+        } else {
+            length.to_inches()?.value() * 1440.
+        };
+        if n.abs() > i32::MAX as f64 {
+            return Err(litchi_core::Error::InvalidFormat(
+                "ODT region distance is out of range".into(),
+            ));
+        }
+        Ok(n.round())
+    }
+
     fn region_available(&self, i: usize) -> bool {
         let [style, properties] = self.region_styles[i];
         let bound = |tag: &str, local: &str| {
@@ -379,13 +395,16 @@ impl<'a> Geometry<'a> {
                 && !tag.contains("xmlns:")
         };
         self.regions[i]
+            && self
+                .get([Property::Top, Property::Bottom][i])
+                .is_none_or(|v| Self::twips(&v).is_ok())
             && style.is_none_or(|tag| bound(tag, ["header-style", "footer-style"][i]))
             && properties.is_none_or(|tag| {
                 // Word can save a signed minimum height when the body margin
                 // lies inside the header or footer distance.
                 bound(tag, "header-footer-properties")
                     && attribute(tag, &self.prefixes, Ns::Fo, "min-height")
-                        .is_none_or(|s| litchi_odf_common::value::parse_length(&s).is_ok())
+                        .is_none_or(|s| Self::twips(&s).is_ok())
             })
     }
 

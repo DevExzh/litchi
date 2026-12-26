@@ -29,13 +29,17 @@ pub(super) fn update(
         }
         // Writer gives an unspecified region 0.5 cm (283 twips).
         let old = properties.and_then(|tag| xml::attribute(tag, p, Ns::Fo, "min-height"));
-        let height = old.as_deref().map(twips).transpose()?.unwrap_or(283.);
-        let new = twips(distance)?;
+        let height = old
+            .as_deref()
+            .map(Geometry::twips)
+            .transpose()?
+            .unwrap_or(283.);
+        let new = Geometry::twips(distance)?;
         // Writer starts a page with 2 cm margins when no side or shorthand is present.
         let previous = page
             .get(side)
             .as_deref()
-            .map(twips)
+            .map(Geometry::twips)
             .transpose()?
             .unwrap_or(1134.);
         let remaining = height + previous - new;
@@ -82,18 +86,4 @@ pub(super) fn update(
         });
     }
     Ok(insert)
-}
-
-fn twips(raw: &str) -> Result<f64> {
-    use litchi_odf_common::value::{LengthUnit, parse_length};
-    let length = parse_length(raw)?;
-    let n = if length.unit() == LengthUnit::Pixel {
-        length.value() * 15.
-    } else {
-        length.to_inches()?.value() * 1440.
-    };
-    if n.abs() > i32::MAX as f64 {
-        return Err(invalid("ODT region distance is out of range"));
-    }
-    Ok(n.round())
 }
