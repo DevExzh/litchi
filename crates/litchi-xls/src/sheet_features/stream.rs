@@ -192,13 +192,51 @@ pub(super) fn chart_sheet_end(stream: &[u8], start: usize) -> Result<usize> {
 /// Validate the complete framing without retaining the cell table. Leave
 /// missing Dimensions and any drawing to the normal worksheet parser.
 pub(super) fn has_no_drawings(stream: &[u8], start: usize) -> Result<bool> {
+    let mut at = begin(stream, start)?;
     let mut dimensions = false;
     let mut drawing = false;
-    visit_substream(stream, start, |record| {
-        dimensions |= record.kind == DIMENSIONS;
-        drawing |= record.kind == MSO_DRAWING;
-    })?;
-    Ok(dimensions && !drawing)
+    loop {
+        let (kind, end) = header(stream, at)?;
+        match kind {
+            DIMENSIONS => dimensions = true,
+            MSO_DRAWING => drawing = true,
+            EOF => return Ok(dimensions && !drawing),
+            BOF => {
+                at = embedded_end(stream, end)?;
+                continue;
+            },
+            _ => {},
+        }
+        at = end;
+    }
+}
+
+fn begin(stream: &[u8], start: usize) -> Result<usize> {
+    let (kind, end) = header(stream, start)?;
+    if kind != BOF {
+        return Err(Error::InvalidData(
+            "a substream does not start with BOF".into(),
+        ));
+    }
+    Ok(end)
+}
+
+fn embedded_end(stream: &[u8], mut at: usize) -> Result<usize> {
+    let mut depth = 1usize;
+    loop {
+        let (kind, end) = header(stream, at)?;
+        match kind {
+            BOF => depth += 1,
+            EOF => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(end);
+                }
+            },
+            _ => {},
+        }
+        at = end;
+    }
 }
 
 pub(super) fn visit_substream(
@@ -222,35 +260,19 @@ fn walk_substream(
         Some(callback) => callback(record),
         None => records.push(record),
     };
-    let (kind, end) = header(stream, start)?;
-    if kind != BOF {
-        return Err(Error::InvalidData(
-            "a substream does not start with BOF".into(),
-        ));
-    }
-    visit(Raw { kind, start, end });
+    let end = begin(stream, start)?;
+    visit(Raw {
+        kind: BOF,
+        start,
+        end,
+    });
     let mut at = end;
     loop {
         let (kind, end) = header(stream, at)?;
         if kind == BOF {
             // Skip the embedded substream as one unit.
             let first = at;
-            let mut depth = 0_usize;
-            let mut cursor = at;
-            let last_end = loop {
-                let (kind, end) = header(stream, cursor)?;
-                match kind {
-                    BOF => depth += 1,
-                    EOF => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break end;
-                        }
-                    },
-                    _ => {},
-                }
-                cursor = end;
-            };
+            let last_end = embedded_end(stream, end)?;
             visit(Raw {
                 kind: BOF,
                 start: first,
