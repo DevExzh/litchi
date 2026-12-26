@@ -125,3 +125,19 @@ fn damaged_svg_falls_back_before_publication() {
     props[&key] = json!("PHN2Zz4=");
     refuses(props, &key, "SVG");
 }
+
+#[test]
+fn fields_and_foreign_xml_cannot_bypass_relationship_checks() {
+    for inner in [
+        r#"<w:fldSimple w:instr="HYPERLINK &quot;file:///doc.docx&quot;"/>"#,
+        r#"<w:r><w:instrText>INCLUDE</w:instrText><w:instrText>TEXT x</w:instrText></w:r>"#,
+        r#"<x:script xmlns:x="urn:no"/>"#,
+        r#"<w:bookmarkStart w:id="1" w:name="A"/><w:bookmarkStart w:id="1" w:name="B"/>"#,
+    ] {
+        refuses(
+            json!({"block/1":format!("<w:p {NS}>{inner}</w:p>")}),
+            "block/1",
+            "XML",
+        );
+    }
+}

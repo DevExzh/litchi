@@ -60,13 +60,27 @@ impl<'a> Graph<'a> {
     pub(super) fn scan(&mut self, key: &'a str, owner: &str, kind: &str, xml: &str) -> Result<()> {
         let bad = || error(key, "invalid XML story reference");
         let mut reader = quick_xml::reader::NsReader::from_str(xml);
+        let mut instruction = false;
+        let mut first = true;
         let mut entries = 0;
         let mut depth = 0usize;
         loop {
             let event = reader.read_event().map_err(|_| bad())?;
             let tag = match &event {
                 Event::Start(t) | Event::Empty(t) => t,
+                Event::Text(text) if instruction && first => {
+                    let code = std::str::from_utf8(text).map_err(|_| bad())?.trim();
+                    if !code.is_empty() {
+                        if !field(code) {
+                            return Err(bad());
+                        }
+                        first = false;
+                    }
+                    continue;
+                },
+                Event::GeneralRef(_) | Event::CData(_) if instruction && first => return Err(bad()),
                 Event::End(_) => {
+                    instruction = false;
                     depth -= 1;
                     continue;
                 },
@@ -79,6 +93,11 @@ impl<'a> Graph<'a> {
             };
             let word = uri.as_ref() == WORD.as_bytes();
             let name = local.as_ref();
+            if !word && !drawing(uri.as_ref()) {
+                return Err(bad());
+            }
+            instruction = word && name == b"instrText" && matches!(event, Event::Start(_));
+            let mut bookmark = None;
             let mut rid = None;
             let mut id = None;
             let mut separator = false;
@@ -111,6 +130,13 @@ impl<'a> Graph<'a> {
                                 b"separator" | b"continuationSeparator" | b"continuationNotice"
                             )
                         },
+                        b"instr" if !field(std::str::from_utf8(&a.value).map_err(|_| bad())?) => {
+                            return Err(bad());
+                        },
+                        b"fldCharType" if a.value.as_ref() == b"begin" => first = true,
+                        b"name" if name == b"bookmarkStart" => {
+                            bookmark = Some(String::from_utf8_lossy(&a.value).to_lowercase())
+                        },
                         b"anchor" => anchor = !a.value.is_empty(),
                         _ => {},
                     }
@@ -121,13 +147,23 @@ impl<'a> Graph<'a> {
                 }
             }
             if word {
+                if name == b"bookmarkStart" {
+                    for name in [
+                        format!("bookmark/{owner}/{}", id.ok_or_else(bad)?),
+                        format!("name/{owner}/{}", bookmark.ok_or_else(bad)?),
+                    ] {
+                        if self.0.insert(name, (key, DEFINED | USED)).is_some() {
+                            return Err(bad());
+                        }
+                    }
+                }
                 let note = match name {
                     b"footnote" | b"footnoteReference" => Some("footnotes"),
                     b"endnote" | b"endnoteReference" => Some("endnotes"),
                     b"comment" | b"commentReference" | b"commentRangeStart"
                     | b"commentRangeEnd" => Some("comments"),
                     b"headerReference" | b"footerReference" | b"hyperlink"
-                        if rid.is_none() && !anchor =>
+                        if rid.is_none() && !(name == b"hyperlink" && anchor) =>
                     {
                         return Err(bad());
                     },
@@ -184,5 +220,44 @@ impl<'a> Graph<'a> {
             return Err(error(key, "unused story part"));
         }
         Ok(())
+    }
+}
+
+fn drawing(uri: &[u8]) -> bool {
+    matches!(
+        uri,
+        VML | OFFICE
+            | b"urn:schemas-microsoft-com:office:word"
+            | b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+            | b"http://schemas.openxmlformats.org/officeDocument/2006/math"
+    ) || uri.starts_with(b"http://schemas.openxmlformats.org/drawingml/2006/")
+        || uri.starts_with(b"http://purl.oclc.org/ooxml/drawingml/")
+        || uri.starts_with(b"http://schemas.microsoft.com/office/word/")
+        || uri.starts_with(b"http://schemas.microsoft.com/office/drawing/")
+}
+
+// External links have explicit, checked relationship targets. Field codes
+// are limited to document data and formatting, never file or macro calls.
+fn field(code: &str) -> bool {
+    let Some(word) = code.split_whitespace().next() else {
+        return false;
+    };
+    match crate::format::field_code::field_word(word) {
+        Some("HYPERLINK") => false,
+        Some(_) => true,
+        None => matches!(
+            word.to_ascii_uppercase().as_str(),
+            "TOC"
+                | "LISTNUM"
+                | "CITATION"
+                | "BIBLIOGRAPHY"
+                | "FORMTEXT"
+                | "FORMCHECKBOX"
+                | "FORMDROPDOWN"
+                | "XE"
+                | "MERGEREC"
+                | "MERGESEQ"
+                | "="
+        ),
     }
 }
