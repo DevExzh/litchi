@@ -23,6 +23,10 @@ fn refused(message: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedTarget, "group_drawings", message)
 }
 
+fn unplaced(message: &'static str) -> Error {
+    Error::refused(RefusalKind::UnsupportedTarget, "place_drawing", message)
+}
+
 /// The native IDs of `shapes`.
 fn ids<'a>(shapes: &mut dyn Iterator<Item = Shape<'a>>) -> Vec<Option<u32>> {
     shapes.map(|shape| shape.id()).collect()
@@ -187,15 +191,19 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob();
         let limits = self.semantic_limits().shape();
         let scene = Scene::read(xml, limits)?;
-        let at = position(&scene, id).ok_or_else(|| refused("no drawing has the ID alone"))?;
+        let at = position(&scene, id)
+            .ok_or_else(|| unplaced("the ID does not name exactly one drawing of the slide"))?;
         let shape = scene.shape(at)?;
         let bounds = shape
             .bounds()
-            .ok_or_else(|| refused("the drawing has no position and size of its own"))?;
+            .ok_or_else(|| unplaced("the drawing has no position and size of its own"))?;
         let old = [bounds.x(), bounds.y(), bounds.width(), bounds.height()];
         let to: [i64; 4] = std::array::from_fn(|i| axes[i].unwrap_or(old[i]));
         let span = ranges(&scene, xml, &[at])?.remove(0);
-        let element = reframed(&xml[span.clone()], to)?;
+        let element = reframed(&xml[span.clone()], to).map_err(|e| match e.refusal() {
+            Some(reason) => unplaced(reason.reason()),
+            None => e,
+        })?;
         if element == xml[span.clone()] {
             return Ok(false);
         }

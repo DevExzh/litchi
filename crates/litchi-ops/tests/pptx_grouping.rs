@@ -2,6 +2,7 @@
 #![cfg(feature = "pptx")]
 
 use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
 use litchi_ops::{
     BatchItem, BatchMode, Code, File, ItemResult, Key, NewNode, OpenOptions, Props, SourceMode,
 };
@@ -396,4 +397,135 @@ fn a_batch_uses_the_paths_after_each_change_and_can_be_undone() {
         let error = file.batch(&bad, BatchMode::Atomic).unwrap_err();
         assert_eq!(error.item(), Some(6));
     }
+}
+
+#[test]
+fn a_new_group_takes_frame_keys_in_any_letter_case() {
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/slide[1]".into());
+    item.kind = Some("group".into());
+    item.props = Some(props(&[
+        ("Shapes", "1,2"),
+        ("NAME", "Pair"),
+        ("Alt", "Two boxes"),
+        ("X", "3in"),
+        ("Width", "6in"),
+        ("Rotation", "45"),
+        ("FlipH", "true"),
+        ("Fill", "FF0000"),
+    ]));
+    for file in owners(&deck()) {
+        // Only the fill is a key that a group does not have.
+        let error = file.apply(&item).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("Fill"));
+        let added = file.apply_with(&item, &warn).unwrap();
+        let skipped: Vec<_> = added.value().warnings.iter().collect();
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].property_wire(), Some("Fill"));
+        assert_eq!(
+            read(
+                added.file(),
+                "/slide[1]/group[1]",
+                "name alt x width rotation flipH"
+            ),
+            "Pair Two boxes 7.62cm 15.24cm 45 true"
+        );
+    }
+}
+
+/// PowerPoint's own Ungroup decides by the angle on the slide, which one
+/// flip turns the other way round, whether a member lies on its side.
+#[test]
+fn a_flipped_member_at_an_odd_eighth_of_a_turn_takes_the_scale_of_powerpoint() {
+    const UPRIGHT: &str = "2.54cm 2.54cm";
+    const SIDEWAYS: &str = "5.08cm 1.27cm";
+    let flips = [
+        ("false", "false"),
+        ("true", "false"),
+        ("false", "true"),
+        ("true", "true"),
+    ];
+    for (angle, plain, mirrored) in [
+        ("45", SIDEWAYS, UPRIGHT),
+        ("135", UPRIGHT, SIDEWAYS),
+        ("225", SIDEWAYS, UPRIGHT),
+        ("315", UPRIGHT, SIDEWAYS),
+    ] {
+        let mut file = litchi_ops::open_bytes(deck()).unwrap();
+        for (n, (h, v)) in flips.iter().enumerate() {
+            file = file
+                .set(
+                    format!("/slide[1]/shape[{}]", n + 1).as_str(),
+                    props(&[("rotation", angle), ("flipH", h), ("flipV", v)]),
+                )
+                .unwrap();
+        }
+        file = file
+            .add("/slide[1]", node("group", &[("shapes", "1,2,3,4")]))
+            .unwrap()
+            .file;
+        // Half as wide, as high as before.
+        let bytes = edit_slide(&file.to_bytes().unwrap(), |xml| {
+            let at = xml.rfind("<p:grpSpPr").unwrap();
+            let from = at + xml[at..].find("cx=\"").unwrap() + 4;
+            let to = from + xml[from..].find('"').unwrap();
+            let width: i64 = xml[from..to].parse().unwrap();
+            format!("{}{}{}", &xml[..from], width / 2, &xml[to..])
+        });
+        for file in owners(&bytes) {
+            let back = file
+                .set("/slide[1]/group[1]", props(&[("ungroup", "true")]))
+                .unwrap();
+            for (n, expected) in [plain, mirrored, mirrored, plain].iter().enumerate() {
+                let path = format!("/slide[1]/shape[{}]", n + 1);
+                assert_eq!(
+                    &read(&back, &path, "width height"),
+                    expected,
+                    "{angle} {:?}",
+                    flips[n]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_group_whose_box_leaves_the_coordinate_range_is_refused() {
+    // The box of a rotated member at the edge of the range lies outside it.
+    let bytes = edit_slide(&deck(), |xml| {
+        let xml = xml.replacen(
+            "<a:off x=\"914400\" y=\"914400\"/>",
+            "<a:off x=\"914400\" y=\"-27273042316900\"/>",
+            1,
+        );
+        assert!(xml.contains("-27273042316900"));
+        xml.replacen(
+            "<a:xfrm><a:off x=\"914400\"",
+            "<a:xfrm rot=\"5400000\"><a:off x=\"914400\"",
+            1,
+        )
+    });
+    for file in owners(&bytes) {
+        let result = file.add("/slide[1]", node("group", &[("shapes", "1,2")]));
+        let error = result.map(|added| added.path.to_string()).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.property_wire(), Some("shapes"));
+        assert!(error.to_string().contains("range"), "{error}");
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+    }
+}
+
+/// `bytes` with another XML of the first slide.
+fn edit_slide(bytes: &[u8], edit: impl FnOnce(&str) -> String) -> Vec<u8> {
+    let mut package = litchi_opc::OpcPackage::from_bytes(bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = edit(std::str::from_utf8(part.blob()).unwrap());
+    part.set_blob(xml.into_bytes());
+    let mut bytes = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut bytes)).unwrap();
+    bytes
 }
