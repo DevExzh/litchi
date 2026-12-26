@@ -472,3 +472,32 @@ fn formatting_without_a_place_in_the_model_is_named() {
         ]
     );
 }
+
+#[test]
+fn only_nil_switches_a_cell_line_off() {
+    let body = r#"<w:tbl><w:tblPr><w:tblBorders><w:top w:val="none"/></w:tblBorders></w:tblPr><w:tr><w:tc><w:tcPr><w:tcBorders><w:top w:val="nil"/><w:bottom w:val="none"/></w:tcBorders></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:p/>"#;
+    let package = with_part(
+        &sample(),
+        "/word/document.xml",
+        format!("<w:document {NAMESPACE}><w:body>{body}</w:body></w:document>"),
+    );
+    let (document, _) = read(&package).unwrap();
+    let Block::Table(table) = &document.body[0] else {
+        panic!("a table")
+    };
+    let off = |line: Option<Border>| line.map(|line| line.style == BorderStyle::None);
+    assert_eq!(off(table.props.borders.top), Some(true));
+    let lines = table.rows[0].cells[0].props.borders;
+    assert_eq!((off(lines.top), off(lines.bottom)), (Some(true), None));
+
+    let package = write(&document).unwrap().package;
+    let part = package
+        .opc_package()
+        .get_part(&litchi_opc::PackURI::new("/word/document.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    assert!(
+        xml.contains(r#"<w:tcBorders><w:top w:val="nil"/></w:tcBorders>"#),
+        "{xml}"
+    );
+}

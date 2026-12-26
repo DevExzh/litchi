@@ -406,13 +406,19 @@ fn table_borders(node: Option<Node<'_>>) -> TableBorders {
     let Some(node) = node else {
         return TableBorders::default();
     };
+    // Word keeps the line of the table where a cell states `none`; only
+    // `nil` switches it off.
+    let cell = node.name() == "tcBorders";
+    let line = |line: Option<Node<'_>>| {
+        border(line.filter(|line| !(cell && line.attr("val") == Some("none"))))
+    };
     TableBorders {
-        top: border(node.child("top")),
-        left: border(node.child("left").or_else(|| node.child("start"))),
-        bottom: border(node.child("bottom")),
-        right: border(node.child("right").or_else(|| node.child("end"))),
-        inside_horizontal: border(node.child("insideH")),
-        inside_vertical: border(node.child("insideV")),
+        top: line(node.child("top")),
+        left: line(node.child("left").or_else(|| node.child("start"))),
+        bottom: line(node.child("bottom")),
+        right: line(node.child("right").or_else(|| node.child("end"))),
+        inside_horizontal: line(node.child("insideH")),
+        inside_vertical: line(node.child("insideV")),
     }
 }
 
