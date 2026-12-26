@@ -265,10 +265,17 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
     }
     let [a, b, x, y] = fields;
     let center = [x.unwrap_or(50) as u8, y.unwrap_or(50) as u8];
-    if (matches!(style, Geometry::Linear | Geometry::Axial) && center != [50, 50])
-        || (style == Geometry::Radial && a.unwrap_or(0) != 0)
-    {
-        return Err(unsupported());
+    if matches!(style, Geometry::Linear | Geometry::Axial) && center != [50, 50] {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "linear and axial gradients have no movable center",
+        ));
+    }
+    if style == Geometry::Radial && a.unwrap_or(0) != 0 {
+        return Err(Error::new(
+            Code::UnsupportedProperty,
+            "radial gradients have no rotation angle",
+        ));
     }
     Ok(Fill::Gradient {
         style,

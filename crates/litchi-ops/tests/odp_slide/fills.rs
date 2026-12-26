@@ -375,3 +375,18 @@ fn focused_gradients_start_at_the_first_color() {
         }
     }
 }
+
+#[test]
+fn unsupported_gradient_geometry_names_the_wrong_parameter() {
+    let [file, _] = presentations(&source());
+    for (v, word) in [
+        ("radial;FF0000;0000FF;30", "angle"),
+        ("linear;FF0000;0000FF;0;cx=20", "center"),
+        ("axial;FF0000;0000FF;30;cy=20", "center"),
+    ] {
+        let err = file.set(A, props! {Key::wire("GrAdient")=>v}).unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some("GrAdient"));
+        assert!(err.to_string().contains(word), "{err}");
+    }
+}
