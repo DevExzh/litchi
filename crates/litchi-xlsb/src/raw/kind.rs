@@ -662,6 +662,7 @@ pub const BEGIN_SX_TUPLE_SET_DATA: Kind = Kind(1031);
 pub const END_SX_TUPLE_SET_DATA: Kind = Kind(1032);
 pub const BEGIN_SX_TUPLE_SET_ROW: Kind = Kind(1033);
 pub const END_SX_TUPLE_SET_ROW: Kind = Kind(1034);
+pub const SXVD14: Kind = Kind(1061);
 pub const BEGIN_SX_VIEW14: Kind = Kind(1062);
 pub const END_SX_VIEW14: Kind = Kind(1063);
 pub const BEGIN_SX_VIEW16: Kind = Kind(1064);

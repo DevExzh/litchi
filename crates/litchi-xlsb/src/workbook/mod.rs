@@ -9,6 +9,7 @@ mod codec;
 mod features;
 mod model;
 mod package;
+mod pivots;
 mod source;
 
 #[cfg(test)]

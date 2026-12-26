@@ -1013,7 +1013,7 @@ impl Workbook {
                     ));
                 }
                 let part = self.package.get_part(&relationship.target_partname()?)?;
-                let view = Self::parse_pivot_view(part.blob(), sheet_index, self.raw_limits)?;
+                let view = Self::parse_pivot_view(part.blob(), sheet_index, self.raw_limits, None)?;
                 if !pivot_cache_ids
                     .iter()
                     .any(|(cache_id, _)| *cache_id == view.cache_id())

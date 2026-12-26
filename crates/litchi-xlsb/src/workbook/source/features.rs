@@ -155,9 +155,48 @@ impl SourceBackedWorksheet {
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             "application/vnd.ms-excel.pivotTable",
             |bytes, limits| {
-                crate::Workbook::parse_pivot_view(bytes, self.metadata().workbook_position, limits)
+                crate::Workbook::parse_pivot_view(
+                    bytes,
+                    self.metadata().workbook_position,
+                    limits,
+                    None,
+                )
             },
         )
+    }
+
+    /// Whether this sheet links to any pivot table, without opening the view.
+    pub fn has_pivot_tables(&self) -> bool {
+        self.metadata().has_pivots
+    }
+
+    /// Reports on this worksheet, with cache headings but without saved data rows.
+    pub fn pivot_reports(&self) -> Result<Vec<litchi_sheet::pivot::Report>> {
+        use super::super::pivots;
+        self.fenced(|| {
+            if !self.has_pivot_tables() {
+                return Ok(Vec::new());
+            }
+            let package = &self.inner.package;
+            let sheet = package.part(self.physical_partname()?)?;
+            let mut reports = Vec::new();
+            for uri in pivots::tables(sheet.rels())? {
+                let part = package.part(&uri)?;
+                require_content_type(&part, "application/vnd.ms-excel.pivotTable")?;
+                let cache = pivots::cache(part.rels())
+                    .and_then(|uri| package.part(&uri).ok())
+                    .filter(|p| p.content_type() == pivots::CACHE_TYPE)
+                    .map(|p| p.data())
+                    .transpose()?;
+                reports.push(pivots::read(
+                    part.data()?.as_bytes(),
+                    cache.as_ref().map(|d| d.as_bytes()),
+                    &self.metadata().name,
+                    self.inner.raw_limits,
+                )?);
+            }
+            Ok(reports)
+        })
     }
 
     /// Slicers owned by one worksheet, in relationship and record order.

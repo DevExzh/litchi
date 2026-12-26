@@ -1,0 +1,350 @@
+//! Resolve worksheet pivot views and just the headings of their linked caches.
+//! The (potentially much larger) cache records and sheet cells are not needed.
+
+use super::Workbook;
+use crate::package::error::{Error, Result};
+use crate::package::pivot::PivotCacheWorksheetSource;
+use crate::raw::{Cursor, Limits, Record, kind};
+use litchi_opc::{PackURI, Relationships, constants::relationship_type as rt};
+use litchi_sheet::pivot::{
+    Layout, PivotAxis, PivotDataField, PivotFieldRole, PivotValueFunction as Function, Report,
+    SortType,
+};
+
+pub(super) const CACHE_TYPE: &str = "application/vnd.ms-excel.pivotCacheDefinition";
+
+pub(super) fn tables(rels: &Relationships) -> Result<Vec<PackURI>> {
+    super::features::related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
+}
+
+pub(super) fn cache(rels: &Relationships) -> Option<PackURI> {
+    let mut links = rels.iter().filter(|r| {
+        matches!(
+            r.reltype(),
+            rt::PIVOT_CACHE_DEFINITION | rt::STRICT_PIVOT_CACHE_DEFINITION
+        )
+    });
+    let link = links.next()?;
+    if link.is_external() || links.next().is_some() {
+        return None;
+    }
+    link.target_partname().ok()
+}
+
+impl Workbook {
+    /// Reports on one worksheet, in worksheet relationship order.
+    pub fn pivot_reports(&self, sheet: usize) -> Result<Vec<Report>> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        let name = self.sheet_tabs[sheet].name();
+        let mut reports = Vec::new();
+        for uri in tables(self.package.get_part(&uri)?.rels())? {
+            let part = self.package.get_part(&uri)?;
+            let definition = cache(part.rels())
+                .and_then(|uri| self.package.get_part(&uri).ok())
+                .filter(|p| p.content_type() == CACHE_TYPE);
+            reports.push(read(
+                part.blob(),
+                definition.map(|p| p.blob()),
+                name,
+                self.raw_limits,
+            )?);
+        }
+        Ok(reports)
+    }
+}
+
+struct Field {
+    subtotal: bool,
+    blank: bool,
+    axis: bool,
+    collapsed: bool,
+    sort: Option<SortType>,
+}
+
+/// Optional annotation of the normal formula binding pass.
+#[derive(Default)]
+pub(super) struct Details {
+    report: Report,
+    fields: Vec<Field>,
+    rows: Vec<u32>,
+    columns: Vec<u32>,
+    pages: Vec<u32>,
+    data: Vec<(u32, Function, Option<String>)>,
+}
+
+pub(super) fn read(
+    bytes: &[u8],
+    cache: Option<&[u8]>,
+    sheet: &str,
+    limits: Limits,
+) -> Result<Report> {
+    let mut details = Details::default();
+    let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
+    let mut r = details.report;
+    let t = &mut r.table;
+    t.sheet_name = sheet.to_owned();
+    t.name = view.name().to_owned();
+    t.cache_id = view.cache_id();
+    if let Some(rect) = view.location() {
+        t.location_ref = rect.a1();
+    }
+    let s = &mut r.settings;
+    s.name = Some(t.name.clone());
+    if let Some((refresh, source, names)) =
+        cache.and_then(|bytes| crate::package::pivot::headings(bytes, limits).ok())
+    {
+        r.refresh_on_load = Some(refresh);
+        if names.len() == details.fields.len() {
+            t.field_names = names;
+        }
+        if let Some(PivotCacheWorksheetSource {
+            named_range,
+            sheet_name,
+            range,
+            external_rel_id: None,
+            ..
+        }) = source
+        {
+            t.source_name = named_range;
+            t.source_sheet = sheet_name;
+            t.source_ref = range.and_then(|a| {
+                let rect = litchi_sheet::Rect::at(
+                    a.first_row.try_into().ok()?,
+                    a.first_column.try_into().ok()?,
+                    u32::try_from(a.last_row).ok()? + 1,
+                    u32::try_from(a.last_column).ok()? + 1,
+                )
+                .ok()?;
+                Some(rect.a1())
+            });
+        }
+    }
+    let row = details.rows.first();
+    let outer = row.or_else(|| details.columns.first());
+    for (i, f) in details.fields.into_iter().enumerate() {
+        if !f.axis {
+            continue;
+        }
+        let name = &t.field_names[i];
+        if let Some(sort) = f.sort {
+            r.sorted_fields.push((name.clone(), sort));
+        }
+        if f.collapsed {
+            r.collapsed_fields.push(name.clone());
+        }
+        if row.is_some_and(|&x| x as usize == i) {
+            s.blank_rows = Some(f.blank);
+        }
+        if outer.is_some_and(|&x| x as usize == i) {
+            s.subtotals = Some(f.subtotal);
+        }
+    }
+    // One heading may be referenced many times. Bound expanded labels separately
+    // from the part size so repeated references cannot multiply a long string.
+    let mut remaining = 32 * 1024 * 1024usize;
+    let mut name = |index: u32| -> Result<String> {
+        let Some(text) = t.field_names.get(index as usize) else {
+            return Ok(format!("Field{index}"));
+        };
+        remaining = remaining
+            .checked_sub(text.len())
+            .ok_or(Error::InvalidFormat(
+                "PivotTable field labels exceed the report budget",
+            ))?;
+        Ok(text.clone())
+    };
+    for (indexes, axis, roles) in [
+        (details.rows, PivotAxis::Row, &mut t.row_fields),
+        (details.columns, PivotAxis::Column, &mut t.column_fields),
+        (details.pages, PivotAxis::Filter, &mut t.filter_fields),
+    ] {
+        for (index, position) in indexes.into_iter().zip(0..) {
+            roles.push(PivotFieldRole {
+                field_name: name(index)?,
+                axis,
+                position,
+            });
+        }
+    }
+    for (index, function, display_name) in details.data {
+        t.data_fields.push(PivotDataField {
+            field_name: name(index)?,
+            function,
+            display_name,
+        });
+    }
+    Ok(r)
+}
+
+impl Details {
+    pub(super) fn observe(&mut self, record: Record<'_>, limits: Limits) -> Result<()> {
+        use Function::*;
+        static FUNCTIONS: &[Function] = &[
+            Sum, Count, Average, Max, Min, Product, CountNums, StdDev, StdDevP, Var, VarP,
+        ];
+        let mut c = Cursor::new(record.payload(), "PivotTable", limits);
+        let r = &mut self.report;
+        match record.kind() {
+            kind::BEGIN_SX_VIEW => {
+                let b = c.read_bytes(32)?;
+                let s = &mut r.settings;
+                s.row_grand_totals = Some(b[5] & 32 != 0);
+                s.col_grand_totals = Some(b[5] & 64 != 0);
+                s.layout = Some(if b[8] & 16 == 0 {
+                    Layout::Classic
+                } else if b[8] & 1 != 0 {
+                    Layout::Compact
+                } else if b[8] & 2 != 0 {
+                    Layout::Outline
+                } else {
+                    Layout::Tabular
+                });
+                r.data_on_rows = b[12] == 1;
+                let units = c.read_u32()?;
+                c.skip((units as usize).saturating_mul(2))?;
+                if b[6] & 8 != 0 {
+                    r.data_caption = c.read_wide_string()?;
+                }
+                if b[6] & 16 != 0 {
+                    s.grand_total_caption = Some(c.read_wide_string()?);
+                }
+            },
+            kind::TABLE_STYLE_CLIENT => {
+                let b = c.read_u16()?;
+                let s = &mut r.settings.style;
+                s.show_last_column = Some(b & 2 != 0);
+                s.show_row_stripes = Some(b & 4 != 0);
+                s.show_col_stripes = Some(b & 8 != 0);
+                s.show_row_headers = Some(b & 16 != 0);
+                s.show_col_headers = Some(b & 32 != 0);
+                s.name = c.read_nullable_wide_string()?;
+            },
+            kind::BEGIN_SXVD => {
+                let b = c.read_bytes(20)?;
+                let axis = b[0] & 3 != 0;
+                r.axis_as_data_field |= axis && b[0] & 8 != 0;
+                // Excel writes fAscendSort for ascending order.
+                let sort = (b[9] & 16 != 0).then_some(if b[9] & 32 != 0 {
+                    SortType::Ascending
+                } else {
+                    SortType::Descending
+                });
+                let names = &mut r.table.field_names;
+                names.push(if b[3] & 32 != 0 {
+                    c.read_wide_string()?
+                } else {
+                    format!("Field{}", names.len())
+                });
+                self.fields.push(Field {
+                    axis,
+                    subtotal: b[1] & 1 != 0,
+                    blank: b[8] & 128 != 0,
+                    collapsed: false,
+                    sort,
+                });
+            },
+            kind::BEGIN_SXVI => {
+                if let Some(field) = self.fields.last_mut() {
+                    field.collapsed |= c.read_bytes(2)?[1] & 2 != 0;
+                }
+            },
+            kind::SXVD14 => {
+                if self.fields.last().is_some_and(|f| f.axis) {
+                    c.skip(4)?;
+                    r.repeat_labels |= c.read_bool32()?;
+                }
+            },
+            kind::BEGIN_ISXVD_RWS | kind::BEGIN_ISXVD_COLS => {
+                let (axis, fields) = if record.kind() == kind::BEGIN_ISXVD_RWS {
+                    (PivotAxis::Row, &mut self.rows)
+                } else {
+                    (PivotAxis::Column, &mut self.columns)
+                };
+                let count = c.read_u32()?;
+                if count as usize > c.remaining() / 4 || fields.len() + count as usize > 16_385 {
+                    return Err(Error::InvalidFormat("invalid PivotTable axis field count"));
+                }
+                for i in 0..count {
+                    match c.read_u32()? {
+                        0xffff_fffe => r.table.data_layout = Some((axis, i as usize)),
+                        index => fields.push(index),
+                    }
+                }
+            },
+            kind::BEGIN_SXPI => self.pages.push(c.read_u32()?),
+            kind::BEGIN_SXDI => {
+                let index = c.read_u32()?;
+                let function = FUNCTIONS
+                    .get(c.read_u32()? as usize)
+                    .copied()
+                    .unwrap_or(Custom);
+                c.skip(12)?;
+                let id = c.read_u32()?;
+                r.number_formats
+                    .push((id != 0 && id != u32::MAX).then_some(id));
+                let display = if c.read_bool8()? {
+                    Some(c.read_wide_string()?)
+                } else {
+                    None
+                };
+                self.data.push((index, function, display));
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::Encoder;
+
+    #[test]
+    fn axis_order_captions_and_measure_formats_survive_without_a_cache() {
+        let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+        let mut view = vec![0; 32];
+        view[5] = 32;
+        view[6] = 24;
+        view[8] = 18;
+        view[12] = 1;
+        let mut names = Encoder::new(&mut view, Limits::DEFAULT);
+        for text in ["Orders", "Amounts", "All"] {
+            names.write_wide_string(text).unwrap();
+        }
+        out.write_record(kind::BEGIN_SX_VIEW, &view).unwrap();
+        for index in 0..2 {
+            let mut field = [0; 20];
+            field[0] = 1;
+            field[1] = index;
+            field[8] = 128;
+            field[9] = 16;
+            out.write_record(kind::BEGIN_SXVD, &field).unwrap();
+            out.write_record(kind::BEGIN_SXVI, &[0, 2, 0, 0, 0, 0, 0])
+                .unwrap();
+            out.write_record(kind::END_SXVI, &[]).unwrap();
+            out.write_record(kind::END_SXVD, &[]).unwrap();
+        }
+        let mut rows = Vec::new();
+        for index in [3i32, 1, -2, 0] {
+            rows.extend_from_slice(&index.to_le_bytes());
+        }
+        out.write_record(kind::BEGIN_ISXVD_RWS, &rows).unwrap();
+        let mut measure = [0; 25];
+        measure[4] = 6;
+        measure[20] = 14;
+        out.write_record(kind::BEGIN_SXDI, &measure).unwrap();
+        out.write_record(kind::END_SX_VIEW, &[]).unwrap();
+        let report = read(&out.finish(), None, "Sales", Limits::DEFAULT).unwrap();
+        assert_eq!(report.settings.layout, Some(Layout::Outline));
+        assert_eq!(report.settings.grand_total_caption.as_deref(), Some("All"));
+        assert_eq!(report.settings.subtotals, Some(true));
+        assert_eq!(report.settings.blank_rows, Some(true));
+        assert_eq!(report.table.row_fields[0].field_name, "Field1");
+        assert_eq!(report.table.data_layout, Some((PivotAxis::Row, 1)));
+        assert_eq!(report.collapsed_fields, ["Field0", "Field1"]);
+        assert_eq!(report.sorted_fields[0].1, SortType::Descending);
+        assert_eq!(report.table.data_fields[0].function, Function::CountNums);
+        assert_eq!(report.number_formats, [Some(14)]);
+    }
+}

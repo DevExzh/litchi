@@ -433,30 +433,13 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                 })
                 .collect()
         },
-        Kind::PivotTable => {
-            let tables = match handle {
-                SheetHandle::Source { sheet, .. } => sheet.pivot_views()?,
-                SheetHandle::Eager { .. } => handle
-                    .eager()?
-                    .pivot_views()
-                    .iter()
-                    .filter(|v| {
-                        Some(v.sheet_index()) == handle.worksheet_position().map(|p| p.get())
-                    })
-                    .cloned()
-                    .collect(),
-            };
-            tables
-                .into_iter()
-                .map(|view| {
-                    Data::Object(Object::Pivot {
-                        name: view.name().to_owned(),
-                        cache: view.cache_id(),
-                        range: view.location().map(|rect| rect.a1()),
-                    })
-                })
-                .collect()
-        },
+        Kind::PivotTable => match handle {
+            SheetHandle::Source { sheet, .. } => sheet.pivot_reports()?,
+            SheetHandle::Eager { .. } => handle.eager()?.pivot_reports(handle.position().get())?,
+        }
+        .into_iter()
+        .map(|report| Data::Object(Object::Pivot(Arc::new(report))))
+        .collect(),
         Kind::Slicer => {
             let views = match handle {
                 SheetHandle::Source { sheet, .. } => sheet.slicer_views()?,

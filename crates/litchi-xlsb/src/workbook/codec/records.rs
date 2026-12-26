@@ -465,10 +465,14 @@ impl Workbook {
         data: &[u8],
         sheet_index: usize,
         raw_limits: crate::raw::Limits,
+        mut details: Option<&mut crate::workbook::pivots::Details>,
     ) -> Result<View> {
         let mut view: Option<View> = None;
         for record in Records::new(data, raw_limits) {
             let record = record?;
+            if let Some(report) = details.as_deref_mut() {
+                report.observe(record, raw_limits)?;
+            }
             if record.kind() == kind::BEGIN_SX_LOCATION {
                 let parent = view
                     .as_mut()

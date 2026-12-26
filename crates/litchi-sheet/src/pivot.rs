@@ -47,7 +47,7 @@ pub struct PivotDataField {
     pub display_name: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct PivotTable {
     pub name: String,
     /// External source workbook URI, when the cache is linked to another workbook.
@@ -157,7 +157,7 @@ pub struct Settings {
 }
 
 /// A pivot view with display settings and cache-backed field names.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Report {
     pub table: PivotTable,
     pub settings: Settings,
