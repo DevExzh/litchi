@@ -180,3 +180,28 @@ fn missing_styles_warns_on_the_label_key_and_keeps_the_indent() {
         }
     }
 }
+fn replay(file: &File) -> File {
+    blank()
+        .batch(file.dump().unwrap().items(), BatchMode::Atomic)
+        .unwrap()
+        .file()
+        .clone()
+}
+
+#[test]
+fn definition_names_share_the_dump_budget() {
+    for n in [255, 256, 8192] {
+        let name = "x".repeat(n);
+        let f = blank()
+            .add(
+                "/numbering",
+                NewNode::wire("abstractNum").prop(Key::wire("name"), name.clone()),
+            )
+            .unwrap()
+            .file;
+        assert_eq!(
+            prop(&replay(&f), "/numbering/abstractNum[2]", "name"),
+            Some(name)
+        );
+    }
+}

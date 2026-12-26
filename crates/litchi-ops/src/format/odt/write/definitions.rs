@@ -152,9 +152,14 @@ impl super::Node<'_> {
             if let Some(name) = list
                 .display_name()
                 .or_else(|| list.name())
-                .filter(|n| !n.trim().is_empty() && n.len() < 256)
+                .filter(|n| !n.trim().is_empty())
             {
-                props.push(key("name"), name.into_owned());
+                if let Some(rest) = left.checked_sub(64 + name.len()) {
+                    left = rest;
+                    props.push(key("name"), name.into_owned());
+                } else {
+                    skipped = true;
+                }
             }
             for (i, level) in list.levels().enumerate() {
                 if usize::from(level.level()) != i + 1
