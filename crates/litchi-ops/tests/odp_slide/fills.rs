@@ -390,3 +390,27 @@ fn unsupported_gradient_geometry_names_the_wrong_parameter() {
         assert!(err.to_string().contains(word), "{err}");
     }
 }
+
+#[test]
+fn clearing_inherited_paint_overrides_only_the_matching_mode() {
+    for (key, mode) in [
+        ("gradient", "gradient"),
+        ("pattern", "hatch"),
+        ("image", "bitmap"),
+    ] {
+        let parent=format!(r#"<style:style style:family="graphic" style:name="Parent"><style:graphic-properties d:fill="{mode}" d:fill-{key}-name="Shared"/></style:style>"#).replace("fill-pattern","fill-hatch");
+        let input=source().replace("</office:styles>",&format!("{parent}</office:styles>"))
+            .replace(r##"style:family="graphic"><style:graphic-properties d:fill="gradient" d:fill-gradient-name="Shared" d:opacity="60%" d:shadow="hidden"/></style:style>"##,r#"style:family="graphic" style:parent-style-name="Parent"/>"#);
+        for file in presentations(&input) {
+            let other = if key == "image" { "pattern" } else { "image" };
+            let same = file.set(A, Props::from_wire([(other, "none")])).unwrap();
+            assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+            let next = file.set(A, Props::from_wire([(key, "none")])).unwrap();
+            check(&next, A, "fill", "none");
+            assert!(xml(&next).contains(r#"<d:frame d:style-name="Paint">"#));
+            assert!(styles(&next).contains(&parent));
+            let again = next.set(A, Props::from_wire([(key, "none")])).unwrap();
+            assert_eq!(again.to_bytes().unwrap(), next.to_bytes().unwrap());
+        }
+    }
+}

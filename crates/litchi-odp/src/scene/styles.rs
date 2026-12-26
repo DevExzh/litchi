@@ -17,6 +17,7 @@ pub(super) use text::StyleChanges;
 pub use text::{Strike, TextAttribute, TextProperties, TextPropertyUpdate};
 
 use litchi_core::{Error, Result};
+use litchi_odf_common::drawing::GraphicAttribute;
 use litchi_odf_common::value::{LengthOrPercent, RGBColor, TextAlign, parse_color};
 
 // Keep construction of a qualified override shared across text,
@@ -51,6 +52,8 @@ pub struct AutomaticStyle {
     pub(crate) projected: Option<Box<str>>,
     /// Local draw:stroke. A missing mode can inherit a named dash.
     stroke: Option<bool>,
+    // Any explicit fill, including none, ends inheritance.
+    fill: Option<GraphicAttribute>,
     // Dash, start/end markers, shadow and stroke transparency. Explicit
     // defaults override inherited effects independently.
     decorations: [Option<bool>; 5],
@@ -543,6 +546,7 @@ pub(crate) fn parse(
                         text: TextProperties::default(),
                         projected: None,
                         stroke: None,
+                        fill: None,
                         decorations: [None; 5],
                         cell_solid: None,
                         cell_color: None,
@@ -572,6 +576,19 @@ pub(crate) fn parse(
                         ) {
                             current.projected = Some(tag.into());
                         }
+                    }
+                    if name.strip_prefix(style_prefix.as_bytes()) == Some(b"graphic-properties")
+                        && raw.contains(":fill")
+                        && let Some(prefix) = prefixes.draw.as_deref()
+                    {
+                        current.fill = super::parts::property_value(raw, prefix, "fill").map(
+                            |mode| match mode.as_ref() {
+                                "gradient" => GraphicAttribute::FillGradientName,
+                                "hatch" => GraphicAttribute::FillHatchName,
+                                "bitmap" => GraphicAttribute::FillImageName,
+                                _ => GraphicAttribute::Fill,
+                            },
+                        );
                     }
                     if current.family == "table-cell" {
                         let tag = raw;
@@ -828,6 +845,24 @@ impl super::Scene {
         }
         let [dash, start, end, shadow, opacity] = active.map(Option::unwrap_or_default);
         [dash, start || end, shadow, opacity]
+    }
+
+    /// The paint selected by the first explicit area mode in the style chain.
+    #[doc(hidden)]
+    pub fn area_mode(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> Option<GraphicAttribute> {
+        styles
+            .chain(
+                common,
+                self.graphic_family(xml, object)?,
+                object.style_name(),
+            )
+            .find_map(|s| s.fill)
     }
 
     /// Whether an object's style chain already paints a solid or dashed outline.

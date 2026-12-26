@@ -167,12 +167,21 @@ impl<'a> Paint<'a> {
             assign(out, Attr::Fill, mode(attr));
             out.push((attr, name));
         } else if self.active.is_none()
-            && REFERENCES
+            && self.clear.is_some()
+            && let Some(object) = object
+        {
+            let selected = if let Some(local) = before.as_deref() {
+                REFERENCES.into_iter().find(|&k| mode(k) == local)
+            } else {
+                scene.area_mode(xml, object, file.automatic_styles()?, file.common_styles()?)
+            };
+            if REFERENCES
                 .into_iter()
                 .zip(self.cleared)
-                .any(|(k, clear)| clear && before.as_deref() == Some(mode(k)))
-        {
-            assign(out, Attr::Fill, "none");
+                .any(|(k, clear)| clear && selected == Some(k))
+            {
+                assign(out, Attr::Fill, "none");
+            }
         }
         if out.is_empty() {
             values.reads_style = true;
