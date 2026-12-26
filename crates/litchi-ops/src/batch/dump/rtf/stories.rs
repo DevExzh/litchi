@@ -137,6 +137,11 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
         .section_breaks()
         .filter(|b| b.next_section.is_some());
     let mut paragraphs = package.body().paragraphs().peekable();
+    // Section insertion addresses paragraph ends, before any tables
+    // at that same position. A table and a break can share a text offset.
+    let mut tables = (0..package.tables().len())
+        .filter_map(|i| package.table_replay_position(i).map(|(n, _)| n))
+        .peekable();
     let mut position = 0;
     let max = SemanticLimits::default().max_operations();
     let defaults = litchi_rtf::SectionProperties::default();
@@ -160,7 +165,9 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             let start = paragraphs
                 .peek()
                 .map_or(package.text().len(), |p| p.text_range().start);
-            if before == position || boundary.position != start {
+            while tables.next_if(|n| *n < position).is_some() {}
+            if before == position || boundary.position != start || tables.peek() == Some(&position)
+            {
                 *exact = false;
                 return n;
             }
@@ -194,7 +201,7 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
         let mut item = BatchItem::new("add");
         item.parent = Some("/".into());
         item.kind = Some(ElementKind::Section.as_str().into());
-        item.index = Some(position);
+        item.index = Some(position as i32);
         item.props = Some(props);
         out.items.push(item);
     }

@@ -39,3 +39,26 @@ fn replay_keeps_each_sections_own_header() {
         blank.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn a_table_at_a_section_boundary_never_changes_sections_silently() {
+    let input=br"{\rtf1\ansi\sectd\cols2{\header\pard Head\par}\pard A\par\trowd\trgaph108\trleft0\cellx2300\pard\intbl Cell\cell\row\pard\sect\sectd{\header\pard HeadB\par}\pard Next\par}";
+    let file = open_bytes(input.to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let bytes = replay.file().to_bytes().unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    let row = raw.find(r"\row").unwrap();
+    if let Some(boundary) = raw.find(r"\sect\sectd") {
+        assert!(row < boundary, "{raw}");
+    } else {
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("section"))
+        );
+    }
+}
