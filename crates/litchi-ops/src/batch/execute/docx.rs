@@ -96,3 +96,29 @@ impl Lists {
         Ok(())
     }
 }
+
+/// The self-contained XML stories of a v2 dump need a blank DOCX as
+/// their starting point. They never replace a user's existing stories.
+pub(super) fn stories(
+    original: &crate::format::docx::Docx,
+    edit: &mut Edit,
+    item: &BatchItem<'_>,
+) -> Result<Applied> {
+    fields(item, &["path", "type", "props"])?;
+    if item.path.as_deref() != Some("/") || !original.blank_body()? {
+        return Err(super::pending(
+            "DOCX story import requires a blank document",
+        ));
+    }
+    let props = item
+        .props
+        .as_ref()
+        .ok_or_else(|| super::missing("missing Word stories"))?;
+    let (_, changed) = edit.isolated(|edit| edit.docx_stories(props))?;
+    Ok(Applied {
+        path: None,
+        changed,
+        warnings: Box::default(),
+        found: 0,
+    })
+}

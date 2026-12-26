@@ -238,6 +238,7 @@ impl File {
                 owner.ensure_current()?;
                 let result = {
                     let _scope = crate::path::fence::Scope::enter(owner.fence_key());
+                    docx::prepare(&mut out, docx, doc_marks)?;
                     document(&mut out, &root, format)
                 };
                 owner.ensure_current()?;
@@ -304,6 +305,10 @@ impl File {
                     .with_property_wire(key),
                 );
             }
+        }
+        #[cfg(feature = "docx")]
+        if !docx::publish(&mut out) {
+            return self.dump_with(doc_styles, false);
         }
         Ok(Dump {
             items: out.items,
@@ -407,6 +412,8 @@ struct Out {
     docx_breaks: docx::Breaks,
     #[cfg(feature = "docx")]
     docx_lists: docx::Lists,
+    #[cfg(feature = "docx")]
+    docx_stories: Option<Box<crate::format::docx::stories::Stories>>,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -485,6 +492,8 @@ impl Out {
             docx_breaks: docx::Breaks::default(),
             #[cfg(feature = "docx")]
             docx_lists: docx::Lists::default(),
+            #[cfg(feature = "docx")]
+            docx_stories: None,
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -1369,6 +1378,14 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
+        #[cfg(feature = "docx")]
+        if let Some(stories) = &mut out.docx_stories
+            && let Some(native) = child.as_docx()
+            && let Some(block) = native.block()?
+            && stories.take(block.position().get())
+        {
+            continue;
+        }
         #[cfg(feature = "docx")]
         if let Some(finder) = &fields
             && let Some(native) = child.as_docx()

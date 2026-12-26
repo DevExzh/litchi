@@ -155,6 +155,7 @@ pub(crate) mod settings;
 mod shape;
 mod smartart;
 mod spec;
+pub(crate) mod stories;
 mod story;
 mod structure;
 mod theme;

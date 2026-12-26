@@ -1,0 +1,135 @@
+//! The story references and their parts travel together through a JSON batch.
+#![cfg(feature = "docx")]
+use litchi_core::FileFormat;
+use litchi_ops::{BatchMode, File};
+use std::io::{Cursor, Read};
+
+fn sample(name: &str) -> File {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(name);
+    litchi_ops::open(path).unwrap()
+}
+
+fn replay(file: &File) -> File {
+    let dump = file.dump().unwrap();
+    let json = serde_json::to_vec(&dump).unwrap();
+    let input = litchi_ops::batch::from_bytes(&json, &Default::default()).unwrap();
+    let blank = litchi_ops::create(FileFormat::Docx).unwrap();
+    let change = blank.batch(input, BatchMode::Atomic).unwrap();
+    let copy = change.file();
+    let original = change.patch().inverse().apply(copy).unwrap();
+    assert_eq!(blank.to_bytes().unwrap(), original.to_bytes().unwrap());
+    litchi_ops::open_bytes(copy.to_bytes().unwrap()).unwrap()
+}
+
+fn parts(file: &File, prefix: &str) -> Vec<Vec<u8>> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut parts = Vec::new();
+    for i in 0..zip.len() {
+        let mut part = zip.by_index(i).unwrap();
+        if part.name().unwrap().starts_with(prefix) {
+            let mut bytes = Vec::new();
+            part.read_to_end(&mut bytes).unwrap();
+            parts.push(bytes);
+        }
+    }
+    parts.sort();
+    parts
+}
+
+#[test]
+fn section_headers_footer_fields_and_shared_images() {
+    for (file, prefix) in [
+        ("Headers.docx", "word/header"),
+        ("FancyFoot.docx", "word/footer"),
+        ("headerPic.docx", "word/media/"),
+        ("headerFooter.docx", "word/header"),
+    ] {
+        let source = sample(&format!("ooxml/docx/{file}"));
+        let copy = replay(&source);
+        let expected = parts(&source, prefix);
+        assert!(!expected.is_empty());
+        assert_eq!(parts(&copy, prefix), expected, "{file}");
+        assert_eq!(copy.text().unwrap(), source.text().unwrap(), "{file}");
+    }
+}
+
+#[test]
+fn first_and_even_keep_their_own_text_and_flags() {
+    use litchi_ops::{Key, NewNode};
+    let mut file = litchi_ops::create(FileFormat::Docx).unwrap();
+    for role in ["header", "footer"] {
+        for kind in ["default", "first", "even"] {
+            let node = NewNode::wire(role)
+                .prop(Key::wire("type"), kind)
+                .prop(Key::wire("text"), format!("{kind} {role}"))
+                .prop(Key::wire("bold"), true);
+            file = file.add("/", node).unwrap().file;
+        }
+    }
+    let copy = replay(&file);
+    for prefix in ["word/header", "word/footer"] {
+        assert_eq!(parts(&copy, prefix), parts(&file, prefix));
+    }
+    for (path, name) in [("/", "evenAndOddHeaders"), ("/section[1]", "titlePage")] {
+        assert!(
+            copy.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == name && p.to_string() == "true")
+        );
+    }
+}
+
+#[test]
+fn story_import_is_atomic_and_names_its_item() {
+    let source = sample("ooxml/docx/Headers.docx");
+    let mut items = source.dump().unwrap().items().to_vec();
+    let n = items.len() - 1;
+    assert_eq!(items[n].kind.as_deref(), Some("wordStories"));
+    items[n]
+        .props
+        .as_mut()
+        .unwrap()
+        .push(litchi_ops::Key::wire("section"), "<w:sectPr/>");
+    let blank = litchi_ops::create(FileFormat::Docx).unwrap();
+    assert_eq!(
+        blank.batch(&items, BatchMode::Atomic).unwrap_err().item(),
+        Some(n)
+    );
+    let best = blank.batch(&items, BatchMode::BestEffort).unwrap();
+    assert!(parts(best.file(), "word/header").is_empty());
+    assert!(matches!(
+        best.value()[n],
+        litchi_ops::batch::ItemResult::Failed(_)
+    ));
+}
+
+#[test]
+fn one_copy_of_the_picture_across_three_headers() {
+    let source = sample("word/watermarks/picture.docx");
+    let dump = source.dump().unwrap();
+    let entries = dump.items().last().unwrap().props.as_ref().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|(k, _)| k.as_str().starts_with("media/"))
+            .count(),
+        1
+    );
+    let copy = replay(&source);
+    assert_eq!(parts(&copy, "word/media/"), parts(&source, "word/media/"));
+    assert_eq!(parts(&copy, "word/header"), parts(&source, "word/header"));
+}
+
+#[test]
+fn tables_and_drawings_in_a_header_keep_their_markup() {
+    let source = sample("libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-header.docx");
+    let copy = replay(&source);
+    for prefix in ["word/header", "word/footer", "word/media/"] {
+        assert_eq!(parts(&copy, prefix), parts(&source, prefix));
+    }
+}

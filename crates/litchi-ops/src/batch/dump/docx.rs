@@ -85,7 +85,11 @@ pub(super) fn finish(
     // Last of the content: the formatting of tables goes first when both
     // do not fit.
     Breaks::finish(out, body);
-    match docx.dump_watermark() {
+    match if out.docx_stories.as_ref().is_some_and(|s| s.headers) {
+        Ok(None)
+    } else {
+        docx.dump_watermark()
+    } {
         Ok(None) => {},
         Ok(Some((props, others)))
             if out.items.len() < crate::transaction::SemanticLimits::default().max_operations() =>
@@ -544,4 +548,62 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
         .filter(|p| p.get(Key::wire("vmerge")).is_some() && p.get(Key::wire("valign")).is_some())
         .count();
     assert_eq!(count, 100);
+}
+
+pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: bool) -> Result<()> {
+    if enabled {
+        match crate::format::docx::stories::Stories::read(doc, &mut |n| out.docx_lists.place(n)) {
+            Ok(stories) => {
+                out.docx_stories = stories;
+                return Ok(());
+            },
+            Err(error) if error.code() == Code::IoError => return Err(error),
+            Err(_) => out.docx_lists = Lists::default(),
+        }
+    }
+    warn(
+        out,
+        "dump skipped DOCX headers and footers that could not be replayed".into(),
+    );
+    Ok(())
+}
+
+pub(super) fn publish(out: &mut Out) -> bool {
+    let Some(stories) = out.docx_stories.take() else {
+        return true;
+    };
+    let limits = crate::transaction::SemanticLimits::default();
+    let text: usize = out
+        .items
+        .iter()
+        .filter_map(|i| i.props.as_ref())
+        .flat_map(|p| p.iter())
+        .filter_map(|(_, v)| v.as_text())
+        .map(str::len)
+        .sum();
+    let count = out.items.len() + 1 + usize::from(stories.even);
+    // The paragraph append writer retains the inserted bytes of a run
+    // of additions. Other commands may each keep two main-part snapshots.
+    let shared = out
+        .items
+        .iter()
+        .filter(|i| i.command == "add" && matches!(i.kind.as_deref(), Some("paragraph" | "run")))
+        .count();
+    let size = 8192 + count * 256 + text.saturating_mul(6);
+    if count > limits.max_operations()
+        || size
+            > (limits.max_snapshot_bytes() - 2 * crate::format::docx::stories::LIMIT)
+                / (count - shared)
+                / 2
+    {
+        return false;
+    }
+    if stories.even {
+        out.set(
+            "/",
+            crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
+        );
+    }
+    out.items.push(stories.item());
+    true
 }
