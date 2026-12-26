@@ -298,3 +298,21 @@ fn numeric_bounds_on_mixed_labels_are_refused() {
         );
     }
 }
+
+#[test]
+fn sparse_data_fields_calculate_missing_intersections() {
+    for (mode, expected) in [
+        ("percentOfTotal", "0"),
+        ("percentOfRow", "0"),
+        ("percentOfCol", "0"),
+        ("index", "0"),
+        ("difference", "-40"),
+        ("percentDifference", "#NULL!"),
+        ("runningTotal", "40"),
+    ] {
+        let file = add(&format!(r#""showDataAs":"{mode}""#));
+        assert_eq!(cells(&file, "D7:D7"), [[expected]], "{mode}");
+        let multi = set(&file, &format!(r#""values":"Price:sum:{mode},Units:sum""#));
+        assert_eq!(cells(&multi, "E8:F8"), [[expected, ""]], "{mode}");
+    }
+}

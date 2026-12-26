@@ -93,6 +93,7 @@ impl<'a> Values<'a, '_> {
             if mode == Display::RunningTotal {
                 *running = match (*running, value) {
                     (Error(e), _) => Error(e),
+                    (Missing, Missing) => Number(0.0),
                     (a, Missing) => a,
                     (Number(a), Number(b)) => Number(a + b),
                     _ => value,
@@ -103,14 +104,26 @@ impl<'a> Values<'a, '_> {
                 return Missing;
             }
             let base = self.cells[col].result(function, total);
-            return match (value, base) {
-                (Number(a), Number(b)) if mode == Display::PercentDifference => ratio(a - b, base),
+            if mode == Display::PercentDifference {
+                return match (value, base) {
+                    (Missing, _) => Error("#NULL!"),
+                    (Number(a), Number(b)) => ratio(a - b, base),
+                    (Error(e), _) | (_, Error(e)) => Error(e),
+                    _ => Missing,
+                };
+            }
+            let zero = |v| if matches!(v, Missing) { Number(0.0) } else { v };
+            return match (zero(value), zero(base)) {
                 (Number(a), Number(b)) => Number(a - b),
                 (Error(e), _) | (_, Error(e)) => Error(e),
                 _ => Missing,
             };
         }
-        let Number(n) = value else { return value };
+        let n = match value {
+            Number(n) => n,
+            Missing => 0.0,
+            _ => return value,
+        };
         let last_row = self.cells.len() - self.stride;
         let last_col = self.stride - self.measures + col % self.measures;
         let get = |i: usize| self.cells[i].result(function, !self.counts);
@@ -125,7 +138,7 @@ impl<'a> Values<'a, '_> {
             ) {
                 (Number(all), Number(row), Number(col)) => ratio(n * all, Number(row * col)),
                 (Error(e), _, _) | (_, Error(e), _) | (_, _, Error(e)) => Error(e),
-                _ => Missing,
+                _ => Error("#DIV/0!"),
             },
         }
     }

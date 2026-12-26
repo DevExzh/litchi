@@ -499,6 +499,13 @@ impl Grid {
                 }
             }
             previous = group;
+            // Outline headings with subtotals disabled have no data cells.
+            if id != 0
+                && group.len() < nr
+                && !view.fields[view.rows[group.len() - 1].x as usize].default_subtotal
+            {
+                continue;
+            }
             for (j, &col) in col_ids.iter().enumerate() {
                 let total = !counts && (group.len() < nr || cols.path(col).len() < nc);
                 for (m, data) in view.data.iter().enumerate() {
@@ -515,7 +522,11 @@ impl Grid {
                         Datum::Number(n) if !n.is_finite() => {
                             Value::Error(ErrorValue::parse("#NUM!"))
                         },
-                        Datum::Number(n) => Value::Number(Number::new(n.to_string())?),
+                        Datum::Number(n) => Value::Number(Number::new(if n == 0.0 {
+                            "0".to_owned()
+                        } else {
+                            n.to_string()
+                        })?),
                         Datum::Error(e) => Value::Error(ErrorValue::parse(e)),
                         _ => continue,
                     };
