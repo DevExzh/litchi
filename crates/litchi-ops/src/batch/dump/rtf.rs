@@ -269,7 +269,7 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
     };
     let level = p.list_level().unwrap_or(0);
     let mut exact = false;
-    if let Some((style, start)) = node.file().list_level(p).filter(|(_, s)| *s >= 0) {
+    if let Some((style, start, simple)) = node.file().list_level(p).filter(|(_, s, _)| *s >= 0) {
         if let Some(&(first, l, s)) = out.rtf_tables.lists.get(&id) {
             exact = style == first && start == if level == l { s } else { 1 };
         } else if out.rtf_tables.lists.len() < 512 {
@@ -278,6 +278,7 @@ pub(super) fn number(out: &mut Out, node: &Node<'_>, props: &mut Props<'static>)
             props.push(Key::wire("start"), start.to_string());
             exact = true;
         }
+        exact &= simple;
         if out.rtf_tables.lists.contains_key(&id) {
             props.push(Key::wire("numId"), id.to_string());
             props.push(Key::wire("numLevel"), level.to_string());

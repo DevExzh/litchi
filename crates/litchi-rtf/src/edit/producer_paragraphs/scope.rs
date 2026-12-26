@@ -89,7 +89,7 @@ impl History {
                 Token::OpenBrace => {
                     let after = bytes.get(span.end..).unwrap_or_default();
                     let name = control_name(after.trim_ascii_start());
-                    if name == b"listtext" {
+                    if matches!(name, b"listtext" | b"pntext") {
                         marker_start = Some(span.start);
                     }
                     if opens_destination(after) || matches!(name, b"listtext" | b"pntext") {

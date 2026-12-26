@@ -309,20 +309,42 @@ impl Edit {
             .max_input_bytes()
             .saturating_sub(bytes.len());
         let mut history = super::scope::History::default();
-        for (i, p, run) in &changes {
-            let range = ranges
-                .get(*i)
-                .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
-            let para = paragraphs
-                .get(*i)
-                .ok_or(Error::Internal("missing RTF paragraph"))?;
+        let mut pending = changes.iter().peekable();
+        let mut renumbered = std::collections::HashSet::new();
+        for (index, para) in paragraphs.iter().enumerate() {
             let original = para.format().raw();
+            let change = pending.next_if(|(i, _, _)| *i == index);
+            let continued = original
+                .list_override
+                .is_some_and(|id| renumbered.contains(&id));
+            if change.is_none() && !continued {
+                continue;
+            }
+            let range = ranges
+                .get(index)
+                .ok_or(Error::unsupported_source("missing RTF paragraph boundary"))?;
+            let scope = history.locate(bytes, &tokens, &spans, range.clone())?;
+            let Some((i, p, run)) = change else {
+                if let Some(marker) = scope.list_text {
+                    inserts.push((marker, Vec::new()));
+                }
+                continue;
+            };
             if original.legacy_numbering.is_some() {
                 return Err(Error::unsupported_source(
                     "RTF paragraph uses legacy numbering (\\pn)",
                 ));
             }
-            let scope = history.locate(bytes, &tokens, &spans, range.clone())?;
+            let changed =
+                (original.list_override, original.list_level) != (p.list_override, p.list_level);
+            if changed {
+                renumbered.extend(
+                    [original.list_override, p.list_override]
+                        .into_iter()
+                        .flatten()
+                        .filter(|&n| n > 0),
+                );
+            }
             let mut prefix = controls::controls(&source, &scope, original, p, room)?;
             room = room.saturating_sub(prefix.len() + 1);
             let mark = scope.close;
@@ -361,8 +383,7 @@ impl Edit {
             }
             // The marker is a fallback for readers that do not understand
             // list overrides. It can precede or follow the paragraph reset.
-            if original.list_override.is_some_and(|n| n > 0)
-                && (original.list_override, original.list_level) != (p.list_override, p.list_level)
+            if (changed || continued)
                 && let Some(marker) = scope.list_text
             {
                 let at = inserts

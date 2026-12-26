@@ -11,7 +11,7 @@ use litchi_rtf::text::ParagraphFormat;
 use std::collections::HashMap;
 
 pub(in super::super) type Binding = (i32, u8);
-type Level = (bool, i32);
+type Level = (bool, i32, bool);
 
 pub(in super::super) fn binding(p: ParagraphFormat<'_>) -> Option<Binding> {
     Some((
@@ -41,7 +41,19 @@ impl Rtf {
                             .or(entry.start_at_override.filter(|_| level.level == 0))
                             .unwrap_or(level.start_at);
                         if let Some(slot) = levels.get_mut(usize::from(level.level)) {
-                            *slot = Some((level.is_bullet(), start));
+                            // New overrides use an ordinary bullet or the level
+                            // placeholder followed by a period and a tab.
+                            let simple = match level.level_type {
+                                litchi_rtf::ListLevelType::Bullet => level.number_text == "•",
+                                litchi_rtf::ListLevelType::Decimal => {
+                                    level.number_text.as_bytes() == [level.level, b'.']
+                                },
+                                _ => false,
+                            } && level.picture_index.is_none()
+                                && level.follow == litchi_rtf::ListFollow::Tab
+                                && !level.include_previous
+                                && !level.no_restart;
+                            *slot = Some((level.is_bullet(), start, simple));
                         }
                     }
                 }
@@ -51,16 +63,16 @@ impl Rtf {
         })
     }
 
-    pub(crate) fn list_level(&self, p: ParagraphFormat<'_>) -> Option<(&'static str, i32)> {
+    pub(crate) fn list_level(&self, p: ParagraphFormat<'_>) -> Option<(&'static str, i32, bool)> {
         let (id, level) = binding(p)?;
-        let (bullet, start) = self
+        let (bullet, start, simple) = self
             .catalog()
             .0
             .get(&id)?
             .get(usize::from(level))
             .copied()
             .flatten()?;
-        Some((if bullet { "bullet" } else { "ordered" }, start))
+        Some((if bullet { "bullet" } else { "ordered" }, start, simple))
     }
 }
 
@@ -177,7 +189,7 @@ impl Planner {
         let lookup = |id: &i32| self.added.get(id).or_else(|| catalog.get(id));
         let at = |id: i32| lookup(&id)?.get(usize::from(level)).copied().flatten();
         let matches = |n| {
-            at(n).is_some_and(|(b, s)| {
+            at(n).is_some_and(|(b, s, _)| {
                 style.flatten().is_none_or(|v| v == b) && start.is_none_or(|v| v == s)
             })
         };
@@ -225,8 +237,8 @@ impl Planner {
             .add_list(n, bullet, level, start)
             .map_err(|e| appearance::refusal(e, wire))?;
         self.next = self.next.max(n);
-        let mut levels = [Some((bullet, 1)); 9];
-        levels[usize::from(level)] = Some((bullet, start));
+        let mut levels = [Some((bullet, 1, true)); 9];
+        levels[usize::from(level)] = Some((bullet, start, true));
         self.added.insert(n, levels);
         patch.numbering = Some(Some((n, level)));
         Ok(())

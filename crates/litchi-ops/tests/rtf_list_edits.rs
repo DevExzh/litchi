@@ -224,3 +224,62 @@ fn ordinary_numbered_text_appends_share_a_publication() {
         "Item {😀} שלום"
     );
 }
+
+fn three_items() -> String {
+    let file = create(FileFormat::Rtf).unwrap();
+    let mut source = file;
+    for name in ["A", "B", "C"] {
+        source = edit(
+            &source,
+            &format!(
+                r#"[{{"command":"add","parent":"/body","type":"p","props":{{"text":"{name}","listStyle":"ordered"}}}}]"#
+            ),
+        );
+    }
+    String::from_utf8(source.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn obsolete_markers_do_not_survive_renumbering() {
+    for marker in ["pntext", "listtext"] {
+        let mut source = three_items();
+        for (i, text) in ["A", "B", "C"].iter().enumerate() {
+            source = source.replace(
+                &format!("{{{text}}}"),
+                &format!(r"{{\{marker} {}.\tab}}{{{text}}}", i + 1),
+            );
+        }
+        assert_eq!(source.matches(marker).count(), 3);
+        let original = open_bytes(source.into_bytes()).unwrap();
+        let edited = edit(
+            &original,
+            r#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"none"}}]"#,
+        );
+        let bytes = edited.to_bytes().unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(marker), "{text}");
+        assert_eq!(prop(&edited, 3, "numId").as_deref(), Some("1"));
+    }
+}
+
+#[test]
+fn replay_warns_when_it_normalizes_list_formats() {
+    let input = three_items();
+    for changed in [
+        input.replace(r"\levelnfc0", r"\levelnfc1"),
+        input.replace(r"\'00.;", r"\'00);"),
+    ] {
+        let dump = open_bytes(changed.into_bytes()).unwrap().dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("list definitions"))
+                .count(),
+            1
+        );
+        create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+    }
+}
