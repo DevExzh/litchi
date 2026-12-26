@@ -1,6 +1,7 @@
 //! Apply a frame's text size to un-sized runs in caller-provided Office Math.
 
 use litchi_drawingml::math::{Bindings, MATH};
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use quick_xml::events::Event;
 use quick_xml::name::{Namespace, QName, ResolveResult};
 use quick_xml::reader::NsReader;
@@ -47,10 +48,10 @@ pub(super) fn size_runs(
                     && depth == level
                 {
                     if local.as_ref() == b"rPr" && bound_to(&ns, dml, inherited) {
-                        if tag
-                            .try_get_attribute("sz")
-                            .map_err(|e| Error::Xml(e.to_string()))?
-                            .is_none()
+                        if !tag
+                            .checked_attributes()
+                            .flatten()
+                            .any(|attr| attr.key.as_ref() == b"sz")
                         {
                             let at = start + 1 + tag.name().as_ref().len();
                             splice.replace(at..at, format!(r#" sz="{size}""#));

@@ -689,7 +689,7 @@ impl Edit {
         let xml = self.working.get_part(&selected.part_name)?.blob().to_vec();
         let (sites, blocks) = sites::scan(&xml)?;
         let (site, index) = located(&sites, &blocks, equation, "set_equation")?;
-        let block = blocks[index].clone();
+        let block = &blocks[index];
         let conformance = self.drawing_namespace(&xml)?;
         let (_, dml, _) = conformance_namespaces(conformance);
         let old = std::str::from_utf8(&xml[site.content.clone()])
@@ -719,7 +719,7 @@ impl Edit {
         let shape_id =
             cnvpr_id(&xml[drawing])?.ok_or_else(|| invalid("the equation shape has no ID"))?;
         let mut splice = Splice::default();
-        let candidate = if equation_only(&block) && block.preview() {
+        let candidate = if equation_only(block) && block.preview() {
             let inherited = self.placeholder_inheritance(&selected.part_name, &xml, shape_id)?;
             let picture = render(
                 &prepared.omml,
@@ -782,7 +782,7 @@ impl Edit {
             self.working.clone()
         };
         let mut next = splice.apply(&xml, shape_limits.output_bytes())?;
-        if !(equation_only(&block) && block.preview()) {
+        if !(equation_only(block) && block.preview()) {
             let (range, fallback) = text_fallback(&next, index, shape_id)?;
             let mut splice = Splice::default();
             splice.replace(range, fallback);

@@ -494,33 +494,29 @@ impl<'a> Slide<'a> {
         let part = self.part.part();
         let rels = part.rels();
         let package = self.package;
-        ole::list(
-            part.blob(),
-            |id| ole::resolve(rels.get(id)),
-            |target| {
-                #[cfg(feature = "equation")]
-                {
-                    let embedding = match target {
-                        Ok(name) => match litchi_opc::PackURI::new(name)
-                            .ok()
-                            .and_then(|uri| package.get_part(&uri).ok())
-                        {
-                            Some(part) => ole::Embedding::Bytes(part.blob_arc()),
-                            None => ole::Embedding::Unavailable(
-                                "the embedding part is missing".to_owned(),
-                            ),
+        ole::list(part.blob(), &|id| ole::resolve(rels.get(id)), &|target| {
+            #[cfg(feature = "equation")]
+            {
+                let embedding = match target {
+                    Ok(name) => match litchi_opc::PackURI::new(name)
+                        .ok()
+                        .and_then(|uri| package.get_part(&uri).ok())
+                    {
+                        Some(part) => ole::Embedding::Bytes(part.blob_arc()),
+                        None => {
+                            ole::Embedding::Unavailable("the embedding part is missing".to_owned())
                         },
-                        Err(reason) => ole::Embedding::Unavailable(reason.to_owned()),
-                    };
-                    ole::Content::new(embedding)
-                }
-                #[cfg(not(feature = "equation"))]
-                {
-                    let _ = (target, package);
-                    ole::Content::new()
-                }
-            },
-        )
+                    },
+                    Err(reason) => ole::Embedding::Unavailable(reason.to_owned()),
+                };
+                ole::Content::new(embedding)
+            }
+            #[cfg(not(feature = "equation"))]
+            {
+                let _ = (target, package);
+                ole::Content::new()
+            }
+        })
     }
 
     /// Resolve a click action of this slide's shapes or text through the
