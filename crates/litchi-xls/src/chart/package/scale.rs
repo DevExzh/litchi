@@ -38,6 +38,13 @@ fn invalid() -> Error {
 
 fn checked(scale: &Scale, change: ValueAxisChange) -> Result<([f64; 4], u16)> {
     if scale.flags & 0x20 != 0 {
+        if change.major_unit.or(change.minor_unit).is_some() {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedTarget,
+                "set chart scale",
+                "a logarithmic axis has no editable tick intervals; use a linear scale first",
+            ));
+        }
         return Err(unsupported());
     }
     let mut fields = [scale.minimum, scale.maximum, scale.major, scale.minor];
@@ -55,9 +62,7 @@ fn checked(scale: &Scale, change: ValueAxisChange) -> Result<([f64; 4], u16)> {
             if (!value.is_normal() && value != 0.0) || (i >= 2 && value <= 0.0) {
                 return Err(invalid());
             }
-            if fields[i] != value {
-                fields[i] = value;
-            }
+            fields[i] = value;
             flags &= !(1 << i);
         }
     }
@@ -65,6 +70,13 @@ fn checked(scale: &Scale, change: ValueAxisChange) -> Result<([f64; 4], u16)> {
         return Err(invalid());
     }
     Ok((fields, flags))
+}
+
+/// The bytes of a number of an axis. Excel refuses to open files with a
+/// negative zero. Unused automatic fields can hold anything.
+fn stored(value: f64) -> [u8; 8] {
+    let value = if value.is_finite() { value + 0.0 } else { 0.0 };
+    value.to_le_bytes()
 }
 
 /// The flags in ValueRange ([MS-XLS] 2.4.341) independently select the
@@ -128,8 +140,9 @@ pub(super) fn for_chart(
     }
     let at = start.ok_or_else(unsupported)?;
     let mut bytes: [u8; 42] = input[at..at + 42].try_into().map_err(|_| unsupported())?;
-    for (chunk, value) in bytes[..32].chunks_exact_mut(8).zip(fields) {
-        chunk.copy_from_slice(&value.to_le_bytes());
+    let values = fields.into_iter().chain([scale.crossing]);
+    for (chunk, value) in bytes[..40].chunks_exact_mut(8).zip(values) {
+        chunk.copy_from_slice(&stored(value));
     }
     bytes[40..].copy_from_slice(&flags.to_le_bytes());
     Ok((at, bytes))
