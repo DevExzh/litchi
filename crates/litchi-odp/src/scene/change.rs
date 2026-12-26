@@ -152,7 +152,7 @@ pub enum Change {
     /// Publish an area fill used by a graphic style in this splice.
     #[doc(hidden)]
     AreaFill {
-        fill: Option<Box<litchi_odf_common::drawing::resources::area::Fill>>,
+        fill: Option<litchi_odf_common::drawing::resources::area::Fill>,
         flat: bool,
         old: Vec<(GraphicAttribute, String)>,
         picture: Option<PictureSource>,

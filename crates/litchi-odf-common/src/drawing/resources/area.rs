@@ -17,6 +17,17 @@ use std::{
     ops::Range,
 };
 
+pub static GEOMETRIES: &[LegacyStyle] = &[
+    LegacyStyle::Linear,
+    LegacyStyle::Axial,
+    LegacyStyle::Radial,
+    LegacyStyle::Ellipsoid,
+    LegacyStyle::Square,
+    LegacyStyle::Rectangular,
+];
+
+pub static HATCH_STYLES: &[Style] = &[Style::Single, Style::Double, Style::Triple];
+
 pub const REFERENCES: [Attr; 3] = [
     Attr::FillGradientName,
     Attr::FillHatchName,
@@ -52,6 +63,7 @@ impl Fill {
         }
     }
 
+    #[inline(never)]
     pub(super) fn write(&self, name: &str, out: &mut String) {
         use std::fmt::Write as _;
         let tag = match self {
@@ -163,6 +175,7 @@ impl Index {
 
     // Match by resolved names. Producer extensions or a broken definition
     // elsewhere in the file must not disable every other fill.
+    #[inline(never)]
     pub(super) fn record(
         &mut self,
         reader: &ResolvedReader<'_>,
@@ -302,6 +315,7 @@ impl Index {
     }
 }
 
+#[inline(never)]
 fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
     let get = |i: usize| fields[i].as_deref();
     let angle = |i| {
@@ -332,7 +346,8 @@ fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
     };
     Some(match kind {
         0 => {
-            let style = LegacyStyle::parse(get(1)?).ok()?;
+            let name = get(1)?;
+            let style = GEOMETRIES.iter().copied().find(|g| g.as_str() == name)?;
             Fill::Gradient {
                 style,
                 start: color(2, 11)?,
@@ -351,7 +366,10 @@ fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
             }
         },
         1 => Fill::Hatch {
-            style: Style::parse(get(1)?).ok()?,
+            style: {
+                let name = get(1)?;
+                HATCH_STYLES.iter().copied().find(|g| g.as_str() == name)?
+            },
             color: parse_color(get(8)?).ok()?,
             angle: angle(9)?,
             spacing: (parse_length(get(10)?).ok()?.to_centimeters().ok()?.value() * 1000.).round()

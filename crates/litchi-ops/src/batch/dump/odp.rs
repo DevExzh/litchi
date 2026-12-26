@@ -365,12 +365,15 @@ impl Budget {
         let mut text = 0;
         for (_, v) in props.iter() {
             if let Some(value) = v.as_text() {
+                text += value.len();
                 for byte in value.bytes() {
-                    text += match byte {
-                        b'&' | b'<' | b'>' | b'"' => 6,
-                        b'\t' | b'\n' | b'\r' | b' ' => 24,
-                        _ => 1,
-                    };
+                    if byte <= b'>' {
+                        text += match byte {
+                            b'&' | b'<' | b'>' | b'"' => 5,
+                            b'\t' | b'\n' | b'\r' | b' ' => 23,
+                            _ => 0,
+                        };
+                    }
                 }
             }
         }

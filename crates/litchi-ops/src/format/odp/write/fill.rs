@@ -29,11 +29,14 @@ fn mode(key: Attr) -> &'static str {
     }
 }
 
+#[cold]
+#[inline(never)]
 fn unsupported(reason: &'static str) -> Error {
     Error::new(Code::UnsupportedProperty, reason)
 }
 
 impl<'a> Paint<'a> {
+    #[inline(never)]
     pub(super) fn stage(
         &mut self,
         file: &Odp,
@@ -103,6 +106,7 @@ impl<'a> Paint<'a> {
         Ok(())
     }
 
+    #[inline(never)]
     pub(super) fn finish(
         self,
         file: &Odp,
@@ -198,7 +202,7 @@ impl<'a> Paint<'a> {
         }
         if fill.is_some() || !retired.is_empty() && fill::index(file).is_some() {
             values.area = Some(Box::new(Change::AreaFill {
-                fill: fill.map(Box::new),
+                fill,
                 old: retired,
                 flat: file.is_flat(),
                 picture: self.picture,

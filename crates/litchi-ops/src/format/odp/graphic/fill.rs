@@ -4,7 +4,7 @@ use super::{Attr, Color, ColorContext, GraphicProperties, Value};
 use crate::{Code, Error, Result, format::odp::Odp};
 use litchi_odf_common::{
     drawing::resources::{
-        area::{Fill, Index},
+        area::{Fill, GEOMETRIES, HATCH_STYLES, Index},
         gradient::LegacyStyle as Geometry,
         hatch::Style,
         outline::Outline,
@@ -20,15 +20,6 @@ pub(in crate::format::odp) fn index(file: &Odp) -> Option<&Index> {
         .as_deref()
         .map(|s| &s.fills)
 }
-
-static GEOMETRIES: &[Geometry] = &[
-    Geometry::Linear,
-    Geometry::Axial,
-    Geometry::Radial,
-    Geometry::Ellipsoid,
-    Geometry::Square,
-    Geometry::Rectangular,
-];
 
 static HATCHES: &[(&str, Style, u16, u32)] = &[
     ("horz", Style::Single, 0, 100),
@@ -128,10 +119,13 @@ fn direction(angle: u16) -> u16 {
     (4500 - angle % 3600) % 3600
 }
 
+#[cold]
+#[inline(never)]
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid shape fill")
 }
 
+#[inline(never)]
 fn color(s: &str) -> Result<RGBColor> {
     let c = Color::parse(s.trim(), ColorContext::Drawing).map_err(|_| invalid())?;
     super::super::write::rgb(c).map_err(|_| {
@@ -153,6 +147,7 @@ fn angle(s: &str) -> Result<u16> {
     Ok((v * 10.) as u16 % 3600)
 }
 
+#[inline(never)]
 pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
     let unsupported = || {
         Error::new(
@@ -273,6 +268,7 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
     })
 }
 
+#[inline(never)]
 pub(in crate::format::odp) fn pattern(text: &str, out: &mut Vec<(Attr, String)>) -> Result<Fill> {
     let mut parts = text.split(':');
     let name = parts.next().ok_or_else(invalid)?;
@@ -286,8 +282,9 @@ pub(in crate::format::odp) fn pattern(text: &str, out: &mut Vec<(Attr, String)>)
     {
         (k, a, d)
     } else if let Some((k, rest)) = name.split_once('@') {
-        let k = [Style::Single, Style::Double, Style::Triple]
-            .into_iter()
+        let k = HATCH_STYLES
+            .iter()
+            .copied()
             .find(|s| s.as_str() == k)
             .ok_or_else(invalid)?;
         let (a, d) = rest.split_once('@').ok_or_else(invalid)?;

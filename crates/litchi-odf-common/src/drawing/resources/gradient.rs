@@ -33,7 +33,7 @@ pub enum LegacyStyle {
 }
 
 impl LegacyStyle {
-    pub(super) fn parse(value: &str) -> Result<Self> {
+    fn parse(value: &str) -> Result<Self> {
         Ok(match value {
             "linear" => Self::Linear,
             "axial" => Self::Axial,

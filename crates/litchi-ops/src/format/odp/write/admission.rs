@@ -377,13 +377,7 @@ pub(super) fn admit(
                             {
                                 values.reads_style = true;
                                 if !props.iter().any(|(k, _)| {
-                                    k.eq_ignore_ascii_case("width")
-                                        || k.eq_ignore_ascii_case("height")
-                                        || k.eq_ignore_ascii_case("image")
-                                        || k.eq_ignore_ascii_case("imageFill")
-                                        || k.eq_ignore_ascii_case("gradient")
-                                        || k.eq_ignore_ascii_case("pattern")
-                                        || k.eq_ignore_ascii_case("fill")
+                                    ["width","height","image","imageFill","gradient","pattern","fill"].iter().any(|key|k.eq_ignore_ascii_case(key))
                                 }) && agrees(&mut current, node, index, value)?
                                 {
                                     return Ok(());
