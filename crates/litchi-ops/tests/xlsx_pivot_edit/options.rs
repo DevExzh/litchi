@@ -171,3 +171,59 @@ fn tabular_groups_repeat_merge_or_leave_a_blank_line() {
         assert_eq!(prop(&changed, PATH, "blankRows").as_deref(), Some("true"));
     }
 }
+
+#[test]
+fn dump_replays_the_source_first_and_keeps_cells_beside_the_filter() {
+    let file = add(
+        r#""sort":"desc","topN":"2","labelFilter":"Region:notEquals:North","showDataAs":"percentOfTotal""#,
+    );
+    let file = file
+        .set("/Report/D2", props! {Key::wire("value")=>"beside"})
+        .unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("pivot tables"))
+    );
+    let replay = litchi_ops::create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap()
+        .into_file();
+    for key in [
+        "source",
+        "location",
+        "sort",
+        "topN",
+        "labelFilter",
+        "showDataAs",
+    ] {
+        assert_eq!(prop(&file, PATH, key), prop(&replay, PATH, key), "{key}");
+    }
+    assert_eq!(cells(&file, "B2:E8"), cells(&replay, "B2:E8"));
+}
+
+#[test]
+fn repeat_and_merge_account_for_the_present_setting() {
+    for (on, other) in [
+        ("repeatLabels", "MERGElabels"),
+        ("mergeLabels", "repeatItemLabels"),
+    ] {
+        let file = add(&format!(r#""{on}":true"#));
+        let failed = file
+            .set(PATH, props! {Key::wire(other)=>true})
+            .err()
+            .unwrap();
+        assert_eq!(failed.code(), Code::UnsupportedProperty);
+        assert_eq!(failed.property_wire(), Some(other));
+        for props in [
+            format!(r#""{on}":false,"{other}":true"#),
+            format!(r#""{other}":true,"{on}":false"#),
+        ] {
+            let next = set(&file, &props);
+            assert_eq!(prop(&next, PATH, on).as_deref(), Some("false"));
+        }
+    }
+}
