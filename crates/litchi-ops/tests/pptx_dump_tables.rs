@@ -528,7 +528,7 @@ fn proofing_metadata_and_empty_properties_are_not_table_losses() {
     let plain = rewrite(&deck(), |xml| {
         xml.replace(
             "<a:r>",
-            r#"<a:r><a:rPr lang="en-US" dirty="0" err="1" smtClean="0"/>"#,
+            r#"<a:r><a:rPr lang="en-US" altLang="de-DE" noProof="1" dirty="0" err="1" smtClean="0"/>"#,
         )
         .replace("</a:p>", r#"<a:endParaRPr lang="en-US"/></a:p>"#)
         .replace("<a:tcPr/>", "<a:tcPr></a:tcPr>")

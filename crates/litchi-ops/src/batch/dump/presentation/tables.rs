@@ -303,9 +303,14 @@ fn attributes(
             (b"tblGrid", b"gridCol") => &[b"w"],
             (b"tbl", b"tr") => &[b"h"],
             (b"r", b"t") => &[b"xml:space"],
-            (b"r", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => {
-                &[b"lang", b"dirty", b"err", b"smtClean"]
-            },
+            (b"r", b"rPr") | (b"p", b"endParaRPr") | (b"pPr", b"defRPr") => &[
+                b"lang",
+                b"altLang",
+                b"noProof",
+                b"dirty",
+                b"err",
+                b"smtClean",
+            ],
             _ => return None,
         },
         b"http://schemas.openxmlformats.org/presentationml/2006/main"
