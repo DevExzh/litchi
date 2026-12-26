@@ -60,23 +60,55 @@ pub(super) fn omitted(
     node: &Node<'_>,
     props: &mut Props<'_>,
     dropped: &mut Vec<&'static str>,
-    warned: &mut u8,
+    out: &mut Out,
 ) {
+    let warned = &mut out.omitted_odt;
     let Some(p) = node.as_odt().and_then(|n| n.leaf()) else {
         return;
     };
     if p.is_numbered() {
-        let explicit = props.get(crate::Key::wire("numId")).is_some();
+        let id = props
+            .get(crate::Key::wire("numId"))
+            .and_then(super::PropValue::as_text)
+            .and_then(|s| s.parse::<u32>().ok());
+        let explicit = id.is_some();
         if explicit {
             *warned |= 8;
         }
         let kind = props
             .get(crate::Key::wire("listStyle"))
-            .and_then(super::PropValue::as_text);
+            .and_then(super::PropValue::as_text)
+            .map(|name| name == "ordered");
         let start = crate::Key::wire("start");
-        // A new explicit list restarts at the level's own start value.
-        let boundary = if !explicit && kind == Some("ordered") && props.get(start.clone()).is_none()
+        if let Some(id) = id
+            && kind == Some(true)
         {
+            let depth = props
+                .get(crate::Key::wire("numLevel"))
+                .and_then(super::PropValue::as_text)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let held = match props.get(start.clone()) {
+                Some(super::PropValue::Int(n)) => Some(*n as u32),
+                _ => None,
+            };
+            match p.replay_start(&mut out.list_counts, id, depth, held) {
+                Ok(Some(n)) => props.push(start.clone(), i64::from(n)),
+                Err(_) if *warned & 16 == 0 => {
+                    *warned |= 16;
+                    out.warnings.push(
+                        super::Error::new(
+                            super::Code::UnsupportedProperty,
+                            "dump could not preserve an interrupted ODT list continuation",
+                        )
+                        .with_property_wire("start"),
+                    );
+                },
+                _ => {},
+            }
+        }
+        // A new explicit list restarts at the level's own start value.
+        let boundary = if !explicit && kind == Some(true) && props.get(start.clone()).is_none() {
             p.list_boundary()
         } else {
             None

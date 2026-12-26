@@ -335,3 +335,21 @@ fn flat_label_font_has_one_shared_declaration() {
     assert_eq!(raw.matches("svg:font-family=\"Arial\"").count(), 1);
     assert_eq!(prop(&edited, FIRST, "font").as_deref(), Some("Arial"));
 }
+
+#[test]
+fn explicit_replay_continues_across_plain_and_differently_numbered_paragraphs() {
+    let p = add("paragraph", &[("numId", "1"), ("text", "Item")]);
+    let d = add("abstractNum", &[("type", "single"), ("start", "3")]);
+    let doc = blank()
+        .batch([&d, &d, &p, &p, &p, &p], BatchMode::Atomic)
+        .unwrap();
+    for key in [("listStyle", "none"), ("numId", "2")] {
+        let edited = doc
+            .file()
+            .set("/body/p[2]", Props::from_wire([key]))
+            .unwrap();
+        let rebuilt = replay(&edited);
+        assert_eq!(prop(&rebuilt, "/body/p[3]", "start").as_deref(), Some("4"));
+        assert_eq!(prop(&rebuilt, "/body/p[4]", "start"), None);
+    }
+}

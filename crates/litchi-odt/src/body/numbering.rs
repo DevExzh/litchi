@@ -273,6 +273,57 @@ impl<'a> Node<'a> {
             .is_some_and(|name| super::lookup(&self.body.tree.list_ids, &name) == Some(self.id.0))
     }
 
+    /// Supply the missing counter when replay breaks a linked list into
+    /// separate runs. A nested interruption may also need parent counters.
+    ///
+    /// # Errors
+    /// Returns an error when a single restart cannot represent the link.
+    #[doc(hidden)]
+    pub fn replay_start(
+        self,
+        next: &mut std::collections::HashMap<u32, u32>,
+        id: u32,
+        depth: u8,
+        start: Option<u32>,
+    ) -> litchi_core::Result<Option<u32>> {
+        let Some(w) = self.wrapper().filter(|w| w.group != 0) else {
+            return Ok(None);
+        };
+        let first = w.is_first(self.body);
+        if first && start.is_none() {
+            return Ok(None);
+        }
+        let linked = !first
+            && self
+                .previous_block()
+                .and_then(Node::wrapper)
+                .is_none_or(|prev| prev.group != w.group);
+        let unknown = || litchi_core::Error::Unsupported("cannot restore list continuation".into());
+        if depth != 0 {
+            return if linked { Err(unknown()) } else { Ok(None) };
+        }
+        // A group's first item without an override needs no storage.
+        let current = start
+            .or_else(|| next.get(&w.group).copied())
+            .unwrap_or_else(|| {
+                self.body
+                    .list_parts()
+                    .and_then(|view| view.list_styles().nth(id as usize))
+                    .and_then(|style| style.level(1))
+                    .and_then(|level| level.start_value())
+                    .unwrap_or(1)
+                    .saturating_add(1)
+            });
+        next.insert(w.group, current.saturating_add(1));
+        if !linked || start.is_some() {
+            return Ok(None);
+        }
+        if current > 32767 {
+            return Err(unknown());
+        }
+        Ok(Some(current))
+    }
+
     /// An independent list after another numbered paragraph requires a
     /// restart. A link across an interruption cannot survive a flat replay.
     #[doc(hidden)]

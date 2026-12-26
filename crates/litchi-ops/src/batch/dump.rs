@@ -415,6 +415,8 @@ struct Out {
     rtf_tables: rtf::Tables,
     #[cfg(feature = "odt")]
     omitted_odt: u8,
+    #[cfg(feature = "odt")]
+    list_counts: std::collections::HashMap<u32, u32>,
     #[cfg(feature = "xlsb")]
     xlsb_styles: xlsb::Styles,
     #[cfg(feature = "xlsb")]
@@ -491,6 +493,8 @@ impl Out {
             rtf_tables: rtf::Tables::default(),
             #[cfg(feature = "odt")]
             omitted_odt: 0,
+            #[cfg(feature = "odt")]
+            list_counts: Default::default(),
             #[cfg(feature = "xlsb")]
             xlsb_styles: xlsb::Styles::default(),
             #[cfg(feature = "xlsb")]
@@ -885,7 +889,7 @@ impl Out {
         }
         #[cfg(feature = "odt")]
         if self.format == FileFormat::Odt && element == ElementKind::Paragraph {
-            odt::omitted(node, &mut props, &mut dropped, &mut self.omitted_odt);
+            odt::omitted(node, &mut props, &mut dropped, self);
         }
         for key in dropped {
             #[cfg(feature = "odt")]
@@ -1450,6 +1454,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         out.items.truncate(first_item);
         out.warnings.truncate(warnings);
         out.omitted_odt = 0;
+        out.list_counts.clear();
         return self::body(out, body, path, doc, false);
     }
     Ok(())
