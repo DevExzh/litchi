@@ -16,6 +16,7 @@ use super::node::{Node, SheetHandle};
 use super::spec::{CELL_WRITE_TABLE, CellSetter};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
+use crate::format::workbook::cell_type::{self, CellType};
 use crate::props::{IntoProps, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
@@ -237,17 +238,6 @@ enum CellOperation {
     Rich(xlsx::RichText),
     /// `type` without a value: each target's stored value is converted.
     Retype(CellType),
-}
-
-/// A cell `type`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CellType {
-    String,
-    Number,
-    Boolean,
-    Date,
-    Error,
-    RichText,
 }
 
 /// Validated authored assignments; absent and explicit clear stay distinct.
@@ -1701,20 +1691,10 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                         if operation.cell_type.is_some() {
                             return Err(duplicate_property(entry.spec.name));
                         }
-                        operation.cell_type = Some(match value {
-                            Some(Scalar::Token("string")) => CellType::String,
-                            Some(Scalar::Token("number")) => CellType::Number,
-                            Some(Scalar::Token("boolean")) => CellType::Boolean,
-                            Some(Scalar::Token("date")) => CellType::Date,
-                            Some(Scalar::Token("error")) => CellType::Error,
-                            Some(Scalar::Token("richtext")) => CellType::RichText,
-                            _ => {
-                                return Err(invalid_property(
-                                    entry.spec.name,
-                                    "the cell type is string, number, boolean, date, error or richtext",
-                                ));
-                            },
-                        });
+                        operation.cell_type =
+                            Some(CellType::of(value).ok_or_else(|| {
+                                invalid_property(entry.spec.name, cell_type::UNKNOWN)
+                            })?);
                         return Ok(());
                     },
                     CellSetter::Runs => {
@@ -1724,7 +1704,7 @@ fn admit_properties_inner(props: &Props<'_>, limits: &SemanticLimits) -> Result<
                         let Some(Scalar::Text(text)) = value else {
                             return Err(invalid_property(
                                 entry.spec.name,
-                                "runs is a JSON array of run objects",
+                                cell_type::RUNS,
                             ));
                         };
                         check_format_text_staging(text.len(), limits)?;
@@ -1786,10 +1766,10 @@ fn resolve_cell_type(operation: &mut CellAssignments) -> Result<()> {
     };
     if let Some(runs) = operation.runs.take() {
         if !matches!(operation.cell_type, None | Some(CellType::RichText)) {
-            return Err(conflict("runs is valid only with type=richtext"));
+            return Err(conflict(cell_type::RUNS_TYPE));
         }
         if operation.payload.is_some() {
-            return Err(conflict("runs replaces the cell value: give one of them"));
+            return Err(conflict(cell_type::RUNS_VALUE));
         }
         operation.payload = Some(CellOperation::Rich(runs));
         return Ok(());
@@ -1799,27 +1779,24 @@ fn resolve_cell_type(operation: &mut CellAssignments) -> Result<()> {
     };
     operation.payload = Some(match operation.payload.take() {
         None if cell_type == CellType::RichText => {
-            return Err(Error::new(
-                Code::MissingProperty,
-                "type=richtext needs runs, or a text value",
-            )
-            .with_property_wire("runs")
-            .with_format(FileFormat::Xlsx));
+            return Err(Error::new(Code::MissingProperty, cell_type::NEEDS_RUNS)
+                .with_property_wire("runs")
+                .with_format(FileFormat::Xlsx));
         },
         None => CellOperation::Retype(cell_type),
         Some(CellOperation::Set(xlsx::cell::Content::Value(value))) => {
             if cell_type == CellType::RichText {
                 let text = value_text(&value)
-                    .ok_or_else(|| invalid_property("type", "an error value has no runs"))?;
+                    .ok_or_else(|| invalid_property("type", cell_type::ERROR_RUNS))?;
                 CellOperation::Rich(xlsx::RichText::plain(text))
             } else {
                 CellOperation::Set(xlsx::cell::Content::Value(typed_value(value, cell_type)?))
             }
         },
         Some(CellOperation::Set(xlsx::cell::Content::Formula(_))) => {
-            return Err(conflict("type applies to a value, not a formula"));
+            return Err(conflict(cell_type::NOT_FORMULA));
         },
-        Some(_) => return Err(conflict("type applies to a value, not clear")),
+        Some(_) => return Err(conflict(cell_type::NOT_CLEAR)),
     });
     Ok(())
 }
@@ -1841,35 +1818,32 @@ fn typed_value(value: xlsx::cell::Value, cell_type: CellType) -> Result<xlsx::ce
     use xlsx::cell::{ErrorValue, Value};
     let refused = |message: &'static str| invalid_property("type", message);
     Ok(match (cell_type, value) {
-        (CellType::String | CellType::RichText, value) => Value::text(
-            value_text(&value).ok_or_else(|| refused("an error value has no text form"))?,
-        ),
+        (CellType::String | CellType::RichText, value) => {
+            Value::text(value_text(&value).ok_or_else(|| refused(cell_type::ERROR_TEXT))?)
+        },
         (CellType::Number, Value::Number(number)) => Value::Number(number),
         (CellType::Number, Value::Text(text)) => {
             let number = xlsx::cell::Number::new(text.as_str().trim())
-                .map_err(|_| refused("the value is not a number"))?;
+                .map_err(|_| refused(cell_type::NUMBER))?;
             Value::Number(number)
         },
-        (CellType::Number, _) => return Err(refused("the value is not a number")),
+        (CellType::Number, _) => return Err(refused(cell_type::NUMBER)),
         (CellType::Boolean, Value::Bool(value)) => Value::Bool(value),
-        (CellType::Boolean, Value::Text(text)) => {
-            match text.as_str().trim().to_ascii_lowercase().as_str() {
-                "true" | "yes" | "1" => Value::Bool(true),
-                "false" | "no" | "0" => Value::Bool(false),
-                _ => return Err(refused("a boolean is true/false, yes/no or 1/0")),
-            }
-        },
+        (CellType::Boolean, Value::Text(text)) => Value::Bool(
+            cell_type::boolean(text.as_str()).ok_or_else(|| refused(cell_type::BOOLEAN))?,
+        ),
         (CellType::Boolean, Value::Number(number)) => match number.as_str() {
             "1" => Value::Bool(true),
             "0" => Value::Bool(false),
-            _ => return Err(refused("a boolean is true/false, yes/no or 1/0")),
+            _ => return Err(refused(cell_type::BOOLEAN)),
         },
-        (CellType::Boolean, _) => return Err(refused("a boolean is true/false, yes/no or 1/0")),
+        (CellType::Boolean, _) => return Err(refused(cell_type::BOOLEAN)),
         (CellType::Date, Value::Date(date)) => Value::Date(date),
         (CellType::Date, Value::Number(number)) => Value::Number(number),
-        (CellType::Date, Value::Text(text)) => Value::date(text.as_str().trim())
-            .map_err(|_| refused("a date is an ISO 8601 date or date-time"))?,
-        (CellType::Date, _) => return Err(refused("a date is an ISO 8601 date or date-time")),
+        (CellType::Date, Value::Text(text)) => {
+            Value::date(text.as_str().trim()).map_err(|_| refused(cell_type::DATE))?
+        },
+        (CellType::Date, _) => return Err(refused(cell_type::DATE)),
         (CellType::Error, Value::Error(error)) => Value::Error(error),
         (CellType::Error, Value::Text(text)) => Value::Error(match text.as_str().trim() {
             "#NULL!" => ErrorValue::Null,
@@ -1881,12 +1855,10 @@ fn typed_value(value: xlsx::cell::Value, cell_type: CellType) -> Result<xlsx::ce
             "#N/A" => ErrorValue::NotAvailable,
             "#GETTING_DATA" => ErrorValue::GettingData,
             _ => {
-                return Err(refused(
-                    "an error value is #NULL!, #DIV/0!, #VALUE!, #REF!, #NAME?, #NUM!, #N/A or #GETTING_DATA",
-                ));
+                return Err(refused(cell_type::ERROR_NAME));
             },
         }),
-        (CellType::Error, _) => return Err(refused("the value is not an error value")),
+        (CellType::Error, _) => return Err(refused(cell_type::ERROR)),
     })
 }
 
@@ -2993,7 +2965,7 @@ fn retype(
         xlsx::Cell::Value(value) => {
             let content = if cell_type == CellType::RichText {
                 let text = value_text(&value)
-                    .ok_or_else(|| invalid_property("type", "an error value has no runs"))?;
+                    .ok_or_else(|| invalid_property("type", cell_type::ERROR_RUNS))?;
                 worksheet
                     .set_rich_text(address, xlsx::RichText::plain(text))
                     .map_err(native_error)?;
@@ -3006,12 +2978,9 @@ fn retype(
                 .map_err(native_error)?;
             Ok(())
         },
-        _ => Err(Error::new(
-            Code::InvalidArgument,
-            "type converts a stored value, not a formula",
-        )
-        .with_property_wire("type")
-        .with_format(FileFormat::Xlsx)),
+        _ => Err(Error::new(Code::InvalidArgument, cell_type::STORED_FORMULA)
+            .with_property_wire("type")
+            .with_format(FileFormat::Xlsx)),
     }
 }
 

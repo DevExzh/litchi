@@ -30,6 +30,19 @@ fn refusal(e: PackageError, props: &Props<'_>) -> crate::Error {
 }
 
 impl Xlsb {
+    fn publish_pivot(
+        &self,
+        commit: xlsb::sheet::settings::Commit,
+        maximum: usize,
+    ) -> Result<Commit> {
+        let staged = super::Staged {
+            parts: commit.diagnostics().parts(),
+            retained: commit.patch().retained_bytes(),
+            package: commit.into_package(),
+        };
+        self.publish_staged(Ok(staged), 1, maximum)
+    }
+
     pub(super) fn remove_pivot(
         &self,
         sheet: usize,
@@ -44,7 +57,7 @@ impl Xlsb {
                 xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes(maximum),
             )
             .map_err(authored)?;
-        self.publish(commit, 1, maximum)
+        self.publish_pivot(commit, maximum)
     }
     pub(super) fn add_pivot(
         &self,
@@ -62,7 +75,7 @@ impl Xlsb {
             )
             .map_err(|e| refusal(e, props))?;
         Ok((
-            self.publish(commit, 1, maximum)?,
+            self.publish_pivot(commit, maximum)?,
             feature_path(sheet, "pivottable", Some(i)),
         ))
     }

@@ -80,6 +80,11 @@ impl PartPatch {
         }
     }
 
+    /// Whether every changed part is one of `parts`.
+    pub(crate) fn only_changes(&self, parts: &[&PackURI]) -> bool {
+        self.deltas.iter().all(|delta| parts.contains(&&delta.name))
+    }
+
     pub(crate) fn is_noop(&self) -> bool {
         self.deltas.is_empty() && self.root.is_none() && self.content_types.is_none()
     }
