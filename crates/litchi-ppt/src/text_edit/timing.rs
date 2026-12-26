@@ -3,7 +3,7 @@
 //! levels, not offsets. Only VisualShapeAtom text targets have positions.
 use super::{Error, Refusal, Result, ShapeTextRewrite, body::TextChange};
 use crate::{RecordType as T, record_wire as wire};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 fn unsafe_range() -> Error {
     Error::Refused(Refusal::TextRangeDependency {
@@ -141,15 +141,20 @@ pub(super) fn grouped(
     // target is found, and build each shape's mapping at most once.
     let mut index = None;
     adjust(source, staged, &mut |id, a, b| {
-        let items = index.get_or_insert_with(|| {
-            let mut items: Vec<_> = updates.iter().map(|r| (r, None)).collect();
-            items.sort_unstable_by_key(|(r, _)| r.shape_id);
-            items
+        let (ids, mappings) = index.get_or_insert_with(|| {
+            let mut ids = BTreeMap::new();
+            for (i, item) in updates.iter().enumerate() {
+                ids.insert(item.shape_id, i);
+            }
+            let mut mappings = Vec::new();
+            mappings.resize_with(updates.len(), || None);
+            (ids, mappings)
         });
-        let Ok(i) = items.binary_search_by_key(&id, |(r, _)| r.shape_id) else {
+        let Some(&i) = ids.get(&id) else {
             return Ok(None);
         };
-        let (item, cache) = &mut items[i];
+        let item = &updates[i];
+        let cache = &mut mappings[i];
         let range = match item.mapping {
             Some(change) => change.animation(a, b),
             None => cache.get_or_insert_with(|| Mapping::new(item)).bounds(a, b),
