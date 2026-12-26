@@ -134,7 +134,7 @@ pub enum LimitKind {
     /// Chart-style codec resource.
     Codec(chart_style_codec::LimitKind),
     /// Package-metadata registry resource.
-    Registry(litchi_iwa_protos::package_metadata_codec::RewriteLimit),
+    Registry(litchi_iwa_codecs::package::metadata::RewriteLimit),
 }
 
 impl fmt::Display for LimitKind {
@@ -607,38 +607,33 @@ fn map_core_error(error: litchi_iwa_core::Error) -> Error {
     }
 }
 
-fn map_registry_error(error: litchi_iwa_protos::package_metadata_codec::RewriteError) -> Error {
+fn map_registry_error(error: litchi_iwa_codecs::package::metadata::RewriteError) -> Error {
     if let Some(limit) = error.resource_limit() {
         let (observed, maximum) = match limit {
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::InputBytes {
+            litchi_iwa_codecs::package::metadata::RewriteLimit::InputBytes {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::OutputBytes {
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::OutputBytes {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Fields {
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Fields { observed, maximum }
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Work { observed, maximum }
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Components {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Work { observed, maximum }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::References {
                 observed,
                 maximum,
             }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::References {
-                observed,
-                maximum,
-            }
-            | litchi_iwa_protos::package_metadata_codec::RewriteLimit::Additions {
-                observed,
-                maximum,
-            } => (observed as u64, maximum as u64),
-            litchi_iwa_protos::package_metadata_codec::RewriteLimit::Nesting {
-                observed,
-                maximum,
-            } => (u64::from(observed), u64::from(maximum)),
+            | litchi_iwa_codecs::package::metadata::RewriteLimit::Additions { observed, maximum } => {
+                (observed as u64, maximum as u64)
+            },
+            litchi_iwa_codecs::package::metadata::RewriteLimit::Nesting { observed, maximum } => {
+                (u64::from(observed), u64::from(maximum))
+            },
             _ => return Error::InvalidSource,
         };
         return Error::Limit {
@@ -722,7 +717,7 @@ fn map_symbol_error(error: series_engine::SymbolError) -> Error {
                 series_engine::LimitKind::ScratchBytes => LimitKind::ScratchBytes,
                 series_engine::LimitKind::References => LimitKind::PayloadReferences,
                 series_engine::LimitKind::RegistryEntries => LimitKind::Registry(
-                    litchi_iwa_protos::package_metadata_codec::RewriteLimit::Components {
+                    litchi_iwa_codecs::package::metadata::RewriteLimit::Components {
                         observed,
                         maximum,
                     },

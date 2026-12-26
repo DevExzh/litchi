@@ -1135,7 +1135,7 @@ impl AxisSupportBudget for ArrangementTransactionBudget {
     fn metadata_options(
         &self,
         package: &Package,
-    ) -> Result<litchi_iwa_protos::package_metadata_codec::RewriteOptions, AxisSupportError> {
+    ) -> Result<litchi_iwa_codecs::package::metadata::RewriteOptions, AxisSupportError> {
         let limits = package
             .wire_limits()
             .map_err(map_wire_error)
@@ -1166,23 +1166,21 @@ impl AxisSupportBudget for ArrangementTransactionBudget {
             .ok_or(AxisSupportError::InvalidSource)?;
         let recursion =
             u32::try_from(limits.max_nesting()).map_err(|_| AxisSupportError::InvalidSource)?;
-        Ok(
-            litchi_iwa_protos::package_metadata_codec::RewriteOptions::new(
-                remaining_input,
-                remaining_output,
-                remaining_fields,
-                remaining_work,
-                recursion,
-                package.semantic_limits().max_objects(),
-                package.semantic_limits().max_references(),
-                remaining_allocations,
-            ),
-        )
+        Ok(litchi_iwa_codecs::package::metadata::RewriteOptions::new(
+            remaining_input,
+            remaining_output,
+            remaining_fields,
+            remaining_work,
+            recursion,
+            package.semantic_limits().max_objects(),
+            package.semantic_limits().max_references(),
+            remaining_allocations,
+        ))
     }
 
     fn charge_metadata_report(
         &mut self,
-        report: litchi_iwa_protos::package_metadata_codec::RewriteReport,
+        report: litchi_iwa_codecs::package::metadata::RewriteReport,
     ) -> Result<(), AxisSupportError> {
         self.input(report.input_bytes())
             .map_err(axis_support_budget_error)?;

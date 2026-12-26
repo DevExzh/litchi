@@ -11,7 +11,7 @@ use core::mem::size_of;
 use core::ops::Deref;
 use std::sync::Arc;
 
-use litchi_iwa_protos::package_metadata_codec::{
+use litchi_iwa_codecs::package::metadata::{
     AdditionSaveTokenBatch, CombinedBatch, CombinedSaveTokenBatch, ComponentDescriptor,
     ComponentSelector, DataReferenceOwnerDescriptor, ExternalReferenceAddition,
     ExternalReferenceDescriptor, ExternalReferenceRemoval, InvalidReason, ObjectUuidAddition,
