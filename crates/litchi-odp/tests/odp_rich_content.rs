@@ -849,3 +849,24 @@ fn media_topology_change_regenerates_custom_source_manifest() {
         .unwrap();
     assert_eq!(source.as_bytes(), source_bytes);
 }
+
+#[test]
+fn typed_hyperlinks_attach_character_styles_to_the_link() {
+    let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
+    let mut tx = source.edit().unwrap();
+    tx.add("Links", "body").unwrap();
+    let link = Run::new("Read docs")
+        .unwrap()
+        .with_style("Strong")
+        .unwrap()
+        .with_href("https://example.org/")
+        .unwrap();
+    let text = RichText::new(vec![Paragraph::new(vec![link]).unwrap()]).unwrap();
+    tx.add_text_box(0usize, &TextBox::new("Link", text).unwrap())
+        .unwrap();
+    let file = tx.commit().unwrap().into_package();
+    let xml = file.presentation().unwrap();
+    assert!(xml.content_xml().contains(
+        r#"xlink:href="https://example.org/" text:style-name="Strong">Read docs</text:a>"#
+    ));
+}
