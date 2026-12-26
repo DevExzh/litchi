@@ -242,10 +242,8 @@ fn mixed_targets_misses_and_dependent_sources_refuse_atomically() {
     );
     assert!(source.remove("/body/p[1]/r[99]").is_err());
     assert_eq!(source.to_bytes().unwrap(), INPUT);
-    for input in [
-        br"{\rtf1 Text\line tail}".as_slice(),
-        br"{\rtf1{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice(),
-    ] {
+    {
+        let input = br"{\rtf1 Text\line tail}".as_slice();
         let source = open_bytes(input).unwrap();
         assert_eq!(
             source.remove("/body/p[1]/r[1]").unwrap_err().code(),
@@ -408,4 +406,14 @@ fn opaque_bytes_and_shifted_anchors_survive_run_removal() {
         );
         assert_eq!(source.to_bytes().unwrap(), input);
     }
+}
+
+#[test]
+fn a_named_style_stays_on_the_edited_paragraph() {
+    let input = br"{\rtf1{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice();
+    let file = open_bytes(input).unwrap();
+    let changed = file.remove("/body/p[1]/r[1]").unwrap();
+    assert_eq!(text(&changed, "/body/p[1]"), "");
+    assert_eq!(property(&changed, "/body/p[1]", "style"), "Styled");
+    assert_eq!(file.to_bytes().unwrap(), input);
 }

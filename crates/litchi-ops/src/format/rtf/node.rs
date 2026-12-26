@@ -1180,9 +1180,13 @@ impl<'f> Project<'f> for Node<'f> {
                 .saturating_add(package.tables().len()),
             (Kind::Paragraph, Some(paragraph)) => {
                 let anchors = super::stories::anchor_range(paragraph);
+                let breaks = self.doc.breaks();
+                let count = breaks.partition_point(|b| b.0 <= *anchors.end())
+                    - breaks.partition_point(|b| b.0 < *anchors.start());
                 paragraph
                     .runs()
                     .count()
+                    .saturating_add(count)
                     .saturating_add(super::stories::hyperlinks(self.doc, anchors.clone()).count())
                     .saturating_add(super::stories::pictures(self.doc, anchors).count())
             },

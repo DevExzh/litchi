@@ -475,10 +475,8 @@ fn protection_and_origin_are_preserved_for_run_format_publication() {
 
 #[test]
 fn unsupported_source_closures_are_typed_atomic_refusals() {
-    for input in [
-        br"{\rtf1\ansi First\line second}".as_slice(),
-        br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice(),
-    ] {
+    {
+        let input = br"{\rtf1\ansi First\line second}".as_slice();
         let source = open_bytes(input).unwrap();
         let err = source
             .set(
@@ -995,3 +993,18 @@ mod replay;
 
 #[path = "rtf_unified_run_format/paragraph.rs"]
 mod paragraph;
+
+#[test]
+fn a_named_style_stays_on_the_edited_paragraph() {
+    let input = br"{\rtf1\ansi{\stylesheet{\s1 Styled;}}\s1 Text}".as_slice();
+    let file = open_bytes(input).unwrap();
+    let changed = file
+        .set(
+            "/body/p[1]/r[1]",
+            props! {litchi_ops::Key::wire("bold")=>true},
+        )
+        .unwrap();
+    assert_eq!(property(&changed, "/body/p[1]/r[1]", "bold"), "true");
+    assert_eq!(property(&changed, "/body/p[1]", "style"), "Styled");
+    assert_eq!(file.to_bytes().unwrap(), input);
+}
