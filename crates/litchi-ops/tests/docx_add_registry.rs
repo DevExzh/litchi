@@ -78,6 +78,23 @@ const SETTABLE_RUN_KEYS: &[&str] = &[
     "w14reflection",
 ];
 
+/// The initial-run properties that a paragraph also reads, when all its runs
+/// agree, and that `set` applies to every run.
+const READABLE_RUN_KEYS: &[&str] = &[
+    "font.latin",
+    "font.ea",
+    "font.cs",
+    "font.asciiTheme",
+    "font.hAnsiTheme",
+    "font.eaTheme",
+    "font.csTheme",
+    "size.cs",
+    "bold.cs",
+    "italic.cs",
+    "underline.color",
+    "rStyle",
+];
+
 fn package(document: &str) -> Vec<u8> {
     let content_types = format!(
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="{WORD_MAIN}"/></Types>"#
@@ -293,6 +310,11 @@ fn assert_added(file: &File, path: &str, kind: &str, key: &str) {
             format_contains(file, &run_path, key),
             "initial-run property {key} was not emitted at {run_path}"
         );
+        assert_eq!(
+            format_contains(file, path, key),
+            READABLE_RUN_KEYS.contains(&key),
+            "initial-run property {key} at {path}"
+        );
     } else if matches!(key, "style" | "styleId" | "styleName") {
         // `styleName` reads a display name only through a styles part,
         // which the fixture lacks; the style id is written either way.
@@ -322,10 +344,11 @@ fn every_advertised_docx_add_property_is_live_for_source_and_eager_owners() {
             .property(litchi_ops::Key::wire(*key))
             .unwrap_or_else(|| panic!("missing paragraph initial-run property {key}"));
         assert!(property.add(), "paragraph {key} is not add-capable");
-        assert!(!property.get(), "paragraph {key} leaked into get");
+        let readable = READABLE_RUN_KEYS.contains(key);
+        assert_eq!(property.get(), readable, "paragraph {key} in get");
         assert_eq!(
             property.set(),
-            SETTABLE_RUN_KEYS.contains(key),
+            readable || SETTABLE_RUN_KEYS.contains(key),
             "paragraph {key}"
         );
     }
