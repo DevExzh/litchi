@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use super::{Book, CHART_TABLE, chart_step, edit_drawings, sheet_step, workbook};
 use crate::NewNode;
 use crate::format::chart::{self as shared, defaults::Notices};
-use crate::format::xlsb::feature_write::{authored, native};
+use crate::format::xlsb::feature_write::authored;
 use crate::format::xlsb::nav::Nav;
 use crate::format::xlsb::node::SheetHandle;
 use crate::format::xlsb::write::Commit;
@@ -116,11 +116,9 @@ impl Run {
         if self.charts == 0 {
             return Ok(None);
         }
-        let commit = self.base.publish(
-            self.edit.commit().map_err(native)?,
-            self.charts,
-            self.limits.max_snapshot_bytes(),
-        )?;
+        let commit = self
+            .base
+            .publish(self.edit, self.charts, self.limits.max_snapshot_bytes())?;
         Ok(Some((self.base, commit)))
     }
 }

@@ -309,6 +309,155 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "theme.color.accent1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent3": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent4": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent5": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent6": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.folHlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.hlink": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt1": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt2": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.colorScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.font.major.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.latin": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.fontScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.formatScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.filterPrivacy": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -623,6 +772,18 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "password": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "scalar"
         }
       },
       "predicates": {
@@ -671,8 +832,8 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -943,8 +1104,8 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -1177,6 +1338,12 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "runs": {
+          "add": true,
+          "get": false,
+          "set": true,
+          "type": "string"
         }
       },
       "predicates": {
@@ -1594,6 +1761,26 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "runs": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "type": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ]
         }
       }
     },
@@ -1902,11 +2089,17 @@
         },
         "comment": {
           "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "hidden": {
+          "type": "bool",
           "add": false,
           "set": false,
           "get": true
         },
-        "hidden": {
+        "volatile": {
           "type": "bool",
           "add": false,
           "set": false,
@@ -3902,6 +4095,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4156,26 +4355,26 @@
         },
         "negativeColor": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "axisColor": {
           "type": "color",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "axisPosition": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "direction": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -5106,14 +5305,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "XLSB in-cell pictures are not read by the unified adapter"
-    },
-    {
-      "subject": "property",
-      "element": "namedrange",
-      "key": "volatile",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet"
     },
     {
       "subject": "operation",

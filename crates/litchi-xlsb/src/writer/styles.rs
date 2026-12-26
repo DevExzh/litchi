@@ -25,6 +25,21 @@ const DEFAULT_FONT_DETAILS: FontDetails = FontDetails {
     scheme: 2,
 };
 
+/// Details of a font given by its name alone. Only the default typeface
+/// follows the theme: with a scheme, Excel shows the theme font instead of
+/// the named one.
+fn details_of(font: &Font) -> FontDetails {
+    if font.name == "Calibri" {
+        DEFAULT_FONT_DETAILS
+    } else {
+        FontDetails {
+            family: 0,
+            scheme: 0,
+            ..DEFAULT_FONT_DETAILS
+        }
+    }
+}
+
 /// Differential formatting style for conditional formatting rules.
 ///
 /// Each DXF is serialized as a `BrtDXF` record in styles.bin, referenced
@@ -94,7 +109,8 @@ impl StylesWriter {
     /// let font_id = styles.add_font(font);
     /// ```
     pub fn add_font(&mut self, font: Font) -> usize {
-        self.fonts.push((font, DEFAULT_FONT_DETAILS));
+        let details = details_of(&font);
+        self.fonts.push((font, details));
         self.fonts.len() - 1
     }
 
@@ -124,7 +140,8 @@ impl StylesWriter {
 
     /// Add a font or reuse an equal existing font.
     pub fn intern_font(&mut self, font: Font) -> usize {
-        self.intern_font_with_details(font, DEFAULT_FONT_DETAILS)
+        let details = details_of(&font);
+        self.intern_font_with_details(font, details)
     }
 
     /// Reuse or add a font with its own family, character set, theme
@@ -564,7 +581,7 @@ impl StylesWriter {
     /// used by this crate. This closely follows SheetJS'
     /// `write_BrtFont` implementation.
     pub(crate) fn encode_font_payload(font: &Font) -> Result<Vec<u8>> {
-        Self::encode_font(font, DEFAULT_FONT_DETAILS)
+        Self::encode_font(font, details_of(font))
     }
 
     fn encode_font(font: &Font, details: FontDetails) -> Result<Vec<u8>> {
@@ -736,6 +753,8 @@ mod tests {
         };
         let idx = writer.add_font(font);
         assert_eq!(idx, 1); // Index after default font
+        // A named typeface does not follow the theme font.
+        assert_eq!((writer.fonts[0].1.scheme, writer.fonts[1].1.scheme), (2, 0));
         assert_eq!(writer.fonts.len(), 2);
     }
 

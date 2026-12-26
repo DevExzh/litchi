@@ -1,6 +1,9 @@
 //! The SpreadsheetML specialization of the shared workbook vocabulary.
 
-use crate::format::workbook::{settings::WORKBOOK_PROPS as EXCEL_PROPS, spec as workbook};
+use crate::format::workbook::{
+    settings::{self, WORKBOOK_PROPS as EXCEL_PROPS},
+    spec as workbook,
+};
 use crate::node::spec::{
     Access as ReadAccess, ElementSpec, FormatSpec, GapSpec, PropSpec, Subject, check_format_spec,
 };
@@ -33,9 +36,8 @@ pub(crate) use workbook::{
     SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
 
-static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
 pub(super) const THEME_START: usize = EXCEL_PROPS.len();
-pub(super) const DIRECT_PROPERTIES: usize = THEME_START + 20;
+pub(super) const DIRECT_PROPERTIES: usize = THEME_START + settings::THEME_PROPS.len();
 pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
     let mut props = [PropSpec::new("", ValueType::Text); DIRECT_PROPERTIES + 9];
     let mut i = 0;
@@ -43,37 +45,22 @@ pub(crate) static WORKBOOK_PROPS: &[PropSpec] = &{
         props[i] = EXCEL_PROPS[i];
         i += 1;
     }
-    let color = ValueType::Color(ColorContext::Drawing);
-    props[i] = PropSpec::new("theme.color.accent1", color);
-    props[i + 1] = PropSpec::new("theme.color.accent2", color);
-    props[i + 2] = PropSpec::new("theme.color.accent3", color);
-    props[i + 3] = PropSpec::new("theme.color.accent4", color);
-    props[i + 4] = PropSpec::new("theme.color.accent5", color);
-    props[i + 5] = PropSpec::new("theme.color.accent6", color);
-    props[i + 6] = PropSpec::new("theme.color.hlink", color);
-    props[i + 7] = PropSpec::new("theme.color.folHlink", color);
-    props[i + 8] = PropSpec::new("theme.color.dk1", color);
-    props[i + 9] = PropSpec::new("theme.color.dk2", color);
-    props[i + 10] = PropSpec::new("theme.color.lt1", color);
-    props[i + 11] = PropSpec::new("theme.color.lt2", color);
-    props[i + 12] = PropSpec::new("theme.font.major.latin", ValueType::Text);
-    props[i + 13] = PropSpec::new("theme.font.major.eastAsia", ValueType::Text);
-    props[i + 14] = PropSpec::new("theme.font.minor.latin", ValueType::Text);
-    props[i + 15] = PropSpec::new("theme.font.minor.eastAsia", ValueType::Text);
-    props[i + 16] = PropSpec::new("theme.name", ValueType::Text);
-    props[i + 17] = PropSpec::new("theme.colorScheme", ValueType::Text);
-    props[i + 18] = PropSpec::new("theme.fontScheme", ValueType::Text);
-    props[i + 19] = PropSpec::new("theme.formatScheme", ValueType::Text);
+    let mut slot = 0;
+    while slot < settings::THEME_PROPS.len() {
+        props[i + slot] = settings::THEME_PROPS[slot];
+        slot += 1;
+    }
     let i = DIRECT_PROPERTIES;
     props[i] = PropSpec::new("calc.fullCalcOnLoad", ValueType::Bool);
     props[i + 1] = PropSpec::new("calc.refMode", ValueType::Text);
     props[i + 2] = PropSpec::new("workbook.backupFile", ValueType::Bool);
     props[i + 3] = PropSpec::new("workbook.codeName", ValueType::Text);
     props[i + 4] = PropSpec::new("workbook.dateCompatibility", ValueType::Bool);
-    props[i + 5] = PropSpec::new("workbook.filterPrivacy", ValueType::Bool);
-    props[i + 6] = PropSpec::new("workbook.showObjects", ValueType::Token(&OBJECTS));
-    props[i + 7] = PropSpec::new("workbook.lockStructure", ValueType::Bool);
-    props[i + 8] = PropSpec::new("workbook.lockWindows", ValueType::Bool);
+    let mut slot = 0;
+    while slot < settings::FLAG_PROPS.len() {
+        props[i + 5 + slot] = settings::FLAG_PROPS[slot];
+        slot += 1;
+    }
     props
 };
 pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();
@@ -347,14 +334,6 @@ pub(crate) enum CellSetter {
     /// The address of an added cell; add-only.
     Ref,
 }
-
-/// The cell `type` an `add` or `set` writes, with OfficeCLI's
-/// short spellings (`ExcelHandler.Set.Cells.cs`).
-pub(crate) static CELL_TYPE: Tokens = Tokens::new(
-    "cell type",
-    &["string", "number", "boolean", "date", "error", "richtext"],
-    &[("bool", 2), ("err", 4), ("num", 1), ("rich", 5), ("str", 0)],
-);
 
 pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
     [
@@ -697,7 +676,10 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
             clear: true,
         },
         Entry {
-            spec: PropSpec::new("type", ValueType::Token(&CELL_TYPE)),
+            spec: PropSpec::new(
+                "type",
+                ValueType::Token(&crate::format::workbook::cell_type::CELL_TYPE),
+            ),
             access: Access::SetAndAdd(CellSetter::Type),
             constraint: Constraint::None,
             clear: false,
@@ -1098,10 +1080,10 @@ const fn sheet_capability_array()
     merge.access.get = false;
     props[SHEET_PROPS.len()] = merge;
     props[SHEET_PROPS.len() + 1 + extra.len()] = super::sort::TABLE.readable()[1];
-    let settings = crate::format::workbook::settings::TABLE.readable();
+    let setters = settings::TABLE.readable();
     let mut i = 0;
-    while i < settings.len() {
-        props[3 + i] = settings[i];
+    while i < setters.len() {
+        props[3 + i] = setters[i];
         i += 1;
     }
 
