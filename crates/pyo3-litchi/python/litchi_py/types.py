@@ -24,7 +24,7 @@ from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union, fina
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
-from ._batch import WordStoriesItem
+from ._batch import WordStoriesItem, WordStoriesReplay
 from ._native import Length, Path, RGBColor, Selector
 from .vocabulary import ElementKindName, NodeKindName, PropertyKey
 
@@ -438,6 +438,7 @@ class Capabilities(TypedDict):
     state: FileStateName
     retainsSource: NotRequired[bool]
     """Whether the handle kept what an editor is built from."""
+    batchReplay: NotRequired[WordStoriesReplay]
     verbs: Dict[VerbName, Support]
     views: Dict[ViewModeName, Support]
     elements: List[CapabilityElement]
@@ -530,6 +531,7 @@ class Schema(TypedDict):
     pending: NotRequired[Support]
     """Present when this build has no reader for the format: why, and the
     follow-up."""
+    batchReplay: NotRequired[WordStoriesReplay]
     setKeywords: NotRequired[SetKeywords]
     """Present when the format has a reader."""
 
