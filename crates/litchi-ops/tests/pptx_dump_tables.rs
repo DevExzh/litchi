@@ -76,6 +76,7 @@ fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
             && warnings[0].message().contains("and 2 more")
     );
 }
+
 #[test]
 fn linked_shapes_retain_the_table_on_each_commit() {
     let file = deck()
@@ -110,6 +111,21 @@ fn linked_shapes_retain_the_table_on_each_commit() {
     assert!(has_table(&make(100)));
     let above = make(140);
     assert!(!has_table(&above));
+    // At the same box count an eight-column grid of short labels still fits.
+    let compact = rewrite(&above, |xml| {
+        let start = xml.find("<a:tblGrid>").unwrap();
+        let end = xml.find("</a:tbl>").unwrap();
+        let cols = r#"<a:gridCol w="1028700"/>"#.repeat(8);
+        let cells =
+            "<a:tc><a:txBody><a:p><a:r><a:t>Item 12</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"
+                .repeat(8);
+        let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#).repeat(1000);
+        xml.replace(
+            &xml[start..end],
+            &format!("<a:tblGrid>{cols}</a:tblGrid>{rows}"),
+        )
+    });
+    assert!(has_table(&compact));
     assert!(replay(&above).get("/slide[1]/shape[140]").is_ok());
 }
 
@@ -143,6 +159,7 @@ fn an_oversized_table_does_not_discard_its_neighbour() {
         Some("keep")
     );
 }
+
 fn table_warnings(file: &File) -> Vec<String> {
     file.dump()
         .unwrap()
