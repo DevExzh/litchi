@@ -270,3 +270,15 @@ fn a_grid_outside_the_indent_limits_dumps_without_the_indent() {
         .unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedProperty);
 }
+
+#[test]
+fn cell_line_breaks_warn_once_while_paragraph_breaks_replay_exactly() {
+    for (word, expected) in [(r"{\line}", 1), (r"\par ", 0)] {
+        let source = format!(
+            r"{{\rtf1\ansi\trowd\trgaph108\trleft0\cellx1111\pard\intbl A{word}B{word}C\cell\row\pard After\par}}"
+        );
+        let file = open_bytes(source.as_bytes().to_vec()).unwrap();
+        assert_eq!(table_warnings(&file), expected, "{source}");
+        assert_eq!(cells(&replay(source.as_bytes())), ["A\nB\nC"]);
+    }
+}

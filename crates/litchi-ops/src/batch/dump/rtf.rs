@@ -176,6 +176,9 @@ fn emit(out: &mut Out, node: &Node<'_>, parent: &str) -> bool {
                     p.alignment() == litchi_rtf::Alignment::Left
                         && !p.has_additional_formatting()
                         && p.frame().is_none()
+                        // The cell text editor writes a newline as \par. A
+                        // newline inside the paragraph came from \line.
+                        && !c.text().get(p.text_range()).is_some_and(|s| s.contains('\n'))
                 })
                 && *c.layout() == Default::default()
                 && *c.padding() == Default::default()
