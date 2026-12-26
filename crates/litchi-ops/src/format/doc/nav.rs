@@ -818,15 +818,15 @@ pub(super) fn root_marks<'f>(
             ));
         }
     }
-    if wants(Kind::Section) {
-        for (index, section) in reader.sections().iter().enumerate() {
-            nodes.push(Node::top(
-                doc,
-                Kind::Section,
-                Item::Section(section),
-                Position::new(index),
-            ));
-        }
+    if wants(Kind::Section)
+        && let Some((last, earlier)) = reader.sections().split_last()
+    {
+        nodes.push(Node::top(
+            doc,
+            Kind::Section,
+            Item::Section(last),
+            Position::new(earlier.len()),
+        ));
     }
     Ok(())
 }

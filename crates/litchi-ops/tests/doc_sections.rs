@@ -71,6 +71,25 @@ fn paths(file: &File, query: &str) -> Vec<String> {
 }
 
 #[test]
+fn section_unions_keep_the_first_section_at_limit_one() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
+    )
+    .unwrap();
+    for selector in [
+        "section[columns>0]",
+        "section[columns>0], body > section",
+        "body > section, section[columns>0]",
+        "section[1], body > sectPr",
+    ] {
+        let mut hits = file.query(selector).unwrap().limit(1);
+        let first = hits.next().unwrap().unwrap();
+        assert_eq!(first.view().path().to_string(), "/section[1]", "{selector}");
+        assert!(hits.next().is_none());
+    }
+}
+
+#[test]
 fn section_queries_scope_the_final_layout_without_duplicate_matches() {
     let file = open_bytes(
         include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
