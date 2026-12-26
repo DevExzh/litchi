@@ -156,6 +156,7 @@ pub struct Parts {
     stories: std::sync::OnceLock<Option<Box<super::Tree>>>,
     style_prefixes: Prefixes,
     lists: Vec<ListData>,
+    master_lists: Vec<ListData>,
     list_names: std::sync::OnceLock<Vec<(Box<str>, u32)>>,
     masters: Vec<MasterData>,
     regions: Vec<RegionData>,
@@ -202,6 +203,12 @@ impl Parts {
         let mut parts = Self::master_pages(body)?;
         scan_content(body.content, body.prefixes(), &mut parts)?;
         Ok(parts)
+    }
+
+    /// Exclude the second projection of a flat document's shared styles.
+    #[doc(hidden)]
+    pub fn shared_automatic_styles(&mut self) {
+        self.master_lists.clear()
     }
 
     /// Index the master pages without scanning any body content.
@@ -259,13 +266,17 @@ fn scan_styles(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()> 
                 match (&resolved, &parent) {
                     (Some((Ns::Text, local)), Some((Ns::Office, container)))
                         if local == b"list-style"
-                            && container == b"styles"
+                            && matches!(&**container, b"styles" | b"automatic-styles")
                             && depth == 2
                             && list.is_none() =>
                     {
                         list = Some(ListData {
                             explicit: Default::default(),
-                            part: StylePart::Common,
+                            part: if container == b"styles" {
+                                StylePart::Common
+                            } else {
+                                StylePart::Automatic
+                            },
                             span,
                             levels: Vec::new(),
                         });
@@ -397,8 +408,13 @@ fn finish_open(
             if done.span.end == u32::MAX {
                 done.span.close(start, end);
             }
-            bounded(&parts.lists, "list styles")?;
-            parts.lists.push(done);
+            let target = if done.part == StylePart::Automatic {
+                &mut parts.master_lists
+            } else {
+                &mut parts.lists
+            };
+            bounded(target, "list styles")?;
+            target.push(done);
         }
     }
     Ok(())
@@ -790,6 +806,14 @@ impl<'a> PartsView<'a> {
         (0..self.parts.lists.len()).map(move |index| ListStyle { view: self, index })
     }
 
+    /// Include declarations local to master pages after the body styles.
+    /// Flat document projections already include them with the body.
+    #[doc(hidden)]
+    pub fn definitions(self) -> impl ExactSizeIterator<Item = ListStyle<'a>> + 'a {
+        (0..self.parts.lists.len() + self.parts.master_lists.len())
+            .map(move |index| ListStyle { view: self, index })
+    }
+
     /// The list style named `name`, automatic styles first (the lookup
     /// order of a list in `content.xml`).
     #[must_use]
@@ -917,11 +941,28 @@ impl<'a> ListStyle<'a> {
     }
 
     fn data(self) -> &'a ListData {
-        &self.view.parts.lists[self.index]
+        let parts = self.view.parts;
+        if self.master() {
+            &parts.master_lists[self.index - parts.lists.len()]
+        } else {
+            &parts.lists[self.index]
+        }
+    }
+
+    fn storage(self) -> StylePart {
+        if self.master() {
+            StylePart::Common
+        } else {
+            self.part()
+        }
+    }
+
+    fn master(self) -> bool {
+        self.index >= self.view.parts.lists.len()
     }
 
     fn source(self) -> (&'a str, &'a Prefixes) {
-        match self.data().part {
+        match self.storage() {
             StylePart::Common => (self.view.styles_xml(), &self.view.parts.style_prefixes),
             StylePart::Automatic => (self.view.content_xml(), self.view.body.prefixes()),
         }

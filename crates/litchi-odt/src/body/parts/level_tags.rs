@@ -26,7 +26,7 @@ impl<'a> ListLevel<'a> {
             }
         }
         tags[4] = &xml[level.span.close_start as usize..level.span.end as usize];
-        (xml, p, self.style.part(), tags)
+        (xml, p, self.style.storage(), tags)
     }
 
     /// Whether an explicit label template would override the standard label.
@@ -72,7 +72,11 @@ impl<'a> ListLevel<'a> {
     #[doc(hidden)]
     #[must_use]
     pub fn character_style(self) -> Option<crate::body::Style<'a>> {
-        let body = self.style.view.body;
+        let body = if self.style.master() {
+            self.style.view.stories()?
+        } else {
+            self.style.view.body
+        };
         let name = self.style_name()?;
         match self.style.part() {
             StylePart::Automatic => body.style_in_family(&name, "text"),

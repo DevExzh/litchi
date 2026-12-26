@@ -45,7 +45,10 @@ impl Index {
     /// subdocuments are read here, once.
     pub(super) fn build(odt: &Odt) -> Result<Self> {
         let body = odt.body()?;
-        let parts = Parts::build(body).map_err(core_error)?;
+        let mut parts = Parts::build(body).map_err(core_error)?;
+        if odt.is_flat() {
+            parts.shared_automatic_styles();
+        }
         let fields = litchi_odt::body::fields(body)
             .map_err(core_error)?
             .iter()
@@ -142,15 +145,20 @@ pub(super) fn region_type_of(odt: &Odt, index: u32) -> Result<Option<&'static st
         .map(|region| region_type(region.kind())))
 }
 
+/// New body definitions precede the separate master-page namespace.
+pub(super) fn body_list_count(odt: &Odt) -> Result<usize> {
+    Ok(view(odt)?.1.list_styles().len())
+}
+
 /// The number of list styles.
 pub(super) fn list_count(odt: &Odt) -> Result<usize> {
     let (_, view, _) = view(odt)?;
-    Ok(view.list_styles().len())
+    Ok(view.definitions().len())
 }
 
 pub(super) fn list_level(odt: &Odt, list: u32, at: u32) -> Result<ListLevel<'_>> {
     let (_, view, _) = view(odt)?;
-    view.list_styles()
+    view.definitions()
         .nth(list as usize)
         .and_then(|s| s.levels().nth(at as usize))
         .ok_or_else(|| {
@@ -162,7 +170,7 @@ pub(super) fn list_level(odt: &Odt, list: u32, at: u32) -> Result<ListLevel<'_>>
 pub(super) fn level_count(odt: &Odt, list: u32) -> Result<usize> {
     let (_, view, _) = view(odt)?;
     Ok(view
-        .list_styles()
+        .definitions()
         .nth(list as usize)
         .map_or(0, |style| style.levels().len()))
 }
@@ -170,7 +178,7 @@ pub(super) fn level_count(odt: &Odt, list: u32) -> Result<usize> {
 /// The level of list style `list` whose `text:level` is `ilvl + 1`.
 pub(super) fn level_by_ilvl(odt: &Odt, list: u32, ilvl: u16) -> Result<Option<usize>> {
     let (_, view, _) = view(odt)?;
-    Ok(view.list_styles().nth(list as usize).and_then(|style| {
+    Ok(view.definitions().nth(list as usize).and_then(|style| {
         style
             .levels()
             .position(|level| level.level() == ilvl.saturating_add(1))
@@ -464,11 +472,11 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             }
         },
         (Kind::Numbering, _) => match index {
-            0 | 1 => Some(int(view.list_styles().len())),
+            0 | 1 => Some(int(view.definitions().len())),
             _ => None,
         },
         (Kind::AbstractNum, Part::List(list)) => {
-            let style = view.list_styles().nth(list as usize)?;
+            let style = view.definitions().nth(list as usize)?;
             match index {
                 0 => Some(int(list as usize)),
                 1 => Some(Value::Token(if style.levels().len() > 1 {
@@ -486,7 +494,7 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
             _ => None,
         },
         (Kind::Level, Part::Level(list, level)) => {
-            let style = view.list_styles().nth(list as usize)?;
+            let style = view.definitions().nth(list as usize)?;
             let entry = style.levels().nth(level as usize)?;
             level_value(entry, index)
         },

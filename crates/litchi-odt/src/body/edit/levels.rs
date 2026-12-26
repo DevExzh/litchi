@@ -93,7 +93,7 @@ impl BodyEdits {
     ) -> Result<()> {
         let level = body
             .list_parts()
-            .and_then(|parts| parts.list_styles().nth(list))
+            .and_then(|parts| parts.definitions().nth(list))
             .and_then(|style| style.levels().nth(at))
             .ok_or_else(|| invalid("missing ODT list level"))?;
         let edits = self.render_level(body, list, at, update, Some(level))?;

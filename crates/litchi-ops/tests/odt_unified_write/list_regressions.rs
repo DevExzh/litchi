@@ -261,3 +261,25 @@ fn edited_implicit_styles_remain_bound_after_replay() {
         }
     }
 }
+
+#[test]
+fn automatic_lists_in_styles_follow_body_styles_and_edit_their_own_part() {
+    let src = modify(&blank(), |name, s| {
+        let n = if name == "content.xml" { 3 } else { 7 };
+        Some(s.replace("<office:automatic-styles/>",&format!(r#"<office:automatic-styles><text:list-style style:name="Shared"><text:list-level-style-number text:level="1" style:num-format="1" text:start-value="{n}"/></text:list-style></office:automatic-styles>"#)))
+    });
+    assert_eq!(src.query("abstractNum").unwrap().count(), 3);
+    assert_eq!(prop(&src, SECOND, "start").as_deref(), Some("3"));
+    let last = "/numbering/abstractNum[3]/level[1]";
+    assert_eq!(prop(&src, last, "start").as_deref(), Some("7"));
+    let edit = src.set(last, Props::from_wire([("start", "9")])).unwrap();
+    assert_eq!(part(&src, "content.xml"), part(&edit, "content.xml"));
+    assert_eq!(prop(&edit, last, "start").as_deref(), Some("9"));
+    let next = edit
+        .add("/numbering", NewNode::wire("abstractNum"))
+        .unwrap();
+    assert_eq!(
+        prop(&next.file, &format!("{}/level[1]", next.path), "start").as_deref(),
+        Some("1")
+    );
+}

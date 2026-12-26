@@ -94,7 +94,7 @@ pub(super) fn append(
             )?);
         }
     }
-    let index = super::super::parts::list_count(file)? + offset;
+    let index = super::super::parts::body_list_count(file)? + offset;
     edit.add_list_style(index, name, &updates)
         .map_err(staging_error)?;
     Ok(Path::from_steps([
