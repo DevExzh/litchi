@@ -17,6 +17,19 @@ struct Omissions {
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
+    slides_by_layout(out, root, format, cfg!(feature = "pptx"))
+}
+
+fn slides_by_layout(
+    out: &mut Out,
+    root: &Node<'_>,
+    format: FileFormat,
+    by_type: bool,
+) -> Result<()> {
+    #[cfg(feature = "pptx")]
+    let start = (out.items.len(), out.warnings.len());
+    #[cfg(feature = "pptx")]
+    let mut matched_type = false;
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
     let mut layouts = Vec::new();
@@ -47,28 +60,53 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         slides += 1;
         #[cfg(feature = "pptx")]
         slide_numbers.push(slides);
-        let layout = child
-            .view()
-            .format()?
-            .find(|prop| prop.key() == "layout")
-            .map(|prop| prop.to_string())
-            .unwrap_or_default();
-        let index = match layouts.iter().position(|(name, _)| *name == layout) {
+        // The layout name may be localized or come from a different
+        // template. The slide writer also recognizes PowerPoint layout types.
+        let mut layout = String::new();
+        let mut kind = String::new();
+        for prop in child.view().format()? {
+            match prop.key() {
+                "layout" => layout = prop.to_string(),
+                "layoutType" => {
+                    kind = prop.to_string();
+                    break;
+                },
+                _ => {},
+            }
+        }
+        let index = match layouts
+            .iter()
+            .position(|(name, ty, _, _)| *name == layout && *ty == kind)
+        {
             Some(index) => index,
             None => {
-                let Ok(added) = blank.add(
-                    "/",
-                    crate::NewNode::wire("slide").with_props(
-                        Props::new().with(crate::Key::wire("layout"), layout.as_str()),
-                    )?,
-                ) else {
-                    out.skip(&child);
-                    slides -= 1;
-                    #[cfg(feature = "pptx")]
-                    if let Some(index) = slide_numbers.last_mut() {
-                        *index = 0;
-                    }
-                    continue;
+                let add = |key: &str| {
+                    blank.add(
+                        "/",
+                        crate::NewNode::wire("slide").prop(crate::Key::wire("layout"), key),
+                    )
+                };
+                let (added, selected) = match add(&layout) {
+                    Ok(added) => (added, layout.clone()),
+                    Err(_) => {
+                        let Some(added) = (by_type && !kind.is_empty())
+                            .then(|| add(&kind).ok())
+                            .flatten()
+                        else {
+                            out.skip(&child);
+                            slides -= 1;
+                            #[cfg(feature = "pptx")]
+                            if let Some(index) = slide_numbers.last_mut() {
+                                *index = 0;
+                            }
+                            continue;
+                        };
+                        #[cfg(feature = "pptx")]
+                        {
+                            matched_type = true;
+                        }
+                        (added, kind.clone())
+                    },
                 };
                 let slide = added.file.get(&added.path)?;
                 let mut types = Vec::new();
@@ -78,12 +116,12 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                         types.push((placeholder_type(&shape)?.unwrap_or_default(), false));
                     }
                 }
-                layouts.push((layout.clone(), types));
+                layouts.push((layout, kind, selected, types));
                 layouts.len() - 1
             },
         };
         // Only the occupancy of each placeholder changes between slides.
-        let placeholders = &mut layouts[index].1;
+        let (_, _, layout, placeholders) = &mut layouts[index];
         for (_, used) in placeholders.iter_mut() {
             *used = false;
         }
@@ -134,7 +172,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 );
             }
         }
-        props.push(crate::Key::wire("layout"), layout);
+        props.push(crate::Key::wire("layout"), layout.clone());
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
             let (content, timing) = slide.replay_sizes().unwrap_or_default();
@@ -536,6 +574,17 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             );
         }
     }
+    // Additional slides also grow the presentation relationships on each
+    // subsequent edit. Keep the name matches if the larger deck cannot fit.
+    #[cfg(feature = "pptx")]
+    if matched_type
+        && (out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
+            || !history::fits(out, &sizes))
+    {
+        out.items.truncate(start.0);
+        out.warnings.truncate(start.1);
+        return slides_by_layout(out, root, format, false);
+    }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
@@ -589,6 +638,15 @@ fn add_shape(
         // The shape writer accepts only a preset and its adjustments.
         props.retain(&mut |k, _| !matches!(k, "geometry" | "adjustments"));
         omitted.paint = true;
+    }
+    // The blanket font assignment also targets the other scripts. A
+    // template may give each one a different font.
+    #[cfg(feature = "pptx")]
+    if props.get(crate::Key::wire("font.latin")).is_some()
+        && (props.get(crate::Key::wire("font.ea")).is_some()
+            || props.get(crate::Key::wire("font.cs")).is_some())
+    {
+        props.retain(&mut |key, _| key != "font");
     }
     // Keep adjacent additions in a single splice. Only multiline
     // bodies need the paragraph replacement writer.

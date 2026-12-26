@@ -598,3 +598,18 @@ fn dump_keeps_nested_groups_in_place_and_connects_to_reallocated_ids() {
         );
     }
 }
+
+#[test]
+fn localized_layout_names_replay_by_type() {
+    for source in owners(SCALED) {
+        let blank = litchi_ops::create(FileFormat::Pptx).unwrap();
+        let replay = blank
+            .batch(source.dump().unwrap().into_items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(read(replay.file(), "/slide[1]", "layoutType"), "blank");
+        assert_eq!(
+            read(replay.file(), "/slide[1]/group[1]/group[1]", "name"),
+            read(&source, "/slide[1]/group[1]/group[1]", "name")
+        );
+    }
+}
