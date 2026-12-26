@@ -67,9 +67,20 @@ fn prepare(
             maximum: max_bytes,
         });
     }
-    Ok(litchi_drawingml::math::prepare(
-        source, form, run, dml, bound,
-    )?)
+    use litchi_drawingml::math::Error as Math;
+    // Only this fragment came from the caller. XML errors from reading
+    // the slide or resolving its namespace bindings remain file errors.
+    litchi_drawingml::math::prepare(source, form, run, dml, bound).map_err(|err| match err {
+        Math::Xml(_) | Math::Invalid(_) | Math::RelationshipReference
+            if matches!(source, EquationSource::Omml(_)) =>
+        {
+            Error::Equation(litchi_equation::Error::Malformed {
+                format: litchi_equation::Format::Omml,
+                message: err.to_string(),
+            })
+        },
+        _ => Error::from(err),
+    })
 }
 
 /// What a placeholder inherits; see [`Edit::placeholder_inheritance`].

@@ -667,7 +667,8 @@ pub struct Prepared {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Equation`] for malformed caller OMML or failed conversion.
+/// Returns [`Error::Equation`] for input that does not convert, and the
+/// errors of [`admit_omml`].
 pub fn prepare(
     source: EquationSource<'_>,
     form: Form,
@@ -700,17 +701,7 @@ pub fn prepare(
             }
             (omml, losses)
         },
-        EquationSource::Omml(omml) => {
-            // Only this fragment came from the caller. A malformed host
-            // part read elsewhere must keep its document error.
-            let admitted = admit_omml(omml, dml, bound).map_err(|error| {
-                litchi_equation::Error::Malformed {
-                    format: litchi_equation::Format::Omml,
-                    message: error.to_string(),
-                }
-            })?;
-            (admitted, Vec::new())
-        },
+        EquationSource::Omml(omml) => (admit_omml(omml, dml, bound)?, Vec::new()),
     };
     // The converter must read back what is written, so the reader of the
     // part and every later edit can.
