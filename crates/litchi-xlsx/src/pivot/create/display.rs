@@ -60,6 +60,7 @@ pub(super) struct Values<'a, 'b> {
     pub stride: usize,
     pub measures: usize,
     pub counts: bool,
+    pub base_hidden: bool,
 }
 
 fn ratio<'a>(value: f64, base: Datum<'a>) -> Datum<'a> {
@@ -99,6 +100,9 @@ impl<'a> Values<'a, '_> {
                     _ => value,
                 };
                 return *running;
+            }
+            if self.base_hidden {
+                return Error("#N/A");
             }
             if at == col {
                 return Missing;

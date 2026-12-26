@@ -455,6 +455,10 @@ impl Grid {
         let plain = keep.label(0, "", None);
         let values = super::display::Values {
             cells: &summaries,
+            base_hidden: row_ids
+                .first()
+                .and_then(|&id| rows.path(id).first())
+                .is_some_and(|&member| member != 0),
             stride,
             measures,
             counts,

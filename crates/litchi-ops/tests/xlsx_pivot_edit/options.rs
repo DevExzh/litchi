@@ -480,3 +480,12 @@ fn top_filter_keeps_empty_groups_tied_at_zero() {
         [["East", "0"], ["North", ""], ["Grand Total", "0"]]
     );
 }
+
+#[test]
+fn removed_base_item_is_not_replaced_by_first_winner() {
+    let file = set(
+        &add(r#""sort":"desc""#),
+        r#""topN":"1","showDataAs":"percentDifference""#,
+    );
+    assert_eq!(cells(&file, "B6:E6"), [["East", "#N/A", "#N/A", "#N/A"]]);
+}
