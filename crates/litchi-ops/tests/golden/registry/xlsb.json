@@ -4396,7 +4396,7 @@
         "set": false,
         "get": true,
         "query": true,
-        "remove": true
+        "remove": false
       },
       "paths": {
         "positional": [

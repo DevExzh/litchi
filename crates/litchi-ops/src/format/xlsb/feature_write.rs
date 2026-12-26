@@ -846,11 +846,6 @@ impl Xlsb {
             return Ok(None);
         };
         let sheet = node.sheet_position();
-        if feature.kind == Kind::PivotTable {
-            return self
-                .remove_pivot(sheet, feature.index as usize, limits.max_snapshot_bytes())
-                .map(Some);
-        }
         if feature.kind == Kind::Sparkline {
             return Ok(Some(
                 self.sparkline(sheet, Some(feature), None, limits.max_snapshot_bytes())?

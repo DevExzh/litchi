@@ -9,7 +9,7 @@ use crate::{
 use litchi_opc::{BlobPart, PackURI, constants::relationship_type as rt};
 use litchi_sheet::pivot::Source;
 
-pub(super) const ROWS: &str = "application/vnd.ms-excel.pivotCacheRecords";
+const ROWS: &str = "application/vnd.ms-excel.pivotCacheRecords";
 pub(super) const TABLE: &str = "application/vnd.ms-excel.pivotTable";
 
 fn add(stage: &mut Staged, prefix: &str, ty: &str, data: Vec<u8>) -> Result<PackURI> {
