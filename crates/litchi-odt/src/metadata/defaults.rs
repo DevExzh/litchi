@@ -8,6 +8,7 @@ use crate::body::{ParagraphProperties, TextProperties};
 pub(crate) struct Index {
     pub(crate) declarations: Option<usize>,
     pub(crate) common: usize,
+    simple_end: usize,
     in_common: bool,
     style: usize,
     paragraph: usize,
@@ -23,6 +24,7 @@ impl Index {
             self.in_common = local == b"styles";
             if local == b"font-face-decls" {
                 self.declarations = Some(at);
+                self.simple_end = 0;
             }
             if self.in_common {
                 self.invalid |= self.common != 0;
@@ -50,12 +52,17 @@ impl Index {
         }
     }
 
-    pub(crate) fn bindings<'a>(&self, xml: &'a str, root: &'a str) -> xml::FaceBindings<'a> {
-        let catalog = self
-            .declarations
+    pub(crate) fn catalog<'a>(&self, xml: &'a str) -> &'a str {
+        self.declarations
             .and_then(|at| opening(xml, at))
-            .unwrap_or_default();
-        xml::FaceBindings::new(root, catalog)
+            .unwrap_or_default()
+    }
+
+    #[inline]
+    pub(crate) fn end_simple_faces(&mut self, at: usize) {
+        if self.simple_end == 0 && self.declarations.is_some() {
+            self.simple_end = at;
+        }
     }
 
     /// Visit direct font faces only until the caller has found its references.
@@ -143,13 +150,27 @@ impl Index {
         let mut properties = TextProperties::read(text, &p);
         let mut resolved = properties.resolved_faces();
         if resolved != [true; 3] {
-            let bindings = self.bindings(xml, root);
-            self.visit_faces(xml, &mut |face| {
+            let catalog = self.catalog(xml);
+            let bindings = xml::FaceBindings::new(root, catalog);
+            let candidates = self
+                .declarations
+                .filter(|_| !catalog.ends_with("/>"))
+                .and_then(|at| xml.get(at + catalog.len()..self.simple_end))
+                .map(|faces| {
+                    properties
+                        .face_references()
+                        .map(|id| candidate(faces, id?, &bindings))
+                })
+                .unwrap_or_default();
+            let mut visit = |face: &str| {
                 #[cfg(test)]
                 VISITS.set(VISITS.get() + 1);
                 properties.resolve_default_face(face, &bindings, &mut resolved);
                 resolved != [true; 3]
-            });
+            };
+            if candidates.into_iter().flatten().all(&mut visit) {
+                self.visit_faces(xml, &mut visit);
+            }
         }
         Some(Defaults {
             root,
@@ -187,6 +208,22 @@ impl Index {
             prefixes: Some(p),
         })
     }
+}
+
+/// The first literal occurrence in a run of empty elements can identify
+/// a direct face. Earlier entity references can hide a match, so defer to
+/// the XML visitor when the prefix is ambiguous.
+fn candidate<'a>(faces: &'a str, id: &str, bindings: &xml::FaceBindings<'_>) -> Option<&'a str> {
+    let bytes = faces.as_bytes();
+    let at = memchr::memmem::find(bytes, id.as_bytes())?;
+    if memchr::memchr(b'&', &bytes[..at]).is_some() {
+        return None;
+    }
+    let start = memchr::memrchr(b'<', &bytes[..at])?;
+    let tag = opening(faces, start)?;
+    (xml::tag_name_local(xml::tag_name(tag).as_bytes()) == b"font-face"
+        && bindings.face(tag).face_name().as_deref() == Some(id))
+    .then_some(tag)
 }
 
 fn opening(xml: &str, at: usize) -> Option<&str> {
@@ -408,9 +445,38 @@ fn read_catalog_bindings_once_for_the_last_face() {
         );
         let mut index = crate::page_layout::geometry::Index::default();
         crate::elements::style::StyleRegistry::read(&xml, &mut index).unwrap();
+        VISITS.set(0);
         xml::CATALOG_READS.set(0);
         let d = index.defaults(Some(&xml)).unwrap();
         assert_eq!(d.text.font().unwrap(), format!("Family {count}"));
         assert_eq!(xml::CATALOG_READS.get(), 1);
+        assert_eq!(VISITS.get(), 1);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn face_candidates_respect_xml_structure_and_escaped_identifiers() {
+    let decoy = r#"<s:font-face s:name="Western" v:font-family="Wrong"/>"#;
+    for (prefix, id) in [
+        (format!("<!--{decoy}-->"), "Western"),
+        (format!("<s:other>{decoy}</s:other>"), "Western"),
+        (format!("<![CDATA[{decoy}]]>"), "Western"),
+        (
+            String::from(r#"<s:font-face s:name="Other" v:font-family="Western"/>"#),
+            "Western",
+        ),
+        (String::new(), "West&#101;rn"),
+    ] {
+        let xml = format!(
+            r#"<o:document-styles xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><o:font-face-decls>{prefix}<s:font-face s:name="{id}" v:font-family="Courier"/>{decoy}</o:font-face-decls><o:styles><s:default-style s:family="paragraph"><s:text-properties s:font-name="Western"/></s:default-style></o:styles></o:document-styles>"#
+        );
+        let mut index = crate::page_layout::geometry::Index::default();
+        crate::elements::style::StyleRegistry::read(&xml, &mut index).unwrap();
+        assert_eq!(
+            index.defaults(Some(&xml)).unwrap().text.font(),
+            Some("Courier"),
+            "{prefix}"
+        );
     }
 }
