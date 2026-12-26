@@ -697,3 +697,47 @@ fn pending_error_in_a_calculated_workbook_keeps_its_cached_value() {
         Some("true")
     );
 }
+
+#[test]
+fn pivot_tables_block_grid_edits_on_every_sheet() {
+    let book = new();
+    let book = book
+        .edit(|tx| {
+            for (at, value) in [("A1", "Region"), ("B1", "Amount"), ("A2", "West")] {
+                tx.set(
+                    format!("/Sheet1/{at}").as_str(),
+                    props! {Key::wire("value") => value},
+                )?;
+            }
+            tx.set("/Sheet1/B2", props! {Key::wire("value") => 10})?;
+            tx.add(
+                "/",
+                litchi_ops::NewNode::wire("sheet").prop(Key::wire("name"), "Other"),
+            )?;
+            tx.set("/Other/A1", props! {Key::wire("value") => 1})?;
+            tx.add(
+                "/Sheet1",
+                litchi_ops::NewNode::wire("pivottable")
+                    .prop(Key::wire("source"), "A1:B2")
+                    .prop(Key::wire("rows"), "Region")
+                    .prop(Key::wire("values"), "Amount"),
+            )?;
+            Ok(())
+        })
+        .unwrap()
+        .into_file();
+    for sheet in ["Sheet1", "Other"] {
+        let mut insert = add("row", Some(0), Props::new());
+        insert.parent = Some(format!("/{sheet}").into());
+        for err in [
+            book.apply(insert).unwrap_err(),
+            book.remove(format!("/{sheet}/row[1]").as_str())
+                .unwrap_err(),
+            book.move_to(format!("/{sheet}/row[1]").as_str(), 1usize)
+                .unwrap_err(),
+        ] {
+            assert_eq!(err.code(), Code::UnsupportedCapability);
+            assert!(err.message().to_lowercase().contains("pivot"), "{err}");
+        }
+    }
+}
