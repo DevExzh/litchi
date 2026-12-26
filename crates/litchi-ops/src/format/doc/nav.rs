@@ -1,5 +1,8 @@
 //! Path and query navigation for the DOC vocabulary.
 
+mod section;
+
+use section::BodySection;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
@@ -20,14 +23,14 @@ use crate::query::inspect::Inspect;
 #[derive(Clone, Copy)]
 pub(crate) struct Nav<'f> {
     doc: &'f Doc,
-    body_section: bool,
+    body_section: BodySection,
 }
 
 impl<'f> Nav<'f> {
-    pub(crate) const fn new(doc: &'f Doc) -> Self {
+    pub(crate) fn new(doc: &'f Doc) -> Self {
         Self {
             doc,
-            body_section: false,
+            body_section: BodySection::default(),
         }
     }
 
@@ -556,7 +559,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             .iter()
             .any(|kind| kinds.contains(*kind));
         Ok(if wanted {
-            Children::filtered(parent, Some(kinds), self.body_section)
+            Children::filtered(parent, Some(kinds), self.body_section.visit)
         } else {
             Children::empty(self.doc)
         })
@@ -642,23 +645,21 @@ impl<'f> Inspect<'f> for Nav<'f> {
     const TOP: &'static [Kind] = &[Kind::Body];
 
     fn prepare_query(&mut self, plan: &crate::query::Plan<'_>) {
-        // The final layout is already among the document's logical sections.
-        // Expose its body alias only when the query selects it through the body.
-        // Inspect nested selectors too (`body:has(section)`), but keep
-        // wildcards on their existing set of physical body children.
-        let names = |kind| {
-            plan.compounds
-                .iter()
-                .any(|c| KindSet::from_bits(c.kinds) == KindSet::of(kind))
-        };
-        if names(Kind::Section) {
-            self.body_section = matches!(&plan.scope, crate::query::ScopePlan::Path(p) if !p.steps().is_empty())
-                || (names(Kind::Body)
-                    && !plan.top.iter().any(|&id| {
-                        let chain = &plan.chains[id as usize];
-                        chain.len == 1 && KindSet::from_bits(chain.kinds).contains(Kind::Section)
-                    }));
-        }
+        self.body_section = BodySection::for_plan(plan);
+    }
+
+    fn accepts_subject(
+        &self,
+        node: &Node<'f>,
+        plan: &crate::query::Plan<'_>,
+        id: u32,
+        nested: bool,
+    ) -> bool {
+        self.body_section.accepts(node, plan, id, nested)
+    }
+
+    fn duplicate_match(&mut self, node: &Node<'f>) -> bool {
+        self.body_section.duplicate(node)
     }
 
     fn kind(&self, node: &Node<'f>) -> Kind {

@@ -70,6 +70,22 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// Configure selector-dependent traversal for both reads and edits.
     fn prepare_query(&mut self, _plan: &super::Plan<'_>) {}
 
+    /// Whether this selector may address a node through its current path.
+    fn accepts_subject(
+        &self,
+        _node: &Self::Node,
+        _plan: &super::Plan<'_>,
+        _chain: u32,
+        _nested: bool,
+    ) -> bool {
+        true
+    }
+
+    /// Whether another path in this walk already yielded the matched element.
+    fn duplicate_match(&mut self, _node: &Self::Node) -> bool {
+        false
+    }
+
     /// The element kind of `node`.
     fn kind(&self, node: &Self::Node) -> Self::Kind;
 

@@ -113,9 +113,9 @@ pub use arg::{IntoQuery, QueryArg};
 pub use build::Selector;
 pub use litchi_core::selector::Query;
 pub use matches::Matches;
-#[cfg(feature = "doc")]
-pub(crate) use plan::ScopePlan;
 pub use plan::{Diagnostic, DiagnosticKind, Plan};
+#[cfg(feature = "doc")]
+pub(crate) use plan::{ScopePlan, Shortcut};
 
 use crate::Result;
 use inspect::Inspect;
