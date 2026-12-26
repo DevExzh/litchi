@@ -338,3 +338,30 @@ fn copying_and_removing_the_last_title_line_retarget_the_local_name() {
         1
     );
 }
+
+#[test]
+fn excel_saves_single_axis_titles_as_a_full_grid_range() {
+    for (address, key, expected) in [
+        ("S.$A$1:S.$XFD$2", "printTitleRows", "1:2"),
+        ("S.$B$1:S.$B$1048576", "printTitleCols", "B:B"),
+    ] {
+        let names = format!(
+            r#"<table:named-expressions><table:named-range table:name="Print_Titles" table:cell-range-address="{address}" table:base-cell-address="S.$A$1"/></table:named-expressions>"#
+        );
+        let file = super::structure::input(
+            "",
+            "",
+            "<table:table-row><table:table-cell/></table:table-row>",
+            &names,
+            "",
+        );
+        assert_eq!(prop(&file, "/S", key).as_deref(), Some(expected));
+        assert_eq!(
+            file.set("/S", props! {Key::wire(key)=>expected})
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}

@@ -44,8 +44,11 @@ pub(crate) fn set(
         } else {
             attribute(&xml, span, b"table:cell-range-address")?.map(|r| format!("of:=[{r}]"))
         };
-        if value.as_deref().and_then(|v| read(sheet, v)).is_none() {
+        let Some([old_cols, old_rows]) = value.as_deref().and_then(|v| read(sheet, v)) else {
             return invalid("the local Print_Titles name is not a whole row or column range");
+        };
+        if old_cols.as_ref() == cols && old_rows.as_ref() == rows {
+            return Ok(None);
         }
     }
     let (base, formula) = expression(sheet, cols, rows);
@@ -54,11 +57,6 @@ pub(crate) fn set(
         None if empty => return Ok(None),
         Some(span) if empty => (removal(&xml, &spans, span), String::new()),
         Some(span) if span.local == "named-expression" => {
-            if attribute(&xml, span, b"table:expression")?.as_ref() == Some(&formula)
-                && attribute(&xml, span, b"table:base-cell-address")?.as_ref() == Some(&base)
-            {
-                return Ok(None);
-            }
             let tag = set_attr(
                 &xml[span.start..span.tag_end],
                 "table:expression",
@@ -142,7 +140,17 @@ pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]
                 .checked_sub(1)
                 .filter(|n| *n < super::MAX_ROWS)
         };
-        let (axis, range) = if let Some(start) = row(a) {
+        // Excel exports a single band as a rectangle spanning the grid.
+        let (axis, range) = if let Some((r, c)) = super::super::cell_of(a) {
+            let (end, last) = super::super::cell_of(b)?;
+            if c == 0 && last + 1 == super::MAX_COLUMNS {
+                (1, r..end + 1)
+            } else if r == 0 && end + 1 == super::MAX_ROWS {
+                (0, c..last + 1)
+            } else {
+                return None;
+            }
+        } else if let Some(start) = row(a) {
             (1, start..row(b)? + 1)
         } else {
             (
