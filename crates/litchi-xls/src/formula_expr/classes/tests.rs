@@ -1,13 +1,11 @@
-use super::super::{Place, Root, encode_any_length, same_sheet, same_sheet::SameSheet};
+use super::super::{Kind, encode_any_length, same_sheet, same_sheet::SameSheet};
 use litchi_sheet::formula::text;
 
 /// The classes of the tokens in their order: `R`, `V` or `A` for a reference,
 /// an array constant or a function.
-fn classes(formula: &str, root: Root, place: Place) -> String {
+fn classes(formula: &str, kind: Kind) -> String {
     let expr = text::parse(formula).unwrap();
-    let rgce = encode_any_length(&expr, root, &mut SameSheet, place)
-        .unwrap()
-        .rgce;
+    let rgce = encode_any_length(&expr, kind, &mut SameSheet).unwrap().rgce;
     let mut out = String::new();
     let mut at = 0;
     while let Some(&token) = rgce.get(at) {
@@ -35,9 +33,9 @@ fn classes(formula: &str, root: Root, place: Place) -> String {
     out
 }
 
-fn check(root: Root, place: Place, cases: &[(&str, &str)]) {
+fn check(kind: Kind, cases: &[(&str, &str)]) {
     for (formula, expected) in cases {
-        assert_eq!(classes(formula, root, place), *expected, "{formula}");
+        assert_eq!(classes(formula, kind), *expected, "{formula}");
     }
 }
 
@@ -45,8 +43,7 @@ fn check(root: Root, place: Place, cases: &[(&str, &str)]) {
 #[test]
 fn cell_formulas_have_the_classes_of_excel() {
     check(
-        Root::Cell,
-        Place::Cell(None),
+        Kind::Cell(None),
         &[
             ("A1:A5", "V"),
             ("SUM(A1:A5)", "RV"),
@@ -103,8 +100,7 @@ fn cell_formulas_have_the_classes_of_excel() {
 #[test]
 fn array_formulas_have_the_classes_of_excel() {
     check(
-        Root::Array,
-        Place::Cell(None),
+        Kind::Array,
         &[
             ("SUM(IF(A1:A5>2,B1:B5))", "ARRV"),
             ("MAX(IF(A1:A5<4,A1:A5*B1:B5,0))", "AAARV"),
@@ -124,8 +120,7 @@ fn array_formulas_have_the_classes_of_excel() {
 #[test]
 fn rules_have_the_classes_of_excel() {
     check(
-        Root::Cell,
-        Place::Rule(None),
+        Kind::Format(None),
         &[
             ("SUM(IF(A1:A5>2,B1:B5))>0", "ARRV"),
             ("AND(A1:A5>0)", "AV"),
@@ -137,11 +132,34 @@ fn rules_have_the_classes_of_excel() {
     );
 }
 
+/// The same for validations. Excel calculates them as cells do.
+#[test]
+fn validations_have_the_classes_of_excel() {
+    check(
+        Kind::Validation(None),
+        &[
+            ("SUM(IF(A1:A5>2,B1:B5))=120", "VRRV"),
+            ("MATCH(3,A1:A5*1,0)=3", "VV"),
+            ("OR(A1:A5=4)", "VV"),
+            ("LOOKUP(2,1/(A1:A5<4),B1:B5)=30", "ARV"),
+        ],
+    );
+    check(
+        Kind::ListSource(None),
+        &[
+            ("A1:A5", "R"),
+            ("IF(SUM(A1:A5*1)>3,B1:B5,A1:A5)", "VVRRR"),
+            ("INDIRECT(\"B\"&MAX(A1:A5*1)&\":B5\")", "VVR"),
+            ("A1:INDEX(A1:A5,MATCH(3,A1:A5*1,0))", "RRVVR"),
+        ],
+    );
+}
+
 #[test]
 fn a_rule_may_nest_as_deep_as_excel_opens() {
     let nested = |levels| format!("{}A1{}>0", "ABS(".repeat(levels), ")".repeat(levels));
     for (levels, fits) in [(9, true), (64, true), (65, false)] {
-        let compiled = same_sheet::compile_rule(&nested(levels), Root::Cell, None);
+        let compiled = same_sheet::compile_rule(&nested(levels), Kind::Format(None));
         assert_eq!(compiled.is_ok(), fits, "{levels} levels");
     }
     // Excel opens fewer levels of the functions that jump.
@@ -151,7 +169,7 @@ fn a_rule_may_nest_as_deep_as_excel_opens() {
     for (start, end) in [("IF(A1=1,", ",0)"), ("CHOOSE(1,", ",0)")] {
         for (levels, fits) in [(38, true), (39, false)] {
             let formula = nested(start, end, levels);
-            let compiled = same_sheet::compile_rule(&formula, Root::Cell, None);
+            let compiled = same_sheet::compile_rule(&formula, Kind::Format(None));
             assert_eq!(compiled.is_ok(), fits, "{levels} levels of {start}");
         }
     }
@@ -161,7 +179,7 @@ fn a_rule_may_nest_as_deep_as_excel_opens() {
 #[test]
 fn choose_has_the_jumps_of_excel() {
     let expr = text::parse("CHOOSE(1,{1;2;3;4;5},2)").unwrap();
-    let encoded = encode_any_length(&expr, Root::Name, &mut SameSheet, Place::Cell(None)).unwrap();
+    let encoded = encode_any_length(&expr, Kind::Name, &mut SameSheet).unwrap();
     assert_eq!(
         encoded.rgce,
         [

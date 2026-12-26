@@ -1,4 +1,4 @@
-use crate::formula_expr::{Root, same_sheet::compile_rule};
+use crate::formula_expr::{Kind, same_sheet::compile_rule};
 use crate::writer::formatting::FillPattern;
 use crate::{Error, Result};
 
@@ -62,7 +62,7 @@ impl ConditionalFormatType {
         origin: Option<(u32, u32)>,
     ) -> Result<(u8, u8, Vec<u8>, Vec<u8>)> {
         let encode = |formula: &str| {
-            compile_rule(formula, Root::Cell, origin).map_err(|error| match error {
+            compile_rule(formula, Kind::Format(origin)).map_err(|error| match error {
                 too_long @ Error::StringTooLong { .. } => too_long,
                 error => Error::InvalidData(format!(
                     "Invalid conditional formatting formula '{formula}': {error}"

@@ -2683,7 +2683,7 @@ fn validation_formula(
         let compile = if list {
             sf::edit::compile_rule_formula
         } else {
-            sf::edit::compile_rule_value
+            sf::edit::compile_validation_value
         };
         rule_tokens(key, formula, origin, compile)
     };

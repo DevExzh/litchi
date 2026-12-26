@@ -905,7 +905,7 @@ pub enum Root {
     Cell,
     /// An array formula.
     Array,
-    /// A defined name, conditional-format or validation formula.
+    /// A defined name.
     Name,
 }
 
@@ -924,28 +924,76 @@ pub fn encode(
     root: Root,
     context: &mut dyn EncodeContext,
 ) -> Result<Encoded, EncodeError> {
-    encode_limited(expr, root, context, Place::Cell(None))
+    let kind = match root {
+        Root::Cell => Kind::Cell(None),
+        Root::Array => Kind::Array,
+        Root::Name => Kind::Name,
+    };
+    encode_limited(expr, kind, context)
 }
 
-/// What holds the formula.
-#[derive(Debug, Clone, Copy)]
-enum Place {
-    /// A cell or a name, or cells that share a formula from this anchor.
-    Cell(Option<(u32, u32)>),
-    /// A conditional format or validation from this cell.
-    Rule(Option<(u32, u32)>),
+/// The first cell of a rule or of the cells that share a formula, from which
+/// relative references count.
+type Origin = Option<(u32, u32)>;
+
+/// What the formula belongs to. Excel calculates each kind in its own way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A cell, or cells that share a formula from this anchor.
+    Cell(Origin),
+    /// An array formula.
+    Array,
+    /// A defined name.
+    Name,
+    /// A conditional format: a value.
+    Format(Origin),
+    /// A validation that tests or compares a value.
+    Validation(Origin),
+    /// The source of a list validation: a reference.
+    ListSource(Origin),
+}
+
+impl Kind {
+    const fn origin(self) -> Origin {
+        match self {
+            Self::Cell(origin)
+            | Self::Format(origin)
+            | Self::Validation(origin)
+            | Self::ListSource(origin) => origin,
+            Self::Array | Self::Name => None,
+        }
+    }
+
+    /// Whether the formula is a conditional format or a validation.
+    const fn is_rule(self) -> bool {
+        matches!(
+            self,
+            Self::Format(_) | Self::Validation(_) | Self::ListSource(_)
+        )
+    }
+
+    /// The place of the whole formula. Excel calculates names and conditional
+    /// formats as it does array formulas, but not cells and validations.
+    const fn slot(self) -> Slot {
+        match self {
+            Self::Cell(_) | Self::Validation(_) => Slot::root(false, false),
+            Self::ListSource(_) => Slot::root(true, false),
+            Self::Array | Self::Format(_) => Slot::root(false, true),
+            Self::Name => Slot::root(true, true),
+        }
+    }
 }
 
 fn encode_limited(
     expr: &Expr,
-    root: Root,
+    kind: Kind,
     context: &mut dyn EncodeContext,
-    place: Place,
 ) -> Result<Encoded, EncodeError> {
     let depth = expr.call_depth();
-    let nesting = match place {
-        Place::Cell(_) => MAX_NESTING,
-        Place::Rule(_) => MAX_RULE_NESTING,
+    let nesting = if kind.is_rule() {
+        MAX_RULE_NESTING
+    } else {
+        MAX_NESTING
     };
     if depth > nesting {
         return Err(EncodeError::Limit {
@@ -962,7 +1010,7 @@ fn encode_limited(
             maximum: MAX_FORMULA_CHARS as u64,
         });
     }
-    let encoded = encode_any_length(expr, root, context, place)?;
+    let encoded = encode_any_length(expr, kind, context)?;
     if encoded.rgce.len() > MAX_TOKEN_BYTES {
         return Err(EncodeError::Limit {
             limit: FormulaLimit::TokenBytes,
@@ -977,16 +1025,14 @@ fn encode_limited(
 /// later versions do not apply to the files they open.
 fn encode_any_length(
     expr: &Expr,
-    root: Root,
+    kind: Kind,
     context: &mut dyn EncodeContext,
-    place: Place,
 ) -> Result<Encoded, EncodeError> {
-    let (Place::Cell(origin) | Place::Rule(origin)) = place;
     let mut encoder = Encoder {
         out: Encoded::default(),
         context,
-        rule_origin: origin,
-        rule: matches!(place, Place::Rule(_)),
+        rule_origin: kind.origin(),
+        rule: kind.is_rule(),
         jumps: 0,
     };
     let volatile = is_volatile(expr);
@@ -996,9 +1042,7 @@ fn encode_any_length(
             .rgce
             .extend_from_slice(&[0x19, 0x01, 0x00, 0x00]);
     }
-    // Excel calculates names and rules as it does array formulas.
-    let arrays = root != Root::Cell || encoder.rule;
-    encoder.emit(expr, Slot::root(root == Root::Name, arrays))?;
+    encoder.emit(expr, kind.slot())?;
     Ok(encoder.out)
 }
 
@@ -1857,8 +1901,7 @@ mod tests {
         for ptg in [0x44, 0x4c] {
             let expr = decode_rule(&[ptg, 1, 0, 2, 0x80], (1, 4), &book).unwrap();
             assert_eq!(text::print(&expr), "$C3");
-            let encoded =
-                encode_limited(&expr, Root::Cell, &mut book, Place::Rule(Some((1, 4)))).unwrap();
+            let encoded = encode_limited(&expr, Kind::Format(Some((1, 4))), &mut book).unwrap();
             assert_eq!(encoded.rgce, [0x4c, 1, 0, 2, 0x80]);
         }
     }

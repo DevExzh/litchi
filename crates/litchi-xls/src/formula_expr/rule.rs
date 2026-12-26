@@ -1,6 +1,6 @@
 //! What Excel accepts in the formula of a conditional format or validation.
 
-use super::{EncodeContext, EncodeError, Encoded, Place, Root, encode_limited};
+use super::{EncodeContext, EncodeError, Encoded, Kind, encode_limited};
 use litchi_sheet::formula::{BinaryOp, Expr, Target};
 
 /// Encode the formula of a worksheet rule. Excel does not open a workbook
@@ -14,9 +14,8 @@ use litchi_sheet::formula::{BinaryOp, Expr, Target};
 /// an intersection or the value of a range operator.
 pub(crate) fn encode(
     expr: &Expr,
-    root: Root,
+    kind: Kind,
     context: &mut dyn EncodeContext,
-    origin: Option<(u32, u32)>,
 ) -> Result<Encoded, EncodeError> {
     let mut allowed = true;
     expr.walk(&mut |node| {
@@ -30,8 +29,8 @@ pub(crate) fn encode(
     }
     let area = matches!(expr, Expr::Reference(reference)
         if matches!(reference.target, Target::Area(..) | Target::Rows(..) | Target::Columns(..)));
-    let mut encoded = encode_limited(expr, root, context, Place::Rule(origin))?;
-    if area && root == Root::Cell {
+    let mut encoded = encode_limited(expr, kind, context)?;
+    if area && !matches!(kind, Kind::ListSource(_)) {
         encoded.rgce.push(0x15);
     }
     Ok(encoded)

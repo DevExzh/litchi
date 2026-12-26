@@ -5,7 +5,7 @@ use litchi_core::edit::RefusalKind;
 use super::super::Area;
 use super::{Result, refused};
 use crate::formula_expr::{
-    Root,
+    Kind,
     same_sheet::{compile_rule, gives_reference},
 };
 
@@ -19,29 +19,32 @@ use crate::formula_expr::{
 ///
 /// Returns [`Error::Refused`](super::Error::Refused) for a formula the
 /// tokenizer cannot encode.
+///
+/// A formula that gives a reference compiles as the source of a list, any
+/// other as a conditional format. [`compile_rule_value`],
+/// [`compile_validation_value`] and [`compile_rule_formula`] name the kind.
 pub fn compile_formula(formula: &str) -> Result<Vec<u8>> {
     // Only the source of a list is a reference and not a value.
-    let root = if gives_reference(formula) {
-        Root::Name
+    let kind = if gives_reference(formula) {
+        Kind::ListSource(None)
     } else {
-        Root::Cell
+        Kind::Format(None)
     };
-    compile(formula, None, root)
+    compile(formula, kind)
 }
 
-/// Compile a worksheet rule's formula using its first target range as the
-/// origin of relative references. A formula that is only a reference keeps
-/// the reference, as the source of a list validation needs.
+/// Compile the source of a list validation using its first target range as
+/// the origin of relative references. A formula that is only a reference
+/// keeps the reference.
 ///
 /// # Errors
 ///
 /// Returns a typed refusal for an invalid range or an unsupported formula.
 pub fn compile_rule_formula(formula: &str, first_range: Area) -> Result<Vec<u8>> {
-    compile(formula, Some(origin(first_range)?), Root::Name)
+    compile(formula, Kind::ListSource(Some(origin(first_range)?)))
 }
 
-/// [`compile_rule_formula`] for a rule that tests or compares a value: a
-/// conditional format, or a validation other than a list. Excel does not
+/// [`compile_rule_formula`] for a conditional format. Excel does not
 /// apply such a rule when its tokens yield a reference, and does not open one
 /// that is an area alone; the area is written in parentheses.
 ///
@@ -49,7 +52,18 @@ pub fn compile_rule_formula(formula: &str, first_range: Area) -> Result<Vec<u8>>
 ///
 /// As [`compile_rule_formula`].
 pub fn compile_rule_value(formula: &str, first_range: Area) -> Result<Vec<u8>> {
-    compile(formula, Some(origin(first_range)?), Root::Cell)
+    compile(formula, Kind::Format(Some(origin(first_range)?)))
+}
+
+/// [`compile_rule_value`] for a validation other than a list. Excel
+/// calculates it as the formula of a cell, and a conditional format as an
+/// array formula.
+///
+/// # Errors
+///
+/// As [`compile_rule_formula`].
+pub fn compile_validation_value(formula: &str, first_range: Area) -> Result<Vec<u8>> {
+    compile(formula, Kind::Validation(Some(origin(first_range)?)))
 }
 
 fn origin(range: Area) -> Result<(u32, u32)> {
@@ -65,8 +79,8 @@ fn origin(range: Area) -> Result<(u32, u32)> {
     Ok((range.first_row.into(), range.first_column.into()))
 }
 
-fn compile(formula: &str, origin: Option<(u32, u32)>, root: Root) -> Result<Vec<u8>> {
-    compile_rule(formula, root, origin).map_err(|_error| {
+fn compile(formula: &str, kind: Kind) -> Result<Vec<u8>> {
+    compile_rule(formula, kind).map_err(|_error| {
         refused(
             RefusalKind::InvalidValue,
             "the formula cannot be encoded as BIFF8 tokens",

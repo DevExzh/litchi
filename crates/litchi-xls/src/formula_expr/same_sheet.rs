@@ -1,9 +1,7 @@
 //! Formula text that refers to nothing outside its own worksheet, as cells
 //! and worksheet rules of an edited workbook take it.
 
-use super::{
-    EncodeContext, EncodeError, FormulaLimit, NameToken, Place, Root, encode_any_length, rule,
-};
+use super::{EncodeContext, EncodeError, FormulaLimit, Kind, NameToken, encode_any_length, rule};
 use crate::error::{Error, Result};
 use litchi_sheet::formula::{
     BinaryOp, Expr, Function, NameRef, Reference, SheetScope, Target, functions, functions::Class,
@@ -31,24 +29,13 @@ impl EncodeContext for SameSheet {
 /// which stores its relative references as offsets from each cell.
 pub(crate) fn compile_cell(formula: &str, origin: Option<(u32, u32)>) -> Result<Vec<u8>> {
     let expr = parse(formula)?;
-    plain(encode_any_length(
-        &expr,
-        Root::Cell,
-        &mut SameSheet,
-        Place::Cell(origin),
-    ))
+    plain(encode_any_length(&expr, Kind::Cell(origin), &mut SameSheet))
 }
 
-/// The tokens of a conditional-format or validation formula whose relative
-/// references start at `origin`. Only the source of a list keeps a reference
-/// ([`Root::Name`]).
-pub(crate) fn compile_rule(
-    formula: &str,
-    root: Root,
-    origin: Option<(u32, u32)>,
-) -> Result<Vec<u8>> {
+/// The tokens of a conditional-format or validation formula.
+pub(crate) fn compile_rule(formula: &str, kind: Kind) -> Result<Vec<u8>> {
     let expr = parse(formula)?;
-    plain(rule::encode(&expr, root, &mut SameSheet, origin))
+    plain(rule::encode(&expr, kind, &mut SameSheet))
 }
 
 fn plain(encoded: std::result::Result<super::Encoded, EncodeError>) -> Result<Vec<u8>> {
