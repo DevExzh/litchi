@@ -1510,7 +1510,14 @@ fn normalize_tag(tag: &str) -> String {
 
 /// Apply attribute changes to a normalized start tag.
 fn rewrite_tag(tag: &str, prefixes: &Prefixes, changes: &[(Ns, &str, Option<String>)]) -> String {
-    let mut out = normalize_tag(tag);
+    apply_attributes(normalize_tag(tag), prefixes, changes)
+}
+
+fn apply_attributes(
+    mut out: String,
+    prefixes: &Prefixes,
+    changes: &[(Ns, &str, Option<String>)],
+) -> String {
     for (ns, local, value) in changes {
         let found = xml::attributes(&out)
             .find(|(name, _)| prefixes.is(name.as_bytes(), *ns, local))
