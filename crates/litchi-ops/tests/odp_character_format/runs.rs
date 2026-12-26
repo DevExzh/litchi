@@ -269,3 +269,73 @@ fn kerning_switch_round_trips_powerpoint_thresholds() {
         Some("false")
     );
 }
+
+#[test]
+fn formatted_links_keep_text_outside_nested_spans() {
+    let link = r#"<text:a xlink:href="https://example.com/">Read docs</text:a>"#;
+    let file = text_fixture("", &format!("<text:p>{link}</text:p>"));
+    for (key, v) in [
+        ("kern", "1200"),
+        ("bold", "true"),
+        ("italic", "true"),
+        ("size", "18pt"),
+        ("color", "123456"),
+        ("font", "Arial"),
+        ("underline", "single"),
+        ("highlight", "ABCDEF"),
+        ("cap", "all"),
+        ("spacing", "2"),
+        ("lang", "de-DE"),
+        ("baseline", "12%"),
+        ("strike", "single"),
+    ] {
+        let edited = file.set(FIRST, props! {Key::wire(key)=>v}).unwrap();
+        let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+        assert!(
+            !xml.split_once("<text:a ")
+                .unwrap()
+                .1
+                .split_once("</text:a>")
+                .unwrap()
+                .0
+                .contains("<text:span"),
+            "{key}"
+        );
+        assert_eq!(
+            prop(&edited, FIRST, "link").as_deref(),
+            Some("https://example.com/")
+        );
+        assert!(prop(&edited, FIRST, key).is_some(), "{key}");
+    }
+    let styled = super::styled_run(r#"fo:font-weight="bold""#);
+    let added = styled
+        .add(
+            FIRST,
+            NewNode::wire("hyperlink").prop(Key::wire("url"), "https://example.com/"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(prop(&added, FIRST, "bold").as_deref(), Some("true"));
+    assert!(
+        !String::from_utf8(added.to_bytes().unwrap())
+            .unwrap()
+            .contains("><text:span text:style-name=\"T\">Mixed case</text:span></text:a>")
+    );
+}
+
+#[test]
+fn editing_an_old_nested_link_restores_visible_content() {
+    let file = text_fixture(
+        r#"<style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>"#,
+        r#"<text:p><text:a xlink:href="https://example.com/"><text:span text:style-name="T1">Read docs</text:span></text:a></text:p>"#,
+    );
+    let edited = file.set(FIRST, props! {Key::wire("italic")=>true}).unwrap();
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains("Read docs</text:a>"));
+    assert_eq!(prop(&edited, FIRST, "bold").as_deref(), Some("true"));
+    assert_eq!(prop(&edited, FIRST, "italic").as_deref(), Some("true"));
+    let unlinked = edited
+        .remove("/slide[1]/shape[1]/p[1]/r[1]/hyperlink")
+        .unwrap();
+    assert_eq!(prop(&unlinked, FIRST, "bold").as_deref(), Some("true"));
+}

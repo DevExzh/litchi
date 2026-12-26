@@ -947,6 +947,16 @@ impl<'a> Planner<'a> {
             return Err(unsupported("the ODP run is not a hyperlink"));
         }
         let Some(href) = href else {
+            if let Some(style) = run.style_name() {
+                let prefix = self.text_prefix()?;
+                let markup = format!(
+                    r#"<{prefix}:span {prefix}:style-name="{}">{}</{prefix}:span>"#,
+                    escape_attribute(style),
+                    &self.xml[run.content.clone()]
+                );
+                self.push(run.range.clone(), Fragment::Markup(markup));
+                return Ok(());
+            }
             // Unwrap: delete the start and end tags, keep the content.
             if run.content.is_empty() && run.start_tag.end == run.range.end {
                 self.push(run.range.clone(), Fragment::Delete);
@@ -1009,9 +1019,19 @@ impl<'a> Planner<'a> {
             let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
             open.push_str(&format!(" {office}:title=\"{}\"", escape_attribute(title)));
         }
-        open.push('>');
+        // Carry the span's attributes on the link itself. A nested
+        // span makes the link disappear in Impress.
+        let body = if run.kind == RunKind::Span {
+            let tag = open_tag(&self.xml[run.start_tag.clone()])?;
+            let name = StartTag::parse(&tag)?.name;
+            open.push_str(&tag[1 + name.len()..]);
+            &self.xml[run.content.clone()]
+        } else {
+            open.push('>');
+            &self.xml[run.range.clone()]
+        };
         let range = run.range.clone();
-        let markup = format!("{open}{}</{text}:a>", &self.xml[range.clone()]);
+        let markup = format!("{open}{body}</{text}:a>");
         self.push(range, Fragment::Markup(markup));
         Ok(())
     }
