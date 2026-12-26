@@ -192,6 +192,7 @@ pub(crate) struct Staged {
     table: Option<Box<table::Update>>,
     frame: Option<Box<litchi_odt::body::FrameUpdate>>,
     cell_text: bool,
+    comment_text: bool,
     reads_paragraph: bool,
     text: Option<String>,
     text_properties: TextPropertyUpdate,
@@ -544,8 +545,8 @@ fn translate(
 fn stage(edit: &mut Edit, id: NodeId, staged: &Staged) -> Result<()> {
     if let Some(text) = &staged.text {
         edit.set_text(id, text.clone()).map_err(|err| {
-            if let Some(wire) = &staged.wire_name
-                && wire.eq_ignore_ascii_case("text")
+            if staged.comment_text
+                && let Some(wire) = &staged.wire_name
                 && matches!(
                     &err,
                     litchi_odf_common::Error::Core(

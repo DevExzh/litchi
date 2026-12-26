@@ -359,3 +359,28 @@ fn named_points_keep_adjacent_markers_for_word() {
         1
     );
 }
+
+#[test]
+fn a_comment_field_blocks_only_the_text_assignment() {
+    let file = super::regressions::document(
+        "",
+        "<text:p><office:annotation><text:p><text:page-number>23</text:page-number></text:p></office:annotation></text:p>",
+    );
+    let path = "/body/p[1]/comment[1]";
+    for pairs in [
+        [("TeXt", "replacement"), ("author", "Ann")],
+        [("author", "Ann"), ("TeXt", "replacement")],
+    ] {
+        let item = set(path, &pairs);
+        let err = file.apply(&item).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("TeXt"))
+        );
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = file.batch_with([&item], &opts).unwrap();
+            check(result.file(), path, &[("text", "23"), ("author", "Ann")]);
+        }
+    }
+}

@@ -202,6 +202,7 @@ pub(super) fn set(node: LeafNode<'_>, props: &Props<'_>) -> Result<Staged> {
         .find(|(k, _)| k.as_str().eq_ignore_ascii_case("text"))
         && !node.text().is_ok_and(|text| text == new.text)
     {
+        staged.comment_text = true;
         staged.wire_name = Some(key.as_str().into());
         staged.text = Some(new.text);
     }
