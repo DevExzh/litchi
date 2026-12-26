@@ -270,3 +270,64 @@ fn a_mark_remains_addressable_when_the_text_uses_the_same_format() {
         Some("false")
     );
 }
+
+fn character_style() -> File {
+    create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/styles",
+            NewNode::wire("style")
+                .prop(Key::wire("type"), "character")
+                .prop(Key::wire("name"), "Firefly")
+                .prop(Key::wire("bold"), true),
+        )
+        .unwrap()
+        .file
+}
+
+#[test]
+fn character_style_applies_with_a_paragraph_style_and_overrides() {
+    let doc = character_style()
+        .set(PATH, Props::from_wire([("text", "Alpha")]))
+        .unwrap();
+    for mut keys in [
+        vec![("style", "Normal"), ("rStyle", "Firefly")],
+        vec![
+            ("style", "Normal"),
+            ("rStyle", "Firefly"),
+            ("bold", "false"),
+        ],
+    ] {
+        for _ in 0..2 {
+            keys.reverse();
+            let saved = reopen(&doc.set(PATH, Props::from_wire(keys.clone())).unwrap());
+            assert_eq!(
+                prop(&saved, "/body/p[1]/r[1]", "rStyle").as_deref(),
+                Some("Firefly")
+            );
+            assert_eq!(
+                prop(&saved, "/body/p[1]/r[1]", "bold").as_deref(),
+                Some(if keys.len() == 2 { "true" } else { "false" })
+            );
+        }
+    }
+}
+
+#[test]
+fn character_style_applies_to_supplied_initial_text() {
+    let doc = character_style();
+    let mut keys = [("rStyle", "Firefly"), ("text", "Alpha"), ("bold", "false")];
+    for _ in 0..2 {
+        keys.reverse();
+        let saved = reopen(&doc.set(PATH, Props::from_wire(keys)).unwrap());
+        assert_eq!(crate::text(&saved, PATH), "Alpha");
+        assert_eq!(
+            prop(&saved, "/body/p[1]/r[1]", "rStyle").as_deref(),
+            Some("Firefly")
+        );
+        assert_eq!(
+            prop(&saved, "/body/p[1]/r[1]", "bold").as_deref(),
+            Some("false")
+        );
+    }
+}

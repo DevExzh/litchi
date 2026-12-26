@@ -11,6 +11,30 @@ use litchi_core::{FileFormat, VerticalPosition};
 use litchi_doc::body_text::{CharacterValue, ParagraphValue, ScriptFont};
 
 impl Assignment {
+    pub(super) fn format_initial_text(
+        &self,
+        edit: &mut litchi_doc::Edit<'static>,
+        slot: litchi_core::Position,
+        text: &str,
+        props: &Props<'_>,
+    ) -> Result<()> {
+        use litchi_doc::body_text::TextTarget;
+        if !self.formats.is_empty() {
+            let span = TextTarget::BodySpan {
+                paragraph: slot,
+                start: 0,
+                end: u32::try_from(text.encode_utf16().count())
+                    .map_err(|_| invalid("DOC text is too long", "text"))?,
+            };
+            for format in &self.formats {
+                format
+                    .stage(edit, span, false)
+                    .map_err(|e| format.named_error(e, props))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn resolve_text_styles(
         &mut self,
         doc: &super::Doc,

@@ -1039,8 +1039,9 @@ impl Doc {
             if matches!(targets.first(), Some(Target::Paragraph { .. })) {
                 decoration::check_keys(&props)?;
                 if character_style
-                    && targets.iter().any(
-                        |target| matches!(target, Target::Paragraph{runs,..} if runs.is_empty()),
+                    && assignment.text.as_deref().map_or_else(
+                        || targets.iter().any(|target| matches!(target, Target::Paragraph{runs,..} if runs.is_empty())),
+                        str::is_empty,
                     )
                 {
                     return Err(run::refused(
@@ -1106,6 +1107,7 @@ impl Doc {
             let mut view_positions = Vec::new();
             if !assignment.layout.is_empty()
                 || mark.len() != 0
+                || character_style && matches!(targets.first(), Some(Target::Paragraph { .. }))
                 || mixed_style.is_some()
                 || per_run && matches!(targets.first(), Some(Target::Paragraph { .. }))
             {
@@ -1157,11 +1159,8 @@ impl Doc {
                 for target in &targets {
                     if let Target::Paragraph { position, .. } = target {
                         assignment.stage_paragraph(&mut preview, *position, Some(style), &props)?;
-                        for format in &assignment.formats {
-                            if matches!(format, Format::Style(_)) {
-                                format.stage(&mut preview, target.leaf(), replay)?;
-                            }
-                        }
+                        // Keep the original character style in the preview. A
+                        // switch must be staged against the actual run below.
                     }
                 }
                 let proposed = self.publish(preview, targets.len(), limits)?;
@@ -1186,6 +1185,17 @@ impl Doc {
                 operations += usize::from(edit.register_fonts(&names)?);
             }
             for target in &targets {
+                if character_style
+                    && let Some(text) = &assignment.text
+                    && let Target::Paragraph { position, runs } = target
+                    && runs.is_empty()
+                {
+                    assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
+                    edit.replace_displayed_paragraph(*position, text)?;
+                    assignment.format_initial_text(&mut edit, *position, text, &props)?;
+                    operations += assignment.len();
+                    continue;
+                }
                 if per_run && let Target::Paragraph { position, runs } = target {
                     assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
@@ -1242,6 +1252,7 @@ impl Doc {
                             let slot = if assignment.layout.is_empty()
                                 && mixed_style.is_none()
                                 && mark.len() == 0
+                                && !character_style
                             {
                                 self.edit_position(*position)?
                             } else {
@@ -1593,19 +1604,7 @@ impl Doc {
         };
         edit.insert_paragraph(slot, text)?;
         assignment.stage_paragraph(&mut edit, slot, style, props)?;
-        if !assignment.formats.is_empty() {
-            let span = TextTarget::BodySpan {
-                paragraph: slot,
-                start: 0,
-                end: u32::try_from(text.encode_utf16().count())
-                    .map_err(|_| invalid("DOC text is too long", "text"))?,
-            };
-            for format in &assignment.formats {
-                format
-                    .stage(&mut edit, span, false)
-                    .map_err(|e| format.named_error(e, props))?;
-            }
-        }
+        assignment.format_initial_text(&mut edit, slot, text, props)?;
         mark.stage(&mut edit, slot, None)?;
         let candidate = self.publish(edit, operations, limits)?;
         assignment.verify_paragraph(&candidate.after, view, style)?;
