@@ -5065,7 +5065,16 @@ fn apply_durable_text(
             .ok_or(crate::text_edit::Error::Refused(
                 crate::text_edit::Refusal::ShapeNotFound,
             ))?;
-    if artifact_hash(shape.text()?.as_bytes()) != expected {
+    // The shown text drops the spaces around the stored text, which most
+    // patches record as the text before.
+    if artifact_hash(shape.text()?.as_bytes()) != expected
+        && !crate::text_edit::inspect_shape_text_readonly(
+            snapshot.bytes(),
+            target,
+            snapshot.open_options(),
+        )
+        .is_ok_and(|text| artifact_hash(text.as_bytes()) == expected)
+    {
         return Err(PackageError::InvalidFormat(
             "PPT durable shape-text semantic precondition does not match".into(),
         )
