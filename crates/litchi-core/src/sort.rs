@@ -13,7 +13,7 @@ pub fn by_key<T, K: Ord>(values: &mut [T], mut key: impl FnMut(&T) -> K) {
 /// Sort by a total order, keeping the input order of equal elements.
 pub fn by<T>(values: &mut [T], compare: impl FnMut(&T, &T) -> Ordering) {
     let len = values.len();
-    if len > 1 {
+    if len > 1 && size_of::<T>() != 0 {
         sort(len, &mut Slice { values, compare });
     }
 }
@@ -76,6 +76,12 @@ fn sort(len: usize, values: &mut dyn Indexed) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_comparison_for_zero_sized_values() {
+        let mut items = [(); 3000];
+        by(&mut items, |_, _| panic!("unexpected comparison"));
+    }
 
     #[test]
     fn merges_two_ordered_runs_with_linear_comparisons() {
