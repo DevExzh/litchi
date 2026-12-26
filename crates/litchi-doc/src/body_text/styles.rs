@@ -1,6 +1,8 @@
 //! Edit current formatting inside an LPStd, retaining the source header,
 //! unknown modifiers, original revision sets and unused style slots.
 
+mod defaults;
+
 use super::definition::{Fonts, replace};
 use super::{CharacterEffect, CharacterValue, Edit, Error, ParagraphValue, Refusal, Result};
 use crate::parts::styles::{StyleDefinition, StyleKind, StyleSheet};
@@ -205,20 +207,18 @@ impl StyleEdits<'_> {
         self.stage_style(index, change, None, false)
     }
 
-    /// Whether the ASCII font in the staged Normal style and stylesheet
-    /// already agrees with the supplied default.
+    /// Whether the effective ASCII face already matches the supplied default.
     #[must_use]
     pub fn has_default_font(&self, name: &str) -> bool {
-        let matches = |i| self.fonts.font_index(name, Some(i)).ok() == Some(i);
-        self.sheet.default_fonts()[0].is_some_and(matches)
-            && self
-                .sheet
-                .character_settings(0)
-                .and_then(|(p, _, _)| p.font_index)
-                .is_none_or(matches)
+        self.sheet
+            .character_settings(self.sheet.default_paragraph_style())
+            .and_then(|(p, _, _)| p.font_index)
+            .filter(|&i| self.fonts.named(i))
+            .or(self.sheet.default_fonts()[0])
+            .is_some_and(|i| self.fonts.font_index(name, Some(i)).ok() == Some(i))
     }
 
-    /// Set document defaults in Normal and in the stylesheet font slots.
+    /// Set the document defaults in parentless paragraph styles and the stylesheet font slots.
     /// A positive line height is in 240ths of a line, a negative height
     /// is a fixed distance in twips (preserving an existing minimum rule).
     ///
@@ -231,6 +231,7 @@ impl StyleEdits<'_> {
         line: Option<i16>,
     ) -> Result<bool> {
         use super::ScriptFont;
+        let source = self.sheet.default_paragraph_style();
         let current = self.sheet.default_fonts();
         // When ftcBi is omitted the complex-script default follows the
         // ASCII slot. Pin an explicit old face before changing that slot.
@@ -242,7 +243,7 @@ impl StyleEdits<'_> {
         let mut direct = Vec::new();
         let original = self
             .sheet
-            .get(0)
+            .get(source)
             .and_then(StyleDefinition::character_properties)
             .unwrap_or_default();
         let existing = crate::parts::styles::modifiers(original).ok_or(INVALID)?;
@@ -277,13 +278,13 @@ impl StyleEdits<'_> {
             ..Default::default()
         };
         if faces.iter().all(Option::is_none) {
-            return self.stage_style(0, &update, line, true);
+            return self.apply_roots(source, &update, line);
         }
         if faces[3].is_some() && self.sheet.stshi_tail().len() == 1 {
             return Err(INVALID);
         }
         self.admit()?;
-        let changed = self.stage_style(0, &update, line, true)?;
+        let changed = self.apply_roots(source, &update, line)?;
         if self.sheet.set_default_fonts(faces) && !changed {
             self.changes += 1;
             self.fonts.keep();

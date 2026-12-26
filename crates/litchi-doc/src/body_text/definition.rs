@@ -121,6 +121,12 @@ impl Fonts {
         self.needed = self.names.len();
     }
 
+    pub(super) fn named(&self, index: u16) -> bool {
+        self.names
+            .get(usize::from(index))
+            .is_some_and(|s| !s.trim().is_empty())
+    }
+
     pub(super) fn font_index(&self, name: &str, current: Option<u16>) -> Result<u16> {
         current
             .filter(|&i| self.names.get(usize::from(i)).is_some_and(|s| s == name))

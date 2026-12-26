@@ -6,7 +6,7 @@ use super::super::{
 };
 use crate::{
     Code, PropValue, Props, Result,
-    value::{Length, LengthContext, parse_number},
+    value::{Length, LengthContext, Scalar, parse_number},
 };
 use litchi_doc::{
     body_text::{CharacterValue as C, ParagraphValue as P, ScriptFont, StyleEdits},
@@ -47,9 +47,30 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
                     .ok_or_else(|| invalid("expected a font name", name))?;
                 fonts[i] = Some((font, name));
             },
-            4 => character.push(C::Size(
-                edit::size(v).map_err(|e| e.with_property_wire(name))?,
-            )),
+            4 | 10 | 11 => {
+                let kind = DOCUMENT_PROPS[25 + i].ty;
+                let emu = v
+                    .with_coerced(kind, |scalar| match scalar {
+                        Some(Scalar::Length(length)) => Ok(length.emu()),
+                        _ => Err(invalid("expected a Word length", name)),
+                    })
+                    .map_err(|e| e.with_property_wire(name))?;
+                // DOCX rounds after coercion to EMUs, before checking the destination field.
+                let unit = if i == 4 { 6350 } else { 635 };
+                let units = emu.checked_add(unit / 2).map(|n| n / unit);
+                match (i, units) {
+                    (4, Some(n @ 2..=3276)) => character.push(C::Size(n as u16)),
+                    (4, _) => return Err(refused(name, "DOC size must be 1 through 1638 points")),
+                    (10, Some(n @ 0..=31680)) => paragraph.push(P::SpaceBefore(n as u16)),
+                    (11, Some(n @ 0..=31680)) => paragraph.push(P::SpaceAfter(n as u16)),
+                    _ => {
+                        return Err(refused(
+                            name,
+                            "DOC paragraph spacing cannot exceed 22 inches",
+                        ));
+                    },
+                }
+            },
             5 => character.push(C::Color(edit::color(v).map_err(|e| {
                 if e.code() == Code::UnsupportedCapability {
                     refused(name, "DOC colors are opaque RGB values or auto")
@@ -60,12 +81,9 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
             6 => character.push(C::Bold(boolean(v, name)?)),
             7 => character.push(C::Italic(boolean(v, name)?)),
             8 => paragraph.push(P::Flag(ParagraphFlag::RightToLeft, boolean(v, name)?)),
-            9..=11 => {
-                let key = ["align", "spaceBefore", "spaceAfter"][i - 9];
+            9 => {
                 let mut v = v.reborrow();
-                if i == 9
-                    && let Some(s) = v.as_text()
-                {
+                if let Some(s) = v.as_text() {
                     if ["start", "end", "numTab"]
                         .iter()
                         .any(|a| s.eq_ignore_ascii_case(a))
@@ -80,7 +98,7 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
                     }
                 }
                 paragraph.push(
-                    edit::paragraph_value(key, &v)
+                    edit::paragraph_value("align", &v)
                         .map_err(|e| e.with_property_wire(name))?
                         .ok_or_else(|| refused(name, "unsupported DOC paragraph default"))?,
                 );
@@ -100,6 +118,7 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
     // Reassigning the reported face must preserve distinct script
     // defaults. An actual face change supplies all unspecified slots.
     let shorthand = fonts[0].filter(|(name, _)| !group.has_default_font(name));
+    fonts[0] = shorthand;
     for (i, face) in fonts.into_iter().enumerate() {
         // Resolve the shorthand and its overrides before adding any font.
         if let Some((face, key)) = face.or(shorthand) {
@@ -144,8 +163,14 @@ pub(super) fn spacing(value: &PropValue<'_>, key: &str) -> Result<i16> {
         };
         (n * 240.0).round_ties_even()
     };
+    if !height.is_finite() || height.abs() > f64::from(i32::MAX) {
+        return Err(invalid(
+            "lineSpacing is outside the Word integer range",
+            key,
+        ));
+    }
     if height == 0.0 || height.abs() > 31680.0 {
-        return Err(invalid("lineSpacing is outside the DOC range", key));
+        return Err(refused(key, "lineSpacing is outside the DOC range"));
     }
     Ok(height as i16)
 }

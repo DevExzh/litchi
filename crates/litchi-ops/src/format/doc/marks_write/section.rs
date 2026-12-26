@@ -507,7 +507,11 @@ impl<'a> Layout<'a> {
             values.push(V::Break(BreakKind::NewPage));
         }
         super::super::metadata::orient(
-            (section.page.width_twips, section.page.height_twips),
+            (
+                section.page.width_twips,
+                section.page.height_twips,
+                section.page.orientation == litchi_doc::section::PageOrientation::Landscape,
+            ),
             values,
             props,
         )
@@ -607,7 +611,7 @@ pub(in crate::format::doc) fn spelling<'p>(
     props
         .iter()
         .find(|(k, _)| {
-            k.as_str().eq_ignore_ascii_case(canonical)
+            super::super::metadata::setting_name(k.as_str()).eq_ignore_ascii_case(canonical)
                 || ADD_ALIASES.iter().any(|&(alias, index)| {
                     SECTION_PROPS[index].name == canonical && k.eq_ignore_ascii_case(alias)
                 })

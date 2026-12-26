@@ -427,6 +427,14 @@ impl Doc {
 
 use litchi_doc::{body_text::SectionValue as V, package::edit::DocumentSettings};
 
+pub(super) fn setting_name(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("trackChanges") {
+        "trackRevisions"
+    } else {
+        name
+    }
+}
+
 struct Root<'a> {
     recalc: Option<&'a str>,
     defaults: Props<'a>,
@@ -452,11 +460,7 @@ impl<'a> Root<'a> {
         let mut grid_key = None;
         for (key, v) in props.iter() {
             let name = key.as_str();
-            let resolved = if name.eq_ignore_ascii_case("trackChanges") {
-                "trackRevisions"
-            } else {
-                name
-            };
+            let resolved = setting_name(name);
             if name.eq_ignore_ascii_case("updateFields")
                 || name.eq_ignore_ascii_case("updateFieldsOnOpen")
             {

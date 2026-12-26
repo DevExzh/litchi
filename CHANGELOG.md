@@ -888,6 +888,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Word field refresh reports invalid sequence resets and counter overflow as unsupported, preserving cached results for fields it cannot calculate.
+
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel opens ODS files that have named ranges, and shows their charts, shapes, hidden rows and cell fonts. An edit repairs files whose named ranges come before the sheets. Conversions to ODS keep cell notes, and a named range can be on a sheet whose name has spaces.

@@ -350,3 +350,230 @@ fn replay_distinguishes_direct_run_fonts_from_document_fallbacks() {
         assert_eq!(read(&file, "/", key), read(replay.file(), "/", key));
     }
 }
+
+#[test]
+fn sequence_overflow_refuses_the_whole_recalculation() {
+    let file = open_bytes(
+        include_bytes!("../../../../test-data/microsoft-office/word/word-layout-extensions.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    for reset in [
+        r"SEQ A \r 18446744073709551615",
+        r"SEQ A \r 18446744073709551616",
+        r"SEQ A \r",
+    ] {
+        let base = file
+            .batch(
+                &[
+                    set("/field[1]", &[("instruction", reset)]),
+                    set("/field[2]", &[("instruction", "SEQ A")]),
+                ],
+                BatchMode::Atomic,
+            )
+            .unwrap()
+            .into_file();
+        let before = base
+            .get("/field[2]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap()
+            .into_owned();
+        let cmd = set("/", &[("RecalcFields", "seq"), ("title", "Kept")]);
+        let err = base.apply(&cmd).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some("RecalcFields"))
+        );
+        let after = base
+            .apply_with(&cmd, &Options::new().unsupported(Unsupported::Warn))
+            .unwrap();
+        check(after.file(), "/", "title", "Kept");
+        assert_eq!(
+            after
+                .file()
+                .get("/field[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            before
+        );
+        let refreshed = base.refresh(&Default::default()).unwrap();
+        assert!(
+            refreshed
+                .value()
+                .fields()
+                .iter()
+                .any(|f| f.status() == litchi_ops::refresh::Status::Unsupported)
+        );
+    }
+}
+
+#[test]
+fn a_missing_revision_flag_preserves_the_alias_in_warning_mode() {
+    let mut bytes = create(FileFormat::Doc).unwrap().to_bytes().unwrap();
+    let fib = bytes.windows(2).position(|w| w == [0xec, 0xa5]).unwrap();
+    let at = fib + 158 + 31 * 8;
+    bytes[at..at + 4].copy_from_slice(&4u32.to_le_bytes());
+    let file = open_bytes(bytes).unwrap();
+    for name in ["TrackChanges", "TRACKRevisions"] {
+        let change = file
+            .apply_with(
+                set("/", &[(name, "true"), ("title", "Kept")]),
+                &Options::new().unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        check(change.file(), "/", "title", "Kept");
+        assert_eq!(change.value().warnings[0].property_wire(), Some(name));
+    }
+}
+
+#[test]
+fn equal_orientation_uses_the_staged_flag_not_the_dimensions() {
+    let blank = create(FileFormat::Doc).unwrap();
+    for target in ["/", "/section[1]"] {
+        let wide = set(target, &[("pageWidth", "12in")]);
+        let portrait = set("/", &[("orientation", "portrait")]);
+        let first = blank.apply(&wide).unwrap();
+        assert!(first.file().apply(&portrait).unwrap().patch().is_noop());
+        let group = blank.batch(&[wide, portrait], BatchMode::Atomic).unwrap();
+        assert_eq!(
+            read(group.file(), "/section[1]", "pageWidth"),
+            read(first.file(), "/section[1]", "pageWidth")
+        );
+        let group = blank.batch(
+            &[
+                set(
+                    target,
+                    &[
+                        ("orientation", "landscape"),
+                        ("pageWidth", "7in"),
+                        ("pageHeight", "12in"),
+                    ],
+                ),
+                set("/", &[("orientation", "landscape")]),
+            ],
+            BatchMode::Atomic,
+        );
+        if target != "/" {
+            check(group.unwrap().file(), "/section[1]", "pageWidth", "17.78cm");
+        }
+    }
+    let external = open_bytes(
+        include_bytes!("../../../../test-data/ole/doc/inline-endnote-and-footnote.doc").to_vec(),
+    )
+    .unwrap();
+    assert!(
+        external
+            .apply(set("/", &[("orientation", "portrait")]))
+            .unwrap()
+            .patch()
+            .is_noop()
+    );
+}
+
+#[test]
+fn defaults_round_to_word_units_before_checking_limits() {
+    let file = create(FileFormat::Doc).unwrap();
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (key, value, expected) in [
+        ("DocDefaults.FontSize", "12.25pt", "12.5pt"),
+        ("docDefaults.spaceBefore", "1.025pt", "1pt"),
+        ("docDefaults.spaceAfter", "1cm", "28.35pt"),
+    ] {
+        let edit = file
+            .apply_with(set("/", &[(key, value), ("title", "Kept")]), &warn)
+            .unwrap();
+        check(edit.file(), "/", "title", "Kept");
+        check(
+            edit.file(),
+            "/",
+            if key == "DocDefaults.FontSize" {
+                "docDefaults.fontSize"
+            } else {
+                key
+            },
+            expected,
+        );
+    }
+    for (key, value) in [
+        ("DocDefaults.FontSize", "1800pt"),
+        ("docDefaults.SpaceAfter", "23in"),
+        ("docDefaults.lineSpacing", "200x"),
+    ] {
+        let edit = file
+            .apply_with(set("/", &[(key, value), ("title", "Kept")]), &warn)
+            .unwrap();
+        check(edit.file(), "/", "title", "Kept");
+        assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn empty_default_font_records_are_not_reported() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/3endnotes.doc").to_vec()).unwrap();
+    for key in [
+        "docDefaults.font",
+        "docDefaults.font.hAnsi",
+        "docDefaults.font.eastAsia",
+        "docDefaults.font.complexScript",
+    ] {
+        if let Some(s) = read(&file, "/", key) {
+            assert!(!s.trim().is_empty(), "{key}");
+        }
+    }
+}
+
+#[test]
+fn reassigning_ascii_does_not_broadcast_over_other_faces() {
+    let file = open_bytes(include_bytes!("../../../../test-data/govdocs1/doc/102760.doc").to_vec())
+        .unwrap();
+    let face = read(&file, "/", "docDefaults.font").unwrap();
+    for script in ["eastAsia", "hAnsi", "complexScript"] {
+        let script = format!("docDefaults.font.{script}");
+        let before = read(&file, "/", &script);
+        let after = file
+            .apply(set("/", &[("docDefaults.font", &face)]))
+            .unwrap();
+        assert_eq!(read(after.file(), "/", &script), before);
+        assert!(after.patch().is_noop());
+    }
+}
+
+#[test]
+fn word_root_styles_distinguish_normal_overrides() {
+    let source =
+        open_bytes(include_bytes!("../../../../test-data/word/defaults/override.doc").to_vec())
+            .unwrap();
+    check(&source, "/", "docDefaults.fontSize", "11pt");
+    let item = set(
+        "/",
+        &[
+            ("docDefaults.fontSize", "16pt"),
+            ("docDefaults.font", "Georgia"),
+            ("docDefaults.spaceAfter", "8pt"),
+            ("docDefaults.color", "#336699"),
+            ("docDefaults.alignment", "center"),
+        ],
+    );
+    let after = source.apply(&item).unwrap();
+    let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+    for (key, own, inherited) in [
+        ("size", "14pt", "16pt"),
+        ("spaceAfter", "7pt", "8pt"),
+        ("color", "#990011", "#336699"),
+        ("align", "right", "center"),
+    ] {
+        check(&saved, NORMAL, key, own);
+        check(&saved, "/styles/Independent", key, inherited);
+    }
+    check(&saved, NORMAL, "font", "Verdana");
+    check(&saved, "/", "docDefaults.font", "Georgia");
+    check(&saved, "/styles/Repeat", "size", "11pt");
+    assert!(saved.apply(&item).unwrap().patch().is_noop());
+}
