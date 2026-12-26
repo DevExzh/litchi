@@ -1,6 +1,7 @@
 //! Insertion and placement of text shapes and connectors.
 use super::super::{children, spec};
 use super::add_slide::Refused;
+use super::fonts::NewFonts;
 use super::{
     Anchor, Code, Error, FileFormat, Kind, LimitKind, Node, Operation, Placement, Position, Ppt,
     Props, Result, SHAPE_WRITE_TABLE, SemanticLimits, ShapeValues, WriteCommit, admit_shape_props,
@@ -44,6 +45,7 @@ impl Drawing {
         props: &Props<'_>,
         placement: Option<&Placement<'_>>,
         page: Option<&Page>,
+        fonts: &mut NewFonts,
         limits: &SemanticLimits,
     ) -> Result<Self> {
         let slide = parent
@@ -93,7 +95,7 @@ impl Drawing {
                     ));
                 }
             }
-            let (props, style, language) = elements::body_values(file, &[], props, limits)?;
+            let (props, style, language) = elements::body_values(file, &[], props, limits, fonts)?;
             (admit_shape_props(&props, element, limits)?, style, language)
         };
         bound(
@@ -200,13 +202,11 @@ impl Drawing {
 /// Make shapes on the one slide of a small presentation, to copy them from
 /// there. An error names the shape, or none.
 fn donor(
-    file: &Ppt,
+    presentation: &litchi_ppt::Presentation,
     drawings: Vec<Drawing>,
     limits: &SemanticLimits,
 ) -> std::result::Result<litchi_ppt::Package, Option<usize>> {
-    let (Ok(crate::File::Ppt(small)), Ok(presentation)) =
-        (crate::create(FileFormat::Ppt), file.reader())
-    else {
+    let Ok(crate::File::Ppt(small)) = crate::create(FileFormat::Ppt) else {
         return Err(None);
     };
     let made = stage_structural(&small, 1, limits, |edit| {
@@ -329,6 +329,7 @@ pub(super) fn add_shape(
     limits: &SemanticLimits,
 ) -> Result<(WriteCommit, Path)> {
     admit_structural_targets(1, limits)?;
+    let mut fonts = NewFonts::default();
     let drawing = Drawing::prepare(
         file,
         parent,
@@ -336,11 +337,13 @@ pub(super) fn add_shape(
         node.props(),
         node.placement(),
         None,
+        &mut fonts,
         limits,
     )?;
     let (slide, element) = (drawing.slide, drawing.element);
     let mut at = 0;
-    let native = stage_structural(file, 1, limits, |edit| {
+    let native = stage_structural(file, 1 + fonts.len(), limits, |edit| {
+        fonts.stage(edit)?;
         at = drawing.stage(edit)?;
         Ok(())
     })
@@ -371,6 +374,9 @@ pub(crate) fn append(
     let mut paths = Vec::with_capacity(items.len());
     let mut copies = Vec::with_capacity(items.len());
     let mut donors = Vec::new();
+    let mut fonts = NewFonts::default();
+    // The presentation with the new fonts, and how many it has.
+    let mut named = None;
     for (block, part) in items.chunks(BLOCK).enumerate() {
         let start = block * BLOCK;
         let mut drawings = Vec::with_capacity(part.len());
@@ -391,8 +397,16 @@ pub(crate) fn append(
                 let page = &mut pages[at];
                 let name = item.kind.as_deref().unwrap_or_default();
                 let props = item.props.as_ref().unwrap_or(&empty);
-                let drawing =
-                    Drawing::prepare(file, &parent, name, props, None, Some(page), limits)?;
+                let drawing = Drawing::prepare(
+                    file,
+                    &parent,
+                    name,
+                    props,
+                    None,
+                    Some(page),
+                    &mut fonts,
+                    limits,
+                )?;
                 if !drawing.stands_alone() {
                     return Err(unsupported_target("a picture needs its own presentation"));
                 }
@@ -413,12 +427,32 @@ pub(crate) fn append(
             order: drawing.order,
             attachment: drawing.attachment,
         }));
-        donors.push(donor(file, drawings, limits).map_err(|at| match at {
-            Some(at) => Refused::Item(start + at),
-            None => Refused::Group,
-        })?);
+        if named
+            .as_ref()
+            .is_none_or(|(_, count)| *count != fonts.len())
+        {
+            let presentation = if fonts.len() == 0 {
+                file.reader().map_err(group)?.clone()
+            } else {
+                let made = stage_structural(file, fonts.len(), limits, |edit| fonts.stage(edit))
+                    .map_err(group)?;
+                let presentation = made.package().presentation();
+                presentation.map_err(|_: litchi_ppt::Error| Refused::Group)?
+            };
+            named = Some((presentation, fonts.len()));
+        }
+        let Some((presentation, _)) = &named else {
+            return Err(Refused::Group);
+        };
+        donors.push(
+            donor(presentation, drawings, limits).map_err(|at| match at {
+                Some(at) => Refused::Item(start + at),
+                None => Refused::Group,
+            })?,
+        );
     }
-    let native = stage_structural(file, items.len(), limits, |edit| {
+    let native = stage_structural(file, items.len() + fonts.len(), limits, |edit| {
+        fonts.stage(edit)?;
         edit.copy_shapes(&donors, &copies).map(drop)
     })
     .map_err(group)?;

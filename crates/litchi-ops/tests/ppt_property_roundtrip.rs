@@ -1825,15 +1825,23 @@ fn assert_paragraph_publication(file: &File, shape: &str, count: usize, value: &
     let limits = SourceLimits::default();
     let user = vec!["Current User".to_string()];
     let document = vec!["PowerPoint Document".to_string()];
-    let source = streams(&file.to_bytes().unwrap());
-    let modern = ["PP97_DUALSTORAGE".to_string(), "Current User".to_string()];
-    let previous = CurrentUser::parse(
-        source.get(modern.as_slice()).unwrap_or(&source[&user]),
-        &limits,
-    )
-    .unwrap()
-    .current_edit_offset();
-    let live = |bytes: &[u8], single: bool| {
+    let edits = |bytes: &[u8]| {
+        let data = streams(bytes).remove(&document).unwrap();
+        let (mut at, mut count) = (0, 0);
+        while at < data.len() {
+            count += usize::from(data[at + 2..at + 4] == 4085_u16.to_le_bytes());
+            at += 8 + u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+        }
+        count
+    };
+    let source = file.to_bytes().unwrap();
+    if !streams(&source)
+        .keys()
+        .any(|path| path[0] == "PP97_DUALSTORAGE")
+    {
+        assert_eq!(edits(batch), edits(&source) + 1, "{shape}: one publication");
+    }
+    let live = |bytes: &[u8]| {
         let mut parts = streams(bytes);
         let data = parts.remove(&document).unwrap();
         let current = parts.get_mut(&user).unwrap();
@@ -1843,12 +1851,11 @@ fn assert_paragraph_publication(file: &File, shape: &str, count: usize, value: &
         current[16..20].fill(0);
         let (edit, _) = Record::parse(&data, offset as usize, &limits).unwrap();
         assert_eq!(edit.record_type, RecordType::UserEditAtom);
-        if single {
-            assert_eq!(
-                u32::from_le_bytes(edit.data[8..12].try_into().unwrap()),
-                previous
-            );
-        }
+        assert_eq!(
+            edit.data[8..12],
+            [0; 4],
+            "a complete directory links to no earlier edit"
+        );
         let at = u32::from_le_bytes(edit.data[12..16].try_into().unwrap());
         let (directory, _) = Record::parse(&data, at as usize, &limits).unwrap();
         let holder = PersistPtrHolder::parse(&directory).unwrap();
@@ -1861,7 +1868,7 @@ fn assert_paragraph_publication(file: &File, shape: &str, count: usize, value: &
         assert!(!records.is_empty());
         (records, parts)
     };
-    assert!(live(batch, true) == live(&sequential, false), "{shape}");
+    assert!(live(batch) == live(&sequential), "{shape}");
 }
 
 #[test]

@@ -14,6 +14,7 @@ use super::super::Ppt;
 use super::super::elements::Element;
 use super::super::node::Node;
 use super::super::spec::{CELL_WRITE_TABLE, COMMENT_WRITE_TABLE, CommentSetter, Kind};
+use super::fonts::NewFonts;
 use super::{
     WriteCommit, allocation, bound, finish_commit, master_from_emu, stage_structural,
     unsupported_target,
@@ -36,7 +37,7 @@ struct CommentValues {
     y: Option<i32>,
 }
 
-fn invalid(message: &'static str) -> Error {
+pub(super) fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message).with_format(FileFormat::Ppt)
 }
 
@@ -368,6 +369,7 @@ fn plan_cells(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
+    fonts: &mut NewFonts,
 ) -> Result<Vec<super::Plan>> {
     if assignments
         .props
@@ -380,7 +382,13 @@ fn plan_cells(
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let props = assignments.at(i);
-        let formats = body_formats(std::slice::from_ref(node), &props, limits, &mut targets)?;
+        let formats = body_formats(
+            std::slice::from_ref(node),
+            &props,
+            limits,
+            &mut targets,
+            fonts,
+        )?;
         let (ordinary, spans) = formats
             .as_ref()
             .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
@@ -774,7 +782,12 @@ impl RunValues {
     }
 }
 
-fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<RunValues> {
+fn admit_run(
+    file: &Ppt,
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+    fonts: &mut NewFonts,
+) -> Result<RunValues> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
     let mut style = litchi_ppt::text_edit::TextStyle::default();
     let format = &mut style.character;
@@ -809,21 +822,7 @@ fn admit_run(file: &Ppt, props: &Props<'_>, limits: &SemanticLimits) -> Result<R
                         })?);
                     },
                     (RunSetter::Font, Some(Scalar::Text(name))) => {
-                        let fonts = file.reader()?.base_fonts()?;
-                        let mut matching = fonts
-                            .iter()
-                            .flat_map(|base| base.fonts.iter())
-                            .enumerate()
-                            .filter(|(_, font)| font.name.eq_ignore_ascii_case(name));
-                        let index = matching
-                            .next()
-                            .and_then(|(i, _)| u16::try_from(i).ok())
-                            .filter(|_| matching.next().is_none())
-                            .ok_or_else(|| {
-                                unsupported_target(
-                                    "the requested typeface needs a unique existing PPT font",
-                                )
-                            })?;
+                        let index = fonts.index(file, name)?;
                         let slot = if entry.spec.name == "font.ea" {
                             &mut style.east_asian_font
                         } else {
@@ -1002,6 +1001,7 @@ pub(super) fn body_values<'a>(
     nodes: &[Node<'_>],
     props: &'a Props<'_>,
     limits: &SemanticLimits,
+    fonts: &mut NewFonts,
 ) -> Result<(
     Props<'a>,
     litchi_ppt::text_edit::TextStyle,
@@ -1061,7 +1061,7 @@ pub(super) fn body_values<'a>(
             "set the text and its character formatting in separate edits",
         ));
     }
-    let mut values = admit_run(file, &character, limits)?;
+    let mut values = admit_run(file, &character, limits, fonts)?;
     values.style.paragraph = pf;
     Ok((rest, values.style, values.language))
 }
@@ -1072,6 +1072,7 @@ pub(super) fn body_formats<'a>(
     props: &'a Props<'_>,
     limits: &SemanticLimits,
     plans: &mut Vec<super::Plan>,
+    fonts: &mut NewFonts,
 ) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
     if !props
         .iter()
@@ -1085,7 +1086,7 @@ pub(super) fn body_formats<'a>(
     {
         return Ok(None);
     }
-    let (rest, format, language) = body_values(nodes[0].file(), nodes, props, limits)?;
+    let (rest, format, language) = body_values(nodes[0].file(), nodes, props, limits, fonts)?;
     bound(
         LimitKind::StagedBytes,
         nodes.len().saturating_mul(size_of::<FormatSpan>()),
@@ -1139,11 +1140,12 @@ fn plan_runs(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
+    fonts: &mut NewFonts,
 ) -> Result<Vec<super::Plan>> {
     let mut ranges = Vec::with_capacity(nodes.len());
     let mut staged = 0usize;
     for (i, node) in nodes.iter().enumerate() {
-        let values = admit_run(file, &assignments.at(i), limits)?;
+        let values = admit_run(file, &assignments.at(i), limits, fonts)?;
         staged = staged.saturating_add(values.text.as_ref().map_or(0, String::len));
         bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
         let (Some(target), Some(Element::Run { body, piece, .. })) =
@@ -1211,6 +1213,7 @@ pub(super) fn plan(
     nodes: &[Node<'_>],
     assignments: &super::Assignments<'_>,
     limits: &SemanticLimits,
+    fonts: &mut NewFonts,
 ) -> Option<Result<Vec<super::Plan>>> {
     let props = assignments.props;
     if nodes.iter().any(|n| n.property_kind() == Kind::Group)
@@ -1259,8 +1262,8 @@ pub(super) fn plan(
     Some(match kind {
         Kind::Comment => plan_comments(nodes, assignments, limits),
         Kind::Row => plan_rows(nodes, assignments, limits),
-        Kind::Cell => plan_cells(nodes, assignments, limits),
+        Kind::Cell => plan_cells(nodes, assignments, limits, fonts),
         Kind::Hyperlink => plan_hyperlinks(file, nodes, assignments, limits),
-        _ => plan_runs(file, nodes, assignments, limits),
+        _ => plan_runs(file, nodes, assignments, limits, fonts),
     })
 }
