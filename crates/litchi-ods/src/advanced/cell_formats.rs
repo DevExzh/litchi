@@ -543,11 +543,20 @@ impl CellFormats {
                         }
                         match local {
                             b"map"
-                                if !open
-                                    && get(STYLE, b"condition")?.is_some_and(|s| {
-                                        super::sheet_features::maps::condition(&s).is_some()
+                                if get(STYLE, b"condition")?.is_some_and(|s| {
+                                    super::sheet_features::maps::condition(&s, &|prefix| {
+                                        use quick_xml::name::QName;
+                                        match resolver
+                                            .resolve_prefix(QName(s.trim()).prefix(), false)
+                                        {
+                                            ResolveResult::Bound(Namespace(uri)) => {
+                                                uri == litchi_odf_common::namespace::OFNS.as_bytes()
+                                            },
+                                            _ => prefix == "of",
+                                        }
                                     })
-                                    && get(STYLE, b"apply-style-name")?.is_some() =>
+                                    .is_some()
+                                }) && get(STYLE, b"apply-style-name")?.is_some() =>
                             {
                                 let start = offset(at)?;
                                 if entry.maps.is_empty() {
@@ -640,10 +649,18 @@ impl CellFormats {
                     }
                     depth += usize::from(open);
                 },
-                Event::End(_) => {
+                Event::End(close) => {
                     depth = depth
                         .checked_sub(1)
                         .ok_or_else(|| invalid_error("unexpected style close"))?;
+                    if depth == 3
+                        && current
+                        && close.local_name().as_ref() == b"map"
+                        && let Some(entry) = self.styles.last_mut()
+                        && entry.maps.end == offset(at)?
+                    {
+                        entry.maps.end = offset(after)?;
+                    }
                     if depth == 2
                         && current
                         && let Some(entry) = self.styles.last_mut()

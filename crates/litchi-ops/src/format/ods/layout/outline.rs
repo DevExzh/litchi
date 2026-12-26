@@ -176,13 +176,28 @@ impl super::super::node::Node<'_> {
             sheet.rows.iter().any(|row| {
                 let mut col = 0;
                 row.cells.iter().any(|cell| {
-                    let at = col;
+                    let mut at = col;
                     col += cell.repeat();
-                    cell.style_name
+                    if let Some(style) = cell
+                        .style_name
                         .as_deref()
                         .or(row.default_cell_style_name.as_deref())
-                        .or_else(|| self.file().column_default(index, at).ok().flatten())
-                        .is_some_and(mapped)
+                    {
+                        return mapped(style);
+                    }
+                    while at < col {
+                        if self
+                            .file()
+                            .column_default(index, at)
+                            .ok()
+                            .flatten()
+                            .is_some_and(mapped)
+                        {
+                            return true;
+                        }
+                        at = layout.next_column_boundary(index, at);
+                    }
+                    false
                 })
             })
         })

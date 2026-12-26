@@ -1678,7 +1678,7 @@ impl WorksheetHandler {
                 if let Some(sheet) = self.columns.layout.sheets.last_mut() {
                     sheet.column_layout |= layout.is_some() || hidden || style.is_some();
                 }
-                if layout.is_some() || hidden {
+                if layout.is_some() || hidden || self.columns.layout.maps && style.is_some() {
                     self.columns.layout.columns.push((
                         self.sheets.len(),
                         start,

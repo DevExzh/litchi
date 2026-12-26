@@ -109,6 +109,23 @@ impl LayoutIndex {
         )
     }
 
+    /// Next column run boundary relevant to a conditional default.
+    pub fn next_column_boundary(&self, sheet: usize, column: usize) -> usize {
+        let i = self
+            .columns
+            .partition_point(|&(s, _, end, ..)| (s, end) <= (sheet, column));
+        match self.columns.get(i) {
+            Some(&(s, start, end, ..)) if s == sheet => {
+                if start > column {
+                    start
+                } else {
+                    end
+                }
+            },
+            _ => usize::MAX,
+        }
+    }
+
     pub(crate) fn has_rules(&self) -> bool {
         self.maps || self.sheets.iter().any(|s| s.conditional)
     }

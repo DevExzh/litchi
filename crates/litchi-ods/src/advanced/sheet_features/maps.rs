@@ -13,9 +13,15 @@ use super::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-pub(in crate::advanced) fn condition(value: &str) -> Option<String> {
+pub(in crate::advanced) fn condition(
+    value: &str,
+    formula: &dyn Fn(&str) -> bool,
+) -> Option<String> {
     let value = value.trim();
-    let value = value.strip_prefix("of:").unwrap_or(value);
+    let value = match value.split_once(':') {
+        Some((prefix, body)) if !prefix.contains('(') && formula(prefix) => body,
+        _ => value,
+    };
     if let Some(test) = value.strip_prefix("cell-content()") {
         return Some(test.trim().to_owned());
     }
@@ -41,19 +47,35 @@ fn expression(test: &str) -> Option<String> {
         .map(|s| format!("is-true-formula({s}"))
 }
 
+fn style_attr(xml: &str, spans: &[Span], i: usize, key: &str) -> Result<Option<String>> {
+    super::super::resolved_attribute(xml, spans, i, STYLE, key)
+}
+
 #[inline(never)]
-fn rule(xml: &str, span: &Span) -> Result<Option<cf::Condition>> {
-    let Some(condition) = attribute(xml, span, b"style:condition")?.and_then(|s| condition(&s))
+fn rule(xml: &str, spans: &[Span], i: usize) -> Result<Option<cf::Condition>> {
+    let formula = |prefix: &str| {
+        let key = format!("xmlns:{prefix}");
+        let mut index = Some(i);
+        while let Some(j) = index {
+            if let Ok(Some(uri)) = attribute(xml, &spans[j], key.as_bytes()) {
+                return uri == litchi_odf_common::namespace::OFNS;
+            }
+            index = spans[j].parent;
+        }
+        prefix == "of"
+    };
+    let Some(condition) =
+        style_attr(xml, spans, i, "condition")?.and_then(|s| condition(&s, &formula))
     else {
         return Ok(None);
     };
-    let Some(apply_style_name) = attribute(xml, span, b"style:apply-style-name")? else {
+    let Some(apply_style_name) = style_attr(xml, spans, i, "apply-style-name")? else {
         return Ok(None);
     };
     Ok(Some(cf::Condition {
         condition,
         apply_style_name,
-        base_cell_address: attribute(xml, span, b"style:base-cell-address")?,
+        base_cell_address: style_attr(xml, spans, i, "base-cell-address")?,
     }))
 }
 
@@ -86,16 +108,16 @@ pub(super) fn imported(
     let mut rules = Vec::new();
     for (i, s) in spans.iter().enumerate().take(table) {
         if !is_element(s, STYLE, "style")
-            || attribute(xml, s, b"style:family")?.as_deref() != Some("table-cell")
+            || style_attr(xml, spans, i, "family")?.as_deref() != Some("table-cell")
         {
             continue;
         }
-        let Some(name) = attribute(xml, s, b"style:name")? else {
+        let Some(name) = style_attr(xml, spans, i, "name")? else {
             continue;
         };
         let mut list = Vec::new();
         for child in super::drawing::direct(spans, i, STYLE, "map") {
-            let Some(mut rule) = rule(xml, &spans[child])? else {
+            let Some(mut rule) = rule(xml, spans, child)? else {
                 continue;
             };
             if let Some((owner, rect)) = rule.base_cell_address.as_deref().and_then(parse_address) {
@@ -409,14 +431,13 @@ pub(crate) fn refresh(
     let spans = scan(xml)?;
     let mut names = BTreeMap::new();
     if let Some(styles) = package.styles_xml() {
-        for s in scan(styles)?
-            .iter()
-            .filter(|s| is_element(s, STYLE, "style"))
-        {
-            if attribute(styles, s, b"style:family")?.as_deref() == Some("table-cell")
-                && let Some(name) = attribute(styles, s, b"style:name")?
+        let common = scan(styles)?;
+        for (i, s) in common.iter().enumerate() {
+            if is_element(s, STYLE, "style")
+                && style_attr(styles, &common, i, "family")?.as_deref() == Some("table-cell")
+                && let Some(name) = style_attr(styles, &common, i, "name")?
             {
-                if let Some(display) = attribute(styles, s, b"style:display-name")? {
+                if let Some(display) = style_attr(styles, &common, i, "display-name")? {
                     names.insert(display, name.clone());
                 }
                 names.insert(name.clone(), name);

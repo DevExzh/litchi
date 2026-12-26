@@ -21,6 +21,7 @@ pub(super) struct Styles {
     bindings: Vec<Binding>,
     pub(super) inconsistent: bool,
     added: String,
+    bind_formula: bool,
     next: usize,
 }
 
@@ -43,7 +44,10 @@ impl Styles {
         spans: &[Span],
         names: &BTreeMap<String, String>,
     ) -> Result<Self> {
-        let mut styles = Self::default();
+        let mut styles = Self {
+            bind_formula: !super::super::root_namespace_declared(xml, "of"),
+            ..Self::default()
+        };
         for (index, s) in spans.iter().enumerate() {
             if !is_element(s, STYLE, "style")
                 || !s
@@ -52,13 +56,29 @@ impl Styles {
             {
                 continue;
             }
-            let Some(name) = attribute(xml, s, b"style:name")? else {
+            let Some(name) = super::style_attr(xml, spans, index, "name")? else {
                 continue;
             };
-            if attribute(xml, s, b"style:family")?.as_deref() != Some("table-cell") {
+            if super::style_attr(xml, spans, index, "family")?.as_deref() != Some("table-cell") {
                 continue;
             }
-            let mut base = replace_attribute_value(&xml[s.start..s.tag_end], "style:name", "")?;
+            let mut base = xml[s.start..s.tag_end].to_owned();
+            if !base.starts_with("<style:style ") || !base.contains(" style:name=") {
+                let (_, mut attrs, empty) = super::super::tag_parts(&base)?;
+                let key = crate::advanced::attribute_field(xml, spans, index, STYLE, "name", true)?;
+                for (name, _) in &mut attrs {
+                    if Some(&*name) == key.as_ref() {
+                        *name = "style:name".into();
+                    }
+                }
+                base = super::super::bind(
+                    super::super::render_tag("style:style", &attrs, empty),
+                    xml,
+                    "style",
+                    STYLE,
+                );
+            }
+            let mut base = replace_attribute_value(&base, "style:name", "")?;
             if base.ends_with("/>") {
                 base.truncate(base.len() - 2);
                 base.push('>');
@@ -67,7 +87,7 @@ impl Styles {
             let mut maps = String::new();
             for i in drawing::direct(spans, index, STYLE, "map") {
                 let map = &spans[i];
-                let Some(test) = rule(xml, map)?.and_then(|r| super::render(&r, names)) else {
+                let Some(test) = rule(xml, spans, i)?.and_then(|r| super::render(&r, names)) else {
                     continue;
                 };
                 maps.push_str(&test);
@@ -86,7 +106,7 @@ impl Styles {
                     used: false,
                 });
             }
-            if let Some(alias) = attribute(xml, s, b"style:display-name")? {
+            if let Some(alias) = super::style_attr(xml, spans, index, "display-name")? {
                 styles.bases.entry(alias).or_insert_with(|| base.clone());
             }
             styles.bases.insert(name.clone(), base.clone());
@@ -169,7 +189,16 @@ impl Styles {
                 }
             };
             let markup = replace_attribute_value(&base, "style:name", &name)?;
-            self.added.push_str(&markup);
+            if self.bind_formula && !markup.contains("xmlns:of=") {
+                self.added.push_str(&super::super::bind(
+                    markup,
+                    "",
+                    "of",
+                    litchi_odf_common::namespace::OFNS,
+                ));
+            } else {
+                self.added.push_str(&markup);
+            }
             self.added.push_str("</style:style>");
             self.names.insert(base, name.clone());
             name
