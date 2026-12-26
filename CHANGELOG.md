@@ -12,7 +12,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - RTF users can add, format, edit, remove and replay default, first-page and even-page headers and footers in every section, change the text of existing footnotes and endnotes, and remove them. The character formatting of text in a named paragraph style, as in most headers from Word, cannot be changed in place yet.
 - PPTX users can group shapes, pictures, charts and connectors with `add --type group`, take a group apart with `ungroup`, and read and set the `x`, `y`, `width` and `height` of equations. New notes pages show the slide, and formatting a paragraph also formats its end, so that PowerPoint no longer reports mixed formats.
+- XLSB users can read and query pivot table sources, fields, values, layout, styles and totals. Dumps and conversion to XLS or XLSX report omitted pivot tables.
 - XLSB users can convert the type of a cell, write rich text, merge lists of ranges together with other properties, set theme colors and fonts, lock the workbook structure or windows, set a sheet password, comments on defined names and the negative color, axis and direction of data bars. Conversions from XLSB to XLSX and XLS keep icon sets.
+- DOC users can set document defaults, final-section page layout and Word preferences on `/`, replay supported settings and recalculate sequence fields.
 - PPTX users can set bevels, depth, lighting, material, warped text, gradient and outlined text, subscript and superscript, fill shapes and table cells with pictures, add shadow and glow to pictures, control the volume, start, repetition and trim of audio and video, and set the direction and language of speaker notes.
 - PPT users can add, edit and remove connectors that stay attached to shapes when these move, dump and replay shapes, text boxes and connectors with their stacking order, and read the `id` of shapes, placeholders, tables, groups and charts.
 - DOCX users can set, find and replay the Word text effects `textOutline`, `textFill`, `w14shadow`, `w14glow` and `w14reflection` on text and styles, add pictures with a link, effect margins, a decorative mark or an SVG image with its fallback, and change the type of a break.
@@ -530,6 +532,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The CLI is smaller because compound file readers and the Office Open XML, OpenDocument and RTF writers share more compiled code.
 - **Breaking:** In the Rust API, `litchi_xlsb::cell_values::Scalar` has the new variants `Error` and `Rich`, `litchi_xls::writer::book::FormatRule` has the new variant `IconSet`, and `litchi_xls::sheet_features::edit::FormatRule` has the new variant `ComparedIconSet`. Add these cases to exhaustive matches.
 - `formula` of ODS and FODS cells accepts the syntax of Excel, such as `SUM(A2,Sheet2!A4)`, and stores it in the OpenFormula syntax. Before, no program could calculate such a formula. Formulas of validations and conditional formats read and take `,` between arguments, too, and no longer hang on a reference in brackets with a sheet name.
 - DOCX, PPTX, XLSX and XLSB share OPC patches for replaying and undoing package edits.
@@ -890,8 +893,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Microsoft PowerPoint opens PPT files with embedded WAV sounds that Litchi creates or converts. It refused such files; create or convert them again.
+- Word field refresh reports invalid sequence resets and counter overflow as unsupported, preserving cached results for fields it cannot calculate.
 - Excel shows `chartFill` and `plotFill` set on XLS charts that had the default look, and opens XLS charts after an axis bound was set to `-0`.
 - Microsoft PowerPoint opens PPT files that Litchi edits, and PPT and PPTX files that it creates or converts from each other, also after the last slide is removed. It refused files that older versions edited, created or converted. To repair such a PPT file, change anything on one of its slides with this version (a change of the document properties alone is not enough), and convert files again that an older version converted. `litchi validate` accepts ordinary PPT files, and with `--json` it warns about files that need this repair, `add` takes `hidden` on PPT slides, and PPT text can use any `font`. Not repaired yet: PowerPoint can still refuse a PPT file after a slide with an embedded object or a chart was removed.
+- Damaged XLSB pivot groups no longer block unrelated cell edits or conversions, and large neighbouring pivots no longer prevent adding an XLSX pivot in a free area.
+- XLSX and XLSB pivot lookups now load only the requested view. Queries limit memory used by repeated field labels and still list pivots whose labels exceed the limit or whose caches cannot be unpacked.
 - Excel shows changed theme colors and fonts of XLSX files that Excel saved. Before, it kept its built-in theme and wrote that back on saving. To repair a file, change a theme value again.
 - XLSB files refuse a merge that touches a table. Excel could not open files with such a merge.
 - Excel calculates common statistical formulas in ODS files, including `BETA.DIST` with a computed cumulative argument. ODS print titles follow sheet, row and column edits, and setting or clearing them replaces broken definitions.

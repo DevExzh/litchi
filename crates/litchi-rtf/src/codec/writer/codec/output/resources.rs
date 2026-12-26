@@ -12,7 +12,7 @@ use super::super::{
     StyleSheet, StyleType, Write, Writer, XmlNamespace, annotation, io,
 };
 
-impl<W: Write> Writer<W> {
+impl<W: Write + ?Sized> Writer<W> {
     /// Write font table
     pub(in super::super) fn write_font_table(&mut self) -> io::Result<()> {
         self.font_table

@@ -13,6 +13,28 @@ pub struct DocumentSettings {
     pub facing_pages: Option<bool>,
     /// Interval between automatic tab stops, in twips.
     pub default_tab_stop: Option<u16>,
+    /// Track new revisions.
+    pub track_revisions: Option<bool>,
+    /// Place the binding gutter at the top.
+    pub gutter_at_top: Option<bool>,
+    /// Print folded booklets.
+    pub book_fold_printing: Option<bool>,
+    /// Embed TrueType fonts on save.
+    pub embed_fonts: Option<bool>,
+    /// Include system fonts when embedding.
+    pub embed_system_fonts: Option<bool>,
+    /// Embed only characters used in the document.
+    pub save_subset_fonts: Option<bool>,
+    /// Display the page background in print layout.
+    pub display_background_shape: Option<bool>,
+    /// Filter personal information when saving.
+    pub remove_personal_information: Option<bool>,
+    /// Remove dates and times on annotations.
+    pub remove_date_and_time: Option<bool>,
+    /// Print only form data.
+    pub print_forms_data: Option<bool>,
+    /// East Asian compression, from none to punctuation and kana.
+    pub char_spacing_control: Option<u8>,
 }
 
 impl Edit<'_> {

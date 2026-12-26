@@ -623,3 +623,34 @@ fn document_writer_round_trips_libreoffice_multi_section_fixture() {
         document.section_breaks().copied().collect::<Vec<_>>(),
     );
 }
+
+#[test]
+fn text_outside_ascii_is_one_write_per_character() {
+    struct Pieces(Vec<Vec<u8>>);
+    impl io::Write for Pieces {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut pieces = Pieces(Vec::new());
+    Writer::new(&mut pieces)
+        .write_text("a\u{80}\u{e9}\u{7fff}\u{8000}\u{ffff}\u{10000}\u{10ffff}z")
+        .expect("text");
+    let expected: [&[u8]; 9] = [
+        b"a",
+        b"\\u128?",
+        b"\\u233?",
+        b"\\u32767?",
+        b"\\u-32768?",
+        b"\\u-1?",
+        b"\\u-10240?\\u-9216?",
+        b"\\u-9217?\\u-8193?",
+        b"z",
+    ];
+    assert_eq!(pieces.0, expected);
+}
