@@ -12,7 +12,6 @@ use litchi_core::mso_crc32;
 const AXC_EXT: u16 = 0x1062;
 const CAT_LAB: u16 = 0x0856;
 const NUMBER_FORMAT: u16 = 0x104e;
-const FONT: u16 = 0x1026;
 const TEXT_STREAM: u16 = 0x08a5;
 const TEXT_MORE: u16 = 0x087f;
 const TOKENS: u16 = 0x089e;
@@ -630,19 +629,7 @@ pub(super) fn patch(
     match change {
         Visible(on) if old.visible == on => (),
         Visible(on) => match axis.line(0) {
-            Some((_, r)) if on => {
-                draft.flag(r.body_start + 8, 4, true);
-                // Excel shows labels only with a font. Use that of another axis.
-                let mut fonts = records.iter().skip_while(|r| r.kind != AXIS);
-                if let (None, Some(tick), Some(font)) = (
-                    axis.find(FONT),
-                    axis.find(TICK),
-                    fonts.find(|r| r.kind == FONT),
-                ) {
-                    let font = body(draft.input, font);
-                    draft.records(tick.end, tick.end, &[(FONT, font)]);
-                }
-            },
+            Some((_, r)) if on => draft.flag(r.body_start + 8, 4, true),
             // Excel hides an axis that has neither the flag nor a line.
             Some((_, line)) => {
                 let old = super::line::Existing {
@@ -655,7 +642,7 @@ pub(super) fn patch(
             None => {
                 let mut owners = axis.records.iter().rev();
                 let owner = owners
-                    .find(|r| matches!(r.kind, NUMBER_FORMAT | TICK | FONT))
+                    .find(|r| matches!(r.kind, NUMBER_FORMAT | TICK | 0x1026))
                     .ok_or_else(unsupported)?;
                 let line = super::line::classic(palette, None, 0, false)?;
                 super::line::insert(draft, owner.end, AXIS_LINE, 0, &line);

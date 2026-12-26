@@ -44,9 +44,6 @@ fn excel_hides_an_axis_without_a_line_and_flag() {
 
     let mut expected = sample.records();
     expected[hidden].1[8] = 12;
-    // Its labels need a font, which hidden axes do not have.
-    let font = expected[after(&expected, 0, 0x1026)].clone();
-    expected.insert(after(&expected, 2, TICK) + 1, font);
     axis(&mut sample, 2, AxisChange::Visible(true));
     assert_records(&sample, &expected);
     let shown = sample.chart().details.axes;

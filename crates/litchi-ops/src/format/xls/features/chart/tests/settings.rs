@@ -519,3 +519,19 @@ fn refusals_on_a_logarithmic_axis_name_the_reason() {
         assert!(error.contains(reason), "{key}: {error}");
     }
 }
+
+#[test]
+fn a_secondary_category_axis_has_no_label_settings() {
+    let path = "/sheet[18]/chart[1]/axis[3]";
+    let file = families().set(path, setting("visible", "true")).unwrap();
+    for (key, value) in [("labelRotation", "-45"), ("format", "0.000")] {
+        let error = file.set(path, setting(key, value)).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert!(error.to_string().contains("shows no labels"), "{error}");
+        // The axes of the primary group and the secondary value axis have them.
+        for other in [2, 4] {
+            let path = format!("/sheet[18]/chart[1]/axis[{other}]");
+            file.set(path.as_str(), setting(key, value)).unwrap();
+        }
+    }
+}
