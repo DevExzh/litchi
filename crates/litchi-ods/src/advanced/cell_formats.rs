@@ -103,12 +103,25 @@ struct Style {
     attrs: Vec<(A, String)>,
     parent: Option<usize>,
     other_underline: bool,
-    mapped: bool,
+    maps: Range<usize>,
     padding: String,
     range: Range<usize>,
 }
 
 impl Style {
+    fn ordinary(&self, xml: &str) -> Option<String> {
+        if self.maps.is_empty() {
+            return None;
+        }
+        Some(
+            [
+                xml.get(self.range.start..self.maps.start)?,
+                xml.get(self.maps.end..self.range.end)?,
+            ]
+            .concat(),
+        )
+    }
+
     // When deriving a new base, leave the projection to the sheet rules.
     // Never let a mapped style match an unrelated cell in the reuse search.
     // Calc normally binds the style and fo prefixes at the root and
@@ -118,7 +131,7 @@ impl Style {
             return Ok(false);
         };
         let stripped;
-        let source = if base && let Some(ordinary) = super::sheet_features::maps::ordinary(source) {
+        let source = if base && let Some(ordinary) = self.ordinary(xml) {
             stripped = ordinary;
             &stripped
         } else {
@@ -252,7 +265,7 @@ impl<'a> CellFormatRef<'a> {
 
     /// Whether this style or a parent carries a conditional map.
     pub fn has_maps(self) -> bool {
-        self.styles().any(|s| s.mapped)
+        self.styles().any(|s| !s.maps.is_empty())
     }
 
     /// An explicit non-solid pattern masks any inherited solid underline.
@@ -501,7 +514,7 @@ impl CellFormats {
                             attrs: Vec::new(),
                             parent: None,
                             other_underline: false,
-                            mapped: false,
+                            maps: 0..0,
                             padding: String::new(),
                             range: offset(at)?..offset(after)?,
                         });
@@ -529,7 +542,21 @@ impl CellFormats {
                             }
                         }
                         match local {
-                            b"map" => entry.mapped = true,
+                            b"map"
+                                if !open
+                                    && get(STYLE, b"condition")?.is_some_and(|s| {
+                                        super::sheet_features::maps::condition(&s).is_some()
+                                    })
+                                    && get(STYLE, b"apply-style-name")?.is_some() =>
+                            {
+                                let start = offset(at)?;
+                                if entry.maps.is_empty() {
+                                    entry.maps = start..start;
+                                }
+                                if entry.maps.end == start {
+                                    entry.maps.end = offset(after)?;
+                                }
+                            },
                             b"table-cell-properties" => {
                                 let cell = &mut entry.node.cell;
                                 cell.background = get(FO, b"background-color")?;
@@ -672,7 +699,7 @@ impl CellFormats {
             };
             let style = &self.styles[i];
             let source = xml.get(style.range.clone())?;
-            let base = super::sheet_features::maps::ordinary(source);
+            let base = style.ordinary(xml);
             let source = base.as_deref().unwrap_or(source);
             if style.node.cell == CellProperties::default()
                 && style.node.text == TextProperties::default()

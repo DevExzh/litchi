@@ -13,7 +13,7 @@ use super::{
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-fn condition(value: &str) -> Option<String> {
+pub(in crate::advanced) fn condition(value: &str) -> Option<String> {
     let value = value.trim();
     let value = value.strip_prefix("of:").unwrap_or(value);
     if let Some(test) = value.strip_prefix("cell-content()") {
@@ -41,6 +41,7 @@ fn expression(test: &str) -> Option<String> {
         .map(|s| format!("is-true-formula({s}"))
 }
 
+#[inline(never)]
 fn rule(xml: &str, span: &Span) -> Result<Option<cf::Condition>> {
     let Some(condition) = attribute(xml, span, b"style:condition")?.and_then(|s| condition(&s))
     else {
@@ -72,13 +73,15 @@ fn merge_rect(rects: &mut Vec<Rect>, r: Rect) {
 
 /// A map on an unreferenced style is not a worksheet rule. A single rule
 /// may be shared by several styles with different ordinary cell properties.
+#[cold]
 pub(super) fn imported(
     xml: &str,
     spans: &[Span],
     table: usize,
     sheet: &str,
 ) -> Result<Vec<Format>> {
-    let mut by_name = BTreeMap::<String, Vec<usize>>::new();
+    let mut by_name = BTreeMap::new();
+    let mut assignments = Vec::new();
     let mut keys = BTreeMap::new();
     let mut rules = Vec::new();
     for (i, s) in spans.iter().enumerate().take(table) {
@@ -109,14 +112,19 @@ pub(super) fn imported(
             while keys.get(&key).is_some_and(|i| list.contains(i)) {
                 key.push('\0');
             }
-            let index = *keys.entry(key).or_insert_with(|| {
+            let index = if let Some(&index) = keys.get(&key) {
+                index
+            } else {
+                let index = rules.len();
                 rules.push((rule, Vec::new()));
-                rules.len() - 1
-            });
+                keys.insert(key, index);
+                index
+            };
             list.push(index);
         }
         if !list.is_empty() {
-            by_name.insert(name, list);
+            by_name.insert(name, assignments.len());
+            assignments.push(list);
         }
     }
     let mut out = Vec::new();
@@ -135,9 +143,10 @@ pub(super) fn imported(
     for row in row_runs(xml, spans, table)? {
         let default = attribute(xml, &spans[row.span], b"table:default-cell-style-name")?;
         let mut record = |name: &str, first: u32, end: u32| {
-            let Some(list) = by_name.get(name) else {
+            let Some(&slot) = by_name.get(name) else {
                 return;
             };
+            let list = &assignments[slot];
             for (position, &index) in list.iter().enumerate() {
                 let rects = &mut rules[index].1;
                 if rects.is_empty() {
@@ -178,10 +187,14 @@ pub(super) fn imported(
     }
     for i in order {
         let (condition, rects) = &mut rules[i];
-        rects.sort_unstable_by_key(|r| (r.1, r.3, r.0));
+        // Sort in column order to join a disjoint rule's vertical strips.
+        for r in rects.iter_mut() {
+            *r = (r.1, r.3, r.0, r.2);
+        }
+        rects.sort_unstable();
         let mut areas = Vec::new();
-        for rect in rects.drain(..) {
-            merge_rect(&mut areas, rect);
+        for (left, right, top, bottom) in rects.drain(..) {
+            merge_rect(&mut areas, (top, left, bottom, right));
         }
         areas.sort_unstable();
         out.push(Format {
@@ -192,6 +205,7 @@ pub(super) fn imported(
     Ok(out)
 }
 
+#[inline(never)]
 pub(crate) fn source<'a>(
     package: &Archive,
     bytes: &'a [u8],
@@ -224,6 +238,7 @@ struct Rules {
 
 // Normalize Calc's display names, optional formula prefix and absolute
 // address spelling before comparing a map to the desired rule.
+#[inline(never)]
 fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<String> {
     let test = expression(&rule.condition)?;
     let name = names
@@ -283,6 +298,7 @@ pub(crate) enum Update<'a> {
     Reconcile(&'a str),
 }
 
+#[cold]
 pub(crate) fn refresh(
     package: &Archive,
     before: &Archive,
@@ -308,7 +324,7 @@ pub(crate) fn refresh(
                 && let Some(name) = attribute(styles, s, b"style:name")?
             {
                 if let Some(display) = attribute(styles, s, b"style:display-name")? {
-                    names.entry(display).or_insert_with(|| name.clone());
+                    names.insert(display, name.clone());
                 }
                 names.insert(name.clone(), name);
             }
@@ -385,38 +401,4 @@ pub(crate) fn refresh(
         return Ok(None);
     }
     splice_sheet(&package.shared_bytes_owner(), edits, max).map(Some)
-}
-
-/// Remove just the modelled map children from an automatic style when
-/// deriving ordinary formatting. Keep the normal coverage check on the rest.
-pub(in crate::advanced) fn ordinary(source: &str) -> Option<String> {
-    if !source.contains(":map") {
-        return None;
-    }
-    let mut reader = quick_xml::Reader::from_str(source);
-    let mut out = String::new();
-    let mut cursor = 0;
-    loop {
-        let at = usize::try_from(reader.buffer_position()).ok()?;
-        match reader.read_event().ok()? {
-            quick_xml::events::Event::Empty(tag) if tag.name().as_ref() == b"style:map" => {
-                let test = tag.try_get_attribute("style:condition").ok()??;
-                condition(
-                    &test
-                        .decoded_and_normalized_value(
-                            quick_xml::XmlVersion::Explicit1_0,
-                            reader.decoder(),
-                        )
-                        .ok()?,
-                )?;
-                tag.try_get_attribute("style:apply-style-name").ok()??;
-                out.push_str(&source[cursor..at]);
-                cursor = usize::try_from(reader.buffer_position()).ok()?;
-            },
-            quick_xml::events::Event::Eof => break,
-            _ => {},
-        }
-    }
-    out.push_str(&source[cursor..]);
-    Some(out)
 }

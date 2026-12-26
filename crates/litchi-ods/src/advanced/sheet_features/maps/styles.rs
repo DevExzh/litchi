@@ -4,7 +4,11 @@
 use super::super::{append_automatic_styles, drawing};
 use super::{BTreeMap, OFFICE, Result, STYLE, Span, Splice, attribute, is_element, rule};
 use crate::advanced::{CellStyleNode, cell_style_open, replace_attribute_value};
-use std::collections::BTreeSet;
+struct Binding {
+    span: usize,
+    touched: bool,
+    used: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Styles {
@@ -12,9 +16,8 @@ pub(super) struct Styles {
     bases: BTreeMap<String, String>,
     names: BTreeMap<String, String>,
     mapped: BTreeMap<String, usize>,
-    touched: BTreeSet<String>,
+    bindings: Vec<Binding>,
     pub(super) inconsistent: bool,
-    used: BTreeSet<String>,
     added: String,
     next: usize,
 }
@@ -30,6 +33,7 @@ fn plain(parent: &str) -> Result<String> {
 }
 
 impl Styles {
+    #[cold]
     pub(super) fn read(
         xml: &str,
         spans: &[Span],
@@ -70,17 +74,19 @@ impl Styles {
                 base.push_str(&xml[end..s.close_start]);
             }
             if !maps.is_empty() {
-                styles.mapped.insert(name.clone(), index);
+                styles.mapped.insert(name.clone(), styles.bindings.len());
+                styles.bindings.push(Binding {
+                    span: index,
+                    touched: false,
+                    used: false,
+                });
             }
             styles.bases.insert(name.clone(), base.clone());
             base.push_str(&maps);
-            styles.names.entry(base).or_insert(name);
+            styles.names.insert(base, name);
         }
         for name in names.values() {
-            styles
-                .names
-                .entry(plain(name)?)
-                .or_insert_with(|| name.clone());
+            styles.names.insert(plain(name)?, name.clone());
         }
         Ok(styles)
     }
@@ -107,8 +113,8 @@ impl Styles {
         if maps.is_empty() && !self.mapped(current) {
             return Ok(current.to_owned());
         }
-        if self.mapped(current) {
-            self.touched.insert(current.to_owned());
+        if let Some(&i) = self.mapped.get(current) {
+            self.bindings[i].touched = true;
         }
         let name = if current.is_empty() { default } else { current };
         let mut base = match self.bases.get(name) {
@@ -141,7 +147,9 @@ impl Styles {
             self.names.insert(base, name.clone());
             name
         };
-        self.used.insert(selected.clone());
+        if let Some(&i) = self.mapped.get(&selected) {
+            self.bindings[i].used = true;
+        }
         Ok(selected)
     }
 
@@ -160,14 +168,15 @@ impl Styles {
                 _ => continue,
             };
             if let Some(name) = attribute(xml, s, key)?
-                && self.mapped(&name)
+                && let Some(&i) = self.mapped.get(&name)
             {
-                self.used.insert(name);
+                self.bindings[i].used = true;
             }
         }
         Ok(())
     }
 
+    #[cold]
     pub(super) fn finish(
         self,
         xml: &str,
@@ -177,11 +186,11 @@ impl Styles {
     ) -> Result<()> {
         for (name, index) in self.mapped {
             let reference = format!(r#"table:style-name="{}""#, super::escape_xml(&name));
-            if !self.used.contains(&name)
-                && (self.touched.contains(&name)
-                    || old.contains(&reference) && !xml.contains(&reference))
+            let binding = &self.bindings[index];
+            if !binding.used
+                && (binding.touched || old.contains(&reference) && !xml.contains(&reference))
             {
-                let s = &spans[index];
+                let s = &spans[binding.span];
                 edits.push((s.start..s.end, Vec::new()));
             }
         }

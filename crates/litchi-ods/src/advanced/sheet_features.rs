@@ -1145,18 +1145,14 @@ fn put_format_style(
     if style.is_empty() && format.conditions().next().is_none() {
         return Ok((source.to_vec(), "Default".to_owned()));
     }
-    let Some(styles) = part_xml(source, "styles.xml")? else {
-        let xml = format!(
-            r#"<office:document-styles xmlns:office="{OFFICE}" office:version="1.3"><office:styles></office:styles></office:document-styles>"#
-        );
-        let package = Archive::from_bytes(source.to_vec())?.replace_styles_xml(Some(&xml))?;
-        return put_format_style(&package.shared_bytes_owner(), format, style, max_output);
-    };
-    let spans = scan(&styles)?;
-    let office_styles = spans
-        .iter()
-        .position(|span| is_element(span, OFFICE, "styles"))
-        .ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
+    let source_styles = part_xml(source, "styles.xml")?;
+    let styles = source_styles.as_deref().unwrap_or_default();
+    let spans = source_styles
+        .as_deref()
+        .map(scan)
+        .transpose()?
+        .unwrap_or_default();
+    let office_styles = spans.iter().position(|s| is_element(s, OFFICE, "styles"));
     let mut properties = String::new();
     if let Some(color) = &style.background {
         properties.push_str(&format!(
@@ -1214,19 +1210,19 @@ fn put_format_style(
     }
     // Reuse an equal style this editor wrote.
     let mut highest = 0u32;
-    for index in children(&spans, office_styles, STYLE, "style") {
-        let Some(name) = attribute(&styles, &spans[index], b"style:name")? else {
+    for index in office_styles.map_or_else(Vec::new, |i| children(&spans, i, STYLE, "style")) {
+        let Some(name) = attribute(styles, &spans[index], b"style:name")? else {
             continue;
         };
         if style.is_empty()
             && name == "Default"
-            && attribute(&styles, &spans[index], b"style:family")?.as_deref() == Some("table-cell")
+            && attribute(styles, &spans[index], b"style:family")?.as_deref() == Some("table-cell")
         {
             return Ok((source.to_vec(), name));
         }
         // Calc uses an encoded style:name and the old display name in
         // calcext. A newly assigned display name must not alias either.
-        if let Some(n) = attribute(&styles, &spans[index], b"style:display-name")?
+        if let Some(n) = attribute(styles, &spans[index], b"style:display-name")?
             .as_deref()
             .and_then(|s| s.strip_prefix(LITCHI_CF_STYLE))
             .and_then(|s| s.parse::<u32>().ok())
@@ -1246,10 +1242,33 @@ fn put_format_style(
             }
         }
     }
-    let name = format!("{LITCHI_CF_STYLE}{}", highest + 1);
+    let name = format!("{LITCHI_CF_STYLE}{}", u64::from(highest) + 1);
     let markup = format!(
         "<style:style xmlns:style=\"{STYLE}\" xmlns:fo=\"{FO}\" style:name=\"{name}\" style:family=\"table-cell\" style:parent-style-name=\"Default\">{properties}</style:style>"
     );
+    if source_styles.is_none() {
+        use litchi_odf_common::package::{Addition, rebuild_package};
+        let package = Archive::from_bytes(source.to_vec())?;
+        let xml = format!(
+            r#"<office:document-styles xmlns:office="{OFFICE}" office:version="1.3"><office:styles>{markup}</office:styles></office:document-styles>"#
+        );
+        let part = Addition {
+            path: "styles.xml".into(),
+            bytes: xml.into_bytes(),
+            media_type: "text/xml".into(),
+        };
+        let bytes = rebuild_package(
+            package.package(),
+            package.content_xml(),
+            vec![part],
+            Vec::new(),
+            Vec::<String>::new(),
+            Vec::<String>::new(),
+        )?;
+        return Ok((bytes, name));
+    }
+    let office_styles =
+        office_styles.ok_or_else(|| invalid_error("ODS styles.xml has no office:styles"))?;
     let at = spans[office_styles].close_start;
     let bytes = splice_part(
         source,

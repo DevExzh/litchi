@@ -23,6 +23,7 @@ fn cuts(runs: &[RowRun], boundaries: &mut Vec<u32>) {
 
 /// A map on the column default also covers cells outside the stored grid.
 /// It leaves room for later row insertions, even on a million-row range.
+#[cold]
 fn defaults(
     xml: &str,
     spans: &[Span],
@@ -101,6 +102,7 @@ fn defaults(
     Ok(defaults)
 }
 
+#[inline(never)]
 fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
     let mut maps = String::new();
     let mut prev = None;
@@ -113,6 +115,7 @@ fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
     maps
 }
 
+#[cold]
 pub(super) fn project(
     xml: &str,
     spans: &[Span],
@@ -175,6 +178,7 @@ pub(super) fn project(
             boundaries.sort_unstable();
             boundaries.dedup();
         }
+        let mut empty = true;
         let mut body = String::new();
         let mut cursor = row.map_or(0, |r| r.tag_end);
         let mut ci = 0;
@@ -216,6 +220,10 @@ pub(super) fn project(
             if cell.map_or(1, |r| r.repeat) != next - col {
                 tag = repeated(&tag, COLS, next - col)?;
             }
+            empty &= tag == "<table:table-cell/>"
+                || tag.starts_with("<table:table-cell table:number-columns-repeated=")
+                    && tag.bytes().filter(|b| *b == b'=').count() == 1
+                    && tag.ends_with("/>");
             body.push_str(&tag);
             if let (Some(s), Some(cell)) = (s, cell) {
                 body.push_str(&xml[s.tag_end..s.end]);
@@ -249,10 +257,7 @@ pub(super) fn project(
                 tag.truncate(tag.len() - 2);
                 tag.push('>');
             }
-            if tag.starts_with("<table:table-row xmlns:table=")
-                && count == run.repeat
-                && only_padding(&body)
-            {
+            if tag.starts_with("<table:table-row xmlns:table=") && count == run.repeat && empty {
                 padding.push(edits.len());
             } else {
                 padding.clear();
@@ -288,12 +293,4 @@ pub(super) fn project(
         }
     }
     Ok(())
-}
-
-fn only_padding(body: &str) -> bool {
-    body.split_inclusive("/>").all(|cell| {
-        cell == "<table:table-cell/>"
-            || cell.starts_with("<table:table-cell table:number-columns-repeated=")
-                && cell.matches('=').count() == 1
-    })
 }
