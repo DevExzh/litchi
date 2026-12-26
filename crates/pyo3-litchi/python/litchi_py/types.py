@@ -24,6 +24,7 @@ from typing import Dict, List, Literal, Mapping, Optional, Sequence, Union, fina
 
 from typing_extensions import NotRequired, TypeAlias, TypedDict
 
+from ._batch import WordStoriesItem
 from ._native import Length, Path, RGBColor, Selector
 from .vocabulary import ElementKindName, NodeKindName, PropertyKey
 
@@ -1081,7 +1082,7 @@ class SwapItem(TypedDict):
     path2: str
 
 
-BatchItem: TypeAlias = Union[MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem]
+BatchItem: TypeAlias = Union[MetaItem, SetItem, AddItem, RemoveItem, MoveItem, SwapItem, WordStoriesItem]
 """One OfficeCLI batch item (``File.batch``, ``File.apply``, ``File.dump``).
 The keys are the canonical spellings; the extension also reads OfficeCLI's
 case-insensitive keys and the ``op`` alias of ``command`` from JSON text."""
