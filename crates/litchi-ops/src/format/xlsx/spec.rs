@@ -348,13 +348,7 @@ pub(crate) enum CellSetter {
     Ref,
 }
 
-/// The cell `type` an `add` or `set` writes, with OfficeCLI's
-/// short spellings (`ExcelHandler.Set.Cells.cs`).
-pub(crate) static CELL_TYPE: Tokens = Tokens::new(
-    "cell type",
-    &["string", "number", "boolean", "date", "error", "richtext"],
-    &[("bool", 2), ("err", 4), ("num", 1), ("rich", 5), ("str", 0)],
-);
+use crate::format::workbook::CELL_TYPE;
 
 pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
     [

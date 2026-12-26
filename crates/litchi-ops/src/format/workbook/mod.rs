@@ -34,6 +34,15 @@ pub(crate) mod spec;
 pub(crate) mod table;
 pub(crate) use label::Label;
 
+/// The cell `type` an `add` or `set` writes, with OfficeCLI's
+/// short spellings (`ExcelHandler.Set.Cells.cs`).
+#[cfg(any(feature = "xls", feature = "xlsx"))]
+pub(crate) static CELL_TYPE: crate::value::Tokens = crate::value::Tokens::new(
+    "cell type",
+    &["string", "number", "boolean", "date", "error", "richtext"],
+    &[("bool", 2), ("err", 4), ("num", 1), ("rich", 5), ("str", 0)],
+);
+
 /// Excel's declaration kind describes a procedure. Volatility is a
 /// property of calls in the formula body.
 #[cfg(any(feature = "xls", feature = "xlsx"))]
