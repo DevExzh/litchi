@@ -729,3 +729,14 @@ fn binary_target_reports_each_xls_view_sharing_a_cache_at_its_output_range() {
         Err(litchi_convert::Error::LossRefused { .. })
     ));
 }
+
+#[test]
+fn binary_and_xml_pivot_losses_are_reported() {
+    for (ext, target) in [("xlsb", FileFormat::Xlsx), ("xlsx", FileFormat::Xlsb)] {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office/excel");
+        let bytes = std::fs::read(root.join(format!("excel-pivot-controls.{ext}"))).unwrap();
+        let result = convert(&bytes, target, &Options::new()).unwrap();
+        assert_eq!(result.report.findings_in(Category::Pivots).count(), 1);
+    }
+}
