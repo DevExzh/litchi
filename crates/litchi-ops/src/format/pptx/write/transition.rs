@@ -460,7 +460,7 @@ mod tests {
         ] {
             assert!(parse(token).is_ok(), "{token}");
             #[cfg(feature = "odp")]
-            for modifier in DIRECTIONS.iter().copied().chain([
+            for modifier in slide_transition::DIRECTIONS.iter().copied().chain([
                 "slow",
                 "medium",
                 "med",
@@ -478,7 +478,7 @@ mod tests {
             ]) {
                 let value = format!("{token}-{modifier}");
                 assert_eq!(
-                    crate::format::slide_transition::recognised(&value),
+                    slide_transition::recognised(&value),
                     parse(&value).is_ok(),
                     "{value}"
                 );
