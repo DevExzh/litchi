@@ -23,7 +23,7 @@ use crate::compose::model::{
     HeaderFooterSet, HorizontalFrom, ImageData, Inline, LevelAlignment, LevelSuffix, LevelText,
     ListDefinition, ListInstance, ListKind, ListLevel, Note, NoteKind, NumberFormat, Paragraph,
     Picture, Protection, Revision, RevisionKind, Row, RunProps, Section, Settings, Style,
-    StyleKind, Table, VerticalFrom, Wrap,
+    StyleKind, Table, TableProps, VerticalFrom, Wrap,
 };
 use crate::compose::model::{CompositionResources, ImageKind};
 use crate::compose::notice::{Aspect, Cause, Notice, Place, Recorder, StoryKind};
@@ -144,6 +144,7 @@ fn read_document(
         reported: Vec::new(),
         conditional_styles: Vec::new(),
         conditional_tables: 0,
+        mirrored: false,
         #[cfg(feature = "equation")]
         equation_limits,
     };
@@ -179,6 +180,12 @@ fn read_document(
         reader.read_comments(comments)?;
     }
     reader.read_body(&main)?;
+    let uneven = |section: &Section| {
+        section.props.gutter != 0 || section.props.margin_left != section.props.margin_right
+    };
+    if reader.mirrored && reader.model.sections.iter().any(uneven) {
+        reader.ids.unread.note(Aspect::Sections, "mirrored margins");
+    }
     std::mem::take(&mut reader.ids.unread).report(reader.recorder)?;
     if reader.conditional_tables > 0 {
         let cause = Cause::Property {
@@ -246,6 +253,8 @@ struct Reader<'p, 'r> {
     reported: Vec<(Aspect, Cause)>,
     /// The parts of a table that each style formats apart, if any does.
     conditional_styles: Vec<u16>,
+    /// Whether the margins of even pages are those of odd ones exchanged.
+    mirrored: bool,
     /// The tables that show such a part.
     conditional_tables: u32,
 }
@@ -629,6 +638,12 @@ impl<'p> Reader<'p, '_> {
             };
         }
         self.model.settings = settings;
+        self.mirrored = props::toggle(root, "mirrorMargins").unwrap_or(false);
+        if props::toggle(root, "autoHyphenation").unwrap_or(false) {
+            self.ids
+                .unread
+                .note(Aspect::ParagraphFormatting, "automatic hyphenation");
+        }
     }
 
     fn read_notes(&mut self, part: &str, kind: NoteKind) -> Result<()> {
@@ -864,12 +879,31 @@ impl<'p> Reader<'p, '_> {
         false
     }
 
+    /// The space between the cells of a table with these properties.
+    fn cell_spacing(&self, table: &TableProps) -> i32 {
+        let mut spacing = table.cell_spacing;
+        let mut style = table.style;
+        for _ in 0..64 {
+            let Some(parent) = style.and_then(|index| self.model.styles.get(index)) else {
+                break;
+            };
+            spacing = spacing.or(parent.table.as_ref().and_then(|table| table.cell_spacing));
+            style = parent.based_on;
+        }
+        spacing.unwrap_or(0)
+    }
+
     fn table(&mut self, node: Node<'_>, context: Context<'_>) -> Result<Table> {
         let props = props::table(node.child("tblPr"), &self.ids);
         if !self.conditional_styles.is_empty()
             && self.conditional(props.style, table_look::shown(node.child("tblPr")))
         {
             self.conditional_tables = self.conditional_tables.saturating_add(1);
+        }
+        if self.conditional(props.style, table_look::CELLS) {
+            self.ids
+                .unread
+                .note(Aspect::Tables, "table style cell and row formatting");
         }
         let grid = node
             .child("tblGrid")
@@ -882,6 +916,12 @@ impl<'p> Reader<'p, '_> {
         let row_nodes = row_nodes(node);
         let mut rows = Vec::with_capacity(row_nodes.len());
         for row in row_nodes {
+            let spacing = row
+                .child("trPr")
+                .and_then(|row| props::twips_width(row.child("tblCellSpacing")));
+            if spacing.is_some_and(|own| own != self.cell_spacing(&props)) {
+                self.ids.unread.note(Aspect::Tables, "row cell spacing");
+            }
             let cell_nodes = cell_nodes(row);
             let mut cells = Vec::with_capacity(cell_nodes.len());
             for cell in cell_nodes {
@@ -950,6 +990,11 @@ impl<'p> Reader<'p, '_> {
             match node.name() {
                 "r" => self.run(node, context, location, inlines)?,
                 "hyperlink" => {
+                    if node.attr("tooltip").is_some_and(|text| !text.is_empty()) {
+                        self.ids
+                            .unread
+                            .note(Aspect::CharacterFormatting, "link tooltips");
+                    }
                     let code = match (
                         node.attr("r:id")
                             .and_then(|id| self.relationship(context.part, id)),

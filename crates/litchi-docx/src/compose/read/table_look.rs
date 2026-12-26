@@ -1,6 +1,7 @@
 //! Which rows and columns of a table its style formats apart.
 
 use super::dom::Node;
+use super::props::enabled;
 
 const FIRST_ROW: u16 = 0x20;
 const LAST_ROW: u16 = 0x40;
@@ -11,25 +12,58 @@ const NO_COLUMN_BANDS: u16 = 0x400;
 /// The bits of the band switches that a style mask and a look share.
 const BANDS: u16 = NO_ROW_BANDS | NO_COLUMN_BANDS;
 const WHOLE: u16 = 1;
+/// The cells or rows of the whole table, whatever its look.
+pub(super) const CELLS: u16 = 2;
 
 /// The parts of a table that `style` formats apart.
 pub(super) fn parts(style: Node<'_>) -> u16 {
-    style.children_named("tblStylePr").fold(0, |parts, part| {
-        parts
-            | match part.attr("type") {
-                Some("firstRow") => FIRST_ROW,
-                Some("lastRow") => LAST_ROW,
-                Some("firstCol") => FIRST_COLUMN,
-                Some("lastCol") => LAST_COLUMN,
-                Some("band1Horz" | "band2Horz") => NO_ROW_BANDS,
-                Some("band1Vert" | "band2Vert") => NO_COLUMN_BANDS,
-                Some("neCell") => corner(FIRST_ROW, LAST_COLUMN),
-                Some("nwCell") => corner(FIRST_ROW, FIRST_COLUMN),
-                Some("seCell") => corner(LAST_ROW, LAST_COLUMN),
-                Some("swCell") => corner(LAST_ROW, FIRST_COLUMN),
-                _ => WHOLE,
-            }
-    })
+    let whole = if formats_cells(style) { CELLS } else { 0 };
+    style
+        .children_named("tblStylePr")
+        .fold(whole, |parts, part| {
+            parts
+                | match part.attr("type") {
+                    Some("firstRow") => FIRST_ROW,
+                    Some("lastRow") => LAST_ROW,
+                    Some("firstCol") => FIRST_COLUMN,
+                    Some("lastCol") => LAST_COLUMN,
+                    Some("band1Horz" | "band2Horz") => NO_ROW_BANDS,
+                    Some("band1Vert" | "band2Vert") => NO_COLUMN_BANDS,
+                    Some("neCell") => corner(FIRST_ROW, LAST_COLUMN),
+                    Some("nwCell") => corner(FIRST_ROW, FIRST_COLUMN),
+                    Some("seCell") => corner(LAST_ROW, LAST_COLUMN),
+                    Some("swCell") => corner(LAST_ROW, FIRST_COLUMN),
+                    _ => WHOLE,
+                }
+        })
+}
+
+fn spacing<'a>(container: Option<Node<'a>>) -> Option<&'a str> {
+    container?.child("tblCellSpacing")?.attr("w")
+}
+
+/// Whether `style` formats the cells or rows of the whole table.
+fn formats_cells(style: Node<'_>) -> bool {
+    let cells = style.child("tcPr").is_some_and(|cells| {
+        cells.elements().any(|element| match element.name() {
+            "tcW" => false,
+            "tcBorders" | "tcMar" => element.elements().next().is_some(),
+            "vAlign" => element.attr("val") != Some("top"),
+            "shd" => {
+                !matches!(element.attr("val"), Some("clear" | "nil"))
+                    || !matches!(element.attr("fill"), None | Some("auto"))
+            },
+            _ => enabled(element),
+        })
+    });
+    let rows = style.child("trPr").is_some_and(|rows| {
+        rows.elements().any(|element| match element.name() {
+            // Word repeats the cell spacing of the table on its rows.
+            "tblCellSpacing" => spacing(Some(rows)) != spacing(style.child("tblPr")),
+            _ => enabled(element),
+        })
+    });
+    cells || rows
 }
 
 /// A bit of its own for the corner of a row and a column.
@@ -86,7 +120,7 @@ pub(super) fn shown(properties: Option<Node<'_>>) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::super::dom;
-    use super::{parts, shown};
+    use super::{CELLS, parts, shown};
 
     fn shows(style: &str, look: &str) -> bool {
         let xml = format!("<root><style>{style}</style><tblPr>{look}</tblPr></root>");
@@ -115,6 +149,27 @@ mod tests {
             (corner, r#"<tblLook val="0100"/>"#, false),
         ] {
             assert_eq!(shows(style, look), expected, "{style} {look}");
+        }
+    }
+
+    #[test]
+    fn a_style_formats_the_cells_of_the_whole_table() {
+        for (style, expected) in [
+            ("<tcPr/><trPr/>", false),
+            (r#"<tcPr><tcW w="0"/><vAlign val="top"/></tcPr>"#, false),
+            (r#"<tcPr><shd val="clear" fill="auto"/></tcPr>"#, false),
+            (r#"<tcPr><shd val="clear" fill="FFF2CC"/></tcPr>"#, true),
+            (r#"<tcPr><vAlign val="bottom"/></tcPr>"#, true),
+            (r#"<trPr><jc val="center"/></trPr>"#, true),
+            (
+                r#"<tblPr><tblCellSpacing w="20"/></tblPr><trPr><tblCellSpacing w="20"/></trPr>"#,
+                false,
+            ),
+            (r#"<trPr><tblCellSpacing w="20"/></trPr>"#, true),
+        ] {
+            let xml = format!("<style>{style}</style>");
+            let tree = dom::parse(xml.as_bytes()).unwrap();
+            assert_eq!(parts(tree.root()) & CELLS != 0, expected, "{style}");
         }
     }
 }

@@ -437,6 +437,73 @@ fn a_style_brings_its_list() {
     assert_eq!(result.numbering.definitions[0].levels[0].style, Some(0));
 }
 
+fn lost_properties(package: &crate::Package) -> Vec<(&'static str, u32)> {
+    let mut lost: Vec<_> = read(package)
+        .unwrap()
+        .1
+        .iter()
+        .filter_map(|notice| match notice.cause {
+            Cause::Property { name, count } => Some((name, count)),
+            _ => None,
+        })
+        .collect();
+    lost.sort_unstable();
+    lost
+}
+
+/// Styles, rows, sections and settings hold formatting with no place in the
+/// model, or the same elements without an effect.
+#[test]
+fn only_formatting_with_an_effect_is_named() {
+    let read = |on: bool| {
+        let pick = |yes: &'static str, no: &'static str| if on { yes } else { no };
+        let styles = format!(
+            r#"<w:styles {NAMESPACE}><w:style w:type="table" w:styleId="A"><w:name w:val="A"/><w:tblPr><w:tblCellSpacing w:w="20" w:type="dxa"/></w:tblPr><w:tcPr><w:shd w:val="clear" w:fill="{}"/></w:tcPr></w:style><w:style w:type="table" w:styleId="B"><w:name w:val="B"/><w:basedOn w:val="A"/></w:style></w:styles>"#,
+            pick("FFF2CC", "auto")
+        );
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="B"/></w:tblPr><w:tr><w:trPr><w:hidden w:val="{}"/><w:tblCellSpacing w:w="{}" w:type="dxa"/></w:trPr><w:tc><w:tcPr><w:tcBorders><w:tr2bl w:val="{}"/></w:tcBorders></w:tcPr><w:p><w:hyperlink w:anchor="x" w:tooltip="{}"><w:r><w:t>x</w:t></w:r></w:hyperlink></w:p></w:tc></w:tr></w:tbl><w:p/><w:sectPr><w:pgMar w:left="{}" w:right="700"/><w:paperSrc w:first="{}" w:other="0"/><w:pgNumType{}/></w:sectPr>"#,
+            pick("1", "0"),
+            pick("40", "20"),
+            pick("single", "nil"),
+            pick("tip", ""),
+            pick("900", "700"),
+            pick("7", "0"),
+            pick(r#" w:chapStyle="1""#, ""),
+        );
+        let settings = format!(
+            r#"<w:settings {NAMESPACE}><w:mirrorMargins/><w:autoHyphenation w:val="{}"/></w:settings>"#,
+            pick("true", "false")
+        );
+        lost_properties(&with_parts(
+            &sample(),
+            &[
+                (
+                    "/word/document.xml",
+                    format!("<w:document {NAMESPACE}><w:body>{body}</w:body></w:document>"),
+                ),
+                ("/word/styles.xml", styles),
+                ("/word/settings.xml", settings),
+            ],
+        ))
+    };
+    assert_eq!(read(false), []);
+    assert_eq!(
+        read(true),
+        [
+            ("automatic hyphenation", 1),
+            ("chapter page numbers", 1),
+            ("diagonal cell lines", 1),
+            ("hidden table rows", 1),
+            ("link tooltips", 1),
+            ("mirrored margins", 1),
+            ("paper source", 1),
+            ("row cell spacing", 1),
+            ("table style cell and row formatting", 1),
+        ]
+    );
+}
+
 #[test]
 fn formatting_without_a_place_in_the_model_is_named() {
     const W14: &str = r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml""#;
@@ -446,17 +513,8 @@ fn formatting_without_a_place_in_the_model_is_named() {
         "/word/document.xml",
         format!("<w:document {NAMESPACE} {W14}><w:body>{body}</w:body></w:document>"),
     );
-    let (_, notices) = read(&package).unwrap();
-    let mut lost: Vec<_> = notices
-        .iter()
-        .filter_map(|notice| match notice.cause {
-            Cause::Property { name, count } => Some((name, count)),
-            _ => None,
-        })
-        .collect();
-    lost.sort_unstable();
     assert_eq!(
-        lost,
+        lost_properties(&package),
         [
             ("editing permissions", 1),
             ("form field settings", 1),

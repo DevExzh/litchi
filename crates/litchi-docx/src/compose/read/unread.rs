@@ -6,6 +6,18 @@ use super::dom::Node;
 use super::props::enabled;
 use crate::compose::notice::{Aspect, Cause, Place, Recorder};
 
+fn set(element: Node<'_>, attribute: &str) -> bool {
+    element.attr(attribute).is_some_and(|value| value != "0")
+}
+
+fn diagonal(borders: Node<'_>) -> bool {
+    ["tl2br", "tr2bl"].iter().any(|line| {
+        borders
+            .child_val(line)
+            .is_some_and(|value| !matches!(value, "nil" | "none"))
+    })
+}
+
 /// The properties that were met and left out.
 #[derive(Default)]
 pub(super) struct Unread(RefCell<Vec<(Aspect, &'static str, u32)>>);
@@ -34,6 +46,10 @@ impl Unread {
             "gridBefore" | "gridAfter" if element.attr("val") != Some("0") => {
                 "skipped table columns"
             },
+            "hidden" if enabled(element) => "hidden table rows",
+            "tcBorders" if diagonal(element) => "diagonal cell lines",
+            "paperSrc" if set(element, "first") || set(element, "other") => "paper source",
+            "pgNumType" if element.attr("chapStyle").is_some() => "chapter page numbers",
             "hideMark" if enabled(element) => "ignored cell mark",
             "pgBorders" if element.elements().next().is_some() => "page borders",
             "footnotePr" | "endnotePr" if element.elements().next().is_some() => {
@@ -43,6 +59,11 @@ impl Unread {
             "permStart" => "editing permissions",
             _ => return,
         };
+        self.note(aspect, name);
+    }
+
+    /// Notes one place that lost the property `name`.
+    pub(super) fn note(&self, aspect: Aspect, name: &'static str) {
         let mut counts = self.0.borrow_mut();
         match counts.iter_mut().find(|(_, known, _)| *known == name) {
             Some((.., count)) => *count = count.saturating_add(1),

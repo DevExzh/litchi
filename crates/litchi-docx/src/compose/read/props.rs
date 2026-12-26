@@ -395,7 +395,7 @@ fn width(node: Option<Node<'_>>) -> Option<Width> {
     })
 }
 
-fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
+pub(super) fn twips_width(node: Option<Node<'_>>) -> Option<i32> {
     match width(node)? {
         Width::Twips(value) => Some(value),
         Width::Auto | Width::Percent(_) => None,
