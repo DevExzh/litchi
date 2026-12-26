@@ -86,9 +86,8 @@ impl Package {
                 .settings
                 .blank_rows
                 .is_some_and(|on| on != report.settings.blank_rows.unwrap_or(false));
-        if !labels_changed
-            && (request.displays.is_empty()
-                || (report.displays_known && request.displays == report.displays))
+        let settings_only = (request.displays.is_empty()
+            || (report.displays_known && request.displays == report.displays))
             && request
                 .settings
                 .merge_labels
@@ -96,8 +95,8 @@ impl Package {
             && selection == report.selection
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
-            && same(request, &report)
-        {
+            && same(request, &report);
+        if settings_only && !labels_changed {
             apply(&mut stage, sheet, index, &request.settings, true)?;
             return Ok(Commit::new(stage.commit()?));
         }
@@ -109,7 +108,7 @@ impl Package {
         if all.is_none() && !same_axes(request, &report) {
             all = outer.take();
         }
-        apply(&mut stage, sheet, index, &settings, false)?;
+        apply(&mut stage, sheet, index, &settings, settings_only)?;
         let pivot = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
         let target = (book.sheet(sheet)?).ok_or_else(|| invalid("missing worksheet"))?;
@@ -173,7 +172,14 @@ impl Package {
             cache.refreshed_version,
             cache.min_refreshable_version,
         ] = stored.versions;
-        let (id, uri) = parts::cache(&mut stage, book, source)?;
+        // A presentation edit keeps the cache, including Excel's inline
+        // records, if the fresh axis member indices still denote the same items.
+        let (id, uri) =
+            if settings_only && compatible(&source, &stored.keep, &pivot.definition, &report) {
+                (report.table.cache_id, stored.cache.clone())
+            } else {
+                parts::cache(&mut stage, book, source)?
+            };
         if uri != stored.cache {
             for rel in links(stage.opc().get_part(&pivot.uri)?.rels(), &stored.cache) {
                 stage
@@ -260,4 +266,42 @@ fn joined(
     }
     out.extend_from_slice(&old[end..]);
     Ok(out)
+}
+
+fn compatible(
+    source: &Source,
+    keep: &crate::pivot::create::keep::Keep,
+    root: &Element,
+    report: &Report,
+) -> bool {
+    use crate::pivot::create::source::identity;
+    let names = &report.table.field_names;
+    let columns = &source.cache.cache_fields;
+    if columns.len() != names.len() {
+        return false;
+    }
+    for ((column, name), field) in columns.iter().zip(names).zip(root.list("pivotFields")) {
+        if &column.name != name {
+            return false;
+        }
+        if field.attr("axis").is_none() {
+            continue;
+        }
+        let Some(saved) = keep.fields.get(&crate::sheet::key(name)) else {
+            return false;
+        };
+        let items = &column.shared_items;
+        if saved.members.len() != items.len() {
+            return false;
+        }
+        for (item, old) in field.list("items").iter().zip(&saved.members) {
+            let Some(member) = item.number("x").and_then(|n| items.get(n as usize)) else {
+                return false;
+            };
+            if identity(member) != *old {
+                return false;
+            }
+        }
+    }
+    true
 }

@@ -403,3 +403,20 @@ fn a_partial_sort_in_an_excel_report_keeps_the_cells() {
             .any(|w| w.message().contains("pivot tables"))
     );
 }
+
+#[test]
+fn label_changes_keep_an_excel_cache_with_inline_records() {
+    let source = fixture("ooxml/xlsx/Pivot2_Row_Grand_Subtotals.xlsx");
+    let records = "/xl/pivotCache/pivotCacheRecords1.xml";
+    let result = source
+        .set(
+            "/Sheet2/pivottable[1]",
+            props! {Key::wire("blankRows")=>true},
+        )
+        .unwrap();
+    assert_eq!(part(&source, records), part(&result, records));
+    assert_ne!(
+        prop(&source, "/Sheet2/pivottable[1]", "location"),
+        prop(&result, "/Sheet2/pivottable[1]", "location")
+    );
+}
