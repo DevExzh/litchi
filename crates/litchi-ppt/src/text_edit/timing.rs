@@ -77,7 +77,7 @@ fn walk(record: &[u8], depth: usize, visit: &mut dyn FnMut(&[u8]) -> Result<()>)
 /// paragraphs form a permutation, keep the effects in their original
 /// sequence and point each one at its new position.
 enum Mapping {
-    Changes(TextChange),
+    Changes(TextChange, Vec<u16>),
     Moved(Vec<(usize, usize, usize)>),
 }
 
@@ -91,12 +91,14 @@ impl Mapping {
         {
             return Self::Moved(moved);
         }
-        Self::Changes(TextChange::for_timing(&old, new))
+        Self::Changes(TextChange::for_timing(&old, new), old)
     }
 
     fn bounds(&self, a: usize, b: usize) -> Option<(usize, usize)> {
         match self {
-            Self::Changes(change) => change.animation(a, b),
+            Self::Changes(change, old) => change
+                .replaced_paragraph(old, a, b)
+                .or_else(|| change.animation(a, b)),
             Self::Moved(moved) => {
                 let &(start, end, to) =
                     moved.get(moved.partition_point(|&(_, end, _)| end <= a))?;

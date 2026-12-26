@@ -106,4 +106,45 @@ impl TextChange {
         }
         (left < right).then_some((left, right))
     }
+
+    /// When a new text replaces several paragraphs at once, the effect of
+    /// each goes to the paragraph now in its place, or to the last new one
+    /// when there are fewer. `PowerPoint` keeps an effect without text, but
+    /// cannot play it. A deleted paragraph has no such place.
+    pub(in crate::text_edit) fn replaced_paragraph(
+        &self,
+        old: &[u16],
+        begin: usize,
+        end: usize,
+    ) -> Option<(usize, usize)> {
+        let mark = |c: &&u16| **c == PARAGRAPH_MARK;
+        let [edit] = self.edits.as_slice() else {
+            return None;
+        };
+        let deleted = edit.new_start == edit.new_end && !self.new_units.is_empty();
+        if deleted
+            || end <= edit.start
+            || edit.old_end <= begin
+            || !old.get(edit.start..edit.old_end)?.contains(&PARAGRAPH_MARK)
+        {
+            return None;
+        }
+        // Only a target that is exactly one paragraph with its mark.
+        let text = old.get(begin..end.checked_sub(1)?)?;
+        if text.contains(&PARAGRAPH_MARK)
+            || old.get(end - 1).is_some_and(|c| *c != PARAGRAPH_MARK)
+            || (begin > 0 && old[begin - 1] != PARAGRAPH_MARK)
+        {
+            return None;
+        }
+        let last = self.new_units[..edit.new_end].iter().filter(mark).count();
+        let index = old[..begin].iter().filter(mark).count().min(last);
+        let mut start = 0;
+        for part in self.new_units.split(|c| *c == PARAGRAPH_MARK).take(index) {
+            start += part.len() + 1;
+        }
+        let rest = &self.new_units[start..];
+        let len = rest.iter().take_while(|c| **c != PARAGRAPH_MARK).count();
+        Some((start, start + len + 1))
+    }
 }

@@ -121,6 +121,19 @@ fn moving_or_removing_text_keeps_each_surviving_target() {
 }
 
 #[test]
+fn a_new_body_text_takes_over_the_effects_of_the_replaced_paragraphs() {
+    let source = open(TEXT);
+    for (value, expected) in [
+        ("text=Fruit", [(0, 6); 3]),
+        ("text=Fruit\rTea", [(0, 6), (6, 10), (6, 10)]),
+        ("text=", [(0, 1); 3]),
+        ("text=1\r2\r3\r4", [(0, 2), (2, 4), (4, 6)]),
+    ] {
+        assert_eq!(ranges(&set(&source, BODY, &[value])), expected, "{value}");
+    }
+}
+
+#[test]
 fn a_lost_animation_target_refuses_the_text_property() {
     let source = open(TEXT);
     let err = source
