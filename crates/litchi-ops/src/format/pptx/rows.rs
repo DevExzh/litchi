@@ -801,6 +801,13 @@ impl Pptx {
 }
 
 impl super::Node<'_> {
+    pub(crate) fn dump_table_index(&self) -> Option<&litchi_pptx::table::shape::TableIndex> {
+        let Item::Tree(tree) = self.item() else {
+            return None;
+        };
+        tree.table_index().ok()
+    }
+
     /// The table add verb trims each field and uses unescaped delimiters.
     pub(crate) fn table_data(&self, add: &mut Props<'static>) -> Option<()> {
         let Item::Tree(tree) = self.item() else {
@@ -822,6 +829,13 @@ impl super::Node<'_> {
             || tree.table_grid().ok()??.iter().any(|&n| n as usize != cols)
         {
             return None;
+        }
+        // add defaults to a header and banded rows even if the source
+        // has no tblPr. The other switches default to off.
+        for name in ["firstRow", "bandedRows"] {
+            if add.get(crate::Key::wire(name)).is_none() {
+                add.push(crate::Key::wire(name), false);
+            }
         }
         if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id.as_deref())
             && let Ok(style) = style_id(style)

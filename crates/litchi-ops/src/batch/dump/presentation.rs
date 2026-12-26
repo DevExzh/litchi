@@ -5,6 +5,8 @@ use super::{
 
 #[cfg(feature = "pptx")]
 mod history;
+#[cfg(feature = "pptx")]
+mod tables;
 
 #[derive(Default)]
 struct Omissions {
@@ -19,7 +21,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut slides = 0_usize;
     let mut skipped = Vec::new();
     #[cfg(feature = "pptx")]
-    let mut tables = false;
+    let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -282,28 +284,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         for shape in added {
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
-                tables = true;
-                if let Ok(mut add) = out.props(
-                    &shape,
-                    ElementKind::Table,
-                    Command::Add,
-                    &[
-                        "zorder",
-                        "border.all",
-                        "border.horizontal",
-                        "border.vertical",
-                        "border.top",
-                        "border.bottom",
-                        "border.left",
-                        "border.right",
-                    ],
-                ) && shape
-                    .as_pptx()
-                    .and_then(|n| n.table_data(&mut add))
-                    .is_some()
-                {
-                    out.add(&path, ElementKind::Table, add);
-                }
+                tables.push(out, &shape, &path);
                 continue;
             }
             let mut props = shape_props(
@@ -407,28 +388,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
-    if tables {
-        let keep = history::select(out, &sizes, animations.len());
-        if keep.contains(&false) {
-            let mut keep = keep.into_iter();
-            out.items.retain(|_| keep.next().unwrap_or_default());
-            let mut slides = sizes.iter_mut();
-            for (i, item) in out.items.iter().enumerate() {
-                if item.kind.as_deref() == Some("slide")
-                    && let Some(slide) = slides.next()
-                {
-                    slide.first = i;
-                }
-            }
-        }
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump includes only table grids with simple text and standard styles that fit the replay limits",
-            )
-            .with_property_wire("table"),
-        );
-    }
+    tables.finish(out, &mut sizes, animations.len());
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]

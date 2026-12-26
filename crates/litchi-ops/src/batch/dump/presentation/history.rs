@@ -50,9 +50,14 @@ impl Charge {
 struct Grid {
     slide: usize,
     index: usize,
+    alt: Option<usize>,
     before: usize,
     commits: usize,
     bytes: usize,
+}
+
+pub(super) fn table_set(item: &BatchItem<'_>) -> bool {
+    item.path.as_deref().is_some_and(|p| p.contains("/table["))
 }
 
 /// Each selected table consumes one operation and an independent slide
@@ -77,11 +82,19 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                 grids.push(Grid {
                     slide: i,
                     index,
+                    alt: out
+                        .items
+                        .get(index + 1)
+                        .filter(|i| table_set(i))
+                        .map(|i| growth(i) * 6),
                     before: cost.bytes,
                     commits: cost.commits,
                     bytes: grid_bytes(item),
                 });
                 adding = false;
+                continue;
+            }
+            if table_set(item) {
                 continue;
             }
             let link = property(item, "link");
@@ -124,7 +137,8 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
         charges.push(cost);
     }
     let limits = SemanticLimits::default();
-    let mut operations = out.items.len() - grids.len() + effects;
+    let mut operations =
+        out.items.len() - grids.len() - grids.iter().filter(|g| g.alt.is_some()).count() + effects;
     let mut keep = vec![true; out.items.len()];
     let mut prior = 0;
     let mut last_slide = None;
@@ -134,26 +148,33 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             last_slide = Some(grid.slide);
         }
         let cost = &mut charges[grid.slide];
-        let size = cost.bytes.saturating_add(grid.bytes);
+        let added = grid.bytes + grid.alt.unwrap_or_default();
+        let edits = 1 + usize::from(grid.alt.is_some());
+        let size = cost.bytes.saturating_add(added);
         let later = cost.commits - grid.commits;
         // The new XML is retained once by this add, then twice for
         // each later commit. Future tables pay for their own preimages.
         let extra = grid
             .before
             .saturating_add(prior)
-            .saturating_mul(2)
-            .saturating_add(grid.bytes.saturating_mul(1 + 2 * later));
-        if operations >= limits.max_operations()
+            .saturating_mul(2 * edits)
+            .saturating_add(added.saturating_mul(1 + 2 * later))
+            .saturating_add(if grid.alt.is_some() {
+                2 * grid.bytes
+            } else {
+                0
+            });
+        if operations + edits > limits.max_operations()
             || size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
             || size.saturating_mul(2) > litchi_pptx::opened::Limits::DEFAULT.max_patch_bytes()
             || history.saturating_add(extra) > limits.max_snapshot_bytes()
         {
-            keep[grid.index] = false;
+            keep[grid.index..grid.index + edits].fill(false);
             continue;
         }
-        prior += grid.bytes;
+        prior += added;
         history += extra;
-        operations += 1;
+        operations += edits;
         cost.bytes = size;
     }
     keep
