@@ -566,10 +566,16 @@ pub(crate) static PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH.specs;
 pub(crate) static RUN_CAPABILITY_PROPS: &[PropSpec] = &RUN.specs;
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES.specs;
 
-static CONNECTOR: Properties<20, 1> = {
+static CONNECTOR: Properties<26, 1> = {
     use crate::value::LengthSpec;
     use litchi_odf_common::drawing::GraphicAttribute as A;
-    let mut entries = write_entries::<20>(GROUP_PROPS, &["name"]);
+    let mut entries = write_entries::<26>(GROUP_PROPS, &["name"]);
+    entries[1].spec.raw = false;
+    entries[3].access = Access::SetAndAdd(Setter::ZIndex);
+    entries[3].constraint = Constraint::Int {
+        min: 0,
+        max: u32::MAX as i64,
+    };
     entries[0].access = Access::SetAndAdd(Setter::Name);
     let extra = [
         ("startShape", ValueType::Text, None),
@@ -622,7 +628,26 @@ static CONNECTOR: Properties<20, 1> = {
         }
         i += 1;
     }
-    entries[19].access = Access::SetAndAdd(Setter::Text);
+    i = 0;
+    while i < super::connector::PEN.len() {
+        let (attr, spec) = super::connector::PEN[i];
+        let mut entry = Entry::read(spec);
+        entry.access = Access::SetAndAdd(Setter::Graphic(attr));
+        entries[19 + i] = entry;
+        i += 1;
+    }
+    i = 0;
+    while i < 2 {
+        let mut spec = PropSpec::new(
+            ["fromSide", "toSide"][i],
+            ValueType::Token(&super::connector::SIDES),
+        );
+        spec.access.get = false;
+        entries[23 + i] = Entry::read(spec);
+        entries[23 + i].access = Access::SetAndAdd(Setter::Connector(9 + i as u8));
+        i += 1;
+    }
+    entries[25].access = Access::SetAndAdd(Setter::Text);
     compact(
         entries,
         [Alias {
@@ -632,7 +657,7 @@ static CONNECTOR: Properties<20, 1> = {
     )
 };
 pub(super) static CONNECTOR_PROPS: &[PropSpec] =
-    CONNECTOR.specs.split_at(CONNECTOR.specs.len() - 1).0;
+    CONNECTOR.specs.split_at(CONNECTOR.specs.len() - 3).0;
 
 /// The capability property table of an element, by canonical name.
 pub(crate) fn capability_props(name: &str) -> Option<&'static [PropSpec]> {

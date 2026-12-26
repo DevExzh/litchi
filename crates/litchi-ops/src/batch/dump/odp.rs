@@ -288,6 +288,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     _ => omitted = true,
                 }
             }
+            if let Some(z) = object.z_index().and_then(|s| s.parse::<u32>().ok()) {
+                put(&mut props, "zorder", PropValue::Int(i64::from(z)));
+            }
+            if outlines && object.style_name().is_some() {
+                let off = matches!(cache.get(file,object,connector::COLOR),Some(Value::Text(s)) if s=="none");
+                for (i, (_, spec)) in connector::PEN.iter().enumerate() {
+                    let value = match cache.get(file, object, connector::WIDTH + 1 + i) {
+                        Some(Value::Text(s))
+                            if matches!(s.as_ref(), "round" | "bevel" | "miter") =>
+                        {
+                            PropValue::Text(s)
+                        },
+                        Some(Value::Token(s)) if !off || s == "none" => s.into(),
+                        _ => continue,
+                    };
+                    put(&mut props, spec.name, value);
+                }
+            }
             for (i, end) in ends.into_iter().enumerate() {
                 let Some((n, site)) = end else { continue };
                 put_end(&mut props, i, n, site);

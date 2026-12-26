@@ -372,6 +372,36 @@ pub(super) fn admit(
                             let Some(Scalar::Text(s)) = value else {
                                 unreachable!("ODP area paint")
                             };
+                            if attr == Attr::Repeat
+                                && let Some(node) = target
+                            {
+                                values.reads_style = true;
+                                if !props.iter().any(|(k, _)| {
+                                    k.eq_ignore_ascii_case("width")
+                                        || k.eq_ignore_ascii_case("height")
+                                        || k.eq_ignore_ascii_case("image")
+                                        || k.eq_ignore_ascii_case("imageFill")
+                                        || k.eq_ignore_ascii_case("gradient")
+                                        || k.eq_ignore_ascii_case("pattern")
+                                        || k.eq_ignore_ascii_case("fill")
+                                }) && agrees(&mut current, node, index, value)?
+                                {
+                                    return Ok(());
+                                }
+                            }
+                            let attr = if attr == Attr::Fill
+                                && s.contains(['-', ';', ','])
+                                && crate::value::Color::parse(
+                                    s,
+                                    crate::value::ColorContext::Drawing,
+                                )
+                                .is_err()
+                                && super::super::slide::other_background(s)
+                            {
+                                Attr::FillGradientName
+                            } else {
+                                attr
+                            };
                             paint.stage(file, key, attr, s, &mut values.graphic, limits)?;
                             if attr != Attr::Fill {
                                 return Ok(());
@@ -381,7 +411,8 @@ pub(super) fn admit(
                             paint.opacity = Some(key);
                         }
                         let before = values.graphic.len();
-                        let line = kind != Kind::Connector
+                        let line = (kind != Kind::Connector
+                            || !matches!(attr, Attr::Stroke | Attr::StrokeWidth))
                             && matches!(
                                 attr,
                                 Attr::Stroke
@@ -399,8 +430,14 @@ pub(super) fn admit(
                         } else {
                             false
                         };
-                        if line {
-                            outline.record(key, attr, value, equal);
+                        if line || kind == Kind::Connector {
+                            // A connector colour keeps its stored opacity.
+                            outline.record(
+                                key,
+                                attr,
+                                value,
+                                equal || kind == Kind::Connector && attr == Attr::Stroke,
+                            );
                         }
                         if equal {
                             return Ok(());
@@ -432,6 +469,12 @@ pub(super) fn admit(
                                 }
                                 error
                             })?;
+                        }
+                        if line
+                            && kind == Kind::Connector
+                            && !file.scene()?.can_style_connector(file.is_flat())
+                        {
+                            return Err(style_refusal());
                         }
                         if line
                             && !file.scene()?.can_write_outline(
