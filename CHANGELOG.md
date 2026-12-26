@@ -902,6 +902,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC tables with cells merged across columns keep the text of these cells in Microsoft Word, and files with either order of the merge marks read alike.
+- DOC files list their list definitions in the order that Microsoft Word needs, so that it no longer repairs documents with lists from other programs.
+- RTF conversions write list restarts, right-to-left text and right-to-left tables in the form that Microsoft Word reads. Word no longer refuses RTF files with restarted lists.
+- Documents with dates in nanoseconds, as LibreOffice writes them, convert to DOCX files that Microsoft Word opens.
+- Conversions to DOC and RTF no longer fail for distances that these formats do not hold. The report names what was left out.
+- Conversions between DOCX, DOC, RTF and ODT keep list indents and label formatting, table borders, cell margins and shading, highlights, strikethrough, small caps, emphasis marks, text borders, line numbering and the text formatting of DOCX table styles. A property the target cannot hold is reported by name, with the number of places that lost it.
 - Microsoft PowerPoint opens PPT files with embedded WAV sounds that Litchi creates or converts. It refused such files; create or convert them again.
 - Word field refresh reports invalid sequence resets and counter overflow as unsupported, preserving cached results for fields it cannot calculate.
 - Excel shows `chartFill` and `plotFill` set on XLS charts that had the default look, and opens XLS charts after an axis bound was set to `-0`.
