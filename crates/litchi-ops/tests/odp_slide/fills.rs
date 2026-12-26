@@ -224,3 +224,35 @@ fn dump_adds_paint_in_one_operation_per_shape() {
     assert_eq!(styles(replay.file()).matches(":gradient ").count(), 1);
     assert_eq!(dump.items(), replay.file().dump().unwrap().items());
 }
+
+#[test]
+fn ambiguous_style_refuses_only_the_paint_key() {
+    let input = source().replace(
+        r#"<d:rect d:style-name="Paint"/>"#,
+        r#"<d:rect d:style-name="Paint" p:style-name="title"/>"#,
+    );
+    for file in presentations(&input) {
+        for (key, value) in [
+            ("FiLl", "#ABCDEF"),
+            ("GrAdient", LINEAR),
+            ("Pattern", HATCH),
+        ] {
+            let mut item = BatchItem::new("set");
+            item.path = Some(A.into());
+            item.props = Some(Props::from_wire([(key, value), ("name", "updated")]));
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(
+                (err.code(), err.property_wire()),
+                (Code::UnsupportedProperty, Some(key))
+            );
+            let warn = Options::new().unsupported(Unsupported::Warn);
+            let commit = file.apply_with(&item, &warn).unwrap();
+            check(commit.file(), A, "name", "updated");
+            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let commit = file.batch_with([item.clone()], &warn.mode(mode)).unwrap();
+                check(commit.file(), A, "name", "updated");
+            }
+        }
+    }
+}
