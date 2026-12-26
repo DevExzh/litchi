@@ -306,3 +306,6 @@ mod admission;
 
 #[path = "docx_story_dumps/loss.rs"]
 mod loss;
+
+#[path = "docx_story_dumps/strict.rs"]
+mod strict;

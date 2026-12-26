@@ -10,6 +10,7 @@ use super::{Result, error, ncname};
 
 const REL: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const ART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
+const STRICT_ART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/main";
 const VML: &[u8] = b"urn:schemas-microsoft-com:vml";
 const OFFICE: &[u8] = b"urn:schemas-microsoft-com:office:office";
 const SVG: &[u8] = b"http://schemas.microsoft.com/office/drawing/2016/SVG/main";
@@ -198,8 +199,10 @@ impl<'a> Graph<'a> {
                         format!("footer/{id}")
                     },
                     (_, b"hyperlink", b"id") if word => format!("link/{owner}/{id}"),
-                    (ART, b"hlinkClick" | b"hlinkHover", b"id") => format!("link/{owner}/{id}"),
-                    (ART, b"blip", b"embed")
+                    (ART | STRICT_ART, b"hlinkClick" | b"hlinkHover", b"id") => {
+                        format!("link/{owner}/{id}")
+                    },
+                    (ART | STRICT_ART, b"blip", b"embed")
                     | (SVG, b"svgBlip", b"embed")
                     | (VML, b"imagedata" | b"fill", b"id" | b"relid") => {
                         format!("image/{owner}/{id}")
@@ -210,7 +213,10 @@ impl<'a> Graph<'a> {
                 self.mark(key, edge, USED)?;
             } else if matches!(
                 (uri.as_ref(), name),
-                (OFFICE, b"OLEObject") | (ART, b"blip") | (SVG, b"svgBlip") | (VML, b"imagedata")
+                (OFFICE, b"OLEObject")
+                    | (ART | STRICT_ART, b"blip")
+                    | (SVG, b"svgBlip")
+                    | (VML, b"imagedata")
             ) {
                 return Err(bad());
             }
