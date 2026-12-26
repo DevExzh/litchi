@@ -1,13 +1,13 @@
 //! Encoding operators. A long chain such as `1+1+1+…` is a tree as deep as
 //! it is long, so the first operands are followed in a loop.
 
-use super::{Class, EncodeError, Encoder, FormulaLimit, MAX_TOKEN_BYTES, class_bits};
+use super::{Class, EncodeError, Encoder, FormulaLimit, MAX_TOKEN_BYTES, Slot, class_bits};
 use litchi_sheet::formula::{BinaryOp, Expr, UnaryOp};
 
 /// An operator whose first operand is being encoded.
 struct Open<'a> {
     operator: &'a Expr,
-    desired: Class,
+    slot: Slot,
     /// Where the tokens start that a `PtgMemFunc` owns.
     memory: Option<usize>,
 }
@@ -19,39 +19,23 @@ const fn reference_operator(operator: BinaryOp) -> bool {
     )
 }
 
-/// The class of an operand of a value operator: a reference parent becomes
-/// value.
-const fn operand_class(desired: Class) -> Class {
-    match desired {
-        Class::Reference => Class::Value,
-        class => class,
-    }
-}
-
 impl Encoder<'_> {
-    pub(super) fn emit(
-        &mut self,
-        mut expr: &Expr,
-        mut desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
+    pub(super) fn emit(&mut self, mut expr: &Expr, mut slot: Slot) -> Result<(), EncodeError> {
         let mut open = Vec::new();
         loop {
-            let (operand, class) = match expr {
-                Expr::Unary(_, operand) | Expr::Percent(operand) => {
-                    (operand, operand_class(desired))
-                },
-                Expr::Paren(inner) => (inner, desired),
+            let (operand, inner) = match expr {
+                Expr::Unary(_, operand) | Expr::Percent(operand) => (operand, slot.operand()),
+                Expr::Paren(inner) => (inner, slot),
                 Expr::Binary(operator, left, _) if reference_operator(*operator) => {
-                    (left, Class::Reference)
+                    (left, slot.references())
                 },
-                Expr::Binary(_, left, _) => (left, operand_class(desired)),
+                Expr::Binary(_, left, _) => (left, slot.operand()),
                 _ => break,
             };
             // PtgRange, PtgUnion and PtgIsect have no class bits. A
             // PtgMemFunc owns the reference expression and supplies the
             // class when the consumer needs its values.
-            let consumed = super::operand_class(Class::Reference, desired, force_array);
+            let consumed = slot.reference_class();
             let memory = matches!(expr, Expr::Binary(operator, ..)
                 if reference_operator(*operator) && consumed != Class::Reference)
             .then(|| {
@@ -67,33 +51,33 @@ impl Encoder<'_> {
             .transpose()?;
             open.push(Open {
                 operator: expr,
-                desired,
+                slot,
                 memory,
             });
             expr = operand;
-            desired = class;
+            slot = inner;
         }
-        self.operand(expr, desired, force_array)?;
+        self.operand(expr, slot)?;
         while let Some(operator) = open.pop() {
-            self.close(&operator, force_array)?;
+            self.close(&operator)?;
         }
         Ok(())
     }
 
     /// Encode what follows the first operand: the second one and the token.
-    fn close(&mut self, open: &Open<'_>, force_array: bool) -> Result<(), EncodeError> {
+    fn close(&mut self, open: &Open<'_>) -> Result<(), EncodeError> {
         let token = match open.operator {
             Expr::Unary(UnaryOp::Plus, _) => 0x12,
             Expr::Unary(UnaryOp::Minus, _) => 0x13,
             Expr::Percent(_) => 0x14,
             Expr::Paren(_) => 0x15,
             Expr::Binary(operator, _, right) => {
-                let class = if reference_operator(*operator) {
-                    Class::Reference
+                let slot = if reference_operator(*operator) {
+                    open.slot.references()
                 } else {
-                    operand_class(open.desired)
+                    open.slot.operand()
                 };
-                self.emit(right, class, force_array)?;
+                self.emit(right, slot)?;
                 match operator {
                     BinaryOp::Add => 0x03,
                     BinaryOp::Sub => 0x04,

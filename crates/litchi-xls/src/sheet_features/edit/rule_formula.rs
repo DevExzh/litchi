@@ -4,7 +4,10 @@ use litchi_core::edit::RefusalKind;
 
 use super::super::Area;
 use super::{Result, refused};
-use crate::formula_expr::{Root, same_sheet::compile_rule};
+use crate::formula_expr::{
+    Root,
+    same_sheet::{compile_rule, gives_reference},
+};
 
 /// Compile a conditional-format or validation formula (text without a
 /// leading `=`) into BIFF8 tokens: same-sheet references, numbers, strings,
@@ -17,7 +20,13 @@ use crate::formula_expr::{Root, same_sheet::compile_rule};
 /// Returns [`Error::Refused`](super::Error::Refused) for a formula the
 /// tokenizer cannot encode.
 pub fn compile_formula(formula: &str) -> Result<Vec<u8>> {
-    compile(formula, None, Root::Name)
+    // Only the source of a list is a reference and not a value.
+    let root = if gives_reference(formula) {
+        Root::Name
+    } else {
+        Root::Cell
+    };
+    compile(formula, None, root)
 }
 
 /// Compile a worksheet rule's formula using its first target range as the
@@ -85,7 +94,8 @@ mod tests {
         );
         assert_eq!(compile_rule_value("$B$7", AREA).unwrap()[0], 0x44);
         assert_eq!(compile_rule_formula("$B$7:$B$9", AREA).unwrap()[0], 0x25);
-        assert_eq!(compile_rule_formula("B2>C2", AREA).unwrap()[0], 0x4C);
+        assert_eq!(compile_formula("$B$7:$B$9").unwrap()[0], 0x25);
+        assert_eq!(compile_formula("$B$7>1").unwrap()[0], 0x44);
     }
 
     #[test]

@@ -11,6 +11,7 @@
 //! for cell, shared, array, defined-name, validation and conditional-format
 //! formulas alike.
 
+use classes::Slot;
 use litchi_sheet::formula::functions::{self, Biff8Function, Class};
 use litchi_sheet::formula::{
     BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, NameRef, Reference, SheetScope,
@@ -59,6 +60,9 @@ pub const MAX_COLUMN: u32 = 255;
 pub const MAX_ARGUMENTS: usize = 30;
 /// The deepest function nesting Excel 97-2003 accepts.
 pub const MAX_NESTING: usize = 7;
+/// The deepest function nesting of a rule. Excel opens more levels than its
+/// 97 version lets a user type.
+const MAX_RULE_NESTING: usize = 64;
 /// The most characters of formula text Excel 97-2003 accepts.
 pub const MAX_FORMULA_CHARS: usize = 1024;
 /// The most bytes of tokens one formula may use.
@@ -272,6 +276,7 @@ fn decode_with_origin(
     decoder.run()
 }
 
+mod classes;
 pub(crate) mod legacy;
 mod operators;
 pub(crate) mod rule;
@@ -934,11 +939,15 @@ fn encode_limited(
     place: Place,
 ) -> Result<Encoded, EncodeError> {
     let depth = expr.call_depth();
-    if depth > MAX_NESTING {
+    let nesting = match place {
+        Place::Cell(_) => MAX_NESTING,
+        Place::Rule(_) => MAX_RULE_NESTING,
+    };
+    if depth > nesting {
         return Err(EncodeError::Limit {
             limit: FormulaLimit::Nesting,
             value: depth as u64,
-            maximum: MAX_NESTING as u64,
+            maximum: nesting as u64,
         });
     }
     let length = litchi_sheet::formula::text::print(expr).chars().count();
@@ -982,12 +991,9 @@ fn encode_any_length(
             .rgce
             .extend_from_slice(&[0x19, 0x01, 0x00, 0x00]);
     }
-    let class = match root {
-        Root::Cell => Class::Value,
-        Root::Array => Class::Array,
-        Root::Name => Class::Reference,
-    };
-    encoder.emit(expr, class, false)?;
+    // Excel calculates names and rules as it does array formulas.
+    let arrays = root != Root::Cell || encoder.rule;
+    encoder.emit(expr, Slot::root(root == Root::Name, arrays))?;
     Ok(encoder.out)
 }
 
@@ -1017,17 +1023,6 @@ const fn class_bits(class: Class) -> u8 {
         Class::Reference => 0x20,
         Class::Value => 0x40,
         Class::Array => 0x60,
-    }
-}
-
-/// The class an operand token takes given the class its parent expects
-/// (Apache POI's `OperandClassTransformer.transformClass`).
-const fn operand_class(current: Class, desired: Class, force_array: bool) -> Class {
-    match desired {
-        Class::Value if !force_array => Class::Value,
-        Class::Value | Class::Array => Class::Array,
-        Class::Reference if !force_array => current,
-        Class::Reference => Class::Reference,
     }
 }
 
@@ -1117,12 +1112,7 @@ impl Encoder<'_> {
     }
 
     /// Encode an expression that is not an operator.
-    fn operand(
-        &mut self,
-        expr: &Expr,
-        desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
+    fn operand(&mut self, expr: &Expr, slot: Slot) -> Result<(), EncodeError> {
         match expr {
             Expr::Number(value) => {
                 if value.fract() == 0.0 && (0.0..=65_535.0).contains(value) {
@@ -1151,14 +1141,13 @@ impl Encoder<'_> {
             },
             Expr::Missing => self.push(0x16),
             Expr::Array(rows) => {
-                let class = operand_class(Class::Array, desired, force_array);
-                self.push(class_bits(class));
+                self.push(class_bits(slot.array_class()));
                 self.out.rgce.extend_from_slice(&[0; 7]);
                 self.array_data(rows)?;
             },
-            Expr::Reference(reference) => self.reference(reference, desired, force_array)?,
+            Expr::Reference(reference) => self.reference(reference, slot)?,
             Expr::Name(name) => {
-                let class = operand_class(Class::Reference, desired, force_array);
+                let class = slot.reference_class();
                 match self.context.name(name).ok_or(EncodeError::Reference)? {
                     NameToken::Name(index) => {
                         self.push(0x03 | class_bits(class));
@@ -1176,24 +1165,18 @@ impl Encoder<'_> {
             },
             Expr::Structured(_) => return Err(EncodeError::Reference),
             Expr::Call(function, arguments) => {
-                self.call(function, arguments, desired, force_array)?;
+                self.call(function, arguments, slot)?;
             },
             // The caller follows operators to their first operand.
             Expr::Unary(..) | Expr::Binary(..) | Expr::Percent(_) | Expr::Paren(_) => {
-                return self.emit(expr, desired, force_array);
+                return self.emit(expr, slot);
             },
         }
         Ok(())
     }
 
-    fn reference(
-        &mut self,
-        reference: &Reference,
-        desired: Class,
-        force_array: bool,
-    ) -> Result<(), EncodeError> {
-        let class = operand_class(Class::Reference, desired, force_array);
-        let bits = class_bits(class);
+    fn reference(&mut self, reference: &Reference, slot: Slot) -> Result<(), EncodeError> {
+        let bits = class_bits(slot.reference_class());
         let three_d = match &reference.scope {
             SheetScope::Local => None,
             scope => Some(self.context.ixti(scope).ok_or(EncodeError::Reference)?),
@@ -1301,8 +1284,7 @@ impl Encoder<'_> {
         &mut self,
         function: &Function,
         arguments: &[Expr],
-        desired: Class,
-        force_array: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
         if arguments.len() > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
@@ -1316,18 +1298,18 @@ impl Encoder<'_> {
             Function::Custom(_) => None,
         };
         let Some(builtin) = builtin else {
-            return self.custom_call(function, arguments, desired, force_array);
+            return self.custom_call(function, arguments, slot);
         };
         if arguments.len() < usize::from(builtin.min) || arguments.len() > usize::from(builtin.max)
         {
             return Err(EncodeError::Function);
         }
-        let (class, local_force) = function_class(builtin, arguments.len(), desired, force_array);
+        let class = slot.function_class(builtin.returns);
         if builtin.name == "IF" {
-            return self.if_call(builtin, arguments, class, local_force);
+            return self.if_call(builtin, arguments, class, slot);
         }
         for (index, argument) in arguments.iter().enumerate() {
-            self.emit(argument, builtin.param(index), local_force)?;
+            self.emit(argument, slot.argument(builtin, class, index))?;
         }
         self.function_token(builtin, arguments.len(), class);
         Ok(())
@@ -1351,18 +1333,18 @@ impl Encoder<'_> {
         function: &Biff8Function,
         arguments: &[Expr],
         class: Class,
-        force: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
-        self.emit(&arguments[0], function.param(0), force)?;
+        self.emit(&arguments[0], slot.argument(function, class, 0))?;
         let if_at = self.out.rgce.len();
         self.out.rgce.extend_from_slice(&[0x19, 0x02, 0, 0]);
-        self.emit(&arguments[1], function.param(1), force)?;
+        self.emit(&arguments[1], slot.argument(function, class, 1))?;
         let goto_at = self.out.rgce.len();
         self.out.rgce.extend_from_slice(&[0x19, 0x08, 0, 0]);
         let after_true = self.out.rgce.len();
         let mut second_goto = None;
         if let Some(otherwise) = arguments.get(2) {
-            self.emit(otherwise, function.param(2), force)?;
+            self.emit(otherwise, slot.argument(function, class, 2))?;
             second_goto = Some(self.out.rgce.len());
             self.out.rgce.extend_from_slice(&[0x19, 0x08, 0, 0]);
         }
@@ -1387,8 +1369,7 @@ impl Encoder<'_> {
         &mut self,
         function: &Function,
         arguments: &[Expr],
-        desired: Class,
-        force_array: bool,
+        slot: Slot,
     ) -> Result<(), EncodeError> {
         if arguments.len() + 1 > MAX_ARGUMENTS {
             return Err(EncodeError::Limit {
@@ -1415,63 +1396,14 @@ impl Encoder<'_> {
                 self.out.rgce.extend_from_slice(&[0, 0]);
             },
         }
+        let class = slot.function_class(Class::Value);
         for argument in arguments {
-            self.emit(argument, Class::Reference, force_array)?;
+            self.emit(argument, slot.named_argument(class))?;
         }
-        let class = if force_array || desired == Class::Array {
-            Class::Array
-        } else {
-            Class::Value
-        };
         self.push(0x02 | class_bits(class));
         self.push(u8::try_from(arguments.len() + 1).unwrap_or(0));
         self.out.rgce.extend_from_slice(&0x00FF_u16.to_le_bytes());
         Ok(())
-    }
-}
-
-/// The class a function token takes and whether its arguments are forced
-/// into array class (Apache POI's `transformFunctionNode`).
-fn function_class(
-    function: &Biff8Function,
-    count: usize,
-    desired: Class,
-    force_array: bool,
-) -> (Class, bool) {
-    let simple_value = function.returns == Class::Value
-        && (0..count).all(|index| function.param(index) == Class::Value);
-    if simple_value {
-        let class = if force_array || desired == Class::Array {
-            Class::Array
-        } else {
-            Class::Value
-        };
-        return (class, desired == Class::Array);
-    }
-    let returns = function.returns;
-    if force_array {
-        return match returns {
-            Class::Reference if desired == Class::Reference => (Class::Reference, false),
-            Class::Reference | Class::Array => (Class::Array, false),
-            Class::Value => (Class::Array, true),
-        };
-    }
-    if returns == desired {
-        return (returns, false);
-    }
-    match desired {
-        Class::Value => (Class::Value, false),
-        Class::Array => match returns {
-            // An array result must supply values even when a function such
-            // as IF or INDEX can return a reference. Keep the reference
-            // parameters of the function itself in their declared classes.
-            Class::Reference => (Class::Array, false),
-            _ => (Class::Array, true),
-        },
-        Class::Reference => match returns {
-            Class::Array => (Class::Array, false),
-            _ => (Class::Value, false),
-        },
     }
 }
 

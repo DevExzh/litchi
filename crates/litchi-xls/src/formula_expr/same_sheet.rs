@@ -97,6 +97,11 @@ fn parse(formula: &str) -> Result<Expr> {
     }
 }
 
+/// Whether the formula, once calculated, can be a reference to cells.
+pub(crate) fn gives_reference(formula: &str) -> bool {
+    text::parse(formula).is_ok_and(|expr| is_reference(&expr))
+}
+
 /// Excel negates before it takes the percentage, and two cells joined by a
 /// colon are one area however they are spaced.
 fn as_excel_reads(node: &mut Expr) {
