@@ -481,3 +481,41 @@ fn axis_formats_are_read_without_the_cells() {
     assert!(file.get("/sheet[1]/A1").is_err());
     assert_eq!(property(&file, path, "format").as_deref(), Some("0.00%"));
 }
+
+#[test]
+fn a_scale_change_keeps_the_chart_editable() {
+    let chart = "/sheet[6]/chart[1]";
+    let axis = "/sheet[6]/chart[1]/axis[1]";
+    let set = |file: File, path, key, value| {
+        let file = file.set(path, setting(key, value)).unwrap();
+        open_bytes(file.to_bytes().unwrap()).unwrap()
+    };
+    for at in ["0", "-0", "-5"] {
+        let file = set(families(), chart, "crossesAt", at);
+        let file = set(file, axis, "logBase", "10");
+        assert_eq!(property(&file, chart, "crossesAt").as_deref(), Some("0"));
+        let file = set(file, chart, "crossesAt", "100");
+        let file = set(file, axis, "logBase", "linear");
+        assert_eq!(property(&file, chart, "crossesAt").as_deref(), Some("100"));
+    }
+    for (key, other, bound) in [("axisMin", "axisMax", "5"), ("axisMax", "axisMin", "-5")] {
+        let path = "/sheet[1]/chart[1]";
+        let file = set(families(), path, other, bound);
+        let zero = set(file.clone(), path, key, "0").to_bytes().unwrap();
+        assert_eq!(set(file, path, key, "-0").to_bytes().unwrap(), zero);
+    }
+}
+
+#[test]
+fn refusals_on_a_logarithmic_axis_name_the_reason() {
+    let path = "/sheet[1]/chart[1]";
+    let file = families().set(path, setting("logBase", "10")).unwrap();
+    for (key, value, reason) in [
+        ("axisMin", "0", "minimum must be greater than 0"),
+        ("axisMax", "0", "maximum must be greater than 0"),
+        ("majorUnit", "5", "no editable tick intervals"),
+    ] {
+        let error = file.set(path, setting(key, value)).unwrap_err().to_string();
+        assert!(error.contains(reason), "{key}: {error}");
+    }
+}
