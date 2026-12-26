@@ -764,12 +764,7 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    2..=6 | 23
-                        if omit.is_some_and(|v| v & paragraph::DUMP != 0)
-                            && paragraph::alternate(properties, index) =>
-                    {
-                        None
-                    },
+                    2..=6 | 23 | 97 if paragraph::alternate(properties, index, omit) => None,
                     1 => Some(Value::Token(spec::alignment_name(
                         properties.alignment_in_text_direction(),
                     ))),
@@ -793,7 +788,6 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
-                    97 if omit.is_some_and(|mask| mask & paragraph::DUMP != 0) => None,
                     75.. => paragraph::mark(doc, mark?, index - 75),
                     66 => doc
                         .parsed()

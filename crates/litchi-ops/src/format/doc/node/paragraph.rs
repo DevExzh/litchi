@@ -123,9 +123,14 @@ impl Node<'_> {
     }
 }
 
-pub(super) const DUMP: u8 = 1 << 7;
+const DUMP: u8 = 1 << 7;
 
-pub(super) fn alternate(p: &ParagraphProperties, index: usize) -> bool {
+// Character and line units supersede the twip fallbacks. Separate ASCII
+// and high ANSI font slots already cover the Latin alias on replay.
+pub(super) fn alternate(p: &ParagraphProperties, index: usize, mask: Option<u8>) -> bool {
+    if mask.unwrap_or_default() & DUMP == 0 {
+        return false;
+    }
     match index {
         2 => p.space_before_lines.is_some(),
         3 => p.space_after_lines.is_some(),
@@ -133,6 +138,7 @@ pub(super) fn alternate(p: &ParagraphProperties, index: usize) -> bool {
         5 => p.indent_right_chars.is_some(),
         6 => p.indent_first_line_chars.is_some(),
         23 => p.line_spacing == Some(0),
+        97 => true,
         _ => false,
     }
 }
