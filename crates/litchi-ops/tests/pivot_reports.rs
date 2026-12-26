@@ -172,6 +172,67 @@ fn label_budget_spans_views_of_a_worksheet() {
 }
 
 #[test]
+fn queries_share_the_budget_across_sheets_and_renew_it_on_the_next_command() {
+    for ext in ["xlsx", "xlsb"] {
+        let file = litchi_ops::open_bytes(expanded_views(ext, 2, true, 2048)).unwrap();
+        check_reports(&file);
+        let selected = file.get("/sheet[3]/pivottable[last()]").unwrap();
+        assert_eq!(
+            selected.positional_path().to_string(),
+            "/sheet[3]/pivottable[2]"
+        );
+        assert!(selected.view().format().unwrap().any(|p| p.key() == "rows"));
+    }
+}
+
+#[test]
+fn selecting_one_view_does_not_open_its_siblings() {
+    for (ext, suffix) in [("xlsb", "bin"), ("xlsx", "xml")] {
+        for (id, selected) in [("z", FIRST), ("a", "/sheet[2]/pivottable[last()]")] {
+            let bytes = workbook(ext, |name, data| {
+                if name.starts_with("xl/worksheets/_rels/sheet1.") {
+                    let extra = format!(
+                        r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/missing.{suffix}"/></Relationships>"#
+                    );
+                    *data = String::from_utf8_lossy(data)
+                        .replace("</Relationships>", &extra)
+                        .into_bytes();
+                }
+            });
+            let file = litchi_ops::open_bytes(bytes).unwrap();
+            if id == "z" {
+                let mut first = file.query("pivot[1]").unwrap();
+                assert_eq!(
+                    first.next().unwrap().unwrap().positional_path().to_string(),
+                    FIRST
+                );
+                assert!(first.next().is_none());
+            }
+            let node = file.get(selected).unwrap();
+            assert!(node.view().format().unwrap().any(|p| p.key() == "rows"));
+        }
+    }
+}
+
+#[test]
+fn eager_queries_share_the_budget_between_sheets() {
+    for ext in ["xlsx", "xlsb"] {
+        let file = litchi_ops::open_bytes_with(
+            expanded_views(ext, 1, true, 3072),
+            &OpenOptions::new().source_mode(SourceMode::Eager),
+        )
+        .unwrap();
+        let mut reports = file.query("pivot").unwrap();
+        let has_rows = |node: litchi_ops::node::Node<'_>| {
+            node.view().format().unwrap().any(|p| p.key() == "rows")
+        };
+        assert!(has_rows(reports.next().unwrap().unwrap()));
+        assert!(!has_rows(reports.next().unwrap().unwrap()));
+        assert!(has_rows(file.get("/sheet[3]/pivottable[1]").unwrap()));
+    }
+}
+
+#[test]
 fn definition_reads_share_the_worksheet_label_budget() {
     let bytes = expanded_views("xlsx", 4, false, 2048);
     let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
