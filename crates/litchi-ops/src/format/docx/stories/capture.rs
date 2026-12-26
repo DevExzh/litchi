@@ -20,6 +20,7 @@ pub(crate) struct Stories {
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,
+    assigned: HashSet<String>,
     resources: Vec<String>,
 }
 
@@ -71,11 +72,23 @@ impl Stories {
                 if xml.len() > LIMIT - stories.bytes {
                     return Err(invalid());
                 }
-                let mut xml = block.self_contained_xml()?;
+                // An imported block already declares its own namespaces.
+                // Don't grow it with declarations from the blank document.
+                let standalone;
+                let mut xml = if memchr::memmem::find(xml, b"xmlns").is_some()
+                    && std::str::from_utf8(xml).is_ok_and(|xml| root(xml).is_ok())
+                {
+                    xml
+                } else {
+                    standalone = block.self_contained_xml()?;
+                    &standalone
+                };
+                let stripped;
                 if skip {
-                    xml = without_charts(&xml)?;
+                    stripped = without_charts(xml)?;
+                    xml = &stripped;
                 }
-                stories.xml(key, &xml, true, number)?;
+                stories.xml(key, xml, true, number)?;
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
             }
@@ -114,7 +127,7 @@ impl Stories {
                 "footer"
             };
             let name = PackURI::new(entry.name().to_owned()).map_err(|_| invalid())?;
-            let owner = format!("story{id}");
+            let owner = stories.reserve_id(id)?;
             let xml = parts::story_xml(doc, index)?;
             let key = format!("{kind}/{owner}");
             stories.xml(key, &xml, false, number)?;
@@ -172,6 +185,16 @@ impl Stories {
         Ok(Some(stories))
     }
 
+    // Distinct source IDs must stay distinct, including in an authored
+    // document with identifiers in the replay namespace.
+    fn reserve_id(&mut self, id: &str) -> Result<String> {
+        let name = replay_id(id);
+        if !self.assigned.insert(name.clone()) {
+            return Err(invalid());
+        }
+        Ok(name)
+    }
+
     #[inline(never)]
     fn push(&mut self, key: String, value: String) -> Result<()> {
         self.bytes += key.len() + value.len();
@@ -215,15 +238,16 @@ impl Stories {
                 continue;
             }
             let rel = rels.get(id).ok_or_else(invalid)?;
-            let body = owner == "body";
-            let id = rel.r_id();
-            let prefix = if body { "story" } else { "" };
+            let assigned;
+            let id = if owner == "body" {
+                assigned = self.reserve_id(id)?;
+                assigned.as_str()
+            } else {
+                rel.r_id()
+            };
             if rel.is_external() {
                 if rel.reltype().ends_with("/hyperlink") && !rel.target_ref().is_empty() {
-                    self.push(
-                        format!("link/{owner}/{prefix}{id}"),
-                        rel.target_ref().to_owned(),
-                    )?;
+                    self.push(format!("link/{owner}/{id}"), rel.target_ref().to_owned())?;
                     continue;
                 }
                 return Err(invalid());
@@ -289,7 +313,7 @@ impl Stories {
                     self.media.push((target, key.clone(), data));
                     key
                 };
-            self.push(format!("{kind}/{owner}/{prefix}{id}"), key)?;
+            self.push(format!("{kind}/{owner}/{id}"), key)?;
         }
         Ok(())
     }
@@ -361,7 +385,7 @@ impl Stories {
                             if !main {
                                 continue;
                             }
-                            format!("story{id}")
+                            replay_id(id)
                         } else {
                             continue;
                         };
@@ -396,6 +420,14 @@ impl Stories {
         item.kind = Some("wordStories".into());
         item.props = Some(self.props);
         item
+    }
+}
+
+fn replay_id(id: &str) -> String {
+    if id.starts_with("story") {
+        id.to_owned()
+    } else {
+        format!("story{id}")
     }
 }
 

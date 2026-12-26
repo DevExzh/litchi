@@ -235,3 +235,14 @@ fn a_chart_does_not_cost_its_neighbouring_bookmark() {
     assert!(xml.contains("<w:bookmarkStart"));
     assert!(!xml.contains("<w:drawing"));
 }
+
+#[test]
+fn repeated_dumps_keep_relationship_ids_and_namespace_declarations_stable() {
+    for name in ["table_footnotes.docx", "Headers.docx", "headerPic.docx"] {
+        let file = sample(&format!("ooxml/docx/{name}"));
+        let first = file.dump().unwrap();
+        let copy = replay(&file);
+        let second = copy.dump().unwrap();
+        assert_eq!(first.items().last(), second.items().last(), "{name}");
+    }
+}
