@@ -142,9 +142,7 @@ impl Default for Options {
 ///
 /// Provides functionality to serialize RTF documents to a writer.
 /// All fields are used internally during the writing process.
-pub struct Writer<W: Write> {
-    /// Output writer
-    writer: W,
+pub struct Writer<W: Write + ?Sized> {
     /// Writer options
     options: Options,
     /// Font table
@@ -152,6 +150,9 @@ pub struct Writer<W: Write> {
     /// Color table
     color_table: ColorTable,
     legacy_paragraph_numbering: Vec<LegacyParagraphNumbering<'static>>,
+    // Keep the sink last so the document writer can borrow the entire
+    // state as Writer<dyn Write> without moving or buffering anything.
+    writer: W,
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +260,12 @@ impl<W: Write> Writer<W> {
     /// # Errors
     /// Returns an error when writing to the underlying output fails.
     pub fn write_document(&mut self, doc: &Tree<'_>) -> io::Result<()> {
+        Writer::serialize(self, doc)
+    }
+}
+
+impl Writer<dyn Write + '_> {
+    fn serialize(&mut self, doc: &Tree<'_>) -> io::Result<()> {
         if doc.has_unmatched_move_bookmarks() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
