@@ -698,6 +698,19 @@ const RECIPES: &[Recipe] = &[
         ],
         start: false,
     },
+    Recipe {
+        format: "xlsb",
+        element: "pivottable",
+        fixture: "microsoft-office/excel/excel-pivot-controls.xlsb",
+        parent: "/sheet[2]",
+        props: &[
+            ("source", "Table1"),
+            ("position", "G3"),
+            ("rows", "Region"),
+            ("values", "Revenue"),
+        ],
+        start: false,
+    },
     // A DOC hyperlink names exactly one of `url` and `anchor`.
     Recipe {
         format: "doc",
@@ -960,6 +973,17 @@ const RECIPES: &[Recipe] = &[
         fixture: "seed",
         parent: "/body/p[1]",
         props: &[("src", PNG), ("alt", "Logo")],
+        start: false,
+    },
+    Recipe {
+        format: "docx",
+        element: "ole",
+        fixture: "seed",
+        parent: "/body/p[1]",
+        props: &[
+            ("src", "data:text/plain;base64,TGl0Y2hp"),
+            ("embedExt", "txt"),
+        ],
         start: false,
     },
     // An equation takes its content from one of `latex` and `omml`.

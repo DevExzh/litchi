@@ -33,7 +33,7 @@ struct Header {
     rect: Rect,
 }
 
-fn sheets(nav: Nav<'_>, scope: &Node<'_>) -> Result<Vec<(usize, SheetHandle)>> {
+fn sheets(nav: &Nav<'_>, scope: &Node<'_>) -> Result<Vec<(usize, SheetHandle)>> {
     let file = nav.file();
     let mut sheets = Vec::new();
     match scope.item() {
@@ -309,7 +309,7 @@ fn candidates<'h>(
 }
 
 pub(super) fn bind(
-    nav: Nav<'_>,
+    nav: &Nav<'_>,
     scope: &Node<'_>,
     keys: &[HeaderKey<'_>],
 ) -> Result<HeaderBinding> {
@@ -358,7 +358,7 @@ pub(super) fn bind(
     }
 }
 
-pub(super) fn names_column(nav: Nav<'_>, scope: &Node<'_>, key: &str) -> Result<bool> {
+pub(super) fn names_column(nav: &Nav<'_>, scope: &Node<'_>, key: &str) -> Result<bool> {
     let sheets = sheets(nav, scope)?;
     let tables = tables(&sheets)?;
     let named = |headers: &[Header]| {

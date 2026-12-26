@@ -737,6 +737,7 @@ impl Edit<Package> {
         let mut maximum = MainEdit::drawing_ids(self.inner_mut()?.main_xml(), None)?.0;
         for part in self.package.opc_package().iter_parts().filter(|p| {
             p.content_type().contains("wordprocessingml")
+                && p.content_type().ends_with("+xml")
                 && !p.content_type().ends_with(".main+xml")
         }) {
             if let Some(xml) = self.part_payload(part.partname().as_str())? {

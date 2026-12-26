@@ -14,6 +14,7 @@ mod dimensions;
 mod table;
 pub use dimensions::{Layout, Line, Resize};
 mod page;
+mod pivot;
 pub(crate) mod print;
 pub(crate) mod titles;
 mod workbook;

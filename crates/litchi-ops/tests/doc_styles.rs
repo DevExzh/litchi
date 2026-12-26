@@ -362,3 +362,9 @@ fn duplicate_display_names_replay_by_id() {
 mod dump;
 #[path = "doc_styles/replay.rs"]
 mod replay;
+
+#[path = "doc_styles/defaults.rs"]
+mod defaults;
+
+#[path = "doc_styles/roots.rs"]
+mod roots;

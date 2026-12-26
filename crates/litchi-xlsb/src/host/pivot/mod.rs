@@ -17,11 +17,14 @@
 mod model;
 mod parse;
 mod records;
+mod rename;
 mod semantic;
 mod validation;
 pub(crate) mod write;
 
 pub use model::*;
+pub(crate) use parse::headings;
+pub(crate) use rename::rename_source;
 pub(crate) use semantic::parse_pivot_cache_definition_recording;
 pub use semantic::{parse_pivot_cache_definition, parse_pivot_cache_records};
 
