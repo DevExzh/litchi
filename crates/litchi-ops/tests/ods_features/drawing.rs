@@ -525,3 +525,106 @@ fn pictures_report_package_paths_and_sizes() {
     assert!(src.starts_with("Pictures/"));
     assert_eq!(prop(&file, PICTURE, "fileSize").as_deref(), Some("70"));
 }
+
+#[test]
+fn pictures_use_the_requested_cell_and_reuse_one_member() {
+    let add = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            add()
+                .prop(Key::wire("anchor"), "C3:E6")
+                .prop(Key::wire("link"), "https://example.org/?a=1&b=2"),
+        )
+        .must()
+        .file;
+    for (key, value) in [
+        ("x", "2"),
+        ("y", "2"),
+        ("width", "3"),
+        ("height", "4"),
+        ("anchorMode", "twoCell"),
+        ("hyperlink", "https://example.org/?a=1&b=2"),
+    ] {
+        assert_eq!(prop(&file, PICTURE, key).as_deref(), Some(value), "{key}");
+    }
+    let xml = part(&file, "content.xml");
+    for attr in [
+        r#"table:end-cell-address="Sheet1.F7""#,
+        r#"table:end-x="0cm""#,
+        r#"table:end-y="0cm""#,
+    ] {
+        assert!(xml.contains(attr), "{xml}");
+    }
+    let result = file
+        .add(
+            "/Sheet1",
+            add()
+                .prop(Key::wire("anchorMode"), "oneCell")
+                .prop(Key::wire("x"), 1)
+                .prop(Key::wire("y"), 1)
+                .prop(Key::wire("width"), "3cm"),
+        )
+        .must();
+    assert_eq!(result.path.to_string(), "/sheet[1]/picture[1]");
+    let file = result.file;
+    assert_eq!(prop(&file, PICTURE, "width").as_deref(), Some("1080000emu"));
+    assert_eq!(
+        prop(&file, PICTURE, "anchorMode").as_deref(),
+        Some("oneCell")
+    );
+    let result = file
+        .add("/Sheet1", add().prop(Key::wire("name"), "Page"))
+        .must();
+    assert_eq!(result.path.to_string(), "/sheet[1]/picture[1]");
+    let file = reopen(&result.file, true);
+    assert_eq!(prop(&file, PICTURE, "name").as_deref(), Some("Page"));
+    assert_eq!(file.query("picture").must().count(), 3);
+    assert_eq!(
+        part(&file, "META-INF/manifest.xml")
+            .matches("image/png")
+            .count(),
+        1
+    );
+    assert_eq!(
+        prop(&file, PICTURE, "src"),
+        prop(&file, "/Sheet1/picture[3]", "src")
+    );
+}
+
+#[test]
+fn pictures_store_clip_in_source_units_and_rotate_about_the_centre() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("rotation"), 30)
+                .prop(Key::wire("crop"), "20,0,0,0")
+                .prop(Key::wire("brightness"), "20%")
+                .prop(Key::wire("contrast"), -10)
+                .prop(Key::wire("x"), "2cm")
+                .prop(Key::wire("y"), "3cm"),
+        )
+        .must()
+        .file;
+    let xml = part(&file, "content.xml");
+    assert!(
+        xml.contains("fo:clip=") && xml.contains("draw:transform="),
+        "{xml}"
+    );
+    for (key, value) in [
+        ("x", "720000emu"),
+        ("y", "1080000emu"),
+        ("rotation", "30"),
+        ("brightness", "20"),
+        ("contrast", "-10"),
+        ("cropLeft", "20"),
+    ] {
+        assert_eq!(
+            prop(&file, PICTURE, key).as_deref(),
+            Some(value),
+            "{key} {xml}"
+        );
+    }
+}

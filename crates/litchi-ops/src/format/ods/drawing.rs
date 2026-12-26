@@ -1,5 +1,6 @@
 //! Spreadsheet drawing formatting in the XLSX property vocabulary.
 
+mod picture;
 use super::feature_write::{Arg, invalid, rgb};
 use super::features::{PictureKey, ShapeKey};
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     value::{Color, ColorContext, DotNetDouble, Length, LengthContext},
 };
 use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
+pub(super) use picture::{Effects, Image};
 use std::borrow::Cow;
 
 impl ShapeKey {
@@ -32,6 +34,8 @@ impl PictureKey {
     pub(super) fn attr(self) -> Option<A> {
         Some(match self {
             Self::Opacity => A::Opacity,
+            Self::Brightness => A::Brightness,
+            Self::Contrast => A::Contrast,
             Self::Shadow => A::Shadow,
             _ => return None,
         })
@@ -81,6 +85,7 @@ pub(super) fn value(format: &[(A, String)], key: A) -> Option<Value<'_>> {
             "bottom" => "bottom",
             _ => return None,
         }),
+        A::Brightness | A::Contrast => Value::number(raw?.strip_suffix('%')?.parse().ok()?)?,
         A::Opacity => {
             let percent = raw?.strip_suffix('%')?.parse::<f64>().ok()?;
             if !(0.0..=100.0).contains(&percent) {
@@ -127,6 +132,7 @@ pub(super) fn stage(
                 "margin needs one length or four lengths in left, top, right, bottom order"
             },
             A::Shadow => "shadow supports an opaque RGB color, true, false or none",
+            A::Brightness | A::Contrast => "the value must be a percentage from -100 to 100",
             A::Opacity => "opacity needs a fraction from 0 to 1 or a percentage from 0% to 100%",
             _ => "use true or false",
         };
@@ -227,6 +233,17 @@ pub(super) fn stage(
             }
             put(key, "visible");
             put(A::ShadowColor, &rgb(name, &color).map_err(|_| bad())?)
+        },
+        A::Brightness | A::Contrast => {
+            let n: f64 = text
+                .trim()
+                .trim_end_matches('%')
+                .parse()
+                .map_err(|_| bad())?;
+            if !(-100.0..=100.0).contains(&n) {
+                return Err(bad());
+            }
+            put(key, &format!("{}%", DotNetDouble(n)));
         },
         A::Opacity => {
             let n = match text.trim().strip_suffix('%') {

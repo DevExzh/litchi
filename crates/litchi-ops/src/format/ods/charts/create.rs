@@ -71,7 +71,11 @@ fn unsupported(key: &str, reason: &'static str) -> Error {
 
 /// The page rectangle of a cell rectangle, in centimetres.
 #[inline(never)]
-fn geometry(file: &Ods, sheet: u32, [x, y, w, h]: [u32; 4]) -> Result<[f64; 4]> {
+pub(in crate::format::ods) fn geometry(
+    file: &Ods,
+    sheet: u32,
+    [x, y, w, h]: [u32; 4],
+) -> Result<[f64; 4]> {
     // Calc's standard grid is 22.58 by 4.52 mm. Explicit line sizes and
     // hidden rows or columns change the corresponding page coordinates.
     let size = |line: Target, default: f64| {

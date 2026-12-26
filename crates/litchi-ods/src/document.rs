@@ -2567,23 +2567,7 @@ impl Edit {
         spec: &crate::advanced::sheet_features::DrawingSpec,
         resource: Option<(Resource, Collision)>,
     ) -> FamilyResult<usize> {
-        let mut candidate = self.clone();
-        match (&spec.image, resource) {
-            (Some(path), Some((resource, collision))) if *path == resource.path => {
-                candidate.put_resource(resource, collision)?;
-            },
-            (None, None) => {},
-            _ => return invalid_family("ODS drawing image and resource disagree"),
-        }
-        let (bytes, position) = crate::advanced::sheet_features::add_drawing(
-            &candidate.candidate,
-            sheet,
-            spec,
-            candidate.before.limits.package_bytes,
-        )?;
-        candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
-        *self = candidate;
-        Ok(position)
+        self.add_sheet_drawing_at(sheet, spec, resource, &Default::default())
     }
 
     /// Change the frame, end cell, name or alternative text of the drawing

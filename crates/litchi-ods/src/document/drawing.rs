@@ -1,5 +1,6 @@
 //! Spreadsheet drawing formatting transactions.
-use super::{Edit, FamilyResult};
+use super::{Collision, Edit, FamilyResult, Resource, invalid_family};
+use crate::advanced::sheet_features::DrawingSpec;
 use crate::advanced::sheet_features::drawing::{self, Assignment};
 
 impl Edit {
@@ -43,5 +44,60 @@ impl crate::SourceBackedSpreadsheet {
     /// Returns an error for an invalid path or unavailable package metadata.
     pub fn picture_size(&self, path: &str) -> FamilyResult<Option<u64>> {
         Ok(self.effective()?.package.member_materialized_size(path)?)
+    }
+}
+
+impl super::Package {
+    /// Read at most the image header requested by the caller.
+    #[must_use]
+    pub fn picture_prefix<'a>(&'a self, path: &str, buffer: &'a mut [u8]) -> Option<&'a [u8]> {
+        let path = litchi_odf_common::package::resolve_package_path(path).ok()?;
+        self.package.package().member_prefix(&path, buffer)
+    }
+
+    /// Prepare the resource for a new or replacement picture, reusing any identical member.
+    ///
+    /// # Errors
+    /// Returns an error if a package member is unavailable or invalid.
+    pub fn picture_resource(
+        &self,
+        bytes: Vec<u8>,
+        format: litchi_odf_common::media::authoring::Format,
+    ) -> FamilyResult<Resource> {
+        let (path, _) = self.package.package().picture_path(&bytes, format)?;
+        Resource::new(path, format.media_type(), bytes)
+    }
+}
+
+impl Edit {
+    /// Insert a drawing on the sheet or in a specified logical cell.
+    ///
+    /// # Errors
+    /// Returns an error for invalid geometry, conflicting resources or an invalid anchor.
+    pub fn add_sheet_drawing_at(
+        &mut self,
+        sheet: &str,
+        spec: &DrawingSpec,
+        resource: Option<(Resource, Collision)>,
+        placement: &drawing::Placement,
+    ) -> FamilyResult<usize> {
+        let mut candidate = self.clone();
+        match (&spec.image, resource) {
+            (Some(path), Some((resource, collision))) if *path == resource.path => {
+                candidate.put_resource(resource, collision)?;
+            },
+            (None, None) => {},
+            _ => return invalid_family("ODS drawing image and resource disagree"),
+        }
+        let (bytes, position) = crate::advanced::sheet_features::add_drawing(
+            &candidate.candidate,
+            sheet,
+            spec,
+            placement,
+            candidate.before.limits.package_bytes,
+        )?;
+        candidate.stage_spliced("drawing.add", &spec.name, bytes)?;
+        *self = candidate;
+        Ok(position)
     }
 }

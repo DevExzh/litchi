@@ -1,6 +1,23 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
+pub(super) mod anchor;
 mod references;
+
+/// Additional placement information for a worksheet drawing.
+#[derive(Debug, Default)]
+pub struct Placement {
+    /// Zero-based row and column of the start cell. Omit for a page anchor.
+    pub cell: Option<(u32, u32)>,
+    /// External click target.
+    pub hyperlink: Option<String>,
+}
+
+pub(super) fn wrap(xml: &str, href: &str, element: String) -> String {
+    let href = litchi_core::xml::escape_xml(href);
+    let markup = format!(r#"<draw:a xlink:href="{href}" xlink:type="simple">{element}</draw:a>"#);
+    bind(bind(markup, xml, "draw", DRAW), xml, "xlink", super::XLINK)
+}
+
 use references::References;
 
 use super::{
@@ -26,6 +43,11 @@ litchi_odf_common::odf_keyword_enum! {
         Shadow => "draw:shadow",
         ShadowColor => "draw:shadow-color",
         Opacity => "draw:image-opacity",
+        Link => "xlink:href",
+        Transform => "draw:transform",
+        Brightness => "draw:luminance",
+        Contrast => "draw:contrast",
+        Clip => "fo:clip",
         Align => "fo:text-align",
         Bold => "fo:font-weight",
         Italic => "fo:font-style",
@@ -323,7 +345,17 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
     if !positions.is_empty() {
         let styles = Styles::new(xml, &spans);
         for i in positions {
-            formats.push(styles.read(i).unwrap_or_default());
+            let mut format = styles.read(i).unwrap_or_default();
+            if let Some(p) = spans[i].parent
+                && is_element(&spans[p], DRAW, "a")
+                && let Some(link) = attribute(xml, &spans[p], b"xlink:href")?
+            {
+                format.push((Attr::Link, link));
+            }
+            if let Some(value) = attribute(xml, &spans[i], b"draw:transform")? {
+                format.push((Attr::Transform, value));
+            }
+            formats.push(format);
         }
     }
     Ok((features, formats))
@@ -401,8 +433,20 @@ impl Editor<'_> {
 
     fn apply(&mut self, i: usize, format: &Format) -> Result<()> {
         let Styles { xml, spans, .. } = self.styles;
+        let mut changes = Vec::new();
         let mut groups: [Vec<Property>; 3] = Default::default();
         for (key, value) in format {
+            if *key == Attr::Transform {
+                if !value.is_empty() {
+                    changes.push(("svg:x".into(), None));
+                    changes.push(("svg:y".into(), None));
+                }
+                changes.push((
+                    key.as_str().into(),
+                    (!value.is_empty()).then(|| value.clone()),
+                ));
+                continue;
+            }
             if SCRIPT_PROPERTIES.iter().any(|(attr, ..)| attr == key) {
                 set_script_property(&mut groups[2], "style", "fo", &key.as_str()[3..], value);
                 continue;
@@ -416,7 +460,6 @@ impl Editor<'_> {
             }
         }
         let [graphic, paragraph, text] = groups;
-        let mut changes = Vec::new();
         if !graphic.is_empty() {
             let base = attribute(xml, &spans[i], b"draw:style-name")?;
             let name = self.derive(base.as_deref(), "graphic", &graphic, &[])?;

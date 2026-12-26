@@ -11,7 +11,9 @@
 //! Formulas (CF values and rules, validation formulas) are written in A1
 //! syntax without a leading `=` and converted to OpenFormula references
 //! (`[.A1]`). Drawings are placed on the sheet in lengths (`2cm`,
-//! `914400emu`); cell counts are refused.
+//! `914400emu`) or anchored to cells.
+
+mod placement;
 
 use std::collections::BTreeMap;
 
@@ -657,27 +659,18 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
     Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
 }
 
-/// The extension and media type of image bytes.
-fn image_type(data: &[u8]) -> Option<(&'static str, &'static str)> {
-    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some(("png", "image/png"))
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        Some(("jpg", "image/jpeg"))
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        Some(("gif", "image/gif"))
-    } else {
-        None
-    }
-}
-
-/// A stable package name for image bytes (FNV-1a).
-fn image_path(data: &[u8], extension: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in data {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("Pictures/litchi-{hash:016x}.{extension}")
+fn resource(file: &Ods, src: &str) -> Result<Resource> {
+    let bytes = read_source(src)?;
+    let format = litchi_odf_common::media::authoring::Format::sniff(&bytes).ok_or_else(|| {
+        error(
+            Code::UnsupportedProperty,
+            "the ODS picture editor embeds PNG, JPEG and GIF images",
+        )
+        .with_property_wire("src")
+    })?;
+    file.materialized()?
+        .picture_resource(bytes, format)
+        .map_err(native)
 }
 
 /// A drawing length in centimetres: a length with a unit, or EMU.
@@ -829,6 +822,9 @@ fn add_drawing(
         line: None,
         image: None,
     };
+    let mut effects = super::drawing::Effects::default();
+    let mut position = placement::Position::default();
+    let mut placement = sf::drawing::Placement::default();
     let mut src = None;
     let mut textbox = false;
     if picture {
@@ -842,11 +838,14 @@ fn add_drawing(
                 PictureKey::Name => spec.name = arg.text().unwrap_or_default(),
                 PictureKey::Alt => spec.description = arg.text(),
                 PictureKey::Title => spec.title = arg.text(),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {},
+                PictureKey::X => position.set(0, name, &arg)?,
+                PictureKey::Y => position.set(1, name, &arg)?,
+                PictureKey::Width => position.set(2, name, &arg)?,
+                PictureKey::Height => position.set(3, name, &arg)?,
+                PictureKey::Anchor => position.anchor = arg.text(),
+                PictureKey::AnchorMode => position.mode = arg.text(),
+                PictureKey::Hyperlink => placement.hyperlink = placement::link(&arg)?,
+                _ => effects.set(key, name, &arg)?,
             }
         }
     } else {
@@ -904,20 +903,11 @@ fn add_drawing(
     }
     let resource = if picture {
         let src = src.ok_or_else(|| missing("src", "a picture needs a src"))?;
-        let data = read_source(&src)?;
-        let (extension, media_type) = image_type(&data).ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "the ODS picture editor embeds PNG, JPEG and GIF images",
-            )
-            .with_property_wire("src")
-        })?;
-        let path = image_path(&data, extension);
-        spec.image = Some(path.clone());
-        Some((
-            Resource::new(path, media_type, data).map_err(native)?,
-            Collision::ReuseEquivalent,
-        ))
+        position.add(file, parent, &mut spec, &mut placement)?;
+        let image = resource(file, &src)?;
+        effects.apply(&mut format, spec.frame, Some(image.as_bytes()), None)?;
+        spec.image = Some(image.path().to_owned());
+        Some((image, Collision::ReuseEquivalent))
     } else {
         None
     };
@@ -925,7 +915,7 @@ fn add_drawing(
     let mut index = 0;
     let commit = publish(file, limits, |edit| {
         index = edit
-            .add_sheet_drawing(&name, &spec, resource)
+            .add_sheet_drawing_at(&name, &spec, resource, &placement)
             .map_err(native)?;
         if !format.is_empty() {
             edit.format_sheet_drawings(

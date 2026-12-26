@@ -2645,6 +2645,7 @@ pub(crate) fn add_drawing(
     source: &[u8],
     sheet: &str,
     spec: &DrawingSpec,
+    placement: &drawing::Placement,
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
     let (xml, spans) = content(source)?;
@@ -2659,7 +2660,7 @@ pub(crate) fn add_drawing(
     } else {
         DrawingKind::Shape
     };
-    let position = drawing_spans(&xml, &spans, sheet, kind)?.len();
+    let positions = drawing_spans(&xml, &spans, sheet, kind)?;
     let mut attributes = format!(
         " draw:name=\"{}\" svg:x=\"{}\" svg:y=\"{}\" svg:width=\"{}\" svg:height=\"{}\"",
         escape_xml(&spec.name),
@@ -2673,6 +2674,9 @@ pub(crate) fn add_drawing(
             " table:end-cell-address=\"{}\"",
             escape_xml(&address(sheet, (row, column, row, column)))
         ));
+    }
+    if placement.cell.is_some() && spec.end_cell.is_some() {
+        attributes.push_str(r#" table:end-x="0cm" table:end-y="0cm""#);
     }
     let mut edits = Vec::new();
     if !picture && (spec.fill.is_some() || spec.line.is_some()) {
@@ -2762,7 +2766,15 @@ pub(crate) fn add_drawing(
     ] {
         element = bind(element, &xml, prefix, namespace);
     }
-    edits.push(drawing::insert_drawing(&xml, &spans, table, element)?);
+    if let Some(link) = &placement.hyperlink {
+        element = drawing::wrap(&xml, link, element);
+    }
+    let insertion = match placement.cell {
+        Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element)?,
+        None => drawing::insert_drawing(&xml, &spans, table, element)?,
+    };
+    let position = positions.partition_point(|&i| spans[i].start < insertion.0.start);
+    edits.push(insertion);
     Ok((splice_sheet(source, edits, max_output)?, position))
 }
 

@@ -1,12 +1,17 @@
 //! Shared OpenDocument raster validation and physical frame size.
-use crate::{Code, Error, Result, format::odf_units::odf_length, value::Length};
+#[cfg(any(feature = "odt", feature = "odp"))]
+use crate::{Code, Error, Result};
+use crate::{format::odf_units::odf_length, value::Length};
 use litchi_imgconv::density::{jpeg_dpi, png_dpi};
+#[cfg(any(feature = "odt", feature = "odp"))]
 use litchi_odf_common::media::authoring::{Format, validate_payload};
 
+#[cfg(any(feature = "odt", feature = "odp"))]
 fn invalid(message: &'static str) -> Error {
     Error::new(Code::InvalidValue, message)
 }
 
+#[cfg(any(feature = "odt", feature = "odp"))]
 pub(super) fn payload(
     src: &str,
     maximum: usize,
@@ -28,6 +33,7 @@ pub(super) fn payload(
     Ok((bytes, format, size))
 }
 
+#[cfg(any(feature = "odt", feature = "odp"))]
 pub(crate) fn dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
     let size = litchi_imgconv::frame::dimensions(bytes)
         .ok_or_else(|| invalid("invalid or incomplete picture header"))?;
@@ -54,6 +60,7 @@ pub(super) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
     [emu(w, x), emu(h, y)]
 }
 
+#[cfg(any(feature = "odt", feature = "odp"))]
 pub(super) fn geometry(
     [x, y, w, h]: [Option<String>; 4],
     [width, height]: [i64; 2],
@@ -80,13 +87,14 @@ pub(crate) use placement::*;
 mod placement {
     use super::{Length, odf_length};
     use litchi_odf_common::drawing::transform::{Motion, turn};
-    use std::f64::consts::{PI, TAU};
+    use std::f64::consts::TAU;
 
     /// The unturned box in EMU and its clockwise turn in degrees, as stored.
     pub(crate) struct Stored {
         pub(crate) bounds: [f64; 4],
         pub(crate) angle: f64,
         /// Whether the other reading of a mirrored picture is meant.
+        #[cfg(feature = "odp")]
         pub(crate) other: bool,
     }
 
@@ -107,6 +115,7 @@ mod placement {
             return Some(Stored {
                 bounds: [x, y, w, h],
                 angle: 0.0,
+                #[cfg(feature = "odp")]
                 other: false,
             });
         };
@@ -120,7 +129,8 @@ mod placement {
                 h,
             ],
             angle: normalize(motion.clockwise.to_degrees()),
-            other: motion.clockwise.abs() > PI + 1e-9,
+            #[cfg(feature = "odp")]
+            other: motion.clockwise.abs() > std::f64::consts::PI + 1e-9,
         })
     }
 
