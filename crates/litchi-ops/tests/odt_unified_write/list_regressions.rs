@@ -628,3 +628,31 @@ fn flat_labels_create_missing_common_styles_on_set_and_add() {
         }
     }
 }
+
+#[test]
+fn omitted_master_definitions_warn_once_even_with_a_plain_body() {
+    let src = with_master_lists()
+        .set(SECOND, Props::from_wire([("start", "17")]))
+        .unwrap();
+    let dump = src.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|e| e.property_wire() == Some("numbering"))
+            .count(),
+        1
+    );
+    replay(&src);
+    let flat = document(
+        r#"<text:list-style style:name="N"><text:list-level-style-number text:level="1" style:num-format="1"/></text:list-style>"#,
+        "",
+    );
+    assert!(
+        !flat
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("numbering"))
+    );
+}

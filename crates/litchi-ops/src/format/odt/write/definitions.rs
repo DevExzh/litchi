@@ -119,7 +119,8 @@ impl super::Node<'_> {
             return Ok((definitions, false));
         };
         let defaults = blank.list_definitions();
-        let mut skipped = false;
+        let mut skipped =
+            !self.odt.is_flat() && parts.definitions().len() > parts.list_styles().len();
         let mut left = 65536usize;
         'style: for list in parts.list_styles() {
             if definitions.len() >= limit || left == 0 {
