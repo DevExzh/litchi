@@ -352,7 +352,9 @@ fn slides_by_layout(
                 out.remove(&format!("{path}/shape[{}]", slot + 1));
             }
         }
-        let mut count = placeholders.iter().filter(|(_, used)| *used).count();
+        let placeholders_kept = placeholders.iter().filter(|(_, used)| *used).count();
+        #[cfg(feature = "pptx")]
+        let mut count = placeholders_kept;
         #[cfg(feature = "pptx")]
         for (_, slot, _) in &mut targets {
             *slot = placeholders[..=*slot]
@@ -366,7 +368,11 @@ fn slides_by_layout(
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
         let mut table_count = 0;
-        let placeholders_kept = count;
+        #[cfg(not(feature = "pptx"))]
+        let added = added
+            .into_iter()
+            .enumerate()
+            .map(|(i, (shape, _))| (shape, placeholders_kept + i + 1));
         #[cfg(feature = "pptx")]
         if let Some(slide) = sizes.last_mut() {
             slide.placeholders = count;
@@ -401,7 +407,10 @@ fn slides_by_layout(
             } else {
                 _before
             };
+            #[cfg(feature = "pptx")]
             let ordinal = count - placeholders_kept + _before + 1;
+            #[cfg(not(feature = "pptx"))]
+            let ordinal = _before;
             #[cfg(feature = "pptx")]
             let order = (_before < placeholders_kept)
                 .then_some((ordinal + picture_count + table_count + layer.drawings()) as i64);
@@ -481,7 +490,6 @@ fn slides_by_layout(
                 }
                 continue;
             }
-            count += 1;
             #[cfg(not(feature = "pptx"))]
             let order = None;
             let _paragraphs = add_shape(
@@ -497,6 +505,7 @@ fn slides_by_layout(
             layer.record(&shape, ordinal);
             #[cfg(feature = "pptx")]
             {
+                count += 1;
                 if order.is_some() {
                     have_drawings = true;
                     for (_, slot, _) in &mut targets[..slots] {
