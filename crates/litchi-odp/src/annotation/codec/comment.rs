@@ -1,6 +1,12 @@
-//! Read standard comment fields by expanded name.
-use super::{DC, Info, LOEXT, META, TEXT};
-use litchi_odf_common::annotation::{Annotation, Element};
+//! Edit only the known direct children of an ODP annotation.
+use super::{DC, Info, LOEXT, META, Record, Result, SVG, TEXT, invalid_error};
+use crate::scene::Fragment;
+use litchi_odf_common::{
+    XmlStreamLimits,
+    annotation::{Annotation, Element},
+    drawing::style::StartTag,
+};
+use std::ops::Range;
 
 // Direct annotation children. An extension may use the same local name.
 const AUTHOR: usize = 0;
@@ -75,5 +81,98 @@ impl Info {
     #[must_use]
     pub fn initials(&self) -> Option<String> {
         self.metadata(INITIALS)
+    }
+}
+
+impl Record {
+    pub(super) fn patch(
+        &self,
+        xml: &str,
+        fields: &Annotation,
+        limits: &XmlStreamLimits,
+    ) -> Result<Vec<(Range<usize>, Fragment)>> {
+        let mut edits = Vec::new();
+        let mut changes = Vec::new();
+        for (key, v) in fields.attributes() {
+            let local = key.split_once(':').map_or(key.as_str(), |(_, local)| local);
+            let original = self.annotation.attributes().keys().find(|name| {
+                name.split_once(':').is_some_and(|(p, n)| {
+                    n == local
+                        && self
+                            .annotation
+                            .namespaces()
+                            .get(p)
+                            .is_some_and(|u| u == SVG)
+                })
+            });
+            if original.is_none() && !changes.iter().any(|(key, _)| key == "xmlns:svg") {
+                changes.push(("xmlns:svg".to_owned(), Some(SVG.to_owned())));
+            }
+            changes.push((original.unwrap_or(key).clone(), Some(v.clone())));
+        }
+        let mut replacement: [String; 4] = Default::default();
+        let mut paragraphs = Vec::new();
+        for child in fields.children() {
+            let (i, prefix, uri) = match child.name() {
+                "dc:creator" => (AUTHOR, "dc", DC),
+                "dc:date" => (DATE, "dc", DC),
+                "meta:creator-initials" => (INITIALS, "meta", META),
+                "text:p" => (BODY, "text", TEXT),
+                _ => return Err(invalid_error("invalid ODP comment field")),
+            };
+            let out = &mut replacement[i];
+            let pos = out.len() + 1 + child.name().len();
+            child.write_xml(out, limits)?;
+            out.insert_str(pos, &format!(r#" xmlns:{prefix}="{uri}""#));
+            if i == BODY && self.span.close_start.is_some() {
+                paragraphs.push(std::mem::take(out));
+            }
+        }
+        let mut at = [self.span.close_start.unwrap_or(self.open_end); 4];
+        let body_changed = !paragraphs.is_empty();
+        let mut paragraphs = paragraphs.into_iter();
+        // Reuse one slot per paragraph. A thread between two paragraphs
+        // must stay between them after a multiline text replacement.
+        for (child, range) in self.annotation.children().iter().zip(&self.children) {
+            if let Some(i) = field(&self.annotation, child) {
+                for pos in &mut at[..=i] {
+                    *pos = (*pos).min(range.start);
+                }
+                if i == BODY && body_changed {
+                    edits.push((
+                        range.clone(),
+                        paragraphs.next().map_or(Fragment::Delete, Fragment::Markup),
+                    ));
+                    at[BODY] = range.end;
+                } else if !replacement[i].is_empty() {
+                    edits.push((range.clone(), Fragment::Delete));
+                }
+            }
+        }
+        replacement[BODY].extend(paragraphs);
+        let start = self.span.start..self.open_end;
+        if self.span.close_start.is_none() || !changes.is_empty() {
+            let tag = StartTag::parse(&xml[start.clone()])?;
+            let mut open = tag.write(&changes, false, false);
+            let fragment = if self.span.close_start.is_none() {
+                for child in &replacement {
+                    open.push_str(child);
+                }
+                open.push_str(&format!("</{}>", tag.name));
+                Fragment::Markup(open)
+            } else {
+                Fragment::StartTag(open)
+            };
+            edits.push((start, fragment));
+            if self.span.close_start.is_none() {
+                return Ok(edits);
+            }
+        }
+        for (i, body) in replacement.into_iter().enumerate() {
+            if !body.is_empty() {
+                edits.push((at[i]..at[i], Fragment::Markup(body)));
+            }
+        }
+        Ok(edits)
     }
 }

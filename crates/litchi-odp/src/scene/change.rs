@@ -9,7 +9,8 @@ pub use frame::PictureSource;
 pub(super) mod links;
 mod merge;
 mod page;
-pub use page::PageSettings;
+mod placeholders;
+pub use page::{PageSettings, SlideContent};
 mod table;
 use formatting::{Formats, fresh_style_name};
 
@@ -197,6 +198,22 @@ pub enum Change {
         /// The new text; `\n` is a line break, `\t` a tab.
         text: String,
     },
+    /// Write a slide annotation as a checked element splice.
+    WriteComment {
+        /// Slide for a new comment.
+        page: usize,
+        /// Existing annotation in document order, or append when absent.
+        index: Option<usize>,
+        /// Only the comment fields to assign.
+        annotation: Box<crate::annotation::Annotation>,
+    },
+    /// Add the missing speaker notes frame of a slide.
+    InsertNotes {
+        /// Zero-based slide index.
+        page: usize,
+        /// Speaker text, one paragraph per line.
+        text: String,
+    },
     /// Insert an independent text span in a paragraph.
     InsertRun {
         /// The story.
@@ -372,6 +389,15 @@ pub enum Change {
         first: ObjectRef,
         /// The other object, on the same page.
         second: ObjectRef,
+    },
+    /// Insert a slide with optional placeholders and speaker notes.
+    InsertSlide {
+        /// Zero-based insertion position.
+        index: usize,
+        /// Name and model page.
+        page: NewPage,
+        /// Initial layout and text.
+        content: Box<SlideContent>,
     },
     /// Insert a blank page at a final position.
     InsertPage {
@@ -566,6 +592,8 @@ fn zero_coordinate(raw: &str) -> bool {
 }
 
 struct Planner<'a> {
+    source: Option<&'a crate::core::OwnedPackage>,
+    roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
     edits: Vec<(Range<usize>, Fragment)>,
@@ -583,11 +611,22 @@ struct Planner<'a> {
 }
 
 /// Plan `changes` against `scene`, the index of `xml`.
+#[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
+    plan_in(xml, scene, changes, None)
+}
+pub(super) fn plan_in(
+    xml: &str,
+    scene: &Scene,
+    changes: &[Change],
+    source: Option<&crate::core::OwnedPackage>,
+) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
     }
     let mut planner = Planner {
+        source,
+        roles: None,
         xml,
         scene,
         edits: Vec::new(),
@@ -714,6 +753,17 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::WriteComment {
+                page,
+                index,
+                annotation,
+            } => {
+                self.edits.extend(crate::annotation::comment_splice(
+                    self.xml, *page, *index, annotation,
+                )?);
+                Ok(())
+            },
+            Change::InsertNotes { page, text } => self.insert_notes(*page, text),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,
@@ -827,7 +877,12 @@ impl<'a> Planner<'a> {
             Change::RemoveObject { object } => self.remove_object(object),
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),
-            Change::InsertPage { index, page } => self.insert_page(*index, page),
+            Change::InsertPage { index, page } => self.insert_page(*index, page, None),
+            Change::InsertSlide {
+                index,
+                page,
+                content,
+            } => self.insert_page(*index, page, Some(content)),
             Change::RemovePage { page } => self.remove_page(*page),
             Change::MovePage { page, to } => self.move_page(*page, *to),
             Change::SwapPages { first, second } => self.swap_pages(*first, *second),
@@ -982,6 +1037,9 @@ impl<'a> Planner<'a> {
         let story = self.story(reference)?;
         if story.text() == text {
             return Ok(());
+        }
+        if !text.is_empty() && reference.cell.is_none() {
+            self.activate_placeholder(reference)?;
         }
         if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
             return Err(dropped(&paragraph.objects[0].1));
@@ -1509,7 +1567,12 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn insert_page(&mut self, index: usize, page: &NewPage) -> Result<()> {
+    fn insert_page(
+        &mut self,
+        index: usize,
+        page: &NewPage,
+        content: Option<&SlideContent>,
+    ) -> Result<()> {
         let count = self.scene.pages.len();
         if index > count {
             return Err(invalid("the ODP page position is outside the presentation"));
@@ -1557,16 +1620,33 @@ impl<'a> Planner<'a> {
             " {draw}:master-page-name=\"{}\"",
             escape_attribute(master)
         ));
-        if let (Some(layout), Some(presentation)) = (
-            model.and_then(|model| model.layout.as_ref()),
-            self.scene.prefixes.presentation.as_ref(),
-        ) {
-            markup.push_str(&format!(
-                " {presentation}:presentation-page-layout-name=\"{}\"",
-                escape_attribute(layout)
-            ));
+        let layout = content
+            .and_then(|c| c.layout.as_deref())
+            .or_else(|| model.and_then(Page::layout))
+            .filter(|s| !s.is_empty());
+        if content.is_some() || layout.is_some() {
+            let presentation = self.bind_presentation(&mut markup);
+            if let Some(layout) = layout {
+                markup.push_str(&format!(
+                    r#" {presentation}:presentation-page-layout-name="{}""#,
+                    escape_attribute(layout)
+                ));
+            }
         }
-        markup.push_str("/>");
+        if let Some(content) = content {
+            self.prepare_roles(
+                master,
+                layout,
+                [
+                    content.title.is_some(),
+                    content.text.is_some(),
+                    content.notes.is_some(),
+                ],
+            )?;
+            self.slide_body(&mut markup, content, draw)?;
+        } else {
+            markup.push_str("/>");
+        }
         self.names.push(name);
         let at = match self.scene.pages.get(index) {
             Some(next) => next.range.start,

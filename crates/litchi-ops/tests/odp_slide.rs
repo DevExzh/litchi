@@ -480,16 +480,428 @@ fn setting_the_projected_fill_keeps_the_original_colour_spelling() {
 }
 
 #[test]
-fn a_notes_footer_is_not_a_speaker_notes_target() {
-    for file in presentations(&FLAT.replace("class=\"notes\"", "class=\"footer\"")) {
-        assert!(file.get("/slide[1]/notes").is_err());
+fn speaker_notes_creation_replacement_and_undo() {
+    use litchi_ops::{Key, NewNode, props};
+    let path = "/slide[2]/notes";
+    for file in presentations(FLAT) {
+        let edit = file
+            .edit(|tx| {
+                tx.add(
+                    SECOND,
+                    NewNode::wire("notes")
+                        .prop(Key::wire("text"), "First\nSecond")
+                        .prop(Key::wire("direction"), "rtl")
+                        .prop(Key::wire("lang"), "ar-EG"),
+                )?;
+                tx.set(path, props! {Key::wire("lang")=>"ar-EG"})?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        check(&saved, path, "direction", "rtl");
+        check(&saved, path, "lang", "ar-EG");
+        check(&saved, path, "text", "First\nSecond");
+        check(&saved, "/slide[1]/notes", "text", "Speak");
+        let changed=saved.set(path,props!{Key::wire("text")=>"Third",Key::wire("lang")=>"fr-FR",Key::wire("direction")=>"ltr"}).unwrap();
+        check(&changed, path, "direction", "ltr");
+        check(&changed, path, "lang", "fr-FR");
+        check(&changed, path, "text", "Third");
+        let same = changed
+            .set(
+                path,
+                props! {Key::wire("lang")=>"fr-FR",Key::wire("direction")=>"ltr"},
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == changed.to_bytes().unwrap());
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
     }
 }
 
 #[test]
-fn a_list_and_a_foreign_paragraph_have_distinct_comment_roles() {
-    let page = r#"<a:annotation xmlns:a="http://openoffice.org/2009/office" xmlns:x="urn:private"><x:p>private</x:p><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list></a:annotation></d:page>"#;
-    for file in presentations(&FLAT.replace("</d:page>", page)) {
-        check(&file, "/slide[1]/comment[1]", "text", "Item");
+fn comment_updates_keep_the_other_comment_and_restore_the_source() {
+    for file in presentations(FLAT) {
+        let first = "/slide[1]/comment[1]";
+        let edit = file
+            .edit(|tx| {
+                for text in ["One", "Two"] {
+                    tx.add(
+                        FIRST,
+                        NewNode::wire("comment")
+                            .prop(Key::wire("text"), text)
+                            .prop(Key::wire("author"), "Lee Chen"),
+                    )?;
+                }
+                tx.set(
+                    first,
+                    props! {
+                        Key::wire("author") => "Dana", Key::wire("text") => "Edited",
+                        Key::wire("initials") => "D", Key::wire("date") => "2026-12-25T12:00:00Z",
+                        Key::wire("x") => "1cm", Key::wire("y") => "2cm"
+                    },
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let saved = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+        for (key, want) in [
+            ("text", "Edited"),
+            ("author", "Dana"),
+            ("initials", "D"),
+            ("date", "2026-12-25T12:00:00Z"),
+            ("x", "1cm"),
+            ("y", "2cm"),
+        ] {
+            check(&saved, first, key, want);
+            assert!(
+                saved
+                    .set(first, props! {Key::wire(key)=>want})
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap()
+                    == saved.to_bytes().unwrap()
+            );
+        }
+        assert_eq!(
+            saved
+                .dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .filter(|e| e.to_string().contains("comments on /slide[1]"))
+                .count(),
+            1
+        );
+        check(&saved, "/slide[1]/comment[2]", "text", "Two");
+        check(&saved, "/slide[1]/comment[2]", "initials", "LC");
+        assert!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap()
+                == file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn new_slide_accepts_layout_content_and_notes() {
+    for file in presentations(FLAT) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "New title")
+                    .prop(Key::wire("layout"), "Layout")
+                    .prop(Key::wire("text"), "A & B")
+                    .prop(Key::wire("notes"), "Read aloud")
+                    .prop(Key::wire("background"), "123456"),
+            )
+            .unwrap();
+        let saved = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        for (key, value) in [
+            ("layout", "Layout"),
+            ("title", "New title"),
+            ("text", "New title\nA & B"),
+            ("notes", "Read aloud"),
+            ("background", "#123456"),
+        ] {
+            check(&saved, "/slide[3]", key, value);
+        }
+        check(&saved, FIRST, "title", "Title");
+    }
+}
+
+#[test]
+fn notes_never_target_other_placeholders() {
+    for class in ["footer", "header", "date-time", "page-number", "title"] {
+        for file in presentations(&FLAT.replace("class=\"notes\"", &format!("class=\"{class}\""))) {
+            assert!(file.get("/slide[1]/notes").is_err());
+            let added = file
+                .add(
+                    FIRST,
+                    NewNode::wire("notes").prop(Key::wire("text"), "New notes"),
+                )
+                .unwrap();
+            check(&added.file, "/slide[1]/notes", "text", "New notes");
+            assert!(xml(&added.file).contains("<text:p>Speak</text:p>"));
+        }
+    }
+}
+
+#[test]
+fn formatting_empty_notes_materializes_a_paragraph() {
+    for empty in ["<d:text-box/>", "<d:text-box></d:text-box>"] {
+        for file in
+            presentations(&FLAT.replace("<d:text-box><text:p>Speak</text:p></d:text-box>", empty))
+        {
+            let path = "/slide[1]/notes";
+            for result in [
+                file.set(
+                    path,
+                    props! {Key::wire("lang")=>"de-DE",Key::wire("direction")=>"rtl"},
+                )
+                .unwrap(),
+                file.add(
+                    FIRST,
+                    NewNode::wire("notes")
+                        .prop(Key::wire("direction"), "rtl")
+                        .prop(Key::wire("lang"), "de-DE"),
+                )
+                .unwrap()
+                .file,
+            ] {
+                check(&result, path, "lang", "de-DE");
+                check(&result, path, "direction", "rtl");
+                assert!(
+                    result
+                        .set(path, props! {Key::wire("lang")=>"de-DE"})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap()
+                        == result.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn impress_comments_keep_namespace_and_position_on_edit_and_append() {
+    let comment = r#"<o:annotation xmlns:o="http://openoffice.org/2009/office" svg:x="1cm" svg:y="2cm"><dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Ann</dc:creator><text:p>First</text:p></o:annotation>"#;
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{comment}</d:page>"))) {
+        let path = "/slide[1]/comment[1]";
+        check(&file, path, "text", "First");
+        let edited = file
+            .set(path, props! {Key::wire("text")=>"Edited"})
+            .unwrap();
+        check(&edited, path, "author", "Ann");
+        check(&edited, path, "x", "1cm");
+        let added = edited
+            .add(
+                FIRST,
+                NewNode::wire("comment")
+                    .prop(Key::wire("text"), "Next")
+                    .prop(Key::wire("author"), "Joe"),
+            )
+            .unwrap();
+        assert_eq!(added.path.to_string(), "/slide[1]/comment[2]");
+        check(&added.file, path, "text", "Edited");
+        assert!(xml(&added.file).contains("http://openoffice.org/2009/office"));
+        assert!(!xml(&added.file).contains("<office:annotation"));
+    }
+}
+
+#[test]
+fn slide_layout_and_titles_work_without_a_root_binding() {
+    let source=FLAT.replace(" xmlns:p=\"urn:oasis:names:tc:opendocument:xmlns:presentation:1.0\"","")
+        .replace("<d:page d:name=\"One\"",r#"<d:page xmlns:p="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" d:name="One""#);
+    for file in presentations(&source) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("layout"), "Layout")
+                    .prop(Key::wire("name"), "Doc"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "layout", "Layout");
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("TiTle"), "New")
+                    .prop(Key::wire("notes"), "Speaker"),
+            )
+            .unwrap();
+        check(&added.file, "/slide[3]", "title", "New");
+        check(&added.file, "/slide[3]", "notes", "Speaker");
+    }
+}
+
+#[test]
+fn new_frames_reference_presentation_styles() {
+    for file in presentations(FLAT) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "Header")
+                    .prop(Key::wire("text"), "Body")
+                    .prop(Key::wire("notes"), "Note"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let page = saved.rsplit_once("<d:page ").unwrap().1;
+        assert_eq!(page.matches("p:style-name=").count(), 3, "{page}");
+        assert!(saved.contains("style:family=\"presentation\""));
+    }
+}
+
+#[test]
+fn slide_insertion_uses_the_selected_master_styles() {
+    let source=FLAT.replace("<office:automatic-styles>",r#"<office:styles>
+    <style:style style:name="Special" style:family="presentation"/>
+    <style:style style:name="Default-outline1" style:family="presentation"/>
+    <style:style style:name="Default-notes" style:family="presentation"/>
+    </office:styles><office:automatic-styles>"#).replace("<office:body>",r#"<office:master-styles><style:master-page style:name="Default"><d:frame p:class="title" p:style-name="Special"/></style:master-page></office:master-styles><office:body>"#);
+    for file in presentations(&source) {
+        let added = file
+            .add(
+                "/",
+                NewNode::wire("slide")
+                    .prop(Key::wire("title"), "New")
+                    .prop(Key::wire("text"), "Text")
+                    .prop(Key::wire("notes"), "Note"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let page = saved.rsplit_once("<d:page ").unwrap().1;
+        for style in ["Special", "Default-outline1", "Default-notes"] {
+            assert!(
+                page.contains(&format!("p:style-name=\"{style}\"")),
+                "{page}"
+            );
+        }
+    }
+}
+
+#[test]
+fn writing_to_an_older_notes_frame_activates_its_role() {
+    let raw = FLAT.replace(
+        r#"p:class="notes""#,
+        r#"p:class="notes" p:placeholder="true""#,
+    );
+    for file in presentations(&raw) {
+        let added = file
+            .add(
+                FIRST,
+                NewNode::wire("notes").prop(Key::wire("text"), "Now visible"),
+            )
+            .unwrap();
+        let saved = xml(&added.file);
+        let notes = saved
+            .split_once("<p:notes>")
+            .unwrap()
+            .1
+            .split_once("</p:notes>")
+            .unwrap()
+            .0;
+        assert!(
+            notes.contains("p:style-name=") && notes.contains(r#"p:placeholder="false""#),
+            "{notes}"
+        );
+    }
+}
+
+#[test]
+fn older_graphic_notes_style_does_not_hide_the_notes_role() {
+    let raw=FLAT.replace(r#"p:class="notes""#,r#"d:style-name="gr1" p:class="notes""#)
+      .replace("</office:automatic-styles>",r#"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties d:fill="none"/></style:style></office:automatic-styles>"#);
+    for file in presentations(&raw) {
+        let edited = file
+            .set("/slide[1]/notes", props! {Key::wire("text")=>"Talk"})
+            .unwrap();
+        let saved = xml(&edited);
+        let notes = saved
+            .split_once("<p:notes>")
+            .unwrap()
+            .1
+            .split_once("</p:notes>")
+            .unwrap()
+            .0;
+        assert!(notes.contains("p:style-name="), "{notes}");
+        assert!(saved.contains("style:family=\"graphic\""));
+    }
+}
+
+#[test]
+fn comment_edits_preserve_extension_children_and_the_annotation_prefix() {
+    let extension = r#"<x:creator>private</x:creator><x:date>hidden</x:date><x:creator-initials>X</x:creator-initials><x:p>not body</x:p>"#;
+    let thread = r#"<officeooo:thread x:id='123' ><x:message>keep &amp; retain</x:message></officeooo:thread>"#;
+    for uri in [
+        "http://openoffice.org/2009/office",
+        "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+    ] {
+        let body = format!(
+            r#"<a:annotation xmlns:a="{uri}" xmlns:x="urn:other" xmlns:officeooo="urn:private" xmlns:m2="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:c="http://purl.org/dc/elements/1.1/">{extension}<c:creator>Jane</c:creator><c:date>2026-01-03T00:00:00Z</c:date><m2:creator-initials>J</m2:creator-initials><text:p>Body</text:p>{thread}<text:p>End</text:p></a:annotation>"#
+        );
+        let source = FLAT.replace("</d:page>", &format!("{body}</d:page>"));
+        for mut file in presentations(&source) {
+            let path = "/slide[1]/comment[1]";
+            for (key, old, new) in [
+                ("author", "Jane", "Jo"),
+                ("date", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"),
+                ("initials", "J", "AB"),
+                ("text", "Body\nEnd", "Next\nLast"),
+                ("x", "", "1cm"),
+            ] {
+                if !old.is_empty() {
+                    check(&file, path, key, old);
+                }
+                let before = file.to_bytes().unwrap();
+                let saved = file
+                    .edit(|tx| {
+                        tx.set(path, props! {Key::wire(key)=>new})?;
+                        Ok(())
+                    })
+                    .unwrap();
+                assert_eq!(
+                    saved
+                        .patch()
+                        .inverse()
+                        .apply(saved.file())
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    before
+                );
+                file = saved.file().clone();
+                let updated = xml(&file);
+                assert!(
+                    updated.contains("<a:annotation ")
+                        && updated.contains(extension)
+                        && updated.contains(thread),
+                    "{key}"
+                );
+                assert!(updated.find(extension).unwrap() < updated.find(thread).unwrap());
+                if key == "text" {
+                    assert!(
+                        updated.find(">Next<").unwrap() < updated.find(thread).unwrap()
+                            && updated.find(thread).unwrap() < updated.find(">Last<").unwrap()
+                    );
+                }
+                check(&file, path, key, new);
+                assert_eq!(
+                    file.set(path, props! {Key::wire(key)=>new})
+                        .unwrap()
+                        .to_bytes()
+                        .unwrap(),
+                    file.to_bytes().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn list_comment_replacement_leaves_no_stale_list_item() {
+    let comment = r#"<office:annotation><text:list><text:list-item><text:p>Item</text:p></text:list-item></text:list><x:list xmlns:x="urn:private">keep</x:list></office:annotation>"#;
+    let path = "/slide[1]/comment[1]";
+    for file in presentations(&FLAT.replace("</d:page>", &format!("{comment}</d:page>"))) {
+        check(&file, path, "text", "Item");
+        let changed = file.set(path, props! {Key::wire("text")=>"New"}).unwrap();
+        assert!(!xml(&changed).contains("Item"));
+        assert!(xml(&changed).contains(">keep</x:list>"));
+        check(&changed, path, "text", "New");
     }
 }

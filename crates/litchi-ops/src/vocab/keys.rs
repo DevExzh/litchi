@@ -3977,11 +3977,11 @@ pub mod comment {
     pub const VISIBLE: PropKey<bool> = PropKey::new("visible");
 
     /// `x` (length), scoped to the `comment` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const X: PropKey<Length> = PropKey::new("x");
 
     /// `y` (length), scoped to the `comment` element.
-    /// Declared by ppt, pptx.
+    /// Declared by odp, ppt, pptx.
     pub const Y: PropKey<Length> = PropKey::new("y");
 
     /// `font.bold` (bool), scoped to the `comment` element.
@@ -7179,7 +7179,7 @@ pub mod notes {
     pub const COLOR: PropKey<Color> = PropKey::new("color");
 
     /// `direction` (enum), scoped to the `notes` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const DIRECTION: PropKey<tokens::notes::Direction> = PropKey::new("direction");
 
     /// `font` (string), scoped to the `notes` element.
@@ -7191,7 +7191,7 @@ pub mod notes {
     pub const ITALIC: PropKey<bool> = PropKey::new("italic");
 
     /// `lang` (string), scoped to the `notes` element.
-    /// Declared by pptx.
+    /// Declared by odp, pptx.
     pub const LANG: PropKey<Text> = PropKey::new("lang");
 
     /// `size` (font-size), scoped to the `notes` element.
