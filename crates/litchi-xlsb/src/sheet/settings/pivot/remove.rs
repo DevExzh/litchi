@@ -48,23 +48,7 @@ impl Package {
         if report.settings.layout.is_none() {
             return Err(unsupported("incomplete pivot report"));
         }
-        // Slicers, timelines and pivot charts can bind by name or by cache ID,
-        // without an incoming OPC relationship to the report.
-        for part in stage.opc().iter_parts() {
-            let ty = part.content_type();
-            if ty.eq_ignore_ascii_case("application/vnd.ms-excel.timelineCache+xml")
-                || (ty == crate::slicer::package::CACHE_CONTENT_TYPE
-                    && Records::new(stage.blob(part.partname())?, stage.raw_limits()).any(|r| {
-                        r.is_err() || r.is_ok_and(|r| r.kind() == kind::SLICER_CACHE_PIVOT_TABLES)
-                    }))
-                || (ty.ends_with("chart+xml")
-                    && memchr::memmem::find(stage.blob(part.partname())?, b"pivotSource").is_some())
-            {
-                return Err(unsupported(
-                    "a slicer, timeline or chart may depend on this report",
-                ));
-            }
-        }
+        let keep_cache = dependencies(&stage, &book, &table.name, table.cache_id)?;
         let mut areas = vec![Rect::from_a1(&table.location_ref)?];
         let filters = table.filter_fields.len() as u32;
         if filters != 0 {
@@ -122,9 +106,12 @@ impl Package {
             .remove(&rid);
         stage.touch(&owner);
         stage.remove_part(&uri)?;
-        if !book.pivot_views().iter().any(|v| {
-            v.cache_id() == table.cache_id && (v.sheet_index() != sheet || v.name() != table.name)
-        }) {
+        if !keep_cache
+            && !book.pivot_views().iter().any(|v| {
+                v.cache_id() == table.cache_id
+                    && (v.sheet_index() != sheet || v.name() != table.name)
+            })
+        {
             drop_cache(&mut stage, &cache, table.cache_id)?;
         }
         Ok(Commit::new(stage.commit_with_snapshot_limit(
@@ -207,4 +194,82 @@ fn drop_cache(stage: &mut Staged, cache: &PackURI, id: u32) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// A slicer, timeline or pivot chart can bind by name without a relationship
+// to the view. An unattached control can still own the cache by number.
+fn dependencies(stage: &Staged, book: &Workbook, name: &str, id: u32) -> Result<bool> {
+    let mut keep = false;
+    let wanted = super::excel_key(name);
+    let limits = stage.raw_limits();
+    for part in stage.opc().iter_parts() {
+        let ty = part.content_type();
+        if ty == crate::slicer::package::CACHE_CONTENT_TYPE {
+            for record in Records::new(stage.blob(part.partname())?, limits) {
+                let r = record?;
+                if r.kind() == kind::SLICER_CACHE_PIVOT_TABLES
+                    && crate::slicer::pivot_tables(r.payload(), limits)?
+                        .iter()
+                        .any(|p| super::excel_key(&p.name) == wanted)
+                {
+                    return Err(unsupported("a slicer filters this pivot table"));
+                }
+                if r.kind() == kind::BEGIN_SLICER_CACHE_NATIVE {
+                    keep |= r.payload().get(4..8) == Some(&id.to_le_bytes());
+                }
+            }
+        } else if ty.ends_with("chart+xml")
+            || ty.eq_ignore_ascii_case("application/vnd.ms-excel.timelineCache+xml")
+        {
+            let xml = stage.blob(part.partname())?;
+            if ty.ends_with("chart+xml") && memchr::memmem::find(xml, b"pivotSource").is_none() {
+                continue;
+            }
+            let text = std::str::from_utf8(xml)
+                .ok()
+                .and_then(|s| quick_xml::escape::unescape(s).ok());
+            if text
+                .as_deref()
+                .is_none_or(|s| super::excel_key(s).contains(&*wanted))
+            {
+                return Err(unsupported("a timeline or chart may depend on this report"));
+            }
+            keep |= ty.ends_with("Cache+xml")
+                && memchr::memmem::find(xml, id.to_string().as_bytes()).is_some();
+        }
+    }
+    // GETPIVOTDATA has a reference argument which may itself be a formula.
+    // Avoid materializing worksheets that cannot contain its PtgFuncVar.
+    let used = || unsupported("a GETPIVOTDATA formula may read this pivot table");
+    for sheet in book.sheets() {
+        let Some(n) = sheet.worksheet_position() else {
+            continue;
+        };
+        let data = stage.blob(&book.worksheet_uri(n.get())?)?;
+        if memchr::memmem::find(data, &358u16.to_le_bytes()).is_none() {
+            continue;
+        }
+        if let Some(grid) = book.grid(sheet.position().get())?
+            && grid.worksheet().ordered_cells().any(|cell| {
+                [cell.formula_bytes(), cell.formula_definition_bytes()]
+                    .into_iter()
+                    .flatten()
+                    .any(|p| {
+                        p.windows(4).any(|w| {
+                            matches!(w[0], 0x22 | 0x42 | 0x62) && w[2..] == 358u16.to_le_bytes()
+                        })
+                    })
+            })
+        {
+            return Err(used());
+        }
+    }
+    if book.defined_name_entries()?.iter().any(|n| {
+        n.formula
+            .as_deref()
+            .is_some_and(|f| f.contains("GETPIVOTDATA("))
+    }) {
+        return Err(used());
+    }
+    Ok(keep)
 }
