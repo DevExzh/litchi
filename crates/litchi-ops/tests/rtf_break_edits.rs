@@ -116,3 +116,32 @@ fn page_before_stays_on_one_paragraph() {
         );
     }
 }
+
+#[test]
+fn earlier_breaks_do_not_change_the_next_paragraph_ordinal() {
+    let file = open_bytes(br"{\rtf1\ansi\pard One\page next\par\pard Two\par}".to_vec()).unwrap();
+    let items = batch::from_bytes(br#"[{"command":"add","parent":"/body/p[2]","type":"pagebreak","props":{"type":"column"}}]"#, &batch::SourceLimits::default()).unwrap();
+    let result = file.batch(&items, BatchMode::Atomic).unwrap();
+    let node = result.file().get("/body/p[2]/break[1]").unwrap();
+    assert_eq!(
+        node.view().format().unwrap().next().unwrap().to_string(),
+        "column"
+    );
+}
+
+#[test]
+fn replay_inserts_all_interior_breaks_in_one_pass() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\pard One\line here\par\pard Two\line\line there\par}".to_vec())
+            .unwrap();
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for path in ["/body/p[1]", "/body/p[2]"] {
+        let before = file.get(path).unwrap();
+        let after = replay.file().get(path).unwrap();
+        assert_eq!(before.view().text().unwrap(), after.view().text().unwrap());
+    }
+}

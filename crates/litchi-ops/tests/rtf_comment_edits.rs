@@ -87,3 +87,19 @@ fn ranged_comment_preserves_unedited_controls() {
         br"{\rtf1\ansi Before Marked after\par}"
     );
 }
+
+#[test]
+fn multiline_comment_replays_in_place() {
+    let file = open_bytes(
+        br"{\rtf1\ansi a{\*\atnid BB}{\*\atnauthor Bob}\chatn{\*\annotation hi\par there}b\par}"
+            .to_vec(),
+    )
+    .unwrap();
+    let dump = file.dump().unwrap();
+    let result = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let node = result.file().get("/comments/comment[1]").unwrap();
+    assert_eq!(node.view().text().unwrap().unwrap(), "hi\nthere");
+}

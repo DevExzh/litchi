@@ -132,7 +132,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 None
             };
             let at_end = at >= last_text;
-            let item = if at_no_lines != range.start && !at_end && run.is_none()
+            // Tables have their own run axes. An interior position in
+            // such a document cannot be resolved by the body run map.
+            let item = if at_no_lines != range.start
+                && !at_end
+                && (run.is_none() || !package.tables().is_empty())
                 || out.items.len() >= max
             {
                 None

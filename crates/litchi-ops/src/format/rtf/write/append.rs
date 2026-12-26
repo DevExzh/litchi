@@ -155,10 +155,14 @@ impl Appends {
         })
     }
 
-    /// Whether an addition starts another run: this one adds to the body, and
-    /// the addition to a header, footer or note.
+    /// Publish the body before the first replayed object, so every object
+    /// uses the same run map, including after a line break.
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
-        self.stories.is_none() && super::story::joins(parent, node)
+        self.stories.is_none()
+            && (super::story::joins(parent, node)
+                || self.replay
+                    && self.objects.is_none()
+                    && super::objects::target(parent, node).is_some())
     }
 
     /// Whether [`Self::set`] can take an assignment.

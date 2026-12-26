@@ -17,6 +17,7 @@ pub(super) fn sources(
         && source.revisions().is_empty()
         && source.annotations().is_empty()
         && source.notes().is_empty()
+        && source.model().math_zones().is_empty()
         && source.model().form_fields().is_empty();
     mapped_run_sources(source, script_edit || isolated)
 }

@@ -124,6 +124,15 @@ pub(super) fn change(
             .saturating_mul(bytes.saturating_add(size_of::<usize>())),
         limits.max_staged_bytes(),
     )?;
-    let native = native_edit(file, limits)?.commit_comments(&indices, patch)?;
+    let native = native_edit(file, limits)?
+        .commit_comments(&indices, patch)
+        .map_err(|e| {
+            let key = props.and_then(|p| {
+                p.iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("text"))
+                    .or_else(|| p.iter().next())
+            });
+            super::scripts::named_refusal(key.map(|(k, _)| k.as_str()), Error::from(e))
+        })?;
     publish_format(file, native, limits)
 }

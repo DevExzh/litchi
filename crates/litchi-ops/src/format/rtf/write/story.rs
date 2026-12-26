@@ -784,7 +784,21 @@ pub(super) fn text<'a>(
     tables: &mut RunTables,
 ) -> Result<StoryText<'a>> {
     let mut format = RunFormatPatch::new();
-    let fields = formatting::paragraph_fields(props, Some((file, &mut format, tables)))?;
+    let fields = formatting::paragraph_fields(props, Some((file, &mut format, tables))).map_err(
+        |error| {
+            let wire = props.iter().find(|(k, _)| {
+                error
+                    .property_wire()
+                    .is_some_and(|n| k.eq_ignore_ascii_case(n))
+            });
+            if let Some((key, _)) = wire {
+                let name = key.as_str();
+                super::scripts::named_refusal(Some(name), error.with_property_wire(name))
+            } else {
+                error
+            }
+        },
+    )?;
     let mut right_to_left = None;
     for (_, key, value) in fields.appearance {
         let value = value.as_text().unwrap_or_default();

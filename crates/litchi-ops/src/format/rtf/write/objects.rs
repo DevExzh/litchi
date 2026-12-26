@@ -282,7 +282,11 @@ impl Objects {
             Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
             Kind::Note => (
-                note::create(&self.file, node, footnote, &mut self.tables)?,
+                self.tables
+                    .try_stage(|tables| note::create(&self.file, node, footnote, tables).map(Some))?
+                    .ok_or_else(|| {
+                        refusal(Code::UnsupportedCapability, "could not stage the RTF note")
+                    })?,
                 false,
             ),
         };
