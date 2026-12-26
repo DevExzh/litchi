@@ -65,7 +65,7 @@ pub const MAX_NESTING: usize = 7;
 const MAX_RULE_NESTING: usize = 64;
 /// The deepest nesting of `IF` and `CHOOSE` in a rule. Excel opens no file
 /// with more.
-const MAX_RULE_JUMPS: usize = 39;
+const MAX_RULE_JUMPS: usize = 38;
 /// The most characters of formula text Excel 97-2003 accepts.
 pub const MAX_FORMULA_CHARS: usize = 1024;
 /// The most bytes of tokens one formula may use.

@@ -149,7 +149,7 @@ fn a_rule_may_nest_as_deep_as_excel_opens() {
         format!("{}A1{}", start.repeat(levels), end.repeat(levels))
     };
     for (start, end) in [("IF(A1=1,", ",0)"), ("CHOOSE(1,", ",0)")] {
-        for (levels, fits) in [(39, true), (40, false)] {
+        for (levels, fits) in [(38, true), (39, false)] {
             let formula = nested(start, end, levels);
             let compiled = same_sheet::compile_rule(&formula, Root::Cell, None);
             assert_eq!(compiled.is_ok(), fits, "{levels} levels of {start}");
