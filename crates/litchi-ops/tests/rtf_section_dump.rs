@@ -82,3 +82,20 @@ fn invalid_source_values_do_not_make_a_dump_unreplayable() {
         assert_eq!(doc.sections()[0].properties.columns.count, 2);
     }
 }
+
+#[test]
+fn replayable_page_numbering_needs_no_section_warning() {
+    let file =
+        open_bytes(br"{\rtf1\ansi\sectd\pgnstarts4\pgnrestart\pard A\par}".to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.message().contains("section"))
+    );
+    create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+}

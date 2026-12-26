@@ -218,15 +218,6 @@ impl File {
         if let File::Rtf(rtf) = self {
             out.limit_rtf_scripts = rtf.near_replay_limit();
         }
-        #[cfg(feature = "rtf")]
-        if let File::Rtf(rtf) = self
-            && rtf.has_section_settings()
-        {
-            out.warnings.push(Error::new(
-                Code::UnsupportedElement,
-                "dump skipped RTF section settings because replay cannot create sections",
-            ));
-        }
         let root = self.root()?;
         match (plan, self) {
             // A dump is one synchronous read. As in a query step, check
