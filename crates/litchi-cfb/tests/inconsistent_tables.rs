@@ -172,6 +172,31 @@ fn others_read(bytes: &[u8]) {
 }
 
 #[test]
+fn directory_limit_returns_the_reader_after_the_fat_read() {
+    let bytes = file(512);
+    let fat_sector = u32_at(&bytes, 0x4C);
+    let limits = OleFileLimits::default()
+        .with_max_directory_bytes(512)
+        .unwrap();
+    let failure = OleFile::open_keeping_reader(Cursor::new(&bytes), limits).unwrap_err();
+    let (error, reader) = failure.into_parts();
+    assert!(matches!(
+        error,
+        OleError::LimitExceeded {
+            resource: "directory bytes",
+            observed: 1024,
+            maximum: 512,
+        }
+    ));
+    assert_eq!(reader.position(), (u64::from(fat_sector) + 2) * 512);
+
+    let mut parsed = OleFile::open_keeping_reader(reader, OleFileLimits::default()).unwrap();
+    assert_eq!(parsed.open_stream(&["big"]).unwrap(), vec![b'b'; BIG]);
+    assert_eq!(parsed.open_stream(&["Small"]).unwrap(), vec![b's'; 100]);
+    assert!(std::ptr::eq(*parsed.get_ref().get_ref(), &bytes));
+}
+
+#[test]
 fn a_chain_that_returns_to_its_own_first_sector_is_unreadable() {
     let Layout { mut bytes, big, .. } = layout();
     set_fat(&mut bytes, big[0], big[0]);
