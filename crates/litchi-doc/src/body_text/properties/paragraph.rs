@@ -232,11 +232,11 @@ impl ParagraphValue {
             return Ok(());
         }
         if let Self::LineSpacing(n, rule) = self {
-            if !(1..=31680).contains(&n) {
+            let Ok(height @ 1..=31_680) = i16::try_from(n) else {
                 return Err(Error::Refused(Refusal::InvalidProperty));
-            }
+            };
             return Self::LineRule(rule.unwrap_or(LineSpacingType::Exactly))
-                .encode(output, Some(n as i16));
+                .encode(output, Some(height));
         }
         output.extend_from_slice(&self.opcodes()[0].to_le_bytes());
         match self {
