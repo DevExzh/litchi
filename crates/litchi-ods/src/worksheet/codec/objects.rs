@@ -26,7 +26,24 @@ impl WorksheetHandler {
                         resolver.resolve_element(tag.name())
                     && uri == ns::DRAWNS.as_bytes()
                 {
-                    if local.as_ref() == b"image" {
+                    // Calc keeps an object preview beside its draw:object. A chart
+                    // alone should not initiate a scan for replayable pictures.
+                    if local.as_ref() == b"image"
+                        && (sheet.objects.is_empty()
+                            || !optional_attribute_resolved(
+                                resolver,
+                                decoder,
+                                tag,
+                                XLINK_NAMESPACE.as_bytes(),
+                                b"href",
+                            )
+                            .ok()
+                            .flatten()
+                            .is_some_and(|href| {
+                                href.trim_start_matches("./")
+                                    .starts_with("ObjectReplacements/")
+                            }))
+                    {
                         sheet.pictures = sheet.pictures.saturating_add(1);
                     } else {
                         sheet.drawings = true;

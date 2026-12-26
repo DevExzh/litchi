@@ -102,6 +102,9 @@ impl Pictures {
                     continue;
                 };
                 let path = path.strip_prefix("./").unwrap_or(path);
+                if path.starts_with("ObjectReplacements/") {
+                    continue;
+                }
                 let Some(n) = frame.image.size.and_then(|v| usize::try_from(v).ok()) else {
                     skip = true;
                     continue;

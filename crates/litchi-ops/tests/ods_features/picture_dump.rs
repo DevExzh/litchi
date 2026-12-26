@@ -162,3 +162,25 @@ fn excel_media_directory_is_shared_and_cleaned_up() {
     let removed = kept.remove("/S/picture[1]").must();
     assert!(!part(&removed, "META-INF/manifest.xml").contains("media/image1.png"));
 }
+
+#[test]
+fn chart_previews_do_not_trigger_picture_replay() {
+    let file = litchi_ops::open(format!(
+        "{}/../../test-data/odf/charts/shared-axis.ods",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .must();
+    let dump = file.dump().must();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|e| e.to_string().contains("ODS pictures"))
+    );
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("picture"))
+    );
+}
