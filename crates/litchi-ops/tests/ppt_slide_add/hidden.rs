@@ -142,3 +142,26 @@ fn slide_timing_and_fill_are_written_together_without_affecting_neighbors() {
         );
     }
 }
+
+#[test]
+fn through_black_fade_has_a_native_effect_and_keeps_its_speed() {
+    let source = litchi_ops::create(litchi_core::FileFormat::Ppt).unwrap();
+    for value in ["fade-through-black-fast", "fade-thru-black-fast"] {
+        let added = source
+            .add(
+                "/",
+                NewNode::wire("slide").prop(Key::wire("transition"), value),
+            )
+            .unwrap();
+        let slide = added.file.get("/slide[1]").unwrap();
+        for (key, expected) in [("transition", "fade"), ("transitionSpeed", "fast")] {
+            let property = slide
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .unwrap();
+            assert_eq!(property.value().to_string(), expected);
+        }
+    }
+}

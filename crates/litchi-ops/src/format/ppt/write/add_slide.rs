@@ -194,6 +194,13 @@ fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
         };
         if let Some(dir) = dir {
             direction = match dir.to_ascii_lowercase().as_str() {
+                // PPT stores the through-black fade as effect 6 without
+                // a direction. Smooth alpha fade has its own effect code.
+                "through-black" | "thru-black" | "throughblack" | "thrublack" | "thrublk"
+                    if kind == litchi_ppt::TransitionType::Fade =>
+                {
+                    Direction::None
+                },
                 "left" | "l" => Direction::FromRight,
                 "right" | "r" => Direction::FromLeft,
                 "up" | "u" => Direction::FromBottom,
