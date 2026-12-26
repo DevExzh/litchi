@@ -120,7 +120,8 @@ fn missing_prefixes_are_bound_for_add_and_layout_only_sets() {
 #[test]
 fn untouched_level_attributes_and_children_keep_exact_spelling() {
     let file = document(
-        r#"<text:list-style style:name="One"><text:list-level-style-number xmlns:test="urn:test" test:q='X &amp; Y' text:level="1" style:num-format="1"><style:list-level-properties test:foo='foo'/><test:child test:id="x">opaque</test:child></text:list-level-style-number></text:list-style>"#,
+        r#"<text:list-style style:name="One"><text:list-level-style-number xmlns:test="urn:test"
+test:q='X &amp; Y' text:level="1" style:num-format="1" ><style:list-level-properties test:foo='foo' /><test:child test:id="x">opaque</test:child></text:list-level-style-number></text:list-style>"#,
         "",
     );
     let edited = file

@@ -1492,6 +1492,12 @@ fn render_row(out: &mut String, prefixes: &Prefixes, columns: usize, style: Opti
 /// Rebuild a start tag with single spaces and double quotes, so a tag from
 /// a pretty-printed producer is compact authored markup.
 fn normalize_tag(tag: &str) -> String {
+    compact_tag(tag, false)
+}
+
+// Only the separators of a producer tag must be compact. Level edits
+// can retain the original delimiters and entity spellings of each value.
+fn compact_tag(tag: &str, preserve_values: bool) -> String {
     let empty = tag.trim_end().ends_with("/>");
     let mut out = String::with_capacity(tag.len());
     out.push('<');
@@ -1499,6 +1505,12 @@ fn normalize_tag(tag: &str) -> String {
     for (name, value) in xml::attributes(tag) {
         out.push(' ');
         out.push_str(name);
+        if preserve_values {
+            let start = value.as_ptr() as usize - tag.as_ptr() as usize;
+            out.push('=');
+            out.push_str(&tag[start - 1..start + value.len() + 1]);
+            continue;
+        }
         out.push_str("=\"");
         if value.contains('"') {
             xml::escape_into(&mut out, &xml::unescape(value));

@@ -72,7 +72,7 @@ fn patch(
             format!("{}{child}{}", open_form(&tag), end_tag(&tag))
         };
     }
-    let tag = super::apply_attributes(old.to_owned(), p, attrs);
+    let tag = super::apply_attributes(super::compact_tag(old, true), p, attrs);
     super::page::replace(
         source,
         edits,
@@ -349,7 +349,7 @@ impl BodyEdits {
             || !insert.is_empty()
             || (!edits.is_empty() && !p.is_bound(Ns::Fo))
         {
-            let mut tag = super::apply_attributes(tag, p, &attrs);
+            let mut tag = super::apply_attributes(super::compact_tag(&tag, true), p, &attrs);
             layout::bind(&mut tag, p, &[Ns::Style, Ns::Fo, Ns::Text]);
             super::page::replace(
                 source,
