@@ -1,0 +1,75 @@
+//! The levels that a numbering instance replaces as a whole
+//! (`w:lvlOverride/w:lvl`), and what a level holds beside its settings.
+
+use std::sync::Arc;
+
+use super::{Catalog, LEVEL_ORDER, Lvl};
+use crate::error::Result;
+use crate::part_scan::qualified;
+
+impl Catalog {
+    /// The levels that numbering instance `num_id` states itself in place of
+    /// those of its definition, as a catalog with one definition, or `None`
+    /// when it replaces no level.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use litchi_docx::numbering::catalog::Catalog;
+    ///
+    /// let xml = br#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="0"/><w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="2"><w:lvl w:ilvl="2"><w:numFmt w:val="upperRoman"/></w:lvl></w:lvlOverride></w:num></w:numbering>"#;
+    /// let catalog = Catalog::from_xml(Arc::new(xml.to_vec()))?;
+    /// let replaced = catalog.replaced_levels(1)?.unwrap();
+    /// let level = replaced.abstract_nums()[0].level(2).unwrap();
+    /// assert_eq!(level.format(), Some("upperRoman"));
+    /// # Ok::<(), litchi_docx::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a replaced level that cannot be read.
+    pub fn replaced_levels(&self, num_id: u32) -> Result<Option<Self>> {
+        let Some(num) = self.num(num_id) else {
+            return Ok(None);
+        };
+        let mut levels = Vec::new();
+        for change in self.tree.children(num.element) {
+            if self.tree.elements[change].is(b"lvlOverride")
+                && let Some(level) = self.tree.child(change, b"lvl")
+            {
+                let level = &self.tree.elements[level];
+                levels.extend_from_slice(&self.xml[level.start..level.end]);
+            }
+        }
+        if levels.is_empty() {
+            return Ok(None);
+        }
+        let root = self.tree.root()?;
+        let definition = qualified(&root.prefix, "abstractNum");
+        let id = qualified(&root.prefix, "abstractNumId");
+        let mut xml = self.xml[root.start..root.tag_end].to_vec();
+        xml.extend_from_slice(format!(r#"<{definition} {id}="0">"#).as_bytes());
+        xml.append(&mut levels);
+        let numbering = qualified(&root.prefix, "numbering");
+        xml.extend_from_slice(format!("</{definition}></{numbering}>").as_bytes());
+        Self::from_xml(Arc::new(xml)).map(Some)
+    }
+
+    /// The first element of `level` that its getters and property readers do
+    /// not cover, such as a picture bullet.
+    #[must_use]
+    pub fn other_level_content(&self, level: &Lvl) -> Option<&'static str> {
+        self.tree.children(level.element).find_map(|child| {
+            let child = &self.tree.elements[child];
+            if LEVEL_ORDER.iter().any(|name| {
+                child.is(name.as_bytes()) && !matches!(*name, "lvlPicBulletId" | "legacy")
+            }) {
+                return None;
+            }
+            Some(match () {
+                () if child.is(b"lvlPicBulletId") => "lvlPicBulletId",
+                () if child.is(b"legacy") => "legacy",
+                () => "lvl",
+            })
+        })
+    }
+}

@@ -163,6 +163,8 @@ pub(crate) mod write;
 pub(crate) use children::Children;
 pub(crate) use nav::Nav;
 pub use node::Node;
+pub(crate) use parts::replay;
+pub(crate) use parts::write::lists::ListAdd;
 pub(crate) use props::Props;
 pub use spec::Kind;
 pub(crate) use spec::SPEC;

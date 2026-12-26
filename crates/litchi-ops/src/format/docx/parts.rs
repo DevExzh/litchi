@@ -35,6 +35,7 @@ use crate::path::navigate::{KindSet, Lookup, Resolved, Select};
 use crate::registry::{Access, Constraint, Entry};
 use crate::value::{Tokens, ValueType};
 
+pub(crate) mod replay;
 pub(super) mod write;
 
 // ---------------------------------------------------------------------------

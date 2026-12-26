@@ -405,6 +405,8 @@ struct Out {
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
+    #[cfg(feature = "docx")]
+    docx_lists: docx::Lists,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -481,6 +483,8 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
             docx_breaks: docx::Breaks::default(),
+            #[cfg(feature = "docx")]
+            docx_lists: docx::Lists::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -853,6 +857,12 @@ impl Out {
                 },
             };
             #[cfg(feature = "docx")]
+            let value = if self.format == FileFormat::Docx && key == "numId" {
+                self.docx_lists.number(value)
+            } else {
+                value
+            };
+            #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
                 if let Node::Docx(docx) = node
                     && !docx.replays_effect(key, &mut effects)?
@@ -1125,6 +1135,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
+            #[cfg(feature = "docx")]
+            if let (Node::Docx(node), File::Docx(blank)) = (&child, &blank) {
+                out.docx_lists.keep(node, blank)?;
+            }
         }
     }
     for child in children(root) {
@@ -1237,8 +1251,6 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .element(ElementKind::Paragraph)
         .and_then(|paragraph| paragraph.property(crate::Key::wire("styleId")))
         .is_some_and(|property| property.add() || property.set());
-    // List numbering refers to native numbering-instance ids the created
-    // document does not share; `numbering_warning` reports it.
     if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
@@ -1254,15 +1266,8 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         ];
     }
     if has_id {
-        &[
-            "text",
-            "style",
-            "styleName",
-            "numId",
-            "numLevel",
-            "listStyle",
-            "start",
-        ]
+        // `numId` and `numLevel` carry the list of a paragraph.
+        &["text", "style", "styleName", "listStyle", "start"]
     } else {
         &[
             "text",
@@ -1632,7 +1637,7 @@ fn paragraph(
     let first = out.items.len();
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
-    // and set. The numbering check already visits every property in it.
+    // and set.
     let mut plain_docx = out.format == FileFormat::Docx;
     let numbered = match node {
         #[cfg(feature = "rtf")]
@@ -1653,10 +1658,10 @@ fn paragraph(
             }
             false
         },
-        _ => node.view().format()?.any(|prop| {
-            plain_docx = false;
-            matches!(prop.key(), "numId" | "listStyle" | "start")
-        }),
+        _ => {
+            plain_docx = plain_docx && node.view().format()?.next().is_none();
+            false
+        },
     };
     if numbered {
         out.warnings.push(Error::new(
