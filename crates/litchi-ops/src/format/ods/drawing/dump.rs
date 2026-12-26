@@ -1,0 +1,207 @@
+//! Emit pictures after the cells and layout, charging both snapshots of
+//! each independent picture edit. Never put a local file path in a dump.
+use crate::{
+    Key, Props,
+    format::ods::{
+        Node, Ods,
+        features::{self, Data},
+        spec::Kind,
+    },
+};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use litchi_odf_common::media::authoring::Format;
+use litchi_ods::document::Resource;
+
+#[derive(Default)]
+pub(crate) struct Pictures {
+    sheets: Vec<(Ods, usize, usize)>,
+    members: Vec<(Resource, String)>,
+}
+
+impl Pictures {
+    pub(crate) fn collect(&mut self, node: &Node<'_>, index: usize) {
+        let file = node.file();
+        if let Some(layout) = file.layout_index() {
+            let (count, _) = layout.drawing_counts(index - 1);
+            if count != 0 {
+                self.sheets.push((file.clone(), index, count));
+            }
+        }
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sheets.is_empty()
+    }
+
+    #[cold]
+    pub(crate) fn emit(
+        mut self,
+        mut slots: usize,
+        mut remaining: usize,
+        mut bytes: usize,
+        send: &mut dyn FnMut(usize, Option<Props<'static>>),
+    ) {
+        for (file, sheet, count) in std::mem::take(&mut self.sheets) {
+            // Bound all repeated parsing and publication by the same replay budget.
+            let xml = file.format_xml().map_or(usize::MAX, str::len);
+            let cost = bytes.max(xml).saturating_mul(count).saturating_mul(2);
+            if cost > remaining || count > slots {
+                send(sheet, None);
+                continue;
+            }
+            remaining -= cost;
+            let Ok(frames) = features::list(&file, (sheet - 1) as u32, Kind::Picture) else {
+                send(sheet, None);
+                continue;
+            };
+            let mut skip = frames.len() != count;
+            let mut names = std::collections::HashSet::new();
+            for feature in &frames {
+                let Data::Drawing(frame) = &feature.data else {
+                    continue;
+                };
+                let d = &frame.drawing;
+                let Some(name) = d
+                    .name
+                    .as_deref()
+                    .filter(|s| !s.is_empty() && names.insert(*s))
+                else {
+                    skip = true;
+                    continue;
+                };
+                let text = name.len()
+                    + d.title.as_ref().map_or(0, String::len)
+                    + d.description.as_ref().map_or(0, String::len);
+                let mut props = Props::new();
+                if text > 65536 || !frame.usable() || slots == 0 {
+                    skip = true;
+                    continue;
+                }
+                for (i, key) in feature.table().iter().enumerate() {
+                    if key.access.add
+                        && !matches!(
+                            key.name,
+                            "src" | "cropBottom" | "cropLeft" | "cropRight" | "cropTop"
+                        )
+                        && let Some(v) = feature.value(i)
+                    {
+                        let value = v.to_string();
+                        if key.name == "shadow"
+                            && value != "none"
+                            && !value.strip_prefix('#').is_some_and(|s| {
+                                s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())
+                            })
+                        {
+                            skip = true;
+                            continue;
+                        }
+                        props.push(Key::wire(key.name), value);
+                    }
+                }
+                let Some(path) = d.image.as_deref() else {
+                    skip = true;
+                    continue;
+                };
+                let path = path.strip_prefix("./").unwrap_or(path);
+                let Some(n) = frame.image.size.and_then(|v| usize::try_from(v).ok()) else {
+                    skip = true;
+                    continue;
+                };
+                let growth = 4096
+                    + text * 6
+                    + if self.members.iter().any(|(r, _)| r.path() == path) {
+                        0
+                    } else {
+                        n.min(4 * 1024 * 1024)
+                    };
+                let cost = bytes.saturating_add(growth).saturating_mul(2);
+                if n > 3 * 1024 * 1024 - 8192 || cost > remaining {
+                    skip = true;
+                    continue;
+                }
+                let Some(src) = self.source(&file, path) else {
+                    skip = true;
+                    continue;
+                };
+                props.push(Key::wire("src"), src);
+                remaining -= cost;
+                slots -= 1;
+                bytes += growth;
+                send(sheet, Some(props));
+            }
+            if skip {
+                send(sheet, None);
+            }
+        }
+    }
+
+    fn source(&mut self, file: &Ods, path: &str) -> Option<String> {
+        if let Some((_, cid)) = self.members.iter().find(|(r, _)| r.path() == path) {
+            return Some(cid.clone());
+        }
+        let image = file
+            .materialized()
+            .ok()?
+            .resource(path.strip_prefix("./").unwrap_or(path))
+            .ok()??;
+        let format = Format::sniff(image.as_bytes())?;
+        if let Some((_, cid)) = self
+            .members
+            .iter()
+            .find(|(r, _)| r.as_bytes() == image.as_bytes())
+        {
+            return Some(cid.clone());
+        }
+        let mut data = format!("data:{};base64,", format.media_type());
+        STANDARD.encode_string(image.as_bytes(), &mut data);
+        let n = self
+            .members
+            .iter()
+            .filter(|(r, _)| Format::sniff(r.as_bytes()) == Some(format))
+            .count()
+            + 1;
+        self.members.push((
+            image,
+            format!("cid:Pictures/image{n}.{}", format.extension()),
+        ));
+        Some(data)
+    }
+}
+
+impl super::Frame {
+    fn usable(&self) -> bool {
+        let d = &self.drawing;
+        if d.frame
+            .iter()
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > 10_000.)
+        {
+            return false;
+        }
+        if let Some((r, c)) = d.cell
+            && let Some((end, right)) = d.end_cell
+            && (end <= r || right <= c)
+        {
+            return false;
+        }
+        if d.frame[2..].iter().any(|v| v.is_none_or(|n| n < 0.001))
+            || (d.cell.is_none() && d.frame[..2].contains(&None))
+        {
+            return false;
+        }
+        if self.image.crop.is_some_and(|[l, t, r, b]| {
+            l + r >= 100. || t + b >= 100. || [l, t, r, b].iter().any(|v| v.abs() > 100.)
+        }) {
+            return false;
+        }
+        !self.format.iter().any(|(k, v)| match k {
+            super::A::Transform => self.image.rotation.is_none(),
+            super::A::Clip => self.image.crop.is_none(),
+            super::A::Link => true,
+            super::A::Brightness | super::A::Contrast => !v
+                .trim_end_matches('%')
+                .parse::<f64>()
+                .is_ok_and(|v| (-100.0..=100.0).contains(&v)),
+            _ => false,
+        })
+    }
+}

@@ -8,10 +8,12 @@ use crate::{Key, format::ods::Node, transaction::SemanticLimits};
 pub(super) struct Layout {
     pending: Vec<(usize, Props<'static>)>,
     xml_bytes: usize,
+    pictures: crate::format::ods::Pictures,
 }
 
 impl Layout {
     pub(super) fn collect(&mut self, out: &mut Out, node: &Node<'_>, index: usize) {
+        self.pictures.collect(node, index);
         let mut skipped = false;
         let mut omitted_filter = false;
         if let Some(props) = node.dump_bands(&mut skipped, &mut omitted_filter, &mut self.xml_bytes)
@@ -28,7 +30,7 @@ impl Layout {
     }
 
     pub(super) fn finish(self, out: &mut Out, sheets: usize) {
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && self.pictures.is_empty() {
             return;
         }
         let limits = SemanticLimits::default();
@@ -63,5 +65,21 @@ impl Layout {
                 out.set(&format!("/sheet[{sheet}]"), props);
             }
         }
+        let remaining = limits
+            .max_snapshot_bytes()
+            .saturating_sub(bytes.saturating_mul(snapshots).saturating_mul(2));
+        let slots = limits.max_operations().saturating_sub(out.items.len() + 1);
+        self.pictures
+            .emit(slots, remaining, bytes, &mut |sheet, props| match props {
+                Some(props) => out.add(
+                    &format!("/sheet[{sheet}]"),
+                    crate::ElementKind::Picture,
+                    props,
+                ),
+                None => out.skip_sheet_format(
+                    sheet,
+                    "unreplayable ODS pictures or pictures beyond replay limits",
+                ),
+            });
     }
 }

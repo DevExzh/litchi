@@ -1,5 +1,6 @@
 //! Spreadsheet drawing formatting in the XLSX property vocabulary.
 
+mod dump;
 mod picture;
 use super::feature_write::{Arg, invalid, rgb};
 use super::features::{PictureKey, ShapeKey};
@@ -8,6 +9,7 @@ use crate::{
     node::Value,
     value::{Color, ColorContext, DotNetDouble, Length, LengthContext},
 };
+pub(crate) use dump::Pictures;
 use litchi_ods::advanced::sheet_features::drawing::{Attr as A, Format};
 pub(super) use picture::{Effects, Image};
 use std::borrow::Cow;

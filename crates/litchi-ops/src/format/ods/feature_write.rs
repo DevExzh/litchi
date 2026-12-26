@@ -670,6 +670,17 @@ fn read_source(src: &str) -> Result<Vec<u8>> {
 }
 
 fn resource(file: &Ods, src: &str) -> Result<Resource> {
+    if let Some(path) = src
+        .strip_prefix("cid:")
+        .filter(|p| p.starts_with("Pictures/"))
+    {
+        return file
+            .materialized()?
+            .resource(path)
+            .map_err(native)?
+            .filter(|r| litchi_odf_common::media::authoring::Format::sniff(r.as_bytes()).is_some())
+            .ok_or_else(|| invalid("src", "missing embedded picture"));
+    }
     let bytes = read_source(src)?;
     let format = litchi_odf_common::media::authoring::Format::sniff(&bytes).ok_or_else(|| {
         error(

@@ -6,6 +6,8 @@
 
 #[path = "ods_features/drawing.rs"]
 mod drawing;
+#[path = "ods_features/picture_dump.rs"]
+mod picture_dump;
 #[path = "ods_features/wrapped_comments.rs"]
 mod wrapped_comments;
 

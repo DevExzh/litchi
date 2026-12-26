@@ -336,7 +336,7 @@ impl<'f> Node<'f> {
         let drawings = self
             .file
             .layout_index()
-            .is_some_and(|idx| idx.has_drawings(self.sheet_position() as usize));
+            .is_some_and(|idx| idx.drawing_counts(self.sheet_position() as usize).1);
         Ok(match (self.dump_omits_layout()?, features, drawings) {
             (true, true, true) => {
                 Some("ODS row and column layout, links, merged spans and drawings")
