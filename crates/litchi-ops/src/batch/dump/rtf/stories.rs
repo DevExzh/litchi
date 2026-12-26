@@ -35,7 +35,8 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Re
             continue;
         };
         if out.items.len() >= max {
-            return Ok(omitted(out));
+            omitted(out);
+            return Ok(());
         }
         let kind = usize::from(!is_header(default));
         counts[kind] += 1;
