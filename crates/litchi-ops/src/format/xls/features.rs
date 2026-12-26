@@ -20,7 +20,7 @@ mod summaries;
 pub(super) use super::series::PROPS as SERIES;
 pub(super) use summaries::{MERGE, TABLE};
 pub(super) mod pivots;
-pub(super) use crate::format::workbook::pivot::BINARY as PIVOT;
+pub(super) use crate::format::workbook::pivot::XLS as PIVOT;
 
 use std::borrow::Cow;
 use std::sync::Arc;

@@ -20,7 +20,18 @@ pub(crate) fn sparkline_type(kind: litchi_sheet::sparkline::SparklineType) -> &'
 
 pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 #[cfg(feature = "xlsb")]
-pub(crate) const PIVOT: &[PropSpec] = pivot::BINARY.split_at(32).0;
+pub(crate) static PIVOT: &[PropSpec] = &{
+    // XLSB creation uses the XLSX property table. Existing reports remain read-only.
+    let mut props = [pivot::PROPS[0]; pivot::PROPS.len()];
+    let mut i = 0;
+    while i < props.len() {
+        let p = &pivot::PROPS[i];
+        props[i] = *p;
+        props[i].access.set = false;
+        i += 1;
+    }
+    props
+};
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),

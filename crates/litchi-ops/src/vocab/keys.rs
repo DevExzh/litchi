@@ -45,7 +45,7 @@ pub const ADVANCE_CLICK: PropKey<bool> = PropKey::new("advanceClick");
 /// `advanceTime` (int): slide in odp, ppt, pptx.
 pub const ADVANCE_TIME: PropKey<i64> = PropKey::new("advanceTime");
 
-/// `aggregate` (string): pivottable in xlsx.
+/// `aggregate` (string): pivottable in xlsb, xlsx.
 pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
 /// `alias` (string): sdt in docx.
@@ -564,7 +564,7 @@ pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 /// `defaultFont` (string, read only): presentation in pptx.
 pub const DEFAULT_FONT: PropKey<Text> = PropKey::new("defaultFont");
 
-/// `defaultSubtotal` (bool): pivottable in xlsx.
+/// `defaultSubtotal` (bool): pivottable in xlsb, xlsx.
 pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
 /// `defaultTabStop` (string): document in doc, docx.
@@ -1488,7 +1488,7 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
-/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsx.
+/// `position` (length | string): legend, paragraph, pivottable, run in doc, docx, odc, xlsb, xlsx.
 pub const POSITION: PropKey<Length> = PropKey::new("position");
 
 /// `poster` (string): audio, media, video in pptx.
@@ -1812,7 +1812,7 @@ pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 /// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
 pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
 
-/// `showDrill` (bool): pivottable in xlsx.
+/// `showDrill` (bool): pivottable in xlsb, xlsx.
 pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
 /// `showDropDown` (bool): dataValidation in xlsb, xlsx.
@@ -8371,7 +8371,7 @@ pub mod pivottable {
     use super::*;
 
     /// `aggregate` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const AGGREGATE: PropKey<Text> = PropKey::new("aggregate");
 
     /// `axisAsDataField` (bool, read only), scoped to the `pivottable` element.
@@ -8431,7 +8431,7 @@ pub mod pivottable {
     pub const DATA_ON_ROWS: PropKey<bool> = PropKey::new("dataOnRows");
 
     /// `defaultSubtotal` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DEFAULT_SUBTOTAL: PropKey<bool> = PropKey::new("defaultSubtotal");
 
     /// `fieldCount` (int, read only), scoped to the `pivottable` element.
@@ -8463,7 +8463,7 @@ pub mod pivottable {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `position` (string), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const POSITION: PropKey<Text> = PropKey::new("position");
 
     /// `ref` (string, read only), scoped to the `pivottable` element.
@@ -8495,7 +8495,7 @@ pub mod pivottable {
     pub const SHOW_COL_STRIPES: PropKey<bool> = PropKey::new("showColStripes");
 
     /// `showDrill` (bool), scoped to the `pivottable` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const SHOW_DRILL: PropKey<bool> = PropKey::new("showDrill");
 
     /// `showLastColumn` (bool), scoped to the `pivottable` element.

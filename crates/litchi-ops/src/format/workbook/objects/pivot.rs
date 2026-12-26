@@ -1,4 +1,7 @@
 //! The property vocabulary and read projection of worksheet pivots.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+#[path = "pivot/request.rs"]
+pub(crate) mod request;
 use crate::node::{Value, spec::PropSpec};
 use crate::value::{
     Tokens,
@@ -109,10 +112,10 @@ pub(crate) static PROPS: &[PropSpec] = &[
     write("showDrill", Bool, false),
 ];
 
-// Both binary readers project the same read-only prefix. BIFF8 also
-// exposes the original cache and source properties at the end.
-#[cfg(any(feature = "xls", feature = "xlsb"))]
-pub(crate) static BINARY: &[PropSpec] = &{
+// BIFF8 exposes the read-only report keys followed by the original
+// cache and source properties.
+#[cfg(feature = "xls")]
+pub(crate) static XLS: &[PropSpec] = &{
     let mut props = [PROPS[0]; 39];
     let mut i = 0;
     while i < 32 {
