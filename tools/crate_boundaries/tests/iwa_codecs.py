@@ -30,6 +30,79 @@ class IwaCodecBoundaryTests(unittest.TestCase):
         failures = audit(self.root)
         self.assertTrue(any(reason in msg for msg in failures), failures)
 
+    def test_numbers_names_facade_rejects_grouped_metadata_reexport(self):
+        library = self.root / numbers.NUMBERS_NAMES_EXPORT_SOURCES[0]
+        library.parent.mkdir(parents=True)
+        library.write_text(
+            "pub use litchi_iwa_codecs::{package::media::DecodeOptions, "
+            "package::metadata::Batch};\n",
+            encoding="utf-8",
+        )
+        failures = numbers.audit_numbers_names_facade_source_topology(self.root)
+        self.assertTrue(
+            any("package-metadata codec type Batch" in msg for msg in failures), failures
+        )
+
+    def test_numbers_names_facade_tracks_only_the_metadata_module_alias(self):
+        library = self.root / numbers.NUMBERS_NAMES_EXPORT_SOURCES[0]
+        library.parent.mkdir(parents=True)
+        library.write_text(
+            "use litchi_iwa_codecs::{package::{metadata as registry, media as sibling}};\n"
+            "pub use metadata::Document;\n",
+            encoding="utf-8",
+        )
+        self.assert_rejected(
+            numbers.audit_numbers_names_facade_source_topology,
+            numbers.NUMBERS_NAMES_EXPORT_SOURCES[0],
+            "pub use registry::Batch;",
+            "package-metadata codec type Batch",
+        )
+
+    def test_numbers_names_publication_accepts_grouped_metadata_imports(self):
+        owner = self.root / numbers.NUMBERS_NAMES_PACKAGE_SOURCE
+        owner.parent.mkdir(parents=True)
+        for item, call in [
+            ("rewrite_package_metadata_save_tokens", "rewrite_package_metadata_save_tokens"),
+            ("rewrite_package_metadata_save_tokens as save", "save"),
+            ("self as registry", "registry::rewrite_package_metadata_save_tokens"),
+        ]:
+            with self.subTest(item=item):
+                owner.write_text(
+                    "use litchi_iwa_codecs::{\n"
+                    "    numbers::names as numbers_names_codec,\n"
+                    f"    package::metadata::{{SaveTokenBatch, {item}}},\n"
+                    "};\n"
+                    f"fn rewrite_names() {{ {call}(source, batch, options); }}\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    numbers.audit_numbers_names_save_token_publication_source_topology(self.root),
+                    [],
+                )
+
+    def test_numbers_names_metadata_alias_does_not_bind_the_original_name(self):
+        owner = self.root / numbers.NUMBERS_NAMES_PACKAGE_SOURCE
+        owner.parent.mkdir(parents=True)
+        owner.write_text(
+            "use litchi_iwa_codecs::package::metadata as registry;\n"
+            "fn rewrite_names() { metadata::rewrite_package_metadata_save_tokens(); }\n",
+            encoding="utf-8",
+        )
+        failures = numbers.audit_numbers_names_save_token_publication_source_topology(self.root)
+        self.assertTrue(any("does not call" in msg for msg in failures), failures)
+
+    def test_numbers_names_publication_does_not_borrow_another_files_import(self):
+        owner = self.root / numbers.NUMBERS_NAMES_PACKAGE_SOURCE
+        helper = self.root / numbers.NUMBERS_NAMES_PUBLICATION_HELPER_ROOT / "other.rs"
+        helper.parent.mkdir(parents=True)
+        helper.write_text("use litchi_iwa_codecs::package::metadata;\n", encoding="utf-8")
+        owner.write_text(
+            "fn rewrite_names() { metadata::rewrite_package_metadata_save_tokens(); }\n",
+            encoding="utf-8",
+        )
+        failures = numbers.audit_numbers_names_save_token_publication_source_topology(self.root)
+        self.assertTrue(any("does not call" in msg for msg in failures), failures)
+
     def test_numbers_merge_reader_rejects_codec_import(self):
         copy_numbers_table_merge_reader_fixture(self.root)
         self.assert_rejected(

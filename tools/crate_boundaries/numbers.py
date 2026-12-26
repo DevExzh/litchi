@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE, check_cell_projection
 from .codec_source import iwa_codec_source
+from .metadata_imports import MetadataImports
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -22,7 +23,6 @@ from .common import (
     IWA_TABLE_CELL_FORMAT_ENGINE_SOURCES,
     IWA_TABLE_MERGE_FORMULA_CODEC_MODULE,
     IWA_TABLE_MERGE_TRANSACTION_SPECS,
-    Iterable,
     NUMBERS_CHART_ARRANGEMENT_OWNER_SOURCE,
     NUMBERS_CHART_ARRANGEMENT_PACKAGE_MODULE,
     NUMBERS_EXTRACTOR_SOURCE,
@@ -4874,20 +4874,6 @@ NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS = (
         re.compile(r"(?<![A-Za-z0-9_#])(?:prost|prost_types)\b"),
     ),
 )
-NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT = re.compile(
-    r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package[ \t\r\n]*::[ \t\r\n]*"
-    r"metadata\b(?P<tail>[^;]*);",
-    re.MULTILINE,
-)
-NUMBERS_NAMES_SAVE_TOKEN_IWA_USE = re.compile(
-    r"^[ \t]*(?:pub[ \t\r\n]+)?use[ \t\r\n]+"
-    r"litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package[ \t\r\n]*::[ \t\r\n]*(?P<path>[^;]+);",
-    re.MULTILINE,
-)
-NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS = re.compile(
-    r"\bas[ \t\r\n]+(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b"
-)
 NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_NORMAL_DEPENDENCIES = frozenset(
     {"prost", "prost-types"}
 )
@@ -5287,28 +5273,6 @@ def _numbers_names_public_leak(identifier: str) -> str | None:
     ):
         return "physical package name"
     return None
-
-
-def _numbers_names_codec_aliases(source: str) -> frozenset[str]:
-    """Return local aliases that import the hidden metadata codec module."""
-
-    aliases: set[str] = set()
-    masked_source = _mask_rust_non_code(source)
-    for import_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
-        imported_path = import_match.group("path")
-        if "metadata" not in imported_path:
-            continue
-        alias_match = re.search(
-            r"\bmetadata[ \t\r\n]+as[ \t\r\n]+"
-            r"(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b",
-            imported_path,
-        )
-        aliases.add(
-            alias_match.group("alias")
-            if alias_match is not None
-            else "metadata"
-        )
-    return frozenset(aliases)
 
 
 def _numbers_names_owner_declaration(declaration: str) -> bool:
@@ -5884,8 +5848,8 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
     for path in sorted(dedicated_sources | export_sources):
         dedicated_source = path in dedicated_sources
         source = path.read_text(encoding="utf-8")
-        codec_aliases = _numbers_names_codec_aliases(source)
         masked_source = _mask_rust_non_code(source)
+        codec_imports = MetadataImports(masked_source)
         public_codec_module = re.compile(
             r"^[ \t]*pub(?:[ \t\r\n]*\([^()]*\))?[ \t\r\n]+"
             r"mod[ \t\r\n]+(?:r#)?package_metadata_codec\b",
@@ -5913,25 +5877,7 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
             public_declaration,
             complete_source_scope,
         ) in declarations:
-            codec_reexport = False
-            if public_declaration:
-                codec_reexport = bool(
-                    re.search(
-                        r"(?<![A-Za-z0-9_:#.])litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package"
-                        r"[ \t\r\n]*::[ \t\r\n]*metadata\b",
-                        declaration,
-                    )
-                )
-                if not codec_reexport:
-                    for alias in codec_aliases:
-                        if re.search(
-                            rf"(?<![A-Za-z0-9_:#.])(?:r#)?"
-                            rf"{re.escape(alias)}"
-                            r"(?:[ \t\r\n]*::|[ \t\r\n]*[,;])",
-                            declaration,
-                        ):
-                            codec_reexport = True
-                            break
+            codec_reexport = public_declaration and codec_imports.exposes(declaration)
             if codec_reexport:
                 violations.append(
                     "focused litchi-numbers names public API exposes "
@@ -15718,117 +15664,6 @@ def _numbers_names_publication_source_paths(root: Path) -> tuple[Path, ...]:
     return tuple(sorted(paths))
 
 
-def _numbers_names_save_token_call_patterns(
-    production_sources: Iterable[tuple[Path, str]],
-) -> tuple[re.Pattern[str], ...]:
-    """Build canonical save-token call patterns from production imports.
-
-    A publication route may import the hidden codec module or the one function
-    directly.  The import must originate in ``litchi_iwa_codecs::package``; accepting an
-    arbitrary local module called ``metadata`` would let a legacy
-    host adapter satisfy the ratchet by name alone.
-    """
-
-    patterns: list[re.Pattern[str]] = [
-        re.compile(
-            r"(?<![A-Za-z0-9_:#.])litchi_iwa_codecs[ \t\r\n]*::[ \t\r\n]*package"
-            r"[ \t\r\n]*::[ \t\r\n]*metadata"
-            r"[ \t\r\n]*::[ \t\r\n]*"
-            + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-            + r"[ \t\r\n]*\("
-        )
-    ]
-    module_aliases: set[str] = set()
-    bare_function_aliases: set[str] = set()
-    bare_function_imported = False
-    for _path, source in production_sources:
-        masked_source = _mask_rust_non_code(source)
-        # Also accept grouped imports such as
-        # ``use litchi_iwa_codecs::package::{metadata, ...};``.  The
-        # direct-module regex below intentionally stays narrow for the common
-        # path form, while this pass handles Rust's brace import grammar.
-        for use_match in NUMBERS_NAMES_SAVE_TOKEN_IWA_USE.finditer(masked_source):
-            imported_path = use_match.group("path")
-            module_match = re.search(
-                r"(?<![A-Za-z0-9_])metadata\b"
-                r"(?P<suffix>[ \t\r\n]*(?:::|as)[^,}]*)?",
-                imported_path,
-            )
-            if module_match is None:
-                continue
-            suffix = module_match.group("suffix") or ""
-            alias_match = re.search(
-                r"\bas[ \t\r\n]+(?:r#)?(?P<alias>[A-Za-z_][A-Za-z0-9_]*)\b",
-                suffix,
-            )
-            if alias_match is not None and "{" not in suffix:
-                module_aliases.add(alias_match.group("alias"))
-            if "::" not in suffix:
-                module_aliases.add("metadata")
-            if NUMBERS_NAMES_SAVE_TOKEN_REWRITE in imported_path:
-                bare_function_imported = True
-        for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
-            masked_source
-        ):
-            tail = import_match.group("tail")
-            alias_match = NUMBERS_NAMES_SAVE_TOKEN_MODULE_ALIAS.search(tail)
-            if alias_match is not None and "{" not in tail:
-                module_aliases.add(alias_match.group("alias"))
-            if re.search(
-                rf"(?:^|[{{, \t\r\n:])(?:r#)?"
-                rf"{re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)}"
-                rf"(?:[ \t\r\n]+as[ \t\r\n]+(?P<alias>[A-Za-z_][A-Za-z0-9_]*))?"
-                rf"(?=[}},; \t\r\n]|$)",
-                tail,
-            ) is not None:
-                function_match = re.search(
-                    rf"(?:r#)?{re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)}"
-                    rf"(?:[ \t\r\n]+as[ \t\r\n]+"
-                    rf"(?P<alias>[A-Za-z_][A-Za-z0-9_]*))?",
-                    tail,
-                )
-                if function_match is not None:
-                    bare_function_imported = True
-                    if function_match.group("alias"):
-                        bare_function_aliases.add(function_match.group("alias"))
-            if "*" in tail:
-                bare_function_imported = True
-        # ``use ...::metadata;`` has no ``as`` clause and is
-        # consequently handled explicitly above rather than by the alias regex.
-        for import_match in NUMBERS_NAMES_SAVE_TOKEN_MODULE_IMPORT.finditer(
-            masked_source
-        ):
-            tail = import_match.group("tail").strip()
-            if tail in {"", "as metadata"}:
-                module_aliases.add("metadata")
-
-    for alias in sorted(module_aliases):
-        patterns.append(
-            re.compile(
-                rf"(?<![A-Za-z0-9_:#.]){re.escape(alias)}"
-                rf"[ \t\r\n]*::[ \t\r\n]*"
-                + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-                + r"[ \t\r\n]*\("
-            )
-        )
-    if bare_function_imported:
-        patterns.append(
-            re.compile(
-                r"(?<![A-Za-z0-9_:#.])(?:r#)?"
-                + re.escape(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
-                + r"[ \t\r\n]*\("
-            )
-        )
-    for alias in sorted(bare_function_aliases):
-        patterns.append(
-            re.compile(
-                rf"(?<![A-Za-z0-9_:#.]){re.escape(alias)}"
-                r"[ \t\r\n]*\("
-            )
-        )
-    return tuple(patterns)
-
-
 def _numbers_names_normal_manifest_dependency_lines(
     manifest_path: Path,
 ) -> tuple[dict[str, int], bool]:
@@ -15915,13 +15750,14 @@ def audit_numbers_names_save_token_publication_source_topology(
     if not source_paths:
         return violations
 
-    production_sources: list[tuple[Path, str]] = []
+    route_patterns: dict[Path, re.Pattern[str]] = {}
     production_source_by_path: dict[Path, str] = {}
     functions: dict[str, list[tuple[Path, str, int]]] = {}
     for path in source_paths:
         raw_source = path.read_text(encoding="utf-8")
         production_source = _mask_rust_cfg_test_items(raw_source)
-        production_sources.append((path, production_source))
+        imports = MetadataImports(_mask_rust_non_code(production_source))
+        route_patterns[path] = imports.call_pattern(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
         production_source_by_path[path] = production_source
         for name, (body, body_offset) in _rust_top_level_function_bodies(
             production_source
@@ -15937,7 +15773,6 @@ def audit_numbers_names_save_token_publication_source_topology(
         )
         return sorted(set(violations))
 
-    route_patterns = _numbers_names_save_token_call_patterns(production_sources)
     reachable: list[tuple[str, Path, str, int]] = []
     pending = [(NUMBERS_NAMES_PUBLICATION_FUNCTION, *record) for record in rewrite_records]
     visited: set[tuple[str, Path]] = set()
@@ -15963,10 +15798,8 @@ def audit_numbers_names_save_token_publication_source_topology(
 
     route_found = False
     for current_name, path, body, body_offset in reachable:
-        for pattern in route_patterns:
-            if pattern.search(body) is not None:
-                route_found = True
-                break
+        if route_patterns[path].search(body) is not None:
+            route_found = True
         for label, pattern in NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS:
             for match in pattern.finditer(body):
                 source = production_source_by_path[path]
