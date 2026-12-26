@@ -117,9 +117,7 @@ impl Index {
                 .then_some(tag)
         };
         let style = tag(self.style, "default-style")?;
-        if !xml::attributes(style).any(|(k, v)| {
-            p.is(k.as_bytes(), Ns::Style, "family") && xml::unescape(v) == "paragraph"
-        }) {
+        if xml::attribute(style, &p, Ns::Style, "family").as_deref() != Some("paragraph") {
             return None;
         }
         let paragraph = if self.paragraph == 0 {
@@ -135,10 +133,7 @@ impl Index {
         if paragraph.contains("xmlns:") || text.contains("xmlns:") {
             return None;
         }
-        let attr = |ns, name| {
-            xml::attributes(paragraph)
-                .find_map(|(k, v)| p.is(k.as_bytes(), ns, name).then(|| xml::unescape(v)))
-        };
+        let attr = |ns, name| xml::attribute(paragraph, &p, ns, name);
         let mut properties = TextProperties::read(text, &p);
         let mut resolved = properties.resolved_faces();
         if resolved != [true; 3] {
@@ -152,16 +147,11 @@ impl Index {
         Some(Defaults {
             tags: [style, paragraph, text],
             tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
-            hyphenate: xml::attributes(text).find_map(|(k, v)| {
-                if !p.is(k.as_bytes(), Ns::Fo, "hyphenate") {
-                    return None;
-                }
-                match xml::unescape(v).as_ref() {
-                    "true" | "1" => Some(true),
-                    "false" | "0" => Some(false),
-                    _ => None,
-                }
-            }),
+            hyphenate: match xml::attribute(text, &p, Ns::Fo, "hyphenate").as_deref() {
+                Some("true" | "1") => Some(true),
+                Some("false" | "0") => Some(false),
+                _ => None,
+            },
             strict: match attr(Ns::Style, "line-break").as_deref() {
                 Some("strict") => Some(true),
                 Some("normal") => Some(false),

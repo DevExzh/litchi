@@ -3,6 +3,7 @@
 use super::{
     Body, BodyEdits, Ns, Result, invalid, layout, named, page, push_property, rewrite_tag,
 };
+use crate::body::properties::push_token;
 use crate::metadata::{Defaults, DefaultsUpdate};
 
 impl BodyEdits {
@@ -20,7 +21,9 @@ impl BodyEdits {
         update.paragraph.validate()?;
         let mut paragraph = update.paragraph.attributes();
         let mut text_attrs = update.text.attributes();
-        text_attrs.extend_from_slice(&update.slots);
+        for &(ns, key, ref v) in &update.slots {
+            push_token(&mut text_attrs, ns, key, v);
+        }
         let mut declarations = String::new();
         if !self.styles.shared
             && let Some(scripts) = &update.text.scripts
@@ -52,32 +55,25 @@ impl BodyEdits {
             }
         }
         if let Some(v) = update.hyphenate {
-            text_attrs.push((Ns::Fo, "hyphenate", v.to_string()));
+            push_token(
+                &mut text_attrs,
+                Ns::Fo,
+                "hyphenate",
+                if v { "true" } else { "false" },
+            );
         }
         if let Some(v) = update.tab_stop {
             super::super::properties::check_length(v, "default tab stop", false)?;
             paragraph.push((Ns::Style, "tab-stop-distance", v.to_string()));
         }
-        if let Some(v) = update.strict {
-            paragraph.push((
-                Ns::Style,
-                "line-break",
-                if v { "strict" } else { "normal" }.into(),
-            ));
-        }
-        if let Some(v) = update.hanging {
-            paragraph.push((
-                Ns::Style,
-                "punctuation-wrap",
-                if v { "hanging" } else { "simple" }.into(),
-            ));
-        }
-        if let Some(rtl) = update.rtl {
-            paragraph.push((
-                Ns::Style,
-                "writing-mode",
-                if rtl { "rl-tb" } else { "lr-tb" }.into(),
-            ));
+        for (flag, key, yes, no) in [
+            (update.strict, "line-break", "strict", "normal"),
+            (update.hanging, "punctuation-wrap", "hanging", "simple"),
+            (update.rtl, "writing-mode", "rl-tb", "lr-tb"),
+        ] {
+            if let Some(v) = flag {
+                push_token(&mut paragraph, Ns::Style, key, if v { yes } else { no });
+            }
         }
         if let Some(align) = update.paragraph.align
             // The root distinguishes logical start/end from physical left/right.

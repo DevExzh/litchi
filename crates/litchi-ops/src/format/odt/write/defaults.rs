@@ -82,8 +82,9 @@ fn equal_length(old: Option<Value<'_>>, new: Option<litchi_odf_common::value::Le
     let Ok(new) = Length::parse(&new.to_string()) else {
         return false;
     };
-    use crate::value::LengthStyle;
-    old == new || old.display(LengthStyle::Points) == new.display(LengthStyle::Points)
+    // All three fields are nonnegative and displayed to a hundredth of
+    // a point (127 EMU), rounded to the nearest display value.
+    (old.emu() + 63) / 127 == (new.emu() + 63) / 127
 }
 
 fn tab_stop(s: &str) -> Option<Length> {

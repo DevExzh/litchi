@@ -316,7 +316,7 @@ pub(crate) fn tag_name_local(name: &[u8]) -> &[u8] {
 
 /// The decoded value of `ns:local` in `tag`.
 #[inline(never)]
-pub(super) fn attribute<'a>(
+pub(crate) fn attribute<'a>(
     tag: &'a str,
     p: &Prefixes,
     ns: Ns,

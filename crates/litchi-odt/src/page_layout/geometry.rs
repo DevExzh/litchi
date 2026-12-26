@@ -1,6 +1,6 @@
 //! Geometry of the layout referenced by the first master page.
 
-use crate::body::xml::{self, Ns, Prefixes};
+use crate::body::xml::{self, Ns, Prefixes, attribute};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -335,13 +335,6 @@ impl Index {
             additional: self.layouts.len() > 1,
         })
     }
-}
-
-fn attribute<'a>(tag: &'a str, p: &Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag).find_map(|(key, value)| {
-        p.is(key.as_bytes(), ns, local)
-            .then(|| xml::unescape(value))
-    })
 }
 
 /// Page settings of the first master page in declaration order. All master
