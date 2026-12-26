@@ -248,3 +248,11 @@ fn invalid_or_misplaced_breaks_do_not_join_the_successful_prefix() {
     }
     assert!(batch.file().get("/section[6]").is_err());
 }
+
+#[test]
+fn body_section_predicates_do_not_expand_the_wildcard_view() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let query = "body:has(section)";
+    assert_eq!(paths(&doc, query), ["/body"]);
+    assert_eq!(paths(&doc, "body > *"), ["/body/p[1]"]);
+}
