@@ -554,8 +554,16 @@ fn table_dump_keeps_merges_on_existing_cell_edits() {
 
 pub(super) fn prepare(out: &mut Out, doc: &crate::format::docx::Docx, enabled: bool) -> Result<()> {
     if enabled {
-        match crate::format::docx::stories::Stories::read(doc, &mut |n| out.docx_lists.place(n)) {
+        let mut omitted = Vec::new();
+        match crate::format::docx::stories::Stories::read(
+            doc,
+            &mut |n| out.docx_lists.place(n),
+            &mut |name| omitted.push(name),
+        ) {
             Ok(stories) => {
+                for name in omitted {
+                    warn(out, format!("dump skipped DOCX {name}"));
+                }
                 out.docx_stories = stories;
                 return Ok(());
             },

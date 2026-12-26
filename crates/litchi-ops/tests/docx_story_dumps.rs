@@ -218,3 +218,20 @@ fn links_fields_bookmarks_and_controls_stay_in_reading_order() {
         assert_eq!(sequence(&copy), marks, "{path}");
     }
 }
+
+#[test]
+fn a_chart_does_not_cost_its_neighbouring_bookmark() {
+    let file = sample("poi/test-data/document/61745.docx");
+    let dump = file.dump().unwrap();
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("charts"))
+            .count(),
+        1
+    );
+    let copy = replay(&file);
+    let xml = String::from_utf8(parts(&copy, "word/document.xml").pop().unwrap()).unwrap();
+    assert!(xml.contains("<w:bookmarkStart"));
+    assert!(!xml.contains("<w:drawing"));
+}

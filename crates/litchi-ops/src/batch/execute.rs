@@ -488,6 +488,7 @@ impl File {
                         && let File::Docx(doc) = self
                     {
                         edit.flush_pending()?;
+                        edit.wire_item = Some(index);
                         let result =
                             docx::stories(doc, edit, &item).map_err(|error| error.with_item(index));
                         results.push(match result {

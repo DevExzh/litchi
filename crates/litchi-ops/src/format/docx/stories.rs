@@ -39,10 +39,24 @@ fn root(xml: &str) -> Result<String> {
     let name =
         litchi_ooxml_common::custom_xml::validate_payload(xml.as_bytes(), &Default::default())
             .map_err(|_| invalid())?;
-    if name.namespace != WORD {
+    if name.namespace != WORD
+        && name.namespace != "http://purl.oclc.org/ooxml/wordprocessingml/main"
+    {
         return Err(invalid());
     }
     Ok(name.local_name)
+}
+
+fn block_root(tag: &str) -> bool {
+    matches!(
+        tag,
+        "p" | "tbl"
+            | "sdt"
+            | "bookmarkStart"
+            | "bookmarkEnd"
+            | "commentRangeStart"
+            | "commentRangeEnd"
+    )
 }
 
 fn image_type(ext: &str) -> Option<&'static str> {
@@ -115,7 +129,7 @@ impl Docx {
                     let tag = root(value)?;
                     if key == "section" && tag == "sectPr" {
                         section = Some(value);
-                    } else if kind == "block" && matches!(tag.as_str(), "p" | "tbl" | "sdt") {
+                    } else if kind == "block" && block_root(&tag) {
                         blocks.push((id.parse::<usize>().map_err(|_| invalid())?, value));
                     } else {
                         return Err(invalid());

@@ -248,6 +248,12 @@ impl File {
                 }
             },
             (Plan::Document, _) => {
+                #[cfg(feature = "docx")]
+                if let File::Signed(signed) = self
+                    && let File::Docx(docx) = signed.file()
+                {
+                    docx::prepare(&mut out, docx, doc_marks)?;
+                }
                 document(&mut out, &root, format)?;
                 #[cfg(feature = "rtf")]
                 if let File::Rtf(rtf) = self {
@@ -1381,8 +1387,6 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     #[cfg(feature = "docx")]
     let mut warned_layout = false;
     #[cfg(feature = "docx")]
-    let mut fields = (out.format == FileFormat::Docx).then(|| memchr::memmem::Finder::new(b"fld"));
-    #[cfg(feature = "docx")]
     let mut warned_controls = false;
     for child in children(body) {
         let child = child?;
@@ -1393,21 +1397,6 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             && stories.take(block.position().get())
         {
             continue;
-        }
-        #[cfg(feature = "docx")]
-        if let Some(finder) = &fields
-            && let Some(native) = child.as_docx()
-            && let Some(block) = native.block()?
-            && finder.find_iter(block.xml_bytes()).any(|i| {
-                let bytes = block.xml_bytes();
-                i > 0
-                    && matches!(bytes[i - 1], b'<' | b':')
-                    && (bytes[i..].starts_with(b"fldSimple") || bytes[i..].starts_with(b"fldChar"))
-            })
-        {
-            fields = None;
-            out.warnings.push(Error::new(Code::UnsupportedElement,
-                "dump keeps the displayed text of DOCX fields where possible and omits their instructions"));
         }
         match child.kind() {
             ElementKind::Paragraph => {

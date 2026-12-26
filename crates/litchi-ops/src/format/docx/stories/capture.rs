@@ -8,7 +8,7 @@ use super::{
 use crate::{BatchItem, Key};
 use base64::Engine;
 use litchi_docx::BlockKind;
-use litchi_opc::Relationships;
+use litchi_opc::PreparedTopology;
 
 #[derive(Default)]
 pub(crate) struct Stories {
@@ -20,7 +20,7 @@ pub(crate) struct Stories {
     bytes: usize,
     media: HashMap<String, String>,
     references: HashSet<String>,
-    resources: HashSet<String>,
+    resources: Vec<String>,
     pub(crate) drawings: bool,
 }
 
@@ -30,14 +30,19 @@ impl Stories {
     pub(crate) fn read(
         doc: &Docx,
         number: &mut dyn FnMut(u32) -> i64,
+        warn: &mut dyn FnMut(&'static str),
     ) -> Result<Option<Box<Self>>> {
         use super::super::{nav, parts};
         let mut stories = Box::<Self>::default();
         let mut index = 1;
+        let mut omitted = 0;
         for block in nav::load_body(doc)?.iter() {
             let section = block.kind() == BlockKind::SectionProperties;
             let xml = block.xml_bytes();
             let mut flags = anchors(xml);
+            let skip = flags & OTHER != 0;
+            omitted |= flags & OTHER;
+            flags &= !OTHER;
             if section && !stories.headers && flags & HEADER == 0 {
                 flags = 0;
             }
@@ -45,7 +50,10 @@ impl Stories {
                 && (section
                     || matches!(
                         block.kind(),
-                        BlockKind::Paragraph | BlockKind::Table | BlockKind::ContentControl
+                        BlockKind::Paragraph
+                            | BlockKind::Table
+                            | BlockKind::ContentControl
+                            | BlockKind::Unknown
                     ))
             {
                 let layout = flags & (SECTION | HEADER) != 0;
@@ -59,15 +67,33 @@ impl Stories {
                     format!("block/{index}")
                 };
                 stories.headers |= layout;
-                stories.positions.push_back(block.position().get());
-                stories.xml(key, &block.self_contained_xml()?, true, number)?;
+                if block.kind() != BlockKind::Unknown {
+                    stories.positions.push_back(block.position().get());
+                }
+                if xml.len() > LIMIT - stories.bytes {
+                    return Err(invalid());
+                }
+                let mut xml = block.self_contained_xml()?;
+                if skip {
+                    xml = without_charts(&xml)?;
+                }
+                stories.xml(key, &xml, true, number)?;
             } else if !matches!(block.kind(), BlockKind::Paragraph | BlockKind::Table) {
                 continue;
             }
             index += 1;
         }
-        if stories.positions.is_empty() {
+        if omitted & CHART != 0 {
+            warn("charts");
+        }
+        if omitted & DIAGRAM != 0 {
+            warn("SmartArt diagrams");
+        }
+        if stories.props.is_empty() {
             return Ok(None);
+        }
+        if !stories.headers && !stories.notes.contains(&true) && stories.resources.is_empty() {
+            return Ok(Some(stories));
         }
         if stories.references.len() > super::MAX_PARTS {
             return Err(invalid());
@@ -77,16 +103,7 @@ impl Stories {
             DocxOwner::Source(p) => Some(p.document_topology()?),
             DocxOwner::Eager(_) => None,
         };
-        if !stories.resources.is_empty() {
-            if let Some(graph) = &topology {
-                stories.images(doc, "body", graph.main_document_part()?.rels())?;
-            } else if let DocxOwner::Eager(p) = doc.owner() {
-                stories.images(doc, "body", p.opc_package().main_document_part()?.rels())?;
-            }
-            if !stories.resources.is_empty() {
-                return Err(invalid());
-            }
-        }
+        stories.attachments(doc, topology.as_ref(), "body", None)?;
         for (index, story) in parts::stories(doc)?.iter().enumerate() {
             let entry = story.part();
             let id = entry.relationship_id();
@@ -103,11 +120,7 @@ impl Stories {
             let xml = parts::story_xml(doc, index)?;
             let key = format!("{kind}/{owner}");
             stories.xml(key, &xml, false, number)?;
-            if let Some(graph) = &topology {
-                stories.images(doc, &owner, graph.part(&name)?.rels())?;
-            } else if let DocxOwner::Eager(p) = doc.owner() {
-                stories.images(doc, &owner, p.opc_package().get_part(&name)?.rels())?;
-            }
+            stories.attachments(doc, topology.as_ref(), &owner, Some(&name))?;
         }
         if stories.notes.contains(&true) {
             use litchi_docx::document::substitute::StoryKind as Kind;
@@ -124,6 +137,9 @@ impl Stories {
                 if !wanted[i] {
                     continue;
                 }
+                if !missing[i] {
+                    return Err(invalid());
+                }
                 missing[i] = false;
                 let kind = PARTS[i + 2].0;
                 let xml = parts::source_or(
@@ -135,11 +151,7 @@ impl Stories {
                 let key = format!("{kind}/{kind}");
                 stories.xml(key, &xml, false, number)?;
                 let name = PackURI::new(part.name().to_owned()).map_err(|_| invalid())?;
-                if let Some(graph) = &topology {
-                    stories.images(doc, kind, graph.part(&name)?.rels())?;
-                } else if let DocxOwner::Eager(p) = doc.owner() {
-                    stories.images(doc, kind, p.opc_package().get_part(&name)?.rels())?;
-                }
+                stories.attachments(doc, topology.as_ref(), kind, Some(&name))?;
             }
             if missing.contains(&true) {
                 return Err(invalid());
@@ -167,18 +179,41 @@ impl Stories {
         Ok(())
     }
 
-    fn images(&mut self, doc: &Docx, owner: &str, rels: &Relationships) -> Result<()> {
-        let mut ordered: Vec<_> = rels.iter().collect();
-        ordered.sort_unstable_by_key(|r| r.r_id());
-        for rel in ordered {
-            let body = owner == "body";
-            if body && !self.resources.remove(rel.r_id()) {
+    fn attachments(
+        &mut self,
+        doc: &Docx,
+        graph: Option<&PreparedTopology>,
+        owner: &str,
+        name: Option<&PackURI>,
+    ) -> Result<()> {
+        if self.resources.is_empty() {
+            return Ok(());
+        }
+        let part;
+        let rels = if let Some(graph) = graph {
+            part = match name {
+                Some(name) => graph.part(name)?,
+                None => graph.main_document_part()?,
+            };
+            part.rels()
+        } else if let DocxOwner::Eager(p) = doc.owner() {
+            let opc = p.opc_package();
+            match name {
+                Some(name) => opc.get_part(name)?.rels(),
+                None => opc.main_document_part()?.rels(),
+            }
+        } else {
+            return Err(invalid());
+        };
+        let mut seen = HashSet::new();
+        let resources = std::mem::take(&mut self.resources);
+        for id in &resources {
+            if !seen.insert(id.as_str()) {
                 continue;
             }
+            let rel = rels.get(id).ok_or_else(invalid)?;
+            let body = owner == "body";
             let id = rel.r_id();
-            if !litchi_ooxml_common::xml_name::is_ncname(id) {
-                return Err(invalid());
-            }
             let prefix = if body { "story" } else { "" };
             if rel.is_external() {
                 if rel.reltype().ends_with("/hyperlink") && !rel.target_ref().is_empty() {
@@ -216,33 +251,35 @@ impl Stories {
                     "embeddings"
                 };
                 let key = format!("{dir}/{}.{ext}", self.media.len() + 1);
-                let bytes = super::super::parts::source_or(
-                    doc,
-                    |p| p.part_xml(path),
-                    |p| p.part_xml(path),
-                )?
-                .ok_or_else(invalid)?;
-                if bytes.len() > LIMIT {
+                if self.media.len() >= super::MAX_PARTS {
+                    return Err(invalid());
+                }
+                let prepared;
+                let data;
+                let (ct, bytes) = if let Some(graph) = graph {
+                    prepared = graph.part(&target)?;
+                    if prepared.declared_uncompressed_size()? > (LIMIT - self.bytes) as u64 {
+                        return Err(invalid());
+                    }
+                    data = prepared.data()?;
+                    (prepared.content_type(), data.as_bytes())
+                } else if let DocxOwner::Eager(p) = doc.owner() {
+                    let part = p.opc_package().get_part(&target)?;
+                    (part.content_type(), part.blob())
+                } else {
+                    return Err(invalid());
+                };
+                if bytes.len() > LIMIT - self.bytes {
                     return Err(invalid());
                 }
                 let data = if kind == "image" {
-                    STANDARD.encode(&*bytes)
+                    STANDARD.encode(bytes)
                 } else {
-                    let ct = match doc.owner() {
-                        DocxOwner::Eager(p) => {
-                            p.opc_package().get_part(&target)?.content_type().to_owned()
-                        },
-                        DocxOwner::Source(p) => p
-                            .document_topology()?
-                            .part(&target)?
-                            .content_type()
-                            .to_owned(),
-                    };
-                    if !super::ObjectContent::accepts_content_type(&ct) {
+                    if !super::ObjectContent::accepts_content_type(ct) {
                         return Err(invalid());
                     }
                     let mut data = format!("data:{ct};base64,");
-                    STANDARD.encode_string(&*bytes, &mut data);
+                    STANDARD.encode_string(bytes, &mut data);
                     data
                 };
                 self.push(key.clone(), data)?;
@@ -267,32 +304,33 @@ impl Stories {
             return Err(invalid());
         }
         let xml = std::str::from_utf8(bytes).map_err(|_| invalid())?;
-        let xml = xml
-            .replace("http://purl.oclc.org/ooxml/wordprocessingml/main", WORD)
-            .replace(
-                "http://purl.oclc.org/ooxml/officeDocument/relationships",
-                "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-            );
-        let name = root(&xml)?;
-        if main && !matches!(name.as_str(), "sectPr" | "p" | "tbl" | "sdt") {
+
+        let name = root(xml)?;
+        if main && !super::block_root(&name) && name != "sectPr" {
             return Err(invalid());
         }
         if !main && !PARTS.iter().any(|p| key.starts_with(p.0) && name == p.1) {
             return Err(invalid());
         }
-        let mut reader = quick_xml::Reader::from_str(&xml);
+        use quick_xml::name::ResolveResult;
+        let mut reader = quick_xml::reader::NsReader::from_str(xml);
         let mut rewritten = String::new();
         let mut copied = 0;
         loop {
             match reader.read_event().map_err(|_| invalid())? {
                 Event::Start(tag) | Event::Empty(tag) => {
                     let is_number = tag.local_name().as_ref() == b"numId";
-                    if !is_number && !main {
-                        continue;
-                    }
                     for a in tag.attributes() {
                         let a = a.map_err(|_| invalid())?;
-                        let replacement = if is_number && a.key.local_name().as_ref() == b"val" {
+                        let (ns, local) = reader.resolver().resolve_attribute(a.key);
+                        let relationship = matches!(ns, ResolveResult::Bound(uri) if matches!(uri.as_ref(), b"http://schemas.openxmlformats.org/officeDocument/2006/relationships" | b"http://purl.oclc.org/ooxml/officeDocument/relationships"));
+                        let replacement = if a.key.as_ref().starts_with(b"xmlns") {
+                            match a.value.as_ref() {
+                                b"http://purl.oclc.org/ooxml/wordprocessingml/main" => WORD.to_owned(),
+                                b"http://purl.oclc.org/ooxml/officeDocument/relationships" => "http://schemas.openxmlformats.org/officeDocument/2006/relationships".to_owned(),
+                                _ => continue,
+                            }
+                        } else if is_number && local.as_ref() == b"val" {
                             let id = std::str::from_utf8(&a.value)
                                 .ok()
                                 .and_then(|s| s.parse().ok())
@@ -301,11 +339,9 @@ impl Stories {
                                 continue;
                             }
                             number(id).to_string()
-                        } else if main
-                            && matches!(
-                                a.key.as_ref(),
-                                b"r:id" | b"r:embed" | b"r:link" | b"o:relid"
-                            )
+                        } else if (relationship
+                            && matches!(local.as_ref(), b"id" | b"embed" | b"link"))
+                            || a.key.as_ref() == b"o:relid"
                         {
                             let id = std::str::from_utf8(&a.value).map_err(|_| invalid())?;
                             if !litchi_ooxml_common::xml_name::is_ncname(id) {
@@ -317,14 +353,19 @@ impl Stories {
                             ) {
                                 self.references.insert(id.to_owned());
                             } else {
-                                self.resources.insert(id.to_owned());
+                                self.resources.push(id.to_owned());
+                            }
+                            if !main {
+                                continue;
                             }
                             format!("story{id}")
                         } else {
                             continue;
                         };
-                        let start = a.value.as_ptr() as usize - xml.as_ptr() as usize;
-                        rewritten.push_str(&xml[copied..start]);
+                        let start = (a.value.as_ptr() as usize)
+                            .checked_sub(xml.as_ptr() as usize)
+                            .ok_or_else(invalid)?;
+                        rewritten.push_str(xml.get(copied..start).ok_or_else(invalid)?);
                         rewritten.push_str(&replacement);
                         copied = start + a.value.len();
                     }
@@ -334,7 +375,7 @@ impl Stories {
             }
         }
         if copied == 0 {
-            return self.push(key, xml);
+            return self.push(key, xml.to_owned());
         }
         rewritten.push_str(&xml[copied..]);
         self.push(key, rewritten)
@@ -366,6 +407,9 @@ const FIELD: u16 = 128;
 const BOOKMARK: u16 = 256;
 const CONTROL: u16 = 512;
 const LINK: u16 = 1024;
+const CHART: u16 = 2048;
+const DIAGRAM: u16 = 4096;
+const OTHER: u16 = CHART | DIAGRAM;
 
 /// Test the local names of start tags only. Ordinary paragraphs need
 /// neither a second XML parse nor a lookup in the relationship graph.
@@ -379,7 +423,7 @@ fn anchors(xml: &[u8]) -> u16 {
         let tag = tag.strip_prefix(b"w:").unwrap_or(tag);
         let end = tag
             .iter()
-            .position(|c| matches!(c, b'>' | b'/') || c.is_ascii_whitespace())
+            .position(|c| matches!(c, b'<' | b'>' | b'/') || c.is_ascii_whitespace())
             .unwrap_or(tag.len());
         let name = tag[..end].rsplit(|c| *c == b':').next().unwrap_or_default();
         flags |= match name {
@@ -395,6 +439,8 @@ fn anchors(xml: &[u8]) -> u16 {
             b"bookmarkStart" | b"bookmarkEnd" => BOOKMARK,
             b"sdt" => CONTROL,
             b"hyperlink" => LINK,
+            b"chart" => CHART,
+            b"relIds" => DIAGRAM,
             _ => 0,
         };
     }
@@ -412,9 +458,37 @@ pub(crate) fn losses(blocks: &litchi_docx::Blocks, warn: &mut dyn FnMut(&'static
         (DRAWING, "drawings"),
         (BOOKMARK, "bookmarks"),
         (LINK, "hyperlinks"),
+        (FIELD, "fields"),
+        (CHART, "charts"),
+        (DIAGRAM, "SmartArt diagrams"),
     ] {
         if flags & flag != 0 {
             warn(name);
         }
     }
+}
+
+/// Charts and SmartArt have their own related graphs. Omit the drawing
+/// alone so neighbouring text, bookmarks and notes still have an owner.
+fn without_charts(xml: &[u8]) -> Result<Vec<u8>> {
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut copied = 0;
+    let mut kept = Vec::new();
+    loop {
+        let start = reader.buffer_position() as usize;
+        match reader.read_event().map_err(|_| invalid())? {
+            Event::Start(tag) if tag.local_name().as_ref() == b"drawing" => {
+                reader.read_to_end(tag.name()).map_err(|_| invalid())?;
+                let end = reader.buffer_position() as usize;
+                if anchors(&xml[start..end]) & OTHER != 0 {
+                    kept.extend_from_slice(&xml[copied..start]);
+                    copied = end;
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    kept.extend_from_slice(&xml[copied..]);
+    Ok(kept)
 }
