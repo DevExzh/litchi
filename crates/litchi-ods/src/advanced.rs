@@ -1822,9 +1822,10 @@ pub(crate) fn move_sheet(
     }
 
     if package.package().has_file("settings.xml")?
-        || spans
-            .iter()
-            .any(|s| is_element(s, TABLE, "database-ranges"))
+        || spans.iter().any(|s| {
+            is_element(s, TABLE, "database-ranges")
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
+        })
     {
         audit_logical_row_package(&package, true)?;
         let grid = Grid {
@@ -1940,6 +1941,7 @@ pub(crate) fn copy_sheet(
         || package.styles_xml().is_some_and(|x| x.contains(":map"))
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
                         || is_element(s, TABLE, "named-range")
@@ -2019,6 +2021,11 @@ pub(crate) fn copy_sheet(
     };
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
+    }
+    if let Some((range, tag)) = grid.copied_title(destination_name)? {
+        // The sheet name has changed length. The tail of the table has not.
+        let end = replacement.len() - (selected_span.end - range.end);
+        replacement.splice(end - range.len()..end, tag);
     }
     let replacement = sheet_features::layout::compact(
         String::from_utf8(replacement).map_err(|_| invalid_error("invalid ODS sheet encoding"))?,
