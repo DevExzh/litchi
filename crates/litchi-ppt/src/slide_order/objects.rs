@@ -251,6 +251,17 @@ impl Transaction {
             before: before.into(),
             after: after.into(),
         }];
+        if !tips.is_empty()
+            && let Some(cache) = editor.presentation_stream(super::link_cache::STREAM)
+            && let Some(updated) =
+                super::link_cache::update(cache, before, &rewrites[0].after, &self.working.limits)?
+        {
+            rewrites.push(Rewrite {
+                owner: Owner::LinkCache,
+                before: cache.into(),
+                after: updated.into(),
+            });
+        }
         for id in removed {
             if !retained.contains(&id)
                 && let Ok(record) = editor.source_record(id)
@@ -349,13 +360,14 @@ fn prune_extras(
                 }
                 return Ok(None);
             },
-            (0, T::ProgTags) | (2, T::BinaryTagData) if !tips.is_empty() => {},
-            (1, T::ProgBinaryTag)
+            (0, T::DocInfoList) | (1, T::ProgTags) | (3, T::BinaryTagData) if !tips.is_empty() => {
+            },
+            (2, T::ProgBinaryTag)
                 if wire::children(r)?
                     .next()
                     .transpose()?
                     .is_some_and(|name| name.get(8..) == Some(&wire::utf16("___PPT9"))) => {},
-            (3, T::ExternalHyperlink9) => {
+            (4, T::ExternalHyperlink9) => {
                 if let Some(Ok(atom)) = wire::children(r)?.next()
                     && wire::record_type(atom)? == T::ExternalHyperlinkAtom.as_u16()
                     && tips.contains(&read_payload_u32(atom, 8)?)

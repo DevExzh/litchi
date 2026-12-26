@@ -22,6 +22,9 @@ use super::{
 pub(crate) enum Owner {
     /// The live `DocumentContainer`.
     Document,
+    /// The Office link cache includes producer-specific hashes that cannot
+    /// be reconstructed from the URL when reversing a deletion.
+    LinkCache,
     /// The root Pictures stream containing delayed OfficeArt BLIPs.
     Pictures,
     /// A first BLIP creates this stream. Its inverse restores absence.
@@ -145,9 +148,9 @@ impl Replacement {
 
 fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
     match owner {
-        Owner::Pictures | Owner::NewPictures => {
-            Err(super::invalid_durable_patch("Pictures is a stream"))
-        },
+        Owner::Pictures | Owner::NewPictures | Owner::LinkCache => Err(
+            super::invalid_durable_patch("expected a persisted record, found a stream"),
+        ),
         Owner::Document => Ok(snapshot.document_persist_id),
         Owner::Slide(position) => snapshot
             .document
@@ -163,6 +166,10 @@ fn owner_persist_id(snapshot: &Snapshot, owner: Owner) -> Result<u32> {
 pub(crate) fn owner_record(snapshot: &Snapshot, owner: Owner) -> Result<Vec<u8>> {
     match owner {
         Owner::Pictures | Owner::NewPictures => super::picture_stream(snapshot),
+        Owner::LinkCache => super::records_of(snapshot)?
+            .presentation_stream(super::link_cache::STREAM)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| super::invalid_durable_patch("missing Office hyperlink cache")),
         Owner::Document => Ok(snapshot.document.bytes().to_vec()),
         Owner::Slide(_) => persisted_record(snapshot, owner_persist_id(snapshot, owner)?),
         Owner::Persist(persist_id) => persisted_object_record(snapshot, persist_id),
@@ -259,24 +266,32 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
     )?;
     let mut related = None;
     for rewrite in rewrites {
-        if matches!(rewrite.owner, Owner::Pictures | Owner::NewPictures) {
+        if matches!(
+            rewrite.owner,
+            Owner::Pictures | Owner::NewPictures | Owner::LinkCache
+        ) {
+            let stream = if rewrite.owner == Owner::LinkCache {
+                super::link_cache::STREAM
+            } else {
+                "Pictures"
+            };
             let added = rewrite.owner == Owner::NewPictures;
             let expected = if added && rewrite.before.is_empty() {
                 None
             } else {
                 Some(rewrite.before.as_ref())
             };
-            if related.is_some() || editor.presentation_stream("Pictures") != expected {
+            if related.is_some() || editor.presentation_stream(stream) != expected {
                 return Err(PackageError::Corrupted(
-                    "PPT picture stream changed before publication".into(),
+                    "PPT stream changed before publication".into(),
                 )
                 .into());
             }
-            let path = editor.presentation_stream_path("Pictures");
+            let path = editor.presentation_stream_path(stream);
             if added && rewrite.after.is_empty() {
                 editor.undo_pictures_stream();
             } else {
-                editor.replace_presentation_stream("Pictures", rewrite.after.to_vec())?;
+                editor.replace_presentation_stream(stream, rewrite.after.to_vec())?;
             }
             related = Some((path, Cow::Borrowed(rewrite.after.as_ref())));
             continue;
@@ -308,7 +323,8 @@ pub(crate) fn publish(snapshot: &Snapshot, rewrites: &[Rewrite]) -> Result<Snaps
             editor.replace_persisted_record(persist_id, rewrite.after.to_vec())?;
         }
     }
-    if let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
+    if !rewrites.iter().any(|r| r.owner == Owner::LinkCache)
+        && let Some(document) = rewrites.iter().find(|r| r.owner == Owner::Document)
         && let Some(source) = editor.presentation_stream(super::link_cache::STREAM)
         && let Some(updated) =
             super::link_cache::update(source, &document.before, &document.after, &snapshot.limits)?
@@ -395,6 +411,7 @@ pub(crate) fn durable_operation(
 
 fn owner_label(owner: Owner) -> String {
     match owner {
+        Owner::LinkCache => "link-cache".to_owned(),
         Owner::Pictures => "pictures".to_owned(),
         Owner::NewPictures => "new-pictures".to_owned(),
         Owner::Document => "document".to_owned(),
@@ -404,6 +421,9 @@ fn owner_label(owner: Owner) -> String {
 }
 
 fn parse_owner(label: &str) -> Result<Owner> {
+    if label == "link-cache" {
+        return Ok(Owner::LinkCache);
+    }
     if label == "new-pictures" {
         return Ok(Owner::NewPictures);
     }
