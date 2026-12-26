@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use super::keep::{Keep, Kept};
+use super::selection::Order;
 use super::source::identity;
 use super::{Create, Source, bad, calculate::Axis, unsupported};
 use crate::pivot::{
@@ -17,6 +18,7 @@ use crate::{Error, Result};
 #[derive(Default)]
 pub(in crate::pivot) struct View {
     pub location: Location,
+    pub(super) filters: String,
     pub fields: Vec<Field>,
     pub rows: Vec<AxisField>,
     pub cols: Vec<AxisField>,
@@ -34,8 +36,21 @@ pub(in crate::pivot) struct View {
 /// usual order take in new ones at their place. After another order the new
 /// ones follow.
 #[inline(never)]
-fn order(source: &Source, i: usize, kept: Option<&Kept>) -> Vec<u32> {
-    let sorted = source.sorted(i);
+fn order(source: &Source, i: usize, kept: Option<&Kept>, sort: Order) -> Vec<u32> {
+    let mut sorted = source.sorted(i, sort != Order::Manual && sort.custom(), &[]);
+    if sort != Order::Manual {
+        if sort.direction() == crate::pivot::SortType::Descending {
+            let blank = sorted.last().is_some_and(|&idx| {
+                matches!(
+                    source.cache.cache_fields[i].shared_items[idx as usize],
+                    crate::pivot::cache::Item::Missing
+                )
+            });
+            let end = sorted.len() - usize::from(blank);
+            sorted[..end].reverse();
+        }
+        return sorted;
+    }
     let Some(kept) = kept.filter(|kept| !kept.members.is_empty()) else {
         return sorted;
     };
@@ -171,7 +186,13 @@ impl View {
                         .or(keep.subtotal)
                         .unwrap_or(true);
                 view.ranks[i].resize(columns[i].shared_items.len(), 0);
-                for (position, index) in order(source, i, kept).into_iter().enumerate() {
+                let sort = request
+                    .selection
+                    .order
+                    .filter(|o| axis != AxisType::AxisPage && !o.by_value())
+                    .unwrap_or_default();
+                field.sort_type = sort.direction();
+                for (position, index) in order(source, i, kept, sort).into_iter().enumerate() {
                     view.ranks[i][index as usize] = position as u32;
                     field.items.push(FieldItem {
                         index: Some(index),
@@ -271,6 +292,7 @@ impl View {
             col_grand_totals: s.col_grand_totals.unwrap_or(true),
             grand_total_caption: s.grand_total_caption.as_deref(),
             grid_drop_zones: false,
+            custom_list_sort: request.selection.order.unwrap_or_default().custom(),
             show_drill: request.show_drill.unwrap_or(true),
             ..Default::default()
         };
@@ -301,7 +323,11 @@ impl View {
             filters: &[],
             style: Some(&style),
         };
-        write_pivot_table_with_layout(&definition, &layout, None)
+        let mut xml = write_pivot_table_with_layout(&definition, &layout, None)?;
+        if !self.filters.is_empty() {
+            xml.insert_str(xml.len() - "</pivotTableDefinition>".len(), &self.filters);
+        }
+        Ok(xml)
     }
 }
 

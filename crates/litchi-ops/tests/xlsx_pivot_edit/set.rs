@@ -313,7 +313,7 @@ fn warnings_name_a_refused_key_and_apply_the_others() {
         r#"[{"command":"set","path":"/Report","props":{"protect":true}}]"#,
     );
     for (file, refused) in [
-        (pivot(), r#""sort":"desc""#),
+        (pivot(), r#""labelFilter":"Channel:equals:Retail""#),
         (pivot(), r#""valueFields":"Price:sum:percent_of_total""#),
         (pivot(), r#""Rows":"Year:quarter""#),
         (locked, r#""rowFields":"Channel""#),

@@ -1,0 +1,323 @@
+//! Pivot axis order and filters shared by the saved grid and its definition.
+
+use super::calculate::{Datum, Summary};
+use super::grid::{datum, member};
+use super::view::View;
+use super::{Source, bad, unsupported};
+use crate::Result;
+use crate::pivot::{SortType, cache::Item};
+use crate::sheet::key;
+
+/// Order of the row and column labels, or of the outer rows by the first measure.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    #[default]
+    Manual,
+    Ascending,
+    Descending,
+    CustomAscending,
+    CustomDescending,
+    ValueAscending,
+    ValueDescending,
+}
+
+impl Order {
+    pub(in crate::pivot) fn custom(self) -> bool {
+        !matches!(self, Self::Ascending | Self::Descending)
+    }
+
+    pub(in crate::pivot) fn by_value(self) -> bool {
+        matches!(self, Self::ValueAscending | Self::ValueDescending)
+    }
+
+    pub(super) fn direction(self) -> SortType {
+        match self {
+            Self::Manual => SortType::Manual,
+            Self::Ascending | Self::CustomAscending | Self::ValueAscending => SortType::Ascending,
+            _ => SortType::Descending,
+        }
+    }
+}
+
+/// Optional changes to the order and selection of axis members.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Selection {
+    /// The axis order. Manual clears automatic sorting.
+    pub order: Option<Order>,
+    /// Rank outer row labels by the first measure, including ties.
+    pub top_n: Option<u32>,
+    /// A row field, comparison and one or two operands separated by colons.
+    pub label_filter: Option<String>,
+}
+
+// Excel's built-in English custom lists. Other labels retain their lexical order.
+pub(super) fn calendar(label: &str) -> i64 {
+    static LISTS: &[&str] = &[
+        "Sun Mon Tue Wed Thu Fri Sat",
+        "Sunday Monday Tuesday Wednesday Thursday Friday Saturday",
+        "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+        "January February March April May June July August September October November December",
+    ];
+    for list in LISTS {
+        if let Some(i) = list
+            .split_ascii_whitespace()
+            .position(|s| label.eq_ignore_ascii_case(s))
+        {
+            return i as i64;
+        }
+    }
+    12
+}
+
+// Property spelling, PivotFilter type and customFilter operator.
+pub(in crate::pivot) static LABELS: &[(&str, &str, &str)] = &[
+    ("equals", "captionEqual", "equal"),
+    ("notEquals", "captionNotEqual", "notEqual"),
+    ("beginsWith", "captionBeginsWith", "equal"),
+    ("endsWith", "captionEndsWith", "equal"),
+    ("contains", "captionContains", "equal"),
+    ("notContains", "captionNotContains", "notEqual"),
+    ("greaterThan", "captionGreaterThan", "greaterThan"),
+    (
+        "greaterThanEqual",
+        "captionGreaterThanOrEqual",
+        "greaterThanOrEqual",
+    ),
+    ("lessThan", "captionLessThan", "lessThan"),
+    ("lessThanEqual", "captionLessThanOrEqual", "lessThanOrEqual"),
+    ("between", "captionBetween", "greaterThanOrEqual"),
+    ("notBetween", "captionNotBetween", "lessThan"),
+];
+
+struct Label<'a> {
+    field: u32,
+    op: usize,
+    first: &'a str,
+    second: &'a str,
+}
+
+impl<'a> Label<'a> {
+    fn parse(source: &Source, view: &View, text: &'a str) -> Result<Self> {
+        let invalid = || bad("labelFilter", "expected field:comparison:value");
+        let (name, rest) = text.split_once(':').ok_or_else(invalid)?;
+        let (kind, value) = rest.split_once(':').ok_or_else(invalid)?;
+        let op = LABELS
+            .iter()
+            .position(|l| l.0.eq_ignore_ascii_case(kind))
+            .ok_or_else(invalid)?;
+        let (first, second) = if op >= 10 {
+            value
+                .split_once([':', ','])
+                .filter(|(_, b)| !b.is_empty())
+                .ok_or_else(invalid)?
+        } else {
+            (value, "")
+        };
+        if first.is_empty() {
+            return Err(invalid());
+        }
+        if value.contains(['*', '?', '~']) || value.encode_utf16().count() > 255 {
+            return Err(unsupported(
+                "labelFilter",
+                "expected a short literal caption",
+            ));
+        }
+        let field = source.locate(name).ok_or_else(invalid)? as u32;
+        if source.cache.cache_fields[field as usize].name.contains(':') {
+            return Err(unsupported(
+                "labelFilter",
+                "the row heading contains a colon",
+            ));
+        }
+        if !view.rows.iter().any(|f| f.x == field) {
+            return Err(unsupported(
+                "labelFilter",
+                "the label filter needs a row field",
+            ));
+        }
+        Ok(Self {
+            field,
+            op,
+            first,
+            second,
+        })
+    }
+
+    fn matches(&self, text: &str, a: &str, b: &str) -> bool {
+        match self.op {
+            0 => text == a,
+            1 => text != a,
+            2 => text.starts_with(a),
+            3 => text.ends_with(a),
+            4 => text.contains(a),
+            5 => !text.contains(a),
+            6 => text > a,
+            7 => text >= a,
+            8 => text < a,
+            9 => text <= a,
+            10 => a <= text && text <= b,
+            _ => text < a || text > b,
+        }
+    }
+}
+
+impl Selection {
+    /// Select records without removing them from the cache. The axes and
+    /// every subtotal must be built from exactly the same record set.
+    pub(super) fn apply(&self, source: &Source, view: &mut View) -> Result<Vec<bool>> {
+        let records = &source.records.records;
+        let order = self.order.unwrap_or_default();
+        if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
+            return Err(unsupported("sort", "sorting needs a row or column field"));
+        }
+        let label = self
+            .label_filter
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|text| Label::parse(source, view, text))
+            .transpose()?;
+        let top = self.top_n;
+        let mut visible = Vec::new();
+        if let Some(label) = &label {
+            let column = &source.cache.cache_fields[label.field as usize];
+            let (a, b) = (key(label.first), key(label.second));
+            let mut keep = Vec::new();
+            for item in &column.shared_items {
+                let name = match item {
+                    Item::String(s) => s.as_str(),
+                    Item::Missing => "(blank)",
+                    _ => return Err(unsupported("labelFilter", "expected text row labels")),
+                };
+                keep.push(label.matches(&key(name), &a, &b));
+            }
+            visible.extend(
+                records
+                    .iter()
+                    .map(|row| keep[member(&row.values, label.field) as usize]),
+            );
+        }
+        if top.is_some() || order.by_value() {
+            let key = if top.is_some() { "topN" } else { "sort" };
+            let Some(row) = view.rows.first() else {
+                return Err(unsupported(key, "ranking needs a row field"));
+            };
+            let field = row.x as usize;
+            let ranks = &mut view.ranks[field];
+            let items = &mut view.fields[field];
+            let data = &view.data[0];
+            let mut scores = vec![Summary::default(); ranks.len()];
+            for (line, record) in records.iter().enumerate() {
+                if !visible.is_empty() && !visible[line] {
+                    continue;
+                }
+                let i = member(&record.values, row.x) as usize;
+                scores[i].add(0, datum(source, line, data)?);
+            }
+            let mut values = Vec::new();
+            for summary in scores {
+                values.push(match summary.result(data.subtotal.as_str(), false) {
+                    Datum::Number(n) => n,
+                    Datum::Missing => f64::NEG_INFINITY,
+                    _ => return Err(unsupported(key, "cannot rank pivot errors")),
+                });
+            }
+            let descending = order != Order::ValueAscending;
+            if descending {
+                for score in &mut values {
+                    *score = -*score;
+                }
+            }
+            let ranked = source.sorted(field, false, &values);
+            if let Some(n) = top {
+                items.measure_filter = Some(true);
+                if n == 0 {
+                    return Err(bad("topN", "expected a positive integer"));
+                }
+                if (n as usize) < ranked.len() {
+                    let at = if descending {
+                        n as usize - 1
+                    } else {
+                        ranked.len() - n as usize
+                    };
+                    let limit = values[ranked[at] as usize];
+                    visible.resize(records.len(), true);
+                    for (record, keep) in records.iter().zip(&mut visible) {
+                        let value = values[member(&record.values, row.x) as usize];
+                        *keep &= if descending {
+                            value <= limit
+                        } else {
+                            value >= limit
+                        };
+                    }
+                }
+            }
+            if order.by_value() {
+                items.auto_sort_data_field = Some(0);
+                items.sort_type = order.direction();
+                for (i, &index) in ranked.iter().enumerate() {
+                    ranks[index as usize] = i as u32;
+                    items.items[i].index = Some(index);
+                }
+            }
+        }
+        if !visible.is_empty() && !visible.iter().any(|&v| v) {
+            return Err(unsupported(
+                "labelFilter",
+                "the filter leaves no displayed labels",
+            ));
+        }
+        view.filters = filters_xml(label.as_ref(), top.map(|n| (view.rows[0].x, n)))?;
+        Ok(visible)
+    }
+}
+
+fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<String> {
+    use crate::pivot::writer::xstring;
+    let n = usize::from(label.is_some()) + usize::from(top.is_some());
+    if n == 0 {
+        return Ok(String::new());
+    }
+    let mut xml = format!(r#"<filters count="{n}">"#);
+    if let Some(label) = label {
+        let (_, kind, operator) = LABELS[label.op];
+        let a = xstring(label.first)?;
+        let b = xstring(label.second)?;
+        xml.push_str(&format!(
+            r#"<filter fld="{}" type="{kind}" id="1" stringValue1="{a}""#,
+            label.field
+        ));
+        if !b.is_empty() {
+            xml.push_str(&format!(r#" stringValue2="{b}""#));
+        }
+        xml.push_str(r#"><autoFilter ref="A1"><filterColumn colId="0"><customFilters"#);
+        if label.op == 10 {
+            xml.push_str(r#" and="1""#);
+        }
+        let first = if matches!(label.op, 3..=5) { "*" } else { "" };
+        let last = if matches!(label.op, 2 | 4 | 5) {
+            "*"
+        } else {
+            ""
+        };
+        xml.push_str(&format!(
+            r#"><customFilter operator="{operator}" val="{first}{a}{last}"/>"#
+        ));
+        if !b.is_empty() {
+            let operator = if label.op == 10 {
+                "lessThanOrEqual"
+            } else {
+                "greaterThan"
+            };
+            xml.push_str(&format!(
+                r#"<customFilter operator="{operator}" val="{b}"/>"#
+            ));
+        }
+        xml.push_str("</customFilters></filterColumn></autoFilter></filter>");
+    }
+    if let Some((field, limit)) = top {
+        xml.push_str(&format!(r#"<filter fld="{field}" type="count" id="{n}" iMeasureFld="0"><autoFilter ref="A1"><filterColumn colId="0"><top10 val="{limit}"/></filterColumn></autoFilter></filter>"#));
+    }
+    xml.push_str("</filters>");
+    Ok(xml)
+}

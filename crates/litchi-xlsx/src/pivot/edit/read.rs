@@ -28,17 +28,35 @@ static KNOWN: &[(&str, &str)] = &[
          showError=0 showMissing=1 missingCaption= showEmptyRow=0 showEmptyCol=0 \
          subtotalHiddenItems=0 showMultipleLabel=1 pageWrap=0 pageOverThenDown=0 \
          asteriskTotals=0 visualTotals=1 <location <pivotFields <rowFields <rowItems \
-         <colFields <colItems <pageFields <dataFields <pivotTableStyleInfo <extLst",
+         <colFields <colItems <pageFields <dataFields <pivotTableStyleInfo <filters <extLst",
     ),
     ("location", "* colPageCount=1"),
     ("pivotFields", "count <pivotField"),
     (
         "pivotField",
         "name axis dataField compact outline subtotalTop showAll defaultSubtotal numFmtId \
-         includeNewItemsInFilter sortType=manual showDropDowns=1 dragToRow=1 dragToCol=1 \
-         dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter=0 \
-         multipleItemSelectionAllowed=0 insertBlankRow=0 insertPageBreak=0 hideNewItems=0 <items",
+         includeNewItemsInFilter sortType showDropDowns=1 dragToRow=1 dragToCol=1 \
+         dragToPage=1 dragToData=1 dragOff=1 topAutoShow=1 itemPageCount=10 measureFilter \
+         multipleItemSelectionAllowed=0 insertBlankRow=0 insertPageBreak=0 hideNewItems=0 <items <autoSortScope",
     ),
+    ("autoSortScope", "<pivotArea"),
+    (
+        "pivotArea",
+        "dataOnly=0 outline=0 fieldPosition=0 <references",
+    ),
+    ("references", "count=1 <reference"),
+    ("reference", "field=4294967294 count=1 selected=0 <x"),
+    ("x", "v=0"),
+    ("filters", "count <filter"),
+    (
+        "filter",
+        "fld type id stringValue1 stringValue2 iMeasureFld=0 <autoFilter",
+    ),
+    ("autoFilter", "ref=A1 <filterColumn"),
+    ("filterColumn", "colId=0 <top10 <customFilters"),
+    ("top10", "val filterVal top=1 percent=0"),
+    ("customFilters", "and <customFilter"),
+    ("customFilter", "val operator"),
     ("items", "count <item"),
     ("item", "x t m s h=0 sd=1"),
     ("pageFields", "count <pageField"),
@@ -266,6 +284,58 @@ impl Existing {
             return Err(unavailable("a cache with other fields"));
         }
 
+        if let Some(filters) = root.child("filters") {
+            let n = usize::from(report.selection.top_n.is_some())
+                + usize::from(report.selection.label_filter.is_some());
+            if n == 0
+                || n != filters.children.len()
+                || (n > 1 && !root.flag("multipleFieldFilters", false))
+                || root
+                    .children
+                    .iter()
+                    .filter(|child| &*child.name == "filters")
+                    .count()
+                    != 1
+                || root
+                    .child("extLst")
+                    .is_some_and(|ext| ext.span.start < filters.span.end)
+            {
+                return Err(unavailable("filters"));
+            }
+        }
+        let by_value = report.selection.order.is_some_and(|order| order.by_value());
+        let expected = if by_value {
+            1
+        } else {
+            table.row_fields.len() + table.column_fields.len()
+        };
+        let first = table.row_fields.first().map(|row| &row.field_name);
+        for (name, field) in table.field_names.iter().zip(fields) {
+            if field.flag("measureFilter", false)
+                && (Some(name) != first || report.selection.top_n.is_none())
+            {
+                return Err(unavailable("measureFilter"));
+            }
+            if field.child("autoSortScope").is_some() && (!by_value || Some(name) != first) {
+                return Err(unavailable("autoSortScope"));
+            }
+            if let Some(sort) = field.attr("sortType")
+                && sort != "manual"
+                && (!matches!(sort, "ascending" | "descending")
+                    || !matches!(field.attr("axis"), Some("axisRow" | "axisCol")))
+            {
+                return Err(unavailable("sortType"));
+            }
+        }
+        if report.selection.order.is_some()
+            && (report.sorted_fields.len() != expected
+                || report
+                    .sorted_fields
+                    .iter()
+                    .any(|(_, direction)| *direction != report.sorted_fields[0].1))
+        {
+            return Err(unavailable("mixed sortType settings"));
+        }
         let layout = layout_of(root, report.settings.layout);
         let names: Vec<_> = table.field_names.iter().map(|name| key(name)).collect();
         let mut kept = HashMap::new();

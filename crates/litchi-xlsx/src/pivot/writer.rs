@@ -119,7 +119,7 @@ fn emit_table(
     Ok(())
 }
 
-fn xstring(value: &str) -> SheetResult<String> {
+pub(super) fn xstring(value: &str) -> SheetResult<String> {
     String::from_utf8(crate::source_attributes::try_escaped_xstring(value)?)
         .map_err(crate::error::malformed)
 }
@@ -306,6 +306,7 @@ fn write_pivot_fields(xml: &mut PivotXml, fields: &[Field]) -> SheetResult<()> {
             ("varSubtotal", field.var_subtotal),
             ("varPSubtotal", field.var_p_subtotal),
             ("autoShow", field.auto_show),
+            ("measureFilter", field.measure_filter),
             (
                 "multipleItemSelectionAllowed",
                 field.multiple_item_selection_allowed,

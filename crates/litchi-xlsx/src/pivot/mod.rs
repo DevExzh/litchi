@@ -9,7 +9,10 @@ use std::collections::HashMap;
 pub mod cache;
 mod create;
 mod edit;
-pub use create::Create;
+pub use create::{
+    Create,
+    selection::{Order, Selection},
+};
 pub mod chart;
 pub mod fields;
 pub mod filters;

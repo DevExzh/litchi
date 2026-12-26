@@ -10,7 +10,7 @@ use crate::value::{
     ValueType::{self, Bool, Int, Text, Token},
 };
 use litchi_xlsx::pivot::{
-    Create, Layout, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
+    Create, Layout, Order, PivotFieldRole, PivotValueFunction as Function, Report, SortType,
     fields::Subtotal,
 };
 
@@ -113,6 +113,19 @@ pub(crate) static PROPS: &[PropSpec] = &[
     write("position", Text, true),
     write("aggregate", Text, true),
     write("showDrill", Bool, false),
+    set("sort", Text),
+    set("topN", Text),
+    set("labelFilter", Text),
+];
+
+static ORDERS: &[(&str, Order)] = &[
+    ("none", Order::Manual),
+    ("asc", Order::Ascending),
+    ("desc", Order::Descending),
+    ("locale", Order::CustomAscending),
+    ("locale-desc", Order::CustomDescending),
+    ("value-asc", Order::ValueAscending),
+    ("value-desc", Order::ValueDescending),
 ];
 
 fn list(len: usize, item: &mut dyn FnMut(&mut String, usize)) -> Value<'static> {
@@ -229,6 +242,15 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
                 }
             })
         },
+        36 => Value::Text(
+            ORDERS
+                .iter()
+                .find(|(_, o)| *o == r.selection.order.unwrap_or_default())?
+                .0
+                .into(),
+        ),
+        37 => Value::Text(r.selection.top_n?.to_string().into()),
+        38 => Value::Text(r.selection.label_filter.as_deref()?.into()),
         _ => return None,
     })
 }
@@ -346,7 +368,7 @@ fn measure(tuple: &str) -> Result<(&str, Option<Subtotal>)> {
 
 /// Whether a key needs the report to be written again.
 const fn rebuilds(i: usize) -> bool {
-    matches!(i, 17..=21 | 33 | 34)
+    matches!(i, 17..=21 | 33 | 34 | 36..=38)
 }
 
 /// The fields and measures of a report as a request.
@@ -446,6 +468,27 @@ fn parse(props: &Props<'_>, add: bool, present: Option<&Report>) -> Result<Creat
                         });
                     }
                 },
+                (36, Some(Text(v))) => {
+                    request.selection.order = Some(if v.trim().is_empty() {
+                        Order::Manual
+                    } else {
+                        ORDERS
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(v.trim()))
+                            .ok_or_else(|| invalid("sort", "unknown pivot sort order"))?
+                            .1
+                    });
+                },
+                (37, Some(Text(v))) => {
+                    request.selection.top_n = Some(
+                        v.trim()
+                            .parse()
+                            .ok()
+                            .filter(|&n| n > 0)
+                            .ok_or_else(|| invalid("topN", "expected a positive integer"))?,
+                    )
+                },
+                (38, Some(Text(v))) => request.selection.label_filter = Some(v.to_owned()),
                 (35, Some(Bool(v))) => request.show_drill = Some(v),
                 (27, Some(Bool(v))) => change.repeat_labels = Some(v),
                 (32, Some(Bool(v))) => change.default_subtotal = Some(v),

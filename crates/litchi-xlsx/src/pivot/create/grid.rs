@@ -24,7 +24,37 @@ pub(in crate::pivot) struct Grid {
     pub view: View,
 }
 
-fn member(row: &[Item], field: u32) -> u32 {
+pub(super) fn datum<'a>(
+    source: &'a Source,
+    line: usize,
+    data: &crate::pivot::fields::DataField,
+) -> Result<Datum<'a>> {
+    let row = &source.records.records[line].values;
+    let columns = &source.cache.cache_fields;
+    let field = data.fld as usize;
+    let index = member(row, data.fld) as usize;
+    let item = &columns[field].shared_items[index];
+    Ok(match item {
+        Item::Missing => Datum::Missing,
+        Item::Number(n) => Datum::Number(*n),
+        Item::DateTime(_) => match source.numbers[field].get(line) {
+            Some(n) if !n.is_nan() => Datum::Number(*n),
+            _ if matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums) => {
+                Datum::Number(0.0)
+            },
+            _ => {
+                return Err(unsupported(
+                    "values",
+                    "date arithmetic requires numeric worksheet dates",
+                ));
+            },
+        },
+        Item::Error(e) => Datum::Error(e),
+        _ => Datum::Other,
+    })
+}
+
+pub(super) fn member(row: &[Item], field: u32) -> u32 {
     let Item::Index(index) = row[field as usize] else {
         unreachable!("all source fields are interned")
     };
@@ -147,8 +177,15 @@ impl Grid {
         {
             return Err(unsupported("values", "too many pivot group combinations"));
         }
+        let visible = request.selection.apply(source, &mut view)?;
+        let selected = || {
+            records
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| visible.is_empty() || visible[*i])
+        };
         let mut path = Vec::new();
-        for record in records {
+        for (_, record) in selected() {
             key(&record.values, &view.rows, &view.ranks, &mut path);
             rows.include(&path);
             key(&record.values, &view.cols, &view.ranks, &mut path);
@@ -212,34 +249,14 @@ impl Grid {
         let stride = col_ids.len() * measures;
         let mut summaries = vec![Summary::default(); row_ids.len() * stride];
         let (mut r, mut c) = (Vec::new(), Vec::new());
-        for (line, record) in records.iter().enumerate() {
+        for (line, record) in selected() {
             let row = &record.values;
             key(row, &view.rows, &view.ranks, &mut path);
             rows.contributors(&path, &mut r);
             key(row, &view.cols, &view.ranks, &mut path);
             cols.contributors(&path, &mut c);
             for (m, data) in view.data.iter().enumerate() {
-                let field = data.fld as usize;
-                let index = member(row, data.fld) as usize;
-                let item = &columns[field].shared_items[index];
-                let value = match item {
-                    Item::Missing => Datum::Missing,
-                    Item::Number(n) => Datum::Number(*n),
-                    Item::DateTime(_) => match source.numbers[field].get(line) {
-                        Some(n) if !n.is_nan() => Datum::Number(*n),
-                        _ if matches!(data.subtotal, Subtotal::Count | Subtotal::CountNums) => {
-                            Datum::Number(0.0)
-                        },
-                        _ => {
-                            return Err(unsupported(
-                                "values",
-                                "date arithmetic requires numeric worksheet dates",
-                            ));
-                        },
-                    },
-                    Item::Error(e) => Datum::Error(e),
-                    _ => Datum::Other,
-                };
+                let value = datum(source, line, data)?;
                 let place = r.last().zip(c.last()).map_or(0, |(i, j)| i * stride + j);
                 for &i in &r {
                     for &j in &c {

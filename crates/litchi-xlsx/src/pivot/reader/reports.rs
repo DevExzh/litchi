@@ -1,7 +1,7 @@
 //! Worksheet PivotTable reports. Resolve the view and cache definition only
 //! when enumerating pivots. Saved cache records and worksheet cells stay lazy.
 
-use super::super::{PivotTable, styles::Style};
+use super::super::{Order, PivotTable, Selection, create::selection::LABELS, styles::Style};
 use super::codec::optional_xstring;
 use super::model::PivotTableParser;
 use crate::error::{Result, invalid, malformed};
@@ -51,6 +51,7 @@ pub struct Settings {
 #[derive(Debug, Clone)]
 pub struct Report {
     pub table: PivotTable,
+    pub selection: Selection,
     pub settings: Settings,
     /// Refresh policy if the table has a readable cache.
     pub refresh_on_load: Option<bool>,
@@ -173,6 +174,7 @@ fn read(
     let mut report = Report {
         table,
         settings: Settings::default(),
+        selection: Selection::default(),
         refresh_on_load,
         data_on_rows: false,
         data_caption: String::new(),
@@ -211,6 +213,12 @@ enum Tag {
     Extension,
     Labels,
     Tail,
+    SortScope,
+    Filters,
+    Filter,
+    AutoFilter,
+    FilterColumn,
+    Top,
     Alternate,
     Other,
 }
@@ -243,6 +251,12 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         (Some(Root), b"pivotTableStyleInfo") => Style,
                         (Some(Root), b"pivotFields") => Fields,
                         (Some(Fields), b"pivotField") => Field,
+                        (Some(Field), b"autoSortScope") => SortScope,
+                        (Some(Root), b"filters") => Filters,
+                        (Some(Filters), b"filter") => Filter,
+                        (Some(Filter), b"autoFilter") => AutoFilter,
+                        (Some(AutoFilter), b"filterColumn") => FilterColumn,
+                        (Some(FilterColumn), b"top10") => Top,
                         (Some(Field), b"items") => Items,
                         (Some(Items), b"item") => Item,
                         (Some(Root), b"dataFields") => DataFields,
@@ -251,10 +265,7 @@ fn visit(xml: &[u8], visitor: &mut Visitor<'_>) -> Result<usize> {
                         (Some(Extensions), b"ext") => Extension,
                         (
                             Some(Root),
-                            b"filters"
-                            | b"rowHierarchiesUsage"
-                            | b"colHierarchiesUsage"
-                            | b"extLst",
+                            b"rowHierarchiesUsage" | b"colHierarchiesUsage" | b"extLst",
                         ) => Tail,
                         _ => Other,
                     }
@@ -369,6 +380,9 @@ impl Report {
         let mut field_name = None;
         let mut collapsed = false;
         let mut axis = false;
+        let mut custom = true;
+        let mut count = false;
+        let mut by_value = false;
         visit(xml, &mut |tag, e, _| {
             let Some(e) = e else { return Ok(()) };
             let decoder = e.decoder();
@@ -381,6 +395,7 @@ impl Report {
             let text = |key: &[u8]| optional_xstring(e, key, decoder).ok().flatten();
             match tag {
                 Tag::Root => {
+                    custom = flag(b"customListSort").unwrap_or(true);
                     s.row_grand_totals = flag(b"rowGrandTotals");
                     s.col_grand_totals = flag(b"colGrandTotals");
                     s.grand_total_caption = text(b"grandTotalCaption");
@@ -431,6 +446,31 @@ impl Report {
                         }
                     }
                 },
+                Tag::SortScope if axis => by_value = true,
+                Tag::Filter => {
+                    let fld = attr(b"fld").and_then(|v| v.parse::<u32>().ok());
+                    let kind = attr(b"type").unwrap_or_default();
+                    count = kind == "count"
+                        && fld == row
+                        && attr(b"iMeasureFld").as_deref() == Some("0");
+                    if let Some(&(name, _, _)) = LABELS.iter().find(|l| l.1 == kind)
+                        && let Some(column) =
+                            fld.and_then(|i| self.table.field_names.get(i as usize))
+                        && let Some(a) = text(b"stringValue1")
+                    {
+                        let mut expression = format!("{column}:{name}:{a}");
+                        if let Some(b) = text(b"stringValue2") {
+                            expression.push(':');
+                            expression.push_str(&b);
+                        }
+                        self.selection.label_filter = Some(expression);
+                    }
+                },
+                Tag::Top
+                    if count && flag(b"top") != Some(false) && flag(b"percent") != Some(true) =>
+                {
+                    self.selection.top_n = attr(b"val").and_then(|v| v.parse().ok());
+                },
                 Tag::Item if axis && !collapsed && flag(b"sd") == Some(false) => {
                     if let Some(name) = field_name {
                         self.collapsed_fields.push(name.clone());
@@ -445,7 +485,19 @@ impl Report {
                 _ => {},
             }
             Ok(())
-        })
-        .map(drop)
+        })?;
+        if let Some((_, direction)) = self.sorted_fields.first() {
+            self.selection.order = Some(
+                match (by_value, custom, *direction == SortType::Ascending) {
+                    (true, _, true) => Order::ValueAscending,
+                    (true, _, _) => Order::ValueDescending,
+                    (_, true, true) => Order::CustomAscending,
+                    (_, true, _) => Order::CustomDescending,
+                    (_, _, true) => Order::Ascending,
+                    _ => Order::Descending,
+                },
+            );
+        }
+        Ok(())
     }
 }

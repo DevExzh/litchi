@@ -65,7 +65,18 @@ impl Package {
         let book = self.workbook_ref();
         let before = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
-        if request.source.is_empty()
+        let mut selection = report.selection.clone();
+        if let Some(order) = request.selection.order {
+            selection.order = (order != crate::pivot::Order::Manual).then_some(order);
+        }
+        if request.selection.top_n.is_some() {
+            selection.top_n = request.selection.top_n;
+        }
+        if let Some(filter) = &request.selection.label_filter {
+            selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
+        }
+        if selection == report.selection
+            && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
             && same(request, &report)
         {
@@ -91,6 +102,7 @@ impl Package {
         if !request.source.is_empty() {
             new.source.clone_from(&request.source);
         }
+        new.selection = selection;
         new.rows.clone_from(&request.rows);
         new.cols.clone_from(&request.cols);
         new.filters.clone_from(&request.filters);
@@ -135,7 +147,13 @@ impl Package {
             drop_cache(&mut stage, &stored.cache)?;
         }
         let body = grid.view.xml(&pivot.name, id, new)?;
-        let xml = joined(stage.blob(&pivot.uri)?, &pivot.definition, &body, id)?;
+        let xml = joined(
+            stage.blob(&pivot.uri)?,
+            &pivot.definition,
+            &body,
+            id,
+            new.selection.order,
+        )?;
         crate::source_limits::validate_xml_limits(&xml, stage.opc().read_limits())?;
         stage.replace_blob(&pivot.uri, xml)?;
         recalculate(&mut stage, book)?;
@@ -145,11 +163,17 @@ impl Package {
 
 /// The new fields and items in the old definition. Its root element, which
 /// describes the view, its style and its extensions remain.
-fn joined(old: &[u8], root: &Element, new: &str, cache: u32) -> Result<Vec<u8>> {
+fn joined(
+    old: &[u8],
+    root: &Element,
+    new: &str,
+    cache: u32,
+    order: Option<crate::pivot::Order>,
+) -> Result<Vec<u8>> {
     let malformed = || invalid("expected the elements of a pivot table");
     let first = root.children.first().ok_or_else(malformed)?;
     let tail = (root.children.iter())
-        .find(|child| matches!(&*child.name, "pivotTableStyleInfo" | "extLst"));
+        .find(|child| matches!(&*child.name, "pivotTableStyleInfo" | "filters" | "extLst"));
     let tail = match tail {
         Some(child) => child.span.start,
         None => root
@@ -162,12 +186,39 @@ fn joined(old: &[u8], root: &Element, new: &str, cache: u32) -> Result<Vec<u8>> 
         .ok_or_else(malformed)?;
     let open = &old[root.span.start..first.span.start];
     let mut out = old[..root.span.start].to_vec();
-    if root.number("cacheId") == Some(cache) {
+    let mut changes = Vec::new();
+    if root.number("cacheId") != Some(cache) {
+        changes.push(("cacheId", Some(cache.to_string())));
+    }
+    if let Some(sort) = order
+        && sort.custom() != root.flag("customListSort", true)
+    {
+        changes.push(("customListSort", Some(u8::from(sort.custom()).to_string())));
+    }
+    if changes.is_empty() {
         out.extend_from_slice(open);
     } else {
-        out.extend(attrs(open, &[("cacheId", Some(cache.to_string()))])?);
+        out.extend(attrs(open, &changes)?);
     }
     out.extend_from_slice(body.as_bytes());
-    out.extend_from_slice(&old[tail..]);
+    let end = root.child("extLst").map_or_else(
+        || root.children.last().map_or(tail, |last| last.span.end),
+        |ext| ext.span.start,
+    );
+    if let Some(filters) = root.child("filters") {
+        out.extend_from_slice(&old[tail..filters.span.start]);
+        out.extend_from_slice(&old[filters.span.end..end]);
+    } else {
+        out.extend_from_slice(&old[tail..end]);
+    }
+    if let Some((_, filters)) = new.split_once("<filters ") {
+        out.extend_from_slice(b"<filters ");
+        out.extend_from_slice(
+            filters
+                .trim_end_matches("</pivotTableDefinition>")
+                .as_bytes(),
+        );
+    }
+    out.extend_from_slice(&old[end..]);
     Ok(out)
 }

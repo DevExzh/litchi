@@ -4247,6 +4247,24 @@
           "add": true,
           "set": false,
           "get": false
+        },
+        "sort": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "topN": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "labelFilter": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

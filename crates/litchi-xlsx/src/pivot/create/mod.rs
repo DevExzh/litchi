@@ -5,6 +5,7 @@ pub(super) mod grid;
 pub(super) mod keep;
 pub(super) mod occupied;
 pub(super) mod parts;
+pub(super) mod selection;
 pub(super) mod source;
 mod view;
 
@@ -28,6 +29,7 @@ pub struct Create {
     pub filters: Vec<String>,
     pub values: Vec<(String, Subtotal)>,
     pub settings: Settings,
+    pub selection: selection::Selection,
     pub show_drill: Option<bool>,
 }
 

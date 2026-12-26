@@ -617,7 +617,7 @@ fn rewrite(xml: &[u8], change: &Settings, outer: [Option<u32>; 2]) -> Result<(Ve
             },
             // ECMA-376 Part 1 §18.10.1.73 places pivotTableStyleInfo
             // before filters, hierarchy usage and the extension list.
-            Tag::Tail if !styled => {
+            Tag::Tail | Tag::Filters if !styled => {
                 before.get_or_insert(span.start);
                 return Ok(());
             },

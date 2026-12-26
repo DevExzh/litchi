@@ -171,7 +171,7 @@ impl Source {
     /// The members of a field in the order in which Excel lists them:
     /// numbers and dates, text without regard to case, false, true, errors
     /// and blanks.
-    pub(super) fn sorted(&self, field: usize) -> Vec<u32> {
+    pub(super) fn sorted(&self, field: usize, calendar: bool, scores: &[f64]) -> Vec<u32> {
         // The bits of a float in the order of `f64::total_cmp`.
         let bits = |n: f64| {
             let bits = n.to_bits().cast_signed();
@@ -195,10 +195,15 @@ impl Source {
                 Item::Missing => (5, 0, None),
                 _ => (4, 0, None),
             };
+            let number = match item {
+                Item::String(s) if calendar => super::selection::calendar(s),
+                _ => number,
+            };
+            let score = scores.get(index as usize).map_or(0, |n| bits(*n));
             let text = text.map_or_else(Box::default, |text| key(text));
-            order.push(Reverse((rank, number, text, index)));
+            order.push(Reverse((score, rank, number, text, index)));
         }
-        std::iter::from_fn(|| order.pop().map(|item| item.0.3)).collect()
+        std::iter::from_fn(|| order.pop().map(|item| item.0.4)).collect()
     }
 
     /// The column of a field named by its heading, with or without the blanks
