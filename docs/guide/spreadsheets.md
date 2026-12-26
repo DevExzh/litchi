@@ -89,6 +89,10 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 ## ODS and FODS worksheet layout
 
+Calc uses the cell markers of an anchored ODS picture or shape, while Excel
+uses its saved physical size, so changes to the grid can produce different
+positions or sizes, especially after rotation.
+
 Set `printTitleRows` to `1:2` and `printTitleCols` to `A:C` on a sheet to
 repeat those rows and columns on each printed page. Set `autoFilter` to
 an A1 range such as `A1:D20` to show filter buttons. Clear the filter

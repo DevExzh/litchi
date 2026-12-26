@@ -345,3 +345,21 @@ fn rotation_moves_both_markers_together() {
         }
     }
 }
+
+#[test]
+fn two_cell_physical_size_tracks_excel_grid() {
+    let file = anchored();
+    let xml = part(&file, "content.xml");
+    assert!(
+        xml.contains(r#"svg:width="5.08cm""#) && xml.contains(r#"svg:height="2.116667cm""#),
+        "{xml}"
+    );
+    let resized = file
+        .set(PIC, props! {Key::wire("height")=>2,Key::wire("width")=>4})
+        .must();
+    let xml = part(&resized, "content.xml");
+    assert!(
+        xml.contains(r#"svg:width="6.773333cm""#) && xml.contains(r#"svg:height="1.058333cm""#),
+        "{xml}"
+    );
+}

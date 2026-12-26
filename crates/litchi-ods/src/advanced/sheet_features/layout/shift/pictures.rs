@@ -66,9 +66,21 @@ impl Grid<'_> {
                     .and_then(|p| positions.as_ref()?.get(&p))
                     .ok_or_else(|| invalid_error("missing picture anchor cell"))?;
                 let (first, end, max, dim, unit) = if change.rows() == Some(true) {
-                    (y, &mut r, sf::MAX_ROWS, "svg:height", 0.452)
+                    (
+                        y,
+                        &mut r,
+                        sf::MAX_ROWS,
+                        "svg:height",
+                        sf::drawing::EXCEL_GRID_CM[1],
+                    )
                 } else {
-                    (x, &mut c, sf::MAX_COLUMNS, "svg:width", 2.258)
+                    (
+                        x,
+                        &mut c,
+                        sf::MAX_COLUMNS,
+                        "svg:width",
+                        sf::drawing::EXCEL_GRID_CM[0],
+                    )
                 };
                 let Some((new, _)) = change.range(first, first) else {
                     return Ok(true);

@@ -3,6 +3,10 @@
 pub(crate) mod anchor;
 mod references;
 
+/// Width of an unstyled column and height of an unstyled row when
+/// Excel imports an ODS drawing. Both lengths are in centimetres.
+pub const EXCEL_GRID_CM: [f64; 2] = [48. * 2.54 / 72., 15. * 2.54 / 72.];
+
 /// Additional placement information for a worksheet drawing.
 #[derive(Debug, Default)]
 pub struct Placement {

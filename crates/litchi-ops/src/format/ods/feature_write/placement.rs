@@ -2,9 +2,20 @@
 use super::{Arg, Frame, Parent, invalid, parse_rect};
 use crate::{
     Code, Error, Result,
-    format::ods::{Ods, charts::create::geometry},
+    format::ods::{Ods, charts::create::grid_geometry},
 };
 use litchi_ods::advanced::sheet_features::{DrawingSpec, drawing::Placement};
+
+// Calc takes the dimensions from the cell markers. Excel imports the
+// physical size as a one-cell anchor on its 48 by 15 point default grid.
+fn geometry(file: &Ods, sheet: u32, bounds: [u32; 4]) -> Result<[f64; 4]> {
+    grid_geometry(
+        file,
+        sheet,
+        bounds,
+        litchi_ods::advanced::sheet_features::drawing::EXCEL_GRID_CM,
+    )
+}
 
 #[derive(Default)]
 pub(super) struct Position {
