@@ -158,7 +158,14 @@ impl Slide {
 fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
     use litchi_ppt::{TransitionDirection as Direction, TransitionSpeed as Speed, TransitionType};
     let refusal = || {
-        if crate::format::slide_transition::recognised(value) {
+        #[cfg(feature = "pptx")]
+        let known = match crate::format::pptx::write::transition::parse(value) {
+            Ok(_) => true,
+            Err(e) => e.code() == Code::UnsupportedCapability,
+        };
+        #[cfg(not(feature = "pptx"))]
+        let known = crate::format::slide_transition::recognised(value);
+        if known {
             Error::new(
                 Code::UnsupportedProperty,
                 "this transition has no exact binary representation",

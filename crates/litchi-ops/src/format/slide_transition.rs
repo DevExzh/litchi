@@ -126,11 +126,11 @@ pub(super) fn parse(text: &str) -> Result<Tokens<'_>, &'static str> {
     })
 }
 
-// An ODP-only build has no PowerPoint types. Recognise the same input
-// vocabulary so enabling another format does not change warning mode.
+// Without PPTX, recognise the same vocabulary so enabling another format
+// does not change warning mode.
 #[cfg(any(
-    feature = "ppt",
-    all(feature = "odp", any(test, not(feature = "pptx")))
+    all(not(feature = "pptx"), any(feature = "ppt", feature = "odp")),
+    all(feature = "odp", test)
 ))]
 pub(super) fn recognised(text: &str) -> bool {
     let lower = text.trim().to_ascii_lowercase();
