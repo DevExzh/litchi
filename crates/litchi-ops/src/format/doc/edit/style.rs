@@ -345,6 +345,18 @@ impl Doc {
                 break;
             };
             let (index, props) = match change {
+                StyleChange::Defaults(props) => {
+                    if props.len() > limits.max_operations() {
+                        break;
+                    }
+                    let Ok((changed, warnings)) = skipping(props, skip, false, &mut |props| {
+                        super::super::metadata::defaults::stage(&mut group, props)
+                    }) else {
+                        break;
+                    };
+                    done.push((changed, None, warnings));
+                    continue;
+                },
                 StyleChange::Add(props) => (group.sheet().header().style_count, props),
                 StyleChange::Set(id, props) => {
                     let Some(index) = names.lookup(group.sheet(), id) else {

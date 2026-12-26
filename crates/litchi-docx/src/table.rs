@@ -788,21 +788,14 @@ impl Cell {
         paragraph: &mut dyn FnMut(&crate::properties::Paragraph),
         run: &mut dyn FnMut(&crate::properties::Run),
     ) -> crate::document::Result<()> {
-        use crate::properties::{CellText, SpliceError};
+        use crate::properties::CellText;
         crate::properties::cell_text(
             self.xml_bytes(),
             self.xml_data.namespace_bindings(),
             CellText::Read { paragraph, run },
         )
         .map(|_| ())
-        .map_err(|e| match e {
-            SpliceError::Document(error) => error.into(),
-            SpliceError::Transaction(error) => error,
-            SpliceError::Refused(_) => crate::properties::cell_refusal(
-                "check the cell's text properties before reading them",
-            )
-            .into(),
-        })
+        .map_err(crate::properties::text_error)
     }
 
     /// Get the grid span (horizontal merge/colspan) of this cell.

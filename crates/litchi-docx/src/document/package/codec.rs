@@ -137,6 +137,18 @@ impl Document {
         Ok(fields)
     }
 
+    /// The paragraphs, fields and bookmarks of the main story with their
+    /// places, as [`fields`](crate::document::Edit::fields) of an edit reads
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an XML error for malformed markup and a limit error past
+    /// 262,144 fields.
+    pub fn field_index(&self) -> crate::document::Result<crate::document::fields::Fields> {
+        crate::document::fields::Fields::read(std::sync::Arc::new(self.part.xml_bytes().to_vec()))
+    }
+
     /// Get the number of fields in the document.
     ///
     /// # Examples
