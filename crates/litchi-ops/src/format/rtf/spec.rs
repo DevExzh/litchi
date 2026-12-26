@@ -1666,7 +1666,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "changed run text/formatting requires an ordinary uncompressed body without dependent destinations, review content, inline line breaks or paragraph style/list references; run text containing paragraph/line-break controls, native mixed-operation composition and durable replay remain unsupported; opaque body syntax is preserved when outside changed source spans with projectable UTF-8 anchors",
+        "run edits require isolated uncompressed text outside fields, tables, drawings and review content. Inline line breaks, native mixed-operation composition and durable replay remain unsupported",
     ),
     operation_gap(
         "set",
@@ -1701,7 +1701,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 23] = [
         "run",
         "native-source-closure",
         RICH_RUN,
-        "run removal preserves containing paragraphs through native empty text replacement; dependent destinations, compressed transport, inline line breaks, paragraph style/list references and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits",
+        "run removal preserves containing paragraphs through native empty text replacement; overlapping fields, other dependent destinations, compressed transport, inline line breaks and opaque syntax overlapping changed source spans remain unsupported; opaque boundary anchors are projected through text edits",
     ),
     operation_gap(
         "move",

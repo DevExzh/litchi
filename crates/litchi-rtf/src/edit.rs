@@ -39,6 +39,7 @@ mod paragraph_layout;
 mod picture_payload;
 mod producer_paragraphs;
 mod resources;
+mod run_fields;
 mod run_format;
 mod scripts;
 mod table;
@@ -5834,7 +5835,7 @@ fn commit_body_run_formats(
         matches!(op,
         Operation::RunFormat { after, .. } if after.has_script_controls())
     });
-    let source_runs = mapped_run_sources(&edit.source, scripts)?;
+    let source_runs = run_fields::sources(&edit.source, scripts)?;
     let mut replacements = Vec::new();
     replacements
         .try_reserve_exact(edit.operations.len().saturating_mul(2))
@@ -5909,6 +5910,7 @@ fn commit_body_run_formats(
         Package::from_bytes_with_options(&bytes, edit.source.options())?
     };
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    run_fields::verify(&edit.source, &snapshot)?;
     validate_run_format_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
@@ -6090,7 +6092,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
         .ok_or(Error::unsupported_operation(
             "snapshot has no exact RTF source",
         ))?;
-    let source_runs = ordinary_run_source_map(&edit.source)?;
+    let source_runs = run_fields::sources(&edit.source, false)?;
     let preserve_terminal_empty = terminal_paragraph_becomes_empty(&edit.source, &edit.operations);
     let terminal_run = edit
         .source
@@ -6170,6 +6172,7 @@ fn commit_body_run_texts(edit: Edit, operation_count: usize) -> Result<Commit, E
     let bytes = splice_body_ranges(source_bytes, &replacements, edit.source.limits())?;
     let snapshot = Package::from_bytes_with_options(&bytes, edit.source.options())?;
     validate_opaque_preservation(&edit.source, &snapshot, &edit.operations)?;
+    run_fields::verify(&edit.source, &snapshot)?;
     validate_run_text_candidate(&edit.source, &snapshot, &edit.operations)?;
     Ok(Commit::new(
         edit.source,
