@@ -443,7 +443,8 @@ complex script families. Set `docDefaults.font.eastAsia` or
 `docDefaults.font.complexScript` in the same edit to choose a different
 family for that script. ODT has one Western family for ASCII and high ANSI.
 Dump and replay keep each script’s font, size, weight and italic settings
-separate. A Western font alone stays Western on replay.
+separate. A Western font alone stays Western on replay. Dumps warn when
+they omit script languages or relative font sizes.
 
 The other keys are `docDefaults.fontSize`, `docDefaults.color`,
 `docDefaults.bold`, `docDefaults.italic`, `docDefaults.rtl`,
