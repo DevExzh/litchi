@@ -467,3 +467,64 @@ fn relative_path_survives_equal_bytes() {
     let same = file.set(PIC, props! {Key::wire("src")=>PNG}).must();
     assert_eq!(file.to_bytes().must(), same.to_bytes().must());
 }
+
+#[test]
+fn line_edits_split_only_the_repeated_data() {
+    let file = modify(&anchored(), |xml| {
+        xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",
+                    "<table:table-row table:number-rows-repeated=\"3\"><table:table-cell table:number-columns-repeated=\"2\"")
+            .replace("<table:table-cell><draw:frame ", "<table:table-cell table:number-columns-repeated=\"3\"><office:annotation/><draw:frame ")
+    });
+    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    for (kind, later, axis) in [
+        ("row", "/Sheet1/row[4]", "y"),
+        ("col", "/Sheet1/col[D]", "x"),
+    ] {
+        let check = |book: &File, origin: &str| {
+            assert_eq!(book.query("picture").must().count(), 1, "{kind}");
+            assert_eq!(prop(book, PIC, axis).as_deref(), Some(origin));
+            assert_eq!(
+                part(book, "content.xml")
+                    .matches("<office:annotation")
+                    .count(),
+                1
+            );
+        };
+        check(
+            &file
+                .add("/Sheet1", NewNode::wire(kind).at(at(3)))
+                .must()
+                .file,
+            "2",
+        );
+        check(&file.move_to(later, at(0)).must(), "3");
+        check(&file.move_to(later, at(2)).must(), "3");
+    }
+}
+
+#[test]
+fn moving_an_offset_only_span_retains_its_physical_size() {
+    let file = modify(&anchored(), |xml| {
+        xml.replace("Sheet1.F7", "Sheet1.C3")
+            .replace("table:end-x=\"0cm\"", "table:end-x=\"1cm\"")
+            .replace("table:end-y=\"0cm\"", "table:end-y=\"0.2cm\"")
+            .replace("svg:width=\"5.08cm\"", "svg:width=\"1cm\"")
+            .replace("svg:height=\"2.116667cm\"", "svg:height=\"0.2cm\"")
+    });
+    let moved = file
+        .set(
+            PIC,
+            props! {Key::wire("X")=>6,Key::wire("Y")=>5,Key::wire("name")=>"Moved"},
+        )
+        .must();
+    let xml = part(&moved, "content.xml");
+    for mark in [
+        "Sheet1.G6",
+        "svg:width=\"1cm\"",
+        "svg:height=\"0.2cm\"",
+        "table:end-x=\"1cm\"",
+        "table:end-y=\"0.2cm\"",
+    ] {
+        assert!(xml.contains(mark), "{mark}");
+    }
+}

@@ -58,6 +58,20 @@ impl crate::SourceBackedSpreadsheet {
         }
     }
 
+    /// Read a single embedded image and its declared media type for replay.
+    ///
+    /// # Errors
+    /// Returns an error if the member is unreadable or the path is invalid.
+    pub fn embedded_picture(&self, path: &str) -> FamilyResult<Option<Resource>> {
+        let book = self.effective()?;
+        let Some(media) = book.package.manifest()?.get_media_type(path) else {
+            return Ok(None);
+        };
+        book.member_data(path)?
+            .map(|bytes| Resource::new(path, media, bytes))
+            .transpose()
+    }
+
     /// Size in bytes of an embedded picture without reading its payload.
     ///
     /// # Errors

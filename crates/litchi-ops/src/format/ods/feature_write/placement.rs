@@ -238,16 +238,22 @@ impl Position {
                     if end == (end_row, end_col) && destination.is_none() {
                         return Ok(None);
                     }
-                    if w == 0 || h == 0 {
+                    // A foreign frame can end in its starting column or row.
+                    // Its offset carries the size along that axis on relocation.
+                    if w == 0 && end_col != col || h == 0 && end_row != row {
                         return Err(invalid(
-                            if w == 0 { "width" } else { "height" },
+                            if w == 0 && end_col != col {
+                                "width"
+                            } else {
+                                "height"
+                            },
                             "a size must be positive",
                         ));
                     }
                     change.end_cell = Some(Some(end));
                     let [_, _, width, height] = geometry(file, sheet, [x, y, w, h])?;
-                    self.frame.0[2] = Some(width);
-                    self.frame.0[3] = Some(height);
+                    self.frame.0[2] = (w != 0).then_some(width);
+                    self.frame.0[3] = (h != 0).then_some(height);
                 }
             }
             self.cells[..2].fill(None);

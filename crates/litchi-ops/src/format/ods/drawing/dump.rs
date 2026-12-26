@@ -145,11 +145,14 @@ impl Pictures {
         if let Some((_, cid)) = self.members.iter().find(|(r, _)| r.path() == path) {
             return Some(cid.clone());
         }
-        let image = file
-            .materialized()
-            .ok()?
-            .resource(path.strip_prefix("./").unwrap_or(path))
-            .ok()??;
+        use crate::format::ods::OdsOwner;
+        let image = match file.owner() {
+            OdsOwner::Eager { package, .. } => package.resource(path),
+            #[cfg(any(unix, windows))]
+            OdsOwner::Source { spreadsheet, .. } => spreadsheet.embedded_picture(path),
+            OdsOwner::Flat(_) => return None,
+        }
+        .ok()??;
         let format = super::validate(&image).ok()?;
         if let Some((_, cid)) = self
             .members
