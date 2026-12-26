@@ -686,6 +686,8 @@ pub(crate) enum NodeProps<'a> {
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
         omit: Option<u8>,
+        body: bool,
+        pending: u32,
         mark: Option<&'a litchi_doc::parts::chp::CharacterProperties>,
         flags: Option<litchi_doc::parts::pap::ParagraphFlags>,
         doc: &'a Doc,
@@ -759,7 +761,7 @@ impl<'a> NodeProps<'a> {
                 doc,
                 ref mut flags,
                 omit,
-                mark,
+                ..
             } => {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
@@ -788,7 +790,7 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
-                    75.. => paragraph::mark(doc, paragraph, mark?, index - 75),
+                    75.. => self.mark_value(index),
                     66 => doc
                         .parsed()
                         .paragraph_list_binding(paragraph)

@@ -94,19 +94,16 @@ impl Node<'_> {
         if !reading {
             *omit.get_or_insert(0) |= DUMP;
         }
-        let mark = self
-            .paragraph_position()
-            .and_then(|_| self.doc.parsed().paragraph_mark(paragraph));
         let source = NodeProps::Paragraph {
-            mark,
+            body: self.paragraph_position().is_some(),
+            pending: 0,
+            mark: None,
             paragraph,
             doc: self.doc,
             flags: None,
             omit,
         };
-        let len = if mark.is_some() {
-            75 + 23
-        } else if reading && len < 67 && p.list_format_override.is_some() {
+        let len = if reading && len < 67 && p.list_format_override.is_some() {
             67
         } else {
             len
@@ -156,7 +153,97 @@ pub(super) fn skip(index: usize, mask: u8) -> bool {
     }
 }
 
-pub(super) fn mark<'a>(
+impl<'a> NodeProps<'a> {
+    // A condition on a paragraph key needs only the PAPX. Look up the
+    // terminating CHPX on a direct mark query or after ordinary iteration.
+    pub(crate) fn mark_value(&mut self, index: usize) -> Option<crate::node::Value<'a>> {
+        if !(75..spec::PARAGRAPH_PROPS.len()).contains(&index) {
+            return None;
+        }
+        let Self::Paragraph {
+            body: true,
+            mark: stored,
+            doc,
+            paragraph,
+            omit,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if stored.is_none() {
+            *stored = doc.parsed().paragraph_mark(paragraph);
+        }
+        if index == 97 && omit.unwrap_or_default() & DUMP != 0 {
+            return None;
+        }
+        mark(doc, paragraph, (*stored)?, index - 75)
+    }
+
+    pub(crate) fn next_mark(
+        &mut self,
+        next: &mut usize,
+    ) -> Option<(&'static crate::node::spec::PropSpec, crate::node::Value<'a>)> {
+        let Self::Paragraph {
+            body: true,
+            mark: stored,
+            doc,
+            paragraph,
+            pending,
+            omit,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if *next < 75 {
+            *next = 75;
+            *stored = doc.parsed().paragraph_mark(paragraph);
+            let p = (*stored)?;
+            // Skip absent fields without visiting the registry or resolving
+            // fonts and toggles. Most marks have only a size or emphasis.
+            let fields = [
+                p.is_bold.is_some(),
+                p.is_italic.is_some(),
+                p.is_strikethrough.is_some(),
+                p.font_size.is_some(),
+                p.color.is_some(),
+                p.underline != litchi_doc::parts::chp::UnderlineStyle::None,
+                p.highlight.is_some(),
+                p.is_bidi.is_some(),
+                p.kerning.is_some(),
+                p.is_bold_bidi.is_some(),
+                p.is_italic_bidi.is_some(),
+                p.font_size_bidi.is_some(),
+                p.char_spacing.is_some(),
+                p.font_index.is_some(),
+                p.font_index_other.is_some(),
+                p.font_index_fe.is_some(),
+                p.font_index_bidi.is_some(),
+                p.language_id.is_some(),
+                p.language_id_fe.is_some(),
+                p.language_id_bidi.is_some(),
+                p.style_index.is_some(),
+                p.script_hint.is_some(),
+                p.font_index.is_some() && omit.unwrap_or_default() & DUMP == 0,
+            ];
+            *pending = fields
+                .into_iter()
+                .rev()
+                .fold(0, |mask, v| mask << 1 | u32::from(v));
+        }
+        while *pending != 0 {
+            let i = pending.trailing_zeros() as usize;
+            *pending &= *pending - 1;
+            if let Some(value) = mark(doc, paragraph, (*stored)?, i) {
+                return Some((&spec::PARAGRAPH_PROPS[75 + i], value));
+            }
+        }
+        None
+    }
+}
+
+fn mark<'a>(
     doc: &'a super::Doc,
     paragraph: &litchi_doc::Paragraph,
     p: &litchi_doc::parts::chp::CharacterProperties,

@@ -522,10 +522,13 @@ impl<'a> Format<'a> {
 
     fn get_cached(&mut self, index: usize, cache: &mut PropertyCache<'a>) -> Option<Value<'a>> {
         if index < self.props.len() {
-            self.source.get(index, cache)
-        } else {
-            None
+            return self.source.get(index, cache);
         }
+        #[cfg(feature = "doc")]
+        if let Source::Doc(source) = &mut self.source {
+            return source.mark_value(index);
+        }
+        None
     }
 
     fn next_visible(&mut self, cache: &mut PropertyCache<'a>) -> Option<Prop<'a>> {
@@ -545,6 +548,11 @@ impl<'a> Format<'a> {
             if let Some(value) = self.source.get(index, cache) {
                 return Some(Prop { spec, value });
             }
+        }
+        #[cfg(feature = "doc")]
+        if let Source::Doc(source) = &mut self.source {
+            let (spec, value) = source.next_mark(&mut self.next)?;
+            return Some(Prop { spec, value });
         }
         None
     }
@@ -588,6 +596,12 @@ impl<'a> Iterator for Format<'a> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
+        #[cfg(feature = "doc")]
+        if let Source::Doc(crate::format::doc::NodeProps::Paragraph { body: true, .. }) =
+            self.source
+        {
+            return (0, None);
+        }
         (0, Some(self.props.len().saturating_sub(self.next)))
     }
 }
