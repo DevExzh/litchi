@@ -65,6 +65,8 @@ pub(crate) enum Element {
     /// A line break (`\u{b}`) of one paragraph.
     LineBreak {
         shape: ShapeItem,
+        paragraph: usize,
+        index: usize,
     },
     Animation {
         slide: usize,
@@ -216,6 +218,25 @@ pub(crate) struct Piece {
     pub(crate) start: usize,
     pub(crate) end: usize,
     pub(crate) format: usize,
+}
+
+impl Piece {
+    /// PowerPoint can include the following line or paragraph mark in the
+    /// action. It is still a link on exactly these visible characters.
+    pub(super) fn owns_link(
+        &self,
+        body: &litchi_ppt::text_edit::TextRuns,
+        start: usize,
+        end: usize,
+    ) -> bool {
+        start == self.start
+            && (end == self.end
+                || (end == self.end + 1
+                    && matches!(
+                        body.text().encode_utf16().nth(self.end),
+                        None | Some(11 | 13)
+                    )))
+    }
 }
 
 /// The run pieces of one paragraph: its text between line breaks, cut at
@@ -570,7 +591,7 @@ impl Element {
                 let (format, _) = CharacterStyle::common(body, range, &style, include_defaults);
                 let (font, east_asian) = fonts(node.file(), &style)?;
                 let click = run_click(node)?
-                    .filter(|((start, end), _)| *start == piece.start && *end == piece.end);
+                    .filter(|((start, end), _)| piece.owns_link(body, *start, *end));
                 props
                     .iter()
                     .map(|prop| {
