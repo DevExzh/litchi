@@ -185,7 +185,9 @@ Each list replaces the old one, and an empty text removes the row, column or
 filter fields. `aggregate` alone changes the functions of the present values.
 Together with new `rows` or `cols`, `subtotals` applies to all of these fields.
 If the report would grow over a cell that is in use, the change is refused and
-the message names the cell. Cell formats that you applied by hand are reset.
+the message names the cell. Changing only `repeatLabels` or `blankRows` preserves
+direct formatting where the cell contents stay the same. Other rewrites
+reset formats that you applied by hand.
 
 A change is also refused when the report would lose something. The message
 names it. This concerns mixed sort orders, manually hidden, selected, collapsed

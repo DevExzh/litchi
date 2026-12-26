@@ -1,13 +1,13 @@
 //! Write a report again with other fields, measures, filters or places.
 
-use super::remove::{deselect, drop_cache, links, recalculate, vacated};
+use super::remove::{deselect, drop_cache, links, recalculate};
 use super::{Element, Existing};
 use crate::error::{Result, invalid};
 use crate::part_edit::Staged;
 use crate::pivot::create::{grid::Grid, occupied, parts, source::Source};
 use crate::pivot::reader::reports::{apply, eager};
 use crate::pivot::{Create, PivotFieldRole, Report};
-use crate::raw::worksheet::edit::{Action, rewrite};
+use crate::raw::worksheet::edit::{Action, Payload, rewrite};
 use crate::sheet::equivalent;
 use crate::sheet::settings::{Commit, attrs};
 use crate::{EditOptions, Package};
@@ -162,13 +162,23 @@ impl Package {
             .flag("mergeItem", false)
             .then_some(before.table);
         occupied::ensure_empty(&target, &source, &grid.areas, &old, Some(index), merged)?;
-        let mut cells = vacated(&target, &old)?;
-        for (at, mut action) in grid.cells {
-            // A cell of the old report must not pass its format on.
-            if cells.contains_key(&at) {
-                action.merge(Action::reset_style());
+        let mut cells = grid.cells;
+        for area in old {
+            for (at, cell) in target.cells(area)? {
+                if let Some(action) = cells.get_mut(&at) {
+                    // Leave the original cell, including any direct format, in
+                    // place when a label edit keeps its content at this address.
+                    if settings_only
+                        && matches!(action.payload(), Some(Payload::Set(v)) if v.same_as_cell(cell))
+                    {
+                        cells.remove(&at);
+                    } else {
+                        action.merge(Action::reset_style());
+                    }
+                } else if !settings_only || !matches!(cell, crate::Cell::Empty) {
+                    cells.insert(at, Action::Remove);
+                }
             }
-            cells.insert(at, action);
         }
         // A repeated label can occupy a cell covered by an old merge.
         let xml = stage.blob(&owner)?;

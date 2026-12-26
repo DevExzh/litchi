@@ -569,3 +569,33 @@ fn filtered_empty_columns_keep_heading_space_without_a_total_label() {
         );
     }
 }
+
+#[test]
+fn changing_label_options_keeps_formats_on_unchanged_cells() {
+    let file = set(
+        &add(r#""layout":"tabular""#),
+        r#""rows":"Region,Year","cols":"""#,
+    );
+    let styled = file
+        .set(
+            "/Report/D5",
+            props! {Key::wire("bold")=>true, Key::wire("fill")=>"FFFF00"},
+        )
+        .unwrap();
+    for change in [r#""repeatLabels":true"#, r#""blankRows":true"#] {
+        let edited = set(&styled, change);
+        assert_eq!(cells(&edited, "D5:D5"), [["25"]]);
+        assert_eq!(
+            prop(&edited, "/Report/D5", "font.bold").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            prop(&edited, "/Report/D5", "fill"),
+            prop(&styled, "/Report/D5", "fill")
+        );
+        assert_ne!(
+            prop(&edited, "/Report/D6", "font.bold").as_deref(),
+            Some("true")
+        );
+    }
+}
