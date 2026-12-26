@@ -248,3 +248,43 @@ fn offset_loss_names_first_picture() {
         );
     }
 }
+
+#[test]
+fn anchored_shape_follows_the_grid() {
+    let file = workbook()
+        .set("/Sheet1/H12", props! {Key::wire("value")=>1})
+        .must()
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("text"), "Hi")
+                .prop(Key::wire("anchor"), "C3:E6")
+                .prop(Key::wire("rotation"), 30),
+        )
+        .must()
+        .file;
+    let at = |i| litchi_ops::Placement::Position(litchi_core::Position::new(i));
+    for (path, key, kind) in [
+        ("/Sheet1/row[1]", "y", "row"),
+        ("/Sheet1/col[A]", "x", "col"),
+    ] {
+        let inserted = file
+            .add("/Sheet1", NewNode::wire(kind).at(at(0)))
+            .must()
+            .file;
+        assert_eq!(prop(&inserted, SHAPE, key).as_deref(), Some("3"));
+        let back = inserted.remove(path).must();
+        assert_eq!(prop(&back, SHAPE, key).as_deref(), Some("2"));
+        let moved = back.move_to(path, at(4)).must();
+        assert_eq!(prop(&moved, SHAPE, key).as_deref(), Some("1"));
+    }
+    let renamed = file
+        .set("/Sheet1", props! {Key::wire("name")=>"Other"})
+        .must();
+    assert!(part(&renamed, "content.xml").contains("Other.F7"));
+    let mut item = litchi_ops::BatchItem::new("add");
+    item.parent = Some("/".into());
+    item.from = Some("/Sheet1".into());
+    item.props = Some(litchi_ops::Props::from_props(props! {Key::wire("name")=>"Copy"}).must());
+    assert!(part(file.apply(item).must().file(), "content.xml").contains("Copy.F7"));
+}

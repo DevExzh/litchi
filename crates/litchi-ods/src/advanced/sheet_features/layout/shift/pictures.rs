@@ -14,8 +14,27 @@ impl Grid<'_> {
         edits: &mut Vec<Splice>,
     ) -> Result<bool> {
         let s = &self.spans[i];
-        if !sf::drawing::picture_frame(self.spans, i) {
-            return Ok(false);
+        match s.local.as_str() {
+            "frame" if sf::drawing::picture_frame(self.spans, i) => {},
+            "custom-shape" | "rect" | "ellipse" => {
+                // A shape with its own embedded object or link must not
+                // bypass the structural dependency checks.
+                if self.spans[i + 1..]
+                    .iter()
+                    .take_while(|child| child.start < s.end)
+                    .any(|child| {
+                        !matches!(
+                            (child.namespace.as_deref(), child.local.as_str()),
+                            (Some(sf::TEXT), "p" | "span" | "s" | "tab" | "line-break")
+                                | (Some(DRAW), "enhanced-geometry" | "equation" | "handle")
+                                | (Some(sf::SVG), "title" | "desc")
+                        )
+                    })
+                {
+                    return Ok(false);
+                }
+            },
+            _ => return Ok(false),
         }
         if !selected || matches!(change, Change::Reorder) {
             return Ok(true);

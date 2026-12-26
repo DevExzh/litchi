@@ -109,6 +109,14 @@ pub(super) fn direct(spans: &[Span], i: usize, ns: &str, local: &str) -> Vec<usi
         .collect()
 }
 
+pub(in crate::advanced) fn grid_object(s: &Span) -> bool {
+    s.namespace.as_deref() == Some(DRAW)
+        && matches!(
+            s.local.as_str(),
+            "image" | "custom-shape" | "rect" | "ellipse"
+        )
+}
+
 /// A frame belongs to its primary content, never to an object's preview.
 /// Image alternatives and auxiliary markup belong to the same picture.
 pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
