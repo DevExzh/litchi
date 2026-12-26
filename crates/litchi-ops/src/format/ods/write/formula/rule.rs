@@ -48,18 +48,6 @@ fn same(left: &str, right: &str) -> bool {
     plain(left) == plain(right)
 }
 
-/// Use the Excel spelling only when writing it back yields the original token.
-/// Legacy aliases such as STDEV can also have been entered as such.
-pub(in crate::format::ods) fn cell(formula: &str) -> std::borrow::Cow<'_, str> {
-    if let Some(body) = formula.strip_prefix("of:=")
-        && body.contains("COM.MICROSOFT.")
-        && let Some(short) = excel::extensions(body, excel::Direction::Read)
-    {
-        return short;
-    }
-    formula.into()
-}
-
 fn excel_names(text: &str) -> Option<String> {
     let mut out = String::new();
     let mut start = 0;

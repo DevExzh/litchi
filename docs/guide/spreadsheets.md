@@ -32,8 +32,8 @@ You can write a formula in this syntax or the way Excel shows it:
   -8. Functions that only Excel has, such as `XLOOKUP`, are translated in both.
 - Excel statistics use the names that Excel and Calc both read from ODS.
   For example, `STDEV.S(A1:A3)` and `STDEV(A1:A3)` both become
-  `STDEV([.A1:.A3])`. When an Excel extension name can be recovered and
-  written back exactly, `get` shows it without the `COM.MICROSOFT.` prefix.
+  `STDEV([.A1:.A3])`. For cell formulas, `get` keeps the stored
+  `of:=` prefix and any `COM.MICROSOFT.` function names.
 - An array such as `{1;2}` in a formula without `,` has two columns, as in
   OpenFormula.
 - `!` after the name of a sheet belongs to the reference. After any other name

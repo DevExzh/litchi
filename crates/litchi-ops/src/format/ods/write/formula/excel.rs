@@ -78,8 +78,8 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     if let Some(token) = simple(source) {
         return Some(token);
     }
-    if let Some(stored) = extensions(source, Direction::Write) {
-        return Some(stored.into_owned());
+    if let Some(stored) = extensions(source) {
+        return Some(stored);
     }
     let separators = Separators::of(source);
     let (mut expr, marks) = parse(source, &separators)?;
@@ -145,10 +145,9 @@ pub(super) fn token<'f>(source: &str, owner: &dyn Fn(&str) -> Owner<'f>) -> Opti
     print(&expr, excel)
 }
 
-/// Only change function tokens. Keep OpenFormula arguments, including quoted
-/// strings and references, intact in both directions. Mixed or ambiguous
-/// spellings stay with the original reader or the Excel parser.
-pub(super) fn extensions(source: &str, direction: Direction) -> Option<Cow<'_, str>> {
+/// Accept Excel extension names alongside OpenFormula references. Keep
+/// strings and references intact and leave mixed spellings to the parser.
+fn extensions(source: &str) -> Option<String> {
     const PREFIX: &str = "COM.MICROSOFT.";
     let mut out = String::new();
     let mut start = 0;
@@ -169,33 +168,24 @@ pub(super) fn extensions(source: &str, direction: Direction) -> Option<Cow<'_, s
                     }
                     continue;
                 }
-                if bare.is_some() != matches!(direction, Direction::Read) {
+                if bare.is_some() {
                     return None;
                 }
-                if matches!(direction, Direction::Write) && out.is_empty() {
+                if out.is_empty() {
                     out.push_str("of:=");
                 }
                 out.push_str(&source[start..at]);
-                if bare.is_some() {
-                    start = at + PREFIX.len();
-                } else {
-                    out.push_str(PREFIX);
-                    start = at;
-                }
+                out.push_str(PREFIX);
+                start = at;
             },
             _ => return None,
         }
     }
     if out.is_empty() {
-        return (start > 0).then(|| Cow::Borrowed(&source[start..]));
+        return None;
     }
     out.push_str(&source[start..]);
-    Some(Cow::Owned(out))
-}
-
-pub(super) enum Direction {
-    Read,
-    Write,
+    Some(out)
 }
 
 /// The token of a formula that has only addresses, plain numbers, operators

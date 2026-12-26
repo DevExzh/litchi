@@ -201,11 +201,7 @@ fn a_cell_keeps_or_translates_a_formula() {
             prop(&single, "/S/F9", "formula")
                 .unwrap()
                 .trim_start_matches("of:="),
-            if written.starts_with("CONCAT(") {
-                "CONCAT([.$A$1];[.$B$1])"
-            } else {
-                stored
-            }
+            stored
         );
         items.push((
             set(format!("/S/F{}", row + 1), "formula".into(), written.into()),
@@ -386,10 +382,20 @@ fn formulas(file: &File, kind: &str, keys: &[&str]) -> Vec<(String, String, Stri
 }
 
 #[test]
-fn excel_extension_names_are_shown_only_when_they_replay() {
+fn cell_reads_keep_the_complete_openformula_spelling() {
     for (source, expected) in [
-        ("PERCENTILE.EXC(A1:A4,0.5)", "PERCENTILE.EXC([.A1:.A4];0.5)"),
-        ("NORM.S.DIST(1,TRUE)", "NORM.S.DIST(1;TRUE())"),
+        (
+            "PERCENTILE.EXC(A1:A4,0.5)",
+            "of:=COM.MICROSOFT.PERCENTILE.EXC([.A1:.A4];0.5)",
+        ),
+        (
+            "NORM.S.DIST(1,TRUE)",
+            "of:=COM.MICROSOFT.NORM.S.DIST(1;TRUE())",
+        ),
+        (
+            r#"CONCAT("a";[.A1])"#,
+            r#"of:=COM.MICROSOFT.CONCAT("a";[.A1])"#,
+        ),
         ("STDEV.S(A1:A4)", "of:=STDEV([.A1:.A4])"),
         ("STDEV(A1:A4)", "of:=STDEV([.A1:.A4])"),
         (
@@ -407,7 +413,7 @@ fn excel_extension_names_are_shown_only_when_they_replay() {
 
 #[test]
 fn nested_excel_extensions_keep_openformula_arguments_and_replay() {
-    let text = r#"IF([.A1]>0;CONCAT("Line ";[.A1]);"")"#;
+    let text = r#"of:=IF([.A1]>0;COM.MICROSOFT.CONCAT("Line ";[.A1]);"")"#;
     let file = workbook()
         .apply(set(
             "/S/F1".into(),
@@ -426,28 +432,16 @@ fn nested_excel_extensions_keep_openformula_arguments_and_replay() {
 
 #[test]
 fn nested_extensions_leave_opaque_arguments_and_mixed_spellings_alone() {
-    for (stored, read) in [
-        (
-            r#"of:=COM.MICROSOFT.CONCAT("COM.MICROSOFT.IFS(";COM.MICROSOFT.CONCAT([.A1];"x"))"#,
-            r#"CONCAT("COM.MICROSOFT.IFS(";CONCAT([.A1];"x"))"#,
-        ),
-        (
-            "of:=COM.MICROSOFT.CONCAT([.A1];CONCAT([.B1]))",
-            "of:=COM.MICROSOFT.CONCAT([.A1];CONCAT([.B1]))",
-        ),
-        (
-            "of:=IF([.A1];COM.MICROSOFT.UNKNOWN([.B1]);0)",
-            "of:=IF([.A1];COM.MICROSOFT.UNKNOWN([.B1]);0)",
-        ),
-        (
-            "of:=COM.MICROSOFT.CONCAT(['file:///Book.ods'#$S.A1])",
-            "of:=COM.MICROSOFT.CONCAT(['file:///Book.ods'#$S.A1])",
-        ),
+    for stored in [
+        r#"of:=COM.MICROSOFT.CONCAT("COM.MICROSOFT.IFS(";COM.MICROSOFT.CONCAT([.A1];"x"))"#,
+        "of:=COM.MICROSOFT.CONCAT([.A1];CONCAT([.B1]))",
+        "of:=IF([.A1];COM.MICROSOFT.UNKNOWN([.B1]);0)",
+        "of:=COM.MICROSOFT.CONCAT(['file:///Book.ods'#$S.A1])",
     ] {
         let item = |f: &str| set("/S/F1".into(), "formula".into(), f.into());
         let file = workbook().apply(item(stored)).must().into_file();
-        assert_eq!(prop(&file, "/S/F1", "formula").as_deref(), Some(read));
-        let again = file.apply(item(read)).must().into_file();
+        assert_eq!(prop(&file, "/S/F1", "formula").as_deref(), Some(stored));
+        let again = file.apply(item(stored)).must().into_file();
         assert_eq!(again.to_bytes().must(), file.to_bytes().must());
     }
 }
