@@ -479,7 +479,12 @@ pub(crate) fn direct_children(xml: &str, object: &Object) -> Vec<(String, Range<
 /// `office:title` of a link run (`text:a`).
 #[must_use]
 pub fn link_title(xml: &str, run: &Run) -> Option<String> {
-    let tag = xml.get(run.start_tag.clone())?;
+    let tag = xml.get(
+        run.wrapped
+            .as_ref()
+            .map_or(&run.start_tag, |el| &el.start_tag)
+            .clone(),
+    )?;
     let mut reader = reader(tag);
     match reader.read_event().ok()? {
         Event::Start(tag) | Event::Empty(tag) => {

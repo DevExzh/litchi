@@ -3,7 +3,7 @@ use super::{
     Child, Frame, MAX_SPACES, Projection, RunBuilder, Scanner, TEXT_NS, XLINK_NS, invalid,
     is_opaque, push_text_item,
 };
-use crate::scene::{Run, RunKind, WrappedField};
+use crate::scene::{Run, RunKind, WrappedInline};
 use litchi_core::Result;
 use quick_xml::events::BytesStart;
 
@@ -75,6 +75,11 @@ impl Scanner<'_> {
     ) -> Result<()> {
         let span = ns == Some(TEXT_NS) && local == b"span";
         let link = ns == Some(TEXT_NS) && local == b"a";
+        let href = if link {
+            self.attribute(element, XLINK_NS, b"href")?
+        } else {
+            None
+        };
         let field = !(span || link || self.is_control(ns, local) || is_opaque(ns, local));
         let style_name = if span {
             self.attribute(element, TEXT_NS, b"style-name")?
@@ -87,6 +92,9 @@ impl Scanner<'_> {
             .and_then(|paragraph| paragraph.run.as_mut())
         {
             if run.children == 0 {
+                if run.kind == RunKind::Span {
+                    run.href = href;
+                }
                 run.child = Some(Child {
                     field,
                     span,
@@ -220,7 +228,7 @@ impl Scanner<'_> {
                     style_name: None,
                     href: None,
                     text: plain.text.finish(),
-                    field: None,
+                    wrapped: None,
                     nested_styles: Box::default(),
                     inner_span: None,
                 },
@@ -246,15 +254,26 @@ impl Scanner<'_> {
             });
             let text = run.text.finish();
             let mut kind = run.kind;
-            let mut field = None;
+            let mut wrapped = None;
             let mut inner_span = None;
             match sole {
+                // Impress stores a formatted hyperlink inside one span.
+                Some((_, _, tag, content, range, _))
+                    if kind == RunKind::Span && run.href.is_some() =>
+                {
+                    kind = RunKind::Link;
+                    wrapped = Some(WrappedInline {
+                        range,
+                        start_tag: tag,
+                        content,
+                    });
+                },
                 // A span holding one field is that field, formatted.
                 Some((true, _, tag, content, range, _))
                     if kind == RunKind::Span && !text.is_empty() =>
                 {
                     kind = RunKind::Field;
-                    field = Some(WrappedField {
+                    wrapped = Some(WrappedInline {
                         range,
                         start_tag: tag,
                         content,
@@ -285,9 +304,13 @@ impl Scanner<'_> {
                         content: run.content_start..run.content_end.max(run.content_start),
                         start_tag: run.start..tag_end,
                         style_name: run.style_name,
-                        href: run.href,
+                        href: if kind == RunKind::Link {
+                            run.href
+                        } else {
+                            None
+                        },
                         text,
-                        field,
+                        wrapped,
                         nested_styles: run.inline_styles.into_boxed_slice(),
                         inner_span,
                     },

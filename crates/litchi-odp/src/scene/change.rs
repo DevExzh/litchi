@@ -960,8 +960,14 @@ impl<'a> Planner<'a> {
         if run.kind != RunKind::Link {
             return Err(unsupported("the ODP run is not a hyperlink"));
         }
+        let (tag_range, content, range) = match &run.wrapped {
+            None => (&run.start_tag, &run.content, &run.range),
+            Some(link) => (&link.start_tag, &link.content, &link.range),
+        };
         let Some(href) = href else {
-            if let Some(style) = run.style_name() {
+            if run.wrapped.is_none()
+                && let Some(style) = run.style_name()
+            {
                 let prefix = self.text_prefix()?;
                 let markup = format!(
                     r#"<{prefix}:span {prefix}:style-name="{}">{}</{prefix}:span>"#,
@@ -972,15 +978,15 @@ impl<'a> Planner<'a> {
                 return Ok(());
             }
             // Unwrap: delete the start and end tags, keep the content.
-            if run.content.is_empty() && run.start_tag.end == run.range.end {
-                self.push(run.range.clone(), Fragment::Delete);
+            if content.is_empty() && tag_range.end == range.end {
+                self.push(range.clone(), Fragment::Delete);
                 return Ok(());
             }
-            self.push(run.start_tag.clone(), Fragment::Delete);
-            self.push(run.content.end..run.range.end, Fragment::Delete);
+            self.push(tag_range.clone(), Fragment::Delete);
+            self.push(content.end..range.end, Fragment::Delete);
             return Ok(());
         };
-        let raw = &self.xml[run.start_tag.clone()];
+        let raw = &self.xml[tag_range.clone()];
         let tag = StartTag::parse(raw)?;
         let href_key = match tag.key_of_local("href") {
             Some(key) => key.to_owned(),
@@ -990,7 +996,7 @@ impl<'a> Planner<'a> {
             ),
         };
         if run.href.as_deref() != Some(href) {
-            self.tag(&run.start_tag.clone(), href_key, Some(href.to_owned()));
+            self.tag(&tag_range.clone(), href_key, Some(href.to_owned()));
         }
         if let Some(title) = title {
             let current = super::parts::link_title(self.xml, run);
@@ -1002,7 +1008,7 @@ impl<'a> Planner<'a> {
                         self.prefix(self.scene.prefixes.office.as_ref(), "office")?
                     ),
                 };
-                self.tag(&run.start_tag.clone(), key, title.clone());
+                self.tag(&tag_range.clone(), key, title.clone());
             }
         }
         Ok(())
@@ -1033,19 +1039,12 @@ impl<'a> Planner<'a> {
             let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
             open.push_str(&format!(" {office}:title=\"{}\"", escape_attribute(title)));
         }
-        // Carry the span's attributes on the link itself. A nested
-        // span makes the link disappear in Impress.
-        let body = if run.kind == RunKind::Span {
-            let tag = open_tag(&self.xml[run.start_tag.clone()])?;
-            let name = StartTag::parse(&tag)?.name;
-            open.push_str(&tag[1 + name.len()..]);
-            &self.xml[run.content.clone()]
-        } else {
-            open.push('>');
-            &self.xml[run.range.clone()]
-        };
-        let range = run.range.clone();
-        let markup = format!("{open}{body}</{text}:a>");
+        open.push('>');
+        let range = run.content.clone();
+        let markup = format!("{open}{}</{text}:a>", &self.xml[range.clone()]);
+        if run.kind == RunKind::Span && run.start_tag.end == run.range.end {
+            return self.expand(run.range.clone(), &markup);
+        }
         self.push(range, Fragment::Markup(markup));
         Ok(())
     }
@@ -1226,17 +1225,30 @@ impl<'a> Planner<'a> {
         if selected.text == text {
             return Ok(());
         }
+        let content = selected
+            .wrapped
+            .as_ref()
+            .map_or(&selected.content, |el| &el.content);
         if let Some((_, name)) = paragraph
             .objects
             .iter()
-            .find(|(start, _)| selected.content.contains(start))
+            .find(|(start, _)| content.contains(start))
         {
             return Err(dropped(name));
         }
         let prefix = self.text_prefix()?;
         let encoded = encode(prefix, text)?;
         match selected.kind {
-            RunKind::Span | RunKind::Link => {
+            RunKind::Link => {
+                let (range, tag) = selected
+                    .wrapped
+                    .as_ref()
+                    .map_or((&selected.range, &selected.start_tag), |link| {
+                        (&link.range, &link.start_tag)
+                    });
+                self.replace_element(range.clone(), tag.clone(), &encoded)
+            },
+            RunKind::Span => {
                 let tag_end = if selected.content.start > selected.range.start {
                     selected.content.start
                 } else {
@@ -1290,7 +1302,7 @@ impl<'a> Planner<'a> {
             return Err(invalid("the ODP run is not a field"));
         }
         // A formatted field is the field element inside its span.
-        let (element, content) = match &selected.field {
+        let (element, content) = match &selected.wrapped {
             Some(field) => (field.range.clone(), field.content.clone()),
             None => (selected.range.clone(), selected.content.clone()),
         };

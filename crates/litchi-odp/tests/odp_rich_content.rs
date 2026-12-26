@@ -851,7 +851,7 @@ fn media_topology_change_regenerates_custom_source_manifest() {
 }
 
 #[test]
-fn typed_hyperlinks_attach_character_styles_to_the_link() {
+fn typed_hyperlinks_put_character_styles_around_the_link() {
     let source = Package::from_bytes(&Builder::new().build().unwrap().to_bytes().unwrap()).unwrap();
     let mut tx = source.edit().unwrap();
     tx.add("Links", "body").unwrap();
@@ -867,7 +867,7 @@ fn typed_hyperlinks_attach_character_styles_to_the_link() {
     let file = tx.commit().unwrap().into_package();
     let xml = file.presentation().unwrap();
     assert!(xml.content_xml().contains(
-        r#"xlink:href="https://example.org/" text:style-name="Strong">Read docs</text:a>"#
+        r#"text:style-name="Strong"><text:a xlink:type="simple" xlink:href="https://example.org/">Read docs</text:a></text:span>"#
     ));
 }
 #[test]
