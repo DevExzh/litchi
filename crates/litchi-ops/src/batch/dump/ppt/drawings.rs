@@ -32,6 +32,7 @@ struct Stacked {
 
 pub(super) struct Drawings {
     deck: File,
+    crowded: bool,
     /// What a new drawing has without any assignment, by element and by
     /// whether it has text.
     plain: Vec<((&'static str, bool), Format)>,
@@ -62,10 +63,12 @@ pub(super) fn supported(shape: &ShapeEnum<'_>) -> bool {
 }
 
 impl Drawings {
-    pub(super) fn new() -> Result<Self> {
+    /// Without room for more fonts, drawings keep those of the new deck.
+    pub(super) fn new(crowded: bool) -> Result<Self> {
         let deck = crate::create(FileFormat::Ppt)?;
         Ok(Self {
             deck: deck.add("/", NewNode::new(ElementKind::Slide))?.file,
+            crowded,
             plain: Vec::new(),
             tried: Vec::new(),
             shapes: Vec::new(),
@@ -233,7 +236,9 @@ impl Drawings {
         let plain = self.plain.iter().find(|(k, _)| *k == key);
         let plain = plain.map_or(Format::new(), |(_, plain)| plain.clone());
         let props = keep(props, &|key| {
-            is_place(key) || key == "text" || plain.get(key) != source.get(key)
+            is_place(key)
+                || key == "text"
+                || plain.get(key) != source.get(key) && !(self.crowded && key.starts_with("font"))
         });
         let text = props.get(crate::Key::wire("text"));
         let ordinary = text.and_then(|text| text.as_text()).is_some_and(|text| {

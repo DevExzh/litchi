@@ -568,7 +568,7 @@ impl Writer<'_> {
                 "/ppt/viewProps.xml",
                 ct::PML_VIEW_PROPS,
                 format!(
-                    "{DECL}<p:viewPr {NS}><p:normalViewPr/><p:gridSpacing cx=\"76200\" cy=\"76200\"/></p:viewPr>"
+                    "{DECL}<p:viewPr {NS}><p:normalViewPr><p:restoredLeft sz=\"15620\"/><p:restoredTop sz=\"94660\"/></p:normalViewPr><p:gridSpacing cx=\"76200\" cy=\"76200\"/></p:viewPr>"
                 ),
                 rt::VIEW_PROPS,
             ),

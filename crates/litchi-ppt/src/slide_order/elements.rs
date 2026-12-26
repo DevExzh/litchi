@@ -29,6 +29,32 @@ pub struct Preferences {
     pub show: Option<crate::SlideShowFlags>,
 }
 
+/// A copy of `slide` with a timing record after its `SlideAtom` of `first`
+/// bytes, where [MS-PPT] 2.5.1 places it.
+pub(super) fn timed_slide(
+    slide: &[u8],
+    first: usize,
+    advance: super::SlideAdvance,
+    visual: Option<super::SlideTransitionVisual>,
+    hidden: bool,
+) -> Result<Vec<u8>> {
+    use crate::{RecordType, record_wire as wire};
+    let mut data = [0u8; 16];
+    data[..4].copy_from_slice(&advance.delay_ms().to_le_bytes());
+    let flags = u16::from(advance.manual())
+        | (u16::from(hidden) << 2)
+        | (u16::from(advance.automatic_enabled()) << 10);
+    data[10..12].copy_from_slice(&flags.to_le_bytes());
+    let [direction, effect, speed] = visual.map_or([0, 0, 1], |v| v.wire);
+    data[8] = direction;
+    data[9] = effect;
+    data[12] = speed;
+    let atom = wire::encode(RecordType::SSSlideInfoAtom.as_u16(), 0, 0, &data)?;
+    let mut body = wire::payload(slide)?.to_vec();
+    body.splice(first..first, atom);
+    Ok(wire::rebuild(slide, &body)?)
+}
+
 impl Transaction {
     pub(crate) fn insert_slide_timing(
         &mut self,
@@ -57,22 +83,8 @@ impl Transaction {
                     return Err(unsupported());
                 }
             }
-            let mut data = [0u8; 16];
-            data[..4].copy_from_slice(&advance.delay_ms().to_le_bytes());
-            let flags = u16::from(advance.manual())
-                | (u16::from(hidden) << 2)
-                | (u16::from(advance.automatic_enabled()) << 10);
-            data[10..12].copy_from_slice(&flags.to_le_bytes());
-            let [direction, effect, speed] = visual.map_or([0, 0, 1], |v| v.wire);
-            data[8] = direction;
-            data[9] = effect;
-            data[12] = speed;
-            let atom = wire::encode(RecordType::SSSlideInfoAtom.as_u16(), 0, 0, &data)?;
-            // [MS-PPT] 2.5.1 places the optional timing immediately after SlideAtom.
-            let mut body = wire::payload(slide)?.to_vec();
-            body.splice(first.len()..first.len(), atom);
             Ok(Replacement {
-                slide: Some(wire::rebuild(slide, &body)?),
+                slide: Some(timed_slide(slide, first.len(), advance, visual, hidden)?),
                 document: None,
             })
         })
@@ -471,7 +483,7 @@ fn set_fsp_flip(
     Ok(output)
 }
 
-fn missing_record() -> Error {
+pub(super) fn missing_record() -> Error {
     PackageError::Corrupted("PPT element edit lost its selected record".into()).into()
 }
 

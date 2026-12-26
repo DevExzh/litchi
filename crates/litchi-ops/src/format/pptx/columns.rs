@@ -18,8 +18,8 @@ use litchi_core::selector::{Path, Predicate, Step};
 use super::node::{Item, TreeItem};
 use super::spec::{COLUMN_WRITE_TABLE, ColumnSetter, Kind};
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
-use super::{Editable, Nav, Pptx};
+use super::write::Commit;
+use super::{Nav, Pptx};
 use crate::node::Value;
 use crate::path::PathArg;
 use crate::registry::Operation;
@@ -111,10 +111,7 @@ impl Pptx {
         } else {
             self.editable_owner()?
         };
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         let mut inserted = None;
         match change {
             Change::Width { column, width } => {
@@ -143,23 +140,7 @@ impl Pptx {
                 native.remove_table_column(slide, shape, Position::new(column))?;
             },
         }
-        let (target, patch) = native.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = if patch.is_noop() {
-            self.clone()
-        } else {
-            self.adopt_eager(Arc::clone(&target))
-        };
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            inserted,
-        ))
+        Ok((self.commit_native(source, native)?, inserted))
     }
 
     /// `add(/slide[N]/table[M], col, {width, text})`.

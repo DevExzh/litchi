@@ -40,15 +40,11 @@ use litchi_core::selector::Path;
 use litchi_core::selector::{Predicate, Step};
 use litchi_pptx::shape::math::{Equation, OleEquation};
 
-#[cfg(feature = "pptx-math")]
-use super::Editable;
 use super::node::{Item, TreeItem};
 use super::spec::{EQUATION_WRITE_TABLE, EquationKey, EquationSetter};
 use super::structure::{bound, error};
 use super::write::Commit;
 use super::write::request::{Owner, Request, spelled};
-#[cfg(feature = "pptx-math")]
-use super::write::{Proof, native_snapshot_budget, opened_edit_options};
 use super::{Nav, Pptx, PptxOwner};
 use crate::node::Value;
 use crate::path::PathArg;
@@ -57,6 +53,7 @@ use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
 use crate::value::Scalar;
 use crate::{Code, NewNode, Placement, Result};
+use litchi_pptx::shape::owned::Handle;
 
 /// The ProgID a new OLE equation object takes.
 pub(super) const MATHTYPE_PROG_ID: &str = "Equation.DSMT4";
@@ -82,9 +79,26 @@ pub(super) struct EquationItem {
     /// or OLE).
     pub(super) ordinal: u32,
     pub(super) content: Content,
+    /// The text box or frame that holds it.
+    frame: Option<Handle>,
 }
 
 impl EquationItem {
+    /// `x`, `y`, width and height of its frame.
+    fn bounds(&self) -> Option<(i64, i64, i64, i64)> {
+        let bounds = self.frame.as_ref()?.view().bounds()?;
+        Some((bounds.x(), bounds.y(), bounds.width(), bounds.height()))
+    }
+
+    fn axis(&self, axis: usize) -> Option<Value<'_>> {
+        let (x, y, width, height) = self.bounds()?;
+        let mapped =
+            super::node::group_space_of(self.frame.as_ref()?).map_box([x, y, width, height]);
+        Some(super::node::length(crate::format::group_space::round(
+            mapped[axis],
+        )))
+    }
+
     /// Whether it sits in the text of a shape (and is listed under it).
     pub(super) fn in_shape(&self) -> bool {
         matches!(&self.content, Content::Omml(equation) if equation.shape_id().is_some())
@@ -103,18 +117,33 @@ impl EquationItem {
 /// The value of the equation property at `index`.
 pub(super) fn value(item: &EquationItem, index: usize) -> Option<Value<'_>> {
     let key = EquationKey::at(index)?;
+    match key {
+        EquationKey::Id => {
+            return item
+                .frame
+                .as_ref()?
+                .view()
+                .id()
+                .map(|id| Value::Int(i64::from(id)));
+        },
+        EquationKey::X => return item.axis(0),
+        EquationKey::Y => return item.axis(1),
+        EquationKey::Width => return item.axis(2),
+        EquationKey::Height => return item.axis(3),
+        _ => {},
+    }
     match &item.content {
         Content::Omml(equation) => match key {
             EquationKey::Latex => latex(equation).map(|latex| Value::Text(Cow::Owned(latex))),
             EquationKey::Omml => Some(Value::Text(Cow::Borrowed(equation.omml()))),
-            EquationKey::Mtef | EquationKey::ProgId | EquationKey::Error => None,
+            _ => None,
         },
         Content::Ole(object) => match key {
             EquationKey::Latex => ole_latex(object).map(|latex| Value::Text(Cow::Owned(latex))),
-            EquationKey::Omml => None,
             EquationKey::ProgId => Some(Value::Text(Cow::Borrowed(object.prog_id()))),
             EquationKey::Mtef => mtef(object).map(|mtef| Value::Text(Cow::Owned(mtef))),
             EquationKey::Error => unreadable(object).map(|reason| Value::Text(Cow::Owned(reason))),
+            _ => None,
         },
     }
 }
@@ -251,6 +280,30 @@ impl Pptx {
     }
 }
 
+/// The keys of [`Input::axes`].
+const PLACE: [&str; 4] = ["x", "y", "width", "height"];
+
+/// Looks up the drawings that hold equations, in document order.
+struct Frames<I> {
+    /// The drawings after the last one found.
+    rest: Option<I>,
+    last: Option<Handle>,
+}
+
+impl<I: Iterator<Item = Handle> + Clone> Frames<I> {
+    fn find(&mut self, id: Option<u32>) -> Option<Handle> {
+        let id = Some(id?);
+        let holds = |handle: &Handle| handle.view().id() == id;
+        if !self.last.as_ref().is_some_and(holds) {
+            // An unknown ID leaves the drawings to the later equations.
+            let mut rest = self.rest.clone()?;
+            self.last = Some(rest.find(holds)?);
+            self.rest = Some(rest);
+        }
+        self.last.clone()
+    }
+}
+
 /// The equations of a slide (`shape: None`: its Office Math equations, then
 /// its OLE equation objects) or the Office Math equations of one of its
 /// shapes.
@@ -261,6 +314,15 @@ pub(super) fn items(file: &Pptx, slide: u32, shape: Option<&TreeItem>) -> Result
     }
     let mut out = Vec::new();
     let position = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+    // Equations come in the order of their drawings.
+    let scene = match shape {
+        Some(_) => None,
+        None => file.slide_scene(slide as usize)?,
+    };
+    let mut frames = Frames {
+        rest: scene.as_ref().map(|scene| scene.iter()),
+        last: shape.map(|tree| tree.handle.clone()),
+    };
     for (ordinal, equation) in file
         .slide_equations(slide as usize)?
         .into_iter()
@@ -274,10 +336,12 @@ pub(super) fn items(file: &Pptx, slide: u32, shape: Option<&TreeItem>) -> Result
             shape: shape.cloned(),
             index: position(out.len()),
             ordinal: position(ordinal),
+            frame: frames.find(equation.shape_id()),
             content: Content::Omml(Arc::new(equation)),
         })));
     }
-    if shape.is_none() {
+    if let Some(scene) = &scene {
+        frames.rest = Some(scene.iter());
         for (ordinal, object) in file
             .slide_ole_equations(slide as usize)?
             .into_iter()
@@ -288,6 +352,7 @@ pub(super) fn items(file: &Pptx, slide: u32, shape: Option<&TreeItem>) -> Result
                 shape: None,
                 index: position(out.len()),
                 ordinal: position(ordinal),
+                frame: frames.find(object.shape_id()),
                 content: Content::Ole(Arc::new(object)),
             })));
         }
@@ -347,8 +412,8 @@ struct Input {
     content: Option<Source>,
     /// Whether `progId` asked for an OLE equation object.
     ole: bool,
-    x: Option<i64>,
-    y: Option<i64>,
+    /// `x`, `y`, width and height.
+    axes: [Option<i64>; 4],
     size: Option<f64>,
 }
 
@@ -415,8 +480,9 @@ fn input(props: &crate::Props<'_>, operation: Operation, limits: &SemanticLimits
                     }
                     input.ole = true;
                 },
-                (EquationSetter::X, Some(Scalar::Length(length))) => input.x = Some(length.emu()),
-                (EquationSetter::Y, Some(Scalar::Length(length))) => input.y = Some(length.emu()),
+                (EquationSetter::Axis(axis), Some(Scalar::Length(length))) => {
+                    input.axes[axis] = Some(length.emu());
+                },
                 (EquationSetter::Size, Some(Scalar::Length(length))) => {
                     input.size = Some(length.points());
                 },
@@ -560,7 +626,7 @@ impl Pptx {
         };
         if shape.is_some()
             && let Some((key, _)) = props.iter().find(|(key, _)| {
-                ["x", "y", "size", "progId", "mtef"]
+                ["x", "y", "width", "height", "size", "progId", "mtef"]
                     .iter()
                     .any(|name| key.eq_ignore_ascii_case(name))
             })
@@ -599,11 +665,8 @@ impl Pptx {
                 .with_suggestion("omit progId to add an Equation Editor 3.0 object"));
             }
             let source = self.editable_owner()?;
-            let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-            let mut edit = base
-                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                .map_err(super::write::native_error)?;
-            let origin = (input.x.unwrap_or(0), input.y.unwrap_or(0));
+            let mut edit = self.native_edit(&source, limits)?;
+            let origin = (input.axes[0].unwrap_or(0), input.axes[1].unwrap_or(0));
             let (written, offset) = if input.ole {
                 #[cfg(not(feature = "equation"))]
                 return Err(unavailable());
@@ -626,30 +689,23 @@ impl Pptx {
                 (written, 0)
             };
             refuse_losses(&written.losses, content, input.ole)?;
-            let (target, patch) = edit.commit()?.into_parts();
-            let target = Arc::new(target);
-            let after = self.adopt_eager(Arc::clone(&target));
+            if input.axes[2..] != [None; 2] {
+                edit.place_drawing(slide, written.shape_id, input.axes)?;
+            }
+            let commit = self.commit_native(source, edit)?;
             let path = Path::from_steps([
                 Step::new("slide").with(Predicate::Index(Position::new(slide))),
                 Step::new("equation").with(Predicate::Index(Position::new(
                     written.index.saturating_add(offset),
                 ))),
             ]);
-            Ok((
-                Commit::new(
-                    after,
-                    source,
-                    Editable::Eager(target),
-                    Proof::Eager(patch),
-                    1,
-                ),
-                path,
-            ))
+            Ok((commit, path))
         }
     }
 
     /// A `set` of an equation's `latex`, `omml` or (on an OLE object)
-    /// `mtef`; `None` for other targets.
+    /// `mtef`, and of the position and size of the text box or frame that
+    /// holds it; `None` for other targets.
     pub(super) fn try_set_equation(
         &self,
         target: &TargetArg<'_>,
@@ -661,29 +717,46 @@ impl Pptx {
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let input = input(props, Operation::Set, limits)?;
-        let Some(content) = input.content.as_ref() else {
+        let ole = matches!(item.content, Content::Ole(_));
+        if !ole && matches!(input.content, Some(Source::Mtef(_))) {
+            return Err(mtef_on_omml());
+        }
+        let place = if input.axes == [None; 4] {
+            None
+        } else {
+            let axis = input.axes.iter().position(Option::is_some).unwrap_or(0);
+            let (handle, bounds) = item.frame.as_ref().zip(item.bounds()).ok_or_else(|| {
+                spelled(
+                    props,
+                    error(
+                        Code::UnsupportedProperty,
+                        "the text box of the equation takes its position from the layout",
+                    )
+                    .with_property_wire(PLACE[axis]),
+                )
+            })?;
+            let id = handle.view().id().ok_or_else(|| {
+                error(Code::UnsupportedCapability, "the equation has no frame ID")
+            })?;
+            let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)?;
+            Some((id, [x, y, width, height].map(Some)))
+        };
+        if input.content.is_none() && place.is_none() {
             return Err(error(
                 Code::InvalidArgument,
                 "no equation property was assigned",
             ));
-        };
-        let ole = matches!(item.content, Content::Ole(_));
-        if !ole && matches!(content, Source::Mtef(_)) {
-            return Err(mtef_on_omml());
         }
         #[cfg(not(feature = "pptx-math"))]
-        {
-            let _ = (content, item.slide, item.ordinal);
-            Err(unavailable())
+        if input.content.is_some() {
+            return Err(unavailable());
         }
+        let source = self.editable_owner_for_write()?;
+        let mut edit = self.native_edit(&source, limits)?;
+        let slide = item.slide as usize;
         #[cfg(feature = "pptx-math")]
-        {
-            let source = self.editable_owner_for_write()?;
-            let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-            let mut edit = base
-                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                .map_err(super::write::native_error)?;
-            let (slide, ordinal) = (item.slide as usize, item.ordinal as usize);
+        if let Some(content) = input.content.as_ref() {
+            let ordinal = item.ordinal as usize;
             let written = if ole {
                 #[cfg(not(feature = "equation"))]
                 return Err(error(
@@ -700,21 +773,11 @@ impl Pptx {
             if let Some(written) = &written {
                 refuse_losses(&written.losses, content, ole)?;
             }
-            let (target, patch) = edit.commit()?.into_parts();
-            let target = Arc::new(target);
-            let after = if patch.is_noop() {
-                self.clone()
-            } else {
-                self.adopt_eager(Arc::clone(&target))
-            };
-            Ok(Some(Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                usize::from(written.is_some()),
-            )))
         }
+        if let Some((id, axes)) = place {
+            edit.place_drawing(slide, id, axes)?;
+        }
+        self.commit_native(source, edit).map(Some)
     }
 
     /// A `remove` of an equation with its shape and picture, or of an OLE
@@ -736,10 +799,7 @@ impl Pptx {
         #[cfg(feature = "pptx-math")]
         {
             let source = self.editable_owner()?;
-            let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-            let mut edit = base
-                .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-                .map_err(super::write::native_error)?;
+            let mut edit = self.native_edit(&source, limits)?;
             let (slide, ordinal) = (item.slide as usize, item.ordinal as usize);
             match item.content {
                 Content::Omml(_) => edit.remove_equation(slide, ordinal)?,
@@ -748,16 +808,8 @@ impl Pptx {
                 #[cfg(not(feature = "equation"))]
                 Content::Ole(_) => return Err(unavailable()),
             };
-            let (target, patch) = edit.commit()?.into_parts();
-            let target = Arc::new(target);
-            let after = self.adopt_eager(Arc::clone(&target));
-            Ok(Some(Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            )))
+            let commit = self.commit_native(source, edit)?;
+            Ok(Some(commit))
         }
     }
 }

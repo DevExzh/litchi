@@ -283,14 +283,14 @@ litchi remove math.pptx '/slide[1]/equation[1]'
 | Format | Parent for `add` | Options when adding | CLI build |
 |---|---|---|---|
 | DOCX | `/body` or `/body/p[1]` | `mode=display` under the body or `mode=inline` under a paragraph | Default |
-| PPTX | `/slide[1]` or `/slide[1]/shape[1]` | `x`, `y` and `size` on a slide only | Default |
+| PPTX | `/slide[1]` or `/slide[1]/shape[1]` | `x`, `y`, `width`, `height` and `size` on a slide only | Default |
 | XLSX | `/Sheet1` or `/Sheet1/C3` | `anchor` and `size` | `equation` |
 | DOC | `/body/p[1]` | Inline object | `equation` |
 | PPT | `/slide[1]` | `x`, `y` and `size` | `equation` |
 | XLS | `/Sheet1` or `/Sheet1/C3` | `anchor` | `equation` |
 
 The writer sizes the frame from the equation. Use a font size such as
-`size=18pt` where supported. `width` and `height` are unsupported. On a
+`size=18pt` where supported. Only PPTX accepts `width` and `height`. On a
 sheet, the cell anchors a drawing and keeps its value. Use
 `/Sheet1/equation[1]` to change the drawing. A dump can omit equations
 or retain only their fallback text or picture.
