@@ -305,3 +305,46 @@ fn deleting_one_area_preserves_the_others_and_deleting_the_last_removes_the_rule
     assert_eq!(file.query("cf").must().count(), 0);
     assert!(!xml(&file).contains("<style:map "));
 }
+
+#[test]
+fn batch_uses_the_staged_threshold_and_restores_the_original_package() {
+    use litchi_ops::{BatchItem, BatchMode, Props};
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            comparison("A1:A3", "greaterThan", "1", "#FFFF00"),
+        )
+        .must()
+        .file;
+    let set = |value: &'static str, fill: &'static str, reversed| {
+        let mut item = BatchItem::new("set");
+        item.path = Some("/Sheet1/cf[1]".into());
+        let props = if reversed {
+            props! {Key::wire("fill")=>fill,Key::wire("value")=>value}
+        } else {
+            props! {Key::wire("value")=>value,Key::wire("fill")=>fill}
+        };
+        item.props = Some(Props::from_props(props).must());
+        item
+    };
+    for reverse in [false, true] {
+        let items = [set("2", "#FF0000", reverse), set("1", "#FF0000", !reverse)];
+        let edit = file.batch(items, BatchMode::Atomic).must();
+        let content = xml(edit.file());
+        assert_eq!(content.matches("&gt;1").count(), 2);
+        assert!(!content.contains("&gt;2"));
+        assert_eq!(
+            prop(edit.file(), "/Sheet1/cf[1]", "fill").as_deref(),
+            Some("#FF0000")
+        );
+        assert_eq!(
+            edit.patch()
+                .inverse()
+                .apply(edit.file())
+                .must()
+                .to_bytes()
+                .must(),
+            file.to_bytes().must()
+        );
+    }
+}
