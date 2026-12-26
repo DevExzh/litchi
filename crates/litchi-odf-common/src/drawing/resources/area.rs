@@ -26,7 +26,7 @@ pub static GEOMETRIES: &[LegacyStyle] = &[
     LegacyStyle::Rectangular,
 ];
 
-pub static HATCH_STYLES: &[Style] = &[Style::Single, Style::Double, Style::Triple];
+static HATCH_STYLES: &[Style] = &[Style::Single, Style::Double, Style::Triple];
 
 pub const REFERENCES: [Attr; 3] = [
     Attr::FillGradientName,

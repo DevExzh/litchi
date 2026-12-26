@@ -199,6 +199,11 @@ fn percent(n: f64) -> String {
     format!("{percent}%")
 }
 
+#[inline(never)]
+pub(in crate::format::odp) fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
+    out.push((attr, value.to_owned()));
+}
+
 pub(super) fn stage(
     changes: &mut Vec<(Attr, String)>,
     target: Option<&super::Node<'_>>,
@@ -207,10 +212,6 @@ pub(super) fn stage(
     outline: bool,
 ) -> Result<()> {
     let invalid = || Error::new(Code::InvalidValue, "invalid ODP graphic property value");
-    #[inline(never)]
-    fn assign(out: &mut Vec<(Attr, String)>, attr: Attr, value: &str) {
-        out.push((attr, value.to_owned()));
-    }
     let mut put = |attr, value: &str| assign(changes, attr, value);
     match (key, value) {
         (Attr::Fill | Attr::Stroke | Attr::Shadow, Scalar::Text(s)) => {

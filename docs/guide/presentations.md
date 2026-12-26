@@ -224,10 +224,9 @@ also sets the opacity.
   For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
   quarter of the way across the shape. Radial gradients have no rotation.
 - `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.
-  Use `none` for a transparent background. Available line patterns include
-  `horz`, `vert`, `cross`, `upDiag`, `dnDiag` and `diagCross`.
-  For custom spacing, `pattern=triple@45@1.5:4472C4:none` draws three
-  sets of lines starting at 45 degrees, spaced 1.5 mm apart.
+  Use `none` for a transparent background. Supported patterns are `horz`,
+  `vert`, `cross`, `upDiag`, `dnDiag`, `diagCross`, `narHorz`, `narVert`,
+  `wdUpDiag` and `wdDnDiag`. A dump warns about custom hatches.
 - In a packaged ODP file, `image` accepts a PNG, JPEG or GIF path or data URI.
   Reading an image fill returns `true`. Setting `image=true` keeps that image.
   `fillRect=10000,0,10000,30000` insets the left and right edges by ten

@@ -99,20 +99,9 @@ pub(super) fn admit(
         let opacity;
         let value = if matches!(kind, Kind::Shape | Kind::Placeholder)
             && entry.spec.name == "opacity"
-            && percentage(value)
+            && let Some(fraction) = percentage(value)
         {
-            opacity = PropValue::Number(
-                match value {
-                    PropValue::Int(n) => *n as f64,
-                    PropValue::Number(n) => *n,
-                    PropValue::Text(s) => s
-                        .trim()
-                        .trim_end_matches('%')
-                        .parse::<f64>()
-                        .expect("validated percentage"),
-                    _ => unreachable!("numeric opacity"),
-                } / 100.,
-            );
+            opacity = PropValue::Number(fraction);
             &opacity
         } else if matches!(kind, Kind::Shape | Kind::Placeholder)
             && value.is_null()
@@ -671,7 +660,7 @@ pub(super) fn admit(
                         Code::UnsupportedProperty,
                         "ODP cannot fix the number of bends in this connector preset",
                     )
-                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value)
+                } else if matches!(entry.spec.name, "opacity" | "lineOpacity") && percentage(value).is_some()
                 {
                     Error::new(
                         Code::UnsupportedProperty,
@@ -763,21 +752,18 @@ pub(super) fn admit(
 }
 
 // OfficeCLI also accepts percentage opacity. Keep invalid numbers strict.
-fn percentage(value: &PropValue<'_>) -> bool {
-    use crate::PropValue::*;
-    match value {
-        Int(n) => (2..=100).contains(n),
-        Number(n) => (2.0..=100.0).contains(n),
-        Text(s) => {
+fn percentage(value: &PropValue<'_>) -> Option<f64> {
+    let (n, min) = match value {
+        PropValue::Int(n) => (*n as f64, 2.),
+        PropValue::Number(n) => (*n, 2.),
+        PropValue::Text(s) => {
             let s = s.trim();
-            let min = if s.ends_with('%') { 0.0 } else { 2.0 };
-            s.strip_suffix('%')
-                .unwrap_or(s)
-                .parse::<f64>()
-                .is_ok_and(|n| (min..=100.0).contains(&n))
+            let min = if s.ends_with('%') { 0. } else { 2. };
+            (s.strip_suffix('%').unwrap_or(s).parse::<f64>().ok()?, min)
         },
-        _ => false,
-    }
+        _ => return None,
+    };
+    (min..=100.).contains(&n).then_some(n / 100.)
 }
 
 pub(super) fn style_refusal() -> Error {

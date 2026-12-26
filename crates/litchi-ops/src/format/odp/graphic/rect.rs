@@ -17,6 +17,7 @@ static POINTS: &[&str] = &[
     "bottom-right",
 ];
 
+#[inline(never)]
 fn axis(a: i32, b: i32) -> Result<(usize, i32)> {
     let unsupported = || {
         Error::new(
@@ -61,12 +62,12 @@ pub(in crate::format::odp) fn stage(text: &str, out: &mut Vec<(Attr, String)>) -
     let (x, w) = axis(l, r)?;
     let (y, h) = axis(t, b)?;
     if (w, h) == (100, 100) {
-        out.push((Attr::Repeat, "stretch".into()));
+        super::assign(out, Attr::Repeat, "stretch");
     } else {
-        out.push((Attr::Repeat, "no-repeat".into()));
+        super::assign(out, Attr::Repeat, "no-repeat");
         out.push((Attr::FillImageWidth, format!("{w}%")));
         out.push((Attr::FillImageHeight, format!("{h}%")));
-        out.push((Attr::FillImageRefPoint, POINTS[y * 3 + x].into()));
+        super::assign(out, Attr::FillImageRefPoint, POINTS[y * 3 + x]);
     }
     Ok(())
 }
@@ -87,7 +88,13 @@ pub(in crate::format::odp) fn read(
     }
     let point = style.get(Attr::FillImageRefPoint)?;
     let index = POINTS.iter().position(|&s| s == point)?;
-    let pair = |key, extent: Option<&str>, anchor: usize| {
+    #[inline(never)]
+    fn pair(
+        style: &GraphicProperties<'_>,
+        key: Attr,
+        extent: Option<&str>,
+        anchor: usize,
+    ) -> Option<(i32, i32)> {
         let raw = style.get(key)?;
         let pct = if let Some(s) = raw.strip_suffix('%') {
             s.parse::<f64>().ok()?
@@ -107,8 +114,8 @@ pub(in crate::format::odp) fn read(
         }
         let rest = 100_000 - pct.round() as i32 * 1000;
         Some([(0, rest), (rest / 2, rest / 2), (rest, 0)][anchor])
-    };
-    let (l, r) = pair(Attr::FillImageWidth, object.width(), index % 3)?;
-    let (t, b) = pair(Attr::FillImageHeight, object.height(), index / 3)?;
+    }
+    let (l, r) = pair(style, Attr::FillImageWidth, object.width(), index % 3)?;
+    let (t, b) = pair(style, Attr::FillImageHeight, object.height(), index / 3)?;
     Some(Value::Text(Cow::Owned(format!("{l},{t},{r},{b}"))))
 }

@@ -4,7 +4,7 @@ use super::{Attr, Color, ColorContext, GraphicProperties, Value};
 use crate::{Code, Error, Result, format::odp::Odp};
 use litchi_odf_common::{
     drawing::resources::{
-        area::{Fill, GEOMETRIES, HATCH_STYLES, Index},
+        area::{Fill, GEOMETRIES, Index},
         gradient::LegacyStyle as Geometry,
         hatch::Style,
         outline::Outline,
@@ -78,9 +78,9 @@ pub(in crate::format::odp) fn read(
             angle,
             spacing,
         } if mode == "hatch" => {
-            if !(1..=1_000_000).contains(spacing) {
-                return None;
-            }
+            let &(name, ..) = HATCHES
+                .iter()
+                .find(|&&(_, k, a, d)| (*kind, *angle, *spacing) == (k, a, d))?;
             let bg = if matches!(
                 style.get(Attr::FillHatchSolid).as_deref(),
                 Some("true" | "1")
@@ -93,20 +93,6 @@ pub(in crate::format::odp) fn read(
             } else {
                 "none".into()
             };
-            let name = HATCHES
-                .iter()
-                .find(|&&(_, k, a, d)| (*kind, *angle, *spacing) == (k, a, d))
-                .map_or_else(
-                    || {
-                        format!(
-                            "{}@{}@{}",
-                            kind.as_str(),
-                            f64::from(*angle) / 10.,
-                            f64::from(*spacing) / 100.
-                        )
-                    },
-                    |p| p.0.to_owned(),
-                );
             format!("{name}:#{}:{bg}", color.to_hex())
         },
         Fill::Image(_) if mode == "bitmap" => return Some(Value::Text(Cow::Borrowed("true"))),
@@ -149,12 +135,13 @@ fn angle(s: &str) -> Result<u16> {
 
 #[inline(never)]
 pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
-    let unsupported = || {
+    #[cold]
+    fn unsupported() -> Error {
         Error::new(
             Code::UnsupportedProperty,
             "ODP gradients need two opaque endpoint colors",
         )
-    };
+    }
     let text = text.strip_prefix("gradient:").unwrap_or(text);
     let (input, default) = if let Some(s) = text.strip_prefix("radial:") {
         (s, Geometry::Radial)
@@ -185,7 +172,8 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
     };
     let style = kind.copied().unwrap_or(default);
     let b = parts.next().ok_or_else(invalid)?;
-    let endpoint = |s: &str, expected: f64| {
+    #[inline(never)]
+    fn endpoint(s: &str, expected: f64) -> Result<RGBColor> {
         if let Some((c, p)) = s.split_once('@') {
             let pos = p
                 .trim_end_matches('%')
@@ -201,7 +189,7 @@ pub(in crate::format::odp) fn gradient(text: &str) -> Result<Fill> {
         } else {
             color(s)
         }
-    };
+    }
     let (start, end) = (endpoint(a, 0.)?, endpoint(b, 100.)?);
     let mut fields = [None; 4];
     for (i, s) in parts.enumerate() {
@@ -277,39 +265,28 @@ pub(in crate::format::odp) fn pattern(text: &str, out: &mut Vec<(Attr, String)>)
     if parts.next().is_some() {
         return Err(invalid());
     }
-    let (style, angle, spacing) = if let Some(&(_, k, a, d)) =
-        HATCHES.iter().find(|p| p.0.eq_ignore_ascii_case(name))
-    {
-        (k, a, d)
-    } else if let Some((k, rest)) = name.split_once('@') {
-        let k = HATCH_STYLES
-            .iter()
-            .copied()
-            .find(|s| s.as_str() == k)
-            .ok_or_else(invalid)?;
-        let (a, d) = rest.split_once('@').ok_or_else(invalid)?;
-        let spacing = d.parse::<f64>().map_err(|_| invalid())? * 100.;
-        if !(1.0..=1_000_000.).contains(&spacing) || (spacing.round() - spacing).abs() > 0.00001 {
-            return Err(invalid());
-        }
-        (k, angle(a)?, spacing.round() as u32)
-    } else {
+    let Some(&(_, style, angle, spacing)) = HATCHES.iter().find(|p| p.0.eq_ignore_ascii_case(name))
+    else {
+        #[cfg(feature = "pptx")]
+        let recognized = litchi_pptx::backgrounds::PatternType::from_token(name).is_some();
+        #[cfg(not(feature = "pptx"))]
         let known = " pct5 pct10 pct20 pct25 pct30 pct40 pct50 pct60 pct70 pct75 pct80 pct90 ltHorz ltVert dkHorz dkVert dashHorz dashVert ltDnDiag ltUpDiag dkDnDiag dkUpDiag dashDnDiag dashUpDiag smCheck lgCheck smGrid lgGrid dotGrid smConfetti lgConfetti horzBrick diagBrick solidDmnd openDmnd dotDmnd plaid sphere weave divot shingle wave trellis zigZag ";
-        return Err(
-            if known
-                .split_whitespace()
-                .any(|s| s.eq_ignore_ascii_case(name))
-            {
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "ODP hatches require a line pattern",
-                )
-            } else {
-                invalid()
-            },
-        );
+        #[cfg(not(feature = "pptx"))]
+        let recognized = known.split_ascii_whitespace().any(|s| s == name);
+        return Err(if recognized {
+            Error::new(
+                Code::UnsupportedProperty,
+                "ODP hatches require a line pattern",
+            )
+        } else {
+            invalid()
+        });
     };
-    out.push((Attr::FillHatchSolid, (bg != "none").to_string()));
+    super::assign(
+        out,
+        Attr::FillHatchSolid,
+        if bg == "none" { "false" } else { "true" },
+    );
     if bg != "none" {
         out.push((Attr::FillColor, color(bg)?.to_hex_string()));
     }

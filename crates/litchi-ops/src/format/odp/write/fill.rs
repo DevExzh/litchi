@@ -1,5 +1,5 @@
 //! Admit the mutually exclusive area paints before changing either style.
-use super::super::graphic::rect;
+use super::super::graphic::{assign, rect};
 use super::{Node, Odp, SemanticLimits, Values, admission::style_refusal};
 use crate::{Code, Error, Result, format::odp::graphic::fill};
 use litchi_odf_common::drawing::{
@@ -153,7 +153,7 @@ impl<'a> Paint<'a> {
             return Err(unsupported("fillRect requires a picture fill").with_property_wire(rect));
         }
         if self.rect.is_none() && image && !self.keep && !bitmap {
-            out.push((Attr::Repeat, "stretch".into()));
+            assign(out, Attr::Repeat, "stretch");
         }
         let mut fill = self.definition;
         if let Some(def) = fill.as_ref() {
@@ -166,7 +166,7 @@ impl<'a> Paint<'a> {
             if index.get(attr, &name).is_some() {
                 fill = None;
             }
-            out.push((Attr::Fill, mode(attr).into()));
+            assign(out, Attr::Fill, mode(attr));
             out.push((attr, name));
         } else if self.active.is_none()
             && REFERENCES
@@ -174,7 +174,7 @@ impl<'a> Paint<'a> {
                 .zip(self.cleared)
                 .any(|(k, clear)| clear && before.as_deref() == Some(mode(k)))
         {
-            out.push((Attr::Fill, "none".into()));
+            assign(out, Attr::Fill, "none");
         }
         if out.is_empty() {
             values.reads_style = true;
