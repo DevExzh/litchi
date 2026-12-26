@@ -235,3 +235,24 @@ fn parses_real_libreoffice_geometry_fixture() {
             .any(|row| row.geometry().height() == TableRowHeight::Exact(240))
     );
 }
+
+#[test]
+fn canonical_output_retains_word_indent_units_and_unknown_codes() {
+    for code in [0, 1, 2, 3, 57] {
+        let controls = format!(r"\tblind6000\tblindtype{code}");
+        let source = format!(
+            r"{{\rtf1\trowd\trgaph108\trleft612{controls}\cellx2052\pard\intbl A\cell\row}}"
+        );
+        let doc = Tree::parse(&source, litchi_rtf::read::OpenOptions::default()).unwrap();
+        let row = doc.tables()[0].rows()[0].geometry();
+        assert_eq!(
+            row.indent().map(|n| n.value()),
+            match code {
+                3 => Some(6000),
+                0..=2 => Some(720),
+                _ => None,
+            }
+        );
+        assert!(write(&doc).contains(&controls));
+    }
+}
