@@ -221,13 +221,13 @@ impl Edit {
                             && drive.as_bytes()[0].is_ascii_alphabetic()
                             && !rest.is_empty()
                     },
-                    None => !value.starts_with('#') && !value.contains('!'),
+                    None => !value.starts_with('#'),
                 };
                 if file_path {
                     return Err(Error::Refused(litchi_core::edit::Refusal::new(
                         RefusalKind::UnsupportedProperty,
                         "link",
-                        "a file path needs a BIFF file moniker",
+                        "use #Sheet!A1 for an internal link; file monikers are unsupported",
                     )));
                 }
                 let (url, location) =
