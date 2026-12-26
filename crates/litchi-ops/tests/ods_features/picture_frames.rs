@@ -224,3 +224,27 @@ fn omitted_column_width_cannot_break_picture_replay() {
                 .any(|e| e.to_string().contains("picture"))
     );
 }
+
+#[test]
+fn offset_loss_names_first_picture() {
+    for one in [true, false] {
+        let book = modify(&anchored(), |s| {
+            if one {
+                s.replace(
+                    r#" table:end-cell-address="Sheet1.F7" table:end-x="0cm" table:end-y="0cm""#,
+                    "",
+                )
+                .replace(r#"svg:x="0cm""#, r#"svg:x="0.5cm""#)
+            } else {
+                s.replace(r#"table:end-y="0cm""#, r#"table:end-y="0.25cm""#)
+            }
+        });
+        assert!(
+            book.dump()
+                .must()
+                .warnings()
+                .iter()
+                .any(|e| e.to_string().contains("/sheet[1]/picture[1]"))
+        );
+    }
+}

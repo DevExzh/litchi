@@ -37,6 +37,8 @@ litchi_odf_common::odf_keyword_enum! {
         Opacity => "draw:image-opacity",
         Link => "xlink:href",
         Transform => "draw:transform",
+        EndX => "table:end-x",
+        EndY => "table:end-y",
         Brightness => "draw:luminance",
         Contrast => "draw:contrast",
         Clip => "fo:clip",
@@ -376,6 +378,13 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
                 && let Some(value) = attribute(xml, &spans[i], b"draw:transform")?
             {
                 format.push((Attr::Transform, value));
+            }
+            if tag.contains("table:end-") {
+                for key in [Attr::EndX, Attr::EndY] {
+                    if let Some(v) = attribute(xml, &spans[i], key.as_str().as_bytes())? {
+                        format.push((key, v));
+                    }
+                }
             }
             formats.push(format);
         }
