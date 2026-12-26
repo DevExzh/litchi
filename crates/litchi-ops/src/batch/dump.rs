@@ -2644,9 +2644,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty()
-        // XLSX uses String only for a present formula text cache. An
-        // absent cache has no value, even on a cell declared t="str".
-        || (out.format == FileFormat::Xlsx && kind.as_deref() == Some("String"))
+        // A present text cache becomes a stored string on replay. Both
+        // may be empty. A missing cache has neither string type.
+        || (out.format == FileFormat::Xlsx && matches!(kind.as_deref(),Some("String" | "SharedString")))
     {
         #[cfg(feature = "xlsx")]
         if out.format == FileFormat::Xlsx {

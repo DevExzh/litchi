@@ -346,6 +346,7 @@ fn empty_text_caches_are_distinct_from_missing_caches() {
         .unwrap();
         assert_eq!(sheet.matches("inlineStr").count(), 2, "{sheet}");
         assert!(!sheet.contains("C1"));
+        assert_eq!(commit.file().dump().unwrap().items(), dump.items());
         assert!(sheet.contains("ISBLANK(A1)"));
     }
 }
