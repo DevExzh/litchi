@@ -77,6 +77,9 @@ impl<'f> Children<'f> {
             (Item::Bare, Kind::Body) => {
                 let include_paragraphs = wants(Kind::Paragraph);
                 let include_tables = wants(Kind::Table);
+                if !include_paragraphs && !include_tables {
+                    return Ok(State::Done);
+                }
                 State::Blocks {
                     blocks: doc.reader()?.body_blocks()?,
                     cursor: 0,
@@ -345,6 +348,25 @@ impl<'f> Iterator for Children<'f> {
                     }
                 },
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_queries_skip_the_main_story_index() {
+        let file = crate::create(litchi_core::FileFormat::Doc).unwrap();
+        let doc = match &file {
+            crate::File::Doc(doc) => doc,
+            _ => unreachable!(),
+        };
+        let body = Node::body(doc);
+        for kind in [Kind::Section, Kind::Shape, Kind::TextBox] {
+            let state = Children::state(&body, &|k| k == kind).unwrap();
+            assert!(matches!(state, State::Done), "{kind:?}");
         }
     }
 }

@@ -511,17 +511,21 @@ accepted for a new break too.
 A new `level` of an `abstractNum` takes `direction`, `ltr` or `rtl`, for lists
 in languages written from right to left.
 
-## DOCX section breaks
+## DOC and DOCX section breaks
 
 Adding a `section` under `/body` or `/` appends a break after the existing
 content. The new break copies the final section’s layout, headers and footers.
 Properties supplied with the break apply to the content **before** it.
 The final section keeps its original settings for content added later.
 
-The default `nextPage` break can leave a blank last page until you add more
-content. Use `type=continuous` to continue on the same page when the layout
-allows it. To change the existing layout without adding a break, set properties
-on `/section[N]`, where `N` is the one-based section number.
+Breaks can only be appended. The default `nextPage` break can leave a blank
+last page until you add more content. To change the existing layout without
+adding a break, set properties on `/section[N]`, where `N` is the one-based
+section number. For example, after adding the first break, set
+`type=continuous` on `/section[2]` to let the following content continue on
+the same page when the layout allows it.
+
+## DOCX final section settings
 
 You can also edit the **final section** by setting these properties on
 the document root `/`.
