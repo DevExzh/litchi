@@ -2,14 +2,16 @@
 //! Replay stages the same validated parts in a private OPC edit.
 use super::{
     Arc, BlobPart, Code, Engine, Error, LIMIT, MAX_PARTS, OpcPackage, PARTS, PackURI, Props,
-    Result, STANDARD, TargetMode, block_root, image_type, part, relate, root, rt,
+    Result, STANDARD, TargetMode, image_type, part, relate, rt,
 };
 use std::collections::HashSet;
 mod references;
+pub(super) use references::capture;
+use std::borrow::Cow;
 
 pub(super) struct Admitted<'a> {
-    pub blocks: Vec<Option<(&'a str, &'a str)>>,
-    pub section: Option<&'a str>,
+    pub blocks: Vec<Option<(&'a str, Cow<'a, str>)>>,
+    pub section: Option<Cow<'a, str>>,
 }
 
 #[cold]
@@ -26,6 +28,7 @@ pub(super) fn check<'a>(
     props: &'a Props<'_>,
     mut opc: Option<&mut OpcPackage>,
     document: &PackURI,
+    lists: Option<&std::collections::HashMap<i64, i64>>,
 ) -> Result<Admitted<'a>> {
     let mut seen = HashSet::new();
     let mut label = None;
@@ -72,14 +75,13 @@ pub(super) fn check<'a>(
         match kind {
             "text" if key == "text" => continue,
             "block" | "section" => {
-                let tag = root(value).map_err(|_| error(key, "invalid block XML"))?;
                 if !value.starts_with('<') || value.starts_with("<?") {
                     return Err(error(key, "expected a single XML block"));
                 }
-                graph.scan(key, "body", kind, value)?;
-                if key == "section" && tag == "sectPr" {
+                let value = graph.check(key, value, lists)?;
+                if key == "section" {
                     section = Some(value);
-                } else if kind == "block" && block_root(&tag) {
+                } else if kind == "block" {
                     let index = id
                         .parse::<usize>()
                         .ok()
@@ -181,10 +183,7 @@ pub(super) fn check<'a>(
                 } else {
                     value
                 };
-                if !root(value).is_ok_and(|name| name == expected) {
-                    return Err(error(key, "invalid story XML or root"));
-                }
-                graph.scan(key, id, kind, value)?;
+                let value = graph.check(key, value, lists)?;
                 if kind != expected {
                     graph.define(key, kind, id)?;
                 }
@@ -245,7 +244,7 @@ pub(super) fn check<'a>(
             {
                 return Err(error(key, "missing or incompatible payload reference"));
             }
-            graph.payload(key, target)?;
+            graph.payload(key, target);
             TargetMode::Internal
         };
         if let Some(opc) = opc.as_deref_mut() {

@@ -1,34 +1,88 @@
-//! A reference and its definition share one typed name within their
-//! owner. The order of the keys and the order of uses do not matter.
+//! Same namespace-aware scan for collecting, validating and renumbering
+//! references. Only the values which need new IDs are spliced.
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
-use std::collections::HashMap;
-
 use quick_xml::events::Event;
 use quick_xml::name::ResolveResult;
+use std::borrow::Cow;
+use std::collections::HashMap;
 
-use super::super::WORD;
+use super::super::{PARTS, Stories, WORD, block_root};
 use super::{Result, error, ncname};
 
-const REL: &[u8] = b"http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const ART: &[u8] = b"http://schemas.openxmlformats.org/drawingml/2006/main";
-const STRICT_ART: &[u8] = b"http://purl.oclc.org/ooxml/drawingml/main";
-const VML: &[u8] = b"urn:schemas-microsoft-com:vml";
-const OFFICE: &[u8] = b"urn:schemas-microsoft-com:office:office";
-const SVG: &[u8] = b"http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const STRICT_REL: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+const STRICT_WORD: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
+const ART: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const STRICT_ART: &str = "http://purl.oclc.org/ooxml/drawingml/main";
+const VML: &str = "urn:schemas-microsoft-com:vml";
+const OFFICE: &str = "urn:schemas-microsoft-com:office:office";
+const SVG: &str = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+
+// Element namespace, local name, relationship attribute, property kind.
+static EDGES: &[(&str, &str, &str, &str)] = &[
+    (WORD, "headerReference", "id", "header"),
+    (WORD, "footerReference", "id", "footer"),
+    (WORD, "hyperlink", "id", "link"),
+    (ART, "hlinkClick", "id", "link"),
+    (ART, "hlinkHover", "id", "link"),
+    (ART, "blip", "embed", "image"),
+    (SVG, "svgBlip", "embed", "image"),
+    (VML, "imagedata", "id", "image"),
+    (VML, "fill", "id", "image"),
+    (OFFICE, "OLEObject", "id", "object"),
+];
+static NOTES: &[(&str, &str, bool)] = &[
+    ("footnote", "footnotes", true),
+    ("footnoteReference", "footnotes", false),
+    ("endnote", "endnotes", true),
+    ("endnoteReference", "endnotes", false),
+    ("comment", "comments", true),
+    ("commentReference", "comments", false),
+    ("commentRangeStart", "comments", false),
+    ("commentRangeEnd", "comments", false),
+];
+static PREFIXES: &[&str] = &[
+    "http://schemas.openxmlformats.org/drawingml/2006/",
+    "http://purl.oclc.org/ooxml/drawingml/",
+    "http://schemas.microsoft.com/office/word/",
+    "http://schemas.microsoft.com/office/drawing/",
+];
+static NAMESPACES: &[&str] = &[
+    VML,
+    OFFICE,
+    "urn:schemas-microsoft-com:office:word",
+    "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "http://schemas.openxmlformats.org/officeDocument/2006/math",
+];
+static FORBIDDEN: &[&str] = &[
+    "altChunk",
+    "control",
+    "subDoc",
+    "document",
+    "body",
+    "entryMacro",
+    "exitMacro",
+];
+
 const DEFINED: u8 = 1;
 const USED: u8 = 2;
-
 #[derive(Default)]
 pub(super) struct Graph<'a>(HashMap<String, (&'a str, u8)>);
 
+enum Mode<'a> {
+    Capture(&'a mut Stories, &'a mut dyn FnMut(u32) -> i64),
+    Check(Option<&'a HashMap<i64, i64>>),
+}
+
 impl<'a> Graph<'a> {
-    fn mark(&mut self, key: &'a str, name: String, flag: u8) -> Result<()> {
+    #[inline(never)]
+    fn mark(&mut self, key: &'a str, name: String, flag: u8) -> Option<()> {
         let state = self.0.entry(name).or_insert((key, 0));
-        if flag == DEFINED && state.1 & DEFINED != 0 {
-            return Err(error(key, "duplicate story definition"));
+        if flag & DEFINED != 0 && state.1 & DEFINED != 0 {
+            return None;
         }
         state.1 |= flag;
-        Ok(())
+        Some(())
     }
 
     pub(super) fn define(&mut self, key: &'a str, kind: &str, id: &str) -> Result<()> {
@@ -38,10 +92,11 @@ impl<'a> Graph<'a> {
             key.to_owned()
         };
         self.mark(key, name, DEFINED)
+            .ok_or_else(|| error(key, "duplicate story definition"))
     }
 
-    pub(super) fn payload(&mut self, key: &'a str, target: &str) -> Result<()> {
-        self.mark(key, target.to_owned(), USED)
+    pub(super) fn payload(&mut self, key: &'a str, target: &str) {
+        self.mark(key, target.to_owned(), USED);
     }
 
     pub(super) fn finish(self) -> Result<()> {
@@ -59,31 +114,56 @@ impl<'a> Graph<'a> {
         Ok(())
     }
 
-    pub(super) fn scan(&mut self, key: &'a str, owner: &str, kind: &str, xml: &str) -> Result<()> {
-        let bad = || error(key, "invalid XML story reference");
+    pub(super) fn check<'v>(
+        &mut self,
+        key: &'a str,
+        value: &'v str,
+        lists: Option<&HashMap<i64, i64>>,
+    ) -> Result<Cow<'v, str>> {
+        let bad = || error(key, "invalid story XML or reference");
+        litchi_opc::validate_source_xml_bytes(
+            &super::part("document.xml")?,
+            value.as_bytes(),
+            Default::default(),
+        )
+        .map_err(|_| bad())?;
+        self.scan(key, value, Mode::Check(lists)).ok_or_else(bad)
+    }
+
+    #[inline(never)]
+    fn scan<'v>(&mut self, key: &'a str, xml: &'v str, mut mode: Mode<'_>) -> Option<Cow<'v, str>> {
+        let (kind, id) = key.split_once('/').unwrap_or((key, ""));
+        let owner = if matches!(kind, "block" | "section") {
+            "body"
+        } else {
+            id
+        };
         let mut reader = quick_xml::reader::NsReader::from_str(xml);
-        let mut instruction = false;
+        let mut rewrite = String::new();
+        let mut copied = 0;
         let mut first = true;
+        let mut instruction = false;
         let mut entries = 0;
         let mut depth = 0usize;
+        let capture = matches!(mode, Mode::Capture(..));
         loop {
-            let event = reader.read_event().map_err(|_| bad())?;
+            let event = reader.read_event().ok()?;
             let tag = match &event {
                 Event::Start(t) | Event::Empty(t) => t,
-                Event::Text(text) if instruction && first => {
-                    let code = std::str::from_utf8(text).map_err(|_| bad())?.trim();
+                Event::Text(t) if instruction && first => {
+                    let code = std::str::from_utf8(t).ok()?.trim();
                     if !code.is_empty() {
                         if !field(code) {
-                            return Err(bad());
+                            return None;
                         }
                         first = false;
                     }
                     continue;
                 },
-                Event::GeneralRef(_) | Event::CData(_) if instruction && first => return Err(bad()),
+                Event::CData(_) | Event::GeneralRef(_) if instruction && first => return None,
                 Event::End(_) => {
+                    depth = depth.checked_sub(1)?;
                     instruction = false;
-                    depth -= 1;
                     continue;
                 },
                 Event::Eof => break,
@@ -91,93 +171,128 @@ impl<'a> Graph<'a> {
             };
             let (ResolveResult::Bound(uri), local) = reader.resolver().resolve_element(tag.name())
             else {
-                return Err(bad());
+                return None;
             };
-            let word = uri.as_ref() == WORD.as_bytes();
-            let name = local.as_ref();
-            if !word && !drawing(uri.as_ref()) {
-                return Err(bad());
+            let uri = namespace(uri.as_ref())?;
+            let name = std::str::from_utf8(local.as_ref()).ok()?;
+            if depth == 0
+                && (uri != WORD
+                    || !match kind {
+                        "block" => block_root(name),
+                        "section" => key == "section" && name == "sectPr",
+                        _ => PARTS.iter().any(|p| p.0 == kind && p.1 == name),
+                    })
+            {
+                return None;
             }
-            instruction = word && name == b"instrText" && matches!(event, Event::Start(_));
-            let mut bookmark = None;
-            let mut rid = None;
-            let mut id = None;
-            let mut separator = false;
+            if uri != WORD
+                && !NAMESPACES.contains(&uri)
+                && !PREFIXES.iter().any(|s| uri.starts_with(s))
+            {
+                return None;
+            }
+            if uri == WORD && FORBIDDEN.contains(&name) {
+                return None;
+            }
+            instruction = uri == WORD && name == "instrText" && matches!(event, Event::Start(_));
+            let mut record = None;
             let mut anchor = false;
+            let mut separator = false;
+            let mut rid = false;
+            let rule = EDGES.iter().find(|r| r.1 == name && r.0 == uri);
             for attr in tag.checked_attributes() {
-                let a = attr.map_err(|_| bad())?;
-                let (ns, attr) = reader.resolver().resolve_attribute(a.key);
-                if matches!(ns,ResolveResult::Bound(n) if n.as_ref()==REL || n.as_ref()==OFFICE && attr.as_ref()==b"relid")
-                {
-                    if rid.is_some() {
-                        return Err(bad());
+                let a = attr.ok()?;
+                let (ns, local) = reader.resolver().resolve_attribute(a.key);
+                let attr = std::str::from_utf8(local.as_ref()).ok()?;
+                let ns = match ns {
+                    ResolveResult::Bound(n) => namespace(n.into_inner())?,
+                    _ => "",
+                };
+                let value = std::str::from_utf8(&a.value).ok()?;
+                let replacement = if ns == REL || ns == OFFICE && attr == "relid" {
+                    let &(_, _, expected, edge) = rule?;
+                    if rid || !ncname(value) || !(attr == expected || attr == "relid" && uri == VML)
+                    {
+                        return None;
                     }
-                    let text = std::str::from_utf8(&a.value).map_err(|_| bad())?;
-                    if !ncname(text) {
-                        return Err(bad());
+                    rid = true;
+                    let header = matches!(edge, "header" | "footer");
+                    if header && owner != "body" {
+                        return None;
                     }
-                    rid = Some((attr.as_ref().to_vec(), text.to_owned()));
-                } else if word
-                    && matches!(ns,ResolveResult::Bound(n) if n.as_ref()==WORD.as_bytes())
-                {
-                    match attr.as_ref() {
-                        b"id" => {
-                            id = std::str::from_utf8(&a.value)
-                                .ok()
-                                .and_then(|s| s.parse::<i64>().ok())
+                    match &mut mode {
+                        Mode::Capture(stories, _) => {
+                            stories.reference(value, header, owner == "body")
                         },
-                        b"type" => {
+                        Mode::Check(_) => {
+                            let target = if header {
+                                format!("{edge}/{value}")
+                            } else {
+                                format!("{edge}/{owner}/{value}")
+                            };
+                            self.mark(key, target, USED)?;
+                            None
+                        },
+                    }
+                } else if ns == WORD && uri == WORD {
+                    match attr {
+                        "id" => record = value.parse::<i64>().ok(),
+                        "anchor" => anchor = !value.is_empty(),
+                        "type" => {
                             separator = matches!(
-                                &*a.value,
-                                b"separator" | b"continuationSeparator" | b"continuationNotice"
+                                value,
+                                "separator" | "continuationSeparator" | "continuationNotice"
                             )
                         },
-                        b"instr" if !field(std::str::from_utf8(&a.value).map_err(|_| bad())?) => {
-                            return Err(bad());
+                        "instr" if !field(value) => return None,
+                        "fldCharType" if value == "begin" => first = true,
+                        "name" if !capture && name == "bookmarkStart" => self.mark(
+                            key,
+                            format!("name/{owner}/{}", value.to_lowercase()),
+                            DEFINED | USED,
+                        )?,
+                        "val" if name == "numId" => {
+                            let n = value.parse::<u32>().ok()?;
+                            let replacement = match &mut mode {
+                                Mode::Capture(_, number) if n != 0 => Some(number(n)),
+                                Mode::Check(Some(lists)) => lists.get(&i64::from(n)).copied(),
+                                _ => None,
+                            };
+                            if let Some(new) = replacement {
+                                splice(xml, value, &new.to_string(), &mut copied, &mut rewrite)?;
+                            }
                         },
-                        b"fldCharType" if a.value.as_ref() == b"begin" => first = true,
-                        b"name" if name == b"bookmarkStart" => {
-                            bookmark = Some(String::from_utf8_lossy(&a.value).to_lowercase())
-                        },
-                        b"anchor" => anchor = !a.value.is_empty(),
                         _ => {},
                     }
-                } else if matches!(attr.as_ref(), b"src" | b"href" | b"altdoc")
-                    && !a.value.starts_with(b"#")
-                {
-                    return Err(bad());
+                    None
+                } else if a.key.as_ref().starts_with(b"xmlns") {
+                    match value {
+                        STRICT_WORD => Some(WORD.to_owned()),
+                        STRICT_REL => Some(REL.to_owned()),
+                        _ => None,
+                    }
+                } else {
+                    if matches!(attr, "src" | "href" | "altdoc") && !value.starts_with('#') {
+                        return None;
+                    }
+                    None
+                };
+                if let Some(new) = replacement {
+                    splice(xml, value, &new, &mut copied, &mut rewrite)?;
                 }
             }
-            if word {
-                if name == b"bookmarkStart" {
-                    for name in [
-                        format!("bookmark/{owner}/{}", id.ok_or_else(bad)?),
-                        format!("name/{owner}/{}", bookmark.ok_or_else(bad)?),
-                    ] {
-                        if self.0.insert(name, (key, DEFINED | USED)).is_some() {
-                            return Err(bad());
-                        }
-                    }
+            if rule.is_some() && !(rid || name == "hyperlink" && anchor || name == "fill") {
+                return None;
+            }
+            if !capture && uri == WORD {
+                if name == "bookmarkStart" {
+                    self.mark(key, format!("bookmark/{owner}/{}", record?), DEFINED | USED)?;
                 }
-                let note = match name {
-                    b"footnote" | b"footnoteReference" => Some("footnotes"),
-                    b"endnote" | b"endnoteReference" => Some("endnotes"),
-                    b"comment" | b"commentReference" | b"commentRangeStart"
-                    | b"commentRangeEnd" => Some("comments"),
-                    b"headerReference" | b"footerReference" | b"hyperlink"
-                        if rid.is_none() && !(name == b"hyperlink" && anchor) =>
-                    {
-                        return Err(bad());
-                    },
-                    b"altChunk" | b"control" | b"subDoc" | b"document" | b"body"
-                    | b"entryMacro" | b"exitMacro" => return Err(bad()),
-                    _ => None,
-                };
-                if let Some(note) = note {
-                    let id = id.ok_or_else(bad)?;
-                    if matches!(name, b"footnote" | b"endnote" | b"comment") {
+                if let Some(&(_, note, define)) = NOTES.iter().find(|r| r.0 == name) {
+                    let id = record?;
+                    if define {
                         if depth != 1 || note != kind {
-                            return Err(bad());
+                            return None;
                         }
                         if !separator || note == "comments" {
                             entries += 1;
@@ -185,86 +300,74 @@ impl<'a> Graph<'a> {
                         }
                     } else {
                         if owner != "body" {
-                            return Err(bad());
+                            return None;
                         }
                         self.mark(key, format!("{note}:{id}"), USED)?;
                     }
                 }
             }
-            if let Some((attr, id)) = rid {
-                let edge = match (uri.as_ref(), name, attr.as_slice()) {
-                    (_, b"headerReference", b"id") if word && owner == "body" => {
-                        format!("header/{id}")
-                    },
-                    (_, b"footerReference", b"id") if word && owner == "body" => {
-                        format!("footer/{id}")
-                    },
-                    (_, b"hyperlink", b"id") if word => format!("link/{owner}/{id}"),
-                    (ART | STRICT_ART, b"hlinkClick" | b"hlinkHover", b"id") => {
-                        format!("link/{owner}/{id}")
-                    },
-                    (ART | STRICT_ART, b"blip", b"embed")
-                    | (SVG, b"svgBlip", b"embed")
-                    | (VML, b"imagedata" | b"fill", b"id" | b"relid") => {
-                        format!("image/{owner}/{id}")
-                    },
-                    (OFFICE, b"OLEObject", b"id") => format!("object/{owner}/{id}"),
-                    _ => return Err(bad()),
-                };
-                self.mark(key, edge, USED)?;
-            } else if matches!(
-                (uri.as_ref(), name),
-                (OFFICE, b"OLEObject")
-                    | (ART | STRICT_ART, b"blip")
-                    | (SVG, b"svgBlip")
-                    | (VML, b"imagedata")
-            ) {
-                return Err(bad());
-            }
             depth += usize::from(matches!(event, Event::Start(_)));
         }
-        if entries == 0 && matches!(kind, "footnotes" | "endnotes" | "comments") {
-            return Err(error(key, "unused story part"));
+        if !capture && entries == 0 && matches!(kind, "footnotes" | "endnotes" | "comments") {
+            return None;
         }
-        Ok(())
+        if copied == 0 {
+            return Some(Cow::Borrowed(xml));
+        }
+        rewrite.push_str(&xml[copied..]);
+        Some(Cow::Owned(rewrite))
     }
 }
 
-fn drawing(uri: &[u8]) -> bool {
-    matches!(
-        uri,
-        VML | OFFICE
-            | b"urn:schemas-microsoft-com:office:word"
-            | b"http://schemas.openxmlformats.org/markup-compatibility/2006"
-            | b"http://schemas.openxmlformats.org/officeDocument/2006/math"
-    ) || uri.starts_with(b"http://schemas.openxmlformats.org/drawingml/2006/")
-        || uri.starts_with(b"http://purl.oclc.org/ooxml/drawingml/")
-        || uri.starts_with(b"http://schemas.microsoft.com/office/word/")
-        || uri.starts_with(b"http://schemas.microsoft.com/office/drawing/")
+#[inline(never)]
+fn namespace(uri: &[u8]) -> Option<&str> {
+    Some(match std::str::from_utf8(uri).ok()? {
+        STRICT_WORD => WORD,
+        STRICT_REL => REL,
+        STRICT_ART => ART,
+        uri => uri,
+    })
+}
+#[inline(never)]
+fn splice(xml: &str, old: &str, new: &str, copied: &mut usize, out: &mut String) -> Option<()> {
+    let start = (old.as_ptr() as usize).checked_sub(xml.as_ptr() as usize)?;
+    out.push_str(xml.get(*copied..start)?);
+    out.push_str(new);
+    *copied = start + old.len();
+    Some(())
 }
 
-// External links have explicit, checked relationship targets. Field codes
-// are limited to document data and formatting, never file or macro calls.
+pub(in crate::format::docx::stories) fn capture(
+    key: &str,
+    xml: &str,
+    stories: &mut Stories,
+    number: &mut dyn FnMut(u32) -> i64,
+) -> Option<String> {
+    Graph::default()
+        .scan(key, xml, Mode::Capture(stories, number))
+        .map(Cow::into_owned)
+}
+
 fn field(code: &str) -> bool {
-    let Some(word) = code.split_whitespace().next() else {
+    static EXTRA: &[&str] = &[
+        "TOC",
+        "LISTNUM",
+        "CITATION",
+        "BIBLIOGRAPHY",
+        "FORMTEXT",
+        "FORMCHECKBOX",
+        "FORMDROPDOWN",
+        "XE",
+        "MERGEREC",
+        "MERGESEQ",
+        "=",
+    ];
+    let Some(word) = code.split_ascii_whitespace().next() else {
         return false;
     };
     match crate::format::field_code::field_word(word) {
         Some("HYPERLINK") => false,
         Some(_) => true,
-        None => matches!(
-            word.to_ascii_uppercase().as_str(),
-            "TOC"
-                | "LISTNUM"
-                | "CITATION"
-                | "BIBLIOGRAPHY"
-                | "FORMTEXT"
-                | "FORMCHECKBOX"
-                | "FORMDROPDOWN"
-                | "XE"
-                | "MERGEREC"
-                | "MERGESEQ"
-                | "="
-        ),
+        None => EXTRA.iter().any(|s| s.eq_ignore_ascii_case(word)),
     }
 }

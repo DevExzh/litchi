@@ -1,10 +1,8 @@
 //! Collect only the parts referenced by the selected Word blocks.
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
-    Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, WORD, image_type,
-    invalid,
+    Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, image_type, invalid,
 };
 use crate::{BatchItem, Key};
 use base64::Engine;
@@ -101,7 +99,7 @@ impl Stories {
                 stripped = without_charts(xml)?;
                 xml = &stripped;
             }
-            stories.xml(key, xml, true, number)?;
+            stories.xml(key, xml, number)?;
         }
         if stories.props.is_empty() {
             return Ok(None);
@@ -133,7 +131,7 @@ impl Stories {
             let owner = stories.replay_id(id);
             let xml = parts::story_xml(doc, index)?;
             let key = format!("{kind}/{owner}");
-            stories.xml(key, &xml, false, number)?;
+            stories.xml(key, &xml, number)?;
             stories.attachments(doc, topology.as_ref(), &owner, Some(&name))?;
         }
         if stories.notes.contains(&true) {
@@ -161,7 +159,7 @@ impl Stories {
                 )?
                 .ok_or_else(invalid)?;
                 let key = format!("{kind}/{kind}");
-                stories.xml(key, &xml, false, number)?;
+                stories.xml(key, &xml, number)?;
                 let name = PackURI::new(part.name().to_owned()).map_err(|_| invalid())?;
                 stories.attachments(doc, topology.as_ref(), kind, Some(&name))?;
             }
@@ -349,89 +347,22 @@ impl Stories {
         Ok(())
     }
 
-    /// Keep relationship IDs local to a story. Main-part IDs need their
-    /// own prefix to avoid the relationships of the created document.
-    fn xml(
-        &mut self,
-        key: String,
-        bytes: &[u8],
-        main: bool,
-        number: &mut dyn FnMut(u32) -> i64,
-    ) -> Result<()> {
+    pub(super) fn reference(&mut self, id: &str, header: bool, main: bool) -> Option<String> {
+        if header {
+            self.references.insert(id.to_owned());
+        } else {
+            self.resources.push(id.to_owned());
+        }
+        main.then(|| self.replay_id(id))
+    }
+
+    fn xml(&mut self, key: String, bytes: &[u8], number: &mut dyn FnMut(u32) -> i64) -> Result<()> {
         if bytes.len() > LIMIT {
             return Err(invalid());
         }
         let xml = std::str::from_utf8(bytes).map_err(|_| invalid())?;
-
-        // Final admission validates the reconstructed XML. A block
-        // without identifiers or strict namespaces needs no rewriting.
-        use quick_xml::name::ResolveResult;
-        let mut reader = quick_xml::reader::NsReader::from_str(xml);
-        let mut rewritten = String::new();
-        let mut copied = 0;
-        loop {
-            match reader.read_event().map_err(|_| invalid())? {
-                Event::Start(tag) | Event::Empty(tag) => {
-                    let is_number = tag.local_name().as_ref() == b"numId";
-                    for a in tag.checked_attributes() {
-                        let a = a.map_err(|_| invalid())?;
-                        let (ns, local) = reader.resolver().resolve_attribute(a.key);
-                        let relationship = matches!(ns, ResolveResult::Bound(uri) if matches!(uri.as_ref(), b"http://schemas.openxmlformats.org/officeDocument/2006/relationships" | b"http://purl.oclc.org/ooxml/officeDocument/relationships"));
-                        let replacement = if a.key.as_ref().starts_with(b"xmlns") {
-                            match a.value.as_ref() {
-                                b"http://purl.oclc.org/ooxml/wordprocessingml/main" => WORD.to_owned(),
-                                b"http://purl.oclc.org/ooxml/officeDocument/relationships" => "http://schemas.openxmlformats.org/officeDocument/2006/relationships".to_owned(),
-                                _ => continue,
-                            }
-                        } else if is_number && local.as_ref() == b"val" {
-                            let id = std::str::from_utf8(&a.value)
-                                .ok()
-                                .and_then(|s| s.parse().ok())
-                                .ok_or_else(invalid)?;
-                            if id == 0 {
-                                continue;
-                            }
-                            number(id).to_string()
-                        } else if (relationship
-                            && matches!(local.as_ref(), b"id" | b"embed" | b"link"))
-                            || a.key.as_ref() == b"o:relid"
-                        {
-                            let id = std::str::from_utf8(&a.value).map_err(|_| invalid())?;
-                            if !litchi_ooxml_common::xml_name::is_ncname(id) {
-                                return Err(invalid());
-                            }
-                            if matches!(
-                                tag.local_name().as_ref(),
-                                b"headerReference" | b"footerReference"
-                            ) {
-                                self.references.insert(id.to_owned());
-                            } else {
-                                self.resources.push(id.to_owned());
-                            }
-                            if !main {
-                                continue;
-                            }
-                            self.replay_id(id)
-                        } else {
-                            continue;
-                        };
-                        let start = (a.value.as_ptr() as usize)
-                            .checked_sub(xml.as_ptr() as usize)
-                            .ok_or_else(invalid)?;
-                        rewritten.push_str(xml.get(copied..start).ok_or_else(invalid)?);
-                        rewritten.push_str(&replacement);
-                        copied = start + a.value.len();
-                    }
-                },
-                Event::Eof => break,
-                _ => {},
-            }
-        }
-        if copied == 0 {
-            return self.push(key, xml.to_owned());
-        }
-        rewritten.push_str(&xml[copied..]);
-        self.push(key, rewritten)
+        let value = super::admission::capture(&key, xml, self, number).ok_or_else(invalid)?;
+        self.push(key, value)
     }
 
     /// Count only blocks the ordinary commands actually wrote. A standalone
@@ -473,6 +404,7 @@ impl Stories {
             item.props.as_ref().ok_or_else(invalid)?,
             None,
             &super::part("document.xml")?,
+            None,
         )?;
         Ok(item)
     }

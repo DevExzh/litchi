@@ -2,7 +2,6 @@
 //! them together, after the ordinary paragraph, table and list commands.
 //! Only the template's final section may be replaced. Every other block,
 //! part and relationship is an insertion.
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -38,32 +37,6 @@ static PARTS: &[(&str, &str, &str, &str)] = &[
 #[inline(never)]
 fn invalid() -> Error {
     Error::new(Code::InvalidValue, "invalid DOCX story or story reference")
-}
-
-/// The same bounded grammar and part rules apply on capture and import.
-fn root(xml: &str) -> Result<String> {
-    use quick_xml::name::ResolveResult;
-    litchi_opc::validate_source_xml_bytes(
-        &part("document.xml")?,
-        xml.as_bytes(),
-        Default::default(),
-    )
-    .map_err(|_| invalid())?;
-    let mut reader = quick_xml::reader::NsReader::from_str(xml);
-    loop {
-        match reader.read_event().map_err(|_| invalid())? {
-            Event::Start(tag) | Event::Empty(tag) => {
-                let (ns, name) = reader.resolver().resolve_element(tag.name());
-                if matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == WORD.as_bytes() || uri.as_ref() == b"http://purl.oclc.org/ooxml/wordprocessingml/main")
-                {
-                    return Ok(String::from_utf8_lossy(name.as_ref()).into_owned());
-                }
-                return Err(invalid());
-            },
-            Event::Eof => return Err(invalid()),
-            _ => {},
-        }
-    }
 }
 
 fn block_root(tag: &str) -> bool {
@@ -130,29 +103,12 @@ impl Docx {
         let main = opc.main_document_part()?;
         let before = main.blob_arc();
         let document = main.partname().clone();
-        let mut remapped;
-        let props = if lists.is_empty() {
-            props
-        } else {
-            remapped = props.clone();
-            let mut result = Ok(());
-            remapped.retain(&mut |key, value| {
-                if result.is_ok()
-                    && let Some(xml) = value.as_text().filter(|s| s.starts_with('<'))
-                {
-                    match renumber(xml, lists) {
-                        Ok(Some(s)) => *value = s.into(),
-                        Ok(None) => {},
-                        Err(e) => result = Err(e.with_property_wire(key)),
-                    }
-                }
-                true
-            });
-            result?;
-            &remapped
-        };
-        let admitted = admission::check(props, Some(opc), &document)?;
-        let after = Arc::new(insert(&before, &admitted.blocks, admitted.section)?);
+        let admitted = admission::check(props, Some(opc), &document, Some(lists))?;
+        let after = Arc::new(insert(
+            &before,
+            &admitted.blocks,
+            admitted.section.as_deref(),
+        )?);
         if after == before {
             return Err(admission::error("section", "empty story edit"));
         }
@@ -172,7 +128,7 @@ impl Docx {
 /// The input comes from the paragraph and table writers on a new document.
 fn insert(
     before: &[u8],
-    blocks: &[Option<(&str, &str)>],
+    blocks: &[Option<(&str, std::borrow::Cow<'_, str>)>],
     section: Option<&str>,
 ) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(before);
@@ -247,49 +203,4 @@ impl Docx {
                 .zip(blank.iter())
                 .all(|(a, b)| a.xml_bytes() == b.xml_bytes()))
     }
-}
-
-// A catalogue collision changes every use of a list, including nested
-// tables in a note or header. Preserve the rest of the XML verbatim.
-fn renumber(xml: &str, lists: &std::collections::HashMap<i64, i64>) -> Result<Option<String>> {
-    use quick_xml::name::ResolveResult;
-    use std::fmt::Write as _;
-    let word = |ns: ResolveResult<'_>| matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==WORD.as_bytes());
-    let mut reader = quick_xml::reader::NsReader::from_str(xml);
-    let mut rewritten = String::new();
-    let mut copied = 0;
-    loop {
-        match reader.read_event().map_err(|_| invalid())? {
-            Event::Start(tag) | Event::Empty(tag)
-                if tag.local_name().as_ref() == b"numId"
-                    && word(reader.resolver().resolve_element(tag.name()).0) =>
-            {
-                for attr in tag.checked_attributes() {
-                    let a = attr.map_err(|_| invalid())?;
-                    let (ns, local) = reader.resolver().resolve_attribute(a.key);
-                    if local.as_ref() != b"val" || !word(ns) {
-                        continue;
-                    }
-                    let id = std::str::from_utf8(&a.value)
-                        .ok()
-                        .and_then(|s| s.parse::<i64>().ok())
-                        .ok_or_else(invalid)?;
-                    if let Some(new) = lists.get(&id) {
-                        let start = (a.value.as_ptr() as usize)
-                            .checked_sub(xml.as_ptr() as usize)
-                            .ok_or_else(invalid)?;
-                        rewritten.push_str(xml.get(copied..start).ok_or_else(invalid)?);
-                        write!(rewritten, "{new}").unwrap();
-                        copied = start + a.value.len();
-                    }
-                }
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    Ok((copied > 0).then(|| {
-        rewritten.push_str(&xml[copied..]);
-        rewritten
-    }))
 }
