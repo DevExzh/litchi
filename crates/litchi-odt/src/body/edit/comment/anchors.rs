@@ -2,6 +2,9 @@
 use super::{Body, Kind, Node, NodeId, Ns, Placement, Result, invalid, xml};
 use crate::body::{lookup, names::sort_names};
 use std::ops::Range;
+use std::sync::OnceLock;
+
+pub(in crate::body) type RunIndex = OnceLock<Vec<(u32, OnceLock<Vec<u32>>)>>;
 
 #[derive(Debug, Default)]
 pub(in crate::body) struct Index {
@@ -10,7 +13,7 @@ pub(in crate::body) struct Index {
     ids: std::collections::HashMap<u32, u32>,
     nodes: Vec<(u32, u32)>,
     paragraphs: Vec<u32>,
-    runs: Vec<(u32, u32)>,
+
     next: u32,
 }
 
@@ -44,17 +47,10 @@ impl Index {
                 Kind::Paragraph if node.parent().map(Node::id) == Some(NodeId::BODY) => {
                     index.paragraphs.push(id)
                 },
-                kind if kind.is_run() => {
-                    if let Some(parent) = node.parent()
-                        && parent.kind().holds_runs()
-                    {
-                        index.runs.push((parent.id().0, id));
-                    }
-                },
                 _ => {},
             }
         }
-        index.runs.sort_unstable();
+
         let mut next = 1;
         for (name, node) in &mut index.names {
             // A non-numeric name should keep its ID across unrelated edits.
@@ -101,11 +97,6 @@ impl Index {
         }
         next
     }
-    fn runs(&self, parent: u32) -> &[(u32, u32)] {
-        let start = self.runs.partition_point(|r| r.0 < parent);
-        let rest = &self.runs[start..];
-        &rest[..rest.partition_point(|r| r.0 == parent)]
-    }
 }
 
 impl<'a> Body<'a> {
@@ -136,7 +127,13 @@ impl<'a> Node<'a> {
     /// Numeric identifier for this comment in its source document.
     #[must_use]
     pub fn comment_id(self) -> Option<u32> {
-        find(&self.body().comments().nodes, self.id().0)
+        if self.kind() != Kind::Annotation {
+            return None;
+        }
+        self.raw_attribute(Ns::Office, "name")
+            .as_deref()
+            .and_then(numeric)
+            .or_else(|| find(&self.body().comments().nodes, self.id().0))
     }
 
     /// Numeric identifier of the comment this one answers.
@@ -149,8 +146,21 @@ impl<'a> Node<'a> {
     pub(in crate::body::edit) fn comment_end(self) -> Option<(Node<'a>, Range<usize>)> {
         let body = self.body();
         let name = self.raw_attribute(Ns::Office, "name")?;
-        let i = lookup(&body.comments().ends, &name)?;
-        let (parent, range) = &body.tree().comment_ends[i as usize];
+        let markers = &body.tree().comment_ends;
+        let first = markers.partition_point(|(_, r)| (r.start as usize) < self.range().end);
+        let mut marker = markers.get(first)?;
+        if xml::attribute(
+            &body.content()[marker.1.start as usize..marker.1.end as usize],
+            body.prefixes(),
+            Ns::Office,
+            "name",
+        )
+        .as_deref()
+            != Some(&*name)
+        {
+            marker = &markers[lookup(&body.comments().ends, &name)? as usize];
+        }
+        let (parent, range) = marker;
         let range = range.start as usize..range.end as usize;
         if range.start < self.range().end {
             return None;
@@ -183,21 +193,51 @@ impl<'a> Node<'a> {
     }
 
     fn runs_before(self, offset: usize) -> usize {
-        let body = self.body();
-        body.comments()
-            .runs(self.id().0)
-            .partition_point(|&(_, id)| body.tree().nodes[id as usize].start < offset as u32)
+        // Most paragraphs have few runs. A bounded scan avoids building
+        // an index for a single point, even in a long document.
+        let mut count = 0;
+        for (i, child) in self.children().enumerate() {
+            if child.range().start >= offset {
+                return count;
+            }
+            if i == 12 {
+                return self.runs().partition_point(|&id| {
+                    self.body().tree().nodes[id as usize].start < offset as u32
+                });
+            }
+            count += usize::from(child.kind().is_run());
+        }
+        count
+    }
+
+    fn runs(self) -> &'a [u32] {
+        let parents = self.body().tree().comment_runs.get_or_init(|| {
+            let mut list = Vec::new();
+            for p in self.body().nodes().filter(|p| p.kind().holds_runs()) {
+                list.push((p.id().0, OnceLock::new()));
+            }
+            list
+        });
+        let Ok(i) = parents.binary_search_by_key(&self.id().0, |p| p.0) else {
+            return &[];
+        };
+        parents[i].1.get_or_init(|| {
+            self.children()
+                .filter(|n| n.kind().is_run())
+                .map(|run| run.id().0)
+                .collect()
+        })
     }
 
     /// Number of runs available as comment boundaries.
     #[must_use]
     pub fn comment_runs(self) -> usize {
-        self.body().comments().runs(self.id().0).len()
+        self.runs().len()
     }
 
     pub(super) fn boundary(self, count: usize) -> Result<Placement> {
-        let runs = self.body().comments().runs(self.id().0);
-        if let Some(&(_, id)) = runs.get(count) {
+        let runs = self.runs();
+        if let Some(&id) = runs.get(count) {
             return Ok(Placement::Before(NodeId(id)));
         }
         if count == runs.len() {

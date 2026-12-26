@@ -124,6 +124,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         native_ids: builder.native_ids,
         lists: Default::default(),
         comments: Default::default(),
+        comment_runs: Default::default(),
         comment_ends: builder.comment_ends,
         links: Default::default(),
         annotation_bindings: Default::default(),

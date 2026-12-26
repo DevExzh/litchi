@@ -22,7 +22,7 @@ type CommentEnd = Option<(usize, Option<usize>)>;
 /// Where a node's `format` values come from.
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
-    Comment(LeafNode<'a>, String, Option<CommentEnd>),
+    Comment(LeafNode<'a>, &'a Node<'a>, Option<CommentEnd>),
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
@@ -157,7 +157,7 @@ impl std::fmt::Debug for StyleRef<'_> {
 }
 
 impl<'a> Props<'a> {
-    pub(super) fn of(node: &Node<'a>) -> Result<Self> {
+    pub(super) fn of(node: &'a Node<'a>) -> Result<Self> {
         Ok(match node.target {
             Target::Body(..) => match node.leaf() {
                 Some(leaf)
@@ -170,11 +170,7 @@ impl<'a> Props<'a> {
                         Box::new(leaf.parent().map(LeafNode::frame_style).unwrap_or_default()),
                     )
                 },
-                Some(leaf) if node.kind == Kind::Comment => {
-                    let mut path = node.path().to_string();
-                    path.truncate(path.rfind('/').unwrap_or(0));
-                    Self::Comment(leaf, path, None)
-                },
+                Some(leaf) if node.kind == Kind::Comment => Self::Comment(leaf, node, None),
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
@@ -305,7 +301,11 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
-            Self::Comment(_, path, _) if index == 11 => Some(Value::Text(Cow::Owned(path.clone()))),
+            Self::Comment(_, node, _) if index == 11 => {
+                let mut path = node.path().to_string();
+                path.truncate(path.rfind('/').unwrap_or(0));
+                Some(Value::Text(Cow::Owned(path)))
+            },
             Self::Comment(leaf, _, end) if (8..=10).contains(&index) => {
                 let end = *end.get_or_insert_with(|| leaf.comment_range_end());
                 match index {

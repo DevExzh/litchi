@@ -705,3 +705,16 @@ fn projected_style_edits_mirror_only_new_declarations() {
         }
     }
 }
+
+#[test]
+fn reading_a_numeric_point_needs_no_name_inventory() {
+    let content = r#"<office:document-content><office:body><office:text><text:p>one<office:annotation office:name="7"><text:p>abc</text:p></office:annotation><office:annotation-end office:name="7"/></text:p></office:text></office:body></office:document-content>"#;
+    let tree = Tree::build(content, None).unwrap();
+    let body = tree.view(content, None);
+    let note = body.nodes().find(|n| n.kind() == Kind::Annotation).unwrap();
+    assert_eq!(note.comment_id(), Some(7));
+    assert_eq!(note.comment_start_run(), Some(1));
+    assert!(note.comment_range_end().is_none());
+    assert!(tree.comments.get().is_none());
+    assert!(tree.comment_runs.get().is_none());
+}
