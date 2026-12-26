@@ -262,3 +262,19 @@ fn no_matches_do_not_override_the_grand_total_flags() {
         assert!(prop(&file, PATH, "location").unwrap().ends_with('5'));
     }
 }
+
+#[test]
+fn outer_column_labels_repeat_over_measures_and_inner_fields() {
+    for layout in ["compact", "outline", "tabular"] {
+        let file = set(
+            &add(r#""repeatLabels":true"#),
+            &format!(r#""layout":"{layout}","values":"Price,Units""#),
+        );
+        assert_eq!(cells(&file, "C5:F5"), [["2020", "2020", "2021", "2021"]]);
+        let two = set(
+            &file,
+            r#""rows":"Channel","cols":"Region,Year","filters":"","values":"Price""#,
+        );
+        assert_eq!(cells(&two, "C3:E3"), [["East", "East", "East Total"]]);
+    }
+}

@@ -420,10 +420,13 @@ impl Grid {
                 }
             } else {
                 for (i, &v) in group.iter().enumerate() {
-                    if previous.get(..=i) != Some(&group[..=i]) {
+                    let repeat = i == 0 && s.repeat_labels == Some(true);
+                    if repeat || previous.get(..=i) != Some(&group[..=i]) {
                         let field = view.cols[i].x;
-                        let value = label(source, field, view.member(field, v))?;
-                        cells.put_styled(top + 1 + i, x, value)?;
+                        for offset in 0..if repeat { measures } else { 1 } {
+                            let value = label(source, field, view.member(field, v))?;
+                            cells.put_styled(top + 1 + i, x + offset, value)?;
+                        }
                     }
                 }
             }
