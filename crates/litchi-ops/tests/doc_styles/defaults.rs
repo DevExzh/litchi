@@ -431,3 +431,47 @@ fn a_missing_revision_flag_preserves_the_alias_in_warning_mode() {
         assert_eq!(change.value().warnings[0].property_wire(), Some(name));
     }
 }
+
+#[test]
+fn equal_orientation_uses_the_staged_flag_not_the_dimensions() {
+    let blank = create(FileFormat::Doc).unwrap();
+    for target in ["/", "/section[1]"] {
+        let wide = set(target, &[("pageWidth", "12in")]);
+        let portrait = set("/", &[("orientation", "portrait")]);
+        let first = blank.apply(&wide).unwrap();
+        assert!(first.file().apply(&portrait).unwrap().patch().is_noop());
+        let group = blank.batch(&[wide, portrait], BatchMode::Atomic).unwrap();
+        assert_eq!(
+            read(group.file(), "/section[1]", "pageWidth"),
+            read(first.file(), "/section[1]", "pageWidth")
+        );
+        let group = blank.batch(
+            &[
+                set(
+                    target,
+                    &[
+                        ("orientation", "landscape"),
+                        ("pageWidth", "7in"),
+                        ("pageHeight", "12in"),
+                    ],
+                ),
+                set("/", &[("orientation", "landscape")]),
+            ],
+            BatchMode::Atomic,
+        );
+        if target != "/" {
+            check(group.unwrap().file(), "/section[1]", "pageWidth", "17.78cm");
+        }
+    }
+    let external = open_bytes(
+        include_bytes!("../../../../test-data/ole/doc/inline-endnote-and-footnote.doc").to_vec(),
+    )
+    .unwrap();
+    assert!(
+        external
+            .apply(set("/", &[("orientation", "portrait")]))
+            .unwrap()
+            .patch()
+            .is_noop()
+    );
+}

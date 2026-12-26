@@ -22,8 +22,8 @@ pub(crate) struct Settings<'a> {
     layout: Option<SectionLayouts>,
     summary: Option<Box<SummaryProperties>>,
     borders: Vec<Option<(Borders, Edges)>>,
-    // The root orientation shortcut uses the last staged paper size.
-    paper: (u16, u16),
+    // The root orientation shortcut uses the last staged size and orientation.
+    paper: (u16, u16, bool),
     operations: usize,
     pub(crate) reopen: bool,
 }
@@ -36,11 +36,13 @@ impl<'a> Settings<'a> {
             layout: None,
             summary: None,
             borders: Vec::new(),
-            paper: doc
-                .parsed()
-                .sections()
-                .last()
-                .map_or((0, 0), |s| (s.page.width_twips, s.page.height_twips)),
+            paper: doc.parsed().sections().last().map_or((0, 0, false), |s| {
+                (
+                    s.page.width_twips,
+                    s.page.height_twips,
+                    s.page.orientation == litchi_doc::section::PageOrientation::Landscape,
+                )
+            }),
             operations: 0,
             reopen: false,
         }
@@ -71,8 +73,12 @@ impl<'a> Settings<'a> {
                 if let Some(landscape) = values.iter().find_map(|v| match *v {
                     V::Landscape(v) => Some(v),
                     _ => None,
-                }) {
-                    let (mut w, mut h) = self.paper;
+                }) && (landscape != self.paper.2
+                    || values
+                        .iter()
+                        .any(|v| matches!(v, V::PageWidth(_) | V::PageHeight(_))))
+                {
+                    let (mut w, mut h, _) = self.paper;
                     if (w > h) != landscape {
                         std::mem::swap(&mut w, &mut h);
                     }
@@ -82,7 +88,7 @@ impl<'a> Settings<'a> {
                     if !values.iter().any(|v| matches!(v, V::PageHeight(_))) {
                         values.push(V::PageHeight(h));
                     }
-                    let (w, h) = dimensions((w, h), &values);
+                    let (w, h, _) = paper((w, h, landscape), &values);
                     if w != h && (w > h) != landscape {
                         let key =
                             super::super::marks_write::section::spelling(props, "orientation");
@@ -127,7 +133,7 @@ impl<'a> Settings<'a> {
                 .map_err(|e| state_error(e, key))?
                 .set(root.settings, section)
                 .map_err(|e| layout_error(e, props, root.grid_key.unwrap_or(key)))?;
-            self.paper = dimensions(self.paper, &values);
+            self.paper = paper(self.paper, &values);
         }
         self.operations += props.len();
         Ok(changed)
@@ -160,7 +166,7 @@ impl<'a> Settings<'a> {
                 .map_err(|e| layout_error(e, props, key))?;
             if changed {
                 if index + 1 == reader.sections().len() {
-                    self.paper = dimensions(self.paper, &values);
+                    self.paper = paper(self.paper, &values);
                 }
                 for value in values {
                     // The ordinary setter accepts some geometry outside the
@@ -251,11 +257,12 @@ impl<'a> Settings<'a> {
     }
 }
 
-fn dimensions(mut paper: (u16, u16), values: &[V]) -> (u16, u16) {
+fn paper(mut paper: (u16, u16, bool), values: &[V]) -> (u16, u16, bool) {
     for v in values {
         match *v {
             V::PageWidth(w) => paper.0 = w,
             V::PageHeight(h) => paper.1 = h,
+            V::Landscape(flag) => paper.2 = flag,
             _ => {},
         }
     }
