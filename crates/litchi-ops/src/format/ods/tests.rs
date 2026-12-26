@@ -474,4 +474,12 @@ fn crop_does_not_materialize_the_source_package() {
         .unwrap();
     assert_eq!(edge.value().to_string(), "10");
     assert!(package.get().is_none());
+    assert!(
+        file.dump()
+            .unwrap()
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("picture"))
+    );
+    assert!(package.get().is_none());
 }
