@@ -196,8 +196,8 @@ impl<'a> NodeProps<'a> {
         else {
             return None;
         };
-        if *next < 75 {
-            *next = 75;
+        if *next <= 75 {
+            *next = spec::PARAGRAPH_PROPS.len();
             *stored = doc.parsed().paragraph_mark(paragraph);
             let p = (*stored)?;
             // Skip absent fields without visiting the registry or resolving

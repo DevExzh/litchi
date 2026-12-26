@@ -508,6 +508,7 @@ fn word_mark_toggles_use_the_character_style_without_adding_inherited_keys() {
             PATH,
             Props::from_wire([
                 ("text", "Alpha"),
+                ("leftChars", "150"),
                 ("markRPr.rStyle", "Firefly"),
                 ("markRPr.bold", "false"),
             ]),

@@ -944,3 +944,28 @@ impl fmt::Debug for Prop<'_> {
         f.debug_struct("Prop").finish_non_exhaustive()
     }
 }
+
+#[cfg(all(test, feature = "doc"))]
+#[test]
+fn doc_paragraph_getters_defer_mark_lookup_until_requested() {
+    use crate::format::doc::NodeProps;
+    let file = crate::create(FileFormat::Doc)
+        .unwrap()
+        .set(
+            "/body/p[1]",
+            crate::Props::from_wire([("text", "Alpha"), ("markRPr.size", "28pt")]),
+        )
+        .unwrap();
+    let node = file.get("/body/p[1]").unwrap();
+    let mut format = node.view().format().unwrap();
+    assert!(format.get(1).is_some());
+    assert!(matches!(
+        format.source,
+        Source::Doc(NodeProps::Paragraph { mark: None, .. })
+    ));
+    assert!(format.any(|p| p.key() == "markRPr.size"));
+    assert!(matches!(
+        format.source,
+        Source::Doc(NodeProps::Paragraph { mark: Some(_), .. })
+    ));
+}
