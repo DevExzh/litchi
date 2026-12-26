@@ -485,6 +485,14 @@ fn set_sheet_with_limits(
     edit.rename_sheet(Selector::Position(Position::new(position)), &name)
         .map_err(native_edit_error)?;
     let native = edit.commit().map_err(|error| {
+        if let litchi_xls::package::edit::Error::CellValues(
+            litchi_xls::Error::UnsupportedFeature(message),
+        ) = error
+        {
+            return Error::new(Code::UnsupportedProperty, message)
+                .with_format(FileFormat::Xls)
+                .with_property_wire(props.as_slice()[0].0.as_str());
+        }
         let error = native_edit_error(error);
         if error.code() == Code::UnsupportedProperty {
             return error.with_property_wire(props.as_slice()[0].0.as_str());

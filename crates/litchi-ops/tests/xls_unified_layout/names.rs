@@ -531,6 +531,74 @@ fn defined(label: &str, scope: &str) -> NewNode<'static> {
 }
 
 #[test]
+fn renaming_either_binding_cannot_redirect_a_link() {
+    let file = two_sheets()
+        .add("/", defined("Budget", "workbook"))
+        .unwrap()
+        .file
+        .add("/", defined("LocalOnly", "Data"))
+        .unwrap()
+        .file;
+    let linked = link(&file, "/Other", "C1", "#'Data'!budget");
+    for (i, other) in [(1, "LOCALONLY"), (2, "Budget")] {
+        let path = format!("/namedrange[{i}]");
+        for p in [
+            props! {Key::wire("NaMe")=>other,Key::wire("comment")=>"kept"},
+            props! {Key::wire("comment")=>"kept",Key::wire("NaMe")=>other},
+        ] {
+            let err = linked.set(&path, p).unwrap_err();
+            assert_eq!(err.property_wire(), Some("NaMe"));
+            assert_eq!(err.code(), Code::UnsupportedProperty);
+            assert!(
+                err.message().contains("hyperlink") && err.message().contains("name"),
+                "{err}"
+            );
+        }
+    }
+    let same = link(&file, "/Data", "B2", "#Data!LocalOnly");
+    same.set("/namedrange[2]", props! {Key::wire("name")=>"LOCALONLY"})
+        .unwrap();
+    let unrelated = link(&file, "/Other", "C1", "#Other!Budget");
+    unrelated
+        .set("/namedrange[1]", props! {Key::wire("name")=>"LocalOnly"})
+        .unwrap();
+}
+
+#[test]
+fn adding_or_moving_a_name_cannot_capture_an_existing_link() {
+    let book = two_sheets()
+        .add("/", defined("Budget", "workbook"))
+        .unwrap()
+        .file;
+    let linked = link(&book, "/Other", "A1", "#Data!Budget");
+    let err = linked.add("/", defined("BUDGET", "Data")).unwrap_err();
+    assert_eq!(err.code(), Code::UnsupportedProperty);
+    assert_eq!(err.property_wire(), Some("NaMe"));
+    let elsewhere = linked.add("/", defined("Budget", "Other")).unwrap().file;
+    let err = elsewhere
+        .set("/namedrange[2]", props! {Key::wire("ScOpE")=>"Data"})
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("ScOpE"));
+}
+
+#[test]
+fn renaming_a_sheet_cannot_capture_a_qualified_link() {
+    let book = two_sheets()
+        .add("/", defined("Cost", "workbook"))
+        .unwrap()
+        .file
+        .add("/", defined("Cost", "Data"))
+        .unwrap()
+        .file;
+    let linked = link(&book, "/Other", "A1", "#Report!Cost");
+    let err = linked
+        .set("/Data", props! {Key::wire("NaMe")=>"Report"})
+        .unwrap_err();
+    assert_eq!(err.property_wire(), Some("NaMe"));
+    assert!(err.message().contains("hyperlink"));
+}
+
+#[test]
 fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
     for in_name in [false, true] {
         for (dest, path) in [("#Data!B2", "/Data"), ("#Budget", "/namedrange[1]")] {

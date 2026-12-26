@@ -405,10 +405,10 @@ impl Edit {
             &mut candidate,
             &globals,
             &self.base.raw_record_limits()?,
-            &user_name(payload)?,
+            Some(&user_name(payload)?),
             stream::u16_at(payload, 8),
             None,
-            false,
+            stream::u16_at(payload, 8),
         )?;
         stream::splice(&mut candidate, r.start, end, &[])?;
         self.step()?;
@@ -540,17 +540,15 @@ impl Edit {
             payload.splice(14..old_name_end, text.iter().copied());
         }
         let globals = Globals::parse(&candidate)?;
-        if let Some(old) = old_name.as_deref()
-            && (name.is_some() || old_scope != itab)
-        {
+        if name.is_some() || old_scope != itab {
             locations::update(
                 &mut candidate,
                 &globals,
                 &self.base.raw_record_limits()?,
-                old,
+                old_name.as_deref(),
                 old_scope,
-                name,
-                old_scope != itab,
+                name.or(old_name.as_deref()),
+                itab,
             )?;
         }
         let slots: Vec<_> = globals

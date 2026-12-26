@@ -1,17 +1,26 @@
 //! Internal hyperlinks address sheets and defined names by spelling.
 
 use super::{Globals, Result, field_refusal, invalid, stream, user_name};
+use crate::defined_names::unicode_name_eq;
 use crate::hyperlinks::parse_hlink_record;
 use crate::sheet_features::encode::hyperlink_string;
+use std::collections::BTreeSet;
+
+fn captured(location: &str, other: &str) -> super::Error {
+    crate::Error::UnsupportedFeature(format!(
+        "hyperlink or formula reference {location:?} would select another defined name {other:?}"
+    ))
+    .into()
+}
 
 pub(super) fn update(
     bytes: &mut Vec<u8>,
     globals: &Globals,
     limits: &crate::SourceLimits,
-    old: &str,
-    scope: u16,
-    rename: Option<&str>,
-    moving: bool,
+    old: Option<&str>,
+    from: u16,
+    new: Option<&str>,
+    to: u16,
 ) -> Result<()> {
     let tab_name = |scope: u16| {
         scope
@@ -19,68 +28,165 @@ pub(super) fn update(
             .and_then(|i| globals.bounds.get(usize::from(i)))
             .and_then(|sheet| crate::sheet_features::read::sheet_name(sheet.record.payload(bytes)))
     };
-    let tab = tab_name(scope);
+    let changed = from != to || !old.zip(new).is_some_and(|(a, b)| unicode_name_eq(a, b));
+    let original = tab_name(from);
+    let proposed = tab_name(to);
+    let mut old_locals = BTreeSet::new();
+    let mut new_locals = BTreeSet::new();
     let mut ambiguous = false;
-    let mut locals = std::collections::BTreeSet::new();
-    for label in globals.records.iter().filter(|r| r.kind == stream::LBL) {
+    let mut global = false;
+    let mut ordinal = None;
+    for (index, label) in globals
+        .records
+        .iter()
+        .filter(|r| r.kind == stream::LBL)
+        .enumerate()
+    {
         let p = label.payload(bytes);
-        if p.len() >= 15
-            && p[0] & 0x20 == 0
-            && stream::u16_at(p, 8) != scope
-            && crate::defined_names::unicode_name_eq(&user_name(p)?, old)
-        {
+        if p.len() < 15 || p[0] & 0x20 != 0 {
+            continue;
+        }
+        let scope = stream::u16_at(p, 8);
+        let spelling = user_name(p)?;
+        if scope == from && old.is_some_and(|n| unicode_name_eq(&spelling, n)) {
+            if from == 0 && to == 0 {
+                ordinal = Some(index as u32 + 1);
+            }
+            continue;
+        }
+        if old.is_some_and(|n| unicode_name_eq(&spelling, n)) {
             ambiguous = true;
-            if scope == 0
-                && let Some(sheet) = tab_name(stream::u16_at(p, 8))
+            if from == 0
+                && let Some(tab) = tab_name(scope)
             {
-                locals.insert(crate::sheet_name::key(&sheet));
+                old_locals.insert(crate::sheet_name::key(&tab));
+            }
+        }
+        if changed && new.is_some_and(|n| unicode_name_eq(&spelling, n)) {
+            if scope == 0 {
+                global = true;
+                if to != 0 {
+                    ordinal = Some(index as u32 + 1);
+                }
+            } else if let Some(tab) = tab_name(scope) {
+                new_locals.insert(crate::sheet_name::key(&tab));
+            }
+        }
+    }
+    if old.is_none() && !global && new_locals.is_empty() {
+        return Ok(());
+    }
+
+    // An unqualified PtgName holds its ordinal, but Excel resolves the
+    // rendered formula against the sheet's names. Check only tabs where
+    // the proposed spelling would hide the referenced workbook name.
+    if let (Some(index), Some(name)) = (ordinal, new) {
+        let check_tab = |scope: u16| {
+            (to != 0 && to == scope)
+                || (to == 0
+                    && !new_locals.is_empty()
+                    && tab_name(scope)
+                        .is_some_and(|s| new_locals.contains(&crate::sheet_name::key(&s))))
+        };
+        for (i, bound) in globals.bounds.iter().enumerate() {
+            if matches!(bound.kind, 0 | 1) && check_tab(i as u16 + 1) {
+                let mut conflict = false;
+                stream::visit_substream(bytes, bound.position, |record| {
+                    if let Some((tokens, _)) = formula_parts(record, bytes) {
+                        conflict |= refers_to(tokens, record.kind, index);
+                    }
+                })?;
+                if conflict {
+                    return Err(captured(old.unwrap_or(name), name));
+                }
+            }
+        }
+        for r in globals.records.iter().filter(|r| r.kind == stream::LBL) {
+            if check_tab(stream::u16_at(r.payload(bytes), 8))
+                && let Some((tokens, _)) = formula_parts(*r, bytes)
+                && refers_to(tokens, r.kind, index)
+            {
+                return Err(captured(old.unwrap_or(name), name));
             }
         }
     }
 
     rewrite(bytes, globals, limits, &|location| {
-        let (prefix, name) = location
-            .rsplit_once('!')
-            .map_or(("", location), |(prefix, name)| {
-                (&location[..prefix.len() + 1], name)
-            });
-        if !crate::defined_names::unicode_name_eq(name, old) {
+        let (prefix, name) = location.split_at(location.rfind('!').map_or(0, |i| i + 1));
+        let sheet = prefix.strip_suffix('!').map(unquote);
+        let matches = |tab: &Option<String>| {
+            sheet.as_ref().is_none_or(|s| {
+                tab.as_ref()
+                    .is_none_or(|t| crate::sheet_name::equivalent(s, t))
+            })
+        };
+        let shadowed = |locals: &BTreeSet<String>| {
+            !locals.is_empty()
+                && sheet
+                    .as_ref()
+                    .is_none_or(|s| locals.contains(&crate::sheet_name::key(s)))
+        };
+
+        // A new local spelling can take over an unchanged reference
+        // that previously fell back to the workbook name.
+        if let Some(new) = new
+            && unicode_name_eq(name, new)
+            && ((to != 0 && global && matches(&proposed))
+                || (to == 0 && sheet.is_none() && !new_locals.is_empty()))
+        {
+            return Err(captured(location, new));
+        }
+        if !old.is_some_and(|n| unicode_name_eq(name, n))
+            || !matches(&original)
+            || (sheet.is_some() && shadowed(&old_locals))
+        {
             return Ok(None);
         }
-        if let Some(sheet) = prefix.strip_suffix('!') {
-            let sheet = unquote(sheet);
-            // A qualified destination binds to the local spelling before
-            // the workbook name. Never change it on a global edit.
-            if !locals.is_empty() && locals.contains(&crate::sheet_name::key(&sheet)) {
-                return Ok(None);
-            }
-            if tab
-                .as_ref()
-                .is_some_and(|t| !crate::sheet_name::equivalent(t, &sheet))
-            {
-                return Ok(None);
-            }
-        }
-        if moving {
+        if from != to {
             return Err(field_refusal(
                 "scope",
                 "a hyperlink depends on the existing name scope",
             ));
         }
-        let Some(new) = rename else {
+        let Some(new) = new else {
             return Err(field_refusal(
                 "name",
                 "a hyperlink refers to this defined name",
             ));
         };
-        if ambiguous && prefix.is_empty() {
+        if ambiguous && sheet.is_none() {
             return Err(field_refusal(
                 "name",
                 "the hyperlink destination has more than one possible name scope",
             ));
         }
+        // A renamed global may itself become shadowed on the destination tab.
+        if to == 0 && shadowed(&new_locals) {
+            return Err(captured(location, new));
+        }
         Ok(Some(format!("{prefix}{new}")))
     })
+}
+
+fn refers_to(tokens: &[u8], kind: u16, index: u32) -> bool {
+    let mut found = false;
+    let _ = crate::formula_metadata::visit_formula_names(tokens, kind, &mut |xti, i| {
+        found |= xti.is_none() && i == index
+    });
+    found
+}
+
+fn formula_parts(record: stream::Raw, bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let p = record.payload(bytes);
+    let (start, count) = match record.kind {
+        0x0006 => (22, 20),
+        0x04bc => (10, 8),
+        0x0221 => (14, 12),
+        stream::LBL => (super::name_end(p, usize::from(*p.get(3)?), 14).ok()?, 4),
+        _ => return None,
+    };
+    p.get(start..)?
+        .split_at_checked(usize::from(stream::u16_at(p, count)))
 }
 
 fn unquote(sheet: &str) -> std::borrow::Cow<'_, str> {
@@ -99,11 +205,34 @@ pub(crate) fn sheet_links(
     rename: Option<&str>,
 ) -> crate::Result<()> {
     let globals = Globals::parse(bytes)?;
+    let mut locals = BTreeSet::new();
+    if let Some(new) = rename
+        && let Some(index) = globals.bounds.iter().position(|b| {
+            crate::sheet_features::read::sheet_name(b.record.payload(bytes)).as_deref() == Some(new)
+        })
+    {
+        for r in globals.records.iter().filter(|r| r.kind == stream::LBL) {
+            let p = r.payload(bytes);
+            if p.len() >= 15 && p[0] & 0x20 == 0 && usize::from(stream::u16_at(p, 8)) == index + 1 {
+                locals.insert(
+                    user_name(p)
+                        .map_err(|_| crate::Error::InvalidData("invalid local name".into()))?
+                        .to_lowercase(),
+                );
+            }
+        }
+    }
     rewrite(bytes, &globals, limits, &|location| {
         let Some((qualifier, target)) = location.rsplit_once('!') else {
             return Ok(None);
         };
-        if !crate::sheet_name::equivalent(old, &unquote(qualifier)) {
+        let tab = unquote(qualifier);
+        if !crate::sheet_name::equivalent(old, &tab) {
+            if rename.is_some_and(|new| crate::sheet_name::equivalent(new, &tab))
+                && locals.contains(&target.to_lowercase())
+            {
+                return Err(captured(location, target));
+            }
             return Ok(None);
         }
         let Some(new) = rename else {
@@ -117,7 +246,10 @@ pub(crate) fn sheet_links(
             };
         Ok(Some(format!("{sheet}!{target}")))
     })
-    .map_err(|_| {
+    .map_err(|e| {
+        if let super::Error::Records(err @ crate::Error::UnsupportedFeature(_)) = e {
+            return err;
+        }
         crate::Error::refused(
             if rename.is_some() {
                 super::RefusalKind::UnsupportedProperty
@@ -137,13 +269,7 @@ fn rewrite(
     replacement: &dyn Fn(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     for record in globals.records.iter().filter(|r| r.kind == stream::LBL) {
-        let p = record.payload(bytes);
-        if p.len() >= 15
-            && p.contains(&b'#')
-            && let Ok(start) = super::name_end(p, usize::from(p[3]), 14)
-            && let Some((tokens, extra)) =
-                p[start..].split_at_checked(usize::from(stream::u16_at(p, 4)))
-        {
+        if let Some((tokens, extra)) = formula_parts(*record, bytes) {
             formula_link(tokens, extra, replacement)?;
         }
     }
@@ -167,18 +293,10 @@ fn rewrite(
                 drawing.extend_from_slice(r.payload(bytes));
             } else if r.kind == stream::HLINK {
                 links.push(r);
-            } else if check.is_ok() && matches!(r.kind, 0x0006 | 0x04bc | 0x0221) {
-                let start = match r.kind {
-                    0x0006 => 22,
-                    0x04bc => 10,
-                    _ => 14,
-                };
-                let p = r.payload(bytes);
-                if let Some((tokens, extra)) = p.get(start..).and_then(|data| {
-                    data.split_at_checked(usize::from(stream::u16_at(p, start - 2)))
-                }) {
-                    check = formula_link(tokens, extra, replacement);
-                }
+            } else if check.is_ok()
+                && let Some((tokens, extra)) = formula_parts(r, bytes)
+            {
+                check = formula_link(tokens, extra, replacement);
             }
         })?;
         check?;

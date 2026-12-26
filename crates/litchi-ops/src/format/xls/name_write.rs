@@ -1,8 +1,8 @@
 //! Facade admission for BIFF8 defined names.
 use super::super::spec::{NAME_TABLE, NameSetter};
 use super::{
-    Arg, Code, Item, Nav, NewNode, Operation, Path, Position, Predicate, Props, Result,
-    SemanticLimits, Step, TargetArg, WriteCommit, Xls, admit, error, native,
+    Code, Item, Nav, NewNode, Operation, Path, Position, Predicate, Props, Result, SemanticLimits,
+    Step, TargetArg, WriteCommit, Xls, error, native,
 };
 
 #[derive(Default)]
@@ -16,17 +16,16 @@ struct Assignments {
 fn assignments(props: &Props<'_>, op: Operation, limits: &SemanticLimits) -> Result<Assignments> {
     let mut result = Assignments::default();
     let mut bytes = 0usize;
-    for ((input, _), (key, wire, arg)) in props.iter().zip(admit(&NAME_TABLE, op, props)?) {
-        let arg = match (key, arg) {
-            (NameSetter::Comment, Arg::Null) => Arg::Text(String::new()),
-            (_, arg) => arg,
-        };
-        let Arg::Text(text) = arg else {
-            return Err(
-                error(Code::InvalidValue, "a defined-name property requires text")
-                    .with_property_wire(wire),
-            );
-        };
+    for (input, value) in props.iter() {
+        let wire = input.as_str();
+        let (_, entry) = NAME_TABLE
+            .resolve(wire)
+            .map_err(|e| e.with_property_wire(wire))?;
+        let (key, text) = entry
+            .prepare(op, value, |key, v| {
+                Ok((key, v.map_or_else(String::new, |v| v.to_string())))
+            })
+            .map_err(|e| e.with_property_wire(wire))?;
         bytes = bytes.saturating_add(text.len());
         if bytes > limits.max_staged_bytes() {
             return Err(error(
@@ -34,17 +33,24 @@ fn assignments(props: &Props<'_>, op: Operation, limits: &SemanticLimits) -> Res
                 "defined-name properties exceed the staged-byte budget",
             ));
         }
-        match key {
-            NameSetter::Name => result.name = Some(text),
-            NameSetter::Ref => result.reference = Some(text),
-            NameSetter::Scope => result.scope = Some(text),
+        let slot = match key {
+            NameSetter::Name => &mut result.name,
+            NameSetter::Ref => &mut result.reference,
+            NameSetter::Scope => &mut result.scope,
             NameSetter::Comment => {
                 if text.encode_utf16().count() > 255 || text.contains('\0') {
                     return Err(error(Code::InvalidValue, "invalid defined-name comment")
-                        .with_property_wire(input.as_str()));
+                        .with_property_wire(wire));
                 }
-                result.comment = Some(text);
+                &mut result.comment
             },
+        };
+        if slot.replace(text).is_some() {
+            return Err(error(
+                Code::InvalidArgument,
+                "a property was assigned more than once",
+            )
+            .with_property_wire(wire));
         }
     }
     Ok(result)
@@ -109,7 +115,13 @@ impl Xls {
         let index = super::super::node::defined_names(self)?.len();
         let (commit, ()) = publish!(self, limits, |edit| edit
             .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
-            .map_err(native)?);
+            .map_err(|e| match e {
+                litchi_xls::sheet_features::edit::Error::Records(
+                    litchi_xls::Error::UnsupportedFeature(reason),
+                ) => error(Code::UnsupportedProperty, reason)
+                    .with_property_wire(wire_key(node.props(), "name")),
+                e => native(e),
+            })?);
         Ok((
             commit,
             Path::from_steps(
@@ -163,6 +175,14 @@ impl Xls {
             if scope.is_some() || comment.is_some() || rename.is_some() || reference.is_some() {
                 edit.update_defined_name(name.record_index, rename, reference, scope, comment)
                     .map_err(|e| {
+                        if let litchi_xls::sheet_features::edit::Error::Records(
+                            litchi_xls::Error::UnsupportedFeature(reason),
+                        ) = e
+                        {
+                            let key = if rename.is_some() { "name" } else { "scope" };
+                            return error(Code::UnsupportedProperty, reason)
+                                .with_property_wire(wire_key(props, key));
+                        }
                         let field = match &e {
                             litchi_xls::sheet_features::edit::Error::Refused(r)
                                 if matches!(

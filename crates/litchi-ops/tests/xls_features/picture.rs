@@ -564,6 +564,19 @@ fn embedded_internal_links_prevent_a_dangling_sheet_reference() {
         let mut bytes = std::io::Cursor::new(Vec::new());
         ole.write_to(&mut bytes).unwrap();
         let file = litchi_ops::open_bytes(bytes.into_inner()).unwrap();
+        if named {
+            let capture = file
+                .add(
+                    "/",
+                    NewNode::wire("namedrange")
+                        .prop(Key::wire("NaMe"), "Budget")
+                        .prop(Key::wire("scope"), "Other")
+                        .prop(Key::wire("ref"), "Other!$Z$5"),
+                )
+                .unwrap_err();
+            assert_eq!(capture.property_wire(), Some("NaMe"));
+            assert!(capture.message().contains("Budget"));
+        }
         let e = file
             .set("/Sheet1", props! {Key::wire("NaMe")=>"Renamed"})
             .unwrap_err();
