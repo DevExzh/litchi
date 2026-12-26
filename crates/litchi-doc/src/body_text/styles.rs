@@ -207,14 +207,10 @@ impl StyleEdits<'_> {
         self.stage_style(index, change, None, false)
     }
 
-    /// Whether the effective ASCII face already matches the supplied default.
+    /// Whether the stylesheet ASCII face already matches the supplied default.
     #[must_use]
     pub fn has_default_font(&self, name: &str) -> bool {
-        self.sheet
-            .character_settings(self.sheet.default_paragraph_style())
-            .and_then(|(p, _, _)| p.font_index)
-            .filter(|&i| self.fonts.named(i))
-            .or(self.sheet.default_fonts()[0])
+        self.sheet.default_fonts()[0]
             .is_some_and(|i| self.fonts.font_index(name, Some(i)).ok() == Some(i))
     }
 
@@ -241,12 +237,6 @@ impl StyleEdits<'_> {
         });
         let mut faces = [None; 4];
         let mut direct = Vec::new();
-        let original = self
-            .sheet
-            .get(source)
-            .and_then(StyleDefinition::character_properties)
-            .unwrap_or_default();
-        let existing = crate::parts::styles::modifiers(original).ok_or(INVALID)?;
         for &value in character {
             let (slot, name) = match value {
                 CharacterValue::Font(n) => (0, n),
@@ -258,15 +248,10 @@ impl StyleEdits<'_> {
                     continue;
                 },
             };
-            let op = value.property().opcodes()[0];
             let ftc = self.fonts.font_index(name, current[slot])?;
             let pin = slot == 3 && self.sheet.stshi_tail().is_empty() && ascii_changes;
-            // Keep an inherited face inherited. Introducing a direct
-            // Normal operand here would also change the sparse run
-            // modifiers required to reproduce this document.
-            if existing.iter().any(|s| s.opcode == op) {
-                direct.push(value);
-            }
+            // STSHI owns the default faces. Explicit style operands
+            // remain overrides, including those in Normal itself.
             if pin || slot != 3 || self.sheet.stshi_tail().len() >= 2 || current[slot] != Some(ftc)
             {
                 faces[slot] = Some(ftc);
@@ -284,9 +269,10 @@ impl StyleEdits<'_> {
         if sync {
             self.admit()?;
         }
-        let changed = self
-            .apply_roots(source, &update, line)
-            .inspect_err(|_| self.fonts.discard_pending())?;
+        let changed = (!direct.is_empty() || !paragraph.is_empty() || line.is_some())
+            && self
+                .apply_roots(source, &update, line)
+                .inspect_err(|_| self.fonts.discard_pending())?;
         let header = sync && self.sheet.set_default_fonts(faces);
         if header || changed {
             self.changes += 1;

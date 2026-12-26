@@ -365,3 +365,6 @@ mod replay;
 
 #[path = "doc_styles/defaults.rs"]
 mod defaults;
+
+#[path = "doc_styles/roots.rs"]
+mod roots;
