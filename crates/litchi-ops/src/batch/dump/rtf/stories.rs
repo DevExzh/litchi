@@ -183,12 +183,15 @@ fn definitions(out: &mut Out, file: &Rtf, exact: &mut bool) -> usize {
             if section_value(&defaults, i).is_some_and(|d| d.to_string() == value) {
                 continue;
             }
+            // Use the same defaults and validation as insertion, without
+            // treating the source section as an already applied setting.
             if !spec.access.add
-                || (i == 15
-                    && !matches!(
-                        value.as_str(),
-                        "decimal" | "upperRoman" | "lowerRoman" | "upperLetter" | "lowerLetter"
-                    ))
+                || crate::format::rtf::write::section_values(
+                    &Props::new().with(Key::wire(spec.name), value.as_str()),
+                    package,
+                    sections.len(),
+                )
+                .is_err()
             {
                 *exact = false;
                 continue;

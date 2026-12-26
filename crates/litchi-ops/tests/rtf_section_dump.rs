@@ -62,3 +62,23 @@ fn a_table_at_a_section_boundary_never_changes_sections_silently() {
         );
     }
 }
+
+#[test]
+fn invalid_source_values_do_not_make_a_dump_unreplayable() {
+    for bad in [r"\pgwsxn0", r"\pgnstarts-1\pgnrestart", r"\pghsxn0"] {
+        let input =
+            format!(r"{{\rtf1\ansi\sectd\cols2{bad}\pard First\par\sect\sectd\pard Second\par}}");
+        let dump = open_bytes(input.into_bytes()).unwrap().dump().unwrap();
+        let result = create(FileFormat::Rtf)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("section"))
+        );
+        let doc = litchi_rtf::Package::from_bytes(&result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(doc.sections()[0].properties.columns.count, 2);
+    }
+}

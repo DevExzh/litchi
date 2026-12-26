@@ -32,7 +32,7 @@ fn resolve(name: &str) -> Option<usize> {
         })
 }
 
-pub(in crate::format::rtf::write) fn section_values(
+pub(crate) fn section_values(
     props: &Props<'_>,
     package: &litchi_rtf::Package,
     index: usize,

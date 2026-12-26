@@ -36,6 +36,7 @@ use formatting::{
 };
 pub(super) mod lists;
 mod marks;
+pub(crate) use marks::section::section_values;
 mod metadata;
 mod objects;
 mod picture;
