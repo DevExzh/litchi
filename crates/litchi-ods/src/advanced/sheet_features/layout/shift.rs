@@ -252,6 +252,19 @@ impl Grid<'_> {
                     .find(|(k, _)| k == name)
                     .map(|(_, v)| v.as_str())
             };
+            let title = if named && selected {
+                super::titles::local(xml, spans, s)
+            } else {
+                None
+            };
+            if title.is_some() && matches!(change, Change::Copy(_)) {
+                // Only the destination fragment receives the new sheet name.
+                continue;
+            }
+            if let (Some(axes), Some(rows)) = (title, change.rows()) {
+                self.shift_title(s, axes, rows, change, edits)?;
+                continue;
+            }
             let mut deleted = false;
             if selected
                 && let Change::Line {
@@ -465,6 +478,12 @@ pub(in crate::advanced) fn shift(
         && data == &sf::row_markup(1, &[], "", None)
         && let Some(prev) = rows.iter().find(|r| r.first.saturating_add(r.repeat) == at)
         && let s = &spans[prev.span]
+        // A blank inside a title must not join the preceding non-title run.
+        && !rows.iter().any(|run| {
+            run.first == at && spans[run.span].parent.is_some_and(|p| {
+                sf::is_element(&spans[p], TABLE, "table-header-rows")
+            })
+        })
         && prev.repeat < MAX_ROWS
         && s.parent == Some(table)
         && &xml[s.tag_end..s.end] == "<table:table-cell/></table:table-row>"
@@ -551,4 +570,96 @@ pub(in crate::advanced) fn shift(
     edits.retain(|(r, b)| !r.is_empty() || !b.is_empty());
     put_lines(&mut edits, range, markup)?;
     grid.publish(source, Change::Line { rows: true, action }, edits, max)
+}
+
+impl Grid<'_> {
+    /// An inserted line goes inside the wrapper of the line that follows it.
+    /// Count edits strictly before each boundary of the half-open title band.
+    fn shift_title(
+        &self,
+        span: &Span,
+        mut axes: super::titles::Axes,
+        rows: bool,
+        change: Change<'_>,
+        edits: &mut Vec<Splice>,
+    ) -> Result<()> {
+        let axis = usize::from(rows);
+        let Some(old) = axes[axis].as_ref() else {
+            return Ok(());
+        };
+        let header = if rows {
+            "table-header-rows"
+        } else {
+            "table-header-columns"
+        };
+        let runs = sf::line_runs(self.xml, self.spans, self.table, rows)?;
+        let mut wrapped = runs.iter().filter(|r| {
+            self.spans[r.span]
+                .parent
+                .is_some_and(|p| sf::is_element(&self.spans[p], TABLE, header))
+        });
+        let offset = |bound: u32| match change {
+            Change::InsertRows(at) => bound.saturating_add(
+                u32::try_from(at.partition_point(|&n| n < bound)).unwrap_or(u32::MAX),
+            ),
+            Change::Line {
+                action: Action::Insert(at),
+                ..
+            } => bound.saturating_add(u32::from(at < bound)),
+            Change::Line {
+                action: Action::Remove(at),
+                ..
+            } => bound - u32::from(at < bound),
+            Change::Line {
+                action: Action::Move { from, to },
+                ..
+            } => {
+                let put = to.saturating_add(u32::from(to > from));
+                if runs.iter().any(|r| {
+                    r.first <= from
+                        && from < r.first.saturating_add(r.repeat)
+                        && r.first <= put
+                        && put <= r.first.saturating_add(r.repeat)
+                }) {
+                    bound
+                } else {
+                    bound - u32::from(from < bound) + u32::from(put < bound)
+                }
+            },
+            _ => bound,
+        };
+        let new = if let Some(first) = wrapped.next() {
+            let last = wrapped.next_back().unwrap_or(first);
+            offset(first.first)..offset(last.first.saturating_add(last.repeat))
+        } else {
+            // Excel saves just a name. Its lines move like any other reference,
+            // including when a single title moves to a new position.
+            change
+                .range(old.start, old.end - 1)
+                .map_or(0..0, |(lo, hi)| lo..hi.saturating_add(1))
+        };
+        if new == *old {
+            return Ok(());
+        }
+        if new.end > if rows { MAX_ROWS } else { MAX_COLUMNS } {
+            return invalid("ODS print title would exceed the grid");
+        }
+        axes[axis] = (!new.is_empty()).then_some(new);
+        if axes == [None, None] {
+            put(
+                edits,
+                super::titles::removal(self.xml, self.spans, span),
+                String::new(),
+            );
+        } else {
+            let tag = super::titles::retarget(
+                &self.xml[span.start..span.tag_end],
+                self.sheet,
+                &axes,
+                span.local == "named-range",
+            )?;
+            put(edits, span.start..span.tag_end, tag);
+        }
+        Ok(())
+    }
 }

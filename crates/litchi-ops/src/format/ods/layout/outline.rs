@@ -106,6 +106,7 @@ impl Changes<'_> {
             }
         } else {
             bands.titles = if clear { None } else { Some(parse(text)?) };
+            self.titles[usize::from(rows)].clone_from(&bands.titles);
         }
         Ok(())
     }
@@ -129,6 +130,17 @@ impl Changes<'_> {
                     )
                 })?;
             self.bands[usize::from(rows)] = Some(bands);
+        }
+        // The name combines both axes, even when only one was addressed.
+        if self.names[11].is_some() || self.names[12].is_some() {
+            for (axis, title) in self.titles.iter_mut().enumerate() {
+                if self.names[12 - axis].is_none() {
+                    *title = file
+                        .layout_index()
+                        .and_then(|i| i.bands(sheet, axis == 1))
+                        .and_then(|b| b.titles.clone());
+                }
+            }
         }
         for (axis, updated) in self.bands.iter_mut().enumerate() {
             if let Some(bands) = updated

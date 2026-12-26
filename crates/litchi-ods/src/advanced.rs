@@ -1824,7 +1824,9 @@ pub(crate) fn move_sheet(
 
     if package.package().has_file("settings.xml")?
         || spans.iter().any(|s| {
-            is_element(s, TABLE, "database-ranges") || sheet_features::drawing::grid_object(s)
+            is_element(s, TABLE, "database-ranges")
+                || sheet_features::drawing::grid_object(s)
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
         })
     {
         audit_logical_row_package(&package, true)?;
@@ -1942,6 +1944,7 @@ pub(crate) fn copy_sheet(
         || spans.iter().any(|s| {
             is_element(s, TABLE, "database-ranges")
                 || sheet_features::drawing::grid_object(s)
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
                 || copy_at.is_none()
                     && (is_element(s, STYLE, "map")
                         || is_element(s, TABLE, "named-range")
@@ -2021,6 +2024,12 @@ pub(crate) fn copy_sheet(
     };
     if !mapped {
         return splice_content(source, insertion..insertion, replacement, max_output);
+    }
+    // Both anchors and titles are relative to the original table. Apply
+    // them together so neither replacement shifts the other's offsets.
+    if let Some(title) = grid.copied_title(destination_name)? {
+        let at = edits.partition_point(|(range, _)| range.start < title.0.start);
+        edits.insert(at, title);
     }
     grid.copy_anchors(&mut edits, &mut replacement)?;
     let replacement = sheet_features::layout::compact(
