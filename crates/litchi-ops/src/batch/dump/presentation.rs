@@ -48,10 +48,6 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut groups = Vec::new();
     #[cfg(feature = "pptx")]
-    let mut chart_budget = litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
-    #[cfg(feature = "pptx")]
-    let mut charts = false;
-    #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
@@ -328,8 +324,7 @@ fn slides_by_layout(
                 },
                 ElementKind::Shape => added.push((shape, preceding)),
                 #[cfg(feature = "pptx")]
-                ElementKind::Chart
-                | ElementKind::Connector
+                ElementKind::Connector
                 | ElementKind::Group
                 | ElementKind::Picture
                 | ElementKind::Table
@@ -360,8 +355,6 @@ fn slides_by_layout(
         #[cfg(feature = "pptx")]
         let mut picture_count = 0;
         #[cfg(feature = "pptx")]
-        let mut chart_count = 0;
-        #[cfg(feature = "pptx")]
         let mut table_count = 0;
         #[cfg(feature = "pptx")]
         let placeholders_kept = count;
@@ -377,25 +370,8 @@ fn slides_by_layout(
             // Text boxes are appended above the placeholders. Only drawings
             // already placed below them contribute to this insertion position.
             #[cfg(feature = "pptx")]
-            let order = (_before < placeholders_kept).then_some(
-                (_before + picture_count + table_count + chart_count + layer.drawings() + 1) as i64,
-            );
-            #[cfg(feature = "pptx")]
-            if shape.kind() == ElementKind::Chart {
-                if let Some(props) = shape
-                    .as_pptx()
-                    .and_then(|chart| chart.replay_chart(&mut chart_budget))
-                {
-                    out.add(&path, ElementKind::Chart, props);
-                    drawings::place(out, order);
-                    chart_count += 1;
-                    charts = true;
-                    layer.record(&shape, chart_count);
-                } else {
-                    skip(&mut skipped, &shape);
-                }
-                continue;
-            }
+            let order = (_before < placeholders_kept)
+                .then_some((_before + picture_count + table_count + layer.drawings() + 1) as i64);
             #[cfg(feature = "pptx")]
             if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
                 let start = out.items.len();
@@ -406,7 +382,7 @@ fn slides_by_layout(
                             &shape,
                             &path,
                             count,
-                            count - placeholders_kept + picture_count + table_count + chart_count,
+                            count - placeholders_kept + picture_count + table_count,
                             &mut omitted,
                         )
                         .unwrap_or(false)
@@ -571,9 +547,6 @@ fn slides_by_layout(
         if count > 1 {
             message.push_str(&format!(" and {} more", count - 1));
         }
-        if kind == ElementKind::Chart {
-            message.push_str(" because the chart type, data or size cannot be replayed");
-        }
         out.warnings
             .push(Error::new(Code::UnsupportedElement, message));
     }
@@ -591,7 +564,7 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    let more_drawings = have_pictures || !groups.is_empty() || charts;
+    let more_drawings = have_pictures || !groups.is_empty();
     #[cfg(feature = "pptx")]
     if _selected.is_empty()
         && let Some(selected) = tables.select(out, &mut sizes, animations.len(), !more_drawings)
@@ -608,16 +581,6 @@ fn slides_by_layout(
             || !history::fits(out, &sizes))
     {
         tables.omit_all();
-        if charts {
-            charts = false;
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "dump omitted charts to fit the batch limits",
-                )
-                .with_property_wire("chart"),
-            );
-        }
         if have_pictures {
             out.warnings.push(
                 Error::new(
@@ -639,7 +602,7 @@ fn slides_by_layout(
             ranges.next_if(|range| range.end == index);
             let keep = ranges.peek().is_none_or(|range| index < range.start);
             index += 1;
-            keep && !matches!(item.kind.as_deref(), Some("table" | "picture" | "chart"))
+            keep && !matches!(item.kind.as_deref(), Some("table" | "picture"))
                 && !item
                     .path
                     .as_ref()
@@ -657,10 +620,6 @@ fn slides_by_layout(
     }
     #[cfg(feature = "pptx")]
     tables.warn(out);
-    #[cfg(feature = "pptx")]
-    if charts {
-        out.warnings.push(Error::new(Code::UnsupportedProperty,"dump rebuilds charts from cached values and omits original workbooks, formulas, plot settings and custom styling").with_property_wire("chart"));
-    }
     // Additional slides also grow the presentation relationships on each
     // subsequent edit. Keep the name matches if the larger deck cannot fit.
     #[cfg(feature = "pptx")]

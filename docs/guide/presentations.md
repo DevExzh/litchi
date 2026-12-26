@@ -143,8 +143,8 @@ of the restored drawings to reconnect its ends.
 A PPTX dump embeds a shared picture once. Later pictures can use a source
 such as `src=cid:/slide[1]/picture[1]` to refer to an earlier picture while
 keeping their own placement, crop, effects, description and link. The dump
-warns when images exceed the shared replay budget. Charts use their cached
-series. Replay creates a new workbook and can lose formulas and styling.
+warns when images exceed the shared replay budget. Charts are skipped. The
+warning names the first chart and counts the others.
 
 On a connector, set `from` and `to` to drawing paths on the same slide.
 Use `fromSide` or `toSide` to choose `top`, `bottom`, `left`, `right` or

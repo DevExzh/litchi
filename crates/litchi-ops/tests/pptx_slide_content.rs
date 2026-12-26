@@ -353,46 +353,33 @@ fn comments_are_added_and_set() {
 }
 
 #[test]
-fn dump_rebuilds_chart_series_and_warns_about_the_workbook() {
-    use litchi_ops::{BatchMode, Key};
-    let chart = "/slide[1]/chart[1]";
-    for eager in [false, true] {
-        let source = open(&fixture(), eager)
+fn charts_are_counted_without_guessing_cached_values() {
+    use litchi_ops::Key;
+    let mut file = open(&fixture(), false);
+    for _ in 0..3 {
+        file = file
             .add(
                 "/slide[1]",
                 NewNode::wire("chart")
                     .prop(Key::wire("chartType"), "line")
-                    .prop(Key::wire("title"), "Sales")
-                    .prop(Key::wire("categories"), "East,West")
-                    .prop(Key::wire("data"), "One:5,6;Two:3,7")
-                    .prop(Key::wire("legend"), "right"),
+                    .prop(Key::wire("categories"), "A,B,C")
+                    .prop(Key::wire("data"), "Series:11,22,33"),
             )
             .unwrap()
             .file;
-        let dump = source.dump().unwrap();
-        assert!(
-            dump.warnings()
-                .iter()
-                .any(|w| w.to_string().contains("workbook"))
-        );
-        let blank = litchi_ops::create(litchi_core::FileFormat::Pptx).unwrap();
-        let replay = blank.batch(dump.into_items(), BatchMode::Atomic).unwrap();
-        let target = reopen(replay.file());
-        for (path, keys) in [
-            (
-                chart,
-                "name x y width height title chartType legend categories",
-            ),
-            ("/slide[1]/chart[1]/series[1]", "name values"),
-            ("/slide[1]/chart[1]/series[2]", "name values"),
-        ] {
-            for key in keys.split_whitespace() {
-                assert_eq!(
-                    prop(&target, path, key),
-                    Some(prop(&source, path, key).unwrap()),
-                    "{path} {key}"
-                );
-            }
-        }
     }
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("chart"))
+    );
+    let messages: Vec<_> = dump
+        .warnings()
+        .iter()
+        .filter(|w| w.message().contains("chart"))
+        .collect();
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].message().contains("/slide[1]/chart[1]"));
+    assert!(messages[0].message().contains("and 2 more"));
 }

@@ -4,8 +4,8 @@ use super::{Command, ElementKind, Node, Omissions, Out, Props, Result, children}
 use crate::Key;
 use std::collections::HashMap;
 
-// Connectors may be horizontal or vertical. A picture, shape, group or
-// chart with a zero extent would be refused by its add command.
+// Connectors may be horizontal or vertical. A picture, shape or group
+// with a zero extent would be refused by its add command.
 pub(super) fn has_frame(node: &Node<'_>) -> bool {
     node.kind() == ElementKind::Connector
         || node
