@@ -3,7 +3,7 @@
 #[cfg(any(feature = "ppt", feature = "pptx"))]
 use crate::value::Tokens;
 
-#[cfg(feature = "pptx")]
+#[cfg(any(feature = "ppt", feature = "pptx"))]
 /// Run underline styles: OfficeCLI prints `single` and `double` for `sng`
 /// and `dbl`, and every other `ST_TextUnderlineType` token as written.
 pub(crate) static UNDERLINE: Tokens = Tokens::new(

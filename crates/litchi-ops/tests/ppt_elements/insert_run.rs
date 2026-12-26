@@ -162,3 +162,63 @@ fn a_link_across_two_styles_is_split_around_a_new_run() {
         );
     }
 }
+
+#[test]
+fn unsupported_run_values_warn_and_invalid_values_fail() {
+    use litchi_ops::{
+        Code,
+        batch::{self, Options, Unsupported},
+    };
+    let src = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, val) in [
+        ("UnDerLine", "double"),
+        ("uNderline", "words"),
+        ("UNDERLINE", "wavyDbl"),
+        ("LaNg", "en"),
+        ("LANG", "eo-001"),
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Check","bold":true,"{key}":"{val}"}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let error = src.apply(&items[0]).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{key}={val}");
+        assert_eq!(error.property_wire(), Some(key));
+        let result = src.apply_with(&items[0], &options).unwrap();
+        assert_eq!(result.value().warnings[0].property_wire(), Some(key));
+        let file = reopen(result.file());
+        let path = format!("{BODY}/run[2]");
+        assert_eq!(text(&file, &path), "Check");
+        assert_eq!(prop(&file, &path, "bold").as_deref(), Some("true"));
+    }
+    for (key, val) in [
+        ("UnDerLine", "wobble"),
+        ("LaNg", "en--GB"),
+        ("LANG", "123"),
+        ("LaNg", "en GB"),
+    ] {
+        let json = format!(
+            r#"[{{"command":"add","type":"run","parent":"{BODY}","props":{{"text":"Other","{key}":"{val}"}}}}]"#
+        );
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let error = src.apply_with(&items[0], &options).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert_eq!(error.property_wire(), Some(key));
+    }
+}
+
+#[test]
+fn boolean_underline_applies_to_added_and_existing_runs() {
+    let src = super::eager(&fixture("ole/ppt/text_shapes.ppt"));
+    let node = NewNode::wire("run")
+        .prop(Key::wire("text"), "Alias")
+        .prop(Key::wire("UnDerLine"), "true");
+    let new = reopen(&src.add(BODY, node).unwrap().file);
+    let path = format!("{BODY}/run[2]");
+    assert_eq!(prop(&new, &path, "underline").as_deref(), Some("single"));
+    let next = new
+        .set(path.as_str(), wire_entries(&["underline=false"][..]))
+        .unwrap();
+    assert_eq!(prop(&next, &path, "underline").as_deref(), Some("none"));
+}
