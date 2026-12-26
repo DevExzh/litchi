@@ -93,22 +93,13 @@ mod tests {
             ("IF(A1,,B1)", "IF([.A1];;[.B1])"),
             ("NOW()", "NOW()"),
             ("Named_Total", "Named_Total"),
-            (
-                "_xlfn.NORM.DIST(0,0,1,TRUE)",
-                "COM.MICROSOFT.NORM.DIST(0;0;1;TRUE())",
-            ),
+            ("_xlfn.NORM.DIST(0,0,1,TRUE)", "NORMDIST(0;0;1;TRUE())"),
             (
                 "_xlfn.PERCENTILE.INC(A1:A2,0.5)",
-                "COM.MICROSOFT.PERCENTILE.INC([.A1:.A2];0.5)",
+                "PERCENTILE([.A1:.A2];0.5)",
             ),
-            (
-                "_xlfn.RANK.EQ(3,A1:A2)",
-                "COM.MICROSOFT.RANK.EQ(3;[.A1:.A2])",
-            ),
-            (
-                "_xlfn.MODE.SNGL(A1:A3)",
-                "COM.MICROSOFT.MODE.SNGL([.A1:.A3])",
-            ),
+            ("_xlfn.RANK.EQ(3,A1:A2)", "RANK(3;[.A1:.A2])"),
+            ("_xlfn.MODE.SNGL(A1:A3)", "MODE([.A1:.A3])"),
             ("Tax.Rate*2", "Tax.Rate*2"),
             ("_Total", "_Total"),
             ("MAX(A1,MIN(B1,4))", "MAX([.A1];MIN([.B1];4))"),
@@ -116,9 +107,20 @@ mod tests {
             ("FLOOR(3,2)", "COM.MICROSOFT.FLOOR(3;2)"),
             (
                 "_xlfn.CEILING.MATH(-3,2)",
-                "COM.MICROSOFT.CEILING.MATH(-3;2)",
+                "COM.MICROSOFT.CEILING.PRECISE(-3;2)",
             ),
             ("_xlfn.FLOOR.PRECISE(1)", "COM.MICROSOFT.FLOOR.PRECISE(1)"),
+            ("BETA.DIST(A1,2,3,TRUE)", "BETADIST([.A1];2;3;0;1;TRUE())"),
+            (
+                "_xlfn.BETA.DIST(0.5,1,2,FALSE,,3)",
+                "BETADIST(0.5;1;2;0;3;FALSE())",
+            ),
+            (
+                "BETA.DIST(2,1,2,A1>0,1,3)+1",
+                "BETADIST(2;1;2;1;3;[.A1]>0)+1",
+            ),
+            ("BETADIST(2,1,2,1,3)", "BETADIST(2;1;2;1;3)"),
+            ("FLOOR.MATH(-3,2,0)", "COM.MICROSOFT.FLOOR.PRECISE(-3;2)"),
             ("_xlfn.IFNA(A1,2)", "IFNA([.A1];2)"),
             ("_xlfn.FORMULATEXT(A1)", "FORMULA([.A1])"),
             ("NORMSDIST(0)", "LEGACY.NORMSDIST(0)"),
@@ -137,8 +139,8 @@ mod tests {
             ("sUm", "SUM"),
             ("_XlFn._xLwS.nOrM.s.DiSt", "COM.MICROSOFT.NORM.S.DIST"),
             ("_XLFN.f.InV", "FINV"),
-            ("_XLFN.logNoRm.InV", "COM.MICROSOFT.LOGNORM.INV"),
-            ("_xlfn.FORECAST.LINEAR", "COM.MICROSOFT.FORECAST.LINEAR"),
+            ("_XLFN.logNoRm.InV", "LOGINV"),
+            ("_xlfn.FORECAST.LINEAR", "FORECAST"),
         ] {
             let call = Expr::Call(Function::Named(name.into()), Vec::new());
             assert_eq!(formula(&call), Ok(format!("of:={expected}()")));

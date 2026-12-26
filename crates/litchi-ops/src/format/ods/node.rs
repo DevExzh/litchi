@@ -807,7 +807,7 @@ fn cell_value<'a>(
         CellKey::Formula => cell
             .formula
             .as_deref()
-            .map(|formula| Value::Text(Cow::Borrowed(formula))),
+            .map(|formula| Value::Text(super::write::formula::rule::cell(formula))),
         CellKey::CachedValue => (cell.formula.is_some() && !cell.text.is_empty())
             .then_some(Value::Text(Cow::Borrowed(cell.text.as_str()))),
         CellKey::Empty => (matches!(cell.value, CellValue::Empty)

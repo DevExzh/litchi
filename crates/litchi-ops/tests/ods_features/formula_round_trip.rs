@@ -85,14 +85,22 @@ const FORMULAS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     ("SUM($A:$A,2)", "SUM([.$A:.$A];2)", None),
-    (
-        "NORM.S.INV($A$1/4)",
-        "COM.MICROSOFT.NORM.S.INV([.$A$1]/4)",
-        None,
-    ),
+    ("NORM.S.INV($A$1/4)", "LEGACY.NORMSINV([.$A$1]/4)", None),
     (
         "CONCAT($A$1;$B$1)",
         "COM.MICROSOFT.CONCAT([.$A$1];[.$B$1])",
+        None,
+    ),
+    ("STDEV.S(A1:A4)", "STDEV([.A1:.A4])", None),
+    ("var.s(A1:A4)", "VAR([.A1:.A4])", None),
+    (
+        "_xlfn.PERCENTILE.INC(A1:A4,0.5)",
+        "PERCENTILE([.A1:.A4];0.5)",
+        None,
+    ),
+    (
+        "IF(A1,STDEV.P(A1:A4),VAR.P(B1:B4))",
+        "IF([.A1];STDEVP([.A1:.A4]);VARP([.B1:.B4]))",
         None,
     ),
     // The names of sheets.
@@ -193,7 +201,11 @@ fn a_cell_keeps_or_translates_a_formula() {
             prop(&single, "/S/F9", "formula")
                 .unwrap()
                 .trim_start_matches("of:="),
-            stored
+            if written.starts_with("CONCAT(") {
+                "CONCAT($A$1,$B$1)"
+            } else {
+                stored
+            }
         );
         items.push((
             set(format!("/S/F{}", row + 1), "formula".into(), written.into()),
@@ -371,4 +383,24 @@ fn formulas(file: &File, kind: &str, keys: &[&str]) -> Vec<(String, String, Stri
         }
     }
     found
+}
+
+#[test]
+fn excel_extension_names_are_shown_only_when_they_replay() {
+    for (source, expected) in [
+        ("PERCENTILE.EXC(A1:A4,0.5)", "PERCENTILE.EXC(A1:A4,0.5)"),
+        ("NORM.S.DIST(1,TRUE)", "NORM.S.DIST(1,TRUE())"),
+        ("STDEV.S(A1:A4)", "of:=STDEV([.A1:.A4])"),
+        ("STDEV(A1:A4)", "of:=STDEV([.A1:.A4])"),
+        (
+            "of:=COM.MICROSOFT.UNKNOWN(5)",
+            "of:=COM.MICROSOFT.UNKNOWN(5)",
+        ),
+    ] {
+        let item = |text: &str| set("/S/F1".into(), "formula".into(), text.into());
+        let file = workbook().apply(item(source)).must().into_file();
+        assert_eq!(prop(&file, "/S/F1", "formula").as_deref(), Some(expected));
+        let again = file.apply(item(expected)).must().into_file();
+        assert_eq!(again.to_bytes().must(), file.to_bytes().must());
+    }
 }

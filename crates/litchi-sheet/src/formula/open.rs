@@ -101,9 +101,9 @@ fn expression<'a>(
         }
         let first: (&Expr, u8) = match expr {
             Expr::Call(Function::Named(name), args) => {
-                function(out, name, functions)?;
-                out.push('(');
                 pending.push(Step::Text(")"));
+                let args = function(out, name, functions, args, pending)?;
+                out.push('(');
                 let Some((first, rest)) = args.split_first() else {
                     return Ok(());
                 };
@@ -331,7 +331,13 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
     Ok(())
 }
 
-fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
+fn function<'a>(
+    out: &mut String,
+    name: &str,
+    functions: Functions,
+    args: &'a [Expr],
+    pending: &mut Vec<Step<'a>>,
+) -> Printed<&'a [Expr]> {
     let uppercase;
     let name = if name.bytes().any(|c| c.is_ascii_lowercase()) {
         uppercase = name.to_ascii_uppercase();
@@ -341,9 +347,40 @@ fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
     };
     if (functions.first)(name) {
         out.push_str(name);
-        return Ok(());
+        return Ok(args);
     }
     let short = without_prefix(name);
+    // Excel puts the cumulative flag before the optional bounds. OpenFormula
+    // puts it last. Schedule the tail in reverse, including omitted bounds.
+    if let ("BETA.DIST", 4..=6) = (short, args.len()) {
+        out.push_str("BETADIST");
+        pending.push(Step::Expr(&args[3], 0));
+        for (i, default) in [(5, "1"), (4, "0")] {
+            pending.push(Step::Text(";"));
+            pending.push(match args.get(i) {
+                None | Some(Expr::Missing) => Step::Text(default),
+                Some(bound) => Step::Expr(bound, 0),
+            });
+        }
+        pending.push(Step::Text(";"));
+        return Ok(&args[..3]);
+    }
+    // With the default mode, PRECISE also accepts a negative number
+    // and a positive significance in Calc.
+    if matches!(short, "CEILING.MATH" | "FLOOR.MATH")
+        && (args.len() <= 2
+            || matches!(
+                args,
+                [_, _, Expr::Number(0.0) | Expr::Bool(false) | Expr::Missing]
+            ))
+    {
+        out.push_str(if short == "CEILING.MATH" {
+            "COM.MICROSOFT.CEILING.PRECISE"
+        } else {
+            "COM.MICROSOFT.FLOOR.PRECISE"
+        });
+        return Ok(&args[..args.len().min(2)]);
+    }
     if let Some((prefix, name)) = renamed(short) {
         out.push_str(prefix);
         out.push_str(name);
@@ -352,7 +389,7 @@ fn function(out: &mut String, name: &str, functions: Functions) -> Printed<()> {
     } else {
         return Err(Untranslatable::Function);
     }
-    Ok(())
+    Ok(args)
 }
 
 fn without_prefix(name: &str) -> &str {
@@ -381,27 +418,13 @@ fn renamed(name: &str) -> Option<(&'static str, &str)> {
         "AGGREGATE"
         | "BAHTTEXT"
         | "BETA.DIST"
-        | "BETA.INV"
-        | "BINOM.DIST"
-        | "BINOM.INV"
         | "CEILING"
         | "CEILING.MATH"
         | "CEILING.PRECISE"
-        | "CHISQ.DIST"
-        | "CHISQ.DIST.RT"
-        | "CHISQ.INV"
-        | "CHISQ.INV.RT"
-        | "CHISQ.TEST"
         | "CONCAT"
-        | "CONFIDENCE.NORM"
         | "CONFIDENCE.T"
-        | "COVARIANCE.P"
         | "COVARIANCE.S"
         | "ERF.PRECISE"
-        | "ERFC.PRECISE"
-        | "EXPON.DIST"
-        | "F.DIST.RT"
-        | "F.INV.RT"
         | "F.TEST"
         | "FLOOR"
         | "FLOOR.MATH"
@@ -410,51 +433,76 @@ fn renamed(name: &str) -> Option<(&'static str, &str)> {
         | "FORECAST.ETS.CONFINT"
         | "FORECAST.ETS.SEASONALITY"
         | "FORECAST.ETS.STAT"
-        | "FORECAST.LINEAR"
-        | "GAMMA.DIST"
-        | "GAMMA.INV"
-        | "GAMMALN.PRECISE"
-        | "HYPGEOM.DIST"
         | "IFS"
         | "ISO.CEILING"
-        | "LOGNORM.DIST"
-        | "LOGNORM.INV"
         | "MAXIFS"
         | "MINIFS"
         | "MODE.MULT"
-        | "MODE.SNGL"
         | "NEGBINOM.DIST"
         | "NETWORKDAYS.INTL"
-        | "NORM.DIST"
-        | "NORM.INV"
         | "NORM.S.DIST"
-        | "NORM.S.INV"
         | "PERCENTILE.EXC"
-        | "PERCENTILE.INC"
         | "PERCENTRANK.EXC"
-        | "PERCENTRANK.INC"
-        | "POISSON.DIST"
         | "QUARTILE.EXC"
-        | "QUARTILE.INC"
         | "RANK.AVG"
-        | "RANK.EQ"
-        | "STDEV.P"
-        | "STDEV.S"
         | "SWITCH"
         | "T.DIST"
         | "T.DIST.2T"
         | "T.DIST.RT"
         | "T.INV"
-        | "T.INV.2T"
         | "T.TEST"
         | "TEXTJOIN"
-        | "VAR.P"
-        | "VAR.S"
-        | "WEIBULL.DIST"
         | "WORKDAY.INTL"
         | "XLOOKUP"
-        | "XMATCH"
-        | "Z.TEST" => ("COM.MICROSOFT.", name),
+        | "XMATCH" => ("COM.MICROSOFT.", name),
+        _ if name.contains('.') => {
+            let i = EXCEL_ALIASES
+                .binary_search_by_key(&name, |&(excel, _)| excel)
+                .ok()?;
+            ("", EXCEL_ALIASES[i].1)
+        },
         _ => return None,
     })
 }
+
+/// Excel imports these functions under their OpenFormula names. Older
+/// Excel functions can share a spelling, so the mapping is one-way.
+static EXCEL_ALIASES: &[(&str, &str)] = &[
+    ("BETA.INV", "BETAINV"),
+    ("BINOM.DIST", "BINOMDIST"),
+    ("BINOM.INV", "CRITBINOM"),
+    ("CHISQ.DIST", "CHISQDIST"),
+    ("CHISQ.DIST.RT", "LEGACY.CHIDIST"),
+    ("CHISQ.INV", "CHISQINV"),
+    ("CHISQ.INV.RT", "LEGACY.CHIINV"),
+    ("CHISQ.TEST", "LEGACY.CHITEST"),
+    ("CONFIDENCE.NORM", "CONFIDENCE"),
+    ("COVARIANCE.P", "COVAR"),
+    ("ERFC.PRECISE", "ERFC"),
+    ("EXPON.DIST", "EXPONDIST"),
+    ("F.DIST.RT", "LEGACY.FDIST"),
+    ("F.INV.RT", "LEGACY.FINV"),
+    ("FORECAST.LINEAR", "FORECAST"),
+    ("GAMMA.DIST", "GAMMADIST"),
+    ("GAMMA.INV", "GAMMAINV"),
+    ("GAMMALN.PRECISE", "GAMMALN"),
+    ("HYPGEOM.DIST", "HYPGEOMDIST"),
+    ("LOGNORM.DIST", "LOGNORMDIST"),
+    ("LOGNORM.INV", "LOGINV"),
+    ("MODE.SNGL", "MODE"),
+    ("NORM.DIST", "NORMDIST"),
+    ("NORM.INV", "NORMINV"),
+    ("NORM.S.INV", "LEGACY.NORMSINV"),
+    ("PERCENTILE.INC", "PERCENTILE"),
+    ("PERCENTRANK.INC", "PERCENTRANK"),
+    ("POISSON.DIST", "POISSON"),
+    ("QUARTILE.INC", "QUARTILE"),
+    ("RANK.EQ", "RANK"),
+    ("STDEV.P", "STDEVP"),
+    ("STDEV.S", "STDEV"),
+    ("T.INV.2T", "TINV"),
+    ("VAR.P", "VARP"),
+    ("VAR.S", "VAR"),
+    ("WEIBULL.DIST", "WEIBULL"),
+    ("Z.TEST", "ZTEST"),
+];
