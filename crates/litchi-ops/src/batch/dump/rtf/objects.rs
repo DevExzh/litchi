@@ -59,7 +59,7 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
         .collect()
 }
 
-pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
+pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package, path: &str) {
     let raw = package.raw();
     if package.fields().is_empty()
         && package.pictures().is_empty()
@@ -118,7 +118,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, package: &Package) {
             budget -= charge;
             let mut item = BatchItem::new("add");
             item.kind = Some(kind.as_str().into());
-            item.parent = Some(format!("/body/p[{}]", i + 1).into());
+            item.parent = Some(format!("{path}/p[{}]", i + 1).into());
             item.index = (at != range.end).then_some(0);
             item.props = Some(props);
             out.items.push(item);

@@ -18,6 +18,7 @@
 
 pub(super) mod inline;
 pub(super) mod picture;
+pub(super) mod story;
 
 use std::ops::Range;
 

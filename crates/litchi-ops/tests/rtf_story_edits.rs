@@ -1,0 +1,350 @@
+//! Headers and footers of RTF documents: add, set, remove and dump.
+#![cfg(feature = "rtf")]
+#![allow(clippy::unwrap_used, reason = "fixed fixtures")]
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchMode, Code, File, batch, create, open_bytes};
+
+const PLAIN: &[u8] = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\sectd\pard One\par Two\par}";
+const SECTIONS: &[u8] =
+    br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard A\par\sect\sectd\pard B\par}";
+
+fn open(bytes: &[u8]) -> File {
+    open_bytes(bytes.to_vec()).unwrap()
+}
+
+fn bytes(file: &File) -> Vec<u8> {
+    file.to_bytes().unwrap()
+}
+
+fn source(file: &File) -> String {
+    String::from_utf8(bytes(file)).unwrap()
+}
+
+fn prop(file: &File, path: &str, key: &str) -> Option<String> {
+    let node = file.get(path).unwrap();
+    let view = node.view();
+    let mut format = view.format().unwrap();
+    format.find(|p| p.key() == key).map(|p| p.to_string())
+}
+
+fn text(file: &File, path: &str) -> String {
+    let node = file.get(path).unwrap();
+    node.view().text().unwrap().unwrap_or_default().into_owned()
+}
+
+fn commands(json: &str) -> Vec<litchi_ops::BatchItem<'_>> {
+    batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap()
+}
+
+fn run(file: &File, json: &str) -> File {
+    let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+    let undone = result.patch().inverse().apply(result.file()).unwrap();
+    assert!(bytes(&undone) == bytes(file));
+    open(&bytes(result.file()))
+}
+
+fn refusal(file: &File, json: &str) -> (Code, Option<usize>) {
+    let error = file.batch(&commands(json), BatchMode::Atomic).unwrap_err();
+    (error.code(), error.item())
+}
+
+#[test]
+fn headers_of_every_type_are_added_changed_and_removed() {
+    let file = run(
+        &open(PLAIN),
+        r##"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"A {b} \\ é 😀 שלום ","field":"page","font":"Georgia","size":9,"color":"#FF0000","bold":true,"align":"center"}},
+        {"command":"add","parent":"/body","type":"footer","props":{"type":"first","text":"First","direction":"rtl","italic":true}},
+        {"command":"add","parent":"/section[1]","type":"footer","props":{"type":"even","field":"numpages"}}
+    ]"##,
+    );
+    assert_eq!(text(&file, "/header[1]"), "A {b} \\ é 😀 שלום ");
+    for (key, value) in [
+        ("type", "default"),
+        ("font", "Georgia"),
+        ("size", "9pt"),
+        ("color", "#FF0000"),
+        ("bold", "true"),
+        ("align", "center"),
+    ] {
+        assert_eq!(prop(&file, "/header[1]", key).as_deref(), Some(value));
+    }
+    assert_eq!(prop(&file, "/footer[1]", "type").as_deref(), Some("first"));
+    assert_eq!(
+        prop(&file, "/footer[1]/p[1]", "direction").as_deref(),
+        Some("rtl")
+    );
+    let written = source(&file);
+    assert!(written.contains(r"\facingp") && written.contains(r"\titlepg"));
+    assert!(written.contains("NUMPAGES") && written.contains(r"{\footerl "));
+    assert!(written.ends_with(r"\pard One\par Two\par}"));
+
+    let edited = run(
+        &file,
+        r#"[
+        {"command":"add","parent":"/footer[1]","type":"paragraph","props":{"text":"Second","align":"right"}},
+        {"command":"add","parent":"/footer[1]/p[2]","type":"run","props":{"text":" run","bold":true}},
+        {"command":"set","path":"/footer[1]/p[2]/r[1]","props":{"text":"Line"}},
+        {"command":"set","path":"/footer[1]","props":{"size":"8pt","type":"default"}},
+        {"command":"remove","path":"/header[1]"}
+    ]"#,
+    );
+    assert!(edited.get("/header[1]").is_err());
+    assert_eq!(text(&edited, "/footer[1]"), "First\nLine run");
+    assert_eq!(
+        prop(&edited, "/footer[1]", "type").as_deref(),
+        Some("default")
+    );
+    assert_eq!(
+        prop(&edited, "/footer[1]/p[2]/r[2]", "size").as_deref(),
+        Some("8pt")
+    );
+    assert_eq!(
+        prop(&edited, "/footer[1]/p[2]/r[2]", "bold").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        prop(&edited, "/footer[1]/p[2]/r[1]", "bold").as_deref(),
+        Some("false")
+    );
+}
+
+#[test]
+fn reported_values_leave_the_file_unchanged() {
+    let file = run(
+        &open(PLAIN),
+        r##"[{"command":"add","parent":"/","type":"header","props":{"text":"Top","font":"Georgia","color":"#010203","align":"right"}}]"##,
+    );
+    for key in [
+        "text",
+        "type",
+        "font",
+        "size",
+        "bold",
+        "italic",
+        "color",
+        "underline",
+        "align",
+    ] {
+        let value = if key == "text" {
+            text(&file, "/header[1]")
+        } else {
+            prop(&file, "/header[1]", key).unwrap()
+        };
+        let json =
+            format!(r#"[{{"command":"set","path":"/header[1]","props":{{"{key}":"{value}"}}}}]"#);
+        assert!(bytes(&run(&file, &json)) == bytes(&file), "{key}");
+    }
+}
+
+#[test]
+fn each_section_takes_its_own_headers() {
+    let file = run(
+        &open(SECTIONS),
+        r#"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"last"}},
+        {"command":"add","parent":"/section[1]","type":"header","props":{"text":"first section"}},
+        {"command":"add","parent":"/section[2]","type":"footer","props":{"type":"first","text":"title"}}
+    ]"#,
+    );
+    assert_eq!(text(&file, "/header[1]"), "first section");
+    assert_eq!(text(&file, "/header[2]"), "last");
+    assert_eq!(source(&file).matches(r"\titlepg").count(), 1);
+    assert_eq!(
+        prop(&file, "/section[1]", "titlePage").as_deref(),
+        Some("false")
+    );
+    assert_eq!(
+        prop(&file, "/section[2]", "titlePage").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn refusals_name_the_item_and_change_nothing() {
+    let file = run(
+        &open(PLAIN),
+        r#"[{"command":"add","parent":"/","type":"header","props":{"text":"Top"}},
+            {"command":"add","parent":"/header[1]","type":"paragraph","props":{"text":"More"}}]"#,
+    );
+    let ok = r#"{"command":"set","path":"/header[1]/p[1]","props":{"text":"x"}}"#;
+    for (item, code) in [
+        (
+            r#"{"command":"add","parent":"/","type":"header","props":{"text":"again"}}"#,
+            Code::DuplicateName,
+        ),
+        (
+            r#"{"command":"add","parent":"/","type":"header","props":{"type":"left"}}"#,
+            Code::InvalidValue,
+        ),
+        (
+            r#"{"command":"add","parent":"/","type":"footer","props":{"field":"seq"}}"#,
+            Code::InvalidValue,
+        ),
+        (
+            r#"{"command":"add","parent":"/","type":"footer","props":{"text":"x","width":"1in"}}"#,
+            Code::UnsupportedProperty,
+        ),
+        (
+            r#"{"command":"set","path":"/header[1]","props":{"text":"one"}}"#,
+            Code::UnsupportedCapability,
+        ),
+        (
+            r#"{"command":"set","path":"/header[1]","props":{"text":"one","bold":true}}"#,
+            Code::UnsupportedProperty,
+        ),
+        (
+            r#"{"command":"set","path":"/header[1]","props":{"field":"page"}}"#,
+            Code::UnsupportedProperty,
+        ),
+        (
+            r#"{"command":"add","parent":"/body/p[1]","type":"header","props":{"text":"x"}}"#,
+            Code::UnsupportedCapability,
+        ),
+        (
+            r#"{"command":"add","parent":"/header[1]","type":"table","props":{"rows":1,"cols":1}}"#,
+            Code::UnsupportedType,
+        ),
+        (
+            r#"{"command":"remove","path":"/footer[1]"}"#,
+            Code::PathNotFound,
+        ),
+    ] {
+        assert_eq!(
+            refusal(&file, &format!("[{ok},{item}]")),
+            (code, Some(1)),
+            "{item}"
+        );
+    }
+}
+
+#[test]
+fn warning_mode_skips_the_unsupported_key_only() {
+    let file = open(PLAIN);
+    let items = commands(
+        r#"[{"command":"add","parent":"/","type":"header","props":{"text":"Top","width":"1in","bold":true}},
+            {"command":"set","path":"/header[1]","props":{"width":"1in","italic":true}}]"#,
+    );
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let policy = Options::new().mode(mode).unsupported(Unsupported::Warn);
+        let result = file.batch_with(&items, &policy).unwrap();
+        assert_eq!(text(result.file(), "/header[1]"), "Top");
+        for key in ["bold", "italic"] {
+            assert_eq!(
+                prop(result.file(), "/header[1]", key).as_deref(),
+                Some("true")
+            );
+        }
+    }
+}
+
+#[test]
+fn a_dump_rebuilds_headers_and_footers() {
+    let file = run(
+        &open(PLAIN),
+        r##"[
+        {"command":"add","parent":"/","type":"header","props":{"text":"Tëxt ","field":"page","color":"#FF0000","align":"center"}},
+        {"command":"add","parent":"/header[1]","type":"paragraph","props":{"text":"second","font":"Georgia"}},
+        {"command":"add","parent":"/","type":"footer","props":{"type":"even"}}
+    ]"##,
+    );
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let blank = create(FileFormat::Rtf).unwrap();
+    let replay = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let replay = open(&bytes(replay.file()));
+    for path in ["/header[1]", "/header[1]/p[2]", "/footer[1]"] {
+        assert_eq!(text(&replay, path), text(&file, path));
+    }
+    let json = |file: &File| serde_json::to_string(&file.dump().unwrap()).unwrap();
+    assert_eq!(json(&replay), json(&file));
+}
+
+#[test]
+fn long_headers_replay_without_deep_groups() {
+    let mut json = String::from(
+        r#"[{"command":"meta","dumpVersion":2},{"command":"add","parent":"/","type":"header","props":{"type":"default"}},{"command":"add","parent":"/header[1]","type":"paragraph","props":{"align":"right"}}"#,
+    );
+    for i in 0..600 {
+        json.push_str(&format!(
+            r#",{{"command":"add","parent":"/header[1]/p[1]","type":"run","props":{{"text":"r{i}","bold":{}}}}}"#,
+            i % 2 == 0
+        ));
+    }
+    json.push(']');
+    let blank = create(FileFormat::Rtf).unwrap();
+    let result = blank.batch(&commands(&json), BatchMode::Atomic).unwrap();
+    assert!(text(result.file(), "/header[1]").ends_with("r598r599"));
+}
+
+#[test]
+fn stories_of_a_source_with_raw_bytes_keep_their_places() {
+    let bytes = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd{\\header caf\xe9 top\\par}\\pard \xe9\xe9 one{\\super\\chftn}{\\footnote\\pard\\plain {\\super\\chftn} r\xe9sum\xe9} two\\par{\\cs1\\super \\chftn{\\footnote\\ftnalt\\pard last \xe9}}\\par}";
+    let file = open(bytes);
+    let change = |json: &str| {
+        let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+        result.file().to_bytes().unwrap()
+    };
+    let removed = change(
+        r#"[{"command":"remove","path":"/endnote[1]"},{"command":"remove","path":"/footnote[1]"},{"command":"remove","path":"/header[1]"}]"#,
+    );
+    let left = b"{\\rtf1\\ansi\\ansicpg1252{\\fonttbl{\\f0 Arial;}}\\sectd\\pard \xe9\xe9 one{\\super} two\\par\\par}";
+    assert_eq!(removed, left);
+    let edited = change(
+        r#"[{"command":"set","path":"/footnote[1]/p[1]/r[1]","props":{"bold":true}},{"command":"add","parent":"/","type":"header","props":{"type":"first","text":"new"}},{"command":"set","path":"/header[1]","props":{"text":"changed"}}]"#,
+    );
+    let edited = open_bytes(edited).unwrap();
+    assert_eq!(text(&edited, "/header[1]"), "changed");
+    assert_eq!(text(&edited, "/header[2]"), "new");
+    assert_eq!(text(&edited, "/body/p[1]"), "\u{e9}\u{e9} one two");
+    assert_eq!(text(&edited, "/endnote[1]"), "last \u{e9}");
+}
+
+#[test]
+fn notes_of_the_document_are_edited_and_removed() {
+    let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One{\super\chftn{\footnote\pard\plain {\super\chftn} old}} two\par Three{\super\chftn{\footnote\ftnalt\pard\plain {\super\chftn} end}}\par}";
+    let file = open(source);
+    let change = |json: &str| {
+        let result = file.batch(&commands(json), BatchMode::Atomic).unwrap();
+        let undone = result.patch().inverse().apply(result.file()).unwrap();
+        assert_eq!(bytes(&undone), source);
+        open(&bytes(result.file()))
+    };
+    let edited = change(
+        r#"[{"command":"set","path":"/footnote[1]","props":{"text":"new שלום 😀 {x}","italic":true,"align":"right"}},{"command":"add","parent":"/footnote[1]","type":"paragraph","props":{"text":"more"}}]"#,
+    );
+    assert_eq!(text(&edited, "/footnote[1]"), "new שלום 😀 {x}\nmore");
+    assert_eq!(text(&edited, "/endnote[1]").trim(), "end");
+    let removed = change(
+        r#"[{"command":"remove","path":"/endnote[1]"},{"command":"remove","path":"/footnote[1]"}]"#,
+    );
+    let left = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd\pard One two\par Three\par}";
+    assert_eq!(bytes(&removed), left);
+}
+
+#[test]
+fn a_header_with_an_empty_last_paragraph_is_edited_and_dumped() {
+    let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\sectd{\header \pard\plain {Top}{\par \par }}\pard One\par}
+";
+    let file = open(source);
+    assert_eq!(text(&file, "/header[1]"), "Top\n");
+    assert_eq!(text(&file, "/header[1]/p[1]/r[1]"), "Top");
+    let same = run(
+        &file,
+        r#"[{"command":"set","path":"/header[1]/p[1]/r[1]","props":{"text":"Top"}}]"#,
+    );
+    assert!(bytes(&same) == source);
+    let edited = run(
+        &file,
+        r#"[{"command":"set","path":"/header[1]/p[1]/r[1]","props":{"text":"New","bold":true}}]"#,
+    );
+    assert_eq!(text(&edited, "/header[1]"), "New\n");
+    let removed = run(&file, r#"[{"command":"remove","path":"/header[1]/p[2]"}]"#);
+    assert_eq!(text(&removed, "/header[1]"), "Top");
+    let dump = file.dump().unwrap();
+    assert!(dump.warnings().is_empty(), "{:?}", dump.warnings());
+    let replayed = create(FileFormat::Rtf).unwrap();
+    let replayed = replayed.batch(dump.items(), BatchMode::Atomic).unwrap();
+    assert_eq!(text(replayed.file(), "/header[1]"), "Top\n");
+}

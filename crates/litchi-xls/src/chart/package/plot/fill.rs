@@ -1,12 +1,16 @@
 //! Chart and plot frames. An attached label or legend can own a frame too.
-use super::{Color, Patch, Range, Result, refusal, unique};
+use super::draft::Draft;
+use super::read::push_solid;
+use super::{Color, Range, Result, refusal, unique};
 use crate::Palette;
 use crate::chart::wire::{
     AREA_FORMAT, AXIS_PARENT, BEGIN, CHART_FORMAT, END, FRAME, LINE_FORMAT, PLOT_AREA, PLOT_GROWTH,
-    record, u16_at, u32_at,
+    u16_at, u32_at,
 };
-use crate::chart_property_stream::SHAPE_PROPS_STREAM_RECORD_TYPE as SHAPE;
+use crate::chart_property_stream::SHAPE_PROPS_STREAM_RECORD_TYPE;
 use litchi_core::mso_crc32;
+
+pub(super) const SHAPE: u16 = SHAPE_PROPS_STREAM_RECORD_TYPE;
 
 /// A chart or plot area fill with a classic BIFF representation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,13 +31,13 @@ const BG: &str = "<a:solidFill><a:schemeClr val=\"bg1\"/></a:solidFill>";
 const NONE: &str = "<a:noFill/>";
 
 fn xml(data: &[u8]) -> Option<(FrameFill, &str)> {
-    let body = std::str::from_utf8(data).ok()?.strip_prefix(ROOT)?;
-    let (paint, tail) = if let Some(tail) = body.strip_prefix(NONE) {
+    let text = std::str::from_utf8(data).ok()?.strip_prefix(ROOT)?;
+    let (paint, tail) = if let Some(tail) = text.strip_prefix(NONE) {
         (FrameFill::None, tail)
-    } else if let Some(tail) = body.strip_prefix(BG) {
+    } else if let Some(tail) = text.strip_prefix(BG) {
         (FrameFill::Background, tail)
     } else {
-        let (s, tail) = body
+        let (s, tail) = text
             .strip_prefix("<a:solidFill><a:srgbClr val=\"")?
             .split_once("\"/></a:solidFill>")?;
         if s.len() != 6 || !s.bytes().all(|v| v.is_ascii_hexdigit()) {
@@ -48,7 +52,9 @@ fn xml(data: &[u8]) -> Option<(FrameFill, &str)> {
     (tail.starts_with("<a:ln") && tail.ends_with("</a:spPr>")).then_some((paint, tail))
 }
 
-fn checksum(line: &[u8], area: &[u8]) -> u32 {
+/// Axis lines and gridlines have no area.
+#[inline(never)]
+pub(super) fn checksum(line: &[u8], area: &[u8]) -> u32 {
     // Excel uses 0xff for an invisible line in the frame checksum.
     let mut bytes = [
         line[10],
@@ -63,7 +69,7 @@ fn checksum(line: &[u8], area: &[u8]) -> u32 {
     if bytes[1] == 5 {
         bytes[1] = 255;
     }
-    mso_crc32::update(mso_crc32::compute(&bytes), &area[..9])
+    mso_crc32::update(mso_crc32::compute(&bytes), &area[..area.len().min(9)])
 }
 
 struct Frame<'a> {
@@ -72,6 +78,7 @@ struct Frame<'a> {
     shape: Option<&'a Range>,
 }
 
+#[inline(never)]
 fn parse<'a>(input: &'a [u8], records: &'a [Range]) -> Option<Frame<'a>> {
     let [begin, line, area, rest @ ..] = records else {
         return None;
@@ -109,6 +116,7 @@ fn parse<'a>(input: &'a [u8], records: &'a [Range]) -> Option<Frame<'a>> {
     None
 }
 
+#[inline(never)]
 pub(in crate::chart) fn frame(input: &[u8], records: &[Range]) -> Option<FrameFill> {
     let Frame { line, area, shape } = parse(input, records)?;
     let v = &input[area.body_start..area.end];
@@ -125,19 +133,49 @@ pub(in crate::chart) fn frame(input: &[u8], records: &[Range]) -> Option<FrameFi
     }
 }
 
+#[cold]
+#[inline(never)]
 fn unsupported() -> crate::Error {
     refusal("select a single chart or plot frame with a plain solid fill or no fill")
 }
 
-pub(super) fn patch(
-    input: &[u8],
+/// An AreaFormat without a fill.
+pub(super) const EMPTY: [u8; 16] = [255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 78, 0, 77, 0];
+
+#[inline(never)]
+pub(super) fn insert(
+    draft: &mut Draft<'_>,
     records: &[Range],
-    palette: &Palette,
     plot: bool,
-    fill: FrameFill,
-) -> Result<Patch> {
+    line: &[u8; 12],
+    area: &[u8; 16],
+) -> Result<()> {
+    let at = if plot {
+        unique(records, AXIS_PARENT)?;
+        if records.iter().any(|r| r.kind == PLOT_AREA) {
+            return Err(unsupported());
+        }
+        unique(records, CHART_FORMAT)?.start
+    } else {
+        unique(records, PLOT_GROWTH)?.end
+    };
+    let items: [(u16, &[u8]); 6] = [
+        (PLOT_AREA, &[]),
+        (FRAME, &[0, 0, 2, 0]),
+        (BEGIN, &[]),
+        (LINE_FORMAT, line),
+        (AREA_FORMAT, area),
+        (END, &[]),
+    ];
+    draft.records(at, at, items.get(usize::from(!plot)..).unwrap_or_default());
+    Ok(())
+}
+
+/// The single Frame record of the chart or the plot area.
+#[inline(never)]
+pub(super) fn find(records: &[Range], plot: bool) -> Result<Option<usize>> {
     let mut depth = 0;
-    let mut target = None;
+    let mut found = None;
     for (i, r) in records.iter().enumerate() {
         match r.kind {
             BEGIN => depth += 1,
@@ -146,24 +184,39 @@ pub(super) fn patch(
                 if (!plot && depth == 1)
                     || (plot && depth == 2 && records[i - 1].kind == PLOT_AREA) =>
             {
-                if target.replace(&records[i + 1..]).is_some() {
+                if found.replace(i).is_some() {
                     return Err(unsupported());
                 }
             },
             _ => (),
         }
     }
+    Ok(found)
+}
+
+pub(super) fn patch(
+    draft: &mut Draft<'_>,
+    records: &[Range],
+    palette: &Palette,
+    plot: bool,
+    fill: FrameFill,
+) -> Result<()> {
+    let input = draft.input;
+    let target = find(records, plot)?.map(|i| &records[i + 1..]);
     if plot
         && target.is_none()
         && fill == FrameFill::None
         && !records.iter().any(|r| r.kind == PLOT_AREA)
     {
-        return Ok((0..0, Vec::new()));
+        return Ok(());
     }
     let current = target
         .map(|t| parse(input, t).ok_or_else(unsupported))
         .transpose()?;
-    let mut area = [255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 78, 0, 77, 0];
+    if target.and_then(|t| frame(input, t)) == Some(fill) {
+        return Ok(());
+    }
+    let mut area = EMPTY;
     let shape = current.as_ref().and_then(|f| f.shape);
     let extended = shape.is_some_and(|r| r.end > r.body_start + 24);
     if let Some(f) = &current {
@@ -199,36 +252,18 @@ pub(super) fn patch(
         FrameFill::None => (),
     }
     let Some(f) = current else {
-        let (at, mut bytes) = if plot {
-            unique(records, AXIS_PARENT)?;
-            if records.iter().any(|r| r.kind == PLOT_AREA) {
-                return Err(unsupported());
-            }
-            (
-                unique(records, CHART_FORMAT)?.start,
-                record(PLOT_AREA, &[])?,
-            )
-        } else {
-            (unique(records, PLOT_GROWTH)?.end, Vec::new())
-        };
-        bytes.extend(record(FRAME, &[0, 0, 2, 0])?);
-        bytes.extend(record(BEGIN, &[])?);
-        bytes.extend(record(
-            LINE_FORMAT,
+        return insert(
+            draft,
+            records,
+            plot,
             &[0, 0, 0, 0, 5, 0, 255, 255, 8, 0, 77, 0],
-        )?);
-        bytes.extend(record(AREA_FORMAT, &area)?);
-        bytes.extend(record(END, &[])?);
-        return Ok((at..at, bytes));
+            &area,
+        );
     };
-    let start = f.area.body_start;
+    draft.put(f.area.body_start, &area);
     let Some(r) = shape else {
-        return Ok((start..f.area.end, area.to_vec()));
+        return Ok(());
     };
-    let mut bytes = area.to_vec();
-    bytes.extend_from_slice(&input[f.area.end..r.start]);
-    let mut body = input[r.body_start..r.body_start + 16].to_vec();
-    body.extend(checksum(f.line, &area).to_le_bytes());
     let mut value = String::new();
     if extended {
         let (_, tail) = xml(&input[r.body_start + 24..r.end]).ok_or_else(unsupported)?;
@@ -236,17 +271,10 @@ pub(super) fn patch(
         match fill {
             FrameFill::None => value.push_str(NONE),
             FrameFill::Background => value.push_str(BG),
-            FrameFill::Solid(c) => value.push_str(&format!(
-                "<a:solidFill><a:srgbClr val=\"{:02X}{:02X}{:02X}\"/></a:solidFill>",
-                c.red(),
-                c.green(),
-                c.blue()
-            )),
+            FrameFill::Solid(c) => push_solid(&mut value, c),
         }
         value.push_str(tail);
     }
-    body.extend((value.len() as u32).to_le_bytes());
-    body.extend(value.as_bytes());
-    bytes.extend(record(SHAPE, &body)?);
-    Ok((start..r.end, bytes))
+    draft.stream(r, 16, checksum(f.line, &area), &value);
+    Ok(())
 }

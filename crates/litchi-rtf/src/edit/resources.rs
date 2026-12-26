@@ -359,7 +359,11 @@ impl RunTables {
         result
     }
 
-    pub(super) fn extend(self) -> Result<Package, Error> {
+    /// The source with the new fonts and colors in its tables.
+    ///
+    /// # Errors
+    /// Refuses a source whose tables cannot be extended.
+    pub fn extend(self) -> Result<Package, Error> {
         self.splice(Vec::new())
     }
 
