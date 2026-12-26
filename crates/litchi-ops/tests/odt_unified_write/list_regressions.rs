@@ -546,7 +546,7 @@ fn attribute_whitespace_in_font_names_is_refused_before_staging() {
             (
                 "LeVeL0.FoNt",
                 blank()
-                    .apply(&add("abstractNum", &[("LeVeL0.FoNt", value)]))
+                    .apply(add("abstractNum", &[("LeVeL0.FoNt", value)]))
                     .unwrap_err(),
             ),
         ] {
@@ -619,7 +619,7 @@ fn flat_labels_create_missing_common_styles_on_set_and_add() {
                 "/numbering",
                 NewNode::wire("abstractNum")
                     .prop(Key::wire("indent"), 987i64)
-                    .prop(Key::wire(&format!("level0.{k}")), v),
+                    .prop(Key::wire(format!("level0.{k}")), v),
             )
             .unwrap();
         for (doc, path) in [(&set, FIRST), (&add.file, SECOND)] {
@@ -697,7 +697,7 @@ fn replay_separates_native_lists_with_generated_style_names() {
 #[test]
 fn multilevel_template_keeps_a_numeric_suffix() {
     let doc = blank()
-        .apply(&add("abstractNum", &[("level1.text", "%1.%23")]))
+        .apply(add("abstractNum", &[("level1.text", "%1.%23")]))
         .unwrap();
     let level = "/numbering/abstractNum[2]/level[2]";
     assert_eq!(
