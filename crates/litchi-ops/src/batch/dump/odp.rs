@@ -113,7 +113,7 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
     let mut budget = Budget::default();
     let decorations = connector::Decorations::default();
     let has_styles = memchr::memmem::find(xml.as_bytes(), b":style-name").is_some();
-    let outlines = xml.contains(":stroke") || xml.contains(":marker-");
+    let mut outlines = None;
     for (index, page) in scene.pages().iter().enumerate() {
         let path = format!("/slide[{}]", index + 1);
         let mut lost = [false; 7];
@@ -169,6 +169,9 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         })
                     });
             let line = is_connector(object);
+            // Frames with unusable geometry also lose their fills.
+            let shape_style = !line && object.style_name().is_some();
+            styled_shape |= shape_style;
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
@@ -241,7 +244,13 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             {
                 put(&mut props, "rotation", PropValue::Number(angle));
             }
-            if !line && outlines && object.style_name().is_some() {
+            // Only an emitted shape with a drawing style can use an outline.
+            if shape_style
+                && *outlines.get_or_insert_with(|| {
+                    memchr::memmem::find(xml.as_bytes(), b":stroke").is_some()
+                        || memchr::memmem::find(xml.as_bytes(), b":marker-").is_some()
+                })
+            {
                 crate::format::odp::dump_outline(file, xml, object, &mut props);
             }
             // The first insertion can expand an empty page or publish
@@ -257,7 +266,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     targets.insert(id, number, rect);
                 }
                 omitted |= object.kind() != ObjectKind::Frame;
-                styled_shape |= object.style_name().is_some();
                 out.add(&path, ElementKind::Shape, props);
                 continue;
             }
