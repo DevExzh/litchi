@@ -8,14 +8,6 @@ mod references;
 pub struct Placement {
     /// Zero-based row and column of the start cell. Omit for a page anchor.
     pub cell: Option<(u32, u32)>,
-    /// External click target.
-    pub hyperlink: Option<String>,
-}
-
-pub(super) fn wrap(xml: &str, href: &str, element: String) -> String {
-    let href = litchi_core::xml::escape_xml(href);
-    let markup = format!(r#"<draw:a xlink:href="{href}" xlink:type="simple">{element}</draw:a>"#);
-    bind(bind(markup, xml, "draw", DRAW), xml, "xlink", super::XLINK)
 }
 
 use references::References;

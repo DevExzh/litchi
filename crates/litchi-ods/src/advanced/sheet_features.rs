@@ -2766,9 +2766,6 @@ pub(crate) fn add_drawing(
     ] {
         element = bind(element, &xml, prefix, namespace);
     }
-    if let Some(link) = &placement.hyperlink {
-        element = drawing::wrap(&xml, link, element);
-    }
     let insertion = match placement.cell {
         Some(cell) => drawing::anchor::insert(&xml, &spans, table, cell, element)?,
         None => drawing::insert_drawing(&xml, &spans, table, element)?,

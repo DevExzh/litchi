@@ -531,12 +531,7 @@ fn pictures_report_package_paths_and_sizes() {
 fn pictures_use_the_requested_cell_and_reuse_one_member() {
     let add = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
     let file = workbook()
-        .add(
-            "/Sheet1",
-            add()
-                .prop(Key::wire("anchor"), "C3:E6")
-                .prop(Key::wire("link"), "https://example.org/?a=1&b=2"),
-        )
+        .add("/Sheet1", add().prop(Key::wire("anchor"), "C3:E6"))
         .must()
         .file;
     for (key, value) in [
@@ -545,7 +540,6 @@ fn pictures_use_the_requested_cell_and_reuse_one_member() {
         ("width", "3"),
         ("height", "4"),
         ("anchorMode", "twoCell"),
-        ("hyperlink", "https://example.org/?a=1&b=2"),
     ] {
         assert_eq!(prop(&file, PICTURE, key).as_deref(), Some(value), "{key}");
     }

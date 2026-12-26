@@ -2985,7 +2985,7 @@
         },
         "hyperlink": {
           "type": "string",
-          "add": true,
+          "add": false,
           "set": false,
           "get": true
         },

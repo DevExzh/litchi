@@ -854,7 +854,6 @@ fn add_drawing(
                 PictureKey::Height => position.set(3, name, &arg)?,
                 PictureKey::Anchor => position.anchor = arg.text(),
                 PictureKey::AnchorMode => position.mode = arg.text(),
-                PictureKey::Hyperlink => placement.hyperlink = placement::link(&arg)?,
                 _ => effects.set(key, name, &arg)?,
             }
         }

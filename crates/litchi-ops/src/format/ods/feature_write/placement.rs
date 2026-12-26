@@ -132,30 +132,6 @@ impl Position {
     }
 }
 
-pub(super) fn link(arg: &Arg) -> Result<Option<String>> {
-    let Some(raw) = arg
-        .text()
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
-    else {
-        return Ok(None);
-    };
-    if raw.chars().any(char::is_control) {
-        return Err(invalid(
-            "hyperlink",
-            "a drawing hyperlink cannot contain control characters",
-        ));
-    }
-    super::check_url("hyperlink", &raw)?;
-    if raw.trim_start().starts_with('#') || !raw.contains(':') && raw.contains('!') {
-        return Err(Error::new(
-            Code::UnsupportedProperty,
-            "a drawing hyperlink needs an external target",
-        )
-        .with_property_wire("hyperlink"));
-    }
-    Ok(Some(raw))
-}
-
 impl Position {
     pub(super) fn change(
         mut self,

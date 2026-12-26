@@ -3094,10 +3094,14 @@
           "aliases": [
             "link"
           ],
-          "clearable": true,
-          "add": true,
+          "add": false,
           "set": false,
-          "get": true
+          "get": true,
+          "writeGap": {
+            "code": "unsupported_property",
+            "followUp": "follow-up: ODS picture hyperlinks",
+            "reason": "Excel omits pictures inside an OpenDocument hyperlink."
+          }
         },
         "x": {
           "type": "scalar",

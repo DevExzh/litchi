@@ -923,6 +923,12 @@ static SHAPE_ANCHOR_GAP: GapSpec = ods_gap(
     "follow-up: ODS cell-anchored drawings",
     "an ODS drawing added through the unified layer is placed on the sheet in lengths; anchoring it to cells needs the sheet's row and column geometry",
 );
+static PICTURE_LINK_GAP: GapSpec = ods_gap(
+    "picture",
+    "hyperlink",
+    "follow-up: ODS picture hyperlinks",
+    "Excel omits pictures inside an OpenDocument hyperlink.",
+);
 static PICTURE_FLIP_GAP: GapSpec = drawing_gap("picture", "flip");
 static PICTURE_FLIP_H_GAP: GapSpec = drawing_gap("picture", "flipH");
 static PICTURE_FLIP_V_GAP: GapSpec = drawing_gap("picture", "flipV");
@@ -1019,7 +1025,7 @@ keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
     clearable(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
     entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
-    clearable(read("hyperlink", TEXT), Access::Add(PictureKey::Hyperlink)) => Hyperlink,
+    entry(read("hyperlink", TEXT), Access::Gap(&PICTURE_LINK_GAP)) => Hyperlink,
     entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
     entry(read("y", SCALAR), Access::SetAndAdd(PictureKey::Y)) => Y,
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
