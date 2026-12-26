@@ -97,3 +97,33 @@ fn missing_picture_data_is_omitted_without_hiding_the_next_image() {
         Some("Good")
     );
 }
+
+#[test]
+fn excel_media_directory_is_shared_and_cleaned_up() {
+    let xml = r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.3"><office:body><office:spreadsheet><table:table table:name="S"><table:shapes><draw:frame draw:name="Original"><draw:image xlink:href="media/image1.png"/></draw:frame></table:shapes></table:table></office:spreadsheet></office:body></office:document-content>"#;
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer.add_file("content.xml", xml.as_bytes()).unwrap();
+    use base64::Engine;
+    let image = base64::engine::general_purpose::STANDARD
+        .decode(PNG.split_once(',').unwrap().1)
+        .unwrap();
+    writer
+        .add_file_with_media_type("media/image1.png", &image, "image/png")
+        .unwrap();
+    let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
+    let added = file
+        .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
+        .must()
+        .file;
+    assert_eq!(
+        prop(&added, "/S/picture[2]", "src").as_deref(),
+        Some("media/image1.png")
+    );
+    let kept = added.remove("/S/picture[1]").must();
+    assert!(part(&kept, "META-INF/manifest.xml").contains("media/image1.png"));
+    let removed = kept.remove("/S/picture[1]").must();
+    assert!(!part(&removed, "META-INF/manifest.xml").contains("media/image1.png"));
+}
