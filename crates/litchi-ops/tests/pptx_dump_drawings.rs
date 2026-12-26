@@ -285,3 +285,51 @@ fn shared_picture_history_charges_the_escaped_description() {
     );
     assert!(replay(&file).get(SLIDE).is_ok());
 }
+
+#[test]
+fn scaled_groups_do_not_scale_rotated_members_twice() {
+    let file = pair()
+        .set("/slide[1]/shape[1]", props! {Key::wire("rotation")=>45})
+        .unwrap()
+        .set("/slide[1]/shape[2]", props! {Key::wire("rotation")=>-20})
+        .unwrap();
+    let file=group(file).set(GROUP,props!{Key::wire("width")=>"4in",Key::wire("height")=>"2in",Key::wire("flipH")=>true,Key::wire("rotation")=>30}).unwrap();
+    let out = replay(&file);
+    for path in [
+        GROUP,
+        "/slide[1]/group[1]/shape[1]",
+        "/slide[1]/group[1]/shape[2]",
+    ] {
+        let bounds = |file: &File| {
+            file.get(path)
+                .unwrap()
+                .as_pptx()
+                .unwrap()
+                .shape()
+                .unwrap()
+                .view()
+                .bounds()
+                .unwrap()
+        };
+        assert_eq!(bounds(&file), bounds(&out), "{path}");
+    }
+}
+
+#[test]
+fn padded_child_space_keeps_the_slide_coordinates() {
+    let file = edit_xml(&group(pair()), |x| {
+        x.replace(r#"<a:chOff x="914400""#, r#"<a:chOff x="0""#)
+            .replace(r#"<a:chExt cx="1828800""#, r#"<a:chExt cx="3657600""#)
+    });
+    let out = replay(&file);
+    for i in 1..=2 {
+        let path = format!("{GROUP}/shape[{i}]");
+        for key in ["x", "y", "width", "height"] {
+            assert_eq!(
+                prop(&out, &path, key),
+                prop(&file, &path, key),
+                "{path} {key}"
+            );
+        }
+    }
+}

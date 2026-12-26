@@ -2130,6 +2130,11 @@ impl<'a> TreeProps<'a> {
     fn placed(&self, axis: usize) -> Option<Value<'a>> {
         let local = self.local_box();
         let value = (*local.get(axis)?)?;
+        // The dump builds children before their parent group. Applying
+        // its scale here would apply it again when the group is resized.
+        if self.dumping {
+            return Some(length(value));
+        }
         let space = *self.space.get_or_init(|| group_space_of(&self.tree.handle));
         if space.is_identity() {
             return Some(length(value));
@@ -2512,6 +2517,10 @@ impl<'a> Props<'a> {
     pub(crate) fn prepare_dump(&mut self, placeholder: bool) -> bool {
         match &mut self.kind {
             PropKind::Slide(_, background) => background.prepare_dump(),
+            PropKind::Frame(props) | PropKind::LinkedFrame(props) => {
+                props.dumping = true;
+                false
+            },
             PropKind::Shape(props) => {
                 // The dump emits shapes in order. Avoid a scan of all preceding
                 // siblings for every shape and a redundant move on replay.

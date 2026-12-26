@@ -61,7 +61,14 @@ impl Siblings {
         path: &str,
         loss: &mut Omissions,
     ) -> Result<()> {
-        let mut props = out.props(node, ElementKind::Connector, Command::Add, &["zorder"])?;
+        let mut props = super::shape_props(
+            out,
+            loss,
+            node,
+            ElementKind::Connector,
+            Command::Add,
+            &["zorder"],
+        )?;
         // The line writer accepts RGB. An unstyled connector already
         // has the theme's text colour.
         props.retain(&mut |key, value| {
@@ -188,7 +195,35 @@ impl Siblings {
             return Ok(false);
         }
         inner.attach(out, path, loss);
-        let mut props = out.props(node, ElementKind::Group, Command::Add, &["zorder"])?;
+        let Some(frame) = node.as_pptx().and_then(|n| n.shape()).map(|s| s.view()) else {
+            return Ok(false);
+        };
+        let mut props = super::shape_props(
+            out,
+            loss,
+            node,
+            ElementKind::Group,
+            Command::Add,
+            &["zorder"],
+        )?;
+        match frame.regrouped_bounds() {
+            Some(bounds) if Some(bounds) == frame.bounds() => {},
+            Some(bounds) if bounds.width() > 0 && bounds.height() > 0 => {
+                // The group writer normalizes padded child space. Keep the
+                // child placement and report the changed group frame.
+                loss.note(node, "normalized child transform");
+                props.retain(&mut |key, _| !matches!(key, "x" | "y" | "width" | "height"));
+                for (key, n) in [
+                    ("x", bounds.x()),
+                    ("y", bounds.y()),
+                    ("width", bounds.width()),
+                    ("height", bounds.height()),
+                ] {
+                    props.push(Key::wire(key), format!("{n}emu"));
+                }
+            },
+            _ => loss.note(node, "unrepresentable child transform"),
+        }
         loss.frame(node, &mut props, format_args!("{}", inner.address));
         props.push(Key::wire("shapes"), members);
         out.add(path, ElementKind::Group, props);

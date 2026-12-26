@@ -130,6 +130,23 @@ pub(super) fn around<'a>(
     Some((x, y, w, h))
 }
 
+impl Shape<'_> {
+    /// Frame for a group rebuilt around the original local member boxes.
+    /// Grouping uses the union of the rotated boxes as its child space.
+    /// Refit the outer box to preserve the original mapping into the parent.
+    #[doc(hidden)]
+    pub fn regrouped_bounds(self) -> Option<Bounds> {
+        let Self::Group(group) = self else {
+            return None;
+        };
+        let local = children_bounds(&mut group.shapes(), &BTreeMap::new()).ok()??;
+        let outer = fit(self.bounds(), self.transform().ok()?, local)
+            .ok()?
+            .outer;
+        Some(Bounds::new(outer.x, outer.y, outer.w, outer.h))
+    }
+}
+
 fn fit(outer: Option<Bounds>, transform: Option<Transform>, children: Rect) -> Result<Fit> {
     let Some(t) = transform else {
         return Ok(Fit {
