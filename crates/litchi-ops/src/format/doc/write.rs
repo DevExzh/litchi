@@ -613,6 +613,8 @@ pub(crate) struct Appends {
     edit: Edit<'static>,
     limits: SemanticLimits,
     start: usize,
+    /// The first text goes into the empty paragraph of a new final section.
+    fills: bool,
     paragraphs: Vec<String>,
     runs: Vec<super::edit::AppendedRun>,
     operations: usize,
@@ -650,6 +652,7 @@ impl Appends {
             edit: base.native_edit(&limits)?,
             limits,
             start: base.body_paragraph_count()?,
+            fills: false,
             paragraphs: Vec::new(),
             runs: Vec::new(),
             operations: 0,
@@ -683,6 +686,10 @@ impl Appends {
                     .saturating_mul(size_of::<litchi_doc::body_text::ChangeRef<'static>>()),
             ),
         )?;
+        if self.paragraphs.is_empty() && self.base.fills_section(text)? {
+            self.fills = true;
+            self.start -= 1;
+        }
         let position = self.start + self.paragraphs.len();
         self.paragraphs.push(text.to_owned());
         self.operations += 1;
@@ -734,10 +741,19 @@ impl Appends {
         Ok(true)
     }
 
+    fn insert(&mut self, start: Position) -> Result<()> {
+        let end = Position::new(start.get() + usize::from(self.fills));
+        self.edit.insert_paragraphs(end, &self.paragraphs)?;
+        if self.fills {
+            self.edit.remove_paragraph(start)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn commit(mut self) -> Result<(WriteCommit, Vec<(usize, bool)>)> {
         self.base.check_source_for_write()?;
         let start = Position::new(self.start);
-        self.edit.insert_paragraphs(start, &self.paragraphs)?;
+        self.insert(start)?;
         let mut operations = self.paragraphs.len();
         let mut reported = Vec::with_capacity(self.runs.len());
         if !self.runs.is_empty() {
@@ -745,7 +761,7 @@ impl Appends {
             // after all appends. Keep one reversible edit on the original.
             let preview = self.base.publish(self.edit, operations, &self.limits)?;
             self.edit = self.base.native_edit(&self.limits)?;
-            self.edit.insert_paragraphs(start, &self.paragraphs)?;
+            self.insert(start)?;
             if self.replay {
                 let (names, items): (Vec<_>, Vec<_>) = self
                     .runs

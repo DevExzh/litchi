@@ -438,7 +438,11 @@ impl Edit {
         let paragraph = paragraphs
             .get(position.get())
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
-        let (start, mark) = (paragraph.start_cp, paragraph.end_cp);
+        let mark = paragraph.end_cp;
+        let start = self
+            .editor
+            .after_section_breaks(paragraph.start_cp, mark)
+            .map_err(Error::Invalid)?;
         let after_mark = mark.checked_add(1).ok_or_else(cp_overflow)?;
         if !self.revision_free() && text_revision_intersects(&self.editor, mark, after_mark)? {
             return Err(Error::Refused(Refusal::TrackedText));

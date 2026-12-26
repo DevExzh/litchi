@@ -23,11 +23,13 @@ mod mark;
 pub(super) mod notes;
 pub(crate) mod numbering;
 mod run;
+mod section_start;
 pub(super) mod story;
 pub(super) mod story_text;
 mod style;
 use run::{Format, fill};
 pub(super) use run::{color, unsupported as unsupported_property};
+use section_start::{run_of_breaks, section_breaks};
 
 use litchi_core::selector::{Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -133,6 +135,9 @@ impl Assignment {
             }
             let reader = doc.reader()?;
             for run in runs {
+                if run_of_breaks(doc, run)? {
+                    continue;
+                }
                 for format in &self.formats {
                     if !format.matches_saved(reader, run)? {
                         return Err(refused());
@@ -140,11 +145,14 @@ impl Assignment {
                 }
             }
         }
-        if let Some(text) = &self.text
-            && node.paragraph_text()?.as_deref()
-                != Some(litchi_doc::parts::text::display_text_breaks(text).as_ref())
-        {
-            return Err(refused());
+        if let Some(text) = &self.text {
+            let saved = node.paragraph_text()?.ok_or_else(refused)?;
+            let range = paragraph.content_cp_range().ok_or_else(refused)?;
+            let lead = section_breaks(doc, range, &saved)? as usize;
+            let text = litchi_doc::parts::text::display_text_breaks(text);
+            if saved[lead..] != *text && saved != text {
+                return Err(refused());
+            }
         }
         Ok(())
     }
@@ -624,6 +632,9 @@ impl Target {
             let mut runs = Vec::new();
             if read_runs && let Some(paragraph) = node.native_paragraph()? {
                 for run in paragraph.runs()? {
+                    if runs.is_empty() && run_of_breaks(node.doc, &run)? {
+                        continue;
+                    }
                     let font = font_name(node.doc, &run)?;
                     runs.push((run, font));
                 }
@@ -631,6 +642,14 @@ impl Target {
             return Ok(Self::Paragraph { position, runs });
         }
         if let (Some((paragraph, start, end)), Some(run)) = (node.body_run(), node.run()) {
+            if run_of_breaks(node.doc, run)? {
+                return Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "this DOC run holds only the break of the section before it",
+                )
+                .with_format(FileFormat::Doc)
+                .with_suggestion("select the paragraph or its next run"));
+            }
             return Ok(Self::Run {
                 paragraph,
                 start,
@@ -707,11 +726,12 @@ impl Target {
         let expected = run.cp_range().ok_or_else(effect_target_error)?;
         let node = Node::paragraph(doc, *paragraph);
         let native = node.native_paragraph()?.ok_or_else(effect_target_error)?;
-        let mut cursor = u32::try_from(i64::from(expected.start()) + *shift)
+        let lead = section_breaks(doc, expected, run.text()?)?;
+        let mut cursor = u32::try_from(i64::from(expected.start() + lead) + *shift)
             .map_err(|_| effect_target_error())?;
-        let len = replacement.unwrap_or(expected.len());
+        let len = replacement.unwrap_or(expected.len() - lead);
         let end = cursor.checked_add(len).ok_or_else(effect_target_error)?;
-        *shift += i64::from(len) - i64::from(expected.len());
+        *shift += i64::from(len) - i64::from(expected.len() - lead);
         for actual in native.iter_runs() {
             let range = actual.cp_range().ok_or_else(effect_target_error)?;
             if range.end() <= cursor || range.start() >= end {
@@ -1193,7 +1213,7 @@ impl Doc {
                     .collect::<Vec<_>>();
                 operations += usize::from(edit.register_fonts(&names)?);
             }
-            for target in &targets {
+            for (index, target) in targets.iter().enumerate() {
                 if character_style
                     && let Some(text) = &assignment.text
                     && let Target::Paragraph { position, runs } = target
@@ -1201,15 +1221,17 @@ impl Doc {
                 {
                     assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     edit.replace_displayed_paragraph(*position, text)?;
-                    assignment.format_initial_text(&mut edit, *position, text, &props)?;
+                    assignment.format_initial_text(&mut edit, *position, &props)?;
                     operations += assignment.len();
                     continue;
                 }
                 if per_run && let Target::Paragraph { position, runs } = target {
                     assignment.stage_paragraph(&mut edit, *position, paragraph_style, &props)?;
                     operations += assignment.layout.len() + usize::from(paragraph_style.is_some());
+                    let view = view_positions.get(index).copied().unwrap_or(*position);
+                    let view = Node::paragraph(self, view);
                     operations +=
-                        assignment.format_runs(self, &mut edit, *position, runs, &props)?;
+                        assignment.format_runs(&view, &mut edit, *position, runs, &props)?;
                     continue;
                 }
                 // A matching value might be inherited from the outgoing style.
@@ -1433,6 +1455,11 @@ impl Doc {
             )?;
             let mut edit = self.native_edit(limits)?;
             edit.insert_paragraph(Position::new(position), text)?;
+            let fills = position == count && self.fills_section(text)?;
+            if fills {
+                edit.remove_paragraph(Position::new(count - 1))?;
+            }
+            let position = position - usize::from(fills);
             Ok((self.publish(edit, 1, limits)?, paragraph_path(position)))
         })();
         self.check_source()?;
@@ -1616,7 +1643,8 @@ impl Doc {
             limits.max_staged_bytes(),
         )?;
         let mut edit = self.native_edit(limits)?;
-        let view = Position::new(position);
+        let fills = position == count && self.fills_section(text)?;
+        let view = Position::new(position - usize::from(fills));
         // A standalone section mark occupies a view position but no edit slot.
         let slot = if position == count && position > 0 {
             Position::new(self.edit_position(Position::new(position - 1))?.get() + 1)
@@ -1624,12 +1652,16 @@ impl Doc {
             self.edit_position(view)?
         };
         edit.insert_paragraph(slot, text)?;
+        let slot = Position::new(slot.get() - usize::from(fills));
+        if fills {
+            edit.remove_paragraph(slot)?;
+        }
         assignment.stage_paragraph(&mut edit, slot, style, props)?;
-        assignment.format_initial_text(&mut edit, slot, text, props)?;
+        assignment.format_initial_text(&mut edit, slot, props)?;
         mark.stage(&mut edit, slot, None)?;
         let candidate = self.publish(edit, operations, limits)?;
         assignment.verify_paragraph(&candidate.after, view, style)?;
-        Ok((candidate, paragraph_path(position)))
+        Ok((candidate, paragraph_path(view.get())))
     }
 
     pub(crate) fn is_print_target(target: &TargetArg<'_>) -> bool {
@@ -1738,8 +1770,7 @@ impl Doc {
             limit(LimitKind::Operations, 2, limits.max_operations())?;
             let mut edit = self.native_edit(limits)?;
             if first != second {
-                edit.move_paragraph(Position::new(second), Position::new(first))?;
-                edit.move_paragraph(Position::new(first + 1), Position::new(second))?;
+                edit.swap_paragraphs(Position::new(first), Position::new(second))?;
             }
             self.publish(edit, 2, limits)
         })();

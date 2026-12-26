@@ -58,12 +58,18 @@ fn removal_keeps_the_following_layout_and_its_owned_and_linked_stories() {
 
 #[test]
 fn moving_across_another_break_preserves_both_layouts_and_final_header() {
-    let doc = sections();
+    let doc = sections()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "end"),
+        )
+        .unwrap()
+        .file;
     let change = doc
-        .edit(|tx| tx.move_to(FIRST, Placement::before("/body/p[6]")?))
+        .edit(|tx| tx.move_to(FIRST, Placement::before("/body/p[5]")?))
         .unwrap();
     let after = reopen(change.file());
-    assert_eq!(body_texts(&after).join(""), "beforemiddle\n\nafter");
+    assert_eq!(body_texts(&after).join(""), "beforemiddle\nafter\nend");
     assert_eq!(prop(&after, FIRST, "marginLeft").as_deref(), Some("50pt"));
     assert_eq!(
         prop(&after, "/section[2]", "marginLeft").as_deref(),
@@ -86,7 +92,7 @@ fn moving_across_another_break_preserves_both_layouts_and_final_header() {
     let moved = after
         .move_to("/section[2]", Placement::after("/body/p[1]").unwrap())
         .unwrap();
-    assert_eq!(body_texts(&moved).join(""), "\nbeforemiddle\nafter");
+    assert_eq!(body_texts(&moved).join(""), "\nbeforemiddle\nafterend");
     assert!(after.move_to("/section[3]", Placement::Start).is_err());
     assert_eq!(
         doc.move_to(FIRST, Placement::before("/body/p[3]").unwrap())

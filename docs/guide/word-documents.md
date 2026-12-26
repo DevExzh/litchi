@@ -571,6 +571,11 @@ content. The new break copies the final section’s layout, headers and footers.
 Properties supplied with the break apply to the content **before** it.
 The final section keeps its original settings for content added later.
 
+In DOC, the first text added after a break goes into the empty paragraph
+behind it, so Word shows no extra blank line. The paragraph number stays the
+same, and its text starts with a line feed that stands for the break. You can
+change the text and its formatting, move it or remove it.
+
 Breaks can only be appended. The default `nextPage` break can leave a blank
 last page until you add more content. To change the existing layout without
 adding a break, set properties on `/section[N]`, where `N` is the one-based

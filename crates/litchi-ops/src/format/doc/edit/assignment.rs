@@ -15,16 +15,19 @@ impl Assignment {
         &self,
         edit: &mut litchi_doc::Edit<'static>,
         slot: litchi_core::Position,
-        text: &str,
         props: &Props<'_>,
     ) -> Result<()> {
         use litchi_doc::body_text::TextTarget;
         if !self.formats.is_empty() {
+            // The text can follow the break of the section before it.
+            let end = edit
+                .body_paragraph_range(slot)
+                .map(|range| range.len())
+                .map_err(|_| invalid("DOC text is too long", "text"))?;
             let span = TextTarget::BodySpan {
                 paragraph: slot,
                 start: 0,
-                end: u32::try_from(text.encode_utf16().count())
-                    .map_err(|_| invalid("DOC text is too long", "text"))?,
+                end,
             };
             for format in &self.formats {
                 format

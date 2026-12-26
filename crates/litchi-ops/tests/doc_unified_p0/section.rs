@@ -2,6 +2,8 @@
 mod batch;
 #[path = "section/breaks.rs"]
 mod breaks;
+#[path = "section/start.rs"]
+mod start;
 use super::{layout::replay, open_bytes, prop, reopen};
 use litchi_ops::{Key, Props, create};
 

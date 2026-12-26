@@ -14,8 +14,8 @@ use crate::new_node::NewNode;
 use crate::props::Props;
 use crate::refresh::{Instruction, word_field};
 use crate::transaction::{LimitKind, SemanticLimits};
-use litchi_core::FileFormat;
 use litchi_core::selector::Path;
+use litchi_core::{FileFormat, Position};
 use litchi_doc::CpRange;
 use litchi_doc::body_text::{CharacterValue, FieldInsert};
 use std::collections::HashMap;
@@ -159,10 +159,15 @@ impl Doc {
                 story_text::run_place(self, parent, node.placement())?
             },
             Kind::Body => {
-                let (view, slot) = self.new_paragraph_slot(node.placement())?;
+                let (mut view, mut slot) = self.new_paragraph_slot(node.placement())?;
                 edit.insert_paragraph(slot, "")?;
+                if view.get() == self.body_paragraph_count()? && self.fills_section(" ")? {
+                    slot = Position::new(slot.get() - 1);
+                    view = Position::new(view.get() - 1);
+                    edit.remove_paragraph(slot)?;
+                }
                 path = Some(view);
-                edit.body_paragraph_range(slot)?.start()
+                edit.body_paragraph_range(slot)?.end()
             },
             _ => {
                 return Err(error(

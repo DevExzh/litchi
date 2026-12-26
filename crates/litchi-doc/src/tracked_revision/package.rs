@@ -2289,7 +2289,9 @@ impl RevisionEditor {
         }
         if at != 0 {
             let previous = read_units(&self.word, &self.pieces, at - 1, at)?;
-            if !matches!(previous.as_slice(), [0x000D | 0x0007]) {
+            if !matches!(previous.as_slice(), [0x000D | 0x0007])
+                && self.after_section_breaks(at - 1, at)? != at
+            {
                 return Err(corrupted(
                     "paragraph insertion is not at a paragraph boundary",
                 ));

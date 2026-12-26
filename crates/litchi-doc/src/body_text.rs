@@ -35,6 +35,7 @@ pub use effects::CharacterEffect;
 pub(crate) use effects::{PendingEffects, insert_character_fragment};
 pub use notes::BreakKind;
 mod properties;
+mod section_start;
 mod segments;
 mod stories;
 mod styles;
@@ -2461,13 +2462,22 @@ impl Edit {
     fn replace_span(
         &mut self,
         target: TextTarget,
-        span: SourceSpan,
-        replacement: &str,
+        mut span: SourceSpan,
+        mut replacement: &str,
     ) -> Result<()> {
+        let story = target_story(target);
+        let breaks = self.skip_section_breaks(&mut span)?;
+        if breaks != 0 {
+            // The view shows each break as a line feed.
+            let shown = replacement.bytes().take(breaks).take_while(|&b| b == b'\n');
+            replacement = &replacement[shown.count()..];
+            if span.text.is_empty() && matches!(target, TextTarget::BodySpan { .. }) {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
+        }
         if span.text == replacement {
             return Ok(());
         }
-        let story = target_story(target);
         let anchored = story == Story::Main && span.text.chars().any(segments::anchor);
         if !anchored {
             if let Some(dependency) = drawing_dependency(&span.text) {
@@ -2624,7 +2634,7 @@ impl Edit {
                 .replace_unicode_text_same_length(span.start_cp, span.end_cp, replacement)
                 .map_err(Error::Invalid)?;
         }
-        self.auxiliary_changed |= exact_only;
+        self.auxiliary_changed |= exact_only || breaks != 0;
         self.replacement_units = self.replacement_units.saturating_add(actual);
         self.changes.push(Change::Text {
             target,
@@ -2873,6 +2883,24 @@ impl Edit {
             return Err(Error::Refused(Refusal::SoleParagraph));
         }
         self.ensure_structural_capacity()?;
+        let last = &paragraphs[position.get()];
+        if last.end_cp + 1 == self.editor.main_story_cp_len()
+            && self
+                .editor
+                .after_section_breaks(last.start_cp, last.end_cp)
+                .map_err(Error::Invalid)?
+                != last.start_cp
+        {
+            // The final section keeps the paragraph mark that ends the story.
+            let target = TextTarget::body_paragraph(position);
+            let before = self.changes.len();
+            self.replace_text(target, "")?;
+            return if self.changes.len() == before {
+                Err(Error::Refused(Refusal::SoleParagraph))
+            } else {
+                Ok(())
+            };
+        }
         let copy = self.detach_paragraph(&paragraphs, position)?;
         self.changes.push(Change::Paragraph {
             position,
@@ -2892,11 +2920,17 @@ impl Edit {
     /// paragraph, and [`Refusal::ParagraphNotFound`] for a destination past
     /// the end.
     pub(crate) fn move_paragraph(&mut self, from: Position, to: Position) -> Result<()> {
+        self.move_paragraph_to(from, to, false)
+    }
+
+    /// With `after_break`, a paragraph moved to the start of a section lands
+    /// behind the break, not in the section before it.
+    fn move_paragraph_to(&mut self, from: Position, to: Position, after_break: bool) -> Result<()> {
         let paragraphs = source_paragraphs(&self.editor)?;
         if from.get() >= paragraphs.len() || to.get() >= paragraphs.len() {
             return Err(Error::Refused(Refusal::ParagraphNotFound));
         }
-        if from == to {
+        if from == to && !after_break {
             return Ok(());
         }
         self.ensure_structural_capacity()?;
@@ -2909,7 +2943,20 @@ impl Edit {
             });
             let copy = self.detach_paragraph(&paragraphs, from)?;
             let remaining = source_paragraphs(&self.editor)?;
+            let mut vacant = false;
             let at = match remaining.get(to.get()) {
+                Some(paragraph) if after_break => {
+                    let at = self
+                        .editor
+                        .after_section_breaks(paragraph.start_cp, paragraph.end_cp)
+                        .map_err(Error::Invalid)?;
+                    self.auxiliary_changed |= at != paragraph.start_cp;
+                    // The final section kept an empty paragraph for this one.
+                    vacant = at != paragraph.start_cp
+                        && at == paragraph.end_cp
+                        && at + 1 == self.editor.main_story_cp_len();
+                    at
+                },
                 Some(paragraph) => paragraph.start_cp,
                 None => remaining
                     .last()
@@ -2921,6 +2968,12 @@ impl Edit {
             self.editor
                 .insert_paragraph_copy(at, &copy)
                 .map_err(Error::Invalid)?;
+            if vacant {
+                let end = self.editor.main_story_cp_len();
+                self.editor
+                    .delete_paragraph_range(end - 1, end)
+                    .map_err(Error::Invalid)?;
+            }
             self.editor.pending_effects.attach(moved, at)
         })();
         if let Err(error) = result {
@@ -2941,13 +2994,20 @@ impl Edit {
         let paragraph = paragraphs
             .get(position.get())
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
-        if let Some(dependency) = drawing_dependency(&paragraph.text) {
+        let mut span = SourceSpan {
+            target: TextTarget::body_paragraph(position),
+            start_cp: paragraph.start_cp,
+            end_cp: paragraph.end_cp,
+            text: paragraph.text.clone(),
+        };
+        let breaks = self.skip_section_breaks(&mut span)?;
+        if let Some(dependency) = drawing_dependency(&span.text) {
             return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
         }
-        if has_structural_content(&paragraph.text) {
+        if has_structural_content(&span.text) {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
-        let start = paragraph.start_cp;
+        let start = span.start_cp;
         let end = paragraph.end_cp.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, start, end)? {
             return Err(Error::Refused(Refusal::TrackedText));
@@ -2971,13 +3031,22 @@ impl Edit {
         if after_table && (before_table || end >= story_end) {
             return Err(Error::Refused(Refusal::TableBoundary));
         }
+        // The final section keeps the paragraph mark that ends the story.
+        let keeps_mark = breaks != 0 && end >= story_end;
+        if keeps_mark && span.text.is_empty() {
+            return Err(Error::Refused(Refusal::SoleParagraph));
+        }
+        self.auxiliary_changed |= breaks != 0;
         let copy = self
             .editor
             .capture_paragraph(start, end)
             .map_err(|_error| Error::Refused(Refusal::FormattingDependency))?;
-        self.editor
-            .delete_paragraph_range(start, end)
-            .map_err(|_error| Error::Refused(Refusal::AnchoredContent))?;
+        if keeps_mark {
+            self.editor.replace_plain_texts(&[(start, end - 1, "")])
+        } else {
+            self.editor.delete_paragraph_range(start, end)
+        }
+        .map_err(|_error| Error::Refused(Refusal::AnchoredContent))?;
         Ok(copy)
     }
 

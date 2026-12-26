@@ -455,6 +455,29 @@ impl RevisionEditor {
         Ok(output)
     }
 
+    /// The first position of a paragraph after the section breaks at its
+    /// start. Word ends a paragraph with each break; ordinary paragraph
+    /// ranges join it with the text that follows.
+    pub(crate) fn after_section_breaks(&self, start: u32, end: u32) -> Result<u32> {
+        let Some(table) = self.cp_tables.iter().find(|t| t.index == PLCFSED) else {
+            return Ok(start);
+        };
+        let first = table.cps.partition_point(|&cp| cp <= start);
+        let bounds = &table.cps[first..];
+        let bounds = &bounds[..bounds.partition_point(|&cp| cp <= end)];
+        let Some(&last) = bounds.last() else {
+            return Ok(start);
+        };
+        let units = read_units(&self.word, &self.pieces, start, last)?;
+        let breaks = units.iter().take_while(|&&unit| unit == 0x0C).count();
+        Ok(bounds
+            .iter()
+            .rev()
+            .find(|&&cp| (cp - start) as usize <= breaks)
+            .copied()
+            .unwrap_or(start))
+    }
+
     /// The story splice has already adjusted CPs. Only the ending bound and
     /// its SED travel with a break. The final section always stays last.
     pub(crate) fn relocate_section(&mut self, from: usize, to: Option<(usize, u32)>) -> Result<()> {

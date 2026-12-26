@@ -1072,6 +1072,17 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Exchange two ordinary main-story paragraphs, `first` before `second`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same refusals as [`Self::move_paragraph`].
+    pub fn swap_paragraphs(&mut self, first: Position, second: Position) -> Result<()> {
+        self.inner_mut()?
+            .swap_paragraphs(first, second)
+            .map_err(Error::from)
+    }
+
     /// Apply a dependency-checked text transfer.
     pub fn apply_transfer(&mut self, plan: &body_text::TransferPlan) -> Result<()> {
         self.inner_mut()?.apply_transfer(plan).map_err(Error::from)

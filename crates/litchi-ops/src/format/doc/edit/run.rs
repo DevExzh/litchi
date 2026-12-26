@@ -747,14 +747,22 @@ impl super::Assignment {
     /// A paragraph shortcut covers the text of each original run, excluding the mark.
     pub(super) fn format_runs(
         &self,
-        doc: &super::Doc,
+        view: &super::Node<'_>,
         edit: &mut litchi_doc::Edit<'static>,
         paragraph: litchi_core::Position,
         runs: &[(litchi_doc::Run, Option<String>)],
         props: &crate::Props<'_>,
     ) -> Result<usize> {
         let before = edit.changes()?.len();
-        let mut offset = 0u32;
+        // The break of a preceding section has an offset, but is not a run here.
+        let first = runs.first().and_then(|(run, _)| run.cp_range());
+        let mut offset = match (first, view.native_paragraph()?) {
+            (Some(run), Some(paragraph)) => paragraph
+                .content_cp_range()
+                .and_then(|range| run.start().checked_sub(range.start()))
+                .ok_or_else(super::effect_target_error)?,
+            _ => 0,
+        };
         for (run, _) in runs {
             let len = run.cp_range().ok_or_else(super::effect_target_error)?.len();
             let end = offset
@@ -771,7 +779,7 @@ impl super::Assignment {
                 .first()
                 .is_some_and(|f| matches!(f, Format::Style(_)) && !f.holds(run, None, false));
             for format in &self.formats {
-                if switching || !format.matches_saved(doc.reader()?, run)? {
+                if switching || !format.matches_saved(view.doc.reader()?, run)? {
                     self.stage_run(format, edit, span, run, props, false)
                         .map_err(|error| format.shortcut_error(error, props))?;
                 }
