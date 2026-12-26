@@ -240,6 +240,8 @@ impl<'f> Nav<'f> {
                         PathStep::at(Kind::LineBreak.name(), Position::new(index)),
                         super::elements::Element::LineBreak {
                             shape: paragraph.shape.clone(),
+                            paragraph: paragraph.index,
+                            index,
                         },
                     )),
                     Some(None) => Lookup::Missing,

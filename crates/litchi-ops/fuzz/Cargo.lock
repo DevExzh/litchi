@@ -388,6 +388,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "litchi-cfb"
+version = "0.1.0"
+dependencies = [
+ "litchi-core",
+ "rayon",
+ "sha2",
+ "smallvec",
+ "windows-sys",
+ "zerocopy",
+ "zerocopy-derive",
+]
+
+[[package]]
 name = "litchi-core"
 version = "0.1.0"
 dependencies = [
@@ -477,6 +490,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "caseless",
+ "litchi-cfb",
  "litchi-core",
  "litchi-docx",
  "litchi-drawingml",
