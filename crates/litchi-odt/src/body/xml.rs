@@ -325,18 +325,37 @@ pub(super) fn attribute<'a>(
     attributes(tag).find_map(|(key, v)| p.is(key.as_bytes(), ns, local).then(|| unescape(v)))
 }
 
-/// A face may declare its SVG prefix locally instead of on the part root.
-pub(crate) fn font_family<'a>(tag: &'a str, p: &Prefixes) -> Option<Cow<'a, str>> {
-    if tag.contains("xmlns:") {
-        let local = Prefixes::of_root(tag);
-        if local.is_bound(Ns::Svg) {
-            return attribute(tag, &local, Ns::Svg, "font-family");
+/// Resolve a face name against its own declarations before those of the
+/// catalog and the part. Rebinding a prefix hides its outer meaning.
+pub(crate) fn face_binding(name: &str, tag: &str, catalog: &str, p: &Prefixes, ns: Ns) -> bool {
+    let Some((prefix, _)) = name.split_once(':') else {
+        return false;
+    };
+    for scope in [tag, catalog] {
+        if scope.contains("xmlns:")
+            && let Some((_, uri)) =
+                attributes(scope).find(|(k, _)| k.strip_prefix("xmlns:") == Some(prefix))
+        {
+            return unescape(uri) == ns.uri();
         }
     }
-    if !p.is_bound(Ns::Svg) {
+    p.is_bound(ns) && p.prefix(ns) == prefix
+}
+
+pub(crate) fn face_name<'a>(tag: &'a str, catalog: &str, p: &Prefixes) -> Option<Cow<'a, str>> {
+    if !face_binding(tag_name(tag), tag, catalog, p, Ns::Style) {
         return None;
     }
-    attribute(tag, p, Ns::Svg, "font-family")
+    attributes(tag).find_map(|(k, v)| {
+        (k.ends_with(":name") && face_binding(k, tag, catalog, p, Ns::Style)).then(|| unescape(v))
+    })
+}
+
+pub(crate) fn font_family<'a>(tag: &'a str, catalog: &str, p: &Prefixes) -> Option<Cow<'a, str>> {
+    attributes(tag).find_map(|(k, v)| {
+        (k.ends_with(":font-family") && face_binding(k, tag, catalog, p, Ns::Svg))
+            .then(|| unescape(v))
+    })
 }
 
 /// The raw (still escaped) attributes of one start tag, in source order.

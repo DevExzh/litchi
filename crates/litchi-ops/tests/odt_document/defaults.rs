@@ -261,3 +261,175 @@ fn script_faces_are_declared_and_reused_without_changing_the_body() {
         );
     }
 }
+
+#[test]
+fn line_spacing_percentages_replay_at_the_reported_precision() {
+    for input in ["0.0000001%", "1.12530123%", "1.15x", "115%", "13200%"] {
+        let key = "docDefaults.lineSpacing";
+        let file = create(FileFormat::Odt)
+            .unwrap()
+            .set("/", Props::from_wire([(key, input)]))
+            .unwrap();
+        let reported = property(&file, key).unwrap();
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(property(replay.file(), key).unwrap(), reported, "{input}");
+        let same = file.set("/", Props::from_wire([(key, reported)])).unwrap();
+        assert_eq!(
+            file.to_bytes().unwrap(),
+            same.to_bytes().unwrap(),
+            "{input}"
+        );
+    }
+}
+
+fn packaged_styles(catalog: &str, defaults: &str) -> File {
+    use soapberry_zip::office::{StreamingArchiveLimits, StreamingArchiveWriter};
+    let package = litchi_odt::Package::new().unwrap();
+    let doc = package.document().unwrap();
+    let mut zip = StreamingArchiveWriter::new(StreamingArchiveLimits::default());
+    for name in ["mimetype", "content.xml", "META-INF/manifest.xml"] {
+        zip.write_stored(name, &doc.get_file(name).unwrap())
+            .unwrap();
+    }
+    let styles = format!(
+        r#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3">{catalog}<office:styles><style:default-style style:family="paragraph"><style:text-properties {defaults}/></style:default-style></office:styles></office:document-styles>"#
+    );
+    zip.write_stored("styles.xml", styles.as_bytes()).unwrap();
+    open_bytes(zip.finish_to_bytes().unwrap()).unwrap()
+}
+
+fn styles_xml(file: &File) -> String {
+    let doc = litchi_odt::Package::from_bytes(&file.to_bytes().unwrap())
+        .unwrap()
+        .document()
+        .unwrap();
+    String::from_utf8(doc.get_file("styles.xml").unwrap()).unwrap()
+}
+
+#[test]
+fn simultaneous_script_faces_reserve_distinct_identifiers() {
+    let file = packaged_styles(
+        r#"<office:font-face-decls><style:font-face style:name="SimSun" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" svg:font-family="Verdana"/></office:font-face-decls>"#,
+        "",
+    );
+    for mut pair in [
+        [
+            ("docDefaults.font.eastAsia", "SimSun"),
+            ("docDefaults.font.complexScript", "SimSun-1"),
+        ],
+        [
+            ("docDefaults.font.eastAsia", "SimSun-1"),
+            ("docDefaults.font.complexScript", "SimSun"),
+        ],
+    ] {
+        for _ in 0..2 {
+            pair.reverse();
+            let together = file
+                .batch(&[set(Props::from_wire(pair))], BatchMode::Atomic)
+                .unwrap();
+            let mut sequential = file.clone();
+            for kv in pair {
+                sequential = sequential.set("/", Props::from_wire([kv])).unwrap();
+            }
+            for (k, v) in pair {
+                assert_eq!(property(&sequential, k).as_deref(), Some(v));
+                assert_eq!(property(together.file(), k).as_deref(), Some(v));
+            }
+            assert_eq!(
+                styles_xml(together.file())
+                    .matches("style:name=\"SimSun-1\"")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn font_catalog_inherits_scoped_names_for_read_reuse_and_replay() {
+    let faces = r#"<office:font-face-decls xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><s:font-face s:name="Asian" v:font-family="SimSun"/><style:font-face xmlns:v="urn:other" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" style:name="CT" v:font-family="Wrong" x:font-family="Tahoma"/></office:font-face-decls>"#;
+    let file = packaged_styles(
+        faces,
+        r#"style:font-name-asian="Asian" style:font-name-complex="CT""#,
+    );
+    let attrs = [
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.complexScript", "Tahoma"),
+    ];
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (k, v) in attrs {
+        assert_eq!(property(&file, k).as_deref(), Some(v));
+        assert_eq!(property(replay.file(), k).as_deref(), Some(v));
+    }
+    let edited = packaged_styles(faces, "")
+        .set("/", Props::from_wire(attrs))
+        .unwrap();
+    let styles = styles_xml(&edited);
+    assert!(styles.contains(faces));
+    assert!(styles.contains(r#"style:font-name-asian="Asian""#));
+    assert!(styles.contains(r#"style:font-name-complex="CT""#));
+}
+
+#[test]
+fn replay_preserves_partial_and_distinct_script_defaults() {
+    let sets = [
+        r#"fo:font-family="Courier" fo:font-size="16pt" style:font-size-asian="10.5pt" style:font-size-complex="11pt""#,
+        r#"fo:font-weight="bold" style:font-weight-asian="normal" style:font-weight-complex="normal" fo:font-style="italic" style:font-style-asian="normal" style:font-style-complex="normal""#,
+        r#"fo:font-size="12pt" fo:font-style="normal" fo:font-weight="normal""#,
+        r#"style:font-size-asian="14pt" style:font-weight-complex="bold" style:font-style-asian="italic""#,
+    ];
+    for attrs in sets {
+        let file = packaged_styles("", attrs);
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        let styles = styles_xml(replay.file());
+        let text = styles
+            .split("<style:text-properties ")
+            .nth(1)
+            .unwrap()
+            .split("/>")
+            .next()
+            .unwrap();
+        let mut actual: Vec<_> = text.split_whitespace().collect();
+        let mut expected: Vec<_> = attrs.split_whitespace().collect();
+        actual.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn unsupported_script_values_warn_without_blocking_replay() {
+    let file = packaged_styles(
+        "",
+        r#"fo:font-weight="bold" style:font-weight-asian="unknown" fo:font-style="italic""#,
+    );
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.property_wire() == Some("docDefaults"))
+    );
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(
+        property(replay.file(), "docDefaults.italic").as_deref(),
+        Some("true")
+    );
+    let xml = styles_xml(replay.file());
+    assert!(xml.contains(r#"fo:font-weight="bold""#));
+    assert!(!xml.contains("font-weight-asian"));
+}

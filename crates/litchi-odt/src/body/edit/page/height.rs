@@ -1,5 +1,6 @@
 //! Word uses a page margin as the region offset only when the corresponding
-//! header or footer has a minimum height. Preserve authored heights.
+//! header or footer has a minimum height. Keep the body boundary fixed
+//! by trading the change in offset against the height in twips.
 use super::{Geometry, Ns, P, Result, Splice, invalid, replace};
 use crate::body::{edit::rewrite_tag, xml};
 use quick_xml::{Reader, name::QName};
@@ -18,21 +19,40 @@ pub(super) fn update(
         .into_iter()
         .enumerate()
     {
-        if !changes.iter().any(|(k, _)| *k == key) {
+        let Some((_, distance)) = changes.iter().find(|(k, _)| *k == key) else {
             continue;
-        }
+        };
         let [style, properties] = page.region_styles[i];
         let side = [P::Top, P::Bottom][i];
         if changes.iter().any(|(k, _)| *k == side) {
             return Err(invalid("ambiguous ODT region offset"));
         }
-        if let Some(tag) = properties {
-            if xml::attribute(tag, p, Ns::Fo, "min-height").is_none() {
-                let new = rewrite_tag(tag, p, &[(Ns::Fo, "min-height", Some("24pt".into()))]);
-                replace(source, edits, tag, new, None);
-            }
+        // Writer gives an unspecified region 0.5 cm (283 twips).
+        let old = properties.and_then(|tag| xml::attribute(tag, p, Ns::Fo, "min-height"));
+        let height = old.as_deref().map(twips).transpose()?.unwrap_or(283.);
+        let new = twips(distance)?;
+        // Writer starts a page with 2 cm margins when no side or shorthand is present.
+        let previous = page
+            .get(side)
+            .as_deref()
+            .map(twips)
+            .transpose()?
+            .unwrap_or(1134.);
+        let remaining = height + previous - new;
+        let adjusted = if height < 0. {
+            remaining
         } else {
-            let prop = format!(r#"<{s}:header-footer-properties {f}:min-height="24pt"/>"#);
+            remaining.max(0.)
+        };
+        if old.is_some() && height == adjusted {
+            continue;
+        }
+        let value = format!("{}pt", adjusted / 20.);
+        if let Some(tag) = properties {
+            let new = rewrite_tag(tag, p, &[(Ns::Fo, "min-height", Some(value))]);
+            replace(source, edits, tag, new, None);
+        } else {
+            let prop = format!(r#"<{s}:header-footer-properties {f}:min-height="{value}"/>"#);
             if let Some(tag) = style {
                 replace(source, edits, tag, tag.to_owned(), Some(prop));
             } else {
@@ -62,4 +82,18 @@ pub(super) fn update(
         });
     }
     Ok(insert)
+}
+
+fn twips(raw: &str) -> Result<f64> {
+    use litchi_odf_common::value::{LengthUnit, parse_length};
+    let length = parse_length(raw)?;
+    let n = if length.unit() == LengthUnit::Pixel {
+        length.value() * 15.
+    } else {
+        length.to_inches()?.value() * 1440.
+    };
+    if n.abs() > i32::MAX as f64 {
+        return Err(invalid("ODT region distance is out of range"));
+    }
+    Ok(n.round())
 }

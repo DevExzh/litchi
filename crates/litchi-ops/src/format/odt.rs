@@ -653,6 +653,7 @@ impl Odt {
             target,
             props,
             &crate::transaction::SemanticLimits::default(),
+            false,
         )
         .map_err(|error| self.retag(error))
     }
@@ -663,8 +664,10 @@ impl Odt {
         target: crate::TargetArg<'p>,
         props: impl crate::IntoProps<'v>,
         limits: &crate::transaction::SemanticLimits,
+        replay: bool,
     ) -> Result<write::Commit> {
-        write::set_with_limits(self, target, props, limits).map_err(|error| self.retag(error))
+        write::set_with_limits(self, target, props, limits, replay)
+            .map_err(|error| self.retag(error))
     }
 
     /// Add one element with the default unified limits.

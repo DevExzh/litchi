@@ -23,6 +23,7 @@ pub(super) fn set(
     kind: Kind,
     props: &Props<'_>,
     limits: &SemanticLimits,
+    replay: bool,
 ) -> Result<Commit> {
     if props.is_empty() {
         return Err(refusal(
@@ -32,7 +33,7 @@ pub(super) fn set(
     }
     bound(LimitKind::Operations, props.len(), limits.max_operations())?;
     let mut page = super::page::Page::default();
-    let mut defaults = super::defaults::Assignments::default();
+    let mut defaults = super::defaults::Assignments::new(replay);
     let has = |table: &[crate::node::spec::PropSpec]| {
         kind == Kind::Document
             && props.iter().any(|(k, _)| {

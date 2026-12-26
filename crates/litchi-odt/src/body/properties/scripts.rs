@@ -103,35 +103,49 @@ impl<'a> TextProperties<'a> {
         fields.push((slot, store(raw)));
     }
 
+    /// Slots with literal families or no local setting have no face to look up.
+    pub(crate) fn resolved_faces(&self) -> [bool; 3] {
+        [
+            self.fields[6].is_none(),
+            self.raw(0).is_none(),
+            self.raw(2).is_none(),
+        ]
+    }
+
     /// Resolve the font-face identifier to its family before exposing a
     /// default as a font assignment on a document with a different catalog.
     pub(crate) fn resolve_default_face(
         &mut self,
         tag: &str,
+        catalog: &str,
         p: &xml::Prefixes,
         resolved: &mut [bool; 3],
     ) {
-        let Some(id) = xml::attribute(tag, p, Ns::Style, "name") else {
+        let Some(id) = xml::face_name(tag, catalog, p) else {
             return;
         };
         if ![self.fields[6].as_deref(), self.raw(0), self.raw(2)].contains(&Some(id.as_ref())) {
             return;
         }
-        let Some(raw) = xml::font_family(tag, p) else {
+        let Some(raw) = xml::font_family(tag, catalog, p) else {
             return;
         };
         let family = unquote(&raw);
-        if family.is_empty() || family == id {
+        if family.is_empty() {
             return;
         }
         if !resolved[0] && self.fields[6].as_deref() == Some(id.as_ref()) {
             resolved[0] = true;
-            self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+            if family != id {
+                self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+            }
         }
         for (slot, name) in self.extra.to_mut() {
             if matches!(*slot, 0 | 2) && !resolved[1 + *slot / 2] && &**name == id.as_ref() {
                 resolved[1 + *slot / 2] = true;
-                *name = Field::Shared(family.into());
+                if family != id {
+                    *name = Field::Shared(family.into());
+                }
             }
         }
     }
@@ -147,6 +161,22 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub fn script_fonts(&self) -> [Option<&str>; 2] {
         [0, 2].map(|i| self.raw(i).or_else(|| self.raw(i + 1).map(unquote)))
+    }
+
+    /// Explicit Western, Asian and complex-script values for default style replay.
+    #[doc(hidden)]
+    pub fn default_slots(&self, group: usize) -> [&str; 3] {
+        let (western, asian, complex) = match group {
+            0 => (4, 10, 6),
+            1 => (0, 8, 4),
+            _ => (1, 9, 5),
+        };
+        [
+            self.fields[western].as_deref(),
+            self.raw(asian),
+            self.raw(complex),
+        ]
+        .map(Option::unwrap_or_default)
     }
 
     /// Western, Asian or complex script language, in that order.

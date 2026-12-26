@@ -20,6 +20,7 @@ impl BodyEdits {
         update.paragraph.validate()?;
         let mut paragraph = update.paragraph.attributes();
         let mut text_attrs = update.text.attributes();
+        text_attrs.extend_from_slice(&update.slots);
         let mut declarations = String::new();
         if !self.styles.shared
             && let Some(scripts) = &update.text.scripts
@@ -37,7 +38,14 @@ impl BodyEdits {
                 {
                     String::clone(id)
                 } else {
-                    face(body.styles, root, index, font, &mut declarations)?
+                    face(
+                        body.styles,
+                        root,
+                        index,
+                        font,
+                        previous.as_ref().map(|(_, id)| id.as_str()),
+                        &mut declarations,
+                    )?
                 };
                 previous = Some((font.as_str(), id.clone()));
                 text_attrs.push((Ns::Style, key, id));
@@ -160,20 +168,16 @@ fn face(
     p: &super::Prefixes,
     index: &crate::metadata::defaults::Index,
     font: &str,
+    reserved: Option<&str>,
     insert: &mut String,
 ) -> Result<String> {
-    use super::xml::attribute;
+    let catalog = index
+        .declarations
+        .map(|at| opening(xml, at))
+        .transpose()?
+        .unwrap_or_default();
     let mut suffix = 0;
-    for &at in &index.faces {
-        let tag = opening(xml, at as usize)?;
-        let Some(id) = attribute(tag, p, Ns::Style, "name") else {
-            continue;
-        };
-        if let Some(family) = super::xml::font_family(tag, p)
-            && super::super::properties::scripts::unquote(&family) == font
-        {
-            return Ok(id.into_owned());
-        }
+    let mut reserve = |id: &str| {
         if id == font {
             suffix = suffix.max(1);
         } else if let Some(n) = id
@@ -183,6 +187,26 @@ fn face(
         {
             suffix = suffix.max(u64::from(n) + 1);
         }
+    };
+    if let Some(id) = reserved {
+        reserve(id);
+    }
+    let mut found = None;
+    index.visit_faces(xml, &mut |tag, catalog| {
+        let Some(id) = super::xml::face_name(tag, catalog, p) else {
+            return true;
+        };
+        if let Some(family) = super::xml::font_family(tag, catalog, p)
+            && super::super::properties::scripts::unquote(&family) == font
+        {
+            found = Some(id.into_owned());
+            return false;
+        }
+        reserve(&id);
+        true
+    });
+    if let Some(id) = found {
+        return Ok(id);
     }
     let id = if suffix == 0 {
         font.to_owned()
@@ -191,7 +215,7 @@ fn face(
     };
     p.tag(insert, "<", Ns::Style, "font-face", "");
     for ns in [Ns::Style, Ns::Svg] {
-        if !p.is_bound(ns) {
+        if !super::xml::face_binding(&format!("{}:", p.prefix(ns)), "", catalog, p, ns) {
             insert.push_str(&format!(r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri()));
         }
     }
