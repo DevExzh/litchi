@@ -150,3 +150,43 @@ fn the_formula_of_a_validation_has_semicolons_between_arguments() {
         .must();
     assert_eq!(set.to_bytes().must(), added.file.to_bytes().must());
 }
+
+#[test]
+fn cell_conditions_have_a_standard_map_and_a_calc_rule() {
+    let file = super::workbook();
+    let added = file
+        .add(
+            "/Sheet1/A1:A2",
+            NewNode::wire("cf")
+                .prop(Key::wire("type"), "cellIs")
+                .prop(Key::wire("operator"), "greaterThan")
+                .prop(Key::wire("value"), "1")
+                .prop(Key::wire("fill"), "#FFFF00"),
+        )
+        .must();
+    let xml = part(&added.file, "content.xml");
+    assert_eq!(xml.matches("<style:map ").count(), 1);
+    assert!(xml.contains(r#"style:condition="of:cell-content()&gt;1""#));
+    assert!(xml.contains(r#"calcext:value="&gt;1""#));
+    assert_eq!(xml.matches(r#"table:style-name="Litchi_Map_"#).count(), 2);
+    assert_eq!(added.file.query("cf").must().count(), 1);
+    let set = props! {Key::wire("value")=>"2",Key::wire("ref")=>"A2:A3"};
+    let changed = added.file.set("/Sheet1/cf[1]", set.clone()).must();
+    let xml = part(&changed, "content.xml");
+    assert_eq!(xml.matches("<style:map ").count(), 1);
+    assert!(xml.contains(r#"style:condition="of:cell-content()&gt;2""#));
+    assert!(
+        !xml.split_once("</table:table-row>")
+            .unwrap()
+            .0
+            .contains(r#"table:style-name="Litchi_Map_"#)
+    );
+    assert_eq!(
+        changed.to_bytes().must(),
+        changed.set("/Sheet1/cf[1]", set).must().to_bytes().must()
+    );
+    let removed = changed.remove("/Sheet1/cf[1]").must();
+    let xml = part(&removed, "content.xml");
+    assert!(!xml.contains("Litchi_Map_"));
+    assert!(!xml.contains("<style:map"));
+}
