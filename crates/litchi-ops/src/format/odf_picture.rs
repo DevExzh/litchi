@@ -54,6 +54,7 @@ pub(crate) fn dimensions(bytes: &[u8]) -> Result<[u32; 2]> {
     Ok(size)
 }
 
+#[inline(never)]
 pub(super) fn natural(bytes: &[u8], [w, h]: [u32; 2]) -> [i64; 2] {
     let (x, y) = png_dpi(bytes)
         .or_else(|| jpeg_dpi(bytes))
@@ -110,6 +111,7 @@ mod placement {
         ((degrees.rem_euclid(360.) * 60_000.0).round() / 60_000.0).rem_euclid(360.0)
     }
 
+    #[inline(never)]
     pub(crate) fn read_transform(
         [x, y, w, h]: [f64; 4],
         transform: Option<&str>,
@@ -149,6 +151,7 @@ mod placement {
             .unwrap_or_else(|| nearest(360.0)) as i64
     }
 
+    #[inline(never)]
     pub(crate) fn transform([x, y, w, h]: [f64; 4], degrees: f64, other: bool) -> String {
         let clockwise = degrees.to_radians();
         let corner = turn([w / 2.0, h / 2.0], clockwise);
@@ -167,6 +170,7 @@ mod placement {
 
     // Read a producer rectangle once for all five properties. ODF 1.2 and
     // later use commas. Older producers also wrote space-separated lengths.
+    #[inline(never)]
     pub(crate) fn rectangle(raw: &str) -> Option<[&str; 4]> {
         if raw == "auto" {
             return Some(["auto"; 4]);

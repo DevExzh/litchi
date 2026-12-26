@@ -123,6 +123,7 @@ pub(in crate::advanced) fn grid_object(s: &Span) -> bool {
 
 /// A frame belongs to its primary content, never to an object's preview.
 /// Image alternatives and auxiliary markup belong to the same picture.
+#[inline(never)]
 pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
     let mut image = false;
     for (_, child) in descendants(spans, index).filter(|(_, s)| s.parent == Some(index)) {
@@ -418,6 +419,7 @@ type Property = (String, Option<String>);
 
 // Calc measures a rotated two-cell frame from the translated corner
 // to the end marker. Move both by the same delta, keeping any inset.
+#[inline(never)]
 fn turn_offsets(xml: &str, span: &Span, value: &str, changes: &mut Vec<Property>) -> Result<()> {
     use litchi_odf_common::drawing::transform::Motion;
     let offset = |s: &str| Motion::parse(s, super::length_cm).map(|m| m.offset);
@@ -753,8 +755,8 @@ pub(super) fn replace(
     litchi_odf_common::package::edit::prune_pictures(bytes, old.as_slice())
 }
 
-/// Splitting a repeated row or cell can duplicate earlier physical frames.
-/// Only in this case look up the unique new name after the splice.
+/// A split can change the position of the new drawing relative to earlier
+/// objects in the run. Resolve its unique name after the splice.
 pub(super) fn inserted(bytes: &[u8], sheet: &str, kind: DrawingKind, name: &str) -> Result<usize> {
     let (xml, spans) = content(bytes)?;
     for (i, at) in drawing_spans(&xml, &spans, sheet, kind)?

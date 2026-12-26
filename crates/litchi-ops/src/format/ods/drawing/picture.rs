@@ -8,7 +8,11 @@ use crate::{
 };
 use litchi_ods::advanced::sheet_features::Drawing;
 use std::sync::{Arc, OnceLock};
-type Extent = Arc<OnceLock<Option<[i64; 2]>>>;
+#[derive(Default)]
+struct Clipped {
+    size: OnceLock<Option<[i64; 2]>>,
+    edges: OnceLock<Option<[f64; 4]>>,
+}
 
 const EMU: f64 = 360_000.;
 
@@ -16,7 +20,7 @@ const EMU: f64 = 360_000.;
 pub(crate) struct Image {
     pub size: Option<i64>,
     pub rotation: Option<f64>,
-    extent: Option<Extent>,
+    extent: Option<Arc<Clipped>>,
 }
 
 pub(in crate::format::ods) fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
@@ -30,8 +34,9 @@ pub(in crate::format::ods) fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
 #[derive(Default)]
 pub(in crate::format::ods) struct Source {
     path: String,
+    clip: String,
     size: Option<i64>,
-    extent: Option<Extent>,
+    extent: Option<Arc<Clipped>>,
 }
 
 impl Image {
@@ -63,7 +68,11 @@ impl Image {
             source.extent = None;
         }
         image.size = source.size;
-        if get(A::Clip).is_some() {
+        if let Some(clip) = get(A::Clip) {
+            if source.clip != clip {
+                clip.clone_into(&mut source.clip);
+                source.extent = None;
+            }
             image.extent = Some(Arc::clone(
                 source.extent.get_or_insert_with(Default::default),
             ));
@@ -71,6 +80,7 @@ impl Image {
         image
     }
 
+    #[inline(never)]
     pub(in crate::format::ods) fn crop(
         &self,
         file: &Ods,
@@ -78,13 +88,15 @@ impl Image {
         attrs: &Format,
     ) -> Option<[f64; 4]> {
         let cache = self.extent.as_ref()?;
-        let raw = &attrs.iter().find(|p| p.0 == A::Clip)?.1;
-        let edges = odf_picture::rectangle(raw)?;
-        let size = (*cache.get_or_init(|| source_extent(file, drawing)))?;
-        Some(std::array::from_fn(|i| {
-            let emu = odf_picture::emu(edges[i]).unwrap_or_default();
-            (emu * 100_000. / size[i % 2] as f64).round() / 1000.
-        }))
+        *cache.edges.get_or_init(|| {
+            let raw = &attrs.iter().find(|p| p.0 == A::Clip)?.1;
+            let edges = odf_picture::rectangle(raw)?;
+            let size = (*cache.size.get_or_init(|| source_extent(file, drawing)))?;
+            Some(std::array::from_fn(|i| {
+                let emu = odf_picture::emu(edges[i]).unwrap_or_default();
+                (emu * 100_000. / size[i % 2] as f64).round() / 1000.
+            }))
+        })
     }
 }
 
@@ -177,6 +189,7 @@ impl Effects {
         Ok(())
     }
 
+    #[inline(never)]
     pub(in crate::format::ods) fn apply(
         self,
         format: &mut Format,
@@ -271,7 +284,7 @@ impl Effects {
             extent(new.as_bytes())
         } else if self.crop_key.is_some() {
             if let Some(cache) = &image.extent {
-                *cache.get_or_init(|| source_extent(file, drawing))
+                *cache.size.get_or_init(|| source_extent(file, drawing))
             } else {
                 source_extent(file, drawing)
             }
