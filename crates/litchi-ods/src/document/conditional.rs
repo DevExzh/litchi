@@ -18,6 +18,28 @@ impl Edit {
         )
     }
 
+    /// Append consecutive conditional formats that share one differential
+    /// style and return the position of the first one.
+    ///
+    /// # Errors
+    /// Returns an error for missing sheets, empty lists or invalid rules.
+    pub fn add_sheet_formats(
+        &mut self,
+        sheet: &str,
+        formats: &[crate::model::conditional_format::Format],
+        style: &crate::advanced::sheet_features::FormatStyle,
+    ) -> super::FamilyResult<usize> {
+        let (bytes, position) = crate::advanced::sheet_features::add_format(
+            &self.rule_source(sheet, None)?,
+            sheet,
+            formats,
+            style,
+            self.before.limits.package_bytes,
+        )?;
+        self.stage_feature("conditional-format.add", sheet, bytes)?;
+        Ok(position)
+    }
+
     /// Reconcile contradictory cell maps even when a rule assignment
     /// matches the value of the Calc rule.
     ///
@@ -41,6 +63,9 @@ impl Edit {
     }
 
     pub(super) fn project_rules(&mut self) -> CoreResult<()> {
+        if self.same_assignments && self.steps.len() == 1 && self.steps[0].op == "worksheet.edit" {
+            return Ok(());
+        }
         // Only a standalone replacement or removal has already published
         // all its maps. A later edit can invalidate any staged projection.
         if let [step] = self.steps.as_slice()
@@ -90,4 +115,25 @@ impl Edit {
         }
         Ok(())
     }
+}
+
+// Value-only worksheet edits already have both semantic grids in memory.
+// If every assignment and coordinate is unchanged, the projected map lists
+// are invariant. Even one new cell or changed default invalidates this test.
+pub(super) fn same_assignments(before: &[crate::Sheet], after: &[crate::Sheet]) -> bool {
+    before.len() == after.len()
+        && before.iter().zip(after).all(|(a, b)| {
+            a.name == b.name
+                && a.rows.len() == b.rows.len()
+                && a.rows.iter().zip(&b.rows).all(|(a, b)| {
+                    a.repeat() == b.repeat()
+                        && a.default_cell_style_name == b.default_cell_style_name
+                        && a.cells.len() == b.cells.len()
+                        && a.cells.iter().zip(&b.cells).all(|(a, b)| {
+                            a.repeat() == b.repeat()
+                                && a.merge == b.merge
+                                && a.style_name == b.style_name
+                        })
+                })
+        })
 }

@@ -1024,6 +1024,7 @@ impl Package {
             before,
             steps: Vec::new(),
             calc_only: false,
+            same_assignments: false,
             spliced_parts: BTreeSet::new(),
         })
     }
@@ -1227,6 +1228,7 @@ pub struct Edit {
     package: Arc<Archive>,
     steps: Vec<Step>,
     calc_only: bool,
+    same_assignments: bool,
     spliced_parts: BTreeSet<String>,
 }
 
@@ -1264,6 +1266,13 @@ impl Edit {
             }
             let provenance_spliced = commit.content_provenance_spliced();
             let target = commit.into_snapshot();
+            self.same_assignments = self.steps.is_empty()
+                && self
+                    .before
+                    .workbook
+                    .get()
+                    .is_some_and(|w| w.layout_index().has_rules())
+                && conditional::same_assignments(snapshot.sheets(), target.sheets());
             let package = target.package_owner();
             Ok(Some((
                 package,
@@ -2361,15 +2370,7 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<usize> {
-        let (bytes, position) = crate::advanced::sheet_features::add_format(
-            &self.rule_source(sheet, None)?,
-            sheet,
-            format,
-            style,
-            self.before.limits.package_bytes,
-        )?;
-        self.stage_feature("conditional-format.add", sheet, bytes)?;
-        Ok(position)
+        self.add_sheet_formats(sheet, std::slice::from_ref(format), style)
     }
 
     /// Replace the conditional format at `index` of a sheet.

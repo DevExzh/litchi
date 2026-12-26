@@ -203,9 +203,15 @@ fn walk(
         rows.pop();
     }
     let mut breaks = Vec::new();
-    for &((top, _, bottom, _), _) in &rules.ranges {
+    // Update the priority-ordered active list only at range edges.
+    let mut events = Vec::with_capacity(2 * rules.ranges.len());
+    for (i, &((top, _, bottom, _), _)) in rules.ranges.iter().enumerate() {
         breaks.extend([top, bottom + 1]);
+        events.extend([(top, i), (bottom + 1, i)]);
     }
+    events.sort_unstable();
+    let mut event = 0;
+    let mut active = Vec::new();
     cuts(&rows, &mut breaks);
     let mut defaults: Vec<(u32, u32, String)> = Vec::new();
     for c in column_runs(xml, spans, table)? {
@@ -244,12 +250,21 @@ fn walk(
             cells.pop();
         }
         let mut boundaries = Vec::new();
-        let mut active = Vec::new();
-        for &((a, b, c, d), i) in &rules.ranges {
-            if a <= first && first <= c {
-                boundaries.extend([b, d + 1]);
-                active.push((b, d, i));
+        while let Some(&(at, idx)) = events.get(event)
+            && at == first
+        {
+            let ((top, left, _, right), rule) = rules.ranges[idx];
+            let interval = (left, right, rule);
+            let k = active.partition_point(|&(l, r, i)| (i, l, r) < (rule, left, right));
+            if top == first {
+                active.insert(k, interval);
+            } else {
+                active.remove(k);
             }
+            event += 1;
+        }
+        for &(left, right, _) in &active {
+            boundaries.extend([left, right + 1]);
         }
         cuts(&cells, &mut boundaries);
         let last = boundaries.last().copied().unwrap_or_default();

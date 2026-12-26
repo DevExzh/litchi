@@ -1,5 +1,4 @@
-//! Coalesce ordered, bare row insertions on one worksheet. A layout
-//! assignment or an anchor path still goes through ordinary add admission.
+//! Coalesce row insertions and conditional formats on one worksheet.
 
 use super::{
     Applied, BatchItem, BatchMode, Edit, ItemResult, NewNode, PathArg, Placement, Position, Result,
@@ -31,6 +30,28 @@ pub(super) fn group(
     options: &super::Options,
     results: &mut Vec<ItemResult>,
 ) -> Result<bool> {
+    if let Some(sheet) = condition(item)
+        && let Some((i, next)) = items.peek()
+        && *i < options.edit.semantic_limits_value().max_operations()
+        && condition(next) == Some(sheet)
+        && let Ok(parent) = PathArg::parse(sheet)
+    {
+        let limits = options.edit.semantic_limits_value();
+        edit.flush_pending()?;
+        let mut group = vec![item.clone()];
+        while group.len() < 4096
+            && group.len() < limits.max_staged_bytes() / size_of::<BatchItem<'_>>()
+            && let Some((_, next)) =
+                items.next_if(|(i, n)| *i < limits.max_operations() && condition(n) == Some(sheet))
+        {
+            group.push(next);
+        }
+        results
+            .try_reserve(group.len())
+            .map_err(|source| TransactionError::Allocation { source })?;
+        conditions(edit, &parent, &group, options, results)?;
+        return Ok(true);
+    }
     let Some((parent, at)) = candidate(item) else {
         return Ok(false);
     };
@@ -78,7 +99,7 @@ fn apply(
         })
     };
     if positions.len() > 1 {
-        if let Ok((paths, true)) = edit.isolated(|e| e.insert_ods_rows(parent, positions)) {
+        if let Ok((paths, true)) = edit.isolated(|e| e.insert_ods(parent, positions, &[])) {
             results.extend(paths.into_iter().map(outcome));
             return Ok(());
         }
@@ -96,6 +117,59 @@ fn apply(
             results.push(ItemResult::Failed(e.with_item(results.len())))
         },
         Err(e) => return Err(e.with_item(results.len())),
+    }
+    Ok(())
+}
+
+fn condition<'a>(item: &'a BatchItem<'_>) -> Option<&'a str> {
+    let kind = item.kind.as_deref()?;
+    (Verb::of(item) == Verb::Add
+        && ["cellIs", "cf", "formula"]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(kind))
+        && item.props.is_some()
+        && fields(item, &["parent", "type", "props"]).is_ok())
+    .then_some(item.parent.as_deref()?)
+}
+
+#[cold]
+fn conditions(
+    edit: &mut Edit,
+    parent: &PathArg<'_>,
+    items: &[BatchItem<'_>],
+    options: &super::Options,
+    results: &mut Vec<ItemResult>,
+) -> Result<()> {
+    if items.len() > 1 {
+        if let Ok((paths, true)) = edit.isolated(|e| e.insert_ods(parent, &[], items)) {
+            results.extend(paths.into_iter().map(|path| {
+                ItemResult::Applied(Applied {
+                    changed: true,
+                    path: Some(Box::new(path)),
+                    warnings: Box::default(),
+                    found: 0,
+                })
+            }));
+            return Ok(());
+        }
+        let (left, right) = items.split_at(items.len() / 2);
+        conditions(edit, parent, left, options, results)?;
+        return conditions(edit, parent, right, options, results);
+    }
+    let index = results.len();
+    match super::apply_item(
+        Some(litchi_core::FileFormat::Ods),
+        edit,
+        Verb::Add,
+        &items[0],
+        options.unsupported,
+        index,
+    ) {
+        Ok(applied) => results.push(ItemResult::Applied(applied)),
+        Err(e) if options.mode == BatchMode::BestEffort && !fatal(&e) => {
+            results.push(ItemResult::Failed(e.with_item(index)))
+        },
+        Err(e) => return Err(e.with_item(index)),
     }
     Ok(())
 }

@@ -1351,14 +1351,20 @@ fn format_spans(
 pub(crate) fn add_format(
     source: &[u8],
     sheet: &str,
-    format: &Format,
+    added: &[Format],
     style: &FormatStyle,
     max_output: usize,
 ) -> Result<(Vec<u8>, usize)> {
-    let (source, style_name) = put_format_style(source, format, style, max_output)?;
+    let first = added
+        .first()
+        .ok_or_else(|| invalid_error("empty conditional format list"))?;
+    let (source, style_name) = put_format_style(source, first, style, max_output)?;
     let (xml, spans) = content(&source)?;
     let (table, container, formats) = format_spans(&xml, &spans, sheet)?;
-    let markup = cf::styled_markup(format, &style_name)?;
+    let mut markup = String::new();
+    for format in added {
+        markup.push_str(&cf::styled_markup(format, &style_name)?);
+    }
     let edit = insert_formats(&xml, &spans, table, container, markup, max_output)?;
     Ok((
         splice_part(&source, "content.xml", vec![edit], max_output)?,

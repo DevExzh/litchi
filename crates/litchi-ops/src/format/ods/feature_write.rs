@@ -1465,6 +1465,25 @@ fn add_cf(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
+    let name = sheet_name(file, parent.sheet)?;
+    let (format, style) = new_cf(&name, parent.reference, implied, props)?;
+    let mut index = 0;
+    let commit = publish(file, limits, |edit| {
+        index = edit
+            .add_sheet_format(&name, &format, &style)
+            .map_err(native)?;
+        Ok(())
+    })?;
+    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+}
+
+#[cold]
+pub(super) fn new_cf(
+    name: &str,
+    reference: Option<Rect>,
+    implied: Option<&'static str>,
+    props: &Props<'_>,
+) -> Result<(cf::Format, FormatStyle)> {
     let mut request = cf_request(Operation::Add, props)?;
     let kind = match (
         request.kind.take(),
@@ -1481,7 +1500,7 @@ fn add_cf(
     };
     let ranges = match request.ranges.take() {
         Some(ranges) => ranges,
-        None => vec![parent.reference.unwrap_or((0, 0, 9, 0))],
+        None => vec![reference.unwrap_or((0, 0, 9, 0))],
     };
     let mut state = CfState::fresh(&kind);
     state.apply(&request, true)?;
@@ -1491,16 +1510,7 @@ fn add_cf(
             "a color scale, data bar or icon set takes no formatting",
         ));
     }
-    let name = sheet_name(file, parent.sheet)?;
-    let format = state.format(&name, &ranges)?;
-    let mut index = 0;
-    let commit = publish(file, limits, |edit| {
-        index = edit
-            .add_sheet_format(&name, &format, &request.style)
-            .map_err(native)?;
-        Ok(())
-    })?;
-    Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+    Ok((state.format(name, &ranges)?, request.style))
 }
 
 #[cold]

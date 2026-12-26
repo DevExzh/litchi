@@ -644,3 +644,53 @@ fn cumulative_map_budget_leaves_room_for_ordinary_cells() {
     assert_eq!(edited.query("cf").must().count(), 3);
     assert_eq!(prop(&edited, "/Sheet1/F1", "value").as_deref(), Some("7"));
 }
+
+#[test]
+fn compatible_comparisons_share_one_projection_but_keep_item_paths() {
+    use litchi_ops::{BatchItem, BatchMode, ItemResult, Props};
+    let file = workbook();
+    let mut items = Vec::new();
+    for i in 1..=32 {
+        let mut item = BatchItem::new("add");
+        item.parent = Some("/Sheet1".into());
+        item.kind = Some("cellIs".into());
+        item.props=Some(Props::from_props(props!{Key::wire("ref")=>format!("A{i}"),Key::wire("value")=>i.to_string(),Key::wire("fill")=>"#ffee00"}).must());
+        items.push(item);
+    }
+    let published = file.batch(&items, BatchMode::Atomic).must();
+    assert_eq!(published.diagnostics().commits(), 1);
+    assert_eq!(published.diagnostics().operations(), items.len());
+    assert_eq!(published.file().query("cf").must().count(), items.len());
+    assert_eq!(
+        xml(published.file()).matches("<style:map ").count(),
+        items.len()
+    );
+    for (i, result) in published.value().iter().enumerate() {
+        let ItemResult::Applied(applied) = result else {
+            panic!("comparison failed")
+        };
+        assert_eq!(
+            applied.path.as_ref().unwrap().to_string(),
+            format!("/sheet[1]/cf[{}]", i + 1)
+        );
+    }
+    items[17].props = Some(
+        Props::from_props(props! {Key::wire("ref")=>"bad-address",Key::wire("value")=>"3"}).must(),
+    );
+    assert_eq!(
+        file.batch(&items, BatchMode::Atomic).err().unwrap().item(),
+        Some(17)
+    );
+    let best = file.batch(&items, BatchMode::BestEffort).must();
+    assert_eq!(best.file().query("cf").must().count(), 31);
+    assert!(matches!(best.value()[17], ItemResult::Failed(_)));
+    assert_eq!(
+        best.patch()
+            .inverse()
+            .apply(best.file())
+            .must()
+            .to_bytes()
+            .must(),
+        file.to_bytes().must()
+    );
+}
