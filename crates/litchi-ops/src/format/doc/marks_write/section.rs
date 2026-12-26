@@ -37,6 +37,13 @@ static ADD_ALIASES: &[(&str, usize)] = &[
     ("endnotePr.position", 42),
 ];
 
+pub(crate) fn section_name(name: &str) -> bool {
+    super::super::spec::SPEC.elements[super::Kind::Section as usize]
+        .aliases
+        .iter()
+        .any(|alias| name.eq_ignore_ascii_case(alias))
+}
+
 pub(super) fn add(
     doc: &super::Doc,
     node: &super::NewNode<'_>,

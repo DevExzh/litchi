@@ -5,7 +5,7 @@ use litchi_core::FileFormat;
 use litchi_ops::{
     BatchMode, File, ItemResult, Props,
     batch::{Options, SourceLimits, Unsupported, from_bytes},
-    create,
+    create, open_bytes,
 };
 
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
@@ -62,4 +62,61 @@ fn section_add_clears_inherited_vertical_alignment_in_either_order() {
             }
         }
     }
+}
+fn paths(file: &File, query: &str) -> Vec<String> {
+    file.query(query)
+        .unwrap()
+        .map(|n| n.unwrap().view().path().to_string())
+        .collect()
+}
+
+#[test]
+fn section_queries_scope_the_final_layout_without_duplicate_matches() {
+    let file = open_bytes(
+        include_bytes!("../../../test-data/poi/test-data/document/Bug53453Section.doc").to_vec(),
+    )
+    .unwrap();
+    let body = "/body/section[1]";
+    assert_eq!(paths(&file, "section"), ["/section[1]", "/section[2]"]);
+    assert_eq!(
+        paths(&file, "section, body > section"),
+        ["/section[1]", "/section[2]"]
+    );
+    for query in [
+        "body > section",
+        "body section",
+        "body > section[columns=3]",
+        "/body/sectPr[1]",
+        body,
+    ] {
+        assert_eq!(paths(&file, query), [body], "{query}");
+    }
+    assert_eq!(file.get(body).unwrap().view().path().to_string(), body);
+    for alias in ["/body/sectPr[1]", "/body/sectionbreak[1]"] {
+        let updated = file
+            .set(alias, Props::from_wire([("marginLeft", "61pt")]))
+            .unwrap();
+        assert_eq!(
+            prop(&updated, "/section[2]", "marginLeft").as_deref(),
+            Some("61pt")
+        );
+    }
+    let changed = file
+        .set(
+            body,
+            Props::from_wire([("pgBorders.left", "double;12;FF0000;8")]),
+        )
+        .unwrap();
+    assert_eq!(
+        prop(&changed, body, "pgBorders.left").as_deref(),
+        Some("double;12;FF0000;8")
+    );
+    assert_eq!(
+        prop(&changed, "/section[2]", "pgBorders.left"),
+        prop(&changed, body, "pgBorders.left")
+    );
+    assert_eq!(
+        prop(&changed, "/section[1]", "pgBorders.left"),
+        prop(&file, "/section[1]", "pgBorders.left")
+    );
 }
