@@ -122,22 +122,10 @@ impl Node<'_> {
 
 const DUMP: u8 = 1 << 7;
 
-// Character and line units supersede the twip fallbacks. Separate ASCII
-// and high ANSI font slots already cover the Latin alias on replay.
-pub(super) fn alternate(p: &ParagraphProperties, index: usize, mask: Option<u8>) -> bool {
-    if mask.unwrap_or_default() & DUMP == 0 {
-        return false;
-    }
-    match index {
-        2 => p.space_before_lines.is_some(),
-        3 => p.space_after_lines.is_some(),
-        4 => p.indent_left_chars.is_some(),
-        5 => p.indent_right_chars.is_some(),
-        6 => p.indent_first_line_chars.is_some(),
-        23 => p.line_spacing == Some(0),
-        97 => true,
-        _ => false,
-    }
+// Existing twip values are part of the base replay. Later optional
+// paragraph commands apply their character and line units independently.
+pub(super) fn omit_zero_spacing(p: &ParagraphProperties, mask: Option<u8>) -> bool {
+    mask.unwrap_or_default() & DUMP != 0 && p.line_spacing == Some(0)
 }
 
 const OMIT_TABS: u8 = 1 << 6;

@@ -766,7 +766,7 @@ impl<'a> NodeProps<'a> {
                 use super::parts::{ParagraphKey as K, paragraph_value};
                 let properties = paragraph.properties();
                 match index {
-                    2..=6 | 23 | 97 if paragraph::alternate(properties, index, omit) => None,
+                    23 if paragraph::omit_zero_spacing(properties, omit) => None,
                     1 => Some(Value::Token(spec::alignment_name(
                         properties.alignment_in_text_direction(),
                     ))),

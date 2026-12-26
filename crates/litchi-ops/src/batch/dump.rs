@@ -1435,6 +1435,12 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
     if !out.rtf_tables.pending.is_empty() {
         rtf::order(out, first_item);
     }
+    #[cfg(feature = "doc")]
+    if out.format == FileFormat::Doc {
+        // Identify the blank tail before deferred layout commands move
+        // behind it. Each appended section creates one of those paragraphs.
+        doc::marks::group_trailing_breaks(out);
+    }
     if out.format == FileFormat::Doc
         && out.items[first_item..].iter().any(|item| {
             item.props

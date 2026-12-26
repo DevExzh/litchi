@@ -74,7 +74,8 @@ impl Paragraphs {
             .sum::<usize>();
         // A selector retains both snapshots. Later snapshots include all
         // preceding changes to pieces, formatting pages and the table stream.
-        let growth = self.operations.saturating_mul(256);
+        let tables = out.items.len().saturating_mul(64).saturating_mul(commands);
+        let growth = self.operations.saturating_mul(256).saturating_add(tables);
         let image = history.image.saturating_add(growth);
         let additional = image.saturating_mul(2).saturating_mul(commands);
         if out.items.len().saturating_add(commands) > limits.max_operations()
