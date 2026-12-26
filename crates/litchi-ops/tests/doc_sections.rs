@@ -256,3 +256,98 @@ fn body_section_predicates_do_not_expand_the_wildcard_view() {
     assert_eq!(paths(&doc, query), ["/body"]);
     assert_eq!(paths(&doc, "body > *"), ["/body/p[1]"]);
 }
+
+fn paragraphs(file: &File) -> Vec<String> {
+    file.query("body > p")
+        .unwrap()
+        .map(|n| {
+            n.unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap_or_default()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn section_predicates_select_the_same_text_for_reads_and_edits() {
+    use litchi_ops::{
+        Code, NewNode,
+        query::{Plan, Query},
+    };
+    let mut doc = create(FileFormat::Doc).unwrap();
+    for text in ["Before A", "Before B", "Keep"] {
+        doc = doc
+            .add(
+                "/body",
+                NewNode::wire("p")
+                    .with_props(Props::from_wire([("text", text)]))
+                    .unwrap(),
+            )
+            .unwrap()
+            .file;
+    }
+    for (selector, matches) in [
+        ("/body:not(:has(section)) > p:contains(Before)", 0),
+        ("/body:has(section) > p:contains(Before)", 2),
+        ("/body:has(sectPr) > p:contains(Before A)", 1),
+        ("/body:not(:has(sectionBreak)) > p:contains(Before)", 0),
+        (
+            "/body:has(sectionbreak[columns=1]) > p:contains(Before) > r",
+            2,
+        ),
+        ("/body:not(:not(:has(sectPr))) > p:contains(Before)", 2),
+        (
+            "/body:has(section[columns=2]) > p, body:has(sectPr) > p:contains(Before B)",
+            1,
+        ),
+        (
+            "/body:has(section) > p:contains(Before A), body:not(:has(section)) > p:contains(Before B)",
+            1,
+        ),
+    ] {
+        let plan = Plan::compile(&Query::parse(selector).unwrap(), FileFormat::Doc).unwrap();
+        let selected = paths(&doc, selector);
+        assert_eq!(selected.len(), matches, "{selector}");
+        let mut set = paragraphs(&doc);
+        let mut replace = set.clone();
+        let mut remove = set.clone();
+        for (index, text) in paragraphs(&doc).iter().enumerate().rev() {
+            let path = format!("/body/p[{}]", index + 1);
+            if selected.contains(&path) {
+                remove.remove(index);
+            } else if selected.contains(&format!("{path}/r[1]")) {
+                remove[index].clear();
+            } else {
+                continue;
+            }
+            set[index] = "Changed".to_owned();
+            replace[index] = text.replace("Before", "After");
+        }
+        for (name, result, expected) in [
+            (
+                "set",
+                doc.set(selector, Props::from_wire([("text", "Changed")])),
+                set,
+            ),
+            ("remove", doc.remove(&plan), remove),
+            ("replace", doc.replace(selector, "Before", "After"), replace),
+        ] {
+            if matches == 0 && name != "replace" {
+                assert_eq!(
+                    result.unwrap_err().code(),
+                    Code::ZeroMatches,
+                    "{name} {selector}"
+                );
+            } else {
+                let file = result.unwrap_or_else(|e| panic!("{name} {selector}: {e}"));
+                assert_eq!(paragraphs(&file), expected, "{name} {selector}");
+                if matches == 0 {
+                    assert!(file.to_bytes().unwrap() == doc.to_bytes().unwrap());
+                }
+            }
+        }
+    }
+}

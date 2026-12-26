@@ -67,6 +67,9 @@ pub(crate) trait Inspect<'f>: Navigate<'f> {
     /// format's existing wildcard and implicit selection domains stable.
     const EXPLICIT_ONLY: &'static [Self::Kind] = &[];
 
+    /// Configure selector-dependent traversal for both reads and edits.
+    fn prepare_query(&mut self, _plan: &super::Plan<'_>) {}
+
     /// The element kind of `node`.
     fn kind(&self, node: &Self::Node) -> Self::Kind;
 

@@ -123,12 +123,13 @@ use walk::Walk;
 
 /// Runs `selector` over the document the adapter `nav` reads: the entry
 /// point `File::query` dispatches to.
-pub(crate) fn run<'q, 'f, N>(nav: N, selector: impl IntoQuery<'q>) -> Result<Walk<'q, 'f, N>>
+pub(crate) fn run<'q, 'f, N>(mut nav: N, selector: impl IntoQuery<'q>) -> Result<Walk<'q, 'f, N>>
 where
     N: Inspect<'f>,
     N::Node: Clone,
 {
     let plan = selector.into_query()?.into_plan::<N>()?;
+    nav.prepare_query(&plan);
     Walk::new(nav, plan)
 }
 
