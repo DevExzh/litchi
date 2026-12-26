@@ -107,6 +107,10 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         let mut end = range.start;
         let mut previous = None;
         let mut lines = 0;
+        let last_text = package
+            .text()
+            .get(range.clone())
+            .map_or(range.end, |t| range.start + t.trim_end_matches('\n').len());
         while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
             // Run locations refer to the text before the line breaks are inserted.
             let at_no_lines = at.saturating_sub(lines);
@@ -116,7 +120,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 object,
                 Object::Note(_) | Object::Comment(_) | Object::Break(_)
             ) && at_no_lines > range.start
-                && at + usize::from(line) < range.end
+                && at < last_text
             {
                 while end < at_no_lines {
                     let Some((i, run)) = runs.next() else { break };
@@ -127,7 +131,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
             } else {
                 None
             };
-            let at_end = at + usize::from(line) == range.end;
+            let at_end = at >= last_text;
             let item = if at_no_lines != range.start && !at_end && run.is_none()
                 || out.items.len() >= max
             {
@@ -183,7 +187,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                             push(&mut props, "author", Some(&a.author));
                             push(&mut props, "initials", Some(&a.initials));
                             push(&mut props, "date", a.date.as_deref());
-                            *exact &= a.parent_id.is_none() && a.time.is_none() && a.icon.is_none();
+                            exact &= a.parent_id.is_none() && a.time.is_none() && a.icon.is_none();
                             (ElementKind::Comment, props)
                         }),
                     Object::Note(i) => blank
@@ -335,6 +339,10 @@ fn picture(pic: &Picture<'_>) -> Option<Item> {
 fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<Item> {
     let native = file.package().notes().get(index)?;
     let text = native.content.trim_end_matches('\n');
+    *exact &= text == native.content
+        && native.story_events.is_empty()
+        && native.shapes.is_empty()
+        && native.shape_groups.is_empty();
     if text.is_empty()
         || text
             .chars()
@@ -352,7 +360,15 @@ fn note(file: &Rtf, index: usize, blank: &Package, exact: &mut bool) -> Option<I
             *exact &= runs.all(|run| first.is_some_and(|first| run.same_format(first)));
             let layout = body.paragraphs().next().map(|p| p.format().alignment());
             align = crate::format::rtf::alignment_name(layout.unwrap_or_default());
-            *exact &= story.fields().is_empty() && story.tables().is_empty();
+            *exact &= story.fields().is_empty()
+                && story.tables().is_empty()
+                && story.pictures().is_empty()
+                && story.raw().bookmarks().bookmarks().is_empty()
+                && story.revisions().is_empty()
+                && body.paragraphs().all(|p| {
+                    p.format().style().is_none() && Some(p.format().alignment()) == layout
+                })
+                && litchi_rtf::edit::BreakKind::in_body(&story).is_empty();
         },
         None => *exact = false,
     }

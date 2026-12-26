@@ -4,7 +4,7 @@ use super::Rtf;
 use crate::{Code, Error, Result, new_node::NewNode};
 use litchi_rtf::edit::BreakKind as Kind;
 
-pub(super) const fn name(kind: Kind) -> &'static str {
+pub(crate) const fn name(kind: Kind) -> &'static str {
     match kind {
         Kind::Line => "textWrapping",
         Kind::Page => "page",

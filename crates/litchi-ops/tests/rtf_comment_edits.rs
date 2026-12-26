@@ -6,7 +6,9 @@ use litchi_ops::{BatchMode, File, batch, create, open_bytes};
 
 fn edit(file: &File, commands: &str) -> File {
     let items = batch::from_bytes(commands.as_bytes(), &batch::SourceLimits::default()).unwrap();
-    let result = file.batch(&items, BatchMode::Atomic).unwrap();
+    let result = file
+        .batch(&items, BatchMode::Atomic)
+        .unwrap_or_else(|e| panic!("{commands} {e}"));
     assert_eq!(
         result
             .patch()

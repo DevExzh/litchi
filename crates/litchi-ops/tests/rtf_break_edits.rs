@@ -9,14 +9,19 @@ const PLAIN: &[u8] = br"{\rtf1\ansi\pard One {\b two} three\par\pard Next\par}";
 fn assert_breaks(file: &File) {
     for (i, expected) in ["page", "column", "textWrapping"].iter().enumerate() {
         let path = format!("/body/p[1]/break[{}]", i + 1);
-        let node = file.get(&path).unwrap();
+        let node = file.get(&path).unwrap_or_else(|e| panic!("{path} {e}"));
         let prop = node
             .view()
             .format()
             .unwrap()
             .find(|p| p.key() == "breakType")
             .unwrap();
-        assert_eq!(prop.to_string(), *expected);
+        assert_eq!(
+            prop.to_string(),
+            *expected,
+            "{}",
+            String::from_utf8_lossy(&file.to_bytes().unwrap())
+        );
     }
 }
 

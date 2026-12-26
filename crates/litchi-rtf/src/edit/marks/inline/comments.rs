@@ -239,6 +239,17 @@ impl Edit {
                     });
                 }
             }
+            // A mark and the destinations it delimits disappear together.
+            // Decide whether a delimiter is needed at the first removed byte.
+            edits.sort_by_key(|edit| edit.range.start);
+            edits.dedup_by(|right, left| {
+                if left.range.end == right.range.start {
+                    left.range.end = right.range.end;
+                    true
+                } else {
+                    false
+                }
+            });
             let mut flags = selected.into_iter();
             expected.retain(|_| !flags.next().unwrap_or_default());
         }
