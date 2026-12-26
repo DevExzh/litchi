@@ -5,40 +5,41 @@ use crate::{Key, transaction::SemanticLimits};
 mod blocks;
 pub(super) use blocks::compact;
 
+pub(super) fn cached_type(content: &mut Props<'static>, kind: Option<&str>, text: &str) {
+    let ty = match kind {
+        Some("Date") => "date",
+        Some("Error")
+            if matches!(
+                text,
+                "#NULL!"
+                    | "#DIV/0!"
+                    | "#VALUE!"
+                    | "#REF!"
+                    | "#NAME?"
+                    | "#NUM!"
+                    | "#N/A"
+                    | "#GETTING_DATA"
+            ) =>
+        {
+            "error"
+        },
+        _ => return,
+    };
+    content.push(Key::wire("type"), ty);
+}
+
 /// External links have no relationship in the new package. Keep their
 /// cached scalar, ignoring brackets in strings and structured references.
 pub(super) fn external(out: &mut Out, sheet: usize, text: &str) -> bool {
-    if !text.contains('[') || !text.contains('!') {
-        return false;
+    let external = crate::format::xlsx::write::dump::external_reference(text);
+    if external && out.external_sheet != sheet {
+        out.skip_sheet_format(
+            sheet,
+            "XLSX external formulas, retaining available cached values",
+        );
+        out.external_sheet = sheet;
     }
-    for part in text.split('"').step_by(2) {
-        let mut quoted = false;
-        let mut book = false;
-        for ch in part.chars() {
-            match ch {
-                '\'' => quoted = !quoted,
-                ']' => book = true,
-                '!' if book && !quoted => {
-                    if out.external_sheet != sheet {
-                        out.skip_sheet_format(
-                            sheet,
-                            "XLSX external formulas, retaining available cached values",
-                        );
-                        out.external_sheet = sheet;
-                    }
-                    return true;
-                },
-                ',' | ';' | '(' | ')' | '+' | '-' | '*' | '/' | '&' | '=' | ' ' | '<' | '>'
-                | '^'
-                    if !quoted =>
-                {
-                    book = false
-                },
-                _ => {},
-            }
-        }
-    }
-    false
+    external
 }
 
 #[derive(Default)]

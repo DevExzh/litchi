@@ -405,6 +405,8 @@ fn meta() -> BatchItem<'static> {
 struct Out {
     #[cfg(feature = "xlsx")]
     external_sheet: usize,
+    #[cfg(feature = "xlsx")]
+    omitted_arrays: bool,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -483,6 +485,8 @@ impl Out {
             format,
             #[cfg(feature = "xlsx")]
             external_sheet: 0,
+            #[cfg(feature = "xlsx")]
+            omitted_arrays: false,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -2403,6 +2407,13 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     }
     sheet::rows_and_cells(out, sheet, index, separate)?;
     #[cfg(feature = "xlsx")]
+    if std::mem::take(&mut out.omitted_arrays) {
+        out.skip_sheet_format(
+            index,
+            "XLSX array or data table formulas, retaining available cached values",
+        );
+    }
+    #[cfg(feature = "xlsx")]
     if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
@@ -2490,7 +2501,7 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
         }
         return Ok((kind, formula, props));
     }
-    let (kind, formula) = cell_content(cell)?;
+    let (kind, formula) = cell_content(out, cell)?;
     // The list of the sheet follows its cells, because a merge and content
     // of a cell it covers cannot be one assignment.
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -2519,14 +2530,14 @@ fn cell_properties(out: &mut Out, cell: &Node<'_>, _path: &str) -> Result<CellPr
     Ok((kind, formula, props))
 }
 
-fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
+fn cell_content(_out: &mut Out, cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
     #[cfg(feature = "ods")]
     if let Some(node) = cell.as_ods() {
         return Ok(node.dump_content());
     }
     #[cfg(feature = "xlsx")]
     if let Some(node) = cell.as_xlsx() {
-        return node.dump_content();
+        return node.dump_content(&mut _out.omitted_arrays);
     }
     let mut kind = None;
     let mut formula = None;
@@ -2579,6 +2590,10 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     } else if let Some(runs) = xlsb_runs {
         content.push(crate::Key::wire("runs"), runs);
     } else if !text.is_empty() {
+        #[cfg(feature = "xlsx")]
+        if out.format == FileFormat::Xlsx {
+            xlsx::cached_type(&mut content, kind.as_deref(), &text);
+        }
         #[cfg(feature = "xlsb")]
         if matches!(cell, Node::Xlsb(_)) && kind.as_deref() == Some("Error") {
             content.push(crate::Key::wire("type"), "error");

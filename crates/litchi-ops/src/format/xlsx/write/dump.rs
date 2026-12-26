@@ -18,6 +18,33 @@ pub(crate) fn unknown_cell_key(key: &str) -> Option<Error> {
         .map(|e| e.with_property_wire(key))
 }
 
+/// Ignore quoted text and structured references when checking for a
+/// workbook prefix that has no corresponding external relationship.
+pub(crate) fn external_reference(text: &str) -> bool {
+    if !text.contains('[') || !text.contains('!') {
+        return false;
+    }
+    for part in text.split('"').step_by(2) {
+        let mut quoted = false;
+        let mut book = false;
+        for ch in part.chars() {
+            match ch {
+                '\'' => quoted = !quoted,
+                ']' => book = true,
+                '!' if book && !quoted => return true,
+                ',' | ';' | '(' | ')' | '+' | '-' | '*' | '/' | '&' | '=' | ' ' | '<' | '>'
+                | '^'
+                    if !quoted =>
+                {
+                    book = false
+                },
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
 type Item = BatchItem<'static>;
 
 /// Share the final workbook command whenever one already exists. A

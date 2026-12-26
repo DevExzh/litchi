@@ -478,8 +478,11 @@ into one range command to reduce snapshot size.
 Large XLSX dumps can use batch `import` items with `type` set to `cells`
 and a sheet path. Each property starts with a cell address, such as
 `A1.value`, `A1.font.bold` or `B1.formula`. Keep the assignments for each
-cell together. A block replays as one edit. Formulas that need an external
-workbook replay as their cached values when available, with a warning.
+cell together. A block replays as one edit. A dump warns when it omits
+cell formatting to fit the worksheet XML attribute limit. Array formulas,
+what-if tables and formulas that need an external workbook replay as
+their cached values when available, with a warning. A cell without a
+cached result loses that formula.
 
 Check `dump.warnings()` before replay. If adding settings would exceed
 the default 10,000-item limit or the estimated snapshot budget, the dump

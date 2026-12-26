@@ -71,15 +71,15 @@ impl Node<'_> {
                     Validation::new(Source::Core, ValidationType::None, v.sqref().clone());
                 if props.iter().any(|(k, v)| {
                     matches!(k.as_str(), "formula1" | "formula2")
-                        && v.as_text().is_some_and(|t| {
-                            t.contains('[') && t.contains('!') && !t.starts_with('"')
-                        })
+                        && v.as_text()
+                            .is_some_and(super::super::write::dump::external_reference)
                 }) || apply_validation(&mut new, &props, Operation::Add).is_err()
                 {
                     skipped = true;
                     continue;
                 }
-                skipped |= v.uid().is_some() || new.ime_mode() != v.ime_mode();
+                skipped |=
+                    v.uid().is_some() || new.ime_mode() != v.ime_mode() || new.sqref() != v.sqref();
                 prior.extend(ranges);
                 add(props);
             }

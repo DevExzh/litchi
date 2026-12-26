@@ -266,3 +266,45 @@ fn hidden_local_and_builtin_names_precede_cross_sheet_validation() {
         assert_eq!(dump.items(), replay.file().dump().unwrap().items());
     }
 }
+
+#[test]
+fn arrays_keep_cached_results_and_their_neighbours() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData>
+        <row r="1"><c r="A1"><f t="array" ref="A1:A2">_xlfn.SEQUENCE(2)</f><v>1</v></c>
+        <c r="B1" t="e"><f>[1]Sheet1!A1</f><v>#REF!</v></c>
+        <c r="C1" t="b"><f>[1]Sheet1!A2</f><v>1</v></c>
+        <c r="D1" t="d"><f>[1]Sheet1!A3</f><v>2020-05-12</v></c></row>
+        <row r="2"><c r="A2"><v>2</v></c><c r="B2"><f>SUM(A1:A2)</f><v>3</v></c></row>
+    </sheetData></worksheet>"#
+    );
+    let source = open_bytes_owner(package_with(false, &xml), false);
+    let dump = source.dump().unwrap();
+    let replay = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let xml = String::from_utf8(member(
+        &replay.file().to_bytes().unwrap(),
+        "xl/worksheets/sheet1.xml",
+    ))
+    .unwrap();
+    for text in [
+        "<v>1</v>",
+        "<v>2</v>",
+        "SUM(A1:A2)",
+        r#"t="e""#,
+        "#REF!",
+        r#"t="b""#,
+        r#"t="d""#,
+        "2020-05-12",
+    ] {
+        assert!(xml.contains(text), "{text} {xml}");
+    }
+    assert!(!xml.contains("SEQUENCE"));
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("array"))
+    );
+}

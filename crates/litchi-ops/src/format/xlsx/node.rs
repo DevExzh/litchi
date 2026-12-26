@@ -1174,7 +1174,10 @@ impl<'f> Node<'f> {
 
     /// Read the two fields needed to encode a cell assignment without
     /// projecting formatting, hyperlinks or rich text a second time.
-    pub(crate) fn dump_content(&self) -> Result<(Option<String>, Option<String>)> {
+    pub(crate) fn dump_content(
+        &self,
+        omitted: &mut bool,
+    ) -> Result<(Option<String>, Option<String>)> {
         self.file.0.owner.finish(|| {
             let Item::Cell(item) = &self.item else {
                 return Ok((None, None));
@@ -1182,6 +1185,16 @@ impl<'f> Node<'f> {
             Ok(match item.state()? {
                 CellState::Stored(cell) => {
                     let formula = match cell {
+                        xlsx::Cell::Formula(f)
+                            if matches!(
+                                f.kind(),
+                                xlsx::formula::Kind::Array { .. }
+                                    | xlsx::formula::Kind::DataTable { .. }
+                            ) =>
+                        {
+                            *omitted = true;
+                            None
+                        },
                         xlsx::Cell::Formula(f) => Some(f.text().to_owned()),
                         _ => None,
                     };
