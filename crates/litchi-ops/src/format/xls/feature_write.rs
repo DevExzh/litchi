@@ -529,8 +529,12 @@ impl Xls {
                 let (location, axis) = summary.chart_location.as_ref().ok_or_else(|| {
                     error(Code::InternalError, "the chart has no workbook location")
                 })?;
+                let rows = summary.children.iter().find_map(|child| match &child.data {
+                    Data::Series(rows) => Some(rows.as_ref()),
+                    _ => None,
+                });
                 let (commit, ()) = publish!(self, limits, |edit| {
-                    features::chart::set(&mut edit, location, *axis, props)?;
+                    features::chart::set(&mut edit, location, *axis, rows, props)?;
                 });
                 commit
             },
