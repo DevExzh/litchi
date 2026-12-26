@@ -323,3 +323,29 @@ fn arrays_keep_cached_results_and_their_neighbours() {
             .any(|w| w.message().contains("array"))
     );
 }
+
+#[test]
+fn empty_text_caches_are_distinct_from_missing_caches() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1">
+      <c r="A1" t="str"><f t="array" ref="A1">IF(TRUE,"","x")</f><v/></c>
+      <c r="B1" t="str"><f>[1]Sheet1!A1</f><v></v></c>
+      <c r="C1" t="str"><f t="array" ref="C1">IF(TRUE,"","x")</f></c>
+      <c r="D1"><f>ISBLANK(A1)</f></c>
+    </row></sheetData></worksheet>"#
+    );
+    for eager in [false, true] {
+        let file = open_bytes_owner(package_with(false, &xml), eager);
+        let dump = file.dump().unwrap();
+        let blank = create(FileFormat::Xlsx).unwrap();
+        let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+        let sheet = String::from_utf8(member(
+            &commit.file().to_bytes().unwrap(),
+            "xl/worksheets/sheet1.xml",
+        ))
+        .unwrap();
+        assert_eq!(sheet.matches("inlineStr").count(), 2, "{sheet}");
+        assert!(!sheet.contains("C1"));
+        assert!(sheet.contains("ISBLANK(A1)"));
+    }
+}
