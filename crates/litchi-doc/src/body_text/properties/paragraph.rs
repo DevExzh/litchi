@@ -298,7 +298,7 @@ impl ParagraphValue {
     /// of a line. A line is 240 twips. Round to the nearest stored twip.
     #[must_use]
     pub fn line_space_twips(lines: i16) -> u16 {
-        ((i32::from(lines) * 12 + 2) / 5).clamp(0, 31680) as u16
+        u16::try_from(((i32::from(lines) * 12 + 2) / 5).min(31680)).unwrap_or(0)
     }
 
     /// Whether the resolved paragraph has this layout, without a competing
