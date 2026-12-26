@@ -152,7 +152,6 @@ fn open_with_limit(
         document,
         current_user,
         mappings,
-        current_edit_offset,
         document_persist_id,
         collection,
         staged_storage: BTreeMap::default(),

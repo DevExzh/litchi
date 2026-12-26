@@ -12,7 +12,7 @@ use super::super::records::{
     create_main_master_container, create_slide_list_with_text_master, record_type,
     wrap_dgg_into_ppdrawing_group,
 };
-use super::super::spec::{BinaryTagData, ColorScheme, SlideLayoutType, Tag10, slide_flags};
+use super::super::spec::{ColorScheme, SlideLayoutType, Tag10, slide_flags};
 use super::codec::{
     append_child_to_built_container, build_writer_sound_collection,
     convert_shape_to_escher_with_sound_mapping,
@@ -752,16 +752,9 @@ impl Builder {
                 color.write_data(&ColorScheme::POI_DEFAULT.to_bytes());
                 ppt_stream.extend_from_slice(&color.build()?);
 
-                // ProgTags with PPT10 binary tag
-                let mut prog_tags = RecordBuilder::new(0x0F, 0, record_type::PROG_TAGS);
-                let mut prog_bin = RecordBuilder::new(0x0F, 0, record_type::PROG_BINARY_TAG);
-                let mut cstr = RecordBuilder::new(0x00, 0, record_type::CSTRING);
-                cstr.write_data(&Tag10::to_bytes());
-                prog_bin.write_child(&cstr.build()?);
-                // BinaryTagData: slide defaults + comments
-                let comment_bytes = super::super::comments::build_slide_comments(&slide.comments)?;
-                let mut tag_data = BinaryTagData::SLIDE.to_bytes().to_vec();
-                tag_data.extend_from_slice(&comment_bytes);
+                // The ___PPT10 tag: comments and animation. A slide with
+                // neither has no programmable tags.
+                let mut tag_data = super::super::comments::build_slide_comments(&slide.comments)?;
                 if !slide.animation_tree.is_empty() {
                     let mut hash = crate::animation::hash::Hash10::default();
                     for (spid, shape) in ((drawing_id << 10) + 2..).zip(&escher_shapes) {
@@ -774,11 +767,18 @@ impl Builder {
                 }
                 tag_data.extend_from_slice(&slide.animation_tree);
                 tag_data.extend_from_slice(&slide.animation_builds);
-                let mut bin = RecordBuilder::new(0x00, 0, record_type::BINARY_TAG_DATA);
-                bin.write_data(&tag_data);
-                prog_bin.write_child(&bin.build()?);
-                prog_tags.write_child(&prog_bin.build()?);
-                ppt_stream.extend_from_slice(&prog_tags.build()?);
+                if !tag_data.is_empty() {
+                    let mut prog_tags = RecordBuilder::new(0x0F, 0, record_type::PROG_TAGS);
+                    let mut prog_bin = RecordBuilder::new(0x0F, 0, record_type::PROG_BINARY_TAG);
+                    let mut cstr = RecordBuilder::new(0x00, 0, record_type::CSTRING);
+                    cstr.write_data(&Tag10::to_bytes());
+                    prog_bin.write_child(&cstr.build()?);
+                    let mut bin = RecordBuilder::new(0x00, 0, record_type::BINARY_TAG_DATA);
+                    bin.write_data(&tag_data);
+                    prog_bin.write_child(&bin.build()?);
+                    prog_tags.write_child(&prog_bin.build()?);
+                    ppt_stream.extend_from_slice(&prog_tags.build()?);
+                }
 
                 let slide_offset = stream_offset(&ppt_stream[..slide_start])?;
                 let persist_id = slide_persist_ids[i];
