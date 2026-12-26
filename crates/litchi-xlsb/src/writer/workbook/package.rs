@@ -511,6 +511,7 @@ impl Builder {
         xml_maps_plan: &mut crate::writer::xml_maps::XmlMapsWritePlan,
         streams: &mut dyn FnMut(usize) -> Option<CellStream<'a>>,
     ) -> Result<Vec<(u32, u32)>> {
+        let active_position = self.active_position();
         let authored_pivot_tables = self.authored_pivot_tables();
         let worksheet_names = self
             .sheet_order
@@ -902,6 +903,11 @@ impl Builder {
                 } else {
                     worksheet.set_drawing_rel_id(None);
                 }
+
+                worksheet.active = Some(matches!(
+                    self.sheet_order.get(active_position),
+                    Some(SheetSlot::Worksheet(active)) if *active == i
+                ));
 
                 // Now serialize the worksheet with fully-populated relationship IDs
                 // in the hyperlink records.

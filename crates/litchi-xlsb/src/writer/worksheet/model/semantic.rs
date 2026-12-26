@@ -88,6 +88,8 @@ pub struct Worksheet {
     pub(crate) sheet_protection: Option<SheetProtection>,
     /// Optional worksheet view configuration (zoom, pane, selections).
     pub(crate) view: Option<View>,
+    /// Whether this is the active tab of the workbook that is being written.
+    pub(crate) active: Option<bool>,
     /// Optional worksheet page and print settings.
     pub(crate) page_setup: Option<PageSetup>,
     pub(crate) first_page: Option<litchi_sheet::print::PageNumber>,
@@ -184,6 +186,7 @@ impl Worksheet {
             auto_filter: None,
             sheet_protection: None,
             view: None,
+            active: None,
             page_setup: None,
             first_page: None,
             header_footer: None,
