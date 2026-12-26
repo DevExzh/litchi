@@ -620,3 +620,20 @@ fn new_slide_accepts_layout_content_and_notes() {
         check(&saved, FIRST, "title", "Title");
     }
 }
+
+#[test]
+fn notes_never_target_other_placeholders() {
+    for class in ["footer", "header", "date-time", "page-number", "title"] {
+        for file in presentations(&FLAT.replace("class=\"notes\"", &format!("class=\"{class}\""))) {
+            assert!(file.get("/slide[1]/notes").is_err());
+            let added = file
+                .add(
+                    FIRST,
+                    NewNode::wire("notes").prop(Key::wire("text"), "New notes"),
+                )
+                .unwrap();
+            check(&added.file, "/slide[1]/notes", "text", "New notes");
+            assert!(xml(&added.file).contains("<text:p>Speak</text:p>"));
+        }
+    }
+}

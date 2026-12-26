@@ -372,16 +372,18 @@ impl Notes {
 
     /// The position of the notes text frame among [`Self::objects`]: the
     /// first `presentation:class="notes"` object with a story, else the
-    /// first object with a story.
+    /// first unclassified text box with a story.
     #[must_use]
     pub fn text_object(&self) -> Option<usize> {
         self.objects
             .iter()
             .position(|object| object.class.as_deref() == Some("notes") && object.story.is_some())
             .or_else(|| {
-                self.objects
-                    .iter()
-                    .position(|object| object.story.is_some())
+                self.objects.iter().position(|object| {
+                    object.class.is_none()
+                        && object.content == FrameContent::TextBox
+                        && object.story.is_some()
+                })
             })
     }
 
