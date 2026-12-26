@@ -80,7 +80,7 @@ struct RowData {
 pub(super) fn apply(
     mut workbook: Vec<u8>,
     source: &super::Snapshot,
-    changes: &[StructuralChange],
+    changes: &mut [StructuralChange],
     fixed_changes: &[super::Change],
     resources: &[super::ResourceChange],
     layout: &[&super::layout::LayoutChange],
@@ -100,14 +100,15 @@ pub(super) fn apply(
     for resource in inserted_resources {
         apply_resource(&mut workbook, resource)?;
     }
-    for change in changes {
+    for change in changes.iter_mut() {
         if let StructuralChange::RenameSheet {
             sheet,
             before,
             after,
+            links,
         } = change
         {
-            rename_sheet(&mut workbook, source, *sheet, before, after)?;
+            rename_sheet(&mut workbook, source, *sheet, before, after, links)?;
         }
     }
 
@@ -1911,6 +1912,7 @@ fn rename_sheet(
     sheet: usize,
     before: &str,
     after: &str,
+    links: &mut super::LinkSpellings,
 ) -> Result<()> {
     validate_sheet_name(after)?;
     let workbook_index = source
@@ -1955,6 +1957,7 @@ fn rename_sheet(
         &source.raw_record_limits()?,
         before,
         Some(after),
+        links,
     )
 }
 

@@ -111,7 +111,7 @@ pub(super) fn update(
         }
     }
 
-    rewrite(bytes, globals, limits, &|location| {
+    rewrite(bytes, globals, limits, &mut |location| {
         let (prefix, name) = location.split_at(location.rfind('!').map_or(0, |i| i + 1));
         let sheet = prefix.strip_suffix('!').map(unquote);
         let matches = |tab: &Option<String>| {
@@ -203,6 +203,7 @@ pub(crate) fn sheet_links(
     limits: &crate::SourceLimits,
     old: &str,
     rename: Option<&str>,
+    links: &mut crate::cell_values::LinkSpellings,
 ) -> crate::Result<()> {
     let globals = Globals::parse(bytes)?;
     let mut locals = BTreeSet::new();
@@ -222,7 +223,8 @@ pub(crate) fn sheet_links(
             }
         }
     }
-    rewrite(bytes, &globals, limits, &|location| {
+    let mut forms = links.restore.split_terminator('\0');
+    rewrite(bytes, &globals, limits, &mut |location| {
         let Some((qualifier, target)) = location.rsplit_once('!') else {
             return Ok(None);
         };
@@ -238,12 +240,20 @@ pub(crate) fn sheet_links(
         let Some(new) = rename else {
             return Err(invalid("a hyperlink refers to the sheet"));
         };
-        let sheet =
-            if qualifier.starts_with('\'') || litchi_core::selector::sheet_name_needs_quotes(new) {
-                format!("'{}'", new.replace('\'', "''"))
-            } else {
-                new.to_owned()
-            };
+        links.source.push_str(qualifier);
+        links.source.push('\0');
+        let sheet = if !links.restore.is_empty() {
+            let original = forms
+                .next()
+                .filter(|s| crate::sheet_name::equivalent(&unquote(s), new))
+                .ok_or_else(|| invalid("stale hyperlink qualifier"))?;
+            original.to_owned()
+        } else if qualifier.starts_with('\'') || litchi_core::selector::sheet_name_needs_quotes(new)
+        {
+            format!("'{}'", new.replace('\'', "''"))
+        } else {
+            new.to_owned()
+        };
         Ok(Some(format!("{sheet}!{target}")))
     })
     .map_err(|e| {
@@ -259,14 +269,21 @@ pub(crate) fn sheet_links(
             "name",
             "an internal hyperlink cannot follow the worksheet change",
         )
-    })
+    })?;
+    if forms.next().is_some() {
+        return Err(crate::Error::PatchConflict {
+            operation: "rename sheet",
+            reason: "stale hyperlink count",
+        });
+    }
+    Ok(())
 }
 
 fn rewrite(
     bytes: &mut Vec<u8>,
     globals: &Globals,
     limits: &crate::SourceLimits,
-    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     for record in globals.records.iter().filter(|r| r.kind == stream::LBL) {
         if let Some((tokens, extra)) = formula_parts(*record, bytes) {
@@ -388,7 +405,7 @@ impl crate::formula_expr::DecodeContext for LinkOperands {
 fn formula_link(
     tokens: &[u8],
     extra: &[u8],
-    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     use litchi_sheet::formula::{Expr, Function};
     // The function index is only a prefilter. The BIFF decoder identifies
@@ -438,7 +455,7 @@ fn formula_link(
 fn drawing_links(
     mut data: &[u8],
     limits: &crate::SourceLimits,
-    replacement: &dyn Fn(&str) -> Result<Option<String>>,
+    replacement: &mut dyn FnMut(&str) -> Result<Option<String>>,
 ) -> Result<()> {
     use litchi_odraw::{
         Record,

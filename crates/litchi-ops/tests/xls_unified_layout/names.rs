@@ -649,3 +649,49 @@ fn nested_literal_hyperlinks_protect_sheet_and_name_references() {
         }
     }
 }
+
+#[test]
+fn stored_rename_inverse_preserves_each_link_qualifier() {
+    use litchi_xls::{Package, cell_values::SemanticPatch};
+    let mut file = two_sheets()
+        .add("/", defined("Budget", "Data"))
+        .unwrap()
+        .file;
+    for (at, to) in [
+        ("A1", "#Data!Budget"),
+        ("A2", "#'Data'!Budget"),
+        ("A3", "#dAtA!$A$1"),
+        ("A4", "#Other!B3"),
+    ] {
+        file = link(&file, "/Other", at, to);
+    }
+    let source = Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    for tab in ["Q4 Net", "A!B", "O'Brien", "Plain"] {
+        let mut edit = source.edit().unwrap();
+        edit.rename_sheet(0usize, tab).unwrap();
+        let result = edit.commit().unwrap();
+        let stored = |p: &SemanticPatch| {
+            SemanticPatch::from_deterministic_json(&p.to_deterministic_json().unwrap()).unwrap()
+        };
+        let renamed = source
+            .apply_semantic(&stored(result.patch().semantic()))
+            .unwrap();
+        let reopened = Package::from_bytes(&renamed.package().to_bytes().unwrap()).unwrap();
+        let undone = reopened
+            .apply_semantic(&stored(result.patch().inverse().semantic()))
+            .unwrap();
+        assert!(
+            undone.package().cell_values().unwrap().workbook_stream()
+                == source.cell_values().unwrap().workbook_stream(),
+            "{tab}"
+        );
+        let redone = undone
+            .package()
+            .apply_semantic(&stored(undone.patch().inverse().semantic()))
+            .unwrap();
+        assert!(
+            redone.package().cell_values().unwrap().workbook_stream()
+                == result.package().cell_values().unwrap().workbook_stream()
+        );
+    }
+}
