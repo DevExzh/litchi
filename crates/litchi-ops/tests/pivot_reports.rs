@@ -58,6 +58,13 @@ fn assert_binding(bytes: Vec<u8>, mode: SourceMode) {
     let mut nodes = file.query("pivot").unwrap();
     let node = nodes.next().unwrap().unwrap();
     assert_eq!(node.positional_path().to_string(), FIRST);
+    assert!(
+        node.view()
+            .format()
+            .unwrap()
+            .map(|p| p.key().to_string())
+            .eq(["name", "cacheId", "ref", "location"])
+    );
     let props: Vec<_> = file
         .get(FIRST)
         .unwrap()
@@ -242,4 +249,79 @@ fn definition_reads_share_the_worksheet_label_budget() {
     assert_eq!(tables[0].row_fields.len(), 6000);
     assert!(tables[3].row_fields.is_empty());
     assert_eq!(tables[3].location_ref, "A3:C6");
+}
+
+#[test]
+fn broken_groups_keep_the_binding_and_allow_unrelated_edits() {
+    use litchi_ops::{Key, props};
+
+    for (part, at, insert) in [
+        (TABLE, kind::AC_END, false),
+        (TABLE, kind::BEGIN_SX_LOCATION, true),
+        (TABLE, kind::BEGIN_SXVD, true),
+        (TABLE, kind::BEGIN_ISXVD_RWS, true),
+        (TABLE, kind::BEGIN_ISXVD_COLS, false),
+        (TABLE, kind::END_SX_VIEW, false),
+        (CACHE, kind::AC_END, false),
+    ] {
+        let bytes = workbook("xlsb", |name, bytes| {
+            if name != part {
+                return;
+            }
+            let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+            let mut changed = false;
+            for record in Records::new(bytes, Limits::DEFAULT) {
+                let record = record.unwrap();
+                if !changed && record.kind() == at {
+                    changed = true;
+                    if !insert {
+                        continue;
+                    }
+                    out.write_record(kind::FRT_BEGIN, &[0; 4]).unwrap();
+                }
+                out.write_record(record.kind(), record.payload()).unwrap();
+            }
+            assert!(changed);
+            *bytes = out.finish();
+        });
+        assert_binding(bytes.clone(), SourceMode::Auto);
+        // The full workbook loader requires a readable cache definition.
+        if part == CACHE {
+            continue;
+        }
+        assert_binding(bytes.clone(), SourceMode::Eager);
+        let file = litchi_ops::open_bytes(bytes).unwrap();
+        for cell in ["/sheet[2]/A20", "/sheet[3]/A20"] {
+            file.set(cell, props! {Key::wire("value")=>5}).unwrap();
+        }
+        #[cfg(all(feature = "conversion", feature = "xls"))]
+        for target in [litchi_core::FileFormat::Xlsx, litchi_core::FileFormat::Xls] {
+            file.convert_to(target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn occupied_ranges_are_independent_of_the_report_label_budget() {
+    use litchi_ops::{Key, NewNode};
+
+    let file = litchi_ops::open_bytes(expanded_views("xlsx", 4, false, 2048)).unwrap();
+    let added = file
+        .add(
+            "/sheet[2]",
+            NewNode::wire("pivottable")
+                .prop(Key::wire("source"), "Table1")
+                .prop(Key::wire("rows"), "Product")
+                .prop(Key::wire("values"), "Revenue:sum")
+                .prop(Key::wire("position"), "P40"),
+        )
+        .unwrap();
+    let path = added.path.to_string();
+    let node = added.file.get(path.as_str()).unwrap();
+    assert!(
+        node.view()
+            .format()
+            .unwrap()
+            .any(|p| p.key() == "ref" && p.value().to_string() == "P40:Q43")
+    );
 }

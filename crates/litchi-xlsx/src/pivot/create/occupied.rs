@@ -42,11 +42,19 @@ pub(in crate::pivot) fn ensure_empty(
     for table in target.tables()? {
         shared(table.table().range()?)?;
     }
-    for (i, report) in target.pivot_reports()?.iter().enumerate() {
+    for (i, (location, filters)) in target.pivot_extents()?.into_iter().enumerate() {
         if index == Some(i) {
             continue;
         }
-        shared(report.occupied_area()?)?;
+        let rect = Rect::from_a1(&location)?;
+        let first =
+            rect.start()
+                .row()
+                .get()
+                .saturating_sub(if filters == 0 { 0 } else { filters + 1 });
+        let left = rect.start().column().get();
+        let width = rect.columns().max(if filters == 0 { 1 } else { 2 });
+        shared(Rect::at(first, left, rect.end().0, left + width)?)?;
     }
     Ok(())
 }

@@ -649,7 +649,8 @@ impl<'a> Parser<'a> {
         fallback_encoding: RtfEncoding,
     ) -> crate::Result<RtfEncoding> {
         let fonts = self.font_table.borrow();
-        let Some(font) = fonts.get(font_ref) else {
+        let base = self.base.and_then(|base| base.font_table().get(font_ref));
+        let Some(font) = base.or_else(|| fonts.get(font_ref)) else {
             return Ok(fallback_encoding);
         };
         if let Some(page) = font.code_page {
