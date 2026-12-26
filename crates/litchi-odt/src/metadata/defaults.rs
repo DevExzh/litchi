@@ -433,6 +433,7 @@ fn read_catalog_bindings_once_for_the_last_face() {
             write!(catalog, r#" xmlns:z{i}="urn:example:{i}""#).unwrap();
         }
         catalog.push_str(r#" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">"#);
+        catalog.push_str("<!-- catalog -->");
         for i in 1..=count {
             write!(
                 catalog,
