@@ -17,12 +17,6 @@ pub(in crate::body) struct Resolved {
 impl Resolved {
     fn apply(&mut self, style: Style<'_>) {
         let data = style.data();
-        if style.start_tag().contains(":master-page-name")
-            && let Some(master) = style.attribute(super::Ns::Style, "master-page-name")
-        {
-            self.has_paragraph = true;
-            self.paragraph.master = !master.is_empty();
-        }
         if let Some((tag, p)) = style.property_tag(data.text.as_ref()) {
             self.has_text = true;
             self.text.overlay(tag, p, super::shared);
@@ -168,9 +162,6 @@ impl<'a> Style<'a> {
             keep_lines: value.keep_lines,
             widows: value.widows,
             orphans: value.orphans,
-            after_last: value.after_last,
-            master: value.master,
-            restart: value.restart,
         }
     }
 }

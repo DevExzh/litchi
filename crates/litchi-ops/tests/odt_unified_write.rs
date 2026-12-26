@@ -3,8 +3,6 @@
 
 #![cfg(feature = "odt")]
 
-#[path = "odt_unified_write/breaks.rs"]
-mod breaks;
 #[path = "odt_unified_write/character_assignments.rs"]
 mod character_assignments;
 #[path = "odt_unified_write/comment_fields.rs"]

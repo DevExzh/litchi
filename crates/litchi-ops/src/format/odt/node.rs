@@ -126,7 +126,6 @@ pub(crate) enum Part {
     Toc(u32),
     /// A tab stop (paragraph, index among its stops).
     Tab(NodeId, u32),
-    Break(NodeId, bool, bool),
     /// A drawing shape.
     Shape(u32),
     /// An equation (index among the handle's equations).
@@ -249,9 +248,6 @@ impl<'f> Node<'f> {
     pub fn text(&self) -> Result<Option<Cow<'f, str>>> {
         if let Target::Style(style) = self.target {
             return Ok(style.display_name());
-        }
-        if let Target::Part(Part::Break(..)) = self.target {
-            return Ok(None);
         }
         if let Target::Part(part) = self.target {
             return super::parts::text(self.odt, part);
@@ -430,7 +426,6 @@ impl<'f> Project<'f> for Node<'f> {
             Kind::Ruby => spec::RUBY_PROPS,
             Kind::Toc => spec::TOC_PROPS,
             Kind::Tab => spec::TAB_PROPS,
-            Kind::Break => spec::BREAK_PROPS,
             Kind::Shape => spec::SHAPE_PROPS,
             Kind::Equation => spec::EQUATION_PROPS,
             Kind::Column => spec::COLUMN_PROPS,

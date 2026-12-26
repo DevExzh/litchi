@@ -356,7 +356,7 @@ pub(in crate::batch::dump) fn heading(out: &mut Out, node: &Node<'_>) -> bool {
             .and_then(|name| leaf.formatting_style(&name))
             .is_some_and(|s| {
                 let p = s.resolved_properties().0;
-                p.has_hard_break(false) || p.has_hard_break(true)
+                p.page_break_before() == Some(true)
             })
     {
         return false;
