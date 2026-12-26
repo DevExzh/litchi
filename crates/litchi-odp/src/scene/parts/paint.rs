@@ -45,6 +45,33 @@ pub struct GraphicProperties<'a> {
 }
 
 impl<'a> GraphicProperties<'a> {
+    /// Whether a dump that reproduced the area paint covered this whole style.
+    #[doc(hidden)]
+    pub fn only_paint(&self, xml: &str, base: &crate::scene::AutomaticStyle) -> bool {
+        if base.parent().is_some() || self.tag.is_empty() || self.paint.is_some() {
+            return false;
+        }
+        let Some(inner) = xml.get(base.start_tag.end..base.range.end) else {
+            return false;
+        };
+        let Some(tail) = inner.trim_start().strip_prefix(self.tag) else {
+            return false;
+        };
+        tail.trim_start().starts_with("</")
+            && self.tag.ends_with("/>")
+            && super::raw_attributes(self.tag.as_bytes()).all(|(name, _)| {
+                matches!(
+                    super::local(name),
+                    b"fill"
+                        | b"fill-color"
+                        | b"fill-gradient-name"
+                        | b"fill-hatch-name"
+                        | b"fill-hatch-solid"
+                        | b"opacity"
+                )
+            })
+    }
+
     /// Raw clipping rectangle, borrowed unless XML entities need expansion.
     #[must_use]
     pub fn clip(&self) -> Option<std::borrow::Cow<'a, str>> {

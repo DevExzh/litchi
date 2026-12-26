@@ -174,7 +174,6 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let line = is_connector(object);
             // Frames with unusable geometry also lose their fills.
             let shape_style = !line && object.style_name().is_some();
-            styled_shape |= shape_style;
             let mut ends = [None; 2];
             let mut shape = None;
             let points = if line {
@@ -222,12 +221,14 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             };
             let turned = (!line).then(|| turned_box(object)).flatten();
             let Some(bounds) = turned.or(points).and_then(connector::bounds) else {
+                lost_fill |= shape_style;
                 omitted = true;
                 continue;
             };
             if object.transform().is_some() && turned.is_none()
                 || bounds[2..].iter().any(|v| *v > i64::from(i32::MAX))
             {
+                lost_fill |= shape_style;
                 omitted = true;
                 continue;
             }
@@ -271,12 +272,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         lost_fill |= crate::format::odp::dump_graphic(
                             file, &style, &mut paint, outlines, fills,
                         );
+                        styled_shape |= shape_style
+                            && !object
+                                .style_name()
+                                .and_then(|n| styles.get(family, n))
+                                .is_some_and(|base| style.only_paint(xml, base));
+                    } else {
+                        lost_fill |= shape_style;
                     }
                     last_style = Some(source);
                 }
                 for (key, value) in paint.iter() {
                     props.push(key.clone(), value.clone());
                 }
+            } else {
+                styled_shape |= shape_style;
             }
             // The first insertion can expand an empty page or publish
             // the preceding run. Subsequent appends of that kind share a splice.
@@ -338,19 +348,23 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
         }
         // One diagnostic per slide keeps styled decks from emitting a second
         // generic warning for every page that also carries a drawing style.
-        let what = match (styled_text, styled_shape || lost_fill, omitted) {
-            (false, false, false) => continue,
-            (false, false, true) => "unsupported content or formatting",
-            (true, false, false) => "text formatting",
-            (true, false, true) => "text formatting and other unsupported content",
-            (false, true, false) => "shape styles including fills",
-            (false, true, true) => "shape styles including fills and other unsupported content",
-            (true, true, false) => "text formatting and shape styles including fills",
-            (true, true, true) => {
-                "text formatting, shape styles including fills and other unsupported content"
-            },
-        };
-        warn(out, what, &path);
+        let mut what = String::new();
+        for (lost, label) in [
+            (styled_text, "text formatting"),
+            (styled_shape, "shape styles"),
+            (lost_fill, "fills"),
+            (omitted, "other unsupported content"),
+        ] {
+            if lost {
+                if !what.is_empty() {
+                    what.push_str(", ");
+                }
+                what.push_str(label);
+            }
+        }
+        if !what.is_empty() {
+            warn(out, &what, &path);
+        }
     }
     file.check_source()
 }

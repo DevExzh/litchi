@@ -414,3 +414,41 @@ fn clearing_inherited_paint_overrides_only_the_matching_mode() {
         }
     }
 }
+
+#[test]
+fn fully_replayed_paints_do_not_warn_about_omitted_shape_styles() {
+    let mut file = litchi_ops::create(litchi_core::FileFormat::Odp).unwrap();
+    for (key, value) in [
+        ("fill", "#334455"),
+        ("gradient", LINEAR),
+        ("pattern", HATCH),
+    ] {
+        file = file
+            .add(
+                FIRST,
+                NewNode::wire("shape")
+                    .prop(Key::wire("width"), "3cm")
+                    .prop(Key::wire("height"), "1cm")
+                    .prop(Key::wire(key), value)
+                    .prop(Key::wire("opacity"), "65%"),
+            )
+            .unwrap()
+            .file;
+    }
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("shape styles") || w.to_string().contains("fills"))
+    );
+    let mixed = file.set(B, props! {Key::wire("shadow")=>"112233"}).unwrap();
+    assert!(
+        mixed
+            .dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|w| w.to_string().contains("shape styles") && !w.to_string().contains("fills"))
+    );
+}
