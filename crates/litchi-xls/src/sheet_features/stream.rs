@@ -146,9 +146,7 @@ fn header(stream: &[u8], at: usize) -> Result<(u16, usize)> {
 /// including its own `EOF`. An embedded substream (`BOF`…`EOF`, an embedded
 /// chart after its drawing object) is one raw unit of kind `BOF`.
 pub(super) fn substream(stream: &[u8], start: usize) -> Result<Vec<Raw>> {
-    let mut records = Vec::new();
-    visit_substream(stream, start, |record| records.push(record))?;
-    Ok(records)
+    walk_substream(stream, start, None)
 }
 
 /// Validate a chart tab's extent independently of its worksheet neighbors.
@@ -208,12 +206,22 @@ pub(super) fn visit_substream(
     start: usize,
     mut visit: impl FnMut(Raw),
 ) -> Result<()> {
-    walk_substream(stream, start, &mut visit)
+    walk_substream(stream, start, Some(&mut visit)).map(|_| ())
 }
 
-// Share the BIFF framing loop between link dependency checks and projections.
+// Share the BIFF framing loop. Collecting a full cell table is common in
+// conversion, so keep its push inline and dispatch only streaming visitors.
 #[inline(never)]
-fn walk_substream(stream: &[u8], start: usize, visit: &mut dyn FnMut(Raw)) -> Result<()> {
+fn walk_substream(
+    stream: &[u8],
+    start: usize,
+    mut visitor: Option<&mut dyn FnMut(Raw)>,
+) -> Result<Vec<Raw>> {
+    let mut records = Vec::new();
+    let mut visit = |record| match &mut visitor {
+        Some(callback) => callback(record),
+        None => records.push(record),
+    };
     let (kind, end) = header(stream, start)?;
     if kind != BOF {
         return Err(Error::InvalidData(
@@ -258,7 +266,7 @@ fn walk_substream(stream: &[u8], start: usize, visit: &mut dyn FnMut(Raw)) -> Re
         });
         at = end;
         if kind == EOF {
-            return Ok(());
+            return Ok(records);
         }
     }
 }
