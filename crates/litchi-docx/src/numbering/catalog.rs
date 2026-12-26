@@ -21,6 +21,7 @@ use crate::part_scan::{
 use crate::properties;
 
 mod additions;
+mod index;
 mod overrides;
 
 /// The WordprocessingML namespace of ISO/IEC 29500 Strict documents.
@@ -137,6 +138,7 @@ pub struct AbstractNum {
     style_link: Option<String>,
     num_style_link: Option<String>,
     levels: Vec<Lvl>,
+    repeated: Option<Box<[usize; 9]>>,
 }
 
 impl AbstractNum {
@@ -179,6 +181,9 @@ impl AbstractNum {
     /// The level with index `ilvl`.
     #[must_use]
     pub fn level(&self, ilvl: u8) -> Option<&Lvl> {
+        if let Some(positions) = &self.repeated {
+            return self.levels.get(*positions.get(usize::from(ilvl))?);
+        }
         self.levels.iter().find(|level| level.ilvl == ilvl)
     }
 }
@@ -233,6 +238,7 @@ pub struct Catalog {
     tree: Tree,
     abstracts: Vec<AbstractNum>,
     nums: Vec<Num>,
+    index: index::Index,
     strict: bool,
 }
 
@@ -267,6 +273,7 @@ impl Catalog {
         Ok(Self {
             xml,
             tree,
+            index: index::Index::new(&abstracts, &nums),
             abstracts,
             nums,
             strict,
@@ -294,13 +301,13 @@ impl Catalog {
     /// The abstract definition `id`.
     #[must_use]
     pub fn abstract_num(&self, id: u32) -> Option<&AbstractNum> {
-        self.abstracts.iter().find(|definition| definition.id == id)
+        self.abstracts.get(*self.index.definitions.get(&id)?)
     }
 
     /// The numbering instance `id`.
     #[must_use]
     pub fn num(&self, id: u32) -> Option<&Num> {
-        self.nums.iter().find(|num| num.id == id)
+        self.nums.get(*self.index.instances.get(&id)?)
     }
 
     /// The level `ilvl` that numbering instance `num_id` displays: its
@@ -310,15 +317,12 @@ impl Catalog {
     /// followed.
     #[must_use]
     pub fn level_of(&self, num_id: u32, ilvl: u8) -> Option<&Lvl> {
-        let definition = self.abstract_num(self.num(num_id)?.abstract_num_id?)?;
-        if let Some(level) = definition.level(ilvl) {
-            return Some(level);
-        }
-        let link = definition.num_style_link.as_deref()?;
-        self.abstracts
-            .iter()
-            .find(|other| other.style_link.as_deref() == Some(link))
-            .and_then(|other| other.level(ilvl))
+        let id = self.num(num_id)?.abstract_num_id?;
+        let at = *self.index.definitions.get(&id)?;
+        self.abstracts[at].level(ilvl).or_else(|| {
+            let other = (*self.index.linked.get(at)?)?;
+            self.abstracts[other].level(ilvl)
+        })
     }
 
     /// The number format (`w:numFmt`) of level `ilvl` of instance `num_id`.
@@ -751,7 +755,17 @@ fn abstract_num(tree: &Tree, element: usize) -> Result<AbstractNum> {
             levels.push(lvl(tree, child)?);
         }
     }
+    // Only malformed definitions can have more than nine levels. Bound
+    // lookup there too, without allocating a table for ordinary definitions.
+    let repeated = (levels.len() > 9).then(|| {
+        let mut positions = Box::new([usize::MAX; 9]);
+        for (at, level) in levels.iter().enumerate().rev() {
+            positions[usize::from(level.ilvl)] = at;
+        }
+        positions
+    });
     Ok(AbstractNum {
+        repeated,
         element,
         id,
         multi_level_type: val(b"multiLevelType"),
