@@ -50,14 +50,53 @@ pub(crate) fn rules_batch(
         .filter_map(|r| r.priority)
         .max()
         .unwrap_or(0);
+    let fresh = formats.is_empty();
+    let mut last = (usize::MAX, i32::MAX);
     let mut styles = Vec::new();
     let mut styled = Vec::new();
     let mut results = Vec::new();
     for (i, item) in items.iter().enumerate() {
         *at = i;
-        let BatchOp::Add { node, .. } = BatchOp::try_from(item).ok()? else {
+        let op = BatchOp::try_from(item).ok()?;
+        // Only fold descending increases on rules just created by this
+        // group. Their ordinal equals their old priority. All higher
+        // priorities must have been vacated by a previous increase.
+        if let BatchOp::Set { props, .. } = op {
+            let [(key, crate::PropValue::Int(n))] = props.as_ref().as_slice() else {
+                return None;
+            };
+            let next = i32::try_from(*n).ok()?;
+            let (_, step) = item.path.as_deref()?.rsplit_once('/')?;
+            let index = step
+                .strip_prefix("cf[")?
+                .strip_suffix(']')?
+                .parse::<usize>()
+                .ok()?;
+            if !fresh
+                || key.as_str() != "priority"
+                || index == 0
+                || index
+                    != if last.0 == usize::MAX {
+                        formats.len()
+                    } else {
+                        last.0 - 1
+                    }
+                || next <= index as i32
+                || (last.0 != usize::MAX && next >= last.1)
+            {
+                return None;
+            }
+            formats.get_mut(index - 1)?.rules[0].priority = Some(next);
+            last = (index, next);
+            results.push((true, None));
+            continue;
+        }
+        let BatchOp::Add { node, .. } = op else {
             return None;
         };
+        if last.0 != usize::MAX {
+            return None;
+        }
         if !matches!(node.placement(), None | Some(NodePlacement::End)) {
             return None;
         }

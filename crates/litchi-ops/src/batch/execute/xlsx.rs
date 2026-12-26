@@ -187,6 +187,12 @@ fn candidate<'a>(item: &'a BatchItem<'_>) -> Option<(Run, &'a str)> {
             return None;
         }
         if verb == Verb::Set
+            && name == "cf"
+            && item.props.as_ref().is_some_and(|p| matches!(p.as_slice(), [(k,crate::PropValue::Int(_))] if k.as_str()=="priority"))
+        {
+            return Some((Run::Conditions, sheet));
+        }
+        if verb == Verb::Set
             && name.eq_ignore_ascii_case("row")
             && item.props.as_ref().is_some_and(|props| {
                 props

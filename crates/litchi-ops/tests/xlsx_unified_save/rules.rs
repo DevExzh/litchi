@@ -497,3 +497,31 @@ fn print_name_aliases_do_not_depend_on_declaration_order() {
         }
     }
 }
+
+#[test]
+fn grouped_rule_priorities_do_not_take_a_snapshot_per_gap() {
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    let text = "x".repeat(30_000);
+    for i in 1..=174 {
+        xml.push_str(&format!(
+            r#"<row r="{i}"><c r="A{i}" t="inlineStr"><is><t>{text}</t></is></c></row>"#
+        ));
+    }
+    xml.push_str("</sheetData>");
+    for i in 2..=12 {
+        xml.push_str(&format!(r#"<conditionalFormatting sqref="A{i}"><cfRule type="expression" priority="{i}"><formula>A{i}&gt;0</formula></cfRule></conditionalFormatting>"#));
+    }
+    xml.push_str("</worksheet>");
+    let file = open_bytes_owner(package_with(false, &xml), false);
+    let dump = file.dump().unwrap();
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let commit = blank.batch(dump.items(), BatchMode::Atomic).unwrap();
+    let sheet = String::from_utf8(member(
+        &commit.file().to_bytes().unwrap(),
+        "xl/worksheets/sheet1.xml",
+    ))
+    .unwrap();
+    assert_eq!(sheet.matches("<cfRule ").count(), 11);
+    assert!(sheet.contains(r#"priority="12""#));
+    assert_eq!(sheet.matches(&text).count(), 174);
+}
