@@ -211,6 +211,9 @@ pub(super) fn patch(
     let current = target
         .map(|t| parse(input, t).ok_or_else(unsupported))
         .transpose()?;
+    if target.and_then(|t| frame(input, t)) == Some(fill) {
+        return Ok(());
+    }
     let mut area = EMPTY;
     let shape = current.as_ref().and_then(|f| f.shape);
     let extended = shape.is_some_and(|r| r.end > r.body_start + 24);
