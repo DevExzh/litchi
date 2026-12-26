@@ -133,8 +133,8 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
         } else {
             Length::parse(raw?).ok()?.points()
         }),
-        // ODF can enable kerning at every size, but has no positive threshold.
-        Attr::Kerning if key == "kern" => matches!(raw?, "true" | "1").then_some(Value::Int(0)),
+        // PowerPoint imports the ODF switch as a twelve-point threshold.
+        Attr::Kerning if key == "kern" => matches!(raw?, "true" | "1").then_some(Value::Int(1200)),
         Attr::Kerning => Some(Value::Bool(match raw? {
             "true" | "1" => true,
             "false" | "0" => false,
@@ -177,6 +177,14 @@ pub(super) fn stage(
                 Scalar::Bool(true) | Scalar::Text("super") => "super 58%",
                 Scalar::Text("sub") => "sub 58%",
                 Scalar::Text(s) if s.parse::<Percent>().is_ok() => s,
+                Scalar::Text(s) => {
+                    let offset = s.trim().parse::<f64>().map_err(|_| invalid())?;
+                    if !offset.is_finite() || offset.abs() > 100. {
+                        return Err(invalid());
+                    }
+                    put(attr, &format!("{offset}%"));
+                    return Ok(());
+                },
                 _ => return Err(invalid()),
             };
             put(attr, pos);
@@ -201,11 +209,11 @@ pub(super) fn stage(
             }
             put(attr, &raw);
         },
-        (Attr::Kerning, Scalar::Int(0)) => put(attr, "true"),
-        (Attr::Kerning, Scalar::Int(1..=400_000)) => {
+        (Attr::Kerning, Scalar::Int(1200)) => put(attr, "true"),
+        (Attr::Kerning, Scalar::Int(0..=400_000)) => {
             return Err(Error::new(
                 Code::UnsupportedProperty,
-                "ODP cannot store a positive kerning threshold",
+                "ODP cannot store this kerning threshold",
             ));
         },
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),

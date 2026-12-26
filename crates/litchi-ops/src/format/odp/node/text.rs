@@ -50,6 +50,7 @@ impl Props<'_> {
             && edit.size.is_none()
             && edit.bold.is_none()
             && edit.italic.is_none()
+            && edit.underline.is_none()
             && !edit
                 .attributes
                 .iter()

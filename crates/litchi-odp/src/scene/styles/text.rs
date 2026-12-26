@@ -45,6 +45,7 @@ litchi_odf_common::odf_keyword_enum! {
         ComplexStyle => "style:font-style-complex",
         AsianSize => "style:font-size-asian",
         ComplexSize => "style:font-size-complex",
+        UnderlineType => "style:text-underline-type",
     }
 }
 
@@ -132,8 +133,8 @@ impl TextAttribute {
                     || value.len() == 2 && value.bytes().all(|b| b.is_ascii_alphabetic())
             },
             Asian | Complex => valid_font(value),
-            AsianName | ComplexName | LanguageTag | AsianWeight | ComplexWeight | AsianStyle
-            | ComplexStyle | AsianSize | ComplexSize => false,
+            UnderlineType | AsianName | ComplexName | LanguageTag | AsianWeight | ComplexWeight
+            | AsianStyle | ComplexStyle | AsianSize | ComplexSize => false,
         }
     }
 }
@@ -340,6 +341,10 @@ impl TextProperties {
                     if b { "bold" } else { "normal" },
                 )
             })
+            && edit.underline.is_none_or(|on| {
+                self.attribute(UnderlineType)
+                    .is_none_or(|kind| on == (kind != "none"))
+            })
             && edit.italic.is_none_or(|b| {
                 pair(
                     [AsianStyle, ComplexStyle],
@@ -519,6 +524,12 @@ impl TextPropertyUpdate {
             set("text-line-through-type", strike.as_str());
         }
         if let Some(underline) = self.underline {
+            // PowerPoint keeps a separate type and honours an explicit
+            // "none" even when the underline style is solid.
+            set(
+                "text-underline-type",
+                if underline { "single" } else { "none" },
+            );
             set(
                 "text-underline-style",
                 if underline { "solid" } else { "none" },

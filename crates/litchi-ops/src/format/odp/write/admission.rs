@@ -123,6 +123,7 @@ pub(super) fn admit(
                             litchi_odf_common::drawing::GraphicAttribute::WritingMode
                         )
                 );
+                let mut same_position = false;
                 if let Some(node) = target
                     && !matches!(kind, Kind::Cell | Kind::Notes)
                     && matches!(
@@ -143,6 +144,8 @@ pub(super) fn admit(
                     values.reads_style |= kind != Kind::Run;
                     let equal = agrees(&mut current, node, index, value)?;
                     same_style &= equal;
+                    same_position =
+                        equal && matches!(setter, Setter::Style(TextAttribute::Position));
                     // Preserve an existing RFC language tag verbatim, including
                     // variants outside the language/script/country writer.
                     if equal
@@ -159,6 +162,15 @@ pub(super) fn admit(
                         let Some(Scalar::Text(font)) = value else {
                             unreachable!("ODP font coercion requires text")
                         };
+                        if kind == Kind::Run
+                            && !font.is_empty()
+                            && !TextAttribute::Asian.accepts(font)
+                        {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "the font name cannot be stored on an ODP run",
+                            ));
+                        }
                         all_scripts |= entry.spec.name == "font";
                         if values.format.font.as_deref().is_some_and(|old| old != font) {
                             return Err(Error::new(
@@ -175,6 +187,11 @@ pub(super) fn admit(
                                 Code::UnsupportedProperty,
                                 "conflicting baseline properties",
                             ));
+                        }
+                        // Clearing a subscript that is already off must keep a
+                        // superscript even when another property changes.
+                        if same_position {
+                            return Ok(());
                         }
                         if attr == TextAttribute::Kerning && std::mem::replace(&mut kerning, true) {
                             return Err(Error::new(
@@ -547,13 +564,33 @@ pub(super) fn admit(
             })
             .map_err(|error| {
                 use crate::vocab::{TokenEnum, tokens::connector::Shape};
-                let error = if kind == Kind::Connector
+                let error = if kind == Kind::Run
+                    && error.code() == Code::InvalidValue
+                    && value.as_text().is_some_and(|s| match entry.spec.name {
+                        "underline" => {
+                            crate::vocab::tokens::Underline::ALL
+                                .iter()
+                                .any(|t| t.as_str().eq_ignore_ascii_case(s))
+                                || s.eq_ignore_ascii_case("dbl")
+                        },
+                        "color" | "highlight" => {
+                            crate::value::Color::parse(s, crate::value::ColorContext::Drawing)
+                                .is_ok_and(|c| matches!(c.base(), crate::value::Base::Rgb(_)))
+                        },
+                        _ => false,
+                    }) {
+                    Error::new(
+                        Code::UnsupportedProperty,
+                        "ODP runs support single underline and opaque RGB colours",
+                    )
+                } else if kind == Kind::Connector
                     && entry.spec.name == "shape"
                     && value.as_text().is_some_and(|s| {
                         Shape::ALL
                             .iter()
                             .any(|v| v.as_str().eq_ignore_ascii_case(s))
-                    }) {
+                    })
+                {
                     Error::new(
                         Code::UnsupportedProperty,
                         "ODP cannot fix the number of bends in this connector preset",

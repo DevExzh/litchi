@@ -27,7 +27,7 @@ fn insert_format_and_undo() {
                     .prop(Key::wire("cap"), "small")
                     .prop(Key::wire("lang"), "de-DE")
                     .prop(Key::wire("highlight"), "F0BA12")
-                    .prop(Key::wire("kern"), 0)
+                    .prop(Key::wire("kern"), 1200)
                     .prop(Key::wire("spacing"), 1.5)
                     .prop(Key::wire("superscript"), true),
             )?;
@@ -55,7 +55,7 @@ fn insert_format_and_undo() {
         ("cap", "small"),
         ("lang", "de-DE"),
         ("highlight", "#F0BA12"),
-        ("kern", "0"),
+        ("kern", "1200"),
         ("spacing", "1.5"),
         ("superscript", "true"),
         ("subscript", "false"),
@@ -118,7 +118,7 @@ fn check_run_input_and_placement() {
 }
 
 #[test]
-fn kerning_thresholds_and_conflicts_name_the_callers_key() {
+fn unsupported_run_values_and_conflicts_name_the_callers_key() {
     use litchi_ops::{
         BatchItem, BatchMode, ItemResult, Props,
         batch::{Options, Unsupported},
@@ -126,11 +126,45 @@ fn kerning_thresholds_and_conflicts_name_the_callers_key() {
     let file = text_fixture("", "<text:p>ABC</text:p>");
     let warn = Options::new().unsupported(Unsupported::Warn);
     for (first, key, value, code) in [
-        (("bold", "true"), "KeRn", "1200", Code::UnsupportedProperty),
+        (
+            ("bold", "true"),
+            "Color",
+            "#11223344",
+            Code::UnsupportedProperty,
+        ),
+        (
+            ("bold", "true"),
+            "HighLight",
+            "80112233",
+            Code::UnsupportedProperty,
+        ),
+        (
+            ("bold", "true"),
+            "Underline",
+            "double",
+            Code::UnsupportedProperty,
+        ),
+        (
+            ("bold", "true"),
+            "Font",
+            "O'Connell",
+            Code::UnsupportedProperty,
+        ),
+        (("bold", "true"), "KeRn", "1500", Code::UnsupportedProperty),
         (("bold", "true"), "KERN", "400001", Code::InvalidValue),
         (("bold", "true"), "kern", "-1", Code::InvalidValue),
-        (("kerning", "false"), "Kern", "0", Code::UnsupportedProperty),
-        (("kern", "0"), "Kerning", "false", Code::UnsupportedProperty),
+        (
+            ("kerning", "false"),
+            "Kern",
+            "1200",
+            Code::UnsupportedProperty,
+        ),
+        (
+            ("kern", "1200"),
+            "Kerning",
+            "false",
+            Code::UnsupportedProperty,
+        ),
         (
             ("superscript", "true"),
             "Subscript",
@@ -183,4 +217,36 @@ fn point_sizes_reported_from_powerpoint_inches_are_exact_noops() {
     assert_eq!(size, "22pt");
     let same = file.set(FIRST, props! {Key::wire("size")=>size}).unwrap();
     assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}
+
+#[test]
+fn an_inactive_script_does_not_reset_the_baseline() {
+    let file = super::styled_run("")
+        .set(FIRST, props! {Key::wire("baseline")=>"22"})
+        .unwrap();
+    for fields in [
+        props! {Key::wire("subscript")=>false,Key::wire("bold")=>true},
+        props! {Key::wire("bold")=>true,Key::wire("subscript")=>false},
+    ] {
+        let edited = file.set(FIRST, fields).unwrap();
+        assert_eq!(prop(&edited, FIRST, "baseline").as_deref(), Some("22%"));
+    }
+}
+
+#[test]
+fn powerpoint_underline_type_must_agree_with_the_style() {
+    let file =
+        super::styled_run(r#"style:text-underline-style="solid" style:text-underline-type="none""#);
+    let repaired = file
+        .set(FIRST, props! {Key::wire("underline")=>true})
+        .unwrap();
+    assert!(
+        String::from_utf8(repaired.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"style:text-underline-type="single""#)
+    );
+    let same = repaired
+        .set(FIRST, props! {Key::wire("underline")=>true})
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), repaired.to_bytes().unwrap());
 }
