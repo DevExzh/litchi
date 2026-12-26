@@ -951,6 +951,8 @@ pub struct ChartDetails {
     pub chart_fill: Option<super::FrameFill>,
     /// Plot fill, including no fill when Excel omitted the frame.
     pub plot_fill: Option<super::FrameFill>,
+    /// Settings of every axis, in the order of the chart's axes.
+    pub axes: Vec<super::AxisSettings>,
 }
 
 impl ChartDetails {

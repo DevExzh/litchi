@@ -87,6 +87,7 @@ pub(crate) struct Rows {
 
 struct Row {
     values: Vec<Option<Value<'static>>>,
+    auxiliary: bool,
     // A matching XML value still needs its classic BIFF counterpart checked.
     verify: u32,
 }
@@ -117,6 +118,11 @@ impl Rows {
     }
     pub(super) fn value(&self, index: u32, key: usize) -> Option<&Value<'static>> {
         self.row(index)?.values.get(key)?.as_ref()
+    }
+    /// The series drawn from data, without trendlines and error bars.
+    pub(super) fn plotted(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.entry().chart.series.len() as u32)
+            .filter(|&i| self.row(i).is_some_and(|row| !row.auxiliary))
     }
     pub(super) fn name(&self, index: u32) -> Option<&str> {
         self.value(index, 0)?.as_str()
@@ -270,7 +276,11 @@ fn values(entry: &chart::Entry, index: usize, d: &SeriesDetails) -> Row {
         d.trend.map(|v| Value::Bool(v.0)),
         d.trend.map(|v| Value::Bool(v.1)),
     ];
-    Row { values, verify }
+    Row {
+        values,
+        auxiliary: d.auxiliary,
+        verify,
+    }
 }
 
 fn refused(reason: &'static str) -> Error {

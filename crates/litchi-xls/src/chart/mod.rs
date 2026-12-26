@@ -32,9 +32,12 @@ pub use model::{
     Limits, LineFormat, Location, Raw, Role, Scale, Selector, Series, Source, Tick, Value,
 };
 pub use package::build_workbook;
-pub(crate) use package::plot::plot_replacement;
+pub(crate) use package::plot::{plot_replacement, staged};
 pub(crate) use package::series_replacement;
+pub use package::{
+    AxisChange, AxisCrossing, AxisSettings, FrameFill, LineChange, LineDash, LineStyle, LineTarget,
+    PlotChange,
+};
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};
-pub use package::{FrameFill, PlotChange};
 pub use package::{Graph, Property, SeriesChange, SeriesDetails, SeriesSource, ValueAxisChange};
 pub(crate) use package::{replacement, scale_replacement};
