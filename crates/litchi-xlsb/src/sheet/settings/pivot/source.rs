@@ -1,48 +1,21 @@
 //! Bind a worksheet source and feed its saved values into the report calculator.
-use super::{Error, Result, unsupported};
+use super::Result;
 use crate::Workbook;
-use litchi_core::{
-    edit::RefusalKind,
-    sheet::{Cell as _, CellValue, WorkbookTrait as _},
-};
+use litchi_core::sheet::{Cell as _, CellValue, WorkbookTrait as _};
 use litchi_ooxml_common::excel_key;
 use litchi_sheet::{
     Rect,
-    names::split_pivot_source_name,
     number_format::builtin,
-    pivot::{Create, Input, Source, cache::Item},
+    pivot::{Create, Input, Reference, Source, cache::Item},
 };
 
+#[inline(never)]
 pub(super) fn read(book: &Workbook, target: usize, request: &Create) -> Result<Source> {
-    let text = request.source.trim();
-    let missing = || {
-        Error::refused(
-            RefusalKind::InvalidValue,
-            "source",
-            "expected a local range, table or defined name",
-        )
-    };
-    let (text, whole) = match text.split_at_checked(text.len().saturating_sub(6)) {
-        Some((table, area)) if area.eq_ignore_ascii_case("[#all]") => (table, true),
-        _ => (text, false),
-    };
-    if text.contains(['[', ']']) {
-        return Err(missing());
-    }
-    let (qualifier, name) = split_pivot_source_name(text);
-    let name = name.trim();
-    let sheet = match qualifier.as_deref() {
-        Some(s) => book
-            .sheet(s)?
-            .or(book.sheet(s.trim())?)
-            .ok_or_else(missing)?
-            .position()
-            .get(),
-        None => target,
-    };
-    let key = excel_key(name);
-    let (sheet, area, named, qualified) = if !whole && let Ok(area) = Rect::from_a1(name) {
-        (sheet, area, None, true)
+    let lookup = |name: &str| book.sheet(name).ok().flatten().map(|s| s.position().get());
+    let source = Reference::parse(&request.source, target, &lookup)?;
+    let key = excel_key(source.name());
+    let (sheet, area, named, qualified) = if let Some(area) = source.area {
+        (source.sheet, area, None, true)
     } else if let Some((ordinal, t)) = book.structured_tables().iter().find(|(_, t)| {
         [&t.display_name, &t.name]
             .into_iter()
@@ -50,17 +23,14 @@ pub(super) fn read(book: &Workbook, target: usize, request: &Create) -> Result<S
             .any(|n| excel_key(n) == key)
     }) {
         let owner = book.catalog_position_for_worksheet(*ordinal)?;
-        if (qualifier.is_some() && owner != sheet) || t.header_row_count == 0 {
-            return Err(missing());
-        }
         let r = t.range;
-        let area = Rect::at(
+        let range = Rect::at(
             r.first_row,
             r.first_column,
-            (r.last_row + 1).saturating_sub(t.totals_row_count),
+            r.last_row + 1,
             r.last_column + 1,
-        )
-        .map_err(|_range| missing())?;
+        )?;
+        let area = source.table(owner, range, t.header_row_count, t.totals_row_count)?;
         (
             owner,
             area,
@@ -71,31 +41,14 @@ pub(super) fn read(book: &Workbook, target: usize, request: &Create) -> Result<S
         let d = book
             .defined_name_entries()?
             .into_iter()
-            .filter(|d| d.scope.is_none_or(|s| s == sheet) && excel_key(&d.name) == key)
+            .filter(|d| d.scope.is_none_or(|s| s == source.sheet) && excel_key(&d.name) == key)
             .max_by_key(|d| d.scope.is_some())
-            .ok_or_else(missing)?;
-        let text = d.formula.as_deref().unwrap_or_default();
-        let (owner, range) = split_pivot_source_name(text);
-        let owner = owner
-            .filter(|_| !text.contains(['[', ']']))
-            .ok_or_else(|| unsupported("a named pivot source needs a local worksheet range"))?;
-        let single = || unsupported("a named pivot source needs a single range");
-        let owner = book
-            .sheet(owner.as_str())?
-            .ok_or_else(single)?
-            .position()
-            .get();
-        if d.scope.is_some() && owner != sheet {
-            return Err(unsupported("a local name must refer to its own sheet"));
-        }
-        (
-            owner,
-            Rect::from_a1(&range).map_err(|_range| single())?,
-            Some(d.name),
-            d.scope.is_some(),
-        )
+            .ok_or_else(Reference::missing)?;
+        let (owner, area) =
+            Reference::defined(d.formula.as_deref().unwrap_or_default(), d.scope, &lookup)?;
+        (owner, area, Some(d.name), d.scope.is_some())
     };
-    let grid = book.grid(sheet)?.ok_or_else(missing)?;
+    let grid = book.grid(sheet)?.ok_or_else(Reference::missing)?;
     let scan = |plain: &[usize]| -> Result<Source> {
         let mut input = Input::new(
             sheet,

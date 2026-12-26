@@ -301,6 +301,8 @@ impl AxisType {
 }
 
 mod grid;
+mod reference;
+pub use reference::Reference;
 mod source;
 mod view;
 use crate::Cell as Address;

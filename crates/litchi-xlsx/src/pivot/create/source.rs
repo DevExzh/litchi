@@ -1,11 +1,11 @@
 //! Resolve worksheet, table and defined-name sources for SpreadsheetML.
-use super::{bad, unsupported};
+
 use crate::cell::{Cell, Value};
 use crate::pivot::cache::Item;
 use crate::pivot::fields::Subtotal;
 use crate::sheet::{equivalent, key};
 use crate::{DateSystem, Rect, Result, Workbook, Worksheet};
-use litchi_sheet::names::split_pivot_source_name;
+use litchi_sheet::pivot::Reference;
 pub(in crate::pivot) use litchi_sheet::pivot::Source;
 
 pub(in crate::pivot) fn identity(item: &Item) -> Box<str> {
@@ -17,42 +17,21 @@ fn resolve(
     target: &Worksheet,
     text: &str,
 ) -> Result<(Worksheet, Rect, Option<String>)> {
-    let missing = || bad("source", "expected a local range, table or defined name");
-    // The whole of a table is what a pivot reads anyway.
-    let (text, whole) = match text.split_at_checked(text.len().saturating_sub(6)) {
-        Some((table, area)) if area.eq_ignore_ascii_case("[#all]") => (table, true),
-        _ => (text, false),
-    };
-    if text.contains(['[', ']']) {
-        return Err(missing());
-    }
-    let (qualifier, name) = split_pivot_source_name(text);
-    let name = name.trim();
-    let sheet = match qualifier.as_deref() {
-        Some(s) => match book.sheet(s)? {
-            Some(sheet) => sheet,
-            None => book.sheet(s.trim())?.ok_or_else(missing)?,
-        },
-        None => target.clone(),
-    };
-    if !whole && let Ok(area) = Rect::from_a1(name) {
+    let lookup = |name: &str| book.sheet(name).ok().flatten().map(|s| s.position());
+    let source = Reference::parse(text, target.position(), &lookup)?;
+    let name = source.name();
+    if let Some(area) = source.area {
+        let sheet = book.sheet(source.sheet)?.ok_or_else(Reference::missing)?;
         return Ok((sheet, area, None));
     }
     if let Some((owner, part)) = book.table(name)? {
         let table = part.table();
-        if (qualifier.is_some() && sheet.position() != owner.position())
-            || table.header_row_count == Some(0)
-        {
-            return Err(missing());
-        }
-        let range = table.range()?;
-        let (end, col) = range.end();
-        let area = Rect::new(
-            range.start(),
-            end.saturating_sub(table.totals_row_count.unwrap_or(0)),
-            col,
-        )
-        .map_err(|_| missing())?;
+        let area = source.table(
+            owner.position(),
+            table.range()?,
+            table.header_row_count.unwrap_or(1),
+            table.totals_row_count.unwrap_or(0),
+        )?;
         return Ok((owner, area, Some(table.display_name.clone())));
     }
     let defined = book
@@ -61,29 +40,16 @@ fn resolve(
         .filter(|d| {
             equivalent(&d.name, name)
                 && d.local_sheet_id
-                    .is_none_or(|id| id as usize == sheet.position())
+                    .is_none_or(|id| id as usize == source.sheet)
         })
         .max_by_key(|d| d.local_sheet_id.is_some())
-        .ok_or_else(missing)?;
-    let reference = defined.reference.trim_start_matches('=');
-    let (owner, range) = split_pivot_source_name(reference);
-    let Some(owner) = owner.filter(|_| !reference.contains(['[', ']'])) else {
-        return Err(unsupported(
-            "source",
-            "a named pivot source needs a local worksheet range",
-        ));
-    };
-    let owner = book
-        .sheet(owner.as_str())?
-        .ok_or_else(|| unsupported("source", "a named pivot source needs a single range"))?;
-    if defined.local_sheet_id.is_some() && sheet.position() != owner.position() {
-        return Err(unsupported(
-            "source",
-            "a local name must refer to its own sheet",
-        ));
-    }
-    let area = Rect::from_a1(&range)
-        .map_err(|_| unsupported("source", "a named pivot source needs a single range"))?;
+        .ok_or_else(Reference::missing)?;
+    let (owner, area) = Reference::defined(
+        &defined.reference,
+        defined.local_sheet_id.map(|i| i as usize),
+        &lookup,
+    )?;
+    let owner = book.sheet(owner)?.ok_or_else(Reference::missing)?;
     Ok((owner, area, Some(defined.name.clone())))
 }
 
