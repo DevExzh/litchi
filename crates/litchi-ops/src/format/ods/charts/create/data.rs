@@ -439,11 +439,11 @@ pub(super) fn frame(
         "004586", "ff420e", "ffd320", "579d1c", "7e0021", "83caff", "314004", "aecf00",
     ];
     let colored = !circular && kind != Kind::Stock;
-    // Excel paints ordinary area series back to front. Keep the cell
+    // Excel reverses ordinary and percent-stacked area series. Keep the cell
     // ranges, labels and colors together, and leave the cache in column order.
     let pairs = count.min(series_cells.len());
     for position in 0..pairs {
-        let i = if kind == Kind::Area && variant.grouping == Grouping::Standard {
+        let i = if kind == Kind::Area && variant.grouping != Grouping::Stacked {
             pairs - 1 - position
         } else {
             position

@@ -312,8 +312,12 @@ fn chart_families_keep_calc_domains_and_series_roles() {
 }
 
 #[test]
-fn unstacked_area_series_are_painted_back_to_front() {
-    for (kind, first) in [("area", "C1"), ("areaStacked", "B1")] {
+fn area_series_follow_the_paint_order_of_each_grouping() {
+    for (kind, first) in [
+        ("area", "C1"),
+        ("areaStacked", "B1"),
+        ("percentStackedArea", "C1"),
+    ] {
         let chart = NewNode::wire("chart")
             .prop(Key::wire("dataRange"), "Sheet1!A1:C4")
             .prop(Key::wire("chartType"), kind);
@@ -326,8 +330,15 @@ fn unstacked_area_series_are_painted_back_to_front() {
             .split('>')
             .next()
             .unwrap();
+        let (range, style) = if first == "C1" {
+            ("Sheet1.C2:Sheet1.C4", "s1")
+        } else {
+            ("Sheet1.B2:Sheet1.B4", "s0")
+        };
         assert!(
-            series.contains(&format!(r#"chart:label-cell-address="Sheet1.{first}""#)),
+            series.contains(&format!(r#"chart:label-cell-address="Sheet1.{first}""#))
+                && series.contains(range)
+                && series.contains(&format!(r#"chart:style-name="{style}""#)),
             "{kind}: {series}"
         );
     }
