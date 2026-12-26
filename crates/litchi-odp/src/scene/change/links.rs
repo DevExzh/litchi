@@ -127,36 +127,45 @@ impl<'a> Planner<'a> {
             let mut writer = Pieces::new(&tag, &updates, edit.href.is_some());
             writer.styles = edit.inner_styles.into_iter();
             let mut body = &self.xml[run.content.clone()];
-            let mut outer = if run.kind == RunKind::Span || run.wrapped.is_some() {
-                Some(StartTag::parse(&self.xml[run.start_tag.clone()])?)
-            } else {
-                None
-            };
-            if outer.is_none()
-                && let Some((span, _)) = &run.inner_span
-            {
-                outer = Some(StartTag::parse(&self.xml[span.clone()])?);
+            let (span_raw, span_style) = if run.kind == RunKind::Span || run.wrapped.is_some() {
+                (&self.xml[run.start_tag.clone()], run.style_name())
+            } else if let Some((span, style)) = &run.inner_span {
                 let rest = &self.xml[span.end..run.content.end];
                 body = &rest[..rest.rfind("</").unwrap_or(0)];
-            }
+                (&self.xml[span.clone()], style.as_deref())
+            } else {
+                ("", None)
+            };
+            let mut outer = if span_raw.is_empty() {
+                None
+            } else {
+                Some(StartTag::parse(span_raw)?)
+            };
             let style = edit
                 .style
                 .as_deref()
                 .or(run.link_text_style_name())
                 .or(run.style_name());
             let mut attrs = Vec::new();
-            if let Some(style) = style {
-                let key = outer
-                    .as_ref()
-                    .and_then(|s| s.key_of_local("style-name"))
-                    .map_or_else(|| format!("{text}:style-name"), str::to_owned);
+            if let Some(style) = style
+                && Some(style) != span_style
+            {
+                let key = if span_style.is_some() {
+                    span_key(span_raw, text).unwrap_or_else(|| format!("{text}:style-name"))
+                } else {
+                    format!("{text}:style-name")
+                };
                 attrs.push((key, Some(style.to_owned())));
             }
             // Bindings local to an old text:a used to be in scope for its
             // children. Retain them on the promoted span, also on unlink.
             if !raw.is_empty() && (outer.is_some() || body.contains('<')) {
                 for (k, v) in raw_attributes(&raw.as_bytes()[1..]) {
-                    if k.starts_with(b"xmlns:") || k == b"xmlns" {
+                    if (k.starts_with(b"xmlns:") || k == b"xmlns")
+                        && !span_raw
+                            .get(1..)
+                            .is_some_and(|s| raw_attributes(s.as_bytes()).any(|(key, _)| key == k))
+                    {
                         attrs.push((unescape(k), Some(unescape(v))));
                     }
                 }
@@ -172,7 +181,15 @@ impl<'a> Planner<'a> {
             }
             let mut out = String::new();
             if let Some(outer) = &outer {
-                out.push_str(&outer.write(&attrs, false, false));
+                if attrs.is_empty()
+                    && !span_raw.is_empty()
+                    && !span_raw.ends_with("/>")
+                    && compact_end(span_raw)
+                {
+                    out.push_str(span_raw);
+                } else {
+                    out.push_str(&outer.write(&attrs, false, false));
+                }
             }
             writer.emit(
                 &mut out,
@@ -193,6 +210,35 @@ impl<'a> Planner<'a> {
         }
         Ok(())
     }
+}
+
+fn compact_end(raw: &str) -> bool {
+    let end = raw.strip_suffix("/>").unwrap_or(&raw[..raw.len() - 1]);
+    !end.ends_with(char::is_whitespace)
+}
+
+// Prefer a locally declared or document text prefix over look-alike
+// extension attributes. An inherited alias can also name the style.
+fn span_key(raw: &str, text: &str) -> Option<String> {
+    let attrs = &raw.as_bytes()[1..];
+    let mut inherited = None;
+    for (k, _) in raw_attributes(attrs) {
+        let Some(prefix) = k.strip_suffix(b":style-name") else {
+            continue;
+        };
+        if let Some((_, ns)) =
+            raw_attributes(attrs).find(|(name, _)| name.strip_prefix(b"xmlns:") == Some(prefix))
+        {
+            if ns == crate::scene::scan::TEXT_NS {
+                return Some(unescape(k));
+            }
+        } else if prefix == text.as_bytes() {
+            return Some(unescape(k));
+        } else {
+            inherited = Some(unescape(k));
+        }
+    }
+    inherited
 }
 
 struct Pieces {
@@ -252,15 +298,22 @@ impl Pieces {
                     if e.local_name().as_ref() != b"a"
                         && (!replacing || e.local_name().as_ref() == b"span")
                     {
-                        let tag = StartTag::parse(&body[start..cursor])?;
-                        let update = tag.key_of_local("style-name").and_then(|key| {
-                            self.styles.next().map(|name| (key.to_owned(), Some(name)))
-                        });
-                        out.push_str(&tag.write(
-                            update.as_slice(),
-                            matches!(event, Event::Empty(_)),
-                            false,
-                        ));
+                        let tag = &body[start..cursor];
+                        let update = if self.styles.len() > 0 {
+                            span_key(tag, "text")
+                                .and_then(|key| self.styles.next().map(|name| (key, Some(name))))
+                        } else {
+                            None
+                        };
+                        if update.is_none() && compact_end(tag) {
+                            out.push_str(tag);
+                        } else {
+                            out.push_str(&StartTag::parse(tag)?.write(
+                                update.as_slice(),
+                                matches!(event, Event::Empty(_)),
+                                false,
+                            ));
+                        }
                     }
                 },
                 Event::End(ref e)

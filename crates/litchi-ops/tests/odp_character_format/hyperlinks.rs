@@ -316,3 +316,29 @@ fn format_all_styled_pieces_of_a_link_without_touching_a_neighbour() {
         changed.to_bytes().unwrap()
     );
 }
+
+#[test]
+fn editing_a_link_preserves_untouched_nested_start_tags() {
+    let nested = r#"<text:span xmlns:z="urn:private" z:flag='Retain'>Read</text:span>"#;
+    let f = deck(&format!(
+        r#"<text:a xlink:href="{URL}">{nested} docs</text:a>"#
+    ));
+    for changed in [
+        f.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+        f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+    ] {
+        assert!(markup(&changed).contains("z:flag='Retain'"));
+    }
+}
+
+#[test]
+fn a_foreign_style_on_a_promoted_span_keeps_its_binding() {
+    let f = deck(
+        r#"<text:a xlink:href="https://example.org" xmlns:z="urn:link"><text:span xmlns:z="urn:span" z:style-name="foreign" text:style-name="T1">Read docs</text:span></text:a>"#,
+    );
+    let changed = f.set(FIRST, props! {Key::wire("italic")=>true}).unwrap();
+    let xml = markup(&changed);
+    assert!(xml.contains(r#"xmlns:z="urn:span""#));
+    assert!(xml.contains(r#"z:style-name="foreign""#));
+    assert_eq!(prop(&changed, FIRST, "italic").as_deref(), Some("true"));
+}
