@@ -12,6 +12,7 @@ use crate::error::{Code, Error, Result};
 use crate::format::ole_metadata;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 pub(crate) use group::Settings;
+pub(super) use group::orient;
 
 /// Author creation-time metadata on the leaf builder.
 pub(super) fn author(builder: &mut litchi_doc::Builder, metadata: &Metadata) -> Result<()> {

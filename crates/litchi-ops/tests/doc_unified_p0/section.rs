@@ -680,3 +680,114 @@ fn unrepresentable_ole_time_can_be_skipped_in_a_mixed_edit() {
         Some("true")
     );
 }
+
+#[test]
+fn added_break_owns_its_layout_and_keeps_the_final_section() {
+    use litchi_ops::NewNode;
+    let doc = open_bytes(super::story_doc())
+        .unwrap()
+        .set(
+            FIRST,
+            Props::from_wire([("type", "oddPage"), ("marginLeft", "32pt")]),
+        )
+        .unwrap();
+    let mut values = [
+        ("type", "continuous"),
+        ("orientation", "landscape"),
+        ("columns", "2"),
+        ("columnSpace", "1.27cm"),
+        ("pageStart", "7"),
+        ("lineNumbers", "continuous"),
+        ("pgBorders.left", "double;12;FF0000;8"),
+        ("pgBorders.display", "firstPage"),
+        ("paperSrc.other", "4"),
+        ("formProt", "false"),
+        ("footnotePr.numStart", "5"),
+    ];
+    for parent in ["/body", "/"] {
+        values.reverse();
+        let result = doc
+            .edit(|tx| {
+                let node = NewNode::wire("section").with_props(Props::from_wire(values))?;
+                assert_eq!(tx.add(parent, node)?.to_string(), FIRST);
+                tx.set(FIRST, Props::from_wire(values))?;
+                Ok::<_, litchi_ops::Error>(())
+            })
+            .unwrap();
+        let saved = reopen(result.file());
+        for (key, value) in values {
+            assert_eq!(prop(&saved, FIRST, key).as_deref(), Some(value), "{key}");
+            assert_eq!(
+                prop(&saved, "/section[2]", key),
+                prop(&doc, FIRST, key),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            prop(&saved, "/body/section[1]", "marginLeft").as_deref(),
+            Some("32pt")
+        );
+        assert_eq!(
+            prop(&saved, FIRST, "pageWidth"),
+            prop(&doc, FIRST, "pageHeight")
+        );
+        assert_eq!(super::text(&saved, "/header[1]"), "Header text");
+        assert_eq!(super::text(&saved, "/body/p[1]"), "Body");
+        assert_eq!(
+            saved
+                .set(FIRST, Props::from_wire(values))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap()
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            doc.to_bytes().unwrap()
+        );
+        let next = saved.add("/body", NewNode::wire("sectPr")).unwrap();
+        assert_eq!(next.path.to_string(), "/section[2]");
+        assert_eq!(
+            prop(&next.file, "/section[2]", "type").as_deref(),
+            Some("nextPage")
+        );
+        assert_eq!(
+            prop(&next.file, "/section[3]", "type").as_deref(),
+            Some("oddPage")
+        );
+    }
+}
+
+#[test]
+fn section_add_rejects_duplicate_keys_and_conflicting_geometry() {
+    use litchi_ops::{Code, NewNode};
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    for (mut pairs, code) in [
+        (
+            [("columns", "2,1cm"), ("columnSpace", "1cm")],
+            Code::UnsupportedProperty,
+        ),
+        (
+            [("pageWidth", "10cm"), ("WIDTH", "10cm")],
+            Code::UnsupportedProperty,
+        ),
+        (
+            [("orientation", "portrait"), ("pageWidth", "14in")],
+            Code::InvalidValue,
+        ),
+    ] {
+        for _ in 0..2 {
+            pairs.reverse();
+            let node = NewNode::wire("section")
+                .with_props(Props::from_wire(pairs))
+                .unwrap();
+            assert_eq!(doc.add("/body", node).unwrap_err().code(), code);
+        }
+    }
+}

@@ -455,6 +455,23 @@ impl RevisionEditor {
         Ok(output)
     }
 
+    /// Split the final section after the inserted break. Keep the producer's
+    /// terminal CP (which can include later stories) and all SED fields.
+    pub(crate) fn split_final_section(&mut self, after: Option<&[u8]>) -> Result<()> {
+        let table = self
+            .cp_tables
+            .iter_mut()
+            .find(|t| t.index == PLCFSED)
+            .ok_or_else(|| corrupted("the document has no section table"))?;
+        let index = table.cps.len() - 2;
+        table.cps.insert(index + 1, self.main_ccp - 1);
+        table.records.extend_from_within(index * 12..);
+        if let Some(bytes) = after {
+            self.stage_section_grpprl(index, bytes)?;
+        }
+        Ok(())
+    }
+
     /// Remember admission before staging anything. An invalid source only
     /// prevents section rewrites, not unrelated body edits.
     pub(crate) fn begin_section_scope(&mut self, original: SectionBounds) {

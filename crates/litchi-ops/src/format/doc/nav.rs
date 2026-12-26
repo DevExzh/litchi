@@ -490,7 +490,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 };
                 Ok(found(index.and_then(|i| nodes.into_iter().nth(i))))
             },
-            (Kind::Document, _, Kind::Section) => {
+            (Kind::Document | Kind::Body, _, Kind::Section) => {
                 let sections = doc.reader()?.sections();
                 let Some(index) = pick(select, sections.len()) else {
                     return Ok(Lookup::NotApplicable);

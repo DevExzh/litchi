@@ -529,6 +529,13 @@ impl Doc {
         if let Some(added) = self.add_toc(parent, node, limits)? {
             return Ok(Some(added));
         }
+        if matches!(parent.element_kind(), Kind::Document | Kind::Body)
+            && ["section", "sectionbreak", "sectpr"]
+                .iter()
+                .any(|s| kind.eq_ignore_ascii_case(s))
+        {
+            return section::add(self, node, limits).map(Some);
+        }
         if let Some(added) = self.add_field(parent, node, limits)? {
             return Ok(Some(added));
         }

@@ -16,6 +16,73 @@ use litchi_doc::section::{
     borders::{ApplyTo, Borders, Depth, Offset},
 };
 
+static ADD_ALIASES: &[(&str, usize)] = &[
+    ("break", 0),
+    ("width", 1),
+    ("height", 2),
+    ("columns.count", 11),
+    ("columns.space", 12),
+    ("titlepg", 14),
+    ("dir", 20),
+    ("bidi", 20),
+    ("pageNumberFormat", 15),
+    ("pageNumberFmt", 15),
+    ("pageNumberStart", 16),
+    ("pageNumStart", 16),
+    ("footnotePr.format", 35),
+    ("footnotePr.restart", 36),
+    ("footnotePr.position", 37),
+    ("endnotePr.format", 38),
+    ("endnotePr.restart", 39),
+    ("endnotePr.position", 42),
+];
+
+pub(super) fn add(
+    doc: &super::Doc,
+    node: &super::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, super::Path<'static>)> {
+    if !matches!(node.placement(), None | Some(super::Placement::End)) {
+        return Err(super::unsupported(
+            "a section break is appended at the end of the body",
+        ));
+    }
+    super::limit(super::LimitKind::Operations, 1, limits.max_operations())?;
+    let reader = doc.parsed();
+    let section = reader
+        .sections()
+        .last()
+        .ok_or_else(|| super::unsupported("the DOC has no final section"))?;
+    let props = node.props();
+    let key = props.iter().next().map_or("", |(key, _)| key.as_str());
+    let mut layout = Layout::new(
+        section.page_borders,
+        reader.page_border_lines(reader.sections().len() - 1),
+    );
+    layout.adding = true;
+    let mut values = Vec::with_capacity(props.len() + 1);
+    for (name, value) in props.iter() {
+        layout.apply(name.as_str(), value, &mut values)?;
+    }
+    if layout.seen & 1 == 0 {
+        values.push(V::Break(BreakKind::NewPage));
+    }
+    layout.finish(&mut values, props)?;
+    super::super::metadata::orient(
+        (section.page.width_twips, section.page.height_twips),
+        &mut values,
+        props,
+    )?;
+    let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
+    let at = edit
+        .append_section(&values)
+        .map_err(|e| layout_error(e, props, key))?;
+    Ok((
+        doc.publish(edit, 1, limits)?,
+        super::top_path("section", at.get()),
+    ))
+}
+
 static NOTE_FIELDS: [F; 8] = [
     F::FootnoteFormat,
     F::FootnoteRestart,
@@ -138,6 +205,8 @@ pub(super) fn number_format(name: &str, key: &str) -> Result<NumberFormat> {
 }
 
 pub(super) struct Layout<'a> {
+    adding: bool,
+    seen: u64,
     source: (ApplyTo, Depth, Offset),
     lines: Option<&'a Lines>,
     borders: Borders,
@@ -149,6 +218,8 @@ pub(super) struct Layout<'a> {
 impl<'a> Layout<'a> {
     pub(super) fn new(source: Borders, lines: Option<&'a Lines>) -> Self {
         Self {
+            adding: false,
+            seen: 0,
             source: (source.apply_to, source.depth, source.offset_from),
             lines,
             borders: source,
@@ -169,9 +240,37 @@ impl<'a> Layout<'a> {
             .iter()
             .enumerate()
             .find(|(_, p)| p.access.set && name.eq_ignore_ascii_case(p.name))
+            .or_else(|| {
+                if !self.adding {
+                    return None;
+                }
+                ADD_ALIASES
+                    .iter()
+                    .find(|(alias, _)| name.eq_ignore_ascii_case(alias))
+                    .map(|&(_, i)| (i, &SECTION_PROPS[i]))
+            })
         else {
             return Err(refused(name, "the DOC section property is not writable"));
         };
+        let columns = if self.adding && i == 11 {
+            value.as_text().and_then(|s| s.split_once(','))
+        } else {
+            None
+        };
+        if self.adding {
+            let fields = (1u64 << i) | if columns.is_some() { 1 << 12 } else { 0 };
+            if self.seen & fields != 0 {
+                return Err(refused(name, "repeated DOC section property"));
+            }
+            self.seen |= fields;
+            if i == 20
+                && name.eq_ignore_ascii_case("bidi")
+                && let Ok(rtl) = boolean(value, name)
+            {
+                out.push(V::RightToLeft(rtl));
+                return Ok(());
+            }
+        }
         // The original page-setup setter accepts repeated assignments.
         // Its SEPX encoder selects the last value of each property.
         if matches!(i, 17..=19 | 23..) && repeated(&mut self.first[i], name, value, spec.ty)? {
@@ -210,6 +309,9 @@ impl<'a> Layout<'a> {
         };
         let number = if matches!(i, 18 | 19 | 31 | 32 | 40 | 41) {
             let n = int(value, key)?;
+            if self.adding && i == 18 && n == 0 {
+                return Err(invalid("lineNumberCountBy must be positive", name));
+            }
             let limit = match i {
                 18 => 100,
                 19 => 31680,
@@ -247,12 +349,21 @@ impl<'a> Layout<'a> {
             8 => V::HeaderDistance(unsigned_twips(value, key)?),
             9 => V::FooterDistance(unsigned_twips(value, key)?),
             10 => V::Gutter(unsigned_twips(value, key)?),
-            11 => V::Columns(
-                u16::try_from(int(value, key)?)
-                    .ok()
-                    .filter(|count| (1..=44).contains(count))
-                    .ok_or_else(|| invalid("a DOC section has 1 through 44 columns", key))?,
-            ),
+            11 => {
+                let count = if let Some((n, gap)) = columns {
+                    out.push(V::ColumnSpace(unsigned_twips(&gap.into(), key)?));
+                    int(&n.into(), key)?
+                } else {
+                    int(value, key)?
+                };
+                match count {
+                    1..=44 => V::Columns(count as u16),
+                    45 if self.adding => {
+                        return Err(refused(key, "a DOC section has at most 44 columns"));
+                    },
+                    _ => return Err(invalid("a DOC section has 1 through 44 columns", key)),
+                }
+            },
             12 => V::ColumnSpace(unsigned_twips(value, key)?),
             13 => V::ColumnSeparator(boolean(value, key)?),
             20 => V::RightToLeft(token == "rtl"),
@@ -266,8 +377,15 @@ impl<'a> Layout<'a> {
                 V::PageNumberStart(if clear {
                     None
                 } else {
+                    let number = int(value, key)?;
+                    if self.adding
+                        && (i64::from(V::MAX_PAGE_START) + 1..=i64::from(i32::MAX))
+                            .contains(&number)
+                    {
+                        return Err(refused(key, "this number exceeds the DOC section field"));
+                    }
                     Some(
-                        u32::try_from(int(value, key)?)
+                        u32::try_from(number)
                             .ok()
                             .filter(|&n| n <= V::MAX_PAGE_START)
                             .ok_or_else(|| {
@@ -478,7 +596,12 @@ pub(in crate::format::doc) fn spelling<'p>(
 ) -> &'p str {
     props
         .iter()
-        .find(|(k, _)| k.as_str().eq_ignore_ascii_case(canonical))
+        .find(|(k, _)| {
+            k.as_str().eq_ignore_ascii_case(canonical)
+                || ADD_ALIASES.iter().any(|&(alias, index)| {
+                    SECTION_PROPS[index].name == canonical && k.eq_ignore_ascii_case(alias)
+                })
+        })
         .map_or(canonical, |(k, _)| k.as_str())
 }
 

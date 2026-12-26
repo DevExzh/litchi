@@ -38,6 +38,19 @@ pub struct DocumentSettings {
 }
 
 impl Edit<'_> {
+    /// Append a break and return the position of the section it ends.
+    /// Its page setup starts as a copy of the final section's.
+    ///
+    /// # Errors
+    ///
+    /// Refuses protected or tracked content and changes to shared note settings.
+    pub fn append_section(
+        &mut self,
+        values: &[super::body_text::SectionValue],
+    ) -> Result<super::Position> {
+        self.inner_mut()?.append_section(values).map_err(Into::into)
+    }
+
     /// Apply the selected document settings in one native operation.
     ///
     /// # Errors

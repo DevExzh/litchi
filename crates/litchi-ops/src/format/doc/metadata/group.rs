@@ -68,30 +68,7 @@ impl<'a> Settings<'a> {
                     .len()
                     .checked_sub(1)
                     .ok_or_else(|| refused(name, "the DOC has no final section"))?;
-                if let Some(landscape) = values.iter().find_map(|v| match *v {
-                    V::Landscape(v) => Some(v),
-                    _ => None,
-                }) {
-                    let (mut w, mut h) = self.paper;
-                    if (w > h) != landscape {
-                        std::mem::swap(&mut w, &mut h);
-                    }
-                    if !values.iter().any(|v| matches!(v, V::PageWidth(_))) {
-                        values.push(V::PageWidth(w));
-                    }
-                    if !values.iter().any(|v| matches!(v, V::PageHeight(_))) {
-                        values.push(V::PageHeight(h));
-                    }
-                    let (w, h) = dimensions((w, h), &values);
-                    if w != h && (w > h) != landscape {
-                        let key =
-                            super::super::marks_write::section::spelling(props, "orientation");
-                        return Err(super::super::marks_write::invalid(
-                            "page dimensions conflict with orientation",
-                            key,
-                        ));
-                    }
-                }
+                orient(self.paper, &mut values, props)?;
                 Some((Position::new(index), values.as_slice()))
             } else {
                 None
@@ -260,4 +237,36 @@ fn dimensions(mut paper: (u16, u16), values: &[V]) -> (u16, u16) {
         }
     }
     paper
+}
+
+/// Apply an orientation to inherited dimensions before explicit overrides.
+pub(in crate::format::doc) fn orient(
+    paper: (u16, u16),
+    values: &mut Vec<V>,
+    props: &Props<'_>,
+) -> Result<()> {
+    if let Some(landscape) = values.iter().find_map(|v| match *v {
+        V::Landscape(v) => Some(v),
+        _ => None,
+    }) {
+        let (mut w, mut h) = paper;
+        if (w > h) != landscape {
+            std::mem::swap(&mut w, &mut h);
+        }
+        if !values.iter().any(|v| matches!(v, V::PageWidth(_))) {
+            values.push(V::PageWidth(w));
+        }
+        if !values.iter().any(|v| matches!(v, V::PageHeight(_))) {
+            values.push(V::PageHeight(h));
+        }
+        let (w, h) = dimensions((w, h), values);
+        if w != h && (w > h) != landscape {
+            let key = super::super::marks_write::section::spelling(props, "orientation");
+            return Err(super::super::marks_write::invalid(
+                "page dimensions conflict with orientation",
+                key,
+            ));
+        }
+    }
+    Ok(())
 }
