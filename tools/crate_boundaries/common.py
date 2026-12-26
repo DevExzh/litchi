@@ -533,7 +533,7 @@ NUMBERS_CHART_ARRANGEMENT_PACKAGE_MODULE = "chart_arrangement"
 NUMBERS_EXTRACTOR_SOURCE = NUMBERS_SOURCE_ROOT / "package" / "extractor.rs"
 
 PACKAGE_METADATA_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/package_metadata_codec.rs"
+    "crates/litchi-iwa-codecs/src/package/metadata.rs"
 )
 PACKAGE_METADATA_REMOVE_FUNCTION = "remove_package_metadata"
 PACKAGE_METADATA_SAVE_TOKEN_FUNCTION = "rewrite_package_metadata_save_tokens"
@@ -5442,15 +5442,12 @@ IWA_TABLE_MERGE_FORMULA_CODEC_ENCODER = re.compile(
 # appears and require Buffa lazy validation, bounded planning, and exact
 # candidate verification without assuming one concrete helper spelling.
 IWA_PACKAGE_METADATA_CODEC_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/package_metadata_codec.rs"
+    "crates/litchi-iwa-codecs/src/package/metadata.rs"
 )
 IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/package_metadata_codec/component_removal.rs"
+    "crates/litchi-iwa-codecs/src/package/metadata/component_removal.rs"
 )
 IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_MODULE = "component_removal"
-IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_BUILD_MARKER = (
-    'println!("cargo:rerun-if-changed=src/package_metadata_codec.rs");'
-)
 IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_PUBLIC_PREPARED = re.compile(
     r"(?m)^\s*pub\s+struct\s+Prepared[A-Za-z0-9_]*"
     r"(?:Component|component)[A-Za-z0-9_]*(?:Removal|removal)[A-Za-z0-9_]*\b"
@@ -5502,10 +5499,6 @@ IWA_DEPENDENCY_CODEC_PUBLIC_PHYSICAL = re.compile(
     r"(?:[A-Za-z_][A-Za-z0-9_]*Generated|[A-Za-z_][A-Za-z0-9_]*ArchiveView)"
     r")(?![A-Za-z0-9_])"
 )
-IWA_CODEC_PRODUCTION_GUARD_SOURCE = Path(
-    "crates/litchi-iwa-protos/src/production_codec_guard.rs"
-)
-IWA_CODEC_BUILD_SOURCE = Path("crates/litchi-iwa-protos/build.rs")
 
 
 # Selected table-cell reads share the same three-layer boundary as merged
@@ -7615,7 +7608,6 @@ def _audit_iwa_component_removal_codec_source_topology(
     prepared_pattern: re.Pattern[str],
     prepare_pattern: re.Pattern[str],
     marker_groups: dict[str, tuple[str, ...]],
-    build_marker: str | None,
     guard_marker: str,
 ) -> list[str]:
     """Audit one private source-preserving component/dependency codec child."""
@@ -7636,7 +7628,7 @@ def _audit_iwa_component_removal_codec_source_topology(
     parent_source = _mask_rust_cfg_test_items(parent_absolute.read_text(encoding="utf-8"))
     parent_code = _mask_rust_non_code(parent_source)
     child_source = _mask_rust_cfg_test_items(
-        iwa_codec_source(child_absolute) if build_marker is None else child_absolute.read_text(encoding="utf-8")
+        iwa_codec_source(child_absolute)
     )
     child_code = _mask_rust_non_code(child_source)
 
@@ -7685,7 +7677,7 @@ def _audit_iwa_component_removal_codec_source_topology(
 
     for name in (
         "PreparedPackageMetadataComponentRemovalRewrite"
-        if "package_metadata" in str(parent_path)
+        if parent_path == IWA_PACKAGE_METADATA_CODEC_SOURCE
         else "CalculationEngineOwnerRemovalPlan",
     ):
         # Parent re-export checks remain name-flexible for the dependency
@@ -7699,40 +7691,12 @@ def _audit_iwa_component_removal_codec_source_topology(
                 f"{parent_path}"
             )
 
-    if build_marker is None:
-        inventory = root / IWA_CODEC_ROLES.relative_to(ROOT)
-        if not inventory.is_file() or guard_marker not in inventory.read_text(encoding="utf-8").splitlines():
-            violations.append(
-                f"{label} codec child is missing production inventory registration: "
-                f"{inventory.relative_to(root)}"
-            )
-        return sorted(set(violations))
-
-    build_absolute = root / IWA_CODEC_BUILD_SOURCE
-    if not build_absolute.is_file():
-        violations.append(
-            f"{label} codec build source is missing: {IWA_CODEC_BUILD_SOURCE}"
-        )
-    else:
-        build_source = build_absolute.read_text(encoding="utf-8")
-        if build_marker not in build_source:
-            violations.append(
-                f"{label} codec build is missing its rerun marker: "
-                f"{IWA_CODEC_BUILD_SOURCE}"
-            )
-
-    guard_absolute = root / IWA_CODEC_PRODUCTION_GUARD_SOURCE
-    if not guard_absolute.is_file():
-        violations.append(
-            f"{label} codec production inventory source is missing: "
-            f"{IWA_CODEC_PRODUCTION_GUARD_SOURCE}"
-        )
-    elif guard_marker not in guard_absolute.read_text(encoding="utf-8"):
+    inventory = root / IWA_CODEC_ROLES.relative_to(ROOT)
+    if not inventory.is_file() or guard_marker not in inventory.read_text(encoding="utf-8").splitlines():
         violations.append(
             f"{label} codec child is missing production inventory registration: "
-            f"{IWA_CODEC_PRODUCTION_GUARD_SOURCE}"
+            f"{inventory.relative_to(root)}"
         )
-
     return sorted(set(violations))
 
 
@@ -7748,8 +7712,7 @@ def audit_iwa_package_metadata_component_removal_source_topology(
         prepared_pattern=IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_PUBLIC_PREPARED,
         prepare_pattern=IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_PREPARE_FUNCTION,
         marker_groups=IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_MARKER_GROUPS,
-        build_marker=IWA_PACKAGE_METADATA_COMPONENT_REMOVAL_BUILD_MARKER,
-        guard_marker='include_str!("package_metadata_codec/component_removal.rs")',
+        guard_marker="src/package/metadata/component_removal.rs lazy buffa_package_metadata_generated",
     )
 
 

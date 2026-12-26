@@ -11,11 +11,11 @@ use std::io::Read;
 use std::mem::size_of;
 use std::sync::Arc;
 
+use litchi_iwa_codecs::archive as archive_codec;
 use litchi_iwa_common::wire::{
     WireDescent, WireField, WirePreflight, WireVisit, parse_wire_fields, preflight_wire_tree,
 };
 use litchi_iwa_common::{Error as WireError, LimitKind as WireLimitKind, WireLimits};
-use litchi_iwa_protos::archive_codec;
 use smallvec::SmallVec;
 
 use crate::{Error, HeaderKind, HeaderOperation, LimitKind, Limits, Result};
@@ -10985,7 +10985,7 @@ mod tests {
         varint_len,
     };
     use crate::{LimitKind, Limits, Result};
-    use litchi_iwa_protos::archive_codec;
+    use litchi_iwa_codecs::archive as archive_codec;
 
     struct ReferencePruningFixture {
         source: Vec<u8>,
