@@ -276,6 +276,7 @@ fn decode_with_origin(
     decoder.run()
 }
 
+mod choose;
 mod classes;
 pub(crate) mod legacy;
 mod operators;
@@ -1307,6 +1308,9 @@ impl Encoder<'_> {
         let class = slot.function_class(builtin.returns);
         if builtin.name == "IF" {
             return self.if_call(builtin, arguments, class, slot);
+        }
+        if builtin.name == "CHOOSE" && arguments.len() > 1 {
+            return self.choose_call(builtin, arguments, class, slot);
         }
         for (index, argument) in arguments.iter().enumerate() {
             self.emit(argument, slot.argument(builtin, class, index))?;

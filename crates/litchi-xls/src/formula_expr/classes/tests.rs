@@ -14,6 +14,7 @@ fn classes(formula: &str, root: Root, place: Place) -> String {
         at += match token & 0x1f {
             _ if token < 0x20 => match token {
                 0x17 => 3 + usize::from(rgce[at + 1]),
+                0x19 if rgce[at + 1] & 0x04 != 0 => 6 + 2 * usize::from(rgce[at + 2]),
                 0x19 => 4,
                 0x1c | 0x1d => 2,
                 0x1e => 3,
@@ -143,4 +144,21 @@ fn a_rule_may_nest_as_deep_as_excel_opens() {
         let compiled = same_sheet::compile_rule(&nested(levels), Root::Cell, None);
         assert_eq!(compiled.is_ok(), fits, "{levels} levels");
     }
+}
+
+/// The bytes Excel writes, with the jumps past the choices not taken.
+#[test]
+fn choose_has_the_jumps_of_excel() {
+    let expr = text::parse("CHOOSE(1,{1;2;3;4;5},2)").unwrap();
+    let encoded = encode_any_length(&expr, Root::Name, &mut SameSheet, Place::Cell(None)).unwrap();
+    assert_eq!(
+        encoded.rgce,
+        [
+            0x1e, 1, 0, // the index
+            0x19, 0x04, 2, 0, 6, 0, 18, 0, 25, 0, // two choices and the function
+            0x60, 0, 0, 0, 0, 0, 0, 0, 0x19, 0x08, 10, 0, // the array
+            0x1e, 2, 0, 0x19, 0x08, 3, 0, // the number
+            0x22, 3, 100, 0,
+        ]
+    );
 }
