@@ -466,3 +466,38 @@ fn a_new_final_paragraph_updates_the_extra_document_mark() {
         assert!(same.to_bytes().unwrap() == before, "{path}");
     }
 }
+#[test]
+fn equivalent_word_mark_colors_and_font_indices_keep_the_source_bytes() {
+    for (bytes, path, key, value) in [
+        (
+            include_bytes!("../../../../../test-data/ole/doc/HeaderFooterProblematic.doc")
+                .as_slice(),
+            "/body/p[2]",
+            "markRPr.color",
+            "#000000",
+        ),
+        (
+            include_bytes!("../../../../../test-data/ole/doc/pictures_escher.doc").as_slice(),
+            "/body/p[8]",
+            "markRPr.font.ascii",
+            "Arial",
+        ),
+        (
+            include_bytes!("../../../../../test-data/ole/doc/pictures_escher.doc").as_slice(),
+            "/body/p[8]",
+            "markRPr.font.hAnsi",
+            "Arial",
+        ),
+        (
+            include_bytes!("../../../../../test-data/ole/doc/pictures_escher.doc").as_slice(),
+            "/body/p[8]",
+            "markRPr.font.latin",
+            "Arial",
+        ),
+    ] {
+        let doc = crate::open_bytes(bytes.to_vec()).unwrap();
+        assert_eq!(prop(&doc, path, key).as_deref(), Some(value));
+        let saved = doc.set(path, Props::from_wire([(key, value)])).unwrap();
+        assert!(bytes == saved.to_bytes().unwrap(), "{key}");
+    }
+}

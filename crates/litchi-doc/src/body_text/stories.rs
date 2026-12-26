@@ -544,6 +544,40 @@ impl Edit {
         })
     }
 
+    // Preserve Word's palette fallback and the original font identities.
+    // Several FFN entries can have the same name but different metadata.
+    fn equivalent_mark(&self, direct: &[u8], value: CharacterValue<'_>) -> Result<bool> {
+        match value {
+            CharacterValue::Color(Some([r, g, b])) => {
+                Ok(crate::parts::chp::CharacterProperties::from_sprm(direct)
+                    .map_err(Error::Invalid)?
+                    .color
+                    == Some((r, g, b)))
+            },
+            CharacterValue::Font(name)
+            | CharacterValue::HighAnsiFont(name)
+            | CharacterValue::ScriptFont(_, name) => {
+                let Some(bytes) = self
+                    .editor
+                    .table_slice(crate::parts::fonts::FIB_INDEX)
+                    .map_err(Error::Invalid)?
+                else {
+                    return Ok(false);
+                };
+                let fonts = crate::parts::fonts::FontTable::parse(bytes).map_err(Error::Invalid)?;
+                Ok(value.property().opcodes().iter().all(|op| {
+                    direct
+                        .chunks_exact(4)
+                        .rev()
+                        .find(|record| record[..2] == op.to_le_bytes())
+                        .and_then(|record| fonts.get(u16::from_le_bytes([record[2], record[3]])))
+                        .is_some_and(|font| font.name() == name)
+                }))
+            },
+            _ => Ok(false),
+        }
+    }
+
     /// Stage one direct character property on text of a header, a footer or
     /// a note, or on a body paragraph mark.
     pub(crate) fn format_story_text(
@@ -601,8 +635,13 @@ impl Edit {
                 .map_err(Error::Invalid)?;
             if same.as_deref() == Some(&fragment)
                 || slot == StorySlot::Main
-                    && matches!(same.as_deref(), Some([_, _, 0x80 | 0x81]))
-                    && self.mark_toggle_matches(body_mark, start, value)?
+                    && match same.as_deref() {
+                        Some([_, _, 0x80 | 0x81]) => {
+                            self.mark_toggle_matches(body_mark, start, value)?
+                        },
+                        Some(direct) => self.equivalent_mark(direct, value)?,
+                        None => false,
+                    }
             {
                 continue;
             }
