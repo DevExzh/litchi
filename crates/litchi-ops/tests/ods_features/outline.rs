@@ -325,7 +325,7 @@ fn copying_and_removing_the_last_title_line_retarget_the_local_name() {
     let mut copy = litchi_ops::BatchItem::new("add");
     copy.parent = Some("/".into());
     copy.from = Some("/Sheet1".into());
-    copy.props = Some(props! {Key::wire("name")=>"Copy"});
+    copy.props = Some(litchi_ops::Props::from_wire([("name", "Copy")]));
     let book = file.apply(copy).must().into_file();
     assert!(part(&book, "content.xml").contains("of:=[Copy.$A:.$A]~[Copy.$1:.$1]"));
     let one = book.remove("/Copy/row[1]").must();
