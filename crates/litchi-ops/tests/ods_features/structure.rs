@@ -1,8 +1,10 @@
 //! Spreadsheet references carried by structures outside the edited line.
+use std::io::Write as _;
+
 use super::{File, Must, NewNode, part, props};
 use litchi_ops::{Key, Placement};
 
-fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> File {
+pub(super) fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> File {
     let xml = format!(
         r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet>{before}<table:table table:name="S"><table:table-column table:number-columns-repeated="4"/>{rows}{after}</table:table><table:table table:name="Other"><table:table-row/></table:table>{extra}</office:spreadsheet></office:body></office:document-content>"#
     );
@@ -14,6 +16,24 @@ fn input(styles: &str, before: &str, rows: &str, after: &str, extra: &str) -> Fi
     writer.add_file("styles.xml",br#"<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" office:version="1.3"><office:styles><style:style style:name="Good" style:family="table-cell"/></office:styles></office:document-styles>"#).unwrap();
     litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must()
 }
+
+/// A package with this `content.xml`, in whatever layout it has.
+pub(super) fn packed(xml: &str) -> litchi_ops::Result<File> {
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let manifest = r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#;
+    for (name, text) in [
+        ("mimetype", "application/vnd.oasis.opendocument.spreadsheet"),
+        ("content.xml", xml),
+        ("META-INF/manifest.xml", manifest),
+    ] {
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer.start_file(name, stored).unwrap();
+        writer.write_all(text.as_bytes()).unwrap();
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner())
+}
+
 const FILTER: &str = r#"<table:database-ranges><table:database-range table:name="Sales" table:display-filter-buttons="true" table:target-range-address="S.A1:S.D6"/></table:database-ranges>"#;
 const ROWS: &str =
     r#"<table:table-row table:number-rows-repeated="6"><table:table-cell/></table:table-row>"#;

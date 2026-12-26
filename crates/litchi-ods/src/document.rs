@@ -1296,12 +1296,11 @@ impl Edit {
         let mut edit = snapshot.edit();
         update(&mut edit)?;
         let commit = edit.commit()?;
-        self.stage_family(
+        self.stage_spliced_family(
             "definition.edit",
             "definitions",
             commit.snapshot().as_bytes().to_vec(),
         )
-        .map(|_| ())
     }
 
     /// Stage cell-annotation CRUD.
@@ -3187,6 +3186,29 @@ impl Edit {
     /// failure, noncompact authored XML, or durable-patch construction failure.
     pub fn commit(self) -> FamilyResult<Commit> {
         self.commit_with_security(SecurityWritePolicy::default())
+    }
+
+    /// This edit with the named definitions behind the tables and rows, where
+    /// the schema wants them. Excel calls a workbook corrupt that has them
+    /// first. `None` when they stand there already, when they cannot be moved
+    /// or when nothing is staged.
+    #[must_use]
+    pub fn with_ordered_definitions(&self) -> Option<Self> {
+        use crate::codec::names::{order, splice};
+        let xml = self.package.content_xml();
+        if self.steps.is_empty()
+            || self.candidate.as_slice() == self.before.as_bytes()
+            || !order::has_early(xml)
+        {
+            return None;
+        }
+        let moves = order::repair(xml).ok().filter(|moves| !moves.is_empty())?;
+        let bytes = splice::publish(&self.package, &moves).ok()?.into_bytes();
+        let mut ordered = self.clone();
+        ordered
+            .stage_spliced("definition.edit", "definitions", bytes)
+            .ok()?;
+        Some(ordered)
     }
 
     /// Validate and publish under an explicit signature/encryption write policy.

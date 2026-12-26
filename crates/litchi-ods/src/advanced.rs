@@ -1736,13 +1736,21 @@ pub(crate) fn remove_column(
 }
 
 pub(crate) fn append_sheet(source: &[u8], sheet: &Sheet, max_output: usize) -> Result<Vec<u8>> {
+    use crate::codec::names::order::{Kind, kind};
     let (_xml, spans) = content_spans(source)?;
     let spreadsheet = one(&spans, OFFICE, "spreadsheet")?;
     let markup = crate::worksheet::codec::write_sheet(sheet)?;
-    let at = spans
-        .iter()
-        .find(|s| s.parent == Some(spreadsheet) && is_element(s, TABLE, "database-ranges"))
-        .map_or(spans[spreadsheet].close_start, |s| s.start);
+    // Behind the last sheet, before the names, database ranges and so on.
+    let mut at = None;
+    for span in spans.iter().filter(|s| s.parent == Some(spreadsheet)) {
+        let [table, office] = [TABLE, OFFICE].map(|ns| span.namespace.as_deref() == Some(ns));
+        if kind(table, office, span.local.as_bytes()) == Kind::Before {
+            at = None;
+        } else {
+            at.get_or_insert(span.start);
+        }
+    }
+    let at = at.unwrap_or(spans[spreadsheet].close_start);
     splice_content(source, at..at, markup.into_bytes(), max_output)
 }
 
@@ -5693,6 +5701,9 @@ fn write_text_attributes(
     }
     output.push_str("<style:text-properties");
     push_optional_attribute(output, "fo:color", value.color.as_deref());
+    // Excel reads only the name of a font, LibreOffice only the family when
+    // the name is not declared.
+    push_optional_attribute(output, "style:font-name", value.font_family.as_deref());
     push_optional_attribute(output, "fo:font-family", value.font_family.as_deref());
     if let Some(size) = value.font_size_pt {
         write!(output, " fo:font-size=\"{size}pt\"")

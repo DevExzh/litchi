@@ -262,11 +262,11 @@ impl Edit {
         self.draft = self.before.definitions.to_vec();
     }
 
-    /// Validate, rewrite one compact XML owner, reparse, and publish atomically.
+    /// Validate, splice the definitions into the content, reparse, and publish atomically.
     ///
     /// # Errors
     ///
-    /// Returns an error when validation, compact XML enforcement, package rebuilding, or typed
+    /// Returns an error when validation, package rebuilding, or typed
     /// readback fails.
     pub(crate) fn commit(self) -> Result<Commit> {
         crate::model::names::validate_collection(&self.draft)?;
@@ -278,18 +278,13 @@ impl Edit {
             self.before.source.as_ref().to_vec(),
             self.before.xml_limits,
         )?;
-        let content_xml = codec::replace(package.content_xml(), &self.draft)?;
-        litchi_odf_common::compact_xml::validate(
-            crate::package::compact_prolog(&content_xml).as_bytes(),
-            litchi_odf_common::compact_xml::Limits::default(),
-        )
-        .map_err(Error::from)?;
-        let target_package = package.replace_content_xml(&content_xml)?;
+        let changes = codec::changes(package.content_xml(), &self.draft)?;
+        let target_package = codec::splice::publish(&package, &changes)?;
         let target = Snapshot::from_bytes_with_xml_limits(
             target_package.into_bytes(),
             self.before.xml_limits,
         )?;
-        if target.definitions() != self.draft {
+        if !same_by_scope(target.definitions(), &self.draft) {
             return Err(Error::InvalidFormat(
                 "ODS named-definition typed readback does not match the staged edit".to_string(),
             ));
@@ -386,4 +381,11 @@ fn bounds(position: usize, length: usize) -> Error {
     Error::InvalidFormat(format!(
         "ODS named-definition position {position} is outside catalog length {length}"
     ))
+}
+
+/// Whether two catalogs hold the same definitions in the same order within
+/// each scope. The document stores the definitions of a sheet before the
+/// global ones.
+fn same_by_scope(left: &[Definition], right: &[Definition]) -> bool {
+    left == right || crate::codec::names::groups(left) == crate::codec::names::groups(right)
 }
