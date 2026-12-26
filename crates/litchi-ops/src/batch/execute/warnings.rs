@@ -84,7 +84,7 @@ pub(super) fn apply_item(
             ..result
         });
     }
-    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+    #[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
     if result.changed
         && let Some(warning) = step_warning(edit)
     {
@@ -170,8 +170,18 @@ pub(super) fn skipped_before(error: Error, results: &mut [ItemResult]) -> Error 
 }
 
 /// What the latest native edit could not do although it succeeded.
-#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb"))]
+#[cfg(any(feature = "ppt", feature = "xls", feature = "xlsb", feature = "ods"))]
 fn step_warning(edit: &Edit) -> Option<Error> {
+    #[cfg(feature = "ods")]
+    if edit.calc_only_rule() {
+        return Some(
+            Error::new(
+                Code::UnsupportedCapability,
+                "Excel ignores this ODS conditional format. LibreOffice Calc can display it.",
+            )
+            .with_format(litchi_core::FileFormat::Ods),
+        );
+    }
     #[cfg(feature = "ppt")]
     if let Some(message) = edit.preview_warning() {
         return Some(

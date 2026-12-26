@@ -1457,6 +1457,7 @@ pub struct LayoutIndex {
     hidden: Vec<(usize, usize)>,
     columns: Vec<ColumnLayout>,
     filters: filters::Filters,
+    maps: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1470,6 +1471,7 @@ struct SheetLayout {
     objects: Vec<Option<String>>,
     drawings: bool,
     pictures: u32,
+    conditional: bool,
 }
 
 impl LayoutIndex {
@@ -1540,6 +1542,7 @@ impl LayoutIndex {
             objects: Vec::new(),
             drawings: false,
             pictures: 0,
+            conditional: false,
         });
     }
 }

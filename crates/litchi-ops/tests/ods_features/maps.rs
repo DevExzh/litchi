@@ -30,6 +30,13 @@ fn cell_conditions_have_a_standard_map_and_a_calc_rule() {
     assert!(content.contains(r#"calcext:value="&gt;1""#));
     assert_eq!(content.matches(r#"table:style-name="LitchiMap"#).count(), 2);
     assert_eq!(added.query("cf").must().count(), 1);
+    let dump = added.dump().must();
+    assert_eq!(dump.warnings().len(), 1);
+    assert!(
+        dump.warnings()[0]
+            .message()
+            .contains("conditional formatting on /sheet[1]")
+    );
     let set = props! {Key::wire("value")=>"2",Key::wire("ref")=>"A2:A3"};
     let changed = added.set("/Sheet1/cf[1]", set.clone()).must();
     let content = xml(&changed);
@@ -177,4 +184,26 @@ fn relative_formulas_shift_with_the_anchor_and_the_first_column_can_go() {
         prop(&file, "/Sheet1/cf[1]", "ref").as_deref(),
         Some("B1:D3")
     );
+}
+
+#[test]
+fn extension_only_rules_warn_once_and_stay_out_of_the_cell_map() {
+    let mut add = litchi_ops::BatchItem::new("add");
+    add.parent = Some("/Sheet1".into());
+    add.kind = Some("cf".into());
+    add.props = Some(
+        litchi_ops::Props::from_props(
+            props! { Key::wire("type")=>"dataBar", Key::wire("ref")=>"A1:A3"},
+        )
+        .must(),
+    );
+    let commit = workbook().apply(&add).must();
+    assert_eq!(commit.value().warnings.len(), 1);
+    assert!(commit.value().warnings[0].message().contains("Excel"));
+    assert_eq!(
+        prop(commit.file(), "/Sheet1/cf[1]", "type").as_deref(),
+        Some("dataBar")
+    );
+    assert!(!xml(commit.file()).contains("style:map"));
+    assert_eq!(commit.file().dump().must().warnings().len(), 1);
 }

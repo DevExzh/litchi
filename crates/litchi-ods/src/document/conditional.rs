@@ -24,6 +24,18 @@ impl Edit {
         }) {
             return Ok(());
         }
+        if self
+            .before
+            .workbook
+            .get()
+            .is_some_and(|w| !w.layout_index().has_rules())
+            && !self
+                .steps
+                .iter()
+                .any(|s| s.op.starts_with("conditional-format."))
+        {
+            return Ok(());
+        }
         if let Some(bytes) = maps::refresh(
             &self.package,
             &self.before.package,

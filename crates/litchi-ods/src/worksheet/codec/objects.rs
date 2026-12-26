@@ -18,6 +18,16 @@ impl WorksheetHandler {
     ) {
         let local = tag.local_name();
         let (uri, name): (&str, &[u8]) = match local.as_ref() {
+            b"conditional-format" => {
+                if let Some(sheet) = self.columns.layout.sheets.last_mut() {
+                    sheet.conditional = true;
+                }
+                return;
+            },
+            b"map" => {
+                self.columns.layout.maps = true;
+                return;
+            },
             b"custom-shape" | b"rect" | b"ellipse" | b"image" => {
                 if self.current_sheet.is_some()
                     && let Some(sheet) = self.columns.layout.sheets.last_mut()
@@ -83,6 +93,20 @@ impl WorksheetHandler {
 }
 
 impl LayoutIndex {
+    /// Whether a sheet declares conditional formats and whether the style
+    /// prelude can contain additional maps.
+    #[must_use]
+    pub fn conditional_formats(&self, sheet: usize) -> (bool, bool) {
+        (
+            self.sheets.get(sheet).is_some_and(|s| s.conditional),
+            self.maps,
+        )
+    }
+
+    pub(crate) fn has_rules(&self) -> bool {
+        self.maps || self.sheets.iter().any(|s| s.conditional)
+    }
+
     /// Whether the worksheet contains a drawing shape or image.
     #[must_use]
     pub fn has_drawings(&self, sheet: usize) -> bool {

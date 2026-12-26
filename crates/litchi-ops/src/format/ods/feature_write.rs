@@ -1857,7 +1857,18 @@ fn add_cf(
             .map_err(native)?;
         Ok(())
     })?;
+    mark_calc_only(&commit, &state);
     Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
+}
+
+fn mark_calc_only(commit: &Commit, state: &CfState) {
+    if !matches!(
+        state.kind,
+        CfKind::CellIs | CfKind::Formula | CfKind::ContainsBlanks | CfKind::NotContainsBlanks
+    ) && !commit.patch.is_noop()
+    {
+        let _ = commit.after.cache().calc_only.set(());
+    }
 }
 
 fn set_cf(
@@ -1916,13 +1927,15 @@ fn set_cf(
         format = current.format.clone();
     }
     let index = feature.index as usize;
-    publish(file, limits, |edit| {
+    let commit = publish(file, limits, |edit| {
         if kept && style == current.style {
             return Ok(());
         }
         edit.set_sheet_format(&name, index, &format, &style)
             .map_err(native)
-    })
+    })?;
+    mark_calc_only(&commit, &state);
+    Ok(commit)
 }
 
 // ---------------------------------------------------------------------------

@@ -145,6 +145,28 @@ impl Changes<'_> {
 }
 
 impl super::super::node::Node<'_> {
+    pub(crate) fn has_conditional_formats(&self) -> bool {
+        let Some(layout) = self.file().layout_index() else {
+            return false;
+        };
+        let (declared, maps) = layout.conditional_formats(self.sheet_position() as usize);
+        declared
+            || maps
+                && self.sheet().is_ok_and(|sheet| {
+                    sheet
+                        .rows
+                        .iter()
+                        .flat_map(|r| &r.cells)
+                        .filter_map(|c| c.style_name.as_deref())
+                        .any(|name| {
+                            self.file()
+                                .cell_formats(name)
+                                .and_then(|styles| styles.resolve(name))
+                                .is_some_and(|s| s.has_maps())
+                        })
+                })
+    }
+
     pub(crate) fn dump_bands(
         &self,
         skipped: &mut bool,

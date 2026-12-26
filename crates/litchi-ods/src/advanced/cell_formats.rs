@@ -103,6 +103,7 @@ struct Style {
     attrs: Vec<(A, String)>,
     parent: Option<usize>,
     other_underline: bool,
+    mapped: bool,
     padding: String,
     range: Range<usize>,
 }
@@ -247,6 +248,11 @@ impl<'a> CellFormatRef<'a> {
                 || s.node.cell.vertical_align.is_some()
                 || s.node.data_style.is_some()
         })
+    }
+
+    /// Whether this style or a parent carries a conditional map.
+    pub fn has_maps(self) -> bool {
+        self.styles().any(|s| s.mapped)
     }
 
     /// An explicit non-solid pattern masks any inherited solid underline.
@@ -495,6 +501,7 @@ impl CellFormats {
                             attrs: Vec::new(),
                             parent: None,
                             other_underline: false,
+                            mapped: false,
                             padding: String::new(),
                             range: offset(at)?..offset(after)?,
                         });
@@ -522,6 +529,7 @@ impl CellFormats {
                             }
                         }
                         match local {
+                            b"map" => entry.mapped = true,
                             b"table-cell-properties" => {
                                 let cell = &mut entry.node.cell;
                                 cell.background = get(FO, b"background-color")?;

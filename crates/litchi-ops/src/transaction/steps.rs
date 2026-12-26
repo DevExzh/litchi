@@ -169,6 +169,13 @@ impl super::Edit {
     }
 }
 
+#[cfg(feature = "ods")]
+impl super::Edit {
+    pub(crate) fn calc_only_rule(&self) -> bool {
+        matches!(&self.steps.last.as_ref().map(|s| &s.after),Some(File::Ods(file)) if file.cache().calc_only.get().is_some())
+    }
+}
+
 impl Steps {
     pub(super) fn push(&mut self, step: Step) {
         #[cfg(feature = "xls")]
