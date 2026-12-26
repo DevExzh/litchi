@@ -105,7 +105,7 @@ impl Xls {
         if let Some(commit) = prior {
             return commit.with_features(edit, limits);
         }
-        self.publish_features(edit.commit().map_err(native)?, limits)
+        self.commit_features(edit, limits)
     }
 }
 

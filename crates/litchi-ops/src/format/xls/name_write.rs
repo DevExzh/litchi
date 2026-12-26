@@ -1,8 +1,8 @@
 //! Facade admission for BIFF8 defined names.
 use super::super::spec::{NAME_TABLE, NameSetter};
 use super::{
-    Code, Item, Nav, NewNode, Operation, Path, Position, Predicate, Props, Result, SemanticLimits,
-    Step, TargetArg, WriteCommit, Xls, error, native,
+    Code, Error, Item, Nav, NewNode, Operation, Path, Position, Predicate, Props, Result,
+    SemanticLimits, Step, TargetArg, WriteCommit, Xls, error, native,
 };
 
 #[derive(Default)]
@@ -63,6 +63,40 @@ fn wire_key<'a>(props: &'a Props<'_>, key: &'static str) -> &'a str {
         .map_or(key, |(k, _)| k.as_str())
 }
 
+/// Name the property that a refused edit depends on: `binding` when a link
+/// would select another name, `other` when the refusal does not say. Without
+/// `other`, only a changed binding is assigned to a property.
+#[inline(never)]
+fn name_error(
+    e: litchi_xls::sheet_features::edit::Error,
+    props: &Props<'_>,
+    binding: &'static str,
+    other: Option<&'static str>,
+) -> Error {
+    use litchi_xls::sheet_features::edit::Error as Leaf;
+    let field = match e {
+        Leaf::Records(litchi_xls::Error::UnsupportedFeature(reason)) => {
+            return error(Code::UnsupportedProperty, reason)
+                .with_property_wire(wire_key(props, binding));
+        },
+        Leaf::Refused(ref r) => ["ref", "comment", "scope", "name"]
+            .into_iter()
+            .find(|key| *key == r.operation()),
+        _ => None,
+    };
+    let e = native(e);
+    if let Some(other) = other
+        && matches!(
+            e.code(),
+            Code::UnsupportedCapability | Code::DocumentProtected | Code::UnsupportedType
+        )
+    {
+        return error(Code::UnsupportedProperty, e.message())
+            .with_property_wire(wire_key(props, field.unwrap_or(other)));
+    }
+    e
+}
+
 impl Xls {
     fn name_scope(&self, props: &Props<'_>, scope: Option<&str>) -> Result<Option<usize>> {
         let Some(text) = scope else { return Ok(None) };
@@ -115,13 +149,7 @@ impl Xls {
         let index = super::super::node::defined_names(self)?.len();
         let (commit, ()) = publish!(self, limits, |edit| edit
             .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
-            .map_err(|e| match e {
-                litchi_xls::sheet_features::edit::Error::Records(
-                    litchi_xls::Error::UnsupportedFeature(reason),
-                ) => error(Code::UnsupportedProperty, reason)
-                    .with_property_wire(wire_key(node.props(), "name")),
-                e => native(e),
-            })?);
+            .map_err(|e| name_error(e, node.props(), "name", None))?);
         Ok((
             commit,
             Path::from_steps(
@@ -175,48 +203,17 @@ impl Xls {
             if scope.is_some() || comment.is_some() || rename.is_some() || reference.is_some() {
                 edit.update_defined_name(name.record_index, rename, reference, scope, comment)
                     .map_err(|e| {
-                        if let litchi_xls::sheet_features::edit::Error::Records(
-                            litchi_xls::Error::UnsupportedFeature(reason),
-                        ) = e
-                        {
-                            let key = if rename.is_some() { "name" } else { "scope" };
-                            return error(Code::UnsupportedProperty, reason)
-                                .with_property_wire(wire_key(props, key));
-                        }
-                        let field = match &e {
-                            litchi_xls::sheet_features::edit::Error::Refused(r)
-                                if matches!(
-                                    r.operation(),
-                                    "ref" | "comment" | "scope" | "name"
-                                ) =>
-                            {
-                                Some(r.operation())
-                            },
-                            _ => None,
+                        let binding = if rename.is_some() { "name" } else { "scope" };
+                        let other = if comment.is_some() {
+                            "comment"
+                        } else if scope.is_some() {
+                            "scope"
+                        } else if reference.is_some() {
+                            "ref"
+                        } else {
+                            "name"
                         };
-                        let e = native(e);
-                        if matches!(
-                            e.code(),
-                            Code::UnsupportedCapability
-                                | Code::DocumentProtected
-                                | Code::UnsupportedType
-                        ) {
-                            let key = if let Some(key) = field {
-                                key
-                            } else if comment.is_some() {
-                                "comment"
-                            } else if scope.is_some() {
-                                "scope"
-                            } else if reference.is_some() {
-                                "ref"
-                            } else {
-                                "name"
-                            };
-                            let wire = wire_key(props, key);
-                            return error(Code::UnsupportedProperty, e.message())
-                                .with_property_wire(wire);
-                        }
-                        e
+                        name_error(e, props, binding, Some(other))
                     })?;
             }
         });

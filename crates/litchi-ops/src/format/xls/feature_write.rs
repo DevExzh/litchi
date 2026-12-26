@@ -174,6 +174,16 @@ impl Xls {
         })
     }
 
+    /// Commit one leaf edit and publish it. Every feature write ends here.
+    #[inline(never)]
+    fn commit_features(
+        &self,
+        edit: sf::edit::Edit,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        self.publish_features(edit.commit().map_err(native)?, limits)
+    }
+
     pub(super) fn feature_edit(&self, maximum: usize) -> Result<sf::edit::Edit> {
         self.preflight_snapshot_bytes(
             maximum,
@@ -190,8 +200,7 @@ macro_rules! publish {
     ($file:expr, $limits:expr, |$edit:ident| $body:expr) => {{
         let mut $edit = $file.feature_edit($limits.max_snapshot_bytes())?;
         let value = { $body };
-        let commit = $edit.commit().map_err(native)?;
-        ($file.publish_features(commit, $limits)?, value)
+        ($file.commit_features($edit, $limits)?, value)
     }};
 }
 
