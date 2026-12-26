@@ -284,14 +284,4 @@ impl AxisField {
     pub const DATA_LAYOUT: Self = Self {
         x: (-2_i32).cast_unsigned(),
     };
-
-    pub(super) fn xml_index(&self) -> crate::Result<i32> {
-        if self.x == Self::DATA_LAYOUT.x {
-            Ok(-2)
-        } else {
-            i32::try_from(self.x).map_err(|_| {
-                crate::error::invalid("PivotTable axis field exceeds the signed field index range")
-            })
-        }
-    }
 }

@@ -26,7 +26,6 @@ impl Item {
 
 /// Value types present in an inline PivotCache field (ECMA-376 §18.10.1.90).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
 pub struct SharedItemTypes {
     /// The field contains text, Boolean or error values.
     pub text: bool,
@@ -55,7 +54,7 @@ impl SharedItemTypes {
         self.long_text |= value.encode_utf16().take(256).count() > 255;
     }
 
-    pub(crate) fn include(&mut self, item: &Item) {
+    pub fn include(&mut self, item: &Item) {
         match item {
             Item::Number(n) => self.include_number(*n),
             Item::String(s) => self.include_string(s),

@@ -637,10 +637,22 @@ pub(crate) fn remove_with_limits(
 ) -> Result<WriteCommit> {
     file.admit_edit_for_write()?;
     let nodes = resolve_remove_nodes(file, &target, limits)?;
-    if nodes
-        .iter()
-        .all(|n| matches!(n.element(), Kind::Connector | Kind::Shape))
-    {
+    if nodes.iter().all(|n| {
+        matches!(
+            n.element(),
+            Kind::Connector
+                | Kind::Shape
+                | Kind::Ole
+                | Kind::Audio
+                | Kind::Video
+                | Kind::Media
+                | Kind::Chart
+        ) || (n.element() == Kind::Picture
+            && n.shape()
+                .and_then(|s| s.as_picture())
+                .and_then(|p| p.external_object_id())
+                .is_some())
+    }) {
         return connector::remove(file, &nodes, limits);
     }
     if nodes.iter().any(|node| node.element() == Kind::Notes) {
@@ -722,6 +734,9 @@ pub(crate) fn add_with_limits(
         || node.kind_name().eq_ignore_ascii_case("textbox")
     {
         return add_shape(file, &parent, &node, limits);
+    }
+    if Kind::from_name(&node.kind_name().to_ascii_lowercase()) == Some(Kind::Run) {
+        return elements::add_run(file, &parent, &node, limits);
     }
     if node.kind_name().eq_ignore_ascii_case("notes") {
         if parent.element() != Kind::Slide

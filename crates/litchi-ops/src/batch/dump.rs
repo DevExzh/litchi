@@ -401,6 +401,8 @@ struct Out {
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
     docx_breaks: docx::Breaks,
+    #[cfg(feature = "docx")]
+    docx_lists: docx::Lists,
     #[cfg(feature = "odt")]
     frames: odt::drawing::Frames,
     #[cfg(feature = "odt")]
@@ -479,6 +481,8 @@ impl Out {
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
             docx_breaks: docx::Breaks::default(),
+            #[cfg(feature = "docx")]
+            docx_lists: docx::Lists::default(),
             #[cfg(feature = "odt")]
             frames: Default::default(),
             #[cfg(feature = "odt")]
@@ -644,7 +648,7 @@ impl Out {
         };
         let format = match format {
             Some(format) => format,
-            None => node.view().format()?,
+            None => own_format(node)?,
         };
         #[cfg(feature = "rtf")]
         let format = if self.format == FileFormat::Rtf && element == ElementKind::Paragraph {
@@ -851,6 +855,12 @@ impl Out {
                     }
                     PropValue::Text(Cow::Owned(text))
                 },
+            };
+            #[cfg(feature = "docx")]
+            let value = if self.format == FileFormat::Docx && key == "numId" {
+                self.docx_lists.number(value)
+            } else {
+                value
             };
             #[cfg(feature = "docx")]
             if self.format == FileFormat::Docx {
@@ -1125,6 +1135,10 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
         let child = child?;
         if child.kind() == ElementKind::Styles {
             styles(out, &child, &mut doc.styles)?;
+            #[cfg(feature = "docx")]
+            if let (Node::Docx(node), File::Docx(blank)) = (&child, &blank) {
+                out.docx_lists.keep(node, blank)?;
+            }
         }
     }
     for child in children(root) {
@@ -1224,6 +1238,16 @@ fn style_id(style: &Node<'_>) -> Result<String> {
         .unwrap_or_default())
 }
 
+/// The properties of `node`, without those a DOCX paragraph only repeats from
+/// its runs.
+fn own_format<'n>(node: &'n Node<'_>) -> Result<crate::node::Format<'n>> {
+    match node {
+        #[cfg(feature = "docx")]
+        Node::Docx(node) => node.dump_format(),
+        _ => node.view().format(),
+    }
+}
+
 /// Paragraph keys the dump does not write: the text (runs carry it) and
 /// the two other spellings of the style reference (`styleId` carries it,
 /// or `style` where the format has no `styleId`).
@@ -1244,8 +1268,6 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         .element(ElementKind::Paragraph)
         .and_then(|paragraph| paragraph.property(crate::Key::wire("styleId")))
         .is_some_and(|property| property.add() || property.set());
-    // List numbering refers to native numbering-instance ids the created
-    // document does not share; `numbering_warning` reports it.
     if matches!(out.format, FileFormat::Doc | FileFormat::Rtf) {
         // The signed first-line indent already represents hanging indents.
         return &[
@@ -1261,14 +1283,26 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         ];
     }
     if has_id {
+        // `numId` and `numLevel` carry the list of a paragraph, and its runs
+        // their own formatting.
         &[
             "text",
             "style",
             "styleName",
-            "numId",
-            "numLevel",
             "listStyle",
             "start",
+            "font.latin",
+            "font.ea",
+            "font.cs",
+            "font.asciiTheme",
+            "font.hAnsiTheme",
+            "font.eaTheme",
+            "font.csTheme",
+            "size.cs",
+            "bold.cs",
+            "italic.cs",
+            "underline.color",
+            "rStyle",
         ]
     } else {
         &[
@@ -1650,7 +1684,7 @@ fn paragraph(
     }
     let excluded = paragraph_excluded(out);
     // A plain DOCX paragraph has no formatting to split between add
-    // and set. The numbering check already visits every property in it.
+    // and set.
     let mut plain_docx = out.format == FileFormat::Docx;
     let numbered = match node {
         #[cfg(feature = "rtf")]
@@ -1671,10 +1705,10 @@ fn paragraph(
             }
             false
         },
-        _ => node.view().format()?.any(|prop| {
-            plain_docx = false;
-            matches!(prop.key(), "numId" | "listStyle" | "start")
-        }),
+        _ => {
+            plain_docx = plain_docx && own_format(node)?.next().is_none();
+            false
+        },
     };
     if numbered {
         out.warnings.push(Error::new(
@@ -2403,6 +2437,15 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
             format!("dump skipped XLSX pivot tables on /sheet[{index}]"),
+        ));
+    }
+    #[cfg(feature = "xlsb")]
+    if let Node::Xlsb(node) = sheet
+        && node.dump_omits_pivots()
+    {
+        out.warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped XLSB pivot tables on /sheet[{index}]"),
         ));
     }
     #[cfg(feature = "xlsb")]

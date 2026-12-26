@@ -73,9 +73,10 @@ pub mod fields {
 pub use limit::LimitKind;
 pub(crate) use owned::story_parts_of;
 pub use owned::{
-    CommentChange, Commit, Edit, HyperlinkTarget, NewChart, NewComment, NewNote, NewPicture,
-    NewSmartArt, NewStory, NoteFormat, NoteKind, ParagraphAppends, PictureChange, SmartArtParts,
-    StoryTarget, WatermarkEdit, WatermarkShape, chart_workbook,
+    CommentChange, Commit, Edit, EmbeddedObjectChange, HyperlinkTarget, NewChart, NewComment,
+    NewEmbeddedObject, NewNote, NewPicture, NewSmartArt, NewStory, NoteFormat, NoteKind,
+    ObjectContent, ParagraphAppends, PictureChange, SmartArtParts, StoryTarget, WatermarkEdit,
+    WatermarkShape, chart_workbook,
 };
 #[cfg(feature = "equation")]
 pub use owned::{EquationContent, EquationSource};
