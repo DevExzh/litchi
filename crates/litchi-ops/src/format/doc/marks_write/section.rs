@@ -84,10 +84,11 @@ pub(in crate::format::doc) fn move_break(
     let count = doc.body_paragraph_count()?;
     let gap = add_position(nav, count, Some(placement))?;
     let blocks = doc.parsed().body_blocks()?;
+    let after = matches!(placement, super::Placement::After(_)) || gap == count;
     let range = blocks
         .get_kind(
             litchi_doc::StoryBlockKind::Paragraph,
-            Position::new(gap.min(count.saturating_sub(1))),
+            Position::new(gap.saturating_sub(usize::from(after))),
         )
         .ok_or_else(|| Error::new(Code::PathNotFound, "the DOC body has no paragraphs"))?
         .cp_range();
@@ -95,7 +96,9 @@ pub(in crate::format::doc) fn move_break(
     let mut edit = doc.native_edit(limits)?;
     edit.move_section_break(
         section,
-        if gap == count {
+        if gap == 0 {
+            0
+        } else if after {
             range.end()
         } else {
             range.start()

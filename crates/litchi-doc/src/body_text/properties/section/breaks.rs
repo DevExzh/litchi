@@ -47,7 +47,14 @@ impl Edit {
             if cp == at || cp == *end {
                 return Ok(());
             }
-            if self.editor.is_in_table_at_cp(cp).map_err(Error::Invalid)? {
+            // A break can precede the first cell, but cannot split a table.
+            if cp != 0
+                && self.editor.is_in_table_at_cp(cp).map_err(Error::Invalid)?
+                && self
+                    .editor
+                    .is_in_table_at_cp(cp - 1)
+                    .map_err(Error::Invalid)?
+            {
                 return Err(Error::Refused(Refusal::TableBoundary));
             }
             if self

@@ -253,3 +253,20 @@ fn trailing_breaks_replay_together_inside_the_history_budget() {
     assert_eq!(body_texts(&copy), body_texts(source.file()));
     assert!(result.diagnostics().commits() <= 2);
 }
+
+#[test]
+fn moving_after_a_paragraph_stops_before_the_next_table() {
+    let doc = crate::open_bytes(
+        include_bytes!("../../../../../test-data/microsoft-office/word/word-tables-layout.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    for (placement, end) in [
+        (Placement::after("/body/p[3]").unwrap(), 86),
+        (Placement::before("/body/p[4]").unwrap(), 234),
+    ] {
+        let moved = doc.move_to(FIRST, placement).unwrap();
+        let saved = litchi_doc::Package::from_bytes(&moved.to_bytes().unwrap()).unwrap();
+        assert_eq!(saved.document().sections()[0].end_cp, end);
+    }
+}
