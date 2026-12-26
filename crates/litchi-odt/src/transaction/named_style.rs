@@ -1,6 +1,21 @@
 use super::{Edit, FamilyResult};
 
 impl Edit {
+    /// Append an automatic list style with independent label styles.
+    ///
+    /// # Errors
+    ///
+    /// Refuses invalid levels, invalid XML characters and unavailable styles.
+    #[doc(hidden)]
+    pub fn add_list_style(
+        &mut self,
+        index: usize,
+        name: Option<&str>,
+        levels: &[crate::body::ListLevelUpdate],
+    ) -> FamilyResult<&mut Self> {
+        self.stage_body(|edits, body| edits.add_list(body, index, name, levels))
+    }
+
     /// Change a list level at the zero-based style and level positions.
     ///
     /// # Errors

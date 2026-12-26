@@ -262,3 +262,72 @@ fn a_matching_multilevel_template_is_preserved() {
             .contains("num-list-format")
     );
 }
+
+#[test]
+fn create_and_replay_a_definition_with_several_levels() {
+    use super::{FileFormat, NewNode};
+    use litchi_ops::Key;
+    let empty = litchi_ops::create(FileFormat::Odt).unwrap();
+    let mut definition = NewNode::wire("abstractNum");
+    for (k, v) in [
+        ("name", "Count"),
+        ("type", "multi"),
+        ("format", "upperLetter"),
+        ("start", "4"),
+        ("indent", "720"),
+        ("text", "(%1)"),
+        ("level1.format", "lowerRoman"),
+        ("level1.text", "%1.%2."),
+        ("level2.format", "bullet"),
+        ("level2.text", "■"),
+        ("level2.bold", "true"),
+    ] {
+        definition = definition.prop(Key::wire(k), v);
+    }
+    let created = empty.add("/numbering", definition).unwrap();
+    assert_eq!(created.path.to_string(), "/numbering/abstractNum[2]");
+    let file = super::reopen(&created.file);
+    let dumped = file.dump().unwrap();
+    let replay = empty.batch(dumped.items(), BatchMode::Atomic).unwrap();
+    for f in [&file, replay.file()] {
+        assert_eq!(prop(f, AUTO, "start").as_deref(), Some("4"));
+        assert_eq!(prop(f, AUTO, "format").as_deref(), Some("upperLetter"));
+        assert_eq!(prop(f, AUTO, "lvlText").as_deref(), Some("(%1)"));
+        let second = "/numbering/abstractNum[2]/level[2]";
+        assert_eq!(prop(f, second, "format").as_deref(), Some("lowerRoman"));
+        assert_eq!(prop(f, second, "lvlText").as_deref(), Some("%1.%2."));
+        let third = "/numbering/abstractNum[2]/level[3]";
+        assert_eq!(prop(f, third, "format").as_deref(), Some("bullet"));
+        assert_eq!(prop(f, third, "lvlText").as_deref(), Some("■"));
+        assert_eq!(prop(f, third, "bold").as_deref(), Some("true"));
+    }
+}
+
+#[test]
+fn atomic_definition_warnings_keep_the_other_assignments() {
+    use litchi_ops::{
+        ItemResult,
+        batch::{Options, Unsupported},
+    };
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/numbering".into());
+    item.kind = Some("abstractNum".into());
+    item.props = Some(Props::from_wire([
+        ("start", "7"),
+        ("Level2.FORMAT", "ordinal"),
+    ]));
+    let blank = litchi_ops::create(super::FileFormat::Odt).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = blank
+            .batch_with(
+                [&item],
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        let ItemResult::Applied(result) = &batch.value()[0] else {
+            panic!("definition rejected")
+        };
+        assert_eq!(result.warnings[0].property_wire(), Some("Level2.FORMAT"));
+        assert_eq!(prop(batch.file(), AUTO, "start").as_deref(), Some("7"));
+    }
+}

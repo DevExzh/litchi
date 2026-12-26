@@ -513,12 +513,7 @@ pub(crate) static METADATA_PROPS: &[PropSpec] = &[
 /// Header and footer page kinds, as DOCX names them.
 pub(crate) static STORY_TYPE: Tokens = Tokens::new("type", &["default", "even", "first"], &[]);
 
-/// A list definition's kind, as DOCX names it.
-pub(crate) static MULTI_LEVEL_TYPE: Tokens = Tokens::new(
-    "multi-level type",
-    &["hybridMultilevel", "multilevel", "singleLevel"],
-    &[("hybrid", 0), ("multi", 1), ("single", 2)],
-);
+pub(crate) use crate::format::word::numbering::MULTI_LEVEL_TYPE;
 
 /// A level's label alignment (`fo:text-align` of the level properties).
 pub(crate) static LEVEL_JUSTIFICATION: Tokens = Tokens::new(
@@ -604,11 +599,21 @@ pub(crate) const NUMBERING_PROPS: &[PropSpec] = &[
 
 /// A list style as a list definition. Its `id` is its index, a raw
 /// identity.
-pub(crate) const ABSTRACT_NUM_PROPS: &[PropSpec] = &[
+pub(crate) static ABSTRACT_NUM_PROPS: &[PropSpec] = &[
     raw("id", ValueType::Int),
-    read("type", ValueType::Token(&MULTI_LEVEL_TYPE)),
-    read("name", ValueType::Text),
+    prop(
+        "type",
+        ValueType::Token(&MULTI_LEVEL_TYPE),
+        true,
+        false,
+        true,
+    ),
+    prop("name", ValueType::Text, true, false, true),
     read("styleName", ValueType::Text),
+    prop("format", ValueType::Text, false, false, true),
+    prop("text", ValueType::Text, false, false, true),
+    prop("start", ValueType::Int, false, false, true),
+    prop("indent", ValueType::Int, false, false, true),
 ];
 
 /// A list style as a list instance: ODF lists name their style directly,
@@ -1333,6 +1338,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 
 /// Canonical element names `add` creates.
 pub(crate) const ADDABLE: &[&str] = &[
+    "abstractNum",
     "bookmark",
     "comment",
     "endnote",

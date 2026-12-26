@@ -4,7 +4,10 @@ use super::{
     AutomaticInsert, Body, BodyEdits, Ns, Prefixes, Result, Splice, TextPropertyUpdate, end_tag,
     invalid, layout, named, open_form, rewrite_tag, xml,
 };
-use crate::body::{NamedStyleEdit, NamedStyleUpdate, StylePart, parts::ListLevelKind};
+use crate::body::{
+    NamedStyleEdit, NamedStyleUpdate, StylePart,
+    parts::{ListLevel, ListLevelKind},
+};
 
 /// Assignments to one ODF level. Distances are in twips.
 #[doc(hidden)]
@@ -85,7 +88,71 @@ impl BodyEdits {
             .and_then(|parts| parts.list_styles().nth(list))
             .and_then(|style| style.levels().nth(at))
             .ok_or_else(|| invalid("missing ODT list level"))?;
-        let (source, p, part, [root, props, alignment, text, close]) = level.tags();
+        let edits = self.render_level(body, list, at, update, Some(level))?;
+        self.list_splices(body, level.tags().2, edits)
+    }
+
+    pub(crate) fn add_list(
+        &mut self,
+        body: Body<'_>,
+        index: usize,
+        name: Option<&str>,
+        levels: &[ListLevelUpdate],
+    ) -> Result<()> {
+        if levels.is_empty() || levels.len() > 9 {
+            return Err(invalid("expected one to nine list levels"));
+        }
+        let p = body.prefixes();
+        let parts = body
+            .list_parts()
+            .ok_or_else(|| invalid("cannot resolve ODT list styles"))?;
+        let mut key = format!("LitchiNumber{index}");
+        while parts.list_style(&key).is_some() {
+            key.push('_');
+        }
+        let mut style = String::new();
+        p.tag(&mut style, "<", Ns::Text, "list-style", "");
+        super::push_attribute(&mut style, p, Ns::Style, "name", &key);
+        if let Some(name) = name {
+            xml::check_text(name, "list name")?;
+            super::push_attribute(&mut style, p, Ns::Style, "display-name", name);
+        }
+        style.push('>');
+        layout::declare(&mut style, p);
+        for (i, level) in levels.iter().enumerate() {
+            let mut edits = self.render_level(body, index, i, level, None)?;
+            let tag = edits
+                .pop()
+                .ok_or_else(|| invalid("missing new ODT level"))?;
+            style.push_str(&tag.bytes);
+        }
+        p.tag(&mut style, "</", Ns::Text, "list-style", ">");
+        self.styles.definitions.push(style);
+        Ok(())
+    }
+
+    fn render_level(
+        &mut self,
+        body: Body<'_>,
+        list: usize,
+        at: usize,
+        update: &ListLevelUpdate,
+        level: Option<ListLevel<'_>>,
+    ) -> Result<Vec<Splice>> {
+        let new;
+        let (source, p, _, [root, props, alignment, text, close]) = if let Some(level) = level {
+            level.tags()
+        } else {
+            let t = body.prefixes().prefix(Ns::Text);
+            new = format!(r#"<{t}:list-level-style-number {t}:level="{}"/>"#, at + 1);
+            (
+                new.as_str(),
+                body.prefixes(),
+                StylePart::Automatic,
+                [new.as_str(), "", "", "", ""],
+            )
+        };
+        let kind = level.map_or(ListLevelKind::Number, ListLevel::kind);
         let mut edits = Vec::new();
         if update
             .align
@@ -107,12 +174,12 @@ impl BodyEdits {
         let mut tag = root.to_owned();
         if let Some(fmt) = update.format {
             if !matches!(fmt, "1" | "a" | "A" | "i" | "I" | "" | "bullet")
-                || level.kind() == ListLevelKind::Image
+                || kind == ListLevelKind::Image
             {
                 return Err(invalid("unsupported ODT list format"));
             }
             let bullet = fmt == "bullet";
-            if bullet != (level.kind() == ListLevelKind::Bullet) {
+            if bullet != (kind == ListLevelKind::Bullet) {
                 let new = if bullet {
                     "list-level-style-bullet"
                 } else {
@@ -218,7 +285,7 @@ impl BodyEdits {
         if !update.character.is_empty() {
             // Writer resolves a numbered label through a common character style.
             // Derive one here so other levels using the original stay intact.
-            if !level.can_format_label() {
+            if level.is_some_and(|l| !l.can_format_label()) {
                 return Err(invalid("cannot derive an ODT label character style"));
             }
             let mut fresh = format!("LitchiLabel{list}_{at}_{}", self.named_inserts.len());
@@ -227,7 +294,7 @@ impl BodyEdits {
             }
             let mut character = NamedStyleUpdate::default();
             character.parent = level
-                .style_name()
+                .and_then(ListLevel::style_name)
                 .filter(|n| body.common_style_in("text", n).is_some())
                 .map(|n| n.into_owned());
             character.text = update.character.clone();
@@ -266,7 +333,7 @@ impl BodyEdits {
                 (!insert.is_empty()).then_some(insert),
             );
         }
-        self.list_splices(body, part, edits)
+        Ok(edits)
     }
 
     fn list_splices(&mut self, body: Body<'_>, part: StylePart, edits: Vec<Splice>) -> Result<()> {

@@ -49,6 +49,7 @@ pub(crate) mod coalesce;
 pub(crate) mod drawing;
 pub(super) mod edges;
 pub(crate) use edges::missing_border;
+mod definitions;
 pub(crate) mod find;
 mod formatting;
 mod levels;
@@ -1361,6 +1362,11 @@ pub(crate) fn add_with_limits<'p, 'n>(
             "the element type is not an ODT element",
         )
     })?;
+    if kind == Kind::AbstractNum {
+        let mut edit = file.body_edit()?;
+        let path = definitions::append(file, &mut edit, &parent, &node, 0, limits)?;
+        return Ok((finish(file, edit, 1, limits)?, path));
+    }
     if matches!(kind, Kind::Header | Kind::Footer) {
         let parent = crate::path::resolve::get(&Nav::new(file), &parent)?;
         if parent.kind != Kind::Document || !matches!(node.placement(), None | Some(Placement::End))

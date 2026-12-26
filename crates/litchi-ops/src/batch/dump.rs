@@ -1155,6 +1155,7 @@ fn document(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     if format == FileFormat::Odt {
         odt::drawing::budget(out, &blank)?;
         odt::document_properties(out, root, &blank)?;
+        odt::definitions(out, root, &blank)?;
     }
     Ok(())
 }

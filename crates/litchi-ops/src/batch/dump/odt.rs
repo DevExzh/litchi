@@ -262,3 +262,35 @@ pub(super) fn plain_link(
     );
     true
 }
+
+// The declaration is first, then a single publication of list styles.
+pub(super) fn definitions(out: &mut Out, root: &Node<'_>, blank: &crate::File) -> Result<()> {
+    let Some(odt) = root.as_odt() else {
+        return Ok(());
+    };
+    let limits = crate::transaction::SemanticLimits::default();
+    let left = limits.max_operations().saturating_sub(out.items.len() + 2);
+    let Some(file) = blank.odt_family() else {
+        return Ok(());
+    };
+    let (items, mut skipped) = odt.list_seeds(file.body()?, left)?;
+    let count = items.len();
+    if count != 0 {
+        for props in items {
+            out.add("/numbering", ElementKind::AbstractNum, props);
+        }
+        out.items[1..].rotate_right(count);
+        if !history::fits(out, blank, 0, limits.max_snapshot_bytes())? {
+            out.items.drain(1..=count);
+            skipped = true;
+        }
+    }
+    if skipped {
+        metadata::warn(
+            out,
+            "dump skipped ODT list styles outside the supported formats or replay limits",
+            Some("numbering"),
+        );
+    }
+    Ok(())
+}

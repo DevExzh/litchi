@@ -9,7 +9,7 @@ use crate::node::Value;
 use litchi_odt::body::{ListLevelUpdate, parts::ListLevelKind};
 
 #[cold]
-fn unsupported(key: &str) -> Error {
+pub(super) fn unsupported(key: &str) -> Error {
     refusal(
         Code::UnsupportedProperty,
         "this ODT list level cannot represent the requested property",
@@ -18,11 +18,11 @@ fn unsupported(key: &str) -> Error {
 }
 
 #[cold]
-fn invalid(key: &str) -> Error {
+pub(super) fn invalid(key: &str) -> Error {
     refusal(Code::InvalidValue, "invalid list level value").with_property_wire(key)
 }
 
-fn format(value: &str, key: &str) -> Result<&'static str> {
+pub(super) fn format(value: &str, key: &str) -> Result<&'static str> {
     static FORMATS: &[(&str, &str)] = &[
         ("decimal", "1"),
         ("upperLetter", "A"),
@@ -102,15 +102,45 @@ pub(super) fn stage(
     props: &Props<'_>,
 ) -> Result<()> {
     let level = parts::list_level(file, list, at)?;
-    let current = |i| parts::value(file, Kind::Level, Part::Level(list, at), i);
+    let update = parse(file, Some((list, at)), level.level(), props, None)?;
+    edit.set_list_level(list as usize, at as usize, &update)
+        .map_err(staging_error)?;
+    Ok(())
+}
+
+#[inline(never)]
+pub(super) fn parse(
+    file: &Odt,
+    source: Option<(u32, u32)>,
+    number: u16,
+    props: &Props<'_>,
+    default_format: Option<&'static str>,
+) -> Result<ListLevelUpdate> {
+    let level = source
+        .map(|(list, at)| parts::list_level(file, list, at))
+        .transpose()?;
+    let current = |i| {
+        let (list, at) = source?;
+        parts::value(file, Kind::Level, Part::Level(list, at), i)
+    };
     let mut update = ListLevelUpdate::default();
+    update.format = default_format;
+    let kind = level.map_or(ListLevelKind::Number, |l| l.kind());
     let mut keys = [None; spec::LEVEL_PROPS.len()];
     let mut text = None;
-    let original_bullet = level.kind() == ListLevelKind::Bullet;
-    let empty = level.kind() == ListLevelKind::Number && level.num_format().as_deref() == Some("");
+    let original_bullet = kind == ListLevelKind::Bullet;
+    let empty = kind == ListLevelKind::Number
+        && level.is_some_and(|l| l.num_format().as_deref() == Some(""));
     for (key, v) in props {
         let raw = key.as_str();
-        let alias = if raw.eq_ignore_ascii_case("font.latin") {
+        let alias = if source.is_none() {
+            let field = raw.split_once('.').map_or(raw, |(_, f)| f);
+            if field.eq_ignore_ascii_case("text") {
+                "lvlText"
+            } else {
+                field
+            }
+        } else if raw.eq_ignore_ascii_case("font.latin") {
             "font"
         } else {
             raw
@@ -127,13 +157,13 @@ pub(super) fn stage(
         let same = held
             .as_ref()
             .is_some_and(|old| paragraph::equal(v, s.ty, old).unwrap_or(false));
-        if same && (!matches!(i, 3 | 8..=12) || level.kind() == ListLevelKind::Image) {
+        if same && (!matches!(i, 3 | 8..=12) || kind == ListLevelKind::Image) {
             continue;
         }
         let input = coerce(v, s.ty, s.name)
             .map_err(|e| e.with_property_wire(raw))?
             .ok_or_else(|| unsupported(raw))?;
-        if level.kind() == ListLevelKind::Image && !same && !matches!(i, 4..=7) {
+        if kind == ListLevelKind::Image && !same && !matches!(i, 4..=7) {
             return Err(unsupported(raw));
         }
         match (i, input) {
@@ -168,13 +198,14 @@ pub(super) fn stage(
                     }
                 })?;
                 if same
+                    && let Some(level) = level
                     && !level.conflicting_character(&field)
                     && parts::label_style_value(level, i)
                         .is_none_or(|old| paragraph::equal(v, s.ty, &old).unwrap_or(false))
                 {
                     continue;
                 }
-                if !level.can_format_label() {
+                if level.is_some_and(|l| !l.can_format_label()) {
                     return Err(unsupported(raw));
                 }
                 update.character.merge(&field);
@@ -189,7 +220,7 @@ pub(super) fn stage(
         return Err(unsupported(k));
     }
     if let Some((s, same)) = text
-        && (!same || changed || level.conflicting_template(&s))
+        && (!same || changed || level.is_some_and(|l| l.conflicting_template(&s)))
     {
         let raw = keys[3].unwrap_or("lvlText");
         if bullet {
@@ -203,9 +234,9 @@ pub(super) fn stage(
         } else if none {
             update.label = Some((String::new(), 1, s));
         } else {
-            update.label = Some(label(&s, level.level(), raw)?);
+            update.label = Some(label(&s, number, raw)?);
         }
-    } else if changed {
+    } else if changed || level.is_none() {
         if bullet {
             update.bullet = Some('•');
         } else {
@@ -217,7 +248,11 @@ pub(super) fn stage(
         }
     }
     // Preserve the other coordinate on a switch from legacy label width.
-    if level.margin_left().is_none()
+    if level.is_none() {
+        update.indent.get_or_insert(720 * i32::from(number));
+        update.hanging.get_or_insert(360);
+        update.follow.get_or_insert("listtab");
+    } else if level.is_some_and(|l| l.margin_left().is_none())
         && (update.indent.is_some() || update.hanging.is_some() || update.follow.is_some())
     {
         let twips = |i| match current(i) {
@@ -227,7 +262,5 @@ pub(super) fn stage(
         update.indent = update.indent.or_else(|| twips(6));
         update.hanging = update.hanging.or_else(|| twips(7));
     }
-    edit.set_list_level(list as usize, at as usize, &update)
-        .map_err(staging_error)?;
-    Ok(())
+    Ok(update)
 }

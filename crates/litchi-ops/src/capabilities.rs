@@ -3802,9 +3802,9 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
             aliases: element.aliases,
             paths: element.paths,
             props,
-            #[cfg(any(feature = "doc", feature = "docx"))]
+            #[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
             seeds: level_seeds(adapter, canonical),
-            #[cfg(not(any(feature = "doc", feature = "docx")))]
+            #[cfg(not(any(feature = "doc", feature = "docx", feature = "odt")))]
             seeds: &[],
             prop_aliases: crate::schema::prop_aliases(adapter, canonical),
             gap: element.gap,
@@ -3813,10 +3813,12 @@ fn element_data(adapter: Adapter, index: u16) -> Data {
 }
 
 /// The keys of the levels of a Word list, for the elements that take them.
-#[cfg(any(feature = "doc", feature = "docx"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "odt"))]
 fn level_seeds(adapter: Adapter, element: &str) -> &'static [PropSpec] {
     let word = [FileFormat::Doc, FileFormat::Docx].map(Adapter::of);
-    if word.contains(&Some(adapter)) {
+    if word.contains(&Some(adapter))
+        || (Some(adapter) == Adapter::of(FileFormat::Odt) && element == "abstractNum")
+    {
         crate::format::word::numbering::seeds(element)
     } else {
         &[]

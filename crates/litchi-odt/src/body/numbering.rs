@@ -49,6 +49,20 @@ impl Wrapper {
 }
 
 impl Body<'_> {
+    /// The list declarations in the style headers, without scanning body content.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn list_definitions(&self) -> Option<PartsView<'_>> {
+        let header = &self.content[..self.data(super::NodeId::BODY).start as usize];
+        if ![header, self.styles]
+            .iter()
+            .any(|s| memchr::memmem::find(s.as_bytes(), b":list-style").is_some())
+        {
+            return None;
+        }
+        self.list_parts()
+    }
+
     #[inline(never)]
     pub(super) fn list_parts(&self) -> Option<PartsView<'_>> {
         Some(

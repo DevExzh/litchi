@@ -93,3 +93,12 @@ impl<'a> ListLevel<'a> {
                 .is_none_or(|s| s.part() == StylePart::Common)
     }
 }
+
+impl super::ListStyle<'_> {
+    /// Whether the full declaration is byte-for-byte the same.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn same_declaration(self, other: Self) -> bool {
+        self.declaration() == other.declaration()
+    }
+}
