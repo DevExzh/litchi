@@ -82,8 +82,9 @@ fn equal_length(old: Option<Value<'_>>, new: Option<litchi_odf_common::value::Le
     let Ok(new) = Length::parse(&new.to_string()) else {
         return false;
     };
-    use crate::value::LengthStyle;
-    old == new || old.display(LengthStyle::Points) == new.display(LengthStyle::Points)
+    // All three fields are nonnegative and displayed to a hundredth of
+    // a point (127 EMU), rounded to the nearest display value.
+    (old.emu() + 63) / 127 == (new.emu() + 63) / 127
 }
 
 fn tab_stop(s: &str) -> Option<Length> {
@@ -178,9 +179,14 @@ impl Odt {
             .defaults
             .get_or_init(|| {
                 let d = defaults?;
-                let visible = std::array::from_fn(|i| value(&d, i));
+                let mut visible = [const { None }; FIELDS.len()];
+                super::super::document::project(&mut visible, &mut |i| value(&d, i));
                 let mut scripts = Vec::new();
-                let mut omitted = false;
+                let [asian, complex] = d.text.script_fonts();
+                let mut omitted = [d.text.font(), asian, complex]
+                    .into_iter()
+                    .zip(&visible)
+                    .any(|(raw, shown)| raw.is_some() && shown.is_none());
                 for (group, key) in SCRIPT_KEYS.into_iter().enumerate() {
                     let mut slots = d.text.default_slots(group);
                     if slots == [""; 3] {
@@ -192,9 +198,18 @@ impl Odt {
                             *v = "";
                         }
                     }
-                    if visible[key].is_some()
-                        && slots == [slots[0]; 3]
-                        && (group == 0 || matches!(slots[0], "bold" | "italic" | "normal"))
+                    // The scalar point display rounds to two places. Collapse
+                    // only declarations that it can reproduce exactly.
+                    if slots == [slots[0]; 3]
+                        && match visible[key] {
+                            Some(Value::Length(n)) => {
+                                n.display(crate::value::LengthStyle::Points).to_string() == slots[0]
+                            },
+                            Some(Value::Bool(_)) => {
+                                matches!(slots[0], "bold" | "italic" | "normal")
+                            },
+                            _ => false,
+                        }
                     {
                         continue;
                     }
@@ -207,7 +222,7 @@ impl Odt {
                         },
                     ));
                 }
-                (!scripts.is_empty() || visible.iter().any(Option::is_some)).then(|| {
+                (omitted || !scripts.is_empty() || visible.iter().any(Option::is_some)).then(|| {
                     Box::new(Values {
                         visible,
                         scripts,

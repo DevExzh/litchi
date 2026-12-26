@@ -385,6 +385,7 @@ fn replay_preserves_partial_and_distinct_script_defaults() {
         r#"fo:font-weight="bold" style:font-weight-asian="normal" style:font-weight-complex="normal" fo:font-style="italic" style:font-style-asian="normal" style:font-style-complex="normal""#,
         r#"fo:font-size="12pt" fo:font-style="normal" fo:font-weight="normal""#,
         r#"style:font-size-asian="14pt" style:font-weight-complex="bold" style:font-style-asian="italic""#,
+        r#"fo:font-size="10.12530123pt" style:font-size-asian="10.12530123pt" style:font-size-complex="10.12530123pt""#,
     ];
     for attrs in sets {
         let file = packaged_styles("", attrs);
@@ -432,4 +433,26 @@ fn unsupported_script_values_warn_without_blocking_replay() {
     let xml = styles_xml(replay.file());
     assert!(xml.contains(r#"fo:font-weight="bold""#));
     assert!(!xml.contains("font-weight-asian"));
+}
+
+#[test]
+fn unrepresentable_default_face_warns_even_without_other_properties() {
+    for key in [
+        "fo:font-family",
+        "style:font-family-asian",
+        "style:font-family-complex",
+    ] {
+        let file = packaged_styles("", &format!(r#"{key}="{}""#, "x".repeat(257)));
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|e| e.property_wire() == Some("docDefaults"))
+        );
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert!(property(replay.file(), "docDefaults.font").is_none());
+    }
 }

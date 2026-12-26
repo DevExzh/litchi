@@ -570,7 +570,12 @@ pub struct TextPropertyUpdate {
 
 // The same token assignments are emitted for automatic and named styles.
 #[inline(never)]
-fn push_token(out: &mut Vec<(Ns, &'static str, String)>, ns: Ns, local: &'static str, token: &str) {
+pub(super) fn push_token(
+    out: &mut Vec<(Ns, &'static str, String)>,
+    ns: Ns,
+    local: &'static str,
+    token: &str,
+) {
     out.push((ns, local, token.to_owned()));
 }
 

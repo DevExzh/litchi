@@ -1,6 +1,6 @@
 //! Geometry of the layout referenced by the first master page.
 
-use crate::body::xml::{self, Ns, Prefixes};
+use crate::body::xml::{self, Ns, Prefixes, attribute};
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -337,13 +337,6 @@ impl Index {
     }
 }
 
-fn attribute<'a>(tag: &'a str, p: &Prefixes, ns: Ns, local: &str) -> Option<Cow<'a, str>> {
-    xml::attributes(tag).find_map(|(key, value)| {
-        p.is(key.as_bytes(), ns, local)
-            .then(|| xml::unescape(value))
-    })
-}
-
 /// Page settings of the first master page in declaration order. All master
 /// pages referencing that layout and paragraphs using those masters share
 /// its geometry. Text sections have their own independent section styles.
@@ -371,6 +364,22 @@ impl<'a> Geometry<'a> {
         self.additional
     }
 
+    pub(crate) fn twips(raw: &str) -> litchi_core::Result<f64> {
+        use litchi_odf_common::value::{LengthUnit, parse_length};
+        let length = parse_length(raw)?;
+        let n = if length.unit() == LengthUnit::Pixel {
+            length.value() * 15.
+        } else {
+            length.to_inches()?.value() * 1440.
+        };
+        if n.abs() > i32::MAX as f64 {
+            return Err(litchi_core::Error::InvalidFormat(
+                "ODT region distance is out of range".into(),
+            ));
+        }
+        Ok(n.round())
+    }
+
     fn region_available(&self, i: usize) -> bool {
         let [style, properties] = self.region_styles[i];
         let bound = |tag: &str, local: &str| {
@@ -379,13 +388,16 @@ impl<'a> Geometry<'a> {
                 && !tag.contains("xmlns:")
         };
         self.regions[i]
+            && self
+                .get([Property::Top, Property::Bottom][i])
+                .is_none_or(|v| Self::twips(&v).is_ok())
             && style.is_none_or(|tag| bound(tag, ["header-style", "footer-style"][i]))
             && properties.is_none_or(|tag| {
                 // Word can save a signed minimum height when the body margin
                 // lies inside the header or footer distance.
                 bound(tag, "header-footer-properties")
                     && attribute(tag, &self.prefixes, Ns::Fo, "min-height")
-                        .is_none_or(|s| litchi_odf_common::value::parse_length(&s).is_ok())
+                        .is_none_or(|s| Self::twips(&s).is_ok())
             })
     }
 
