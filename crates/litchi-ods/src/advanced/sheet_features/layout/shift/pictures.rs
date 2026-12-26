@@ -14,16 +14,11 @@ impl Grid<'_> {
         edits: &mut Vec<Splice>,
     ) -> Result<bool> {
         let s = &self.spans[i];
-        let mut picture = false;
-        for child in self.spans[i + 1..].iter().take_while(|c| c.start < s.end) {
-            if is_element(child, DRAW, "image") {
-                picture = true;
-            } else if !is_element(child, sf::SVG, "title") && !is_element(child, sf::SVG, "desc") {
-                return Ok(false);
-            }
+        if !sf::drawing::picture_frame(self.spans, i) {
+            return Ok(false);
         }
-        if !picture || !selected || matches!(change, Change::Reorder) {
-            return Ok(picture);
+        if !selected || matches!(change, Change::Reorder) {
+            return Ok(true);
         }
         let key = "table:end-cell-address";
         let Some(old) = attribute(self.xml, s, key.as_bytes())? else {

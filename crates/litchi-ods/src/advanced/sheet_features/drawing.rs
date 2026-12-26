@@ -107,6 +107,22 @@ pub(super) fn direct(spans: &[Span], i: usize, ns: &str, local: &str) -> Vec<usi
         .collect()
 }
 
+/// A frame belongs to its primary content, never to an object's preview.
+/// Image alternatives and auxiliary markup belong to the same picture.
+pub(super) fn picture_frame(spans: &[Span], index: usize) -> bool {
+    let mut image = false;
+    for (_, child) in descendants(spans, index).filter(|(_, s)| s.parent == Some(index)) {
+        match (child.namespace.as_deref(), child.local.as_str()) {
+            (Some(DRAW), "image") => image = true,
+            (Some(DRAW), "contour-polygon" | "contour-path" | "glue-point" | "image-map")
+            | (Some(super::SVG), "title" | "desc")
+            | (Some(OFFICE), "event-listeners") => {},
+            _ => return false,
+        }
+    }
+    image
+}
+
 /// Keep navigation and splice targets in the same document order. A group
 /// or hyperlink inherits its enclosing anchor. Object preview images are
 /// not additional worksheet pictures.
@@ -120,12 +136,7 @@ pub(super) fn locations<'a>(
             return None;
         }
         let kind = match span.local.as_str() {
-            "frame"
-                if descendants(spans, index)
-                    .any(|(_, s)| s.parent == Some(index) && is_element(s, DRAW, "image")) =>
-            {
-                DrawingKind::Picture
-            },
+            "frame" if picture_frame(spans, index) => DrawingKind::Picture,
             "custom-shape" | "rect" | "ellipse" => DrawingKind::Shape,
             _ => return None,
         };

@@ -8,6 +8,8 @@
 mod drawing;
 #[path = "ods_features/picture_dump.rs"]
 mod picture_dump;
+#[path = "ods_features/picture_frames.rs"]
+mod picture_frames;
 #[path = "ods_features/wrapped_comments.rs"]
 mod wrapped_comments;
 
