@@ -16,6 +16,7 @@ pub(crate) struct Stories {
     pub(crate) headers: bool,
     pub(crate) notes: [bool; 3],
     positions: VecDeque<usize>,
+    placed: Vec<usize>,
     props: Props<'static>,
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
@@ -66,9 +67,7 @@ impl Stories {
                     format!("block/{index}")
                 };
                 stories.headers |= layout;
-                if block.kind() != BlockKind::Unknown {
-                    stories.positions.push_back(block.position().get());
-                }
+                stories.positions.push_back(block.position().get());
                 if xml.len() > LIMIT - stories.bytes {
                     return Err(invalid());
                 }
@@ -408,17 +407,36 @@ impl Stories {
         self.push(key, rewritten)
     }
 
-    pub(crate) fn take(&mut self, position: usize) -> bool {
-        self.positions
-            .pop_front_if(|next| *next == position)
-            .is_some()
+    /// Count only blocks the ordinary commands actually wrote. A standalone
+    /// range marker between two blocks need not have a node of its own.
+    pub(crate) fn take(&mut self, position: usize, written: usize) -> bool {
+        while let Some(next) = self.positions.pop_front_if(|next| *next <= position) {
+            self.placed.push(written + self.placed.len() + 1);
+            if next == position {
+                return true;
+            }
+        }
+        false
     }
 
     pub(crate) fn item(self) -> BatchItem<'static> {
         let mut item = BatchItem::new("import");
         item.path = Some("/".into());
         item.kind = Some("wordStories".into());
-        item.props = Some(self.props);
+        let mut places = self.placed.into_iter();
+        item.props = Some(
+            self.props
+                .into_iter()
+                .map(|(mut key, value)| {
+                    if key.as_str().starts_with("block/")
+                        && let Some(n) = places.next()
+                    {
+                        key = Key::wire(format!("block/{n}"));
+                    }
+                    (key, value)
+                })
+                .collect(),
+        );
         item
     }
 }

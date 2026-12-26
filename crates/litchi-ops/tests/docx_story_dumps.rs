@@ -246,3 +246,48 @@ fn repeated_dumps_keep_relationship_ids_and_namespace_declarations_stable() {
         assert_eq!(first.items().last(), second.items().last(), "{name}");
     }
 }
+
+#[path = "docx_story_dumps/positions.rs"]
+mod positions;
+
+fn blank() -> File {
+    litchi_ops::create(FileFormat::Docx).unwrap()
+}
+
+fn import(props: serde_json::Value) -> Vec<litchi_ops::BatchItem<'static>> {
+    let json = serde_json::json!([
+        {"command":"meta", "dumpVersion":2},
+        {"command":"import", "type":"wordStories", "path":"/", "props":props}
+    ]);
+    litchi_ops::batch::from_bytes(&json.to_string().into_bytes(), &Default::default())
+        .unwrap()
+        .into_iter()
+        .map(litchi_ops::BatchItem::into_owned)
+        .collect()
+}
+
+fn modify(file: &File, part_name: &str, change: impl Fn(&str) -> String) -> File {
+    use std::io::Write;
+    let mut zip = zip::ZipArchive::new(Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let mut part = zip.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        if name == part_name {
+            let mut source = String::new();
+            part.read_to_string(&mut source).unwrap();
+            writer
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(change(&source).as_bytes()).unwrap();
+        } else {
+            writer.raw_copy_file(part).unwrap();
+        }
+    }
+    litchi_ops::open_bytes(writer.finish().unwrap().into_inner()).unwrap()
+}
+
+const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+fn paragraph(text: &str) -> String {
+    format!(r#"<w:p {NS}><w:r><w:t>{text}</w:t></w:r></w:p>"#)
+}

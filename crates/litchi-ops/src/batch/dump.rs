@@ -1394,7 +1394,7 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
         if let Some(stories) = &mut out.docx_stories
             && let Some(native) = child.as_docx()
             && let Some(block) = native.block()?
-            && stories.take(block.position().get())
+            && stories.take(block.position().get(), paragraphs + tables)
         {
             continue;
         }
@@ -1422,8 +1422,9 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             #[cfg(feature = "rtf")]
             ElementKind::Table if let Node::Rtf(node) = &child => rtf::table(out, node, path),
             ElementKind::Table => {
-                tables += 1;
-                table(out, &child, path, tables, doc)?;
+                let before = out.items.len();
+                table(out, &child, path, tables + 1, doc)?;
+                tables += usize::from(out.format != FileFormat::Docx || out.items.len() != before);
             },
             #[cfg(feature = "odt")]
             ElementKind::List if out.format == FileFormat::Odt => {
@@ -1458,6 +1459,10 @@ fn body(out: &mut Out, body: &Node<'_>, path: &str, doc: &Doc, _lists: bool) -> 
             },
             _ => out.skip(&child),
         }
+    }
+    #[cfg(feature = "docx")]
+    if let Some(stories) = &mut out.docx_stories {
+        stories.take(usize::MAX, paragraphs + tables);
     }
     #[cfg(feature = "rtf")]
     if !out.rtf_tables.pending.is_empty() {

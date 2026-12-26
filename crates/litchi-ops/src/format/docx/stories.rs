@@ -147,7 +147,21 @@ impl Docx {
                     if key == "section" && tag == "sectPr" {
                         section = Some(value);
                     } else if kind == "block" && block_root(&tag) {
-                        blocks.push((id.parse::<usize>().map_err(|_| invalid())?, value));
+                        let index = id
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|n| n.checked_sub(1))
+                            .filter(|&i| {
+                                i < props.len()
+                                    + crate::transaction::SemanticLimits::default().max_operations()
+                            })
+                            .ok_or_else(|| invalid().with_property_wire(key))?;
+                        if index >= blocks.len() {
+                            blocks.resize(index + 1, None);
+                        }
+                        if blocks[index].replace((key, value)).is_some() {
+                            return Err(invalid().with_property_wire(key));
+                        }
                     } else {
                         return Err(invalid());
                     }
@@ -249,12 +263,15 @@ impl Docx {
 
 /// Merge the ordered, one-based positions into the body in a single pass.
 /// The input comes from the paragraph and table writers on a new document.
-fn insert(before: &[u8], blocks: &[(usize, &str)], section: Option<&str>) -> Result<Vec<u8>> {
+fn insert(
+    before: &[u8],
+    blocks: &[Option<(&str, &str)>],
+    section: Option<&str>,
+) -> Result<Vec<u8>> {
     let mut reader = quick_xml::Reader::from_reader(before);
     let mut out = Vec::with_capacity(before.len());
     let mut copied = 0;
-    let mut at = 1;
-    let mut pending = blocks.iter().peekable();
+    let mut at = 0;
     let mut depth = 0;
     let mut replaced = false;
     loop {
@@ -263,10 +280,10 @@ fn insert(before: &[u8], blocks: &[(usize, &str)], section: Option<&str>) -> Res
         match &event {
             Event::Start(tag) | Event::Empty(tag) => {
                 if depth == 2 {
-                    while pending.peek().is_some_and(|(pos, _)| *pos == at) {
+                    while let Some(Some((_, xml))) = blocks.get(at) {
                         out.extend_from_slice(&before[copied..start]);
                         copied = start;
-                        out.extend_from_slice(pending.next().ok_or_else(invalid)?.1.as_bytes());
+                        out.extend_from_slice(xml.as_bytes());
                         at += 1;
                     }
                     at += 1;
@@ -293,7 +310,16 @@ fn insert(before: &[u8], blocks: &[(usize, &str)], section: Option<&str>) -> Res
             _ => {},
         }
     }
-    if pending.next().is_some() || section.is_some() != replaced {
+    if let Some((key, _)) = blocks
+        .get(at.saturating_sub(1)..)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .next()
+    {
+        return Err(invalid().with_property_wire(*key));
+    }
+    if section.is_some() != replaced {
         return Err(invalid());
     }
     out.extend_from_slice(&before[copied..]);
