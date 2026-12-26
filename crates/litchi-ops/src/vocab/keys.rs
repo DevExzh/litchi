@@ -1167,13 +1167,13 @@ pub const MARGIN: PropKey<Text> = PropKey::new("margin");
 /// `marginBottom` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
-/// `marginFooter` (length): document, section in doc, docx, odm, odt, oth, rtf.
+/// `marginFooter` (length): document, section in doc, docx, rtf.
 pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
 /// `marginGutter` (length): document, section in doc, docx, odm, odt, oth, rtf.
 pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
-/// `marginHeader` (length): document, section in doc, docx, odm, odt, oth, rtf.
+/// `marginHeader` (length): document, section in doc, docx, rtf.
 pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
 /// `marginLeft` (length): document, paragraph, placeholder, section, shape in doc, docx, odm, odp, odt, oth, ppt, pptx, rtf.
@@ -4628,7 +4628,7 @@ pub mod document {
     pub const MARGIN_BOTTOM: PropKey<Length> = PropKey::new("marginBottom");
 
     /// `marginFooter` (length), scoped to the `document` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx.
     pub const MARGIN_FOOTER: PropKey<Length> = PropKey::new("marginFooter");
 
     /// `marginGutter` (length), scoped to the `document` element.
@@ -4636,7 +4636,7 @@ pub mod document {
     pub const MARGIN_GUTTER: PropKey<Length> = PropKey::new("marginGutter");
 
     /// `marginHeader` (length), scoped to the `document` element.
-    /// Declared by docx, odm, odt, oth.
+    /// Declared by docx.
     pub const MARGIN_HEADER: PropKey<Length> = PropKey::new("marginHeader");
 
     /// `marginLeft` (length), scoped to the `document` element.

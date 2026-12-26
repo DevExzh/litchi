@@ -65,15 +65,6 @@ impl<'a> Page<'a> {
             return Ok(());
         };
         let geometry = file.page_geometry()?.ok_or_else(|| unsupported(first))?;
-        // In ODF an active header or footer starts at the page margin.
-        // Both spellings address one attribute, regardless of input order.
-        for (alias, side) in [(14, 3), (15, 4)] {
-            if let Some(name) = self.names[alias]
-                && self.names[side].is_some()
-            {
-                return Err(unsupported(name));
-            }
-        }
         let mut current = document::page_values(&geometry);
         if let Some(Value::Token(orientation)) = self.requested[2]
             && current[2] != self.requested[2]
