@@ -115,22 +115,15 @@ pub(super) fn add(
         .and_then(|name| paragraph.formatting_style(&name));
     let layout = style.map(|style| style.resolved_properties().0);
     // An unfamiliar forced break still owns its paragraph boundary.
-    if layout.is_some_and(|p| p.has_hard_break(after)) {
+    if layout.is_some_and(|p| p.has_hard_break(true) || p.has_hard_break(false)) {
         return Err(refusal(
             Code::UnsupportedCapability,
-            "the paragraph already has a break here, set its breakType",
+            "the paragraph already has a break, set its breakType",
         ));
     }
     super::bound(super::LimitKind::Operations, 1, limits.max_operations())?;
     let mut edit = file.body_edit()?;
     change(&mut edit, paragraph.id(), after, column)?;
     let commit = super::finish(file, edit, 1, limits)?;
-    Ok((
-        commit,
-        super::child_path(
-            parent,
-            Kind::Break,
-            usize::from(after && layout.is_some_and(|p| p.column_break(false).is_some())),
-        ),
-    ))
+    Ok((commit, super::child_path(parent, Kind::Break, 0)))
 }

@@ -16,6 +16,16 @@ pub(super) fn spelling(name: &str) -> &str {
     }
 }
 
+fn hard_break(index: usize, value: &PropValue<'_>) -> Result<bool> {
+    if index == 10 {
+        value.with_coerced(super::ValueType::Bool, |v| {
+            Ok(matches!(v, Some(super::Scalar::Bool(true))))
+        })
+    } else {
+        Ok(matches!(index, 46 | 47))
+    }
+}
+
 pub(super) fn check(
     seen: &mut u128,
     index: usize,
@@ -33,6 +43,11 @@ pub(super) fn check(
         _ => index,
     };
     let mut mask = 1u128 << primary;
+    // Writer stores just one break per paragraph. A second declaration
+    // would turn the order of the XML attributes into a layout decision.
+    if hard_break(index, v).map_err(|e| e.with_property_wire(supplied))? {
+        mask |= 1 << 127;
+    }
     if (28..32).contains(&primary) && v.as_text().is_some_and(|s| s.matches(';').count() == 3) {
         mask |= 1 << (primary + 4);
     }
@@ -173,6 +188,16 @@ impl<'a> Assignments<'a> {
             && !self.current.conflicting(index)
         {
             return Ok(true);
+        }
+        if hard_break(index, value)?
+            && !self.replacing
+            && let Some(leaf) = node.and_then(|n| n.leaf())
+            && let Some(style) = leaf
+                .style_name()
+                .and_then(|name| leaf.formatting_style(&name))
+            && style.resolved_properties().0.has_hard_break(index != 47)
+        {
+            return Err(unavailable(supplied));
         }
         if index == 27 {
             if !self.replacing

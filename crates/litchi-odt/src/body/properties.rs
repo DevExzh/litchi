@@ -273,6 +273,7 @@ pub struct ParagraphProperties<'a> {
     keep_lines: Option<bool>,
     widows: Option<bool>,
     orphans: Option<bool>,
+    after_last: bool,
 }
 
 impl<'a> ParagraphProperties<'a> {
@@ -305,8 +306,14 @@ impl<'a> ParagraphProperties<'a> {
                     continue;
                 },
                 (Ns::Fo, b"keep-with-next") => 7,
-                (Ns::Fo, b"break-before") => 8,
-                (Ns::Fo, b"break-after") => 11,
+                (Ns::Fo, b"break-before") => {
+                    self.after_last = false;
+                    8
+                },
+                (Ns::Fo, b"break-after") => {
+                    self.after_last = true;
+                    11
+                },
                 (Ns::Fo, b"background-color") => 9,
                 (Ns::Style, b"contextual-spacing") => 10,
                 (Ns::Fo, key) if key.starts_with(b"border") || key.starts_with(b"padding") => {
@@ -467,6 +474,9 @@ impl<'a> ParagraphProperties<'a> {
     /// and false for a page. Automatic breaks return None.
     #[must_use]
     pub fn column_break(&self, after: bool) -> Option<bool> {
+        if after != self.after_last && self.has_hard_break(!after) {
+            return None;
+        }
         match self.fields[if after { 11 } else { 8 }].as_deref()? {
             "column" => Some(true),
             "page" => Some(false),
@@ -478,6 +488,9 @@ impl<'a> ParagraphProperties<'a> {
     /// `page`).
     #[must_use]
     pub fn page_break_before(&self) -> Option<bool> {
+        if self.after_last && self.has_hard_break(true) {
+            return None;
+        }
         self.fields[8].as_deref().map(|value| value == "page")
     }
 

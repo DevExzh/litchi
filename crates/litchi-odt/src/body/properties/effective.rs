@@ -162,6 +162,7 @@ impl<'a> Style<'a> {
             keep_lines: value.keep_lines,
             widows: value.widows,
             orphans: value.orphans,
+            after_last: value.after_last,
         }
     }
 }

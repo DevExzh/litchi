@@ -529,12 +529,10 @@ than 1 MiB of text is left out with a warning.
 Add a `pagebreak` under a paragraph or heading. A break goes after the
 paragraph by default. Index zero places it before the paragraph. Choose
 `page` or `column` with `type` or `breakType`. Query `break` or set
-`breakType` on a path such as `/body/p[1]/break[1]`. A break before the
-paragraph comes first when both boundaries have breaks.
+`breakType` on a path such as `/body/p[1]/break[1]`. Writer stores a single hard break on a paragraph, so a second break is refused.
 
 For a paragraph edit, use `breakBefore` and `breakAfter` with the same two
-values. The existing boolean `pageBreakBefore` also works. Use only one
-key for each boundary. Paragraph edits keep the master page of the selected
+values. The existing boolean `pageBreakBefore` also works. Choose one break per paragraph. Paragraph edits keep the master page of the selected
 style. ODT cannot put a hard break in the middle of a run.
 
 ### Comments
