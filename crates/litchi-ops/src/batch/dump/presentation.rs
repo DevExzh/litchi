@@ -51,9 +51,7 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut pictures = crate::format::pptx::Pictures::default();
     #[cfg(feature = "pptx")]
-    let mut have_pictures = false;
-    #[cfg(feature = "pptx")]
-    let mut have_groups = false;
+    let mut have_drawings = false;
     #[cfg(feature = "pptx")]
     let mut tables = tables::Tables::default();
     #[cfg(feature = "pptx")]
@@ -387,6 +385,15 @@ fn slides_by_layout(
             }
             // Every retained drawing occupies one slot. The shape path counts
             // text boxes and placeholders only, independently of other frames.
+            #[cfg(feature = "pptx")]
+            let _before = if !_extras && _before < placeholders_kept {
+                // Reordering breaks up adjacent box additions. Keep the
+                // boxes in one splice if individual patches would overflow.
+                omitted.note(&shape, "drawing order exceeds batch limits");
+                placeholders_kept
+            } else {
+                _before
+            };
             let ordinal = count - placeholders_kept + _before + 1;
             #[cfg(feature = "pptx")]
             let order = (_before < placeholders_kept)
@@ -411,7 +418,7 @@ fn slides_by_layout(
                 };
                 if done {
                     drawings::place(out, order);
-                    have_groups = true;
+                    have_drawings = true;
                 } else {
                     out.items.truncate(start);
                     omitted.links.truncate(links);
@@ -447,7 +454,7 @@ fn slides_by_layout(
                     drawings::place(out, order);
                     picture_count += 1;
                     layer.record(&shape, picture_count);
-                    have_pictures = true;
+                    have_drawings = true;
                 } else {
                     skip(&mut skipped, &shape);
                 }
@@ -484,6 +491,7 @@ fn slides_by_layout(
             #[cfg(feature = "pptx")]
             {
                 if order.is_some() {
+                    have_drawings = true;
                     for (_, slot, _) in &mut targets[..slots] {
                         if *slot >= ordinal {
                             *slot += 1;
@@ -598,7 +606,7 @@ fn slides_by_layout(
             .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
-    let more_drawings = have_pictures || have_groups || link_count != 0;
+    let more_drawings = have_drawings || link_count != 0;
     #[cfg(feature = "pptx")]
     let (keep, fits) =
         if !tables.is_empty() || more_drawings || matched_type || !animations.is_empty() {

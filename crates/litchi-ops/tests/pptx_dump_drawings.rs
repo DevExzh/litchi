@@ -396,3 +396,36 @@ fn unsupported_picture_effects_are_counted() {
     );
     assert!(replay(&file).get("/slide[1]/picture[2]").is_ok());
 }
+
+#[test]
+fn crowded_boxes_can_yield_their_order_without_losing_text() {
+    let source = shape(deck("Title Only"), "Box", "1in")
+        .set("/slide[1]/shape[2]", props! {Key::wire("zorder")=>"back"})
+        .unwrap();
+    let file = edit_xml(&source, |xml| {
+        let start = xml.find("<p:sp ").unwrap();
+        let first = &xml[start..xml.find("</p:sp>").unwrap() + "</p:sp>".len()];
+        let copies = (3..763)
+            .map(|id| first.replace(r#"id="3""#, &format!("id=\"{id}\"")))
+            .collect::<String>();
+        xml.replacen(first, &copies, 1)
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.message().contains("drawing order"))
+    );
+    assert_eq!(
+        dump.items()
+            .iter()
+            .filter(|i| i.kind.as_deref() == Some("shape"))
+            .count(),
+        760
+    );
+    assert!(dump.items().iter().all(|i| {
+        i.props
+            .as_ref()
+            .is_none_or(|p| p.get(Key::wire("zorder")).is_none())
+    }));
+}
