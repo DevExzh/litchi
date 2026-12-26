@@ -554,7 +554,12 @@ fn a_pair_of_formats_keeps_or_reports_every_property() {
                 let unreadable = property.name == "no hyphenation"
                     && target == FileFormat::Rtf
                     && bytes.windows(9).any(|word| word == br"\hyphpar0");
-                let state = if result == value || unreadable {
+                // Tables of ODT have a fixed layout in every program.
+                let implied = property.name == "fixed table layout" && target == FileFormat::Odt;
+                if implied {
+                    assert!(!names(&report, property.name));
+                }
+                let state = if result == value || unreadable || implied {
                     "kept"
                 } else if names(&report, property.name) {
                     "reported"

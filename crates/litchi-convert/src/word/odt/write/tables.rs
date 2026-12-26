@@ -104,10 +104,7 @@ impl Writer<'_, '_, '_> {
         );
         self.lost.note_all(
             Category::Tables,
-            &[
-                (p.cell_spacing.unwrap_or(0) > 0, "table cell spacing"),
-                (p.fixed_layout, "fixed table layout"),
-            ],
+            &[(p.cell_spacing.unwrap_or(0) > 0, "table cell spacing")],
         );
         element("style:table-properties", &a, "")
     }
