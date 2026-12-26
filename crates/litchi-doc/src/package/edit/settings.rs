@@ -51,6 +51,29 @@ impl Edit<'_> {
         self.inner_mut()?.append_section(values).map_err(Into::into)
     }
 
+    /// Remove the break ending a section. Its text joins the following section.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the final section, protected or tracked text and anchored stories.
+    pub fn remove_section_break(&mut self, section: super::Position) -> Result<()> {
+        self.inner_mut()?
+            .change_section_break(section, None)
+            .map_err(Into::into)
+    }
+
+    /// Move a break to a main-story character position at a paragraph boundary.
+    /// The end of the story places the break before the final mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses the final section, invalid positions and unsafe changes to stories.
+    pub fn move_section_break(&mut self, section: super::Position, gap: u32) -> Result<()> {
+        self.inner_mut()?
+            .change_section_break(section, Some(gap))
+            .map_err(Into::into)
+    }
+
     /// Apply the selected document settings in one native operation.
     ///
     /// # Errors

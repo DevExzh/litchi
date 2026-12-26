@@ -94,6 +94,15 @@ impl StoryText {
         Ok(text)
     }
 
+    /// Copy a section mark with its original character and paragraph properties.
+    pub(crate) fn section_mark(editor: &RevisionEditor, at: u32) -> Result<Self> {
+        let mut mark = Self::default();
+        mark.text("\u{c}", &editor.character_grpprl_at(at)?);
+        mark.paragraphs.push((1, editor.paragraph_grpprl(at)?));
+        mark.closed = 1;
+        Ok(mark)
+    }
+
     pub(crate) fn len(&self) -> Result<u32> {
         u32::try_from(self.units.len())
             .ok()

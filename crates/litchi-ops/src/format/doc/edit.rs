@@ -1635,7 +1635,7 @@ impl Doc {
         result
     }
 
-    /// Move one ordinary paragraph.
+    /// Move one ordinary paragraph or section break.
     pub(crate) fn move_to_with_limits<'p, 'q>(
         &self,
         path: PathArg<'p>,
@@ -1645,7 +1645,11 @@ impl Doc {
         self.check_source()?;
         let result = (|| {
             let nav = Nav::new(self);
-            let from = paragraph_position(&crate::path::resolve::get(&nav, &path)?)?;
+            let node = crate::path::resolve::get(&nav, &path)?;
+            if node.element_kind() == super::spec::Kind::Section {
+                return super::marks_write::section::move_break(&node, &nav, &placement, limits);
+            }
+            let from = paragraph_position(&node)?;
             let count = self.body_paragraph_count()?;
             let to = move_destination(&nav, from, count, &placement)?;
             limit(LimitKind::Operations, 1, limits.max_operations())?;
@@ -1765,7 +1769,11 @@ fn run_offset(
     })
 }
 
-fn add_position(nav: &Nav<'_>, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
+pub(super) fn add_position(
+    nav: &Nav<'_>,
+    count: usize,
+    placement: Option<&Placement<'_>>,
+) -> Result<usize> {
     let position = match placement {
         None | Some(Placement::End) => count,
         Some(Placement::Start) => 0,

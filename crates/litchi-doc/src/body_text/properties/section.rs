@@ -14,6 +14,7 @@ use crate::sprm_operations::{
 use litchi_core::Position;
 
 mod batch;
+mod breaks;
 mod notes;
 pub(crate) use batch::SectionChanges;
 

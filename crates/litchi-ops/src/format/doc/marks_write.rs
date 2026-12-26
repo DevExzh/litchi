@@ -306,6 +306,12 @@ fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
         })
 }
 
+pub(super) fn section_index(node: &Node<'_>) -> Result<Position> {
+    node.own_position()
+        .filter(|index| index.get() + 1 < node.doc.parsed().sections().len())
+        .ok_or_else(|| unsupported("the final DOC section has no break to remove or move"))
+}
+
 pub(super) fn top_path(kind: &str, index: usize) -> Path<'static> {
     Path::from_steps([Step::new(kind.to_owned()).with(Predicate::Index(Position::new(index)))])
 }
@@ -839,7 +845,8 @@ impl Doc {
             Kind::Footnote | Kind::Endnote => {
                 return super::edit::notes::remove(&node, limits).map(Some);
             },
-            Kind::Hyperlink
+            Kind::Section
+            | Kind::Hyperlink
             | Kind::Bookmark
             | Kind::Tab
             | Kind::Break
@@ -851,6 +858,7 @@ impl Doc {
         match node.item() {
             Item::Hyperlink(link) => edit.remove_field(link.field.field.start_cp)?,
             Item::Field(field) => edit.remove_field(field.field.start_cp)?,
+            Item::Section(_) => edit.remove_section_break(section_index(&node)?)?,
             Item::Break(_, at) => edit.remove_break(*at)?,
             Item::Toc(field) => edit.remove_contents(field.field.start_cp)?,
             Item::Bookmark(bookmark) => edit.remove_bookmark(&bookmark.name)?,

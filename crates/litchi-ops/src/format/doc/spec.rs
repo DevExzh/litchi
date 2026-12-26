@@ -1206,6 +1206,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified DOC writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "section",
     "footnote",
     "endnote",
     "toc",

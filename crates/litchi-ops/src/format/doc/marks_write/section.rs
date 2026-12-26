@@ -71,6 +71,39 @@ pub(super) fn add(
     ))
 }
 
+pub(in crate::format::doc) fn move_break(
+    node: &super::Node<'_>,
+    nav: &super::Nav<'_>,
+    placement: &super::Placement<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<super::WriteCommit> {
+    let doc = node.doc;
+    use super::super::edit::add_position;
+    use super::{LimitKind, Position, limit};
+    let section = super::section_index(node)?;
+    let count = doc.body_paragraph_count()?;
+    let gap = add_position(nav, count, Some(placement))?;
+    let blocks = doc.parsed().body_blocks()?;
+    let range = blocks
+        .get_kind(
+            litchi_doc::StoryBlockKind::Paragraph,
+            Position::new(gap.min(count.saturating_sub(1))),
+        )
+        .ok_or_else(|| Error::new(Code::PathNotFound, "the DOC body has no paragraphs"))?
+        .cp_range();
+    limit(LimitKind::Operations, 1, limits.max_operations())?;
+    let mut edit = doc.native_edit(limits)?;
+    edit.move_section_break(
+        section,
+        if gap == count {
+            range.end()
+        } else {
+            range.start()
+        },
+    )?;
+    doc.publish(edit, 1, limits)
+}
+
 static NOTE_FIELDS: [F; 8] = [
     F::FootnoteFormat,
     F::FootnoteRestart,

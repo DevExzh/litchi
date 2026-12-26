@@ -455,6 +455,23 @@ impl RevisionEditor {
         Ok(output)
     }
 
+    /// The story splice has already adjusted CPs. Only the ending bound and
+    /// its SED travel with a break. The final section always stays last.
+    pub(crate) fn relocate_section(&mut self, from: usize, to: Option<(usize, u32)>) -> Result<()> {
+        let table = self
+            .cp_tables
+            .iter_mut()
+            .find(|t| t.index == PLCFSED)
+            .ok_or_else(|| corrupted("the document has no section table"))?;
+        table.cps.remove(from + 1);
+        let sed: Vec<_> = table.records.drain(from * 12..from * 12 + 12).collect();
+        if let Some((index, cp)) = to {
+            table.cps.insert(index + 1, cp);
+            table.records.splice(index * 12..index * 12, sed);
+        }
+        Ok(())
+    }
+
     /// Split the final section after the inserted break. Keep the producer's
     /// terminal CP (which can include later stories) and all SED fields.
     pub(crate) fn split_final_section(&mut self, after: Option<&[u8]>) -> Result<()> {
