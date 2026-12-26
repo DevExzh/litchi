@@ -142,3 +142,21 @@ fn multi_cell_link_refusals_name_the_input_key() {
         assert_eq!(err.property_wire(), Some(key));
     }
 }
+
+#[test]
+fn explicit_rich_text_keeps_one_default_run() {
+    let file = open_owner(&fixture(), true);
+    for kind in ["rich", "richtext"] {
+        let added = file
+            .add(
+                "/Data",
+                NewNode::wire("cell")
+                    .prop(Key::wire("ref"), "D2")
+                    .prop(Key::wire("type"), kind)
+                    .prop(Key::wire("value"), "Text"),
+            )
+            .unwrap();
+        let reopened = open_owner(&added.file.to_bytes().unwrap(), true);
+        assert!(property(&reopened, "/Data/D2", "runs").is_some());
+    }
+}
