@@ -15,6 +15,8 @@ use litchi_core::Position;
 
 mod batch;
 mod breaks;
+mod insert;
+pub use insert::SectionBreaks;
 mod notes;
 pub(crate) use batch::SectionChanges;
 
@@ -418,63 +420,6 @@ impl Edit {
             self.auxiliary_changed |= dop.is_some();
         }
         Ok(())
-    }
-
-    pub(crate) fn append_section(
-        &mut self,
-        values: &[SectionValue],
-        at: Option<u32>,
-    ) -> Result<Position> {
-        use crate::tracked_revision::{RevisionEditor, Splices, StorySlot, StoryText};
-        let added = if at.is_some() { 1 } else { 2 };
-        self.ensure_replacement_capacity(added)?;
-        self.ensure_operation_capacity()?;
-        let sections = self.editor.sections().map_err(Error::Invalid)?;
-        let (_, _, before) = sections
-            .last()
-            .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        let origin = Origin::Inserted {
-            document_notes: self.editor.document_wide_notes().map_err(Error::Invalid)?,
-        };
-        let after = encode_layout(before, values, origin)?;
-        // With multiple sections a change to a document-wide note field
-        // would also change the section after this one.
-        notes::update(&self.editor, sections.len() + 1, before, values, None)?;
-        let end = self.editor.main_story_cp_len();
-        self.refuse_tracked(end.saturating_sub(1), end)?;
-        let mut work = Splices::default();
-        let (bounds, exists) = self.header_bounds(sections.len() + 1)?;
-        if exists {
-            // Keep the original stories on the preceding text. Empty slots
-            // link the final section to those same headers and footers.
-            RevisionEditor::put_story_bounds(&mut work, StorySlot::Header, bounds);
-        }
-        let mut candidate = self.editor.clone();
-        let (end, text) = if let Some(cp) = at {
-            if cp < sections[sections.len() - 1].0
-                || cp >= end
-                || self.editor.is_in_table_at_cp(cp).map_err(Error::Invalid)?
-                || self
-                    .editor
-                    .is_inside_field(StorySlot::Main, cp)
-                    .map_err(Error::Invalid)?
-            {
-                return Err(Error::Refused(Refusal::StructuralContent));
-            }
-            self.refuse_tracked(cp, cp + 1)?;
-            (
-                cp,
-                StoryText::section_mark(&self.editor, cp).map_err(Error::Invalid)?,
-            )
-        } else {
-            (end, StoryText::section_break().map_err(Error::Invalid)?)
-        };
-        candidate
-            .splice_story(&mut work, StorySlot::Main, 0, (end, end), &text)
-            .and_then(|()| candidate.split_final_section(end + 1, after.as_deref()))
-            .map_err(Error::Invalid)?;
-        self.adopt_stories(candidate, work, added)?;
-        Ok(Position::new(sections.len() - 1))
     }
 
     pub(crate) fn stage_authored_section(

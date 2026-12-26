@@ -3,7 +3,7 @@
 
 use litchi_core::FileFormat;
 use litchi_ops::{
-    BatchMode, File, ItemResult, Props,
+    BatchItem, BatchMode, File, ItemResult, Props,
     batch::{Options, SourceLimits, Unsupported, from_bytes},
     create, open_bytes,
 };
@@ -119,4 +119,132 @@ fn section_queries_scope_the_final_layout_without_duplicate_matches() {
         prop(&changed, "/section[1]", "pgBorders.left"),
         prop(&file, "/section[1]", "pgBorders.left")
     );
+}
+
+fn section(i: usize) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    let parents = ["/body", "/body[1]", "/body[last()]", "/"];
+    item.parent = Some(parents[i % parents.len()].into());
+    item.kind = Some("section".into());
+    item.props = Some(Props::from_wire([
+        ("type", "continuous".to_owned()),
+        ("pageStart", (i + 1).to_string()),
+    ]));
+    item
+}
+
+#[test]
+fn section_additions_retain_only_the_two_history_endpoints() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let count = 646;
+    let batch = doc
+        .batch((0..count).map(section), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(batch.diagnostics().commits(), 1);
+    let saved = open_bytes(batch.file().to_bytes().unwrap()).unwrap();
+    for (i, item) in batch.value().iter().enumerate() {
+        let ItemResult::Applied(a) = item else {
+            panic!("missing section {i}")
+        };
+        let path = format!("/section[{}]", i + 1);
+        assert_eq!(a.path.as_ref().unwrap().to_string(), path);
+        assert_eq!(prop(&saved, &path, "pageStart"), Some((i + 1).to_string()));
+    }
+    assert_eq!(
+        prop(&saved, "/section[647]", "type").as_deref(),
+        Some("nextPage")
+    );
+    assert_eq!(
+        batch
+            .patch()
+            .inverse()
+            .apply(&saved)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        doc.to_bytes().unwrap()
+    );
+}
+
+#[test]
+fn consecutive_breaks_preserve_each_warning_path_and_inherited_setting() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let commands=from_bytes(br#"[
+        {"command":"set","path":"/section[1]","props":{"marginLeft":"56pt","vAlign":"center"}},
+        {"command":"add","parent":"/body","type":"section","props":{"vAlign":"none","marginLeft":"32pt"}},
+        {"command":"add","path":"/","type":"sectPr","props":{"Columns":45,"pageStart":4}},
+        {"command":"add","parent":"/body","type":"sectionbreak","props":{"endnotePr.Position":"docEnd","type":"continuous"}},
+        {"command":"add","parent":"/body","type":"section"}
+    ]"#,&SourceLimits::default()).unwrap();
+    for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+        let batch = doc
+            .batch_with(
+                &commands,
+                &Options::new().mode(mode).unsupported(Unsupported::Warn),
+            )
+            .unwrap();
+        assert_eq!(batch.diagnostics().commits(), 2);
+        for (i, key) in [
+            (1, None),
+            (2, Some("Columns")),
+            (3, Some("endnotePr.Position")),
+            (4, None),
+        ] {
+            let ItemResult::Applied(item) = &batch.value()[i] else {
+                panic!("missing item {i}")
+            };
+            assert!(item.changed);
+            assert_eq!(
+                item.path.as_ref().unwrap().to_string(),
+                format!("/section[{i}]")
+            );
+            assert_eq!(item.warnings.first().and_then(|e| e.property_wire()), key);
+            assert!(item.warnings.iter().all(|e| e.item() == Some(i)));
+        }
+        let saved = batch.file();
+        assert_eq!(prop(saved, "/section[1]", "vAlign").as_deref(), Some("top"));
+        assert_eq!(
+            prop(saved, "/section[2]", "pageStart").as_deref(),
+            Some("4")
+        );
+        assert_eq!(
+            prop(saved, "/section[3]", "type").as_deref(),
+            Some("continuous")
+        );
+        for i in 2..=5 {
+            let path = format!("/section[{i}]");
+            assert_eq!(prop(saved, &path, "marginLeft").as_deref(), Some("56pt"));
+            assert_eq!(prop(saved, &path, "vAlign").as_deref(), Some("center"));
+        }
+    }
+}
+
+#[test]
+fn invalid_or_misplaced_breaks_do_not_join_the_successful_prefix() {
+    let doc = create(FileFormat::Doc).unwrap();
+    let mut bad = section(10);
+    bad.props = Some(Props::from_wire([("vAlign", "garbage")]));
+    let mut misplaced = section(11);
+    misplaced.index = Some(0);
+    let items = [
+        section(0),
+        section(1),
+        bad,
+        misplaced,
+        section(2),
+        section(3),
+    ];
+    let error = doc.batch(&items, BatchMode::Atomic).unwrap_err();
+    assert_eq!(error.item(), Some(2));
+    let batch = doc.batch(&items, BatchMode::BestEffort).unwrap();
+    for i in [2, 3] {
+        assert!(matches!(&batch.value()[i],ItemResult::Failed(e) if e.item()==Some(i)));
+    }
+    for i in 1..=4 {
+        assert_eq!(
+            prop(batch.file(), &format!("/section[{i}]"), "pageStart"),
+            Some(i.to_string())
+        );
+    }
+    assert!(batch.file().get("/section[6]").is_err());
 }

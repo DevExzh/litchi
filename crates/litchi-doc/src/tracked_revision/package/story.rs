@@ -87,10 +87,7 @@ impl StoryText {
     /// The new final section still needs a terminating paragraph.
     pub(crate) fn section_break() -> Result<Self> {
         let mut text = Self::default();
-        text.text("\u{c}", &[]);
-        text.paragraphs.push((1, vec![0, 0]));
-        text.closed = 1;
-        text.paragraph(&[], &[0, 0])?;
+        text.push_section_break()?;
         Ok(text)
     }
 
@@ -101,6 +98,13 @@ impl StoryText {
         mark.paragraphs.push((1, editor.paragraph_grpprl(at)?));
         mark.closed = 1;
         Ok(mark)
+    }
+
+    pub(crate) fn push_section_break(&mut self) -> Result<()> {
+        self.text("\u{c}", &[]);
+        self.paragraphs.push((1, vec![0, 0]));
+        self.closed = self.len()?;
+        self.paragraph(&[], &[0, 0])
     }
 
     pub(crate) fn len(&self) -> Result<u32> {

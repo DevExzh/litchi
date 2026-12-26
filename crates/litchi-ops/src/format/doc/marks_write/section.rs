@@ -56,19 +56,9 @@ pub(super) fn add(
         ));
     }
     super::limit(super::LimitKind::Operations, 1, limits.max_operations())?;
-    let reader = doc.parsed();
-    let section = reader
-        .sections()
-        .last()
-        .ok_or_else(|| super::unsupported("the DOC has no final section"))?;
     let props = node.props();
     let key = props.iter().next().map_or("", |(key, _)| key.as_str());
-    let values = super::section_values(
-        props,
-        section.page_borders,
-        reader.page_border_lines(reader.sections().len() - 1),
-        Some(section),
-    )?;
+    let values = insertion_values(doc, props)?;
     let mut edit = doc.native_edit(limits).map_err(|e| state_error(e, key))?;
     let at = match paragraph {
         Some(view) => edit.split_section(doc.edit_position(view)?, &values),
@@ -112,6 +102,75 @@ pub(in crate::format::doc) fn move_break(
         },
     )?;
     doc.publish(edit, 1, limits)
+}
+
+fn insertion_values(doc: &super::Doc, props: &Props<'_>) -> Result<Vec<V>> {
+    let reader = doc.parsed();
+    let section = reader
+        .sections()
+        .last()
+        .ok_or_else(|| super::unsupported("the DOC has no final section"))?;
+    super::section_values(
+        props,
+        section.page_borders,
+        reader.page_border_lines(reader.sections().len() - 1),
+        Some(section),
+    )
+}
+
+impl super::Doc {
+    /// Consecutive insertions inherit from the same unchanged final section.
+    pub(crate) fn section_group(
+        &self,
+        items: &[crate::BatchItem<'_>],
+        limits: &super::SemanticLimits,
+        skip: Option<crate::batch::DocSkip>,
+        report: &mut crate::transaction::DocReport<'_>,
+    ) -> Option<(Option<super::WriteCommit>, usize)> {
+        self.check_source_for_write().ok()?;
+        let mut edit = self.native_edit(limits).ok()?;
+        let mut group = edit.section_breaks().ok()?;
+        let mut count = 0;
+        let nav = super::Nav::new(self);
+        for item in items {
+            let Some((parent, node)) = item.doc_section_add() else {
+                break;
+            };
+            let Ok(target) = crate::path::resolve::get(&nav, &parent) else {
+                break;
+            };
+            if !matches!(
+                target.element_kind(),
+                super::Kind::Body | super::Kind::Document
+            ) {
+                break;
+            }
+            let mut at = None;
+            let Ok((_, warnings)) =
+                super::super::edit::skipping(node.props(), skip, true, &mut |props| {
+                    let values = insertion_values(self, props)?;
+                    let key = props.iter().next().map_or("", |(key, _)| key.as_str());
+                    at = Some(
+                        group
+                            .append(&values)
+                            .map_err(|e| layout_error(e.into(), props, key))?,
+                    );
+                    Ok(true)
+                })
+            else {
+                break;
+            };
+            report(true, Some(super::top_path("section", at?.get())), warnings);
+            count += 1;
+        }
+        if count == 0 {
+            return Some((None, 0));
+        }
+        group.finish().ok()?;
+        let commit = self.publish(edit, count, limits).ok()?;
+        self.check_source_for_write().ok()?;
+        Some((Some(commit), count))
+    }
 }
 
 static NOTE_FIELDS: [F; 8] = [

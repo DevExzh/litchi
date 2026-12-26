@@ -43,7 +43,9 @@ pub use stories::{FieldInsert, StoryParagraph};
 pub use styles::{StyleEdits, StyleUpdate};
 
 use properties::MarkChange;
-pub use properties::{FieldPart, HyperlinkInsert, ParagraphValue, SectionValue, TableValue};
+pub use properties::{
+    FieldPart, HyperlinkInsert, ParagraphValue, SectionBreaks, SectionValue, TableValue,
+};
 pub(crate) use properties::{Layouts, SectionChanges};
 
 use crate::DateTime;

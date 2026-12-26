@@ -377,7 +377,7 @@ fn invalid(message: &'static str, key: &'static str) -> Error {
 /// Assign the properties of one item in a group. In warning mode drop each
 /// property the element refuses and assign the others, as the dispatcher does
 /// for a command of its own.
-fn skipping(
+pub(super) fn skipping(
     props: &Props<'_>,
     skip: Option<crate::batch::DocSkip>,
     adding: bool,
