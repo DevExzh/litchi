@@ -3,12 +3,10 @@
 use crate::shared_bulk::SharedOleBulkRead;
 use crate::{
     consts::{ENDOFCHAIN, MAXREGSECT, STGTY_STREAM},
-    directory_name::{DirectoryNameData, ascii_lookup_key},
     file::{DirectoryEntry, OleError, OleFile, OleFileLimits, ParsedOleIndex},
 };
 use litchi_core::{ExecutionContext, ReadAt, SourceVersion};
 use std::{
-    cmp::Ordering,
     io::{self, Read, Seek, SeekFrom},
     sync::{
         Arc, Condvar, Mutex, Weak,
@@ -3289,46 +3287,12 @@ impl SharedOleFile {
     }
 
     pub(crate) fn find_entry(&self, path: &[&str]) -> Result<&DirectoryEntry, OleError> {
-        if path.is_empty() {
-            return self.index.root.as_ref().ok_or(OleError::StreamNotFound);
-        }
-        let root = self.index.root.as_ref().ok_or(OleError::StreamNotFound)?;
-        let mut current_sid = root.sid_child;
-        for (index, name) in path.iter().enumerate() {
-            let entry = self.find_child_by_name(current_sid, name)?;
-            if index + 1 == path.len() {
-                return Ok(entry);
-            }
-            current_sid = entry.sid_child;
-        }
-        Err(OleError::StreamNotFound)
-    }
-
-    fn find_child_by_name(&self, sid: u32, name: &str) -> Result<&DirectoryEntry, OleError> {
-        match ascii_lookup_key(name) {
-            Ok(Some(target)) => {
-                return self.find_child_by_name_with(sid, |entry_name| target.compare(entry_name));
-            },
-            Ok(None) | Err(crate::directory_name::DirectoryNameError::ForbiddenCharacter(_)) => {},
-            Err(_) => return Err(OleError::StreamNotFound),
-        }
-        // See `OleFile::find_child_by_name`.
-        let target = crate::directory_name::directory_name_data_allowing_forbidden(name)
-            .map_err(|_error| OleError::StreamNotFound)?;
-        self.find_child_by_name_with(sid, |entry_name| target.compare(entry_name))
-    }
-
-    #[inline]
-    fn find_child_by_name_with<C>(&self, sid: u32, compare: C) -> Result<&DirectoryEntry, OleError>
-    where
-        C: Fn(&DirectoryNameData) -> Ordering,
-    {
-        crate::file::find_sibling_by_name(
+        crate::file::find_entry(
+            self.index.root.as_ref(),
             &self.index.dir_entries,
             &self.index.dir_name_data,
-            sid,
             self.index.misordered_siblings,
-            compare,
+            path,
         )
     }
 }
@@ -4270,6 +4234,7 @@ mod tests {
         ExecutionLimits, Limits, Resource, ScopedWorkers,
     };
     use std::{
+        cmp::Ordering,
         io::Cursor,
         num::{NonZeroU64, NonZeroUsize},
         sync::{

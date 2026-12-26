@@ -111,7 +111,12 @@ impl StyleSheet {
     }
 
     pub(crate) fn encode_records(&self, source: &[u8]) -> Vec<u8> {
-        let mut data = source[..20 + self.stshi_tail.len()].to_vec();
+        let mut data = source[..20].to_vec();
+        data.extend_from_slice(&self.stshi_tail);
+        data[..2].copy_from_slice(&(18 + self.stshi_tail.len() as u16).to_le_bytes());
+        data[14..16].copy_from_slice(&self.header.ascii_font.to_le_bytes());
+        data[16..18].copy_from_slice(&self.header.east_asian_font.to_le_bytes());
+        data[18..20].copy_from_slice(&self.header.other_font.to_le_bytes());
         data[2..4].copy_from_slice(&self.header.style_count.to_le_bytes());
         data[4..6].copy_from_slice(&self.header.stdf_size.to_le_bytes());
         for slot in &self.styles {
@@ -126,5 +131,86 @@ impl StyleSheet {
             }
         }
         data
+    }
+}
+
+// Word repeats some of the default faces in the character group following
+// the latent styles. Keep every other modifier and all latent styles intact.
+impl StyleSheet {
+    /// Default ASCII, East Asian, high ANSI and complex-script font indices.
+    #[must_use]
+    pub fn default_fonts(&self) -> [Option<u16>; 4] {
+        let h = &self.header;
+        [
+            u16::try_from(h.ascii_font).ok(),
+            u16::try_from(h.east_asian_font).ok(),
+            u16::try_from(h.other_font).ok(),
+            self.stshi_tail
+                .first_chunk()
+                .copied()
+                .map(u16::from_le_bytes)
+                .or_else(|| u16::try_from(h.ascii_font).ok()),
+        ]
+    }
+
+    pub(crate) fn set_default_fonts(&mut self, faces: [Option<u16>; 4]) -> bool {
+        use crate::sprm_operations as op;
+        let mut changed = false;
+        for (i, slot) in [
+            &mut self.header.ascii_font,
+            &mut self.header.east_asian_font,
+            &mut self.header.other_font,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(n) = faces[i] {
+                changed |= *slot != n as i16;
+                *slot = n as i16;
+            }
+        }
+        let tail = &mut self.stshi_tail;
+        if let Some(n) = faces[3] {
+            if tail.is_empty() {
+                tail.extend(n.to_le_bytes());
+                changed = true;
+            } else if let Some(slot) = tail.first_chunk_mut::<2>() {
+                changed |= *slot != n.to_le_bytes();
+                *slot = n.to_le_bytes();
+            }
+        }
+        if let Some(width) = tail
+            .get(2..4)
+            .and_then(|b| b.try_into().ok())
+            .map(u16::from_le_bytes)
+        {
+            let at = 4 + usize::from(width) * usize::from(self.header.max_builtin_style);
+            if let Some(rest) = tail.get_mut(at..)
+                && let Some((size, data)) = rest.split_first_chunk_mut::<4>()
+                && let Some(group) = data.get_mut(..u32::from_le_bytes(*size) as usize)
+                && let Some(items) = super::modifiers(group)
+            {
+                let ops = [
+                    op::SPRM_C_RG_FTC0,
+                    op::SPRM_C_RG_FTC1,
+                    op::SPRM_C_RG_FTC2,
+                    op::SPRM_C_FTC_BI,
+                ];
+                let mut patches = Vec::new();
+                for s in items {
+                    if let Some(i) = ops.iter().position(|&code| code == s.opcode)
+                        && let Some(n) = faces[i]
+                        && s.operand_word() != Some(n)
+                    {
+                        patches.push((s.offset + 2, n));
+                    }
+                }
+                for (at, n) in patches {
+                    group[at..at + 2].copy_from_slice(&n.to_le_bytes());
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 }
