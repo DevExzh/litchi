@@ -80,3 +80,48 @@ fn adjacent_changes_share_a_list_and_one_commit() {
     );
     assert!(doc.lists()[1].levels[0].is_bullet());
 }
+
+#[test]
+fn descending_paragraph_removals_keep_the_unselected_items() {
+    let source = numbered();
+    let items: Vec<_> = (1..=32)
+        .rev()
+        .step_by(2)
+        .map(|i| format!(r#"{{"command":"remove","path":"/body/p[{i}]"}}"#))
+        .collect();
+    let after = apply(&source, &items, 1);
+    let doc = litchi_rtf::Package::from_bytes(&after.to_bytes().unwrap()).unwrap();
+    assert_eq!(doc.paragraph_count(), 16);
+    for (i, p) in doc.body().paragraphs().enumerate() {
+        assert_eq!(p.to_text(), format!("Item {}", 2 * i));
+    }
+}
+
+#[test]
+fn descending_comments_and_notes_use_their_own_axes() {
+    for (kind, path) in [
+        ("comment", "/comments/comment"),
+        ("footnote", "/footnote"),
+        ("endnote", "/endnote"),
+    ] {
+        let original = open_bytes(br"{\rtf1\ansi\pard Text\par}".as_slice()).unwrap();
+        let adds:Vec<_>=(1..=32).map(|i|format!(r#"{{"command":"add","type":"{kind}","parent":"/body/p[1]","props":{{"text":"Note{i}"}}}}"#)).collect();
+        let file = apply(&original, &adds, 1);
+        let items: Vec<_> = (2..=32)
+            .rev()
+            .map(|i| format!(r#"{{"command":"remove","path":"{path}[{i}]"}}"#))
+            .collect();
+        let result = apply(&file, &items, 1);
+        assert_eq!(
+            result
+                .get(&format!("{path}[1]"))
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "Note1"
+        );
+        assert!(result.get(&format!("{path}[2]")).is_err());
+    }
+}

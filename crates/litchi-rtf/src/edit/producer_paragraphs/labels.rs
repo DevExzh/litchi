@@ -75,3 +75,53 @@ pub(super) fn after_structure(
     let output = crate::edit::splice_body_ranges(bytes, &edits, new.limits())?;
     Ok(Package::from_bytes_with_options(&output, new.options())?)
 }
+
+impl crate::edit::Edit {
+    /// Remove a sorted selection from a formatted list document. The
+    /// ordinary text-only removal map cannot represent numbered paragraphs.
+    ///
+    /// # Errors
+    /// Refuses incomplete paragraph segments, mixed edits, unknown content
+    /// inside a removed paragraph and any change to the surviving content.
+    pub fn commit_numbered_removals(
+        self,
+        positions: &[usize],
+    ) -> Result<crate::edit::Commit, Error> {
+        self.ensure_lifecycle_room_for(positions.len())?;
+        if positions.is_empty() || !positions.is_sorted_by(|a, b| a < b) {
+            return Err(Error::PatchConflict);
+        }
+        let source = self.source;
+        crate::edit::ensure_changed_publication_allowed(&source)?;
+        let (bytes, cut) = super::paragraph_segments(&source)?;
+        let mut removed = positions.iter().peekable();
+        let mut order = Vec::new();
+        let mut edits = Vec::new();
+        for (i, range) in cut.ranges.into_iter().enumerate() {
+            if removed.next_if(|&&n| n == i).is_some() {
+                let start = cut.unknown.partition_point(|&at| at < range.start);
+                if cut.unknown.get(start).is_some_and(|at| range.contains(at)) {
+                    return Err(Error::unsupported_source(
+                        "the removed paragraph contains unknown controls",
+                    ));
+                }
+                edits.push((range, Vec::new()));
+            } else {
+                order.push(Slot::Source(i));
+            }
+        }
+        if removed.next().is_some() {
+            return Err(Error::PatchConflict);
+        }
+        let output = crate::edit::splice_body_ranges(&bytes, &edits, source.limits())?;
+        let next = Package::from_bytes_with_options(&output, source.options())?;
+        let next = after_structure(&source, next, &order)?;
+        super::verify(&source, &next, &order, None)?;
+        Ok(crate::edit::Commit::new(
+            source,
+            next,
+            positions.len(),
+            Vec::new(),
+        ))
+    }
+}
