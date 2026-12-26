@@ -179,7 +179,7 @@ impl<'a> Decorations<'a> {
         scene: &Scene,
         xml: &str,
         object: &Object,
-    ) -> [bool; 4] {
+    ) -> [bool; 5] {
         let styles = self.styles.get_or_init(|| {
             let common = file
                 .styles_xml()
@@ -198,9 +198,9 @@ impl<'a> Decorations<'a> {
         });
         match *styles {
             Some((automatic, common)) => {
-                scene.connector_decorations(xml, object, automatic, common.unwrap_or(&self.empty))
+                scene.connector_effects(xml, object, automatic, common.unwrap_or(&self.empty))
             },
-            None => [false; 4],
+            None => [false; 5],
         }
     }
 }

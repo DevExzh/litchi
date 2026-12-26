@@ -817,8 +817,23 @@ impl super::Scene {
         styles: &AutomaticStyles,
         common: &CommonStyles,
     ) -> [bool; 4] {
+        let [dash, start, end, shadow, opacity] =
+            self.connector_effects(xml, object, styles, common);
+        [dash, start || end, shadow, opacity]
+    }
+
+    /// Check markers independently so that one replayable end cannot mask
+    /// a custom arrowhead at the opposite end.
+    #[doc(hidden)]
+    pub fn connector_effects(
+        &self,
+        xml: &str,
+        object: &super::Object,
+        styles: &AutomaticStyles,
+        common: &CommonStyles,
+    ) -> [bool; 5] {
         let Some(family) = self.graphic_family(xml, object) else {
-            return [false; 4];
+            return [false; 5];
         };
         let mut active = [None; 5];
         for style in styles.chain(common, family, object.style_name()) {
@@ -826,8 +841,7 @@ impl super::Scene {
                 *effect = effect.or(local);
             }
         }
-        let [dash, start, end, shadow, opacity] = active.map(Option::unwrap_or_default);
-        [dash, start || end, shadow, opacity]
+        active.map(Option::unwrap_or_default)
     }
 
     /// Whether an object's style chain already paints a solid or dashed outline.

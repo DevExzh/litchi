@@ -173,14 +173,10 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
             let line = is_connector(object);
             let mut ends = [None; 2];
             let mut shape = None;
+            let mut effects = [false; 5];
             let points = if line {
                 if lost[..4].contains(&false) {
-                    for (seen, active) in lost
-                        .iter_mut()
-                        .zip(decorations.get(file, scene, xml, object))
-                    {
-                        *seen |= active;
-                    }
+                    effects = decorations.get(file, scene, xml, object);
                 }
                 let route = scene.connector_routing(xml, object);
                 lost[4] |= route.kind.as_deref() == Some("lines");
@@ -288,8 +284,11 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                     _ => omitted = true,
                 }
             }
-            if let Some(z) = object.z_index().and_then(|s| s.parse::<u32>().ok()) {
-                put(&mut props, "zorder", PropValue::Int(i64::from(z)));
+            if let Some(z) = object.z_index() {
+                match z.trim().parse::<u32>() {
+                    Ok(z) => put(&mut props, "zorder", PropValue::Int(i64::from(z))),
+                    Err(_) => omitted = true,
+                }
             }
             if outlines && object.style_name().is_some() {
                 let off = matches!(cache.get(file,object,connector::COLOR),Some(Value::Text(s)) if s=="none");
@@ -300,12 +299,21 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>) -> Result<()> {
                         {
                             PropValue::Text(s)
                         },
-                        Some(Value::Token(s)) if !off || s == "none" => s.into(),
+                        Some(Value::Token(s)) if !off || s == "none" => {
+                            // The dash, start and end entries follow the join.
+                            effects[i - 1] = false;
+                            s.into()
+                        },
                         _ => continue,
                     };
                     put(&mut props, spec.name, value);
                 }
             }
+            let [dash, head, tail, shadow, opacity] = effects;
+            lost[0] |= dash;
+            lost[1] |= head || tail;
+            lost[2] |= shadow;
+            lost[3] |= opacity;
             for (i, end) in ends.into_iter().enumerate() {
                 let Some((n, site)) = end else { continue };
                 put_end(&mut props, i, n, site);

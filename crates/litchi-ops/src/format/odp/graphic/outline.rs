@@ -183,6 +183,17 @@ impl<'a> Edit<'a> {
             None => None,
         };
         let old = |key| style.as_ref().and_then(|s| s.get(key));
+        if let Some(key) = self.enabled
+            && target.is_some_and(|node| node.element() == super::super::Kind::Connector)
+            && marked(out, Stroke).is_none()
+            && old(Stroke).as_deref() == Some("none")
+        {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "a disabled outline cannot show a dash or marker",
+            )
+            .with_property_wire(key));
+        }
         // As in PowerPoint, a new colour is opaque unless the call says more.
         if self.recoloured
             && self.opacity.is_none()
