@@ -611,3 +611,86 @@ fn pivot_collapsed_items_use_the_grouped_cache_heading() {
     let report = &reader.pivot_reports(1).unwrap()[0];
     assert_eq!(report.collapsed_fields, ["Date2"]);
 }
+
+fn pivot_offsets(stream: &[u8]) -> Vec<usize> {
+    litchi_biff::Records::new(stream, Default::default())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|r| r.kind().get() == SXVIEW)
+        .map(|r| r.offset())
+        .collect()
+}
+
+#[test]
+fn pivot_field_limit_leaves_the_next_view_and_worksheet_readable() {
+    let bytes = change_stream(&generated_bytes(&[3, 1]), &["Workbook"], |stream| {
+        let start = pivot_offsets(stream)[1];
+        let len = u16::from_le_bytes([stream[start + 2], stream[start + 3]]);
+        let header = &mut stream[start + 4..start + 4 + usize::from(len)];
+        header[22..24].fill(255);
+        assert!(matches!(
+            litchi_xls::pivot_table::parse_sxview(header),
+            Err(litchi_xls::Error::ReaderLimit { limit: 4096, .. })
+        ));
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 3);
+    assert_eq!(views[0].table.field_names, ["Value"]);
+    assert_eq!(views[1].table.name, "Pivot2");
+    assert_eq!(views[1].table.location_ref, "A9:B10");
+    assert!(views[1].settings.layout.is_none());
+    assert_eq!(views[2].table.field_names, ["Value"]);
+    assert_eq!(
+        reader.pivot_reports(1).unwrap()[0].table.field_names,
+        ["Value"]
+    );
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorksheetDefect::PivotTableUnreadable),
+        1
+    );
+}
+
+#[test]
+fn pivot_extension_limit_discards_only_the_oversized_details() {
+    let bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let second = pivot_offsets(stream)[1];
+        let mut extension = vec![0; 4 + 8192];
+        extension[..6].copy_from_slice(&[0x64, 8, 0, 32, 0x64, 8]);
+        stream.splice(second..second, extension.repeat(129));
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0].table.name, "Pivot1");
+    assert_eq!(views[0].table.location_ref, "A5:B6");
+    assert!(views[0].settings.layout.is_none());
+    assert_eq!(views[1].table.field_names, ["Value"]);
+}
+
+#[test]
+fn pivot_view_limit_keeps_the_excess_header_without_building_another_table() {
+    let bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let offsets = pivot_offsets(stream);
+        let mut view = stream[offsets[0]..offsets[1]].to_vec();
+        let mut extra = Vec::new();
+        for i in 2..=1024u16 {
+            for (offset, row) in [(0, 4), (2, 5), (8, 4), (10, 5)] {
+                view[4 + offset..6 + offset].copy_from_slice(&(row + 4 * i).to_le_bytes());
+            }
+            extra.extend_from_slice(&view);
+        }
+        stream.splice(offsets[1]..offsets[1], extra);
+    });
+    let reader = Reader::new(Cursor::new(bytes)).unwrap();
+    let sheet = reader.xls_worksheet(0).unwrap();
+    assert_eq!(sheet.source_pivot_table_count(), 1025);
+    assert_eq!(sheet.pivot_tables().len(), 1024);
+    let views = reader.pivot_reports(0).unwrap();
+    assert_eq!(views.len(), 1025);
+    assert_eq!(views[1024].table.name, "Pivot2");
+    assert_eq!(views[1024].table.location_ref, "A9:B10");
+    assert!(views[1024].settings.layout.is_none());
+}

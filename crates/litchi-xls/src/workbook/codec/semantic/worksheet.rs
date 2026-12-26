@@ -1303,13 +1303,13 @@ impl<R: Read + Seek> Reader<R> {
     }
 }
 
-/// Whether a PivotTable view error is one of an unreadable view (a record
-/// that breaks the PivotTable rules), not a resource limit or allocation
-/// failure, which stay errors.
+/// The pivot collector's fixed limits discard only that view's details.
+/// Allocation failures and limits on the underlying BIFF stream still propagate.
 fn is_unreadable_pivot(error: &Error) -> bool {
     matches!(
         error,
         Error::InvalidRecord { .. }
+            | Error::ReaderLimit { .. }
             | Error::InvalidLength { .. }
             | Error::InvalidData(_)
             | Error::UnexpectedEndOfStream(_)

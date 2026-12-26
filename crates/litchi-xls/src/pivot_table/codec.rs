@@ -647,7 +647,8 @@ pub(super) fn view_header(data: &[u8], partial: bool) -> Result<(PivotViewDef, u
     let flags = binary::read_u16_le_at(data, 36)?;
     let auto_format_index = binary::read_u16_le_at(data, 38)?;
     let cch_name = usize::from(binary::read_u16_le_at(data, 40)?);
-    if usize::from(field_count) > MAX_PIVOT_FIELDS {
+    // A partial header only identifies the view. It never sizes a field list.
+    if !partial && usize::from(field_count) > MAX_PIVOT_FIELDS {
         return Err(Error::ReaderLimit {
             collection: "PivotTable fields",
             limit: MAX_PIVOT_FIELDS,

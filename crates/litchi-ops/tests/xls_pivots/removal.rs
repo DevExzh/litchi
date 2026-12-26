@@ -83,8 +83,7 @@ fn pivot_removal_names_the_rule_or_overlapping_merge() {
     refused(&merged, REPORT, &["merged", "Sheet2", "B3"]);
 }
 
-#[test]
-fn both_complete_pivots_explain_that_the_workbook_has_multiple_views() {
+pub(super) fn two_view_workbook() -> Vec<u8> {
     let source = litchi_xls::Package::from_bytes(&book().to_bytes().unwrap()).unwrap();
     let mut edit = source.edit_pivot_views().unwrap();
     let mut table = edit.pivot_tables(0).unwrap()[0].clone();
@@ -95,8 +94,12 @@ fn both_complete_pivots_explain_that_the_workbook_has_multiple_views() {
     view.first_header_row += 10;
     view.first_data_row += 10;
     edit.add(0, table).unwrap();
-    let file =
-        litchi_ops::open_bytes(edit.commit().unwrap().package().to_bytes().unwrap()).unwrap();
+    edit.commit().unwrap().package().to_bytes().unwrap()
+}
+
+#[test]
+fn both_complete_pivots_explain_that_the_workbook_has_multiple_views() {
+    let file = litchi_ops::open_bytes(two_view_workbook()).unwrap();
     assert_eq!(file.query("pivot[fieldCount=2]").unwrap().count(), 2);
     for path in [REPORT, "/sheet[1]/pivottable[2]"] {
         refused(&file, path, &["more than one pivot", "Sheet2"]);

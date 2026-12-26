@@ -196,15 +196,15 @@ impl PivotTableBuild {
                         "SXVI count exceeds SXVD item count",
                     ));
                 }
-                let item = parse_sxvi(data)?;
-                field.items.push(item.clone());
-                self.table.items.push(item);
-                if self.table.items.len() > MAX_PIVOT_ITEMS {
+                if self.table.items.len() == MAX_PIVOT_ITEMS {
                     return Err(Error::ReaderLimit {
                         collection: "PivotTable items",
                         limit: MAX_PIVOT_ITEMS,
                     });
                 }
+                let item = parse_sxvi(data)?;
+                field.items.push(item.clone());
+                self.table.items.push(item);
             },
             SXVDEX_TYPE => {
                 let extension = parse_sxvdex(data)?;
@@ -459,12 +459,6 @@ impl PivotTableCollector {
             return Ok(());
         };
         build.check_complete()?;
-        if self.completed.len() == MAX_PIVOT_VIEWS_PER_SHEET {
-            return Err(Error::ReaderLimit {
-                collection: "PivotTable views on one sheet",
-                limit: MAX_PIVOT_VIEWS_PER_SHEET,
-            });
-        }
         if self
             .completed
             .iter()
@@ -487,7 +481,16 @@ impl PivotTableCollector {
         let pivot_record = is_worksheet_view_record(record_type);
         if record_type == SXVIEW_TYPE {
             self.abandoned = false;
-            let view = parse_sxview(data).inspect_err(|_| {
+            // Check the sheet limit before allocating a view from its counts.
+            let view = if self.completed.len() == MAX_PIVOT_VIEWS_PER_SHEET {
+                Err(Error::ReaderLimit {
+                    collection: "PivotTable views on one sheet",
+                    limit: MAX_PIVOT_VIEWS_PER_SHEET,
+                })
+            } else {
+                parse_sxview(data)
+            }
+            .inspect_err(|_| {
                 if let Ok((header, _)) = super::codec::view_header(data, true) {
                     self.order.push(ViewSlot::Binding(Box::new(header)));
                 }
