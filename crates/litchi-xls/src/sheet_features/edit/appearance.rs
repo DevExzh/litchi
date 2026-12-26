@@ -12,6 +12,7 @@ use crate::{Color, Font, FontEscapement, FontUnderline, Formatting, Palette};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use stream::{EXT_SST, INDEX, Raw, SST};
 
+mod chart;
 mod column;
 pub use column::ColumnFormat;
 mod runs;
@@ -592,6 +593,7 @@ fn checksum(xfs: &[Vec<u8>]) -> u32 {
 }
 
 impl Styles {
+    #[inline(never)]
     fn read(bytes: &[u8], globals: &Globals) -> Result<Self> {
         let records = litchi_biff::Records::new(&bytes[..globals.end()], Default::default())
             .map_err(crate::Error::from)?
@@ -668,6 +670,7 @@ impl Styles {
         })
     }
 
+    #[inline(never)]
     fn number_format(&mut self, code: &str) -> Result<u16> {
         if code.eq_ignore_ascii_case("General") {
             return Ok(0);
@@ -892,11 +895,11 @@ impl Styles {
         Ok(id)
     }
 
+    #[inline(never)]
     fn publish(self, bytes: &mut Vec<u8>, globals: &Globals) -> Result<()> {
-        if self.new_xfs.is_empty() {
-            return Ok(());
-        }
-        if let Some(crc) = unique(&globals.records, XFCRC_RECORD)? {
+        if !self.new_xfs.is_empty()
+            && let Some(crc) = unique(&globals.records, XFCRC_RECORD)?
+        {
             bytes[crc.start + 18..crc.start + 20]
                 .copy_from_slice(&(self.xfs.len() as u16).to_le_bytes());
             bytes[crc.start + 20..crc.end].copy_from_slice(&checksum(&self.xfs).to_le_bytes());

@@ -1,6 +1,8 @@
 use crate::{BatchItem, BatchMode, Code, File, Key, Props, open_bytes, props};
 use std::path::Path;
 
+mod settings;
+
 fn families() -> File {
     crate::open(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -141,7 +143,6 @@ fn refusals_preserve_the_callers_key() {
         ("HoleSize", "55", Code::UnsupportedProperty),
         ("legend", "garbage", Code::InvalidValue),
         ("dispBlanksAs", "false", Code::InvalidValue),
-        ("legend", "none", Code::UnsupportedProperty),
     ] {
         let err = file
             .set(

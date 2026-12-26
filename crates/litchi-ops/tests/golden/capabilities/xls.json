@@ -1678,6 +1678,186 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "axisLine": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "axisNumFmt": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "axisVisible": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "bool"
+        },
+        "catAxisLine": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "catAxisVisible": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "categories": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "chartborder": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "colors": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "crossBetween": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "crosses": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "crossesAt": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "invertIfNeg": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "bool"
+        },
+        "labelOffset": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "labelRotation": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "lineDash": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "lineWidth": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "number"
+        },
+        "logBase": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "majorTickMark": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "marker": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "markerColor": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "markerSize": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "int"
+        },
+        "minorTickMark": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "plotborder": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "plotvisonly": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "showMarker": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "bool"
+        },
+        "smooth": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "bool"
+        },
+        "tickLabelPos": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "tickLabelSkip": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "valAxisLine": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "valAxisVisible": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
         }
       },
       "predicates": {
@@ -1928,6 +2108,30 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "format": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "labelRotation": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "logBase": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "visible": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
         }
       },
       "predicates": {
