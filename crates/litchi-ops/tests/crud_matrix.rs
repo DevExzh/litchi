@@ -570,6 +570,15 @@ const RECIPES: &[Recipe] = &[
         props: &[("anchor", "place"), ("text", "link"), ("bold", "true")],
         start: false,
     },
+    // Create the first list in a master document without existing styles.
+    Recipe {
+        format: "odm",
+        element: "abstractNum",
+        fixture: "create()",
+        parent: "/numbering",
+        props: &[("format", "upperRoman"), ("text", "(%1)")],
+        start: false,
+    },
     Recipe {
         format: "doc",
         element: "level",
