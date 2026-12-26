@@ -34,6 +34,14 @@ pub const REFERENCES: [Attr; 3] = [
     Attr::FillImageName,
 ];
 
+/// Interpretation and spelling of gradient angles without an explicit unit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Angles {
+    #[default]
+    Degrees,
+    PowerPoint,
+}
+
 /// Angles are tenths of a degree, spacing is in hundredths of a millimetre.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Fill {
@@ -64,7 +72,7 @@ impl Fill {
     }
 
     #[inline(never)]
-    pub(super) fn write(&self, name: &str, out: &mut String, flat: bool) {
+    pub(super) fn write(&self, name: &str, out: &mut String, angles: Angles) {
         use std::fmt::Write as _;
         let tag = match self {
             Self::Gradient { .. } => "gradient",
@@ -92,7 +100,7 @@ impl Fill {
                 if *style != LegacyStyle::Radial {
                     // PowerPoint reads the numeric part in tenths of a
                     // degree even when the value has a degree suffix.
-                    if flat {
+                    if angles == Angles::Degrees {
                         let _ = write!(out, r#" draw:angle="{}deg""#, f64::from(*angle) / 10.);
                     } else {
                         let _ = write!(out, r#" draw:angle="{angle}""#);
@@ -130,6 +138,7 @@ impl Fill {
 
 #[derive(Debug, Default)]
 pub struct Index {
+    pub angles: Angles,
     items: [HashMap<String, usize>; 3],
     by_value: HashMap<String, usize>,
     definitions: Vec<(Option<Fill>, Range<usize>, String)>,
@@ -255,7 +264,7 @@ impl Index {
                 name,
                 kind,
                 start: range.start,
-                fill: decode(kind, &fields),
+                fill: decode(kind, &fields, self.angles),
                 stops: 0,
                 extended: false,
             });
@@ -332,11 +341,12 @@ impl Index {
 }
 
 #[inline(never)]
-fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
+fn decode(kind: usize, fields: &[Option<String>], angles: Angles) -> Option<Fill> {
     let get = |i: usize| fields[i].as_deref();
     let angle = |i| {
         let a: Angle = get(i).unwrap_or("0").parse().ok()?;
-        let n = if a.unit().is_some() {
+        // Hatch rotation is always in tenths when unitless.
+        let n = if a.unit().is_some() || (i == 4 && angles == Angles::Degrees) {
             a.degrees() * 10.
         } else {
             a.value()

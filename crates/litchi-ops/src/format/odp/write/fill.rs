@@ -198,11 +198,14 @@ impl<'a> Paint<'a> {
                 }
             }
         }
-        if fill.is_some() || !retired.is_empty() && fill::index(file).is_some() {
+        if (fill.is_some() || !retired.is_empty())
+            && let Some(index) = fill::index(file)
+        {
             values.area = Some(Box::new(Change::AreaFill {
                 fill,
                 old: retired,
                 flat: file.is_flat(),
+                angles: index.angles,
                 picture: self.picture,
             }));
         }

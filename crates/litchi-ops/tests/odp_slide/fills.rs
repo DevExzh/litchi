@@ -81,23 +81,38 @@ fn replace_only_the_last_reference_and_undo() {
 }
 
 #[test]
-fn powerpoint_tenths_and_impress_degrees_share_the_same_direction() {
-    for input in ["450", "45deg"] {
-        for file in presentations(&source().replace("90deg", input)) {
-            let value = "linear;FF0000;0000FF;45";
-            check(&file, A, "gradient", value);
-            let same = file.set(A, props! {Key::wire("gradient")=>value}).unwrap();
+fn gradient_angles_follow_the_generator_in_both_containers() {
+    for (producer, raw, angle, expected) in [
+        ("", "45", "45", "90deg"),
+        ("LibreOffice/26", "450", "0", "90deg"),
+        ("Other", "30deg", "60", "90deg"),
+        ("OpenOffice", "30", "60", "90deg"),
+        (
+            "MicrosoftOffice/14.0 MicrosoftPowerPoint",
+            "450",
+            "45",
+            "900",
+        ),
+        ("MicrosoftPowerPoint", "45deg", "45", "900"),
+    ] {
+        let input=source().replace("90deg",raw)
+            .replace("<office:styles>",&format!(r#"<office:meta xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><m:generator>{producer}</m:generator></office:meta><office:styles>"#));
+        for file in presentations(&input) {
+            let value = format!("linear;FF0000;0000FF;{angle}");
+            check(&file, A, "gradient", &value);
+            let same = file
+                .set(A, props! {Key::wire("gradient")=>value.as_str()})
+                .unwrap();
             assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
-
-            let horizontal = file.set(A, props! {Key::wire("gradient")=>LINEAR}).unwrap();
-            let expected = if horizontal.to_bytes().unwrap().starts_with(b"PK") {
-                r#"draw:angle="900""#
-            } else {
-                r#"draw:angle="90deg""#
-            };
-            assert!(styles(&horizontal).contains(expected));
-            check(&horizontal, A, "gradient", LINEAR);
-            check(&horizontal, B, "gradient", value);
+            let changed = file
+                .set(A, props! {Key::wire("gradient")=>"linear;11AABB;332211;0"})
+                .unwrap();
+            assert!(
+                styles(&changed).contains(&format!(r#"draw:angle="{expected}""#)),
+                "{producer}"
+            );
+            check(&changed, A, "gradient", "linear;11AABB;332211;0");
+            check(&changed, B, "gradient", &value);
         }
     }
 }

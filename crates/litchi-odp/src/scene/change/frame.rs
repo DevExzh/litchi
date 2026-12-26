@@ -228,10 +228,14 @@ pub(in crate::scene) fn embed(bytes: Vec<u8>, changes: &[super::Change]) -> Resu
             resources.include(properties);
         }
         if let super::Change::AreaFill {
-            fill, old, flat, ..
+            fill,
+            old,
+            flat,
+            angles,
+            ..
         } = change
         {
-            resources.area(fill.as_ref(), old, *flat);
+            resources.area(fill.as_ref(), old, *flat, *angles);
         }
         if let super::Change::AreaFill {
             picture: Some(PictureSource::Embedded { path, bytes }),

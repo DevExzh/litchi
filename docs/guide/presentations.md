@@ -223,8 +223,11 @@ also sets the opacity.
   For centered gradients, use `;cx=25;cy=75` to move the center.
   For example, `gradient=radial;FFFFFF;4472C4;0;cx=25;cy=75` places it a
   quarter of the way across the shape. Radial gradients have no rotation.
-  Packaged ODP uses PowerPoint's angle units. Impress may rotate these
-  gradients differently. FODP uses explicit degrees for Impress.
+  In ODP and FODP, new files and files written by Impress use degrees.
+  PowerPoint interprets those angles as tenths of a degree, so it can draw
+  the gradient at a different angle. In files whose generator is PowerPoint,
+  Litchi reads unitless angles and writes new angles in tenths of a degree.
+  In other files, a unitless angle means degrees. Explicit units are respected.
   Impress displays the gradient border and opacity. PowerPoint can discard
   both, display ellipsoids as circles and squares as rectangles.
 - `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.

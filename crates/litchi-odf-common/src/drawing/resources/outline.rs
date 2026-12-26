@@ -146,11 +146,11 @@ impl Outline {
     /// Index only the direct children of the common styles container.
     /// Malformed definitions do not hide other readable presets.
     pub fn read(xml: &str) -> Option<Self> {
-        Self::scan(xml, false)
+        Self::scan(xml, None)
     }
 
     /// Include the names and placements of area fills.
-    pub fn scan(xml: &str, fills: bool) -> Option<Self> {
+    pub fn scan(xml: &str, angles: Option<area::Angles>) -> Option<Self> {
         let mut reader =
             ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
         let offsets = XmlOffsets::new(xml);
@@ -158,6 +158,8 @@ impl Outline {
             writable: true,
             ..Self::default()
         };
+        let fills = angles.is_some();
+        out.fills.angles = angles.unwrap_or_default();
         let mut aggregate = 0usize;
         let mut depth = 0usize;
         let mut inside = false;
@@ -273,12 +275,20 @@ pub struct Required {
     presets: u16,
     additions: Vec<area::Fill>,
     flat: bool,
+    angles: area::Angles,
     retired: [std::collections::HashSet<String>; 3],
 }
 
 impl Required {
     /// Publish a new fill and retire only names the edit replaced.
-    pub fn area(&mut self, fill: Option<&area::Fill>, old: &[(Attr, String)], flat: bool) {
+    pub fn area(
+        &mut self,
+        fill: Option<&area::Fill>,
+        old: &[(Attr, String)],
+        flat: bool,
+        angles: area::Angles,
+    ) {
+        self.angles = angles;
         self.flat = flat;
         self.additions.extend(fill.cloned());
         for (attr, name) in old {
@@ -319,7 +329,7 @@ impl Required {
         let part = XmlSourcePart::load(&source, "styles.xml")?;
         let refused = || Error::Unsupported("cannot insert an ODF line resource".into());
         let xml = std::str::from_utf8(part.bytes()).map_err(|_| refused())?;
-        let index = Outline::scan(xml, fills).ok_or_else(refused)?;
+        let index = Outline::scan(xml, fills.then_some(self.angles)).ok_or_else(refused)?;
         let mut added = String::new();
         let mut remaining = self.presets;
         while remaining != 0 {
@@ -364,7 +374,7 @@ impl Required {
         for fill in self.additions {
             let name = index.fills.name(&fill);
             if index.fills.get(fill.reference(), &name).is_none() && written.insert(name.clone()) {
-                fill.write(&name, &mut added, self.flat);
+                fill.write(&name, &mut added, self.angles);
             }
         }
         let mut publication = XmlSplicePublication::new(part.clone());

@@ -4,7 +4,7 @@ use super::{Attr, Color, ColorContext, GraphicProperties, Value};
 use crate::{Code, Error, Result, format::odp::Odp};
 use litchi_odf_common::{
     drawing::resources::{
-        area::{Fill, GEOMETRIES, Index},
+        area::{Angles, Fill, GEOMETRIES, Index},
         gradient::LegacyStyle as Geometry,
         hatch::Style,
         outline::Outline,
@@ -16,7 +16,28 @@ use std::borrow::Cow;
 pub(in crate::format::odp) fn index(file: &Odp) -> Option<&Index> {
     file.0
         .fills
-        .get_or_init(|| Outline::scan(file.styles_xml().ok()??, true).map(Box::new))
+        .get_or_init(|| {
+            let xml = file.styles_xml().ok()??;
+            let generator = if file.is_flat() {
+                use litchi_odf_common::core::{XmlStreamLimits, metadata::Metadata};
+                // Flat metadata lives before the common styles in the same part.
+                xml.contains(":generator")
+                    .then(|| {
+                        Metadata::from_xml(xml, XmlStreamLimits::owner_default_value())
+                            .ok()?
+                            .generator
+                    })
+                    .flatten()
+            } else {
+                file.metadata().ok().flatten().and_then(|m| m.application)
+            };
+            let angles = if generator.is_some_and(|g| g.contains("PowerPoint")) {
+                Angles::PowerPoint
+            } else {
+                Angles::Degrees
+            };
+            Outline::scan(xml, Some(angles)).map(Box::new)
+        })
         .as_deref()
         .map(|s| &s.fills)
 }

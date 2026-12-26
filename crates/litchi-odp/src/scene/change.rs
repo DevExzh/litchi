@@ -154,6 +154,7 @@ pub enum Change {
     AreaFill {
         fill: Option<litchi_odf_common::drawing::resources::area::Fill>,
         flat: bool,
+        angles: litchi_odf_common::drawing::resources::area::Angles,
         old: Vec<(GraphicAttribute, String)>,
         picture: Option<PictureSource>,
     },
