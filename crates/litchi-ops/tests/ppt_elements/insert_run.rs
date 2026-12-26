@@ -90,12 +90,24 @@ fn inserting_after_a_link_leaves_the_new_run_independent() {
         }
         let src = super::eager(&file);
         let original = prop(&src, &first_link, "link").unwrap();
+        assert_eq!(
+            prop(&src, &first, "link").as_deref(),
+            Some(original.as_str())
+        );
+        let same = src
+            .set(
+                first.as_str(),
+                wire_entries(&[format!("link={original}").as_str()][..]),
+            )
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == file);
         let node = NewNode::wire("run")
             .prop(Key::wire("text"), "More🦊")
             .prop(Key::wire("font"), "Georgia")
             .at(Placement::after(first.as_str()).unwrap());
         let added = reopen(&src.add(path, node).unwrap().file);
         assert_eq!(super::paths(&added, "hyperlink").len(), 3);
+        assert_eq!(prop(&added, &first, "link"), prop(&src, &first, "link"));
         assert!(added.get(second_link.as_str()).is_err());
         assert_eq!(
             prop(&added, &first_link, "link").as_deref(),
