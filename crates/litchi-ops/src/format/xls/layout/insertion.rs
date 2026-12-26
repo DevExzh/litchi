@@ -237,7 +237,9 @@ impl Xls {
         // mini-stream image in the compound file. Isolate that insertion.
         let before = commit.patch.before();
         let after = commit.patch.after();
-        if small_stream(before) && !small_stream(after) {
+        if commit.before.owner().cell_values()?.workbook_stream().len() < 4096
+            && commit.after.owner().cell_values()?.workbook_stream().len() >= 4096
+        {
             return Err(bad());
         }
         // A FAT sector is appended after the first data sector exceeding
@@ -263,13 +265,4 @@ impl Xls {
         }
         Ok((commit, paths))
     }
-}
-
-fn small_stream(bytes: &[u8]) -> bool {
-    litchi_cfb::OleFile::open_slice(bytes, litchi_cfb::OleFileLimits::default())
-        .and_then(|file| {
-            file.stream_len(&["Workbook"])
-                .or_else(|_| file.stream_len(&["Book"]))
-        })
-        .is_ok_and(|n| n < 4096)
 }
