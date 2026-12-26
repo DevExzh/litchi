@@ -37,7 +37,14 @@ impl BodyEdits {
                 {
                     String::clone(id)
                 } else {
-                    face(body.styles, root, index, font, &mut declarations)?
+                    face(
+                        body.styles,
+                        root,
+                        index,
+                        font,
+                        previous.as_ref().map(|(_, id)| id.as_str()),
+                        &mut declarations,
+                    )?
                 };
                 previous = Some((font.as_str(), id.clone()));
                 text_attrs.push((Ns::Style, key, id));
@@ -160,10 +167,25 @@ fn face(
     p: &super::Prefixes,
     index: &crate::metadata::defaults::Index,
     font: &str,
+    reserved: Option<&str>,
     insert: &mut String,
 ) -> Result<String> {
     use super::xml::attribute;
     let mut suffix = 0;
+    let mut reserve = |id: &str| {
+        if id == font {
+            suffix = suffix.max(1);
+        } else if let Some(n) = id
+            .strip_prefix(font)
+            .and_then(|v| v.strip_prefix('-'))
+            .and_then(|v| v.parse::<u32>().ok())
+        {
+            suffix = suffix.max(u64::from(n) + 1);
+        }
+    };
+    if let Some(id) = reserved {
+        reserve(id);
+    }
     for &at in &index.faces {
         let tag = opening(xml, at as usize)?;
         let Some(id) = attribute(tag, p, Ns::Style, "name") else {
@@ -174,15 +196,7 @@ fn face(
         {
             return Ok(id.into_owned());
         }
-        if id == font {
-            suffix = suffix.max(1);
-        } else if let Some(n) = id
-            .strip_prefix(font)
-            .and_then(|v| v.strip_prefix('-'))
-            .and_then(|v| v.parse::<u32>().ok())
-        {
-            suffix = suffix.max(u64::from(n) + 1);
-        }
+        reserve(&id);
     }
     let id = if suffix == 0 {
         font.to_owned()
