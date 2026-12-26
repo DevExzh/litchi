@@ -617,3 +617,25 @@ fn map_presence_is_independent_of_prefix_end_tag_and_column_run() {
         assert_eq!(changed.remove("/S/cf[1]").must().query("cf").must().count(),0);
     }
 }
+
+#[test]
+fn cumulative_map_budget_leaves_room_for_ordinary_cells() {
+    let mut file = workbook();
+    for range in ["B1:D1048576", "B1:B1048576", "E1:E1048576"] {
+        let mut item = litchi_ops::BatchItem::new("add");
+        item.kind = Some("cellIs".into());
+        item.parent = Some("/Sheet1".into());
+        item.props=Some(litchi_ops::Props::from_props(props! {Key::wire("ReF")=>range, Key::wire("vALue")=>"6", Key::wire("fill")=>"#FF0000"}).must());
+        let commit = file.apply(&item).must();
+        assert_eq!(
+            commit.value().warnings.len(),
+            usize::from(range.starts_with('E'))
+        );
+        file = commit.file().clone();
+    }
+    let edited = file
+        .set("/Sheet1/F1", props! {Key::wire("value")=>7})
+        .must();
+    assert_eq!(edited.query("cf").must().count(), 3);
+    assert_eq!(prop(&edited, "/Sheet1/F1", "value").as_deref(), Some("7"));
+}

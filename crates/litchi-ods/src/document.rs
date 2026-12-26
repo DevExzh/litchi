@@ -1023,6 +1023,7 @@ impl Package {
             package: Arc::clone(&before.package),
             before,
             steps: Vec::new(),
+            calc_only: false,
             spliced_parts: BTreeSet::new(),
         })
     }
@@ -1225,6 +1226,7 @@ pub struct Edit {
     candidate: Arc<Vec<u8>>,
     package: Arc<Archive>,
     steps: Vec<Step>,
+    calc_only: bool,
     spliced_parts: BTreeSet<String>,
 }
 
@@ -2383,6 +2385,7 @@ impl Edit {
         format: &crate::model::conditional_format::Format,
         style: &crate::advanced::sheet_features::FormatStyle,
     ) -> FamilyResult<()> {
+        let mut skipped = false;
         let bytes = crate::advanced::sheet_features::set_format(
             &self.rule_source(sheet, None)?,
             sheet,
@@ -2390,8 +2393,11 @@ impl Edit {
             format,
             style,
             self.before.limits.package_bytes,
+            &mut skipped,
         )?;
-        Ok(self.stage_feature("conditional-format.set", sheet, bytes)?)
+        self.stage_feature("conditional-format.set", sheet, bytes)?;
+        self.calc_only |= skipped;
+        Ok(())
     }
 
     /// Remove the conditional format at `index` of a sheet.
@@ -2400,13 +2406,17 @@ impl Edit {
     ///
     /// Returns an error for a missing format, bounds, or splice failure.
     pub fn remove_sheet_format(&mut self, sheet: &str, index: usize) -> FamilyResult<()> {
+        let mut skipped = false;
         let bytes = crate::advanced::sheet_features::remove_format(
             &self.rule_source(sheet, None)?,
             sheet,
             index,
             self.before.limits.package_bytes,
+            &mut skipped,
         )?;
-        Ok(self.stage_feature("conditional-format.remove", sheet, bytes)?)
+        self.stage_feature("conditional-format.remove", sheet, bytes)?;
+        self.calc_only |= skipped;
+        Ok(())
     }
 
     /// Add one content validation bound to cells of a sheet; returns its
@@ -3245,6 +3255,7 @@ impl Edit {
             diagnostics: Diagnostics::for_changed_commit(
                 operation_count,
                 content_provenance_spliced,
+                self.calc_only,
             ),
         })
     }
@@ -3856,6 +3867,7 @@ pub struct Diagnostics {
     changed: bool,
     candidate_reopened: bool,
     publication_route: PublicationRoute,
+    calc_only: bool,
 }
 
 impl Diagnostics {
@@ -3864,15 +3876,21 @@ impl Diagnostics {
             operation_count,
             changed: false,
             candidate_reopened: false,
+            calc_only: false,
             publication_route: PublicationRoute::NoOp,
         }
     }
 
-    const fn for_changed_commit(operation_count: usize, content_provenance_spliced: bool) -> Self {
+    const fn for_changed_commit(
+        operation_count: usize,
+        content_provenance_spliced: bool,
+        calc_only: bool,
+    ) -> Self {
         Self {
             operation_count,
             changed: true,
             candidate_reopened: true,
+            calc_only,
             publication_route: if content_provenance_spliced {
                 PublicationRoute::ProvenanceSplice
             } else {
@@ -3886,6 +3904,7 @@ impl Diagnostics {
             operation_count: 0,
             changed,
             candidate_reopened: changed,
+            calc_only: false,
             publication_route: PublicationRoute::PatchReplay,
         }
     }
@@ -3906,6 +3925,12 @@ impl Diagnostics {
     #[must_use]
     pub const fn candidate_reopened(self) -> bool {
         self.candidate_reopened
+    }
+
+    /// Whether a conditional format was retained only in the Calc catalog.
+    #[must_use]
+    pub const fn calc_only(self) -> bool {
+        self.calc_only
     }
 
     /// Publication route observed by the unified transaction.

@@ -132,14 +132,62 @@ fn covering(rules: &Rules, active: &[(u32, u32, usize)], col: u32) -> String {
     maps
 }
 
+// Account for the union, charging each newly styled run to its first
+// applicable rule. Keep a row of headroom for subsequent ordinary edits.
 #[cold]
 pub(super) fn project(
+    grid: &Grid<'_>,
+    rules: &mut Rules,
+    styles: &mut Styles,
+    edits: &mut Vec<Splice>,
+    reconcile: bool,
+) -> Result<bool> {
+    use crate::worksheet::validation::{MAX_LOGICAL_CELLS, MAX_PHYSICAL_RUNS};
+    let mut skipped = false;
+    let xml = grid.xml;
+    let limit = MAX_LOGICAL_CELLS as u64 - u64::from(super::super::MAX_COLUMNS);
+    let mut upper = grid.spans.len() as u64;
+    if grid.spans.len() >= MAX_PHYSICAL_RUNS / 2
+        && row_runs(xml, grid.spans, grid.table)?
+            .len()
+            .saturating_add(rules.ranges.len().saturating_mul(2))
+            > MAX_PHYSICAL_RUNS
+    {
+        skipped = !rules.ranges.is_empty();
+        rules.ranges.clear();
+    }
+    for &((a, b, c, d), _) in &rules.ranges {
+        upper = upper.saturating_add(u64::from(c - a + 1) * u64::from(d - b + 1));
+    }
+    if !rules.maps.is_empty()
+        && (upper >= limit || xml.contains("-spanned=") || xml.contains("-repeated="))
+    {
+        let mut costs = vec![0; rules.maps.len() + 1];
+        walk(grid, rules, styles, &mut Vec::new(), reconcile, &mut costs)?;
+        let mut total = costs[0];
+        for (i, &charge) in costs[1..].iter().enumerate() {
+            total = total.saturating_add(charge);
+            if total > limit && charge != 0 {
+                rules.ranges.retain(|&(_, j)| j < i);
+                skipped = true;
+                break;
+            }
+        }
+    }
+    walk(grid, rules, styles, edits, reconcile, &mut [])?;
+    Ok(skipped)
+}
+
+#[cold]
+fn walk(
     grid: &Grid<'_>,
     rules: &Rules,
     styles: &mut Styles,
     edits: &mut Vec<Splice>,
     reconcile: bool,
+    costs: &mut [u64],
 ) -> Result<()> {
+    let measure = !costs.is_empty();
     let Grid {
         xml, spans, table, ..
     } = *grid;
@@ -149,7 +197,9 @@ pub(super) fn project(
         && padding(grid, last, styles, true)?
     {
         let s = &spans[last.span];
-        edits.push((s.start..s.end, Vec::new()));
+        if !measure {
+            edits.push((s.start..s.end, Vec::new()));
+        }
         rows.pop();
     }
     let mut breaks = Vec::new();
@@ -161,7 +211,7 @@ pub(super) fn project(
     for c in column_runs(xml, spans, table)? {
         let span = &spans[c.span];
         if let Some(name) = attribute(xml, span, DEFAULT)? {
-            if styles.mapped(&name) {
+            if !measure && styles.mapped(&name) {
                 let mut tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
                 tag.push_str(&xml[span.tag_end..span.end]);
                 edits.push((span.start..span.end, compact(tag)?));
@@ -225,7 +275,7 @@ pub(super) fn project(
         let mut ci = 0;
         for part in boundaries.windows(2) {
             let (col, next) = (part[0], part[1]);
-            let maps = covering(rules, &active, col);
+
             let cell = cells.get(ci);
             let s = cell.map(|r| &spans[r.span]);
             let default = parent
@@ -243,6 +293,47 @@ pub(super) fn project(
                 .transpose()?
                 .flatten()
                 .unwrap_or_default();
+            if measure {
+                let mut count = u64::from(next - col) * u64::from(end - first);
+                let occupied = if let Some(s) = s {
+                    let tag = &xml[s.start..s.tag_end];
+                    if tag.contains("-spanned=") {
+                        for key in [
+                            b"table:number-columns-spanned".as_slice(),
+                            b"table:number-rows-spanned",
+                        ] {
+                            count = count
+                                .saturating_mul(u64::from(super::super::repeat_of(xml, s, key)?));
+                        }
+                    }
+                    parent.is_some()
+                        || !current.is_empty()
+                        || s.local != "table-cell"
+                        || !tag.ends_with("/>")
+                        || tag.contains("office:")
+                        || tag.contains("formula")
+                        || tag.contains("-spanned=")
+                } else {
+                    false
+                };
+                let slot = if occupied {
+                    Some(0)
+                } else {
+                    active
+                        .iter()
+                        .find(|&&(a, b, _)| a <= col && col <= b)
+                        .map(|&(_, _, i)| i + 1)
+                        .or_else(|| parent.as_ref().map(|_| 0))
+                };
+                if let Some(i) = slot {
+                    costs[i] = costs[i].saturating_add(count);
+                }
+                if cell.is_some_and(|c| c.first.saturating_add(c.repeat) == next) {
+                    ci += 1;
+                }
+                continue;
+            }
+            let maps = covering(rules, &active, col);
             styles.check(&current, default, &maps);
             let name = styles.select(&current, default, &maps)?;
             let mut tag = s.map_or_else(blank_cell, |s| xml[s.start..s.tag_end].to_owned());
@@ -278,6 +369,12 @@ pub(super) fn project(
             } else {
                 body.push_str(&tag);
             }
+        }
+        if measure {
+            if run.is_some_and(|r| end == r.first.saturating_add(r.repeat)) {
+                idx += 1;
+            }
+            continue;
         }
         if let (Some(s), Some(run)) = (row, run) {
             if let Some((a, b)) = trimmed {

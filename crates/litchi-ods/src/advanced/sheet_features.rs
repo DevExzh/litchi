@@ -22,7 +22,6 @@ mod geometry;
 pub mod layout;
 pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
-pub use maps::supports_maps;
 pub mod runs;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
@@ -1442,6 +1441,7 @@ pub(crate) fn set_format(
     format: &Format,
     style: &FormatStyle,
     max_output: usize,
+    skipped: &mut bool,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
     let (_, _, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1480,7 +1480,7 @@ pub(crate) fn set_format(
         vec![(span.start..span.end, markup.into_bytes())],
         max_output,
     )?;
-    let bytes = maps::edited(bytes, sheet, max_output)?;
+    let bytes = maps::edited(bytes, sheet, max_output, skipped)?;
     drop_unused_styles(&bytes, &previous, max_output)
 }
 
@@ -1492,6 +1492,7 @@ pub(crate) fn remove_format(
     sheet: &str,
     index: usize,
     max_output: usize,
+    skipped: &mut bool,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
     let (_, container, formats) = format_spans(&xml, &spans, sheet)?;
@@ -1504,7 +1505,7 @@ pub(crate) fn remove_format(
     };
     let styles_used: Vec<String> = editor_styles(&xml, &spans, formats[index]);
     let bytes = splice_part(source, "content.xml", vec![(range, Vec::new())], max_output)?;
-    let bytes = maps::edited(bytes, sheet, max_output)?;
+    let bytes = maps::edited(bytes, sheet, max_output, skipped)?;
     drop_unused_styles(&bytes, &styles_used, max_output)
 }
 

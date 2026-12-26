@@ -31,6 +31,7 @@ impl Edit {
                 &self.before.package,
                 self.before.limits.package_bytes,
                 maps::Update::Reconcile(sheet),
+                &mut self.calc_only,
             )?
         {
             self.stage_spliced("conditional-format.edit", sheet, bytes)?;
@@ -81,6 +82,7 @@ impl Edit {
                 },
                 _ => maps::Update::Changed(&explicit),
             },
+            &mut self.calc_only,
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }

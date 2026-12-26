@@ -353,30 +353,8 @@ fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<Stri
     Some(map)
 }
 
-/// Whether a rule has a standard cell-map representation within the
-/// worksheet's logical cell budget. Oversized ranges stay in Calc's catalog.
-#[must_use]
-#[cold]
-pub fn supports_maps(format: &Format) -> bool {
-    let mut cells = 0u64;
-    for target in &format.target_range_addresses {
-        if let Some((_, (a, b, c, d))) = parse_address(target) {
-            cells += u64::from(c - a + 1) * u64::from(d - b + 1);
-            if cells >= crate::worksheet::validation::MAX_LOGICAL_CELLS as u64 {
-                return false;
-            }
-        }
-    }
-    format
-        .conditions()
-        .any(|r| expression(&r.condition).is_some())
-}
-
 impl Rules {
     fn push(&mut self, format: &Format, names: &BTreeMap<String, String>) {
-        if !supports_maps(format) {
-            return;
-        }
         for rule in &format.rules {
             let cf::Rule::Condition(rule) = rule else {
                 continue;
@@ -400,10 +378,17 @@ impl Rules {
 // Clear the map before checking whether its named style can go. This also
 // makes deleting the last map-only rule observable, even though promoting
 // it and dropping its extension leave identical sheet markup.
-pub(super) fn edited(bytes: Vec<u8>, sheet: &str, max: usize) -> Result<Vec<u8>> {
+pub(super) fn edited(
+    bytes: Vec<u8>,
+    sheet: &str,
+    max: usize,
+    skipped: &mut bool,
+) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
-    Ok(refresh(&package, &package, max, Update::Sheet(sheet))?
-        .unwrap_or_else(|| package.into_bytes()))
+    Ok(
+        refresh(&package, &package, max, Update::Sheet(sheet), skipped)?
+            .unwrap_or_else(|| package.into_bytes()),
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -419,6 +404,7 @@ pub(crate) fn refresh(
     before: &Archive,
     max: usize,
     update: Update<'_>,
+    skipped: &mut bool,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
     let old = before.content_xml();
@@ -485,7 +471,9 @@ pub(crate) fn refresh(
         for &container in &containers {
             for i in super::drawing::direct(&spans, container, CALCEXT, "conditional-format") {
                 declared = true;
+                let before = rules.maps.len();
                 rules.push(&parse_format(xml, &spans, i)?, &names);
+                *skipped |= before == rules.maps.len();
             }
         }
         if !declared
@@ -525,9 +513,9 @@ pub(crate) fn refresh(
             table,
             sheet: &sheet,
         };
-        grid::project(
+        *skipped |= grid::project(
             &grid,
-            &rules,
+            &mut rules,
             &mut styles,
             &mut edits,
             matches!(update, Update::Reconcile(_)),

@@ -1500,14 +1500,7 @@ fn add_cf(
             .map_err(native)?;
         Ok(())
     })?;
-    mark_calc_only(&commit, &format);
     Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
-}
-
-fn mark_calc_only(commit: &Commit, format: &cf::Format) {
-    if !commit.patch.is_noop() && !sf::supports_maps(format) {
-        let _ = commit.after.cache().calc_only.set(());
-    }
 }
 
 #[cold]
@@ -1565,15 +1558,13 @@ fn set_cf(
             .is_some_and(|before| markup(&format) == Some(before));
     let format = if kept { &current.format } else { &format };
     let index = feature.index as usize;
-    let commit = publish(file, limits, |edit| {
+    publish(file, limits, |edit| {
         if kept && style == current.style {
             return edit.reconcile_sheet_maps(&name).map_err(native);
         }
         edit.set_sheet_format(&name, index, format, &style)
             .map_err(native)
-    })?;
-    mark_calc_only(&commit, format);
-    Ok(commit)
+    })
 }
 
 // ---------------------------------------------------------------------------
