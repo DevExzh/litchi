@@ -171,6 +171,12 @@ impl<'a> Node<'a> {
     }
 }
 
+fn end_marker(out: &mut String, prefixes: &Prefixes, name: &str) {
+    prefixes.tag(out, "<", Ns::Office, "annotation-end", "");
+    push_attribute(out, prefixes, Ns::Office, "name", name);
+    out.push_str("/>");
+}
+
 impl BodyEdits {
     fn render_comment(&mut self, body: Body<'_>, new: &NewComment) -> Result<(String, String)> {
         let prefixes = body.prefixes();
@@ -192,6 +198,17 @@ impl BodyEdits {
                     let fields = &mut self.edit_mut(node.id()).attributes;
                     if fields.is_empty() {
                         fields.push((Ns::Office, "name", Some(number.to_string())));
+                        let mut end = String::new();
+                        end_marker(&mut end, prefixes, &number.to_string());
+                        let owner = node
+                            .parent()
+                            .ok_or_else(|| invalid("the ODT comment has no parent"))?;
+                        self.place(
+                            body,
+                            owner,
+                            Placement::After(node.id()),
+                            Fragment::Markup(end),
+                        )?;
                     }
                     Some(number.to_string())
                 }
@@ -228,12 +245,9 @@ impl BodyEdits {
         prefixes.push_name(&mut out, Ns::Office, "annotation");
         out.push('>');
         let mut end = String::new();
-        if new.range {
-            end.push('<');
-            prefixes.push_name(&mut end, Ns::Office, "annotation-end");
-            push_attribute(&mut end, prefixes, Ns::Office, "name", &name);
-            end.push_str("/>");
-        }
+        // Word drops a named point comment without its matching marker.
+        // Keep the pair together even when another edit uses this offset.
+        end_marker(if new.range { &mut end } else { &mut out }, prefixes, &name);
         Ok((out, end))
     }
 

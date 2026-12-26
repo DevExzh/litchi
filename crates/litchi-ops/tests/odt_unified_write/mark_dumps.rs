@@ -315,3 +315,47 @@ fn text_beside_unstyled_text_is_not_reported_as_formatted() {
         assert_eq!(prop(&source, &path, "bold").as_deref(), bold);
     }
 }
+
+#[test]
+fn named_points_keep_adjacent_markers_for_word() {
+    let file = super::regressions::document(
+        "",
+        "<text:p><office:annotation><text:p>parent</text:p></office:annotation>body</text:p>",
+    );
+    let edited = apply(
+        &file,
+        &[add(
+            "/body/p[1]",
+            "comment",
+            &[("text", "reply"), ("parentId", "1")],
+        )],
+    );
+    let xml = String::from_utf8(edited.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        xml.matches("</office:annotation><office:annotation-end ")
+            .count(),
+        2
+    );
+    check(
+        &edited,
+        "/body/p[1]/comment[2]",
+        &[("range", "false"), ("parentId", "1")],
+    );
+    let copy = apply(
+        &create(FileFormat::Odt).unwrap(),
+        edited.dump().unwrap().items(),
+    );
+    check(
+        &copy,
+        "/body/p[1]/comment[2]",
+        &[("range", "false"), ("parentId", "1")],
+    );
+    let removed = edited.remove("/body/p[1]/comment[2]").unwrap();
+    assert_eq!(
+        String::from_utf8(removed.to_bytes().unwrap())
+            .unwrap()
+            .matches("annotation-end")
+            .count(),
+        1
+    );
+}

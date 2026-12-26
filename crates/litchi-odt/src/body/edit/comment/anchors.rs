@@ -169,6 +169,9 @@ impl<'a> Node<'a> {
     #[must_use]
     pub fn comment_range_end(self) -> Option<(usize, Option<usize>)> {
         let (parent, range) = self.comment_end()?;
+        if range.start == self.range().end {
+            return None;
+        }
         let paragraph = (self.parent()?.id() != parent.id()).then(|| {
             self.body()
                 .comments()

@@ -554,6 +554,9 @@ the first three runs of the second. Removing the comment removes both
 markers and keeps the text they enclose. A dump keeps one unformatted
 paragraph per comment and warns about ranges it cannot reproduce.
 
+LibreOffice keeps reply threads and the resolved state. Word 2024 imports
+ODT replies as separate comments and discards the resolved state on save.
+
 ## DOCX pictures
 
 Add a `picture` below a paragraph with `src`, a file path or a base64 `data:`
