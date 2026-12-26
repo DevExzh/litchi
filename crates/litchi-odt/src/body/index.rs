@@ -19,6 +19,7 @@ enum Open {
     Plain,
     HeaderRows,
     Numbered(u32),
+    CommentEnd(u32),
     /// An indexed element.
     Node(u32),
     /// A subtree the index skips (tracked changes, forms, declarations).
@@ -39,6 +40,7 @@ struct Builder<'x> {
     prefixes: Prefixes,
     nodes: Vec<NodeData>,
     numbered: Vec<super::numbering::Wrapper>,
+    comment_ends: Vec<(u32, std::ops::Range<u32>)>,
     native_ids: Vec<(Box<str>, u32)>,
     list_ids: Vec<(Box<str>, u32)>,
     styles: Vec<StyleData>,
@@ -70,6 +72,7 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         nodes: Vec::new(),
         numbered: Vec::new(),
         list_ids: Vec::new(),
+        comment_ends: Vec::new(),
         native_ids: Vec::new(),
         styles: Vec::new(),
         stack: Vec::new(),
@@ -120,6 +123,8 @@ pub(super) fn build_part(content: &str, styles: Option<&str>, masters: bool) -> 
         list_ids: builder.list_ids,
         native_ids: builder.native_ids,
         lists: Default::default(),
+        comments: Default::default(),
+        comment_ends: builder.comment_ends,
         links: Default::default(),
         styles: styles_out,
         automatic_names,
@@ -195,7 +200,11 @@ impl Builder<'_> {
                 Open::Node(id) => return Some((*id, direct)),
                 Open::Excluded => return None,
                 Open::Body => return Some((0, direct)),
-                Open::Plain | Open::HeaderRows | Open::Space | Open::Numbered(_) => direct = false,
+                Open::Plain
+                | Open::HeaderRows
+                | Open::Space
+                | Open::Numbered(_)
+                | Open::CommentEnd(_) => direct = false,
                 Open::AutomaticStyles | Open::Style(_) => return None,
             }
         }
@@ -260,6 +269,21 @@ impl Builder<'_> {
         self.segment = None;
         if super::text::separates_spaces(ns, local) {
             self.last_space = false;
+        }
+        if ns == Ns::Office
+            && local == b"annotation-end"
+            && let Some((mut parent, _)) = self.container()
+        {
+            while self.nodes[parent as usize].kind == Kind::Span {
+                parent = self.nodes[parent as usize].parent;
+            }
+            let index = self.comment_ends.len();
+            self.comment_ends.push((parent, start..end));
+            return Ok(if empty {
+                Open::Plain
+            } else {
+                Open::CommentEnd(index as u32)
+            });
         }
         if excluded(ns, local) {
             return Ok(Open::Excluded);
@@ -511,6 +535,7 @@ impl Builder<'_> {
 
     fn close(&mut self, open: Open, start: u32, end: u32) {
         match open {
+            Open::CommentEnd(i) => self.comment_ends[i as usize].1.end = end,
             Open::Numbered(i) => {
                 let wrapper = &mut self.numbered[i as usize];
                 wrapper.close = start;

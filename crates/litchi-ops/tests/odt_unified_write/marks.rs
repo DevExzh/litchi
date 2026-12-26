@@ -706,3 +706,221 @@ fn a_dump_gives_up_notes_before_text_near_the_operation_limit() {
         assert!(text(&copy, "/body/p[1]").contains(&last));
     }
 }
+const COMMENT: Pairs<'_> = &[
+    ("text", "first"),
+    ("author", "Ann <A>"),
+    ("date", "2026-01-31T12:30:00"),
+    ("initials", "AA"),
+    ("done", "true"),
+];
+
+#[test]
+fn comment_fields_change_alone_and_together() {
+    let file = both(
+        &base(),
+        &[
+            add("/body/p[1]", "comment", &[("text", "a")]),
+            add("/body/p[2]", "comment", COMMENT),
+        ],
+    );
+    let empty = "/body/p[1]/comment[1]";
+    let full = "/body/p[2]/comment[1]";
+    stable(&file, full, COMMENT);
+    stable(&file, empty, &[("done", "false"), ("text", "a")]);
+    let changes: Pairs<'_> = &[
+        ("initials", "BB"),
+        ("done", "true"),
+        ("author", "Bob"),
+        ("date", "2025-12-01"),
+        ("text", "b"),
+    ];
+    for path in [empty, full] {
+        let mut one = file.clone();
+        for change in changes {
+            one = reopen(&one.set(path, Props::from_wire([*change])).unwrap());
+            check(&one, path, &[*change]);
+        }
+        check(&one, path, changes);
+        let once = both(&file, &[set(path, changes)]);
+        check(&once, path, changes);
+        let back = both(
+            &file,
+            &[
+                set(path, &[("done", "true")]),
+                set(path, &[("done", "false")]),
+            ],
+        );
+        check(&back, path, &[("done", "false")]);
+    }
+}
+
+#[test]
+fn comments_cross_paragraphs_without_changing_their_text() {
+    let file = both(
+        &base(),
+        &[
+            add(
+                "/body/p[1]",
+                "comment",
+                &[
+                    ("text", "first"),
+                    ("runStart", "1"),
+                    ("endParagraph", "2"),
+                    ("runEnd", "1"),
+                ],
+            ),
+            add(
+                "/body/p[2]",
+                "comment",
+                &[("text", "reply"), ("parentId", "1")],
+            ),
+        ],
+    );
+    let path = "/body/p[1]/comment[1]";
+    check(
+        &file,
+        path,
+        &[
+            ("runStart", "1"),
+            ("range", "true"),
+            ("endParagraph", "2"),
+            ("runEnd", "1"),
+            ("anchoredTo", "/body/p[1]"),
+        ],
+    );
+    check(&file, "/body/p[2]/comment[1]", &[("parentId", "1")]);
+    assert_eq!(text(&file, "/body/p[1]"), "onetwo");
+    let before = file.to_bytes().unwrap();
+    let commit = file
+        .batch(
+            &[
+                set(path, &[("text", "other"), ("resolved", "true")]),
+                set(path, &[("text", "first"), ("done", "false")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    check(commit.file(), path, &[("text", "first"), ("done", "false")]);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}
+
+#[test]
+fn writer_fields_and_named_end_survive_edits() {
+    let file = document(
+        "",
+        r#"<text:p>A<office:annotation xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:name="x" loext:resolved="true" office:resolved="false"><loext:sender-initials loext:keep="yes">A</loext:sender-initials><text:p>note</text:p></office:annotation>B</text:p><text:p><!-- <office:annotation-end office:name="x"/> -->C<office:annotation-end office:name="x"></office:annotation-end>D</text:p>"#,
+    );
+    let path = "/body/p[1]/comment[1]";
+    check(
+        &file,
+        path,
+        &[
+            ("initials", "A"),
+            ("text", "note"),
+            ("endParagraph", "2"),
+            ("runEnd", "1"),
+        ],
+    );
+    let change = apply(
+        &file,
+        &[set(
+            path,
+            &[
+                ("initials", "B"),
+                ("text", "changed"),
+                ("resolved", "false"),
+            ],
+        )],
+    );
+    let xml = String::from_utf8(change.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"<loext:sender-initials loext:keep="yes">B</loext:sender-initials>"#));
+    assert!(xml.contains(r#"loext:resolved="false""#));
+    let removed = change.remove(path).unwrap();
+    let xml = String::from_utf8(removed.to_bytes().unwrap()).unwrap();
+    assert_eq!(xml.matches("office:annotation-end").count(), 1);
+    assert!(xml.contains("<!-- <office:annotation-end"));
+    assert_eq!(text(&removed, "/body/p[2]"), "CD");
+}
+
+#[test]
+fn comment_refusals_keep_the_other_key() {
+    let base = base();
+    let p = "/body/p[1]";
+    for (key, value) in [
+        ("rUnStart", "5"),
+        ("RuNend", "4"),
+        ("ParentId", "7"),
+        ("EndParagraph", "3"),
+        ("Bold", "true"),
+    ] {
+        let pairs = [(key, value), ("author", "Ann")];
+        let item = add(p, "comment", &pairs);
+        refused(&base, item.clone(), Code::UnsupportedProperty, key);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let opts = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let applied = base.batch_with(&[item.clone()], &opts).unwrap();
+            let ItemResult::Applied(result) = &applied.value()[0] else {
+                panic!("{key}")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some(key));
+            check(
+                applied.file(),
+                "/body/p[1]/comment[1]",
+                &[("author", "Ann")],
+            );
+        }
+    }
+    for (key, value) in [
+        ("DAtE", "today"),
+        ("Resolved", "maybe"),
+        ("RunStart", "-1"),
+        ("endParagraph", "0"),
+    ] {
+        refused(
+            &base,
+            add(p, "comment", &[(key, value), ("author", "Ann")]),
+            Code::InvalidValue,
+            key,
+        );
+    }
+    for pair in [
+        [("resolved", "true"), ("done", "false")],
+        [("done", "false"), ("resolved", "true")],
+    ] {
+        refused(
+            &base,
+            add(p, "comment", &pair),
+            Code::UnsupportedProperty,
+            pair[1].0,
+        );
+    }
+}
+
+#[test]
+fn comments_in_one_paragraph_share_a_batch() {
+    let base = base();
+    let items = vec![
+        add(
+            "/body/p[1]",
+            "comment",
+            &[("text", "abc"), ("runStart", "1")]
+        );
+        1000
+    ];
+    let batch = apply(&base, &items);
+    assert_eq!(batch.query("comment").unwrap().count(), 1000);
+    check(
+        &batch,
+        "/body/p[1]/comment[1000]",
+        &[("id", "1000"), ("runStart", "1"), ("runEnd", "2")],
+    );
+}

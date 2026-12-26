@@ -20,6 +20,7 @@ use litchi_odf_common::value::{ColorOrTransparent, TextAlign};
 /// Where a node's `format` values come from.
 #[derive(Debug)]
 pub(crate) enum Props<'a> {
+    Comment(LeafNode<'a>, String),
     Body(Kind, LeafNodeRef<'a>),
     Table(&'a super::Odt, LeafNode<'a>),
     Drawing(LeafNode<'a>, Box<litchi_odt::body::FrameStyle<'a>>),
@@ -167,6 +168,11 @@ impl<'a> Props<'a> {
                         Box::new(leaf.parent().map(LeafNode::frame_style).unwrap_or_default()),
                     )
                 },
+                Some(leaf) if node.kind == Kind::Comment => {
+                    let mut path = node.path().to_string();
+                    path.truncate(path.rfind('/').unwrap_or(0));
+                    Self::Comment(leaf, path)
+                },
                 Some(leaf) if node.kind == Kind::Table => Self::Table(node.odt, leaf),
                 Some(leaf) => Self::Body(node.kind, LeafNodeRef::new(leaf)),
                 None => Self::Empty,
@@ -285,6 +291,8 @@ impl<'a> Props<'a> {
                     _ => super::write::drawing::value(*child, style, i),
                 }
             },
+            Self::Comment(_, path) if index == 11 => Some(Value::Text(Cow::Owned(path.clone()))),
+            Self::Comment(leaf, _) => super::write::comment::value(*leaf, index),
             Self::Table(odt, leaf) if index == 7 => super::parts::column_widths(odt, *leaf),
             Self::Table(_, leaf) => body_value(Kind::Table, *leaf, index),
             Self::Body(Kind::Cell, leaf) if (20..=28).contains(&index) => {
@@ -662,12 +670,7 @@ fn body_value<'a>(kind: Kind, leaf: LeafNode<'a>, index: usize) -> Option<Value<
             })),
             _ => None,
         },
-        Kind::Comment => match index {
-            0 => leaf.text().ok().map(Value::Text),
-            1 => text(leaf.author()),
-            2 => text(leaf.date()),
-            _ => None,
-        },
+
         Kind::Bookmark => match index {
             0 => text(leaf.attribute(Attribute::Name)),
             _ => None,

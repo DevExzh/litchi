@@ -80,6 +80,9 @@ pub(super) fn skipped(root: Kind, ns: Ns, local: &[u8]) -> bool {
         (Ns::Office, b"annotation") => root != Kind::Annotation,
         (Ns::Office, b"forms" | b"binary-data") => true,
         (Ns::Draw, _) => !matches!(root, Kind::Frame | Kind::TextBox | Kind::Image),
+        (Ns::Meta, b"creator-initials") | (Ns::Loext | Ns::Text, b"sender-initials") => {
+            root == Kind::Annotation
+        },
         (Ns::Svg, b"title" | b"desc") | (Ns::Dc, _) | (Ns::Meta, b"date-string") => true,
         _ => false,
     }

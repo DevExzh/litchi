@@ -171,7 +171,9 @@ pub(super) fn plan(node: Node<'_>) -> Result<Vec<Kept>> {
                     Class::Wrapper
                 },
                 // The renderer copies an annotation's author and date.
-                Some((Ns::Dc, _) | (Ns::Meta, b"date-string")) if root == Kind::Annotation => {
+                Some((ns, local))
+                    if root == Kind::Annotation && super::edit::comment::is_header(ns, local) =>
+                {
                     Class::Skip
                 },
                 Some((ns, local)) if is_marker(ns, local) => Class::Keep,
