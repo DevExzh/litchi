@@ -534,7 +534,7 @@ fn attribute(key: &str, a: &Attribute) -> Option<Value<'static>> {
     })
 }
 
-pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
+pub(in crate::format::pptx) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let tag = match reader.read_event().map_err(malformed)? {
         Event::Start(tag) | Event::Empty(tag) => tag,

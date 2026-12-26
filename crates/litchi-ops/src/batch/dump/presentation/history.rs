@@ -37,18 +37,28 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
+        let mut cells = false;
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
             table |= item.kind.as_deref() == Some("table");
             let add = item.kind.as_deref() == Some("shape");
-            // Only consecutive shape additions share a commit.
-            steps = steps.saturating_add(if add && adding {
+            // Consecutive shapes and disjoint cell assignments share a
+            // commit. Merges and paragraph edits change the addressed tree.
+            let cell = item.path.as_deref().is_some_and(|path| {
+                path.rsplit_once('/')
+                    .is_some_and(|(_, step)| step.starts_with("tc["))
+            }) && item
+                .props
+                .as_ref()
+                .is_some_and(|p| p.get(crate::Key::wire("colspan")).is_none());
+            steps = steps.saturating_add(if add && adding || cell && cells {
                 growth
             } else {
                 size.saturating_mul(2)
             });
             adding = add;
+            cells = cell;
         }
         let last = size.max(slide.content);
         if table && last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {

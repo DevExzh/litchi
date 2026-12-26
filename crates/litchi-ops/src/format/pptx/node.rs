@@ -24,6 +24,7 @@
 
 #[path = "visual.rs"]
 mod visual;
+pub(super) use visual::cell_merge;
 
 use super::background::Background;
 use crate::vocab::ElementKind;
@@ -1641,7 +1642,7 @@ impl<'f> Node<'f> {
                 let table = cell.table.table_index()?;
                 let selected = table.cell(cell.row as usize, cell.column as usize)?;
                 let merge = selected
-                    .map(|cell| visual::cell_merge(cell.xml()?))
+                    .map(|cell| cell_merge(cell.xml()?))
                     .transpose()?
                     .unwrap_or_default();
                 (

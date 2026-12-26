@@ -5,6 +5,8 @@ use super::{
 
 #[cfg(feature = "pptx")]
 mod history;
+#[cfg(feature = "pptx")]
+mod tables;
 
 #[derive(Default)]
 struct Omissions {
@@ -20,6 +22,8 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
     let mut skipped = [false; ElementKind::ALL.len()];
     #[cfg(feature = "pptx")]
     let mut tables = false;
+    #[cfg(feature = "pptx")]
+    let mut lost_table = false;
     #[cfg(feature = "pptx")]
     let mut animations = Vec::new();
     #[cfg(feature = "pptx")]
@@ -283,31 +287,24 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                     .count();
             }
         }
+        #[cfg(feature = "pptx")]
+        let mut table_count = 0;
         for shape in added {
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
                 tables = true;
-                if let Ok(mut add) = out.props(
-                    &shape,
-                    ElementKind::Table,
-                    Command::Add,
-                    &[
-                        "zorder",
-                        "border.all",
-                        "border.horizontal",
-                        "border.vertical",
-                        "border.top",
-                        "border.bottom",
-                        "border.left",
-                        "border.right",
-                    ],
-                ) && shape
-                    .as_pptx()
-                    .and_then(|n| n.table_data(&mut add))
-                    .is_some()
+                let start = out.items.len();
+                let before = out.warnings.len();
+                if tables::write(out, &shape, &path, table_count + 1, &mut lost_table)
+                    .unwrap_or(false)
                 {
-                    out.add(&path, ElementKind::Table, add);
+                    table_count += 1;
+                } else {
+                    out.items.truncate(start);
+                    lost_table = true;
                 }
+                lost_table |= out.warnings.len() > before;
+                out.warnings.truncate(before);
                 continue;
             }
             let mut props = shape_props(
@@ -408,8 +405,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
         {
-            out.items
-                .retain(|item| item.kind.as_deref() != Some("table"));
+            lost_table = true;
+            out.items.retain(|item| {
+                item.kind.as_deref() != Some("table")
+                    && !item
+                        .path
+                        .as_ref()
+                        .or(item.parent.as_ref())
+                        .is_some_and(|p| p.contains("/table["))
+            });
             let mut slides = sizes.iter_mut();
             for (i, item) in out.items.iter().enumerate() {
                 if item.kind.as_deref() == Some("slide")
@@ -419,13 +423,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
                 }
             }
         }
-        out.warnings.push(
-            Error::new(
-                Code::UnsupportedProperty,
-                "dump includes only table grids with simple text and standard styles that fit the replay limits",
-            )
-            .with_property_wire("table"),
-        );
+        if lost_table {
+            out.warnings.push(
+                Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omitted tables or table formatting that cannot be replayed",
+                )
+                .with_property_wire("table"),
+            );
+        }
     }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.
