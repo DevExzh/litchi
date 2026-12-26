@@ -804,3 +804,24 @@ fn writing_to_an_older_notes_frame_activates_its_role() {
         );
     }
 }
+
+#[test]
+fn older_graphic_notes_style_does_not_hide_the_notes_role() {
+    let raw=FLAT.replace(r#"p:class="notes""#,r#"d:style-name="gr1" p:class="notes""#)
+      .replace("</office:automatic-styles>",r#"<style:style style:name="gr1" style:family="graphic"><style:graphic-properties d:fill="none"/></style:style></office:automatic-styles>"#);
+    for file in presentations(&raw) {
+        let edited = file
+            .set("/slide[1]/notes", props! {Key::wire("text")=>"Talk"})
+            .unwrap();
+        let saved = xml(&edited);
+        let notes = saved
+            .split_once("<p:notes>")
+            .unwrap()
+            .1
+            .split_once("</p:notes>")
+            .unwrap()
+            .0;
+        assert!(notes.contains("p:style-name="), "{notes}");
+        assert!(saved.contains("style:family=\"graphic\""));
+    }
+}
