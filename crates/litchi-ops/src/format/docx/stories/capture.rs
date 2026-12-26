@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
     Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, WORD, image_type,
-    invalid, root,
+    invalid,
 };
 use crate::{BatchItem, Key};
 use base64::Engine;
@@ -71,17 +71,8 @@ impl Stories {
                 if xml.len() > LIMIT - stories.bytes {
                     return Err(invalid());
                 }
-                // An imported block already declares its own namespaces.
-                // Don't grow it with declarations from the blank document.
-                let standalone;
-                let mut xml = if memchr::memmem::find(xml, b"xmlns").is_some()
-                    && std::str::from_utf8(xml).is_ok_and(|xml| root(xml).is_ok())
-                {
-                    xml
-                } else {
-                    standalone = block.self_contained_xml()?;
-                    &standalone
-                };
+                let standalone = block.compact_xml()?;
+                let mut xml = standalone.as_slice();
                 let stripped;
                 if skip {
                     stripped = without_charts(xml)?;
@@ -332,13 +323,8 @@ impl Stories {
         }
         let xml = std::str::from_utf8(bytes).map_err(|_| invalid())?;
 
-        let name = root(xml)?;
-        if main && !super::block_root(&name) && name != "sectPr" {
-            return Err(invalid());
-        }
-        if !main && !PARTS.iter().any(|p| key.starts_with(p.0) && name == p.1) {
-            return Err(invalid());
-        }
+        // Final admission validates the reconstructed XML. A block
+        // without identifiers or strict namespaces needs no rewriting.
         use quick_xml::name::ResolveResult;
         let mut reader = quick_xml::reader::NsReader::from_str(xml);
         let mut rewritten = String::new();

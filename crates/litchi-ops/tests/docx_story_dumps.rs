@@ -303,3 +303,6 @@ mod ids;
 
 #[path = "docx_story_dumps/admission.rs"]
 mod admission;
+
+#[path = "docx_story_dumps/loss.rs"]
+mod loss;
