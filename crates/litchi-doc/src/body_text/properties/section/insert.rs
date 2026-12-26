@@ -132,6 +132,9 @@ impl SectionBreaks<'_> {
                 .map_err(Error::Invalid)?;
         } else {
             candidate
+                .sync_document_character_mark()
+                .map_err(Error::Invalid)?;
+            candidate
                 .split_final_section(last.as_deref())
                 .map_err(Error::Invalid)?;
         }

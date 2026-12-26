@@ -429,3 +429,40 @@ fn shared_character_format_continues_on_an_appended_paragraph() {
         Some("true")
     );
 }
+#[test]
+fn a_new_final_paragraph_updates_the_extra_document_mark() {
+    let source = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Second"),
+        )
+        .unwrap()
+        .file
+        .add(
+            "/",
+            NewNode::wire("header").prop(Key::wire("text"), "Header"),
+        )
+        .unwrap()
+        .file
+        .set(
+            PATH,
+            Props::from_wire([("text", "First"), ("markRPr.size", "16pt")]),
+        )
+        .unwrap()
+        .set("/body/p[2]", Props::from_wire([("markRPr.size", "42pt")]))
+        .unwrap();
+    for (doc, path) in [
+        (source.remove("/body/p[2]").unwrap(), PATH),
+        (
+            source.move_to(PATH, litchi_ops::Placement::End).unwrap(),
+            "/body/p[2]",
+        ),
+    ] {
+        let before = doc.to_bytes().unwrap();
+        let same = doc
+            .set(path, Props::from_wire([("markRPr.size", "16pt")]))
+            .unwrap();
+        assert!(same.to_bytes().unwrap() == before, "{path}");
+    }
+}

@@ -32,6 +32,52 @@ impl RevisionEditor {
         self.character_grpprl_at(cp)
     }
 
+    /// Word uses the trailing CR after all subdocuments for the final
+    /// paragraph. Replace only the character properties a mark can own.
+    pub(crate) fn sync_document_character_mark(&mut self) -> Result<()> {
+        use crate::sprm_operations::*;
+        static MARK: &[u16] = &[
+            SPRM_C_ISTD,
+            SPRM_C_F_BOLD,
+            SPRM_C_F_ITALIC,
+            SPRM_C_F_STRIKE,
+            SPRM_C_HPS,
+            SPRM_C_ICO,
+            SPRM_C_CV,
+            SPRM_C_KUL,
+            SPRM_C_ICO_HIGHLIGHT,
+            SPRM_C_F_BI_DI,
+            SPRM_C_HPS_KERN,
+            SPRM_C_F_BOLD_BI,
+            SPRM_C_F_ITALIC_BI,
+            SPRM_C_HPS_BI,
+            SPRM_C_DXA_SPACE,
+            SPRM_C_RG_FTC0,
+            SPRM_C_RG_FTC1,
+            SPRM_C_RG_FTC2,
+            SPRM_C_FTC_BI,
+            SPRM_C_IDCT_HINT,
+            SPRM_C_LID_BI,
+            0x486d,
+            0x486e,
+            0x4873,
+            0x4874,
+        ];
+        let Some(cp) = self.document_mark() else {
+            return Ok(());
+        };
+        let body = self.character_grpprl_at(self.main_ccp - 1)?;
+        let last = self.character_grpprl_at(cp)?;
+        if body == last {
+            return Ok(());
+        }
+        let wanted = super::select_sprms(&body, MARK)?;
+        if wanted != super::select_sprms(&last, MARK)? {
+            self.stage_character_sprms(cp, cp + 1, MARK, &wanted, true)?;
+        }
+        Ok(())
+    }
+
     /// End text just appended to `WordDocument`. Text that stops inside its
     /// paragraph gets one unused unit. Returns the end of its PAPX run.
     pub(super) fn end_appended_text(&mut self) -> u32 {

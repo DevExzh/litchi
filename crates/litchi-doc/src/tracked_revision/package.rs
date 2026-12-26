@@ -2346,6 +2346,9 @@ impl RevisionEditor {
             .main_ccp
             .checked_add(added)
             .ok_or_else(|| corrupted("main story CP insertion overflow"))?;
+        if at + added == self.main_ccp {
+            self.sync_document_character_mark()?;
+        }
         if let Some(replacement) = saved_selection {
             self.apply_saved_selection_splice(replacement)?;
         }
@@ -2393,6 +2396,9 @@ impl RevisionEditor {
             .main_ccp
             .checked_sub(removed)
             .ok_or_else(|| corrupted("main story CP deletion underflow"))?;
+        if end == self.main_ccp {
+            candidate.sync_document_character_mark()?;
+        }
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
         if let Some(replacement) = saved_selection {
