@@ -69,21 +69,16 @@ impl Package {
         // every targeted field is ordered the same way.
         let requested = &request.selection;
         let current = &report.selection;
-        let same_order = requested.order.is_none_or(|order| {
-            report.uniform_sort() && order == current.order.unwrap_or_default()
-        });
-        let same_top = if requested.clear_top {
-            current.top_n.is_none()
-        } else {
-            requested.top_n.is_none() || requested.top_n == current.top_n
+        let order = requested.order.unwrap_or_default();
+        let same_order = requested.order.is_none()
+            || (order == current.order.unwrap_or_default() && report.uniform_sort());
+        let same_top =
+            (!requested.clear_top && requested.top_n.is_none()) || requested.top_n == current.top_n;
+        let same_filter = match requested.label_filter.as_deref() {
+            None => true,
+            Some("") => current.saved.is_none(),
+            Some(text) => current.label_filter.as_deref() == Some(text),
         };
-        let same_filter = requested.label_filter.as_deref().is_none_or(|text| {
-            if text.is_empty() {
-                current.saved.is_none()
-            } else {
-                current.label_filter.as_deref() == Some(text)
-            }
-        });
         let labels_changed = request
             .settings
             .repeat_labels
@@ -121,9 +116,7 @@ impl Package {
         let refresh = settings_only && report.table.source_name.is_none();
         let mut selection = report.selection;
         if !same_order {
-            selection.order = requested
-                .order
-                .filter(|o| *o != crate::pivot::Order::Manual);
+            selection.order = (order != crate::pivot::Order::Manual).then_some(order);
         }
         if !same_top {
             selection.top_n = requested.top_n;

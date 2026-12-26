@@ -13,6 +13,7 @@ impl super::Node<'_> {
         .unwrap_or(false)
     }
 
+    #[cold]
     pub(crate) fn dump_pivot(
         &self,
     ) -> Option<(
@@ -94,6 +95,7 @@ impl super::Node<'_> {
 
     /// Compare the complete sparse result, including absent intersections.
     /// Treat an explicit cell format as a reason to keep the saved grid.
+    #[cold]
     pub(crate) fn same_pivot_output(
         &self,
         other: &Self,

@@ -224,6 +224,18 @@ pub(super) enum Inclusion {
 impl Selection {
     /// Select records without removing them from the cache.
     pub(super) fn apply(&self, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
+        if self.order.is_none()
+            && self.top_n.is_none()
+            && self.saved.is_none()
+            && self.label_filter.is_none()
+        {
+            return Ok(Vec::new());
+        }
+        self.select(source, view)
+    }
+
+    #[cold]
+    fn select(&self, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
         let records = &source.records.records;
         let order = self.order.unwrap_or_default();
         if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
@@ -369,23 +381,28 @@ impl Selection {
     }
 }
 
+#[cold]
 fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<String> {
-    use crate::pivot::writer::xstring;
+    use crate::{error::fmt_error, pivot::writer::xstring};
+    use std::fmt::Write as _;
     let n = usize::from(label.is_some()) + usize::from(top.is_some());
+    let mut xml = String::new();
     if n == 0 {
-        return Ok(String::new());
+        return Ok(xml);
     }
-    let mut xml = format!(r#"<filters count="{n}">"#);
+    write!(xml, r#"<filters count="{n}">"#).map_err(fmt_error)?;
     if let Some(label) = label {
         let (_, kind, operator) = LABELS[label.op];
         let a = xstring(label.first)?;
         let b = xstring(label.second)?;
-        xml.push_str(&format!(
+        write!(
+            xml,
             r#"<filter fld="{}" type="{kind}" id="1" stringValue1="{a}""#,
             label.field
-        ));
+        )
+        .map_err(fmt_error)?;
         if !b.is_empty() {
-            xml.push_str(&format!(r#" stringValue2="{b}""#));
+            write!(xml, r#" stringValue2="{b}""#).map_err(fmt_error)?;
         }
         xml.push_str(r#"><autoFilter ref="A1"><filterColumn colId="0"><customFilters"#);
         if label.op == 10 {
@@ -397,23 +414,23 @@ fn filters_xml(label: Option<&Label<'_>>, top: Option<(u32, u32)>) -> Result<Str
         } else {
             ""
         };
-        xml.push_str(&format!(
+        write!(
+            xml,
             r#"><customFilter operator="{operator}" val="{first}{a}{last}"/>"#
-        ));
+        )
+        .map_err(fmt_error)?;
         if !b.is_empty() {
             let operator = if label.op == 10 {
                 "lessThanOrEqual"
             } else {
                 "greaterThan"
             };
-            xml.push_str(&format!(
-                r#"<customFilter operator="{operator}" val="{b}"/>"#
-            ));
+            write!(xml, r#"<customFilter operator="{operator}" val="{b}"/>"#).map_err(fmt_error)?;
         }
         xml.push_str("</customFilters></filterColumn></autoFilter></filter>");
     }
     if let Some((field, limit)) = top {
-        xml.push_str(&format!(r#"<filter fld="{field}" type="count" id="{n}" iMeasureFld="0"><autoFilter ref="A1"><filterColumn colId="0"><top10 val="{limit}"/></filterColumn></autoFilter></filter>"#));
+        write!(xml,r#"<filter fld="{field}" type="count" id="{n}" iMeasureFld="0"><autoFilter ref="A1"><filterColumn colId="0"><top10 val="{limit}"/></filterColumn></autoFilter></filter>"#).map_err(fmt_error)?;
     }
     xml.push_str("</filters>");
     Ok(xml)

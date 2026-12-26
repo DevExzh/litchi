@@ -443,6 +443,29 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
     Ok(cache)
 }
 
+// The report projection tolerates absent or unrecognized optional values.
+// Keep one decoding path for all the attributes visited by the projection.
+#[inline(never)]
+fn attribute(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
+    unqualified_attribute_value(e, key, e.decoder())
+        .ok()
+        .flatten()
+}
+
+#[inline(never)]
+fn boolean(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<bool> {
+    match attribute(e, key).as_deref() {
+        Some("1" | "true") => Some(true),
+        Some("0" | "false") => Some(false),
+        _ => None,
+    }
+}
+
+#[inline(never)]
+fn caption(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
+    optional_xstring(e, key, e.decoder()).ok().flatten()
+}
+
 impl Report {
     /// Whether one sort direction and scope describe the entire report.
     pub fn uniform_sort(&self) -> bool {
@@ -477,14 +500,9 @@ impl Report {
         let mut filters = 0;
         visit(xml, &mut |tag, e, _| {
             let Some(e) = e else { return Ok(()) };
-            let decoder = e.decoder();
-            let attr = |key: &[u8]| unqualified_attribute_value(e, key, decoder).ok().flatten();
-            let flag = |key: &[u8]| match attr(key).as_deref() {
-                Some("1" | "true") => Some(true),
-                Some("0" | "false") => Some(false),
-                _ => None,
-            };
-            let text = |key: &[u8]| optional_xstring(e, key, decoder).ok().flatten();
+            let attr = |key: &[u8]| attribute(e, key);
+            let flag = |key: &[u8]| boolean(e, key);
+            let text = |key: &[u8]| caption(e, key);
             match tag {
                 Tag::Root => {
                     self.custom_items |= flag(b"pageOverThenDown") == Some(true)

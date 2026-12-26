@@ -28,6 +28,11 @@ impl Pivots {
         if self.sheets.is_empty() {
             return;
         }
+        self.replay(out, file);
+    }
+
+    #[cold]
+    fn replay(self, out: &mut Out, file: &crate::File) {
         // A report add owns a workbook history entry. Limit the number of
         // entries and their input, including all escaped worksheet text.
         let bounded = self.sheets.len() <= 8
