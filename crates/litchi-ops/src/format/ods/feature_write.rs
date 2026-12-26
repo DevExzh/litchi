@@ -295,7 +295,8 @@ pub(super) fn add(
         Kind::Picture => {
             add_drawing(file, parent, true, props, limits).map_err(|e| placement::spelled(e, props))
         },
-        Kind::Shape => add_drawing(file, parent, false, props, limits),
+        Kind::Shape => add_drawing(file, parent, false, props, limits)
+            .map_err(|e| placement::spelled(e, props)),
         Kind::Cf => add_cf(file, parent, implied, props, limits),
         Kind::DataValidation => add_validation(file, parent, props, limits),
         Kind::Autofilter => add_autofilter(file, parent, props, limits),
@@ -345,15 +346,8 @@ pub(super) fn try_set(
     Ok(Some(match feature.kind {
         Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
-        Kind::Picture | Kind::Shape => {
-            set_drawing(file, sheet, feature, props, limits).map_err(|e| {
-                if feature.kind == Kind::Picture {
-                    placement::spelled(e, props)
-                } else {
-                    e
-                }
-            })?
-        },
+        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)
+            .map_err(|e| placement::spelled(e, props))?,
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
         Kind::DataValidation => set_validation(file, sheet, feature, props, limits)?,
         Kind::Autofilter => set_autofilter(file, sheet, feature, props, limits)?,
@@ -797,7 +791,11 @@ struct Frame([Option<f64>; 4]);
 
 impl Frame {
     fn set(&mut self, axis: usize, key: &'static str, arg: &Arg) -> Result<()> {
-        self.0[axis] = Some(length_cm(key, arg)?);
+        let length = length_cm(key, arg)?;
+        if length.abs() > 10000. || axis >= 2 && length <= 0. {
+            return Err(invalid(key, "invalid drawing length"));
+        }
+        self.0[axis] = Some(length);
         Ok(())
     }
 
@@ -919,6 +917,7 @@ fn add_drawing(
         let prefix = if picture { "Picture" } else { "Shape" };
         spec.name = format!("{prefix} {}", existing.len() + 1);
     }
+    let position_key = position.anchor_key();
     if picture || position.anchor.is_some() {
         if !picture {
             position.frame = frame;
@@ -948,7 +947,7 @@ fn add_drawing(
     let commit = publish(file, limits, |edit| {
         index = edit
             .add_sheet_drawing_at(&name, &spec, resource, &placement)
-            .map_err(native)?;
+            .map_err(|err| placement::refusal(err, position_key))?;
         if !format.is_empty() {
             edit.format_sheet_drawings(
                 &name,
@@ -989,11 +988,14 @@ pub(super) fn drawing_plan(
                 .map_err(|e| placement::spelled(e, props))?;
         }
     } else {
-        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
+        for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)
+            .map_err(|e| placement::spelled(e, props))?
+        {
             let Some(attr) = key.attr() else {
                 return Ok(None);
             };
-            super::drawing::stage(&mut format, original, attr, name, &arg)?;
+            super::drawing::stage(&mut format, original, attr, name, &arg)
+                .map_err(|e| placement::spelled(e, props))?;
         }
     }
     Ok(Some(sf::drawing::Assignment {

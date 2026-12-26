@@ -35,6 +35,18 @@ impl Position {
         }
     }
 
+    pub(super) fn anchor_key(&self) -> &'static str {
+        if self.anchor.is_some() {
+            "anchor"
+        } else if self.cells[0].is_some() {
+            "x"
+        } else if self.cells[1].is_some() {
+            "y"
+        } else {
+            "anchorMode"
+        }
+    }
+
     pub(super) fn add(
         self,
         file: &Ods,
@@ -92,15 +104,29 @@ impl Position {
                 "twocell"
             }
         });
-        if w == 0 || h == 0 {
-            return Err(invalid("width", "a size must be positive"));
-        }
-        if x >= 16384 || y >= 1048576 || (mode == "twocell" && (w >= 16384 - x || h >= 1048576 - y))
+        for (i, (key, at, span, limit)) in [
+            (["x", "width"], x, w, 16384),
+            (["y", "height"], y, h, 1048576),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            return Err(
-                Error::new(Code::OutOfRange, "the picture extends past the worksheet")
-                    .with_property_wire("anchor"),
-            );
+            if span == 0 {
+                return Err(invalid(key[1], "a size must be positive"));
+            }
+            let axis = usize::from(at < limit && self.cells[i + 2].is_some());
+            if at >= limit || mode == "twocell" && span >= limit - at {
+                return Err(
+                    Error::new(Code::OutOfRange, "the drawing extends past the worksheet")
+                        .with_property_wire(
+                            if self.anchor.is_some() && self.cells.iter().all(Option::is_none) {
+                                "anchor"
+                            } else {
+                                key[axis]
+                            },
+                        ),
+                );
+            }
         }
         match mode {
             "absolute" => {
@@ -113,12 +139,22 @@ impl Position {
             },
             "onecell" | "twocell" => {
                 if lengths[0].is_some() || lengths[1].is_some() {
-                    return Err(invalid("x", "a picture's origin is a cell"));
+                    return Err(invalid(
+                        if lengths[0].is_some() { "x" } else { "y" },
+                        "a picture's origin is a cell",
+                    ));
                 }
                 placement.cell = Some((y, x));
                 if mode == "twocell" {
                     if !self.frame.is_empty() {
-                        return Err(invalid("width", "a two-cell anchor needs a size in cells"));
+                        return Err(invalid(
+                            if lengths[2].is_some() {
+                                "width"
+                            } else {
+                                "height"
+                            },
+                            "a two-cell anchor needs a size in cells",
+                        ));
                     }
                     spec.end_cell = Some((y + h, x + w));
                     let [_, _, w, h] = geometry(file, parent.sheet, bounds)?;
@@ -160,7 +196,10 @@ impl Position {
             let [x, y, w, h] = self.cells;
             let (x, y) = (x.unwrap_or(col), y.unwrap_or(row));
             if x >= 16384 || y >= 1048576 {
-                return Err(invalid("x", "the picture extends past the worksheet"));
+                return Err(invalid(
+                    if x >= 16384 { "x" } else { "y" },
+                    "the picture extends past the worksheet",
+                ));
             }
             if self.frame.0[0].is_some() || self.frame.0[1].is_some() {
                 let key = if self.frame.0[0].is_some() { "x" } else { "y" };
@@ -182,14 +221,28 @@ impl Position {
                         h.unwrap_or(end_row.saturating_sub(row)),
                     );
                     if w >= 16384 - x || h >= 1048576 - y {
-                        return Err(invalid("width", "the picture extends past the worksheet"));
+                        let k = if w >= 16384 - x {
+                            if self.cells[2].is_some() {
+                                "width"
+                            } else {
+                                "x"
+                            }
+                        } else if self.cells[3].is_some() {
+                            "height"
+                        } else {
+                            "y"
+                        };
+                        return Err(invalid(k, "the picture extends past the worksheet"));
                     }
                     let end = (y + h, x + w);
                     if end == (end_row, end_col) && destination.is_none() {
                         return Ok(None);
                     }
                     if w == 0 || h == 0 {
-                        return Err(invalid("width", "a size must be positive"));
+                        return Err(invalid(
+                            if w == 0 { "width" } else { "height" },
+                            "a size must be positive",
+                        ));
                     }
                     change.end_cell = Some(Some(end));
                     let [_, _, width, height] = geometry(file, sheet, [x, y, w, h])?;
@@ -201,6 +254,12 @@ impl Position {
         }
         for (i, n) in self.cells.into_iter().enumerate() {
             if let Some(n) = n {
+                if i >= 2 && n == 0 {
+                    return Err(invalid(
+                        if i == 2 { "width" } else { "height" },
+                        "a size must be positive",
+                    ));
+                }
                 self.frame.0[i].get_or_insert(f64::from(n) * [2.258, 0.452][i % 2]);
             }
         }
@@ -223,13 +282,21 @@ pub(super) fn spelled(error: Error, props: &crate::Props<'_>) -> Error {
     if let Some(name) = error.property_wire() {
         let mut geometry = None;
         for (key, _) in props.iter() {
-            let Ok((_, entry)) = super::features::PICTURE_TABLE.resolve(key.as_str()) else {
-                continue;
-            };
-            if entry.spec.name == name {
+            let raw = key.as_str();
+            let canonical = super::features::PICTURE_TABLE
+                .resolve(raw)
+                .ok()
+                .map(|(_, e)| e.spec.name)
+                .or_else(|| {
+                    super::features::SHAPE_TABLE
+                        .resolve(raw)
+                        .ok()
+                        .map(|(_, e)| e.spec.name)
+                });
+            if canonical == Some(name) {
                 return error.with_property_wire(key.as_str().to_owned());
             }
-            if matches!(entry.spec.name, "x" | "y" | "width" | "height") {
+            if matches!(canonical, Some("x" | "y" | "width" | "height")) {
                 geometry = Some(key.as_str());
             }
         }

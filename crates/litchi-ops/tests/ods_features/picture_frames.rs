@@ -363,3 +363,55 @@ fn two_cell_physical_size_tracks_excel_grid() {
         "{xml}"
     );
 }
+use super::Code;
+
+#[test]
+fn invalid_target_and_value_name_the_spelling() {
+    let file = anchored();
+    for (k, v) in [
+        ("Y", "1048576"),
+        ("HEigHT", "0"),
+        ("PaTh", "cid:Pictures/../../bad.png"),
+    ] {
+        let e = file.set(PIC, props! {Key::wire(k)=>v}).unwrap_err();
+        assert_eq!(e.property_wire(), Some(k), "{e}");
+    }
+    let shape = modify(
+        &workbook()
+            .add("/Sheet1", NewNode::wire("shape"))
+            .must()
+            .file,
+        |x| x.replace("draw:name=", r#"draw:transform="skewX(0.3)" draw:name="#),
+    );
+    let covered = workbook()
+        .set("/Sheet1/D3:E3", props! {Key::wire("merge")=>true})
+        .must()
+        .add("/Sheet1", picture().prop(Key::wire("anchor"), "B3:C5"))
+        .must()
+        .file;
+    for (book, path, key, val) in [
+        (&shape, SHAPE, "rot", "45"),
+        (&shape, SHAPE, "WiDtH", "5cm"),
+        (&covered, PIC, "X", "4"),
+    ] {
+        for props in [
+            props! {Key::wire(key)=>val,Key::wire("name")=>"After"},
+            props! {Key::wire("name")=>"After",Key::wire(key)=>val},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(litchi_ops::Props::from_props(props).must());
+            let error = book.apply(&item).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty);
+            assert_eq!(error.property_wire(), Some(key));
+            let commit = book
+                .apply_with(
+                    &item,
+                    &litchi_ops::batch::Options::new()
+                        .unsupported(litchi_ops::batch::Unsupported::Warn),
+                )
+                .must();
+            assert_eq!(prop(commit.file(), path, "name").as_deref(), Some("After"));
+        }
+    }
+}
