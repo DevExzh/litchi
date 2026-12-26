@@ -26,6 +26,7 @@ use crate::sheet::model::{
 #[derive(Default)]
 struct RuleSources {
     to_xlsb: bool,
+    to_xls: bool,
     sheet_pivots: bool,
     #[cfg(feature = "ods")]
     to_ods: bool,
@@ -226,6 +227,7 @@ fn read_workbook(
     }
     let mut rules = audit_extensions(package, target == FileFormat::Xlsb, recorder)?;
     rules.to_xlsb = target == FileFormat::Xlsb;
+    rules.to_xls = target == FileFormat::Xls;
     #[cfg(feature = "ods")]
     {
         rules.to_ods = target == FileFormat::Ods;
@@ -1754,7 +1756,8 @@ fn read_features(
                 Some(DifferentialRef::Inline(inline)) => differential(inline),
                 None => Default::default(),
             };
-            if rules.to_xlsb && omitted {
+            let to_xls = rules.to_xls && !crate::sheet::xls::write::loses_format(&style);
+            if (rules.to_xlsb || to_xls) && omitted {
                 let reason = if style == crate::sheet::model::Dxf::default() {
                     Reason::NotRepresentable
                 } else {

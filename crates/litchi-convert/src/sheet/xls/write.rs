@@ -438,6 +438,25 @@ fn translate_sheet(
             .map(|format| map_conditional(source, format))
             .collect(),
     };
+    for format in &sheet.conditional_formats {
+        if loses_format(&format.style) {
+            let location =
+                format
+                    .ranges
+                    .first()
+                    .map_or(Location::Sheet { sheet: sheet_index }, |range| {
+                        Location::Range {
+                            sheet: sheet_index,
+                            first_row: range.first_row,
+                            last_row: range.last_row,
+                            first_column: range.first_column,
+                            last_column: range.last_column,
+                        }
+                    });
+            let kind = Category::ConditionalFormatting;
+            recorder.degraded(kind, location, Reason::Approximated)?;
+        }
+    }
     for comment in &sheet.comments {
         let author = if comment.author.is_empty() {
             recorder.degraded(
@@ -639,6 +658,19 @@ fn map_validation(validation: &model::Validation) -> leaf::Validation {
         formula1: validation.formula1.clone(),
         formula2: validation.formula2.clone(),
     }
+}
+
+/// Whether [`map_conditional`] leaves a part of the style out: BIFF8 rules
+/// keep a font and a fill, and the source gives no theme to resolve colors
+/// with.
+pub(in crate::sheet) fn loses_format(style: &model::Dxf) -> bool {
+    let theme = |color: &model::Color| matches!(color, model::Color::Theme { .. });
+    style.border.is_some()
+        || style.number_format.is_some()
+        || style.font_color.as_ref().is_some_and(theme)
+        || style.fill.as_ref().is_some_and(|fill| {
+            fill.gradient || fill.pattern != model::Pattern::Solid || theme(&fill.foreground)
+        })
 }
 
 fn map_conditional(

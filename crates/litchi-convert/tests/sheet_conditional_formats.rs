@@ -138,3 +138,110 @@ fn styles_ranks_and_visual_rules_survive_the_binary_format() {
         assert_eq!(kinds(&there), kinds(&source), "{name}");
     }
 }
+
+/// A workbook with one rule per style on its own cell of column A.
+fn authored(rules: Vec<(litchi_xlsx::authoring::CfRule, litchi_xlsx::authoring::Dxf)>) -> Vec<u8> {
+    use litchi_xlsx::authoring as x;
+    let mut sheet = x::Sheet::new("Data");
+    for (row, (rule, style)) in rules.into_iter().enumerate() {
+        let row = u32::try_from(row).unwrap();
+        sheet.conditional_formats.push(x::ConditionalFormat {
+            ranges: vec![x::Range {
+                first_row: row,
+                first_column: 0,
+                last_row: row,
+                last_column: 0,
+            }],
+            rule,
+            style,
+            stop_if_true: false,
+        });
+    }
+    let mut book = x::Workbook::default();
+    book.sheets.push(sheet);
+    x::write(&book, &x::Options::default()).unwrap()
+}
+
+#[test]
+fn what_a_legacy_rule_cannot_format_is_reported() {
+    use litchi_xlsx::authoring as x;
+    let rule = || x::CfRule::Expression(litchi_sheet::formula::text::parse("A1>1").unwrap());
+    let theme = x::Color::Theme { slot: 4, tint: 0 };
+    let kept = x::Dxf {
+        bold: Some(true),
+        font_color: Some(x::Color::Rgb(litchi_core::RGBColor::new(255, 0, 0))),
+        ..x::Dxf::default()
+    };
+    let lost = [
+        x::Dxf {
+            font_color: Some(theme),
+            ..x::Dxf::default()
+        },
+        x::Dxf {
+            border: Some(x::Border {
+                left: x::Line {
+                    style: x::LineStyle::Thin,
+                    color: x::Color::Auto,
+                },
+                ..x::Border::default()
+            }),
+            bold: Some(true),
+            ..x::Dxf::default()
+        },
+        x::Dxf {
+            number_format: Some((164, "0.0".into())),
+            ..x::Dxf::default()
+        },
+    ];
+    let input = authored(vec![(rule(), kept.clone())]);
+    let mut result = to(&input, FileFormat::Xls);
+    assert!(
+        result
+            .report
+            .findings_in(Category::ConditionalFormatting)
+            .next()
+            .is_none()
+    );
+    for style in lost {
+        let input = authored(vec![(rule(), kept.clone()), (rule(), style.clone())]);
+        result = to(&input, FileFormat::Xls);
+        let lines = result
+            .report
+            .findings_in(Category::ConditionalFormatting)
+            .count();
+        assert_eq!(lines, 1, "{style:?}");
+    }
+}
+
+#[test]
+fn a_rule_that_excel_does_not_open_is_left_out_and_reported() {
+    use litchi_xlsx::authoring as x;
+    let parse = |formula| litchi_sheet::formula::text::parse(formula).unwrap();
+    let style = x::Dxf {
+        bold: Some(true),
+        ..x::Dxf::default()
+    };
+    let equal = |formula| x::CfRule::CellIs {
+        operator: x::CompareOp::Equal,
+        formulas: vec![parse(formula)],
+    };
+    let result = to(
+        &authored(vec![
+            (
+                x::CfRule::Expression(parse("SUM(($B$1,$C$1))>0")),
+                style.clone(),
+            ),
+            (equal("SUM(B1:C2 C1:C3)"), style.clone()),
+            (equal("$B$1:$C$1"), style),
+        ]),
+        FileFormat::Xls,
+    );
+    let reported = result.report.findings_in(Category::ConditionalFormatting);
+    assert_eq!(reported.count(), 2);
+    // Excel opens the area because of the parentheses after it.
+    let area = [0x45, 0, 0, 0, 0, 1, 0, 2, 0, 0x15];
+    assert!(result.output.windows(area.len()).any(|bytes| bytes == area));
+    let kept = rules(&to(&result.output, FileFormat::Xlsx).output);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].2, ["$B$1:$C$1"]);
+}
