@@ -53,9 +53,9 @@ use crate::Package;
 use crate::document::TransferRelationship;
 use crate::object::EquationSpan;
 
-const OLE_OBJECT_RELATIONSHIP: &str =
+pub(super) const OLE_OBJECT_RELATIONSHIP: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject";
-const IMAGE_RELATIONSHIP: &str =
+pub(super) const IMAGE_RELATIONSHIP: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 const OLE_OBJECT_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.oleObject";
 /// The first VML shape number Word gives an object (`_x0000_i1025`).
@@ -63,7 +63,7 @@ const FIRST_SHAPE: u32 = 1025;
 /// The object number a new object follows when the document has none.
 const FIRST_OBJECT: u64 = 1_000_000_000;
 
-fn refused(reason: Refusal) -> Error {
+pub(super) fn refused(reason: Refusal) -> Error {
     Error::Refused {
         position: 0,
         reason,
@@ -307,7 +307,7 @@ const MAX_STYLE_DEPTH: usize = 32;
 
 impl Edit<Package> {
     /// The owner of `story`'s objects.
-    fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
+    pub(super) fn owner<'a>(&self, story: Option<StoryTarget<'a>>) -> Result<Owner<'a>> {
         Ok(match story {
             None => Owner::Main,
             Some(target @ StoryTarget::Part(name)) => {
@@ -328,7 +328,7 @@ impl Edit<Package> {
 
     /// Run `edit` on the owner's transaction: the main document's, or a
     /// story's, whose edited content replaces the story's.
-    fn on_owner<T>(
+    pub(super) fn on_owner<T>(
         &mut self,
         owner: &Owner<'_>,
         edit: impl FnOnce(&mut Tree) -> Result<T>,
@@ -428,7 +428,7 @@ impl Edit<Package> {
 
     /// Stage a new part related from the owner part and return its
     /// relationship identifier.
-    fn add_owner_part(
+    pub(super) fn add_owner_part(
         &mut self,
         owner: &Owner<'_>,
         (relationship_type, directory, stem, extension): (&str, &str, &str, &str),
@@ -593,7 +593,7 @@ impl Edit<Package> {
     /// The next free VML shape and OLE object numbers of the document:
     /// every WordprocessingML part is read, so a number a header, a footer
     /// or a note uses is not reused.
-    fn next_object_numbers(&mut self) -> Result<(u32, u64)> {
+    pub(super) fn next_object_numbers(&mut self) -> Result<(u32, u64)> {
         let (mut shape, mut object) = object_numbers(self.inner_mut()?.main_xml());
         let main_name = self
             .package
@@ -607,7 +607,11 @@ impl Edit<Package> {
             .package
             .opc_package()
             .iter_parts()
-            .filter(|part| part.content_type().contains("wordprocessingml"))
+            .filter(|part| {
+                let kind = part.content_type();
+                // An embedded Word document is no part of this one's text.
+                kind.contains("wordprocessingml") && kind.ends_with("+xml")
+            })
             .map(|part| part.partname().as_str().to_owned())
             .filter(|name| *name != main_name)
             .collect();
@@ -871,11 +875,13 @@ impl Edit<Package> {
         )?;
         let markup = super::super::transaction::ObjectMarkup {
             prog_id: content.prog_id(),
+            icon: false,
             shape,
             object,
             object_relationship: &object_relationship,
             preview_relationship: &preview_relationship,
             size_pt: content.size_pt,
+            decimals: 2,
             lowering: content.lowering,
         };
         self.on_owner(&owner, |tree| {
