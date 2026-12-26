@@ -1,5 +1,4 @@
 //! Keep XLSB formatting from splitting a batch of consecutive scalar writes.
-pub(super) mod pivots;
 
 use super::{BatchItem, Code, Error, Out, Props};
 use crate::format::workbook::Label;

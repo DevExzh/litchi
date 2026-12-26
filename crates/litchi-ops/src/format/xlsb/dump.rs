@@ -17,24 +17,19 @@ impl Node<'_> {
         sheet.handle.has_tables()
     }
 
-    pub(crate) fn dump_pivots(&self) -> Option<Vec<litchi_sheet::pivot::Report>> {
+    pub(crate) fn dump_omits_pivots(&self) -> bool {
         use super::node::SheetHandle;
         let Item::Sheet(sheet) = self.item() else {
-            return None;
+            return false;
         };
-        let index = sheet.handle.position().get();
-        let reports = match &sheet.handle {
-            SheetHandle::Source { sheet, .. } if sheet.has_pivot_tables() => sheet.pivot_reports(),
-            SheetHandle::Eager { .. } => {
-                let book = sheet.handle.eager().ok()?;
-                if !book.pivot_views().iter().any(|v| v.sheet_index() == index) {
-                    return None;
-                }
-                book.pivot_reports(index)
-            },
-            _ => return None,
-        };
-        Some(reports.unwrap_or_default())
+        match &sheet.handle {
+            SheetHandle::Source { sheet, .. } => sheet.has_pivot_tables(),
+            SheetHandle::Eager { .. } => sheet.handle.eager().is_ok_and(|book| {
+                book.pivot_views()
+                    .iter()
+                    .any(|v| v.sheet_index() == sheet.handle.position().get())
+            }),
+        }
     }
 
     pub(crate) fn omit_dump_property(
