@@ -1611,6 +1611,11 @@ impl WorksheetHandler {
         decoder: Decoder,
         open: bool,
     ) {
+        if matches!(local, b"named-expression" | b"named-range")
+            && matches!(self.stack.as_slice(), [.., Kind::Table, Kind::Other])
+        {
+            self.print_titles(tag, resolver, decoder);
+        }
         if self.current_sheet.is_none()
             && local == b"database-range"
             && self.stack.len() == 4
