@@ -1929,7 +1929,7 @@ fn set_cf(
     let index = feature.index as usize;
     let commit = publish(file, limits, |edit| {
         if kept && style == current.style {
-            return Ok(());
+            return edit.reconcile_sheet_maps(&name).map_err(native);
         }
         edit.set_sheet_format(&name, index, &format, &style)
             .map_err(native)

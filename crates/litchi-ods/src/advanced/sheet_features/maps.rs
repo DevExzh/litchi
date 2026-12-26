@@ -249,7 +249,8 @@ impl Rules {
 // it and dropping its extension leave identical sheet markup.
 pub(super) fn edited(bytes: Vec<u8>, sheet: &str, max: usize) -> Result<Vec<u8>> {
     let package = Archive::from_bytes(bytes)?;
-    Ok(refresh(&package, &package, max, &|s| s == sheet)?.unwrap_or_else(|| package.into_bytes()))
+    Ok(refresh(&package, &package, max, &|s| s == sheet, None)?
+        .unwrap_or_else(|| package.into_bytes()))
 }
 
 pub(crate) fn refresh(
@@ -257,6 +258,7 @@ pub(crate) fn refresh(
     before: &Archive,
     max: usize,
     removed: &dyn Fn(&str) -> bool,
+    reconcile: Option<&str>,
 ) -> Result<Option<Vec<u8>>> {
     let xml = package.content_xml();
     let old = before.content_xml();
@@ -290,6 +292,12 @@ pub(crate) fn refresh(
     for table in children(&spans, spreadsheet(&spans)?, TABLE, "table") {
         let mut rules = Rules::default();
         let containers = children(&spans, table, CALCEXT, "conditional-formats");
+        if let Some(sheet) = reconcile
+            && (containers.is_empty()
+                || attribute(xml, &spans[table], b"table:name")?.as_deref() != Some(sheet))
+        {
+            continue;
+        }
         if containers.is_empty() {
             let Some(sheet) = attribute(xml, &spans[table], b"table:name")? else {
                 continue;

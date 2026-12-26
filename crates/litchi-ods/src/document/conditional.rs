@@ -13,6 +13,28 @@ impl Edit {
         )
     }
 
+    /// Reconcile contradictory cell maps even when a rule assignment
+    /// matches the value of the Calc rule.
+    ///
+    /// # Errors
+    /// Returns an error if the sheet or its automatic styles cannot be read.
+    pub fn reconcile_sheet_maps(&mut self, sheet: &str) -> super::FamilyResult<()> {
+        let xml = self.package.content_xml();
+        if xml.contains(":map")
+            && xml.contains(":conditional-format")
+            && let Some(bytes) = maps::refresh(
+                &self.package,
+                &self.before.package,
+                self.before.limits.package_bytes,
+                &|_| false,
+                Some(sheet),
+            )?
+        {
+            self.stage_spliced("conditional-format.edit", sheet, bytes)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn project_rules(&mut self) -> CoreResult<()> {
         // Removing a sheet does not change any remaining cell assignments.
         // A rule replacement already projected before releasing named styles.
@@ -49,6 +71,7 @@ impl Edit {
                         )
                 })
             },
+            None,
         )? {
             self.stage_spliced("conditional-format.edit", "cells", bytes)?;
         }

@@ -207,3 +207,37 @@ fn extension_only_rules_warn_once_and_stay_out_of_the_cell_map() {
     assert!(!xml(commit.file()).contains("style:map"));
     assert_eq!(commit.file().dump().must().warnings().len(), 1);
 }
+
+#[test]
+fn calc_display_names_survive_threshold_changes_and_fill_replacement() {
+    let rows = r#"<table:table-row><table:table-cell table:style-name="ce1"/></table:table-row>"#;
+    let styles = r#"<style:style style:name="ce1" style:family="table-cell" style:parent-style-name="Default"><style:map style:condition="cell-content()&gt;22" style:apply-style-name="Litchi_5f_CF_5f_1" style:base-cell-address="S.A1"/></style:style>"#;
+    let ext = r#"<calcext:conditional-formats><calcext:conditional-format calcext:target-range-address="S.A1:S.A1"><calcext:condition calcext:apply-style-name="Litchi_CF_1" calcext:value="&gt;22" calcext:base-cell-address="S.A1"/></calcext:conditional-format></calcext:conditional-formats>"#;
+    let file = input(styles, "", rows, ext, "");
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer
+        .add_file("content.xml", xml(&file).as_bytes())
+        .unwrap();
+    let common=part(&file,"styles.xml").replace("style:name=\"Good\" style:family=\"table-cell\"/>",r##"style:name="Litchi_5f_CF_5f_1" style:display-name="Litchi_CF_1" style:family="table-cell"><style:table-cell-properties xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" fo:background-color="#ffff00"/></style:style>"##);
+    writer.add_file("styles.xml", common.as_bytes()).unwrap();
+    let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
+    assert_eq!(prop(&file, "/S/cf[1]", "fill").as_deref(), Some("#FFFF00"));
+    let equal = file
+        .set("/S/cf[1]", props! {Key::wire("value")=>"22"})
+        .must();
+    assert_eq!(file.to_bytes().must(), equal.to_bytes().must());
+    let next = file
+        .set("/S/cf[1]", props! {Key::wire("value")=>"43"})
+        .must();
+    assert_eq!(part(&next, "styles.xml"), common);
+    assert_eq!(xml(&next).matches("&gt;43").count(), 2);
+    let red = next
+        .set("/S/cf[1]", props! {Key::wire("fill")=>"#FF0000"})
+        .must();
+    assert_eq!(prop(&red, "/S/cf[1]", "fill").as_deref(), Some("#FF0000"));
+    assert!(!xml(&red).contains("Litchi_5f_CF_5f_1"));
+    assert!(!xml(&file.remove("/S/cf[1]").must()).contains("style:map"));
+}
