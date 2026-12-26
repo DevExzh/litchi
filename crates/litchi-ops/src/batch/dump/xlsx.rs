@@ -19,6 +19,7 @@ struct Band {
 }
 
 impl Band {
+    #[cold]
     fn command(self) -> BatchItem<'static> {
         let mut props = Props::with_capacity(1);
         if let Some(w) = self.width {
@@ -300,12 +301,14 @@ impl Sheets {
         self.push(index, what, Some(kind), props);
     }
 
+    #[cold]
     pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
         node.dump_names(&out.items, &mut out.warnings, &mut |index, props| {
             self.add(index, "named ranges", ElementKind::NamedRange, props);
         });
     }
 
+    #[cold]
     pub(super) fn titles(&mut self, node: &crate::format::xlsx::Node<'_>) {
         for (index, value) in node.dump_titles() {
             let Some(layout) = value else {
@@ -372,10 +375,11 @@ impl Sheets {
         create
     }
 
+    #[inline(never)]
     pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
         out.warnings.append(&mut self.warnings);
         let mut names = 0;
-        let mut anchors = std::collections::HashMap::new();
+        let mut cursor = 0;
         let mut order = false;
         let limits = SemanticLimits::default();
         if out.items.len() > limits.max_operations() {
@@ -461,14 +465,7 @@ impl Sheets {
                         .get(Key::wire("merge"))
                         .and_then(crate::PropValue::as_text)
                     {
-                        for area in list.split(',') {
-                            if let Some((anchor, _)) = area.split_once(':') {
-                                anchors.insert(
-                                    format!("/sheet[{index}]/{anchor}"),
-                                    (index, area.to_owned()),
-                                );
-                            }
-                        }
+                        fallback(out, index, list, &mut cursor);
                     } else {
                         self.skipped.insert((index, what));
                     }
@@ -492,18 +489,6 @@ impl Sheets {
                 } else {
                     self.skipped.insert((index, "protection"));
                 }
-            }
-        }
-        if !anchors.is_empty() {
-            for item in &mut out.items {
-                if let (Some(path), Some(props)) = (&item.path, &mut item.props)
-                    && let Some((_, area)) = anchors.remove(path.as_ref())
-                {
-                    props.push(Key::wire("merge"), area);
-                }
-            }
-            for (index, _) in anchors.into_values() {
-                self.skipped.insert((index, "merged ranges"));
             }
         }
         // A name added after a formula can rebind it. Keep the cell runs
@@ -573,6 +558,52 @@ impl Sheets {
     }
 }
 
+/// Both merge anchors and cell assignments are in sheet and row order.
+/// Walk them together without allocating an index of discarded ranges.
+#[cold]
+fn fallback(out: &mut Out, index: usize, list: &str, cursor: &mut usize) {
+    let mut warned = false;
+    'area: for area in list.split(',') {
+        let Some(at) = area
+            .split_once(':')
+            .and_then(|(a, _)| litchi_sheet::Cell::from_a1(a).ok())
+        else {
+            continue;
+        };
+        while let Some(item) = out.items.get_mut(*cursor) {
+            let Some((sheet, cell)) = (|| {
+                let (sheet, cell) = item
+                    .path
+                    .as_deref()?
+                    .strip_prefix("/sheet[")?
+                    .split_once("]/")?;
+                Some((
+                    sheet.parse::<usize>().ok()?,
+                    litchi_sheet::Cell::from_a1(cell).ok()?,
+                ))
+            })() else {
+                *cursor += 1;
+                continue;
+            };
+            if (sheet, cell) > (index, at) {
+                break;
+            }
+
+            *cursor += 1;
+            if (sheet, cell) == (index, at)
+                && let Some(props) = &mut item.props
+            {
+                props.push(Key::wire("merge"), area.to_owned());
+                continue 'area;
+            }
+        }
+        if !warned {
+            out.skip_sheet_format(index, &format!("XLSX merged ranges starting at {area}"));
+            warned = true;
+        }
+    }
+}
+
 /// Extend the last row command in place, even across cell assignments.
 /// Each command expands into one staged dimension assignment per row.
 #[derive(Default)]
@@ -624,4 +655,28 @@ fn pending_layout_keeps_only_the_target_and_assignments() {
         Props::new().with(Key::wire("orientation"), "landscape"),
     );
     assert!(size_of_val(&sheets.items[0]) < size_of::<BatchItem<'_>>() / 4);
+}
+
+#[cfg(test)]
+#[test]
+fn merge_fallback_keeps_stored_anchors_and_names_the_first_empty_one() {
+    let mut out = Out::new(super::FileFormat::Xlsx);
+    out.items.resize_with(
+        SemanticLimits::default().max_operations() - 2,
+        BatchItem::default,
+    );
+    out.set("/sheet[1]/B1", Props::new().with(Key::wire("value"), 1));
+    out.set("/sheet[1]/B3", Props::new().with(Key::wire("value"), 2));
+    let mut layout = Sheets::default();
+    layout.set(
+        1,
+        "merged ranges",
+        Props::new().with(Key::wire("merge"), "B1:C1,D2:E2,B3:C3"),
+    );
+    layout.finish(&mut out, 1);
+    for i in out.items.iter().rev().take(2) {
+        assert!(i.props.as_ref().unwrap().get(Key::wire("merge")).is_some());
+    }
+    assert_eq!(out.warnings.len(), 1);
+    assert!(out.warnings[0].message().contains("D2:E2"));
 }

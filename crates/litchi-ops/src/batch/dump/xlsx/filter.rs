@@ -2,6 +2,7 @@
 use crate::{Key, Props};
 use litchi_xlsx::auto_filter::{Column, Definition, DynamicType, Item, Operator, Payload};
 
+#[cold]
 pub(super) fn criteria(filter: &Definition, skipped: &mut bool) -> Props<'static> {
     let mut props = Props::new();
     let Some(range) = filter.reference() else {

@@ -190,12 +190,24 @@ pub(crate) fn external(formula: &str) -> bool {
         return false;
     }
     let Ok(expr) = text::parse(formula) else {
-        return formula.split('"').step_by(2).any(|s| {
-            s.split('[').skip(1).any(|tail| {
-                tail.split_once(']')
-                    .is_some_and(|(id, rest)| id.parse::<u32>().is_ok() && rest.contains('!'))
-            })
-        });
+        // Even malformed formulas can contain link indexes. Ignore
+        // bracketed literals and ordinary structured table references.
+        let mut quoted = false;
+        for (i, b) in formula.bytes().enumerate() {
+            if b == b'"' {
+                quoted = !quoted;
+            }
+            if !quoted
+                && b == b'['
+                && let Some((id, tail)) = formula[i + 1..].split_once(']')
+                && !id.is_empty()
+                && id.bytes().all(|c| c.is_ascii_digit())
+                && tail.contains('!')
+            {
+                return true;
+            }
+        }
+        return false;
     };
     let mut external = false;
     expr.walk(&mut |node| {
