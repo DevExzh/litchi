@@ -490,7 +490,14 @@ impl Writer<'_, '_, '_> {
     fn write(&mut self, masters: &[MasterMap]) -> Result<()> {
         let deck = self.deck;
         for (index, slide) in deck.slides.iter().enumerate() {
-            let number = self.builder.add_slide().map_err(write_error)?;
+            // Only a lack of drawing identifiers refuses a slide.
+            let number = self.builder.add_slide().map_err(|_full| {
+                let reason = "a PPT presentation holds at most 4094 slides and layouts";
+                Error::write(
+                    FileFormat::Ppt,
+                    litchi_ppt::Error::ResourceLimit(reason.into()),
+                )
+            })?;
             let chosen = masters.get(slide.master);
             let selected = chosen.map_or(0, |m| {
                 slide
@@ -1964,6 +1971,20 @@ mod tests {
     use super::*;
     use crate::{LeafError, OnLoss, Options};
     use litchi_pptx::authoring::Slide;
+
+    #[test]
+    fn a_deck_with_too_many_slides_is_refused_with_the_reason() {
+        let deck = |slides| Deck {
+            slides: vec![Slide::new(Vec::new()); slides],
+            ..Deck::default()
+        };
+        let options = Options::default();
+        let full = write(&deck(4_094), &mut Recorder::new(&options)).unwrap();
+        assert_eq!(full.presentation().unwrap().slide_count(), 4_094);
+        let error = write(&deck(4_095), &mut Recorder::new(&options)).unwrap_err();
+        let reason = std::error::Error::source(&error).unwrap().to_string();
+        assert!(reason.contains("at most 4094 slides"), "{reason}");
+    }
 
     #[test]
     fn bad_shapes_are_refused_before_equation_losses_in_both_modes() {
