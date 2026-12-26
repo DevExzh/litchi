@@ -189,8 +189,8 @@ fn assert_one_native_publication(source: &[u8], target: &[u8]) {
     );
     assert_eq!(
         user_edit_predecessor(target),
-        source_head,
-        "the aggregate publication must link directly to the source head"
+        0,
+        "the aggregate publication must start a new chain"
     );
 }
 

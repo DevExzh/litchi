@@ -538,7 +538,12 @@ impl Transaction {
         for owned_group in reordered {
             children.extend(owned_group);
         }
-        candidate.children[list_index].children = children;
+        if children.is_empty() {
+            // `PowerPoint` refuses a presentation with an empty slide list.
+            candidate.children.remove(list_index);
+        } else {
+            candidate.children[list_index].children = children;
+        }
         self.publish_candidate(candidate)?;
         self.changes.push(Change::SlideRemoved {
             position,
