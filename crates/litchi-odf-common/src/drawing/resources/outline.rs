@@ -270,12 +270,14 @@ impl Outline {
 pub struct Required {
     presets: u16,
     additions: Vec<area::Fill>,
+    flat: bool,
     retired: [std::collections::HashSet<String>; 3],
 }
 
 impl Required {
     /// Publish a new fill and retire only names the edit replaced.
-    pub fn area(&mut self, fill: Option<&area::Fill>, old: &[(Attr, String)]) {
+    pub fn area(&mut self, fill: Option<&area::Fill>, old: &[(Attr, String)], flat: bool) {
+        self.flat = flat;
         self.additions.extend(fill.cloned());
         for (attr, name) in old {
             if let Some(i) = area::REFERENCES.iter().position(|key| key == attr) {
@@ -368,8 +370,8 @@ impl Required {
         if retire {
             let content = XmlSourcePart::load(&source, "content.xml")?;
             let text = std::str::from_utf8(content.bytes()).map_err(|_| refused())?;
-            if area::retain_referenced(text, &mut self.retired).is_some()
-                && area::retain_referenced(xml, &mut self.retired).is_some()
+            if area::retain_referenced(text, &mut self.retired, false).is_some()
+                && area::retain_referenced(xml, &mut self.retired, self.flat).is_some()
             {
                 for (key, names) in area::REFERENCES.into_iter().zip(self.retired) {
                     for name in names {

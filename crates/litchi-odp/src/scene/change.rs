@@ -152,6 +152,7 @@ pub enum Change {
     #[doc(hidden)]
     AreaFill {
         fill: Option<Box<litchi_odf_common::drawing::resources::area::Fill>>,
+        flat: bool,
         old: Vec<(GraphicAttribute, String)>,
         picture: Option<PictureSource>,
     },

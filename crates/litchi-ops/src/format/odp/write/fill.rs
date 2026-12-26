@@ -200,6 +200,7 @@ impl<'a> Paint<'a> {
             values.area = Some(Box::new(Change::AreaFill {
                 fill: fill.map(Box::new),
                 old: retired,
+                flat: file.is_flat(),
                 picture: self.picture,
             }));
         }

@@ -352,10 +352,26 @@ fn decode(kind: usize, fields: &[Option<String>]) -> Option<Fill> {
 pub(super) fn retain_referenced(
     xml: &str,
     candidates: &mut [std::collections::HashSet<String>; 3],
+    skip_automatic: bool,
 ) -> Option<()> {
     let mut reader = ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
     loop {
         match reader.read_resolved_event().ok()?.1 {
+            // Flat packages project the same automatic styles into both
+            // parts. Only the edited content.xml copy will be merged back.
+            Event::Start(tag)
+                if skip_automatic && tag.local_name().as_ref() == b"automatic-styles" =>
+            {
+                let mut depth = 1;
+                while depth > 0 {
+                    match reader.read_event().ok()? {
+                        Event::Start(_) => depth += 1,
+                        Event::End(_) => depth -= 1,
+                        Event::Eof => return None,
+                        _ => {},
+                    }
+                }
+            },
             Event::Start(tag) | Event::Empty(tag) => {
                 for attr in tag.attributes() {
                     let attr = attr.ok()?;
