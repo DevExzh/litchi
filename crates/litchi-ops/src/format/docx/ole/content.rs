@@ -150,6 +150,12 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
             prog_id: PACKAGE,
         });
     }
+    if !readable(&bytes, compound) {
+        return Err(
+            invalid("the file to embed is damaged: its directory cannot be read")
+                .with_property_wire("src"),
+        );
+    }
     let content_type = hints
         .content_type
         .as_deref()
@@ -176,6 +182,19 @@ fn store(source: &str, bytes: Vec<u8>, hints: &Hints) -> Result<Content> {
         content,
         prog_id: office.map_or(PACKAGE, |office| office.1),
     })
+}
+
+/// Whether the directory of an Office file can be read. Word shows only the
+/// picture of an object whose file it cannot open.
+fn readable(bytes: &[u8], compound: bool) -> bool {
+    if compound {
+        return litchi_cfb::OleFile::open_slice(bytes, Default::default()).is_ok();
+    }
+    let probe = litchi_opc::probe_package_catalog_from_reader(
+        &mut std::io::Cursor::new(bytes),
+        Default::default(),
+    );
+    !matches!(probe, Err(litchi_opc::OpcError::ZipError(_)))
 }
 
 /// The compound file in which Windows packages the file `name`.

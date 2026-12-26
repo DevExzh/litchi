@@ -534,7 +534,8 @@ Add an `ole` to a paragraph, or to `/body` for a paragraph of its own. `src`
 is the path of a file or a base64 `data:` URI. The program that opens it
 follows from the file, or from `progId`. Word, Excel and
 PowerPoint files open in Office. Any other file becomes a package, which
-Windows opens with the program for that type of file.
+Windows opens with the program for that type of file. An Office file that is
+damaged at its start or end is refused.
 
 ```rust
 use litchi::{props, ElementKind, Key};

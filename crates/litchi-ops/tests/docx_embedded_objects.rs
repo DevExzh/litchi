@@ -9,9 +9,27 @@ use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props};
 
 const SHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const OBJECT: &str = "application/vnd.openxmlformats-officedocument.oleObject";
+
 /// What stands for a workbook: a package is stored as it is.
-const WORKBOOK: &[u8] = b"PK\x03\x04 the bytes of a workbook";
-const COMPOUND: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the bytes of a compound file";
+fn workbook() -> Vec<u8> {
+    package("xl/workbook.xml")
+}
+
+fn package(part: &str) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.start_file(part, options).unwrap();
+    writer.write_all(b"<x/>").unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+fn compound() -> Vec<u8> {
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_stream(&["Workbook"], &[1; 5000]).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    out.into_inner()
+}
 
 /// A document whose edits replace it.
 struct Document(File);
@@ -108,7 +126,7 @@ fn embedded(file: &Document) -> Vec<String> {
 #[test]
 fn a_workbook_is_added_to_the_body_and_reads_back() {
     let mut file = blank();
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let path = file
         .add(
             "/body",
@@ -121,7 +139,7 @@ fn a_workbook_is_added_to_the_body_and_reads_back() {
         ("display", "icon"),
         ("progId", "Excel.Sheet.12"),
         ("contentType", SHEET),
-        ("fileSize", "28"),
+        ("fileSize", &*workbook().len().to_string()),
         ("width", "5cm"),
         ("height", "2cm"),
     ];
@@ -144,7 +162,7 @@ fn a_workbook_is_added_to_the_body_and_reads_back() {
         .into_iter()
         .find(|(name, _)| name.ends_with("Worksheet.xlsx"))
         .unwrap();
-    assert_eq!(stored.1, WORKBOOK);
+    assert_eq!(stored.1, workbook());
 }
 
 #[test]
@@ -152,7 +170,8 @@ fn an_object_goes_beside_the_runs_of_a_paragraph() {
     let mut file = blank();
     file.add(
         "/body/p[1]",
-        object(&[("src", &data("application/msword", COMPOUND))]).at(litchi_ops::Placement::Start),
+        object(&[("src", &data("application/msword", &compound()))])
+            .at(litchi_ops::Placement::Start),
     )
     .unwrap();
     let path = "/body/p[1]/ole[1]";
@@ -211,7 +230,7 @@ fn another_file_is_packaged_with_its_name() {
 #[test]
 fn the_size_the_program_and_the_file_change() {
     let mut file = blank();
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let path = file.add("/body", object(&[("src", &source)])).unwrap();
     let before = file.0.to_bytes().unwrap();
     // What `get` reports changes nothing, and neither does the same file.
@@ -237,7 +256,7 @@ fn the_size_the_program_and_the_file_change() {
     // goes.
     let document = data(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        b"PK\x03\x04 a document",
+        &package("word/document.xml"),
     );
     file.set(&path, &[("src", &document)]).unwrap();
     assert_eq!(
@@ -262,7 +281,7 @@ fn the_size_the_program_and_the_file_change() {
 fn a_removed_object_leaves_no_part() {
     let mut file = blank();
     let empty = parts(&file);
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     for _ in 0..3 {
         file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
     }
@@ -296,7 +315,7 @@ fn an_object_of_a_header_has_the_parts_of_the_header() {
     let mut file = blank();
     file.add("/", element("header", &[("text", "Top")]))
         .unwrap();
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let path = file
         .add("/header[1]/p[1]", object(&[("src", &source)]))
         .unwrap();
@@ -322,7 +341,7 @@ fn an_object_of_a_header_has_the_parts_of_the_header() {
 #[test]
 fn the_caller_can_say_what_the_file_is() {
     let mut file = blank();
-    let source = data("application/octet-stream", COMPOUND);
+    let source = data("application/octet-stream", &compound());
     let path = file
         .add(
             "/body",
@@ -344,12 +363,12 @@ fn the_caller_can_say_what_the_file_is() {
         .into_iter()
         .find(|(name, _)| name.ends_with(".xls"))
         .unwrap();
-    assert_eq!(stored.1, COMPOUND);
+    assert_eq!(stored.1, compound());
 }
 
 #[test]
 fn values_that_make_no_object_are_refused_by_name() {
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let text = data(SHEET, b"not a workbook");
     let cases: [(&[(&str, &str)], Code, &str); 10] = [
         (
@@ -443,7 +462,7 @@ fn with_markup(file: &Document, change: impl Fn(&str) -> String) -> Document {
 #[test]
 fn what_an_object_cannot_take_is_left_out_with_a_warning() {
     use litchi_ops::batch::{Options, Unsupported};
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let mut file = blank();
     let path = file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
     let linked = with_markup(&file, |xml| {
@@ -489,7 +508,7 @@ fn what_an_object_cannot_take_is_left_out_with_a_warning() {
 /// An object in a compatibility branch has a second form that would stay.
 #[test]
 fn an_object_with_a_fallback_is_not_changed() {
-    let source = data(SHEET, WORKBOOK);
+    let source = data(SHEET, &workbook());
     let mut file = blank();
     let path = file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
     let file = with_markup(&file, |xml| {
@@ -507,4 +526,36 @@ fn an_object_with_a_fallback_is_not_changed() {
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
     let error = file.0.remove(&path).unwrap_err();
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+}
+
+/// Word shows only the picture of an object whose file it cannot open.
+#[test]
+fn a_damaged_file_is_refused() {
+    const DOCUMENT: &str = "application/msword";
+    let mut header = compound();
+    header.truncate(8);
+    header.resize(4096, 0);
+    let whole = workbook();
+    for (media_type, bytes) in [
+        (SHEET, &b"PK\x03\x04junk"[..]),
+        (SHEET, &whole[..whole.len() - 30]),
+        (DOCUMENT, &header),
+        (OBJECT, &header),
+    ] {
+        let mut file = blank();
+        let source = data(media_type, bytes);
+        let error = file
+            .add("/body", object(&[("src", &source)]))
+            .expect_err(media_type);
+        assert_eq!(error.code(), Code::InvalidValue);
+        assert!(error.message().contains("damaged"), "{error}");
+        let path = file
+            .add("/body", object(&[("src", &data(SHEET, &whole))]))
+            .unwrap();
+        assert!(file.set(&path, &[("src", &source)]).is_err());
+    }
+    // Windows stores every other file as it is, whatever its first bytes say.
+    let mut file = blank();
+    let source = data("application/zip", b"PK\x03\x04junk");
+    file.add("/body", object(&[("src", &source)])).unwrap();
 }
