@@ -424,3 +424,42 @@ fn omitted_drawings_warn_once_for_each_kind() {
         );
     }
 }
+
+#[test]
+fn differential_appearance_loss_is_reported_once_per_sheet() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData/>
+    <conditionalFormatting sqref="A1:A4">
+    <cfRule type="expression" priority="1" dxfId="0"><formula>A1=1</formula></cfRule>
+    <cfRule type="expression" priority="2" dxfId="0"><formula>A1=2</formula></cfRule>
+    </conditionalFormatting></worksheet>"#
+    );
+    for (style, warnings) in [
+        (r#"<font><b/><color theme="4" tint="0.3"/></font>"#, 1),
+        (r#"<font><b/><color rgb="FF448822" tint="0.3"/></font>"#, 1),
+        (
+            r#"<fill><patternFill patternType="darkGrid"><fgColor rgb="FF448822"/><bgColor rgb="FF442288"/></patternFill></fill>"#,
+            1,
+        ),
+        (
+            r#"<font><b/></font><fill><patternFill><bgColor indexed="22"/></patternFill></fill>"#,
+            1,
+        ),
+        (
+            r#"<font><b/></font><fill><patternFill><bgColor rgb="FF22FF22"/></patternFill></fill>"#,
+            0,
+        ),
+    ] {
+        let dxfs = format!(r#"<dxfs count="1"><dxf>{style}</dxf></dxfs>"#);
+        let source = open_bytes_owner(package_with_parts(false, &xml, "", &dxfs), false);
+        let dump = source.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.message().contains("conditional formatting"))
+                .count(),
+            warnings,
+            "{style}"
+        );
+    }
+}

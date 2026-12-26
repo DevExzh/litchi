@@ -133,9 +133,30 @@ impl DifferentialStyle {
     ///
     /// Returns an error for malformed component markup.
     pub fn read(value: &Differential) -> Result<Self> {
+        Self::project(value).map(|(style, _)| style)
+    }
+
+    /// Read a differential style and report whether the writer can
+    /// reproduce its font and fill without dropping appearance details.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed component markup.
+    pub fn project(value: &Differential) -> Result<(Self, bool)> {
+        let mut complete = true;
         let mut style = Self::default();
         if let Some(font) = &value.font {
             read_components(font.raw_xml(), |name, attributes| {
+                complete &= match name {
+                    b"font" => true,
+                    b"color" => attributes.plain_rgb(),
+                    b"b" | b"i" | b"strike" | b"name" | b"sz" => true,
+                    b"u" => matches!(
+                        attributes.value("val").as_deref(),
+                        None | Some("single" | "double")
+                    ),
+                    _ => false,
+                };
                 let flag = || attributes.value("val").is_none_or(|value| truthy(&value));
                 match name {
                     b"b" => style.bold = Some(flag()),
@@ -159,13 +180,27 @@ impl DifferentialStyle {
             let mut foreground = None;
             let mut background = None;
             read_components(fill.raw_xml(), |name, attributes| match name {
-                b"fgColor" => foreground = attributes.rgb(),
-                b"bgColor" => background = attributes.rgb(),
-                _ => {},
+                b"fill" => {},
+                b"patternFill" => {
+                    complete &= matches!(
+                        attributes.value("patternType").as_deref(),
+                        None | Some("solid")
+                    )
+                },
+                b"fgColor" | b"bgColor" => {
+                    complete &= attributes.plain_rgb();
+                    if name == b"fgColor" {
+                        foreground = attributes.rgb();
+                    } else {
+                        background = attributes.rgb();
+                    }
+                },
+                _ => complete = false,
             })?;
+            complete &= foreground.is_none() || background.is_none() || foreground == background;
             style.fill = background.or(foreground);
         }
-        Ok(style)
+        Ok((style, complete))
     }
 
     fn to_xml(&self) -> Result<String> {
@@ -258,6 +293,14 @@ impl Attributes<'_> {
                     })
                     .flatten()
             })
+    }
+
+    fn plain_rgb(&self) -> bool {
+        self.rgb().is_some()
+            && self
+                .0
+                .attributes()
+                .all(|attr| attr.is_ok_and(|a| a.key.local_name().as_ref() == b"rgb"))
     }
 
     fn rgb(&self) -> Option<Rgb> {

@@ -89,9 +89,11 @@ impl Node<'_> {
                             || style.number_format.is_some()
                             || style.protection.is_some()
                             || !style.extensions.is_empty();
-                        let dxf = DifferentialStyle::read(style).ok();
-                        skip |= dxf.as_ref().is_none_or(DifferentialStyle::is_empty);
-                        dxf
+                        let dxf = DifferentialStyle::project(style).ok();
+                        skip |= dxf
+                            .as_ref()
+                            .is_none_or(|(style, complete)| !complete || style.is_empty());
+                        dxf.map(|(style, _)| style)
                     },
                     Some(_) => {
                         skip = true;
