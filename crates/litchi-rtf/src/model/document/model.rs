@@ -473,10 +473,14 @@ impl<'a> Tree<'a> {
     /// phase source-free is important for compressed RTF: the retained source
     /// must remain the original LZFu/MELA frame while the decompressed bytes
     /// remain a temporary parser input.
-    fn parse_transport(
+    ///
+    /// `base` gives the fonts and styles that the source refers to and does
+    /// not declare.
+    pub(crate) fn parse_transport(
         bytes: &[u8],
         options: OpenOptions,
         visitor: Option<&mut SourceVisitor<'_>>,
+        base: Option<&Tree<'static>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
@@ -526,6 +530,7 @@ impl<'a> Tree<'a> {
             options,
             retain_ordinary_body_source_span,
             visitor,
+            base,
         )?;
         if matches!(input_str, Cow::Owned(_)) {
             // The lexer saw the one-scalar-per-byte view; report offsets into
@@ -548,7 +553,7 @@ impl<'a> Tree<'a> {
         options: OpenOptions,
         visitor: Option<&mut SourceVisitor<'_>>,
     ) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(bytes, options, visitor)?;
+        let mut document = Self::parse_transport(bytes, options, visitor, None)?;
         let mut source = Vec::new();
         source
             .try_reserve(bytes.len())
@@ -564,7 +569,7 @@ impl<'a> Tree<'a> {
     /// Parse an owned transport allocation and move that exact allocation into
     /// the retained source after the detached model has been built.
     fn parse_internal_owned(bytes: Vec<u8>, options: OpenOptions) -> crate::Result<Tree<'static>> {
-        let mut document = Self::parse_transport(&bytes, options, None)?;
+        let mut document = Self::parse_transport(&bytes, options, None, None)?;
         document.preserved_source = Some(bytes);
         Ok(document)
     }
@@ -611,6 +616,7 @@ impl<'a> Tree<'a> {
         options: OpenOptions,
         retain_ordinary_body_source_span: bool,
         visitor: Option<&mut SourceVisitor<'_>>,
+        base: Option<&Tree<'static>>,
     ) -> crate::Result<Tree<'static>> {
         let limits = options.source_limits_value();
         // Create arena for temporary allocations during parsing
@@ -635,6 +641,7 @@ impl<'a> Tree<'a> {
             limits,
             &lexer_report,
             retain_ordinary_body_source_span,
+            base,
             &mut |_| {},
         )?;
         if let Some(visit) = visitor {
@@ -694,6 +701,7 @@ impl<'a> Tree<'a> {
         limits: SourceLimits,
         lexer_report: &crate::leniency::ToleranceReport,
         retain_ordinary_body_source_span: bool,
+        base: Option<&Tree<'static>>,
         observe: &mut dyn FnMut(usize),
     ) -> crate::Result<Tree<'static>> {
         let mut uninterpretable = Vec::new();
@@ -701,7 +709,8 @@ impl<'a> Tree<'a> {
             let attempt = Bump::new();
             let parser = Parser::new_with_source(tokens, token_spans, input, &attempt, limits)
                 .with_tolerance_report(lexer_report.clone())
-                .with_uninterpretable_groups(uninterpretable.clone());
+                .with_uninterpretable_groups(uninterpretable.clone())
+                .with_base(base);
             let mut retainable = None;
             let parsed = parser.parse_reporting_failure(&mut retainable);
             observe(attempt.allocated_bytes());
@@ -6696,6 +6705,7 @@ mod retry_tests {
             limits,
             &report,
             false,
+            None,
             &mut |bytes| sizes.push(bytes),
         );
         (result, sizes)

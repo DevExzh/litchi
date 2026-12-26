@@ -6,7 +6,7 @@
 
 use litchi_core::Position;
 
-use super::node::{Item, Node};
+use super::node::{Item, Node, Steps};
 use super::spec::{Kind, SPEC};
 use super::stories;
 use crate::Result;
@@ -24,7 +24,8 @@ enum State<'f> {
     },
     Paragraph {
         doc: &'f super::Rtf,
-        position: Position,
+        /// The path of the paragraph.
+        steps: Steps,
         /// Where the paragraph's inline objects may be anchored: its text and
         /// the position of its terminating mark.
         anchors: std::ops::Range<usize>,
@@ -71,28 +72,26 @@ impl<'f> Children<'f> {
 
     /// The children of `parent` whose kinds are in `filter`.
     pub(super) fn filtered(parent: &Node<'f>, filter: Option<KindSet<Kind>>) -> Self {
-        let state = match (
-            parent.kind,
-            parent.paragraph_position(),
-            parent.body_paragraph(),
-        ) {
-            (Kind::Body, _, _) => State::Body {
+        // The runs of a header or footer are in the document of that story.
+        let paragraph = parent.body_paragraph().map(|p| (parent.doc, p));
+        let state = match parent.kind {
+            Kind::Body => State::Body {
                 doc: parent.doc,
                 paragraphs: None,
             },
-            (Kind::Paragraph, Some(position), Some(paragraph)) => {
-                let range = paragraph.text_range();
-                State::Paragraph {
-                    doc: parent.doc,
-                    position,
-                    anchors: range.start..range.end.saturating_add(1),
-                    runs: paragraph.runs(),
-                    tabs: paragraph.format().tab_stops(),
-                }
+            Kind::Paragraph => match paragraph.or_else(|| parent.story_paragraph()) {
+                Some((doc, paragraph)) => {
+                    let range = paragraph.text_range();
+                    State::Paragraph {
+                        doc,
+                        steps: parent.steps,
+                        anchors: range.start..range.end.saturating_add(1),
+                        runs: paragraph.runs(),
+                        tabs: paragraph.format().tab_stops(),
+                    }
+                },
+                None => State::None,
             },
-            // Header/footer paragraphs expose text only; runs, links and
-            // pictures are main-story axes.
-            (Kind::Paragraph, _, _) => State::None,
             _ => State::Other(*parent),
         };
         Self {
@@ -157,26 +156,22 @@ impl<'f> Children<'f> {
             },
             (
                 State::Paragraph {
-                    doc,
-                    position: paragraph,
-                    runs,
-                    ..
+                    doc, steps, runs, ..
                 },
                 Kind::Run,
             ) => {
-                let (doc, paragraph) = (*doc, *paragraph);
-                return Some(Node::run(doc, paragraph, position, runs.next()?));
+                let item = Item::Run(runs.next()?);
+                return Some(Node::under(doc, steps, kind, item, position));
             },
             (
                 State::Paragraph {
                     doc,
-                    position: paragraph,
+                    steps,
                     anchors,
                     ..
                 },
                 Kind::Hyperlink | Kind::Picture,
             ) => {
-                let (doc, paragraph) = (*doc, *paragraph);
                 let range = anchors.start..=anchors.end.saturating_sub(1);
                 let package = &doc.0.package;
                 let item = if kind == Kind::Hyperlink {
@@ -194,22 +189,18 @@ impl<'f> Children<'f> {
                         value: package.pictures().get(index)?,
                     }
                 };
-                return Some(Node::paragraph_child(doc, paragraph, kind, item, position));
+                return Some(Node::under(doc, steps, kind, item, position));
             },
             (
                 State::Paragraph {
-                    doc,
-                    position: paragraph,
-                    tabs,
-                    ..
+                    doc, steps, tabs, ..
                 },
                 Kind::Tab,
             ) => {
-                let (doc, paragraph) = (*doc, *paragraph);
                 let stop = *tabs.get(self.ordinal)?;
-                return Some(Node::paragraph_child(
+                return Some(Node::under(
                     doc,
-                    paragraph,
+                    steps,
                     Kind::Tab,
                     Item::Tab {
                         index: self.ordinal,

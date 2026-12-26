@@ -2,6 +2,7 @@
 //! data delimiters need separate text assignments.
 
 pub(super) mod objects;
+pub(super) mod stories;
 
 use super::{Code, ElementKind, Error, FileFormat, Out, Props};
 use crate::{Key, format::rtf::Node, transaction::SemanticLimits};
