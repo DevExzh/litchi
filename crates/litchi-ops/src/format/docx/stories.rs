@@ -13,6 +13,7 @@ use quick_xml::events::Event;
 use super::{Docx, DocxOwner, write::Commit};
 use crate::{Code, Error, Props, Result};
 
+mod admission;
 mod capture;
 pub(crate) use capture::{Stories, losses};
 
@@ -148,137 +149,10 @@ impl Docx {
             result?;
             &remapped
         };
-        let mut names = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        let mut blocks = Vec::new();
-        let mut section = None;
-        let mut bytes = 0;
-        let mut parts = 0;
-        for (key, value) in props.iter() {
-            let key = key.as_str();
-            let value = value.as_text().ok_or_else(invalid)?;
-            bytes += key.len() + value.len();
-            if bytes > LIMIT || !seen.insert(key) {
-                return Err(invalid());
-            }
-            let (kind, id) = key.split_once('/').unwrap_or((key, ""));
-            parts += usize::from(!matches!(
-                kind,
-                "block" | "section" | "image" | "ole" | "package" | "link"
-            ));
-            if parts > MAX_PARTS {
-                return Err(invalid());
-            }
-            match kind {
-                "block" | "section" => {
-                    if !value.starts_with('<') || value.starts_with("<?") {
-                        return Err(invalid());
-                    }
-                    let tag = root(value)?;
-                    if key == "section" && tag == "sectPr" {
-                        section = Some(value);
-                    } else if kind == "block" && block_root(&tag) {
-                        let index = id
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|n| n.checked_sub(1))
-                            .filter(|&i| {
-                                i < props.len()
-                                    + crate::transaction::SemanticLimits::default().max_operations()
-                            })
-                            .ok_or_else(|| invalid().with_property_wire(key))?;
-                        if index >= blocks.len() {
-                            blocks.resize(index + 1, None);
-                        }
-                        if blocks[index].replace((key, value)).is_some() {
-                            return Err(invalid().with_property_wire(key));
-                        }
-                    } else {
-                        return Err(invalid());
-                    }
-                },
-                "media" | "embeddings" => {
-                    let (n, ext) = id.split_once('.').ok_or_else(invalid)?;
-                    let (ct, value) = if kind == "media" {
-                        (image_type(ext).ok_or_else(invalid)?, value)
-                    } else {
-                        let (ct, data) = value
-                            .strip_prefix("data:")
-                            .and_then(|s| s.split_once(";base64,"))
-                            .ok_or_else(invalid)?;
-                        if !ObjectContent::accepts_content_type(ct)
-                            || !ObjectContent::accepts_extension(ext)
-                        {
-                            return Err(invalid());
-                        }
-                        (ct, data)
-                    };
-                    let _: u32 = n.parse().map_err(|_| invalid())?;
-                    let data = STANDARD.decode(value).map_err(|_| invalid())?;
-                    opc.try_add_part(Box::new(BlobPart::new(part(key)?, ct.to_owned(), data)))?;
-                },
-                "image" | "ole" | "package" | "link" => {},
-                _ => {
-                    let &(_, expected, ct, rt) =
-                        PARTS.iter().find(|p| p.0 == kind).ok_or_else(invalid)?;
-                    if root(value)? != expected {
-                        return Err(invalid());
-                    }
-                    let target = if kind == expected {
-                        format!("{kind}.xml")
-                    } else {
-                        format!("{kind}{}.xml", names.len() + 1)
-                    };
-                    let name = part(&target)?;
-                    opc.try_add_owned_xml_part_bytes(
-                        name.clone(),
-                        ct.to_owned(),
-                        Arc::new(value.as_bytes().to_vec()),
-                    )?;
-                    relate(opc, &document, rt, &target, id)?;
-                    names.push((id, name));
-                },
-            }
-        }
-        for (key, value) in props.iter() {
-            let Some((kind, edge)) = key.as_str().split_once('/') else {
-                continue;
-            };
-            let (relationship, prefix) = match kind {
-                "link" => (rt::HYPERLINK, ""),
-                "image" => (rt::IMAGE, "media/"),
-                "ole" => (rt::OLE_OBJECT, "embeddings/"),
-                "package" => (rt::PACKAGE, "embeddings/"),
-                _ => continue,
-            };
-            let (owner, id) = edge.split_once('/').ok_or_else(invalid)?;
-            let owner = if owner == "body" {
-                &document
-            } else {
-                &names
-                    .iter()
-                    .find(|(id, _)| *id == owner)
-                    .ok_or_else(invalid)?
-                    .1
-            };
-            let target = value.as_text().ok_or_else(invalid)?;
-            if relationship == rt::HYPERLINK && !target.is_empty() {
-                opc.get_part_mut(owner)?.rels_mut().try_add_relationship(
-                    relationship.to_owned(),
-                    target.to_owned(),
-                    id.to_owned(),
-                    TargetMode::External,
-                )?;
-                continue;
-            }
-            if !target.starts_with(prefix) || !seen.contains(target) {
-                return Err(invalid());
-            }
-            relate(opc, owner, relationship, target, id)?;
-        }
-        let after = Arc::new(insert(&before, &blocks, section)?);
+        let admitted = admission::check(props, Some(opc), &document)?;
+        let after = Arc::new(insert(&before, &admitted.blocks, admitted.section)?);
         if after == before {
-            return Err(invalid());
+            return Err(admission::error("section", "empty story edit"));
         }
         opc.get_part_mut(&document)?
             .set_blob_shared(Arc::clone(&after));
@@ -348,7 +222,10 @@ fn insert(
         .flatten()
         .next()
     {
-        return Err(invalid().with_property_wire(*key));
+        return Err(admission::error(
+            key,
+            "block position is beyond the document body",
+        ));
     }
     if section.is_some() != replaced {
         return Err(invalid());

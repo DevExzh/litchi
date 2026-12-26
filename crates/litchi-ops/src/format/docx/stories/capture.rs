@@ -417,7 +417,7 @@ impl Stories {
         false
     }
 
-    pub(crate) fn item(self) -> BatchItem<'static> {
+    pub(crate) fn item(self) -> Result<BatchItem<'static>> {
         let mut item = BatchItem::new("import");
         item.path = Some("/".into());
         item.kind = Some("wordStories".into());
@@ -435,7 +435,12 @@ impl Stories {
                 })
                 .collect(),
         );
-        item
+        super::admission::check(
+            item.props.as_ref().ok_or_else(invalid)?,
+            None,
+            &super::part("document.xml")?,
+        )?;
+        Ok(item)
     }
 }
 

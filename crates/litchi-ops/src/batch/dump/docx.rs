@@ -607,6 +607,9 @@ pub(super) fn publish(out: &mut Out) -> bool {
             crate::Props::new().with(Key::wire("evenAndOddHeaders"), true),
         );
     }
-    out.items.push(stories.item());
+    let Ok(item) = stories.item() else {
+        return false;
+    };
+    out.items.push(item);
     true
 }

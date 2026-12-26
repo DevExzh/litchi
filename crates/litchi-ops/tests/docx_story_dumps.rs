@@ -300,3 +300,6 @@ mod lists;
 
 #[path = "docx_story_dumps/ids.rs"]
 mod ids;
+
+#[path = "docx_story_dumps/admission.rs"]
+mod admission;
