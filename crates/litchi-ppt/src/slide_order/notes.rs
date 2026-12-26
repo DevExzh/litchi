@@ -137,17 +137,30 @@ impl Transaction {
             projected = self.document.slides()?;
             &projected
         };
-        let kept: std::collections::HashSet<_> = slides
-            .iter()
-            .filter(|s| !self.inserted_records.contains_key(&s.persist_id()))
-            .map(|s| s.slide_id())
-            .collect();
         // A text or drawing edit leaves page ownership intact. Reuse the
         // opened stream unless the transaction also edited the live lists.
         let reader = match &self.opened {
             Some(source) if !self.live_document_changed => &source.0,
             _ => &self.working_presentation()?,
         };
+        let mut kept = std::collections::HashSet::new();
+        for slide in slides {
+            if self.inserted_records.contains_key(&slide.persist_id()) {
+                continue;
+            }
+            // SlideAtom.notesIdRef is the forward link. An old NotesAtom
+            // can still name a slide ID since reused by a different page.
+            let Ok(record) = reader.record_bytes_in_snapshot(slide.persist_id()) else {
+                return Ok(());
+            };
+            let Ok(Some(atom)) = blank::find_nested(record, &[T::SlideAtom.as_u16()]) else {
+                return Ok(());
+            };
+            if atom.len() != 32 {
+                return Ok(());
+            }
+            kept.insert(super::read_payload_u32(atom, 24)?);
+        }
         let before = doc.bytes();
         let after = super::objects::filter(before, &mut |list| {
             if wire::record_type(list)? != T::SlideListWithText.as_u16()
@@ -158,14 +171,7 @@ impl Transaction {
             let filtered = super::objects::filter(list, &mut |entry| {
                 if wire::record_type(entry)? == T::SlidePersistAtom.as_u16()
                     && entry.len() == 28
-                    && let Ok(page) =
-                        reader.record_bytes_in_snapshot(super::read_payload_u32(entry, 8)?)
-                    && wire::record_type(page)? == T::Notes.as_u16()
-                    && let Ok(Some(atom)) = blank::find_nested(page, &[T::NotesAtom.as_u16()])
-                    && atom.len() == 16
-                    && let owner = super::read_payload_u32(atom, 8)?
-                    && owner != 0
-                    && !kept.contains(&owner)
+                    && !kept.contains(&super::read_payload_u32(entry, 20)?)
                 {
                     return Ok(Some(Vec::new()));
                 }
@@ -368,6 +374,23 @@ mod tests {
         );
         let restored = replay.package().apply_durable(&patch.inverse()).unwrap();
         assert_eq!(entries(restored.package()), entries(&source));
+    }
+
+    #[test]
+    fn an_old_deletion_can_leave_a_notes_page_named_after_a_reused_slide_id() {
+        let mut raw = Snapshot::from_bytes(DECK.to_vec()).unwrap().edit().unwrap();
+        let index = Position::new(8);
+        raw.remove_slide(index).unwrap();
+        raw.insert_slide(index).unwrap();
+        let old = raw.commit().unwrap();
+        assert_eq!(old.snapshot().document.slides()[8].slide_id(), 551);
+        let source = Package::from_bytes(old.snapshot().bytes()).unwrap();
+        let mut kept = entries(&source);
+        kept.remove(8);
+        let mut edit = source.edit().unwrap();
+        edit.set_slide_hidden(index, true).unwrap();
+        let repaired = edit.commit().unwrap();
+        assert_eq!(entries(repaired.package()), kept);
     }
 
     #[test]
