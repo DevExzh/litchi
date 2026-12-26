@@ -188,6 +188,17 @@ pub enum Change {
         /// The new text; `\n` is a line break, `\t` a tab.
         text: String,
     },
+    /// Insert an independent text span in a paragraph.
+    InsertRun {
+        /// The story.
+        story: StoryRef,
+        /// Zero-based paragraph position.
+        paragraph: usize,
+        /// Zero-based insertion position among runs.
+        index: usize,
+        /// The new text.
+        text: String,
+    },
     /// Replace one run's content with plain text.
     SetRunText {
         /// The story.
@@ -691,6 +702,12 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
+            Change::InsertRun {
+                story,
+                paragraph,
+                index,
+                text,
+            } => self.insert_run(story, *paragraph, *index, text),
             Change::SetRunText {
                 story,
                 paragraph,

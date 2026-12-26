@@ -35,6 +35,7 @@ pub(super) fn admit(
     let mut current = None;
     let mut same_style = !matches!(kind, Kind::Cell | Kind::Notes);
     let mut position = false;
+    let mut kerning = false;
     let mut all_scripts = false;
     let mut crop = super::super::crop::Crop::default();
     let mut crop_key = None;
@@ -169,8 +170,14 @@ pub(super) fn admit(
                         if attr == TextAttribute::Position && std::mem::replace(&mut position, true)
                         {
                             return Err(Error::new(
-                                Code::InvalidArgument,
+                                Code::UnsupportedProperty,
                                 "conflicting baseline properties",
+                            ));
+                        }
+                        if attr == TextAttribute::Kerning && std::mem::replace(&mut kerning, true) {
+                            return Err(Error::new(
+                                Code::UnsupportedProperty,
+                                "specify either kern or kerning",
                             ));
                         }
                         super::super::text::stage(
@@ -362,6 +369,12 @@ pub(super) fn admit(
                             text.len(),
                             limits.max_staged_bytes(),
                         )?;
+                        if kind == Kind::Run && target.is_none() && text.contains(['\n', '\r']) {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "run text cannot contain a line break",
+                            ));
+                        }
                         values.text = Some(text.to_owned());
                     },
                     Setter::Page(setting) => {
@@ -482,7 +495,11 @@ pub(super) fn admit(
             })?;
     }
     if seen == 0
-        && (target.is_some() || !matches!(kind, Kind::Paragraph | Kind::Slide | Kind::Connector))
+        && (target.is_some()
+            || !matches!(
+                kind,
+                Kind::Paragraph | Kind::Run | Kind::Slide | Kind::Connector
+            ))
     {
         return Err(Error::new(
             Code::InvalidArgument,
@@ -598,14 +615,18 @@ fn agrees<'a>(
             if Some(v.as_scalar()) == value {
                 return true;
             }
-            // A stroke reported in hundredths of a point may have a more
-            // precise metric width in the source.
-            if node.element() == Kind::Connector
+            // Points can round a more precise source length, including
+            // font sizes PowerPoint stores in inches.
+            if matches!(node.element(), Kind::Run | Kind::Connector)
                 && let (Scalar::Length(old), Some(Scalar::Length(requested))) =
                     (v.as_scalar(), value)
             {
                 let shown = old
-                    .display(crate::value::LengthStyle::LineWidth)
+                    .display(if node.element() == Kind::Run {
+                        crate::value::LengthStyle::Points
+                    } else {
+                        crate::value::LengthStyle::LineWidth
+                    })
                     .to_string();
                 return Length::parse(&shown).ok() == Some(requested);
             }

@@ -1006,6 +1006,7 @@ pub(crate) fn add_with_limits(
             steps.push(crate::node::PathStep::new("hyperlink"));
             Ok((commit, owned_path(&steps)))
         },
+        (_, "run" | "r") => text::add_run(&parent, &node, limits),
         (Item::Paragraph(story, paragraph), "linebreak" | "br") => {
             if let Some((key, _)) = node.props().iter().next() {
                 return Err(add_property(key.as_str(), "a new ODP line break takes no properties"));
@@ -1025,7 +1026,7 @@ pub(crate) fn add_with_limits(
         },
         _ => Err(Error::new(
             Code::UnsupportedElement,
-            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and line breaks in paragraphs",
+            "ODP add supports slides under /, text boxes, pictures and connectors under slides, paragraphs in text stories, hyperlinks on shapes or runs and runs or line breaks in paragraphs",
         )
         .with_format(FileFormat::Odp)),
     }

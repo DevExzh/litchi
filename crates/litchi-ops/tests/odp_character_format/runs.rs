@@ -1,0 +1,186 @@
+//! Insertion keeps adjacent runs, styles and the original bytes on undo.
+use super::{FIRST, prop, reopen, text_fixture};
+use litchi_ops::{Code, Key, NewNode, Placement, props};
+
+const P: &str = "/slide[1]/shape[1]/paragraph[1]";
+
+#[test]
+fn insert_format_and_undo() {
+    let file = text_fixture(
+        "",
+        r#"<text:p text:style-name="P1">A<text:span>B</text:span></text:p><text:p/>"#,
+    );
+    let path = "/slide[1]/shape[1]/paragraph[1]/run[2]";
+    let commit = file
+        .edit(|tx| {
+            tx.add(
+                P,
+                NewNode::wire("r")
+                    .at(Placement::after(FIRST).unwrap())
+                    .prop(Key::wire("text"), " & <X> ")
+                    .prop(Key::wire("font"), "Arial")
+                    .prop(Key::wire("size"), "18pt")
+                    .prop(Key::wire("bold"), false)
+                    .prop(Key::wire("italic"), true)
+                    .prop(Key::wire("underline"), "single")
+                    .prop(Key::wire("color"), "123456")
+                    .prop(Key::wire("cap"), "small")
+                    .prop(Key::wire("lang"), "de-DE")
+                    .prop(Key::wire("highlight"), "F0BA12")
+                    .prop(Key::wire("kern"), 0)
+                    .prop(Key::wire("spacing"), 1.5)
+                    .prop(Key::wire("superscript"), true),
+            )?;
+            tx.set(path, props! {Key::wire("italic")=>true})?;
+            Ok(())
+        })
+        .unwrap();
+    let saved = reopen(commit.file());
+    assert_eq!(
+        saved.get(P).unwrap().view().text().unwrap().as_deref(),
+        Some("A & <X> B")
+    );
+    assert_eq!(prop(&saved, FIRST, "bold").as_deref(), Some("true"));
+    assert_eq!(
+        prop(&saved, "/slide[1]/shape[1]/p[1]/r[3]", "bold").as_deref(),
+        Some("true")
+    );
+    for (key, want) in [
+        ("font", "Arial"),
+        ("size", "18pt"),
+        ("bold", "false"),
+        ("italic", "true"),
+        ("underline", "true"),
+        ("color", "#123456"),
+        ("cap", "small"),
+        ("lang", "de-DE"),
+        ("highlight", "#F0BA12"),
+        ("kern", "0"),
+        ("spacing", "1.5"),
+        ("superscript", "true"),
+        ("subscript", "false"),
+    ] {
+        assert_eq!(prop(&saved, path, key).as_deref(), Some(want), "{key}");
+        assert_eq!(
+            saved
+                .set(path, props! {Key::wire(key)=>want})
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved.to_bytes().unwrap(),
+            "{key}"
+        );
+    }
+    let undone = commit.patch().inverse().apply(commit.file()).unwrap();
+    assert_eq!(undone.to_bytes().unwrap(), file.to_bytes().unwrap());
+    let added = file
+        .add(
+            "/slide[1]/shape[1]/p[2]",
+            NewNode::wire("run").prop(Key::wire("text"), "new"),
+        )
+        .unwrap();
+    assert_eq!(
+        added.path.to_string(),
+        "/slide[1]/shape[1]/paragraph[2]/run[1]"
+    );
+    assert_eq!(
+        added
+            .file
+            .get(added.path)
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("new")
+    );
+}
+
+#[test]
+fn check_run_input_and_placement() {
+    let file = text_fixture("", "<text:p>A</text:p><text:p>B</text:p>");
+    for (new, expected) in [
+        (
+            NewNode::wire("run").prop(Key::wire("text"), "a\nb"),
+            Code::InvalidValue,
+        ),
+        (
+            NewNode::wire("run").prop(Key::wire("align"), "left"),
+            Code::UnsupportedProperty,
+        ),
+        (
+            NewNode::wire("run").at(Placement::before("/slide[1]/shape[1]/p[2]/r[1]").unwrap()),
+            Code::InvalidArgument,
+        ),
+    ] {
+        assert_eq!(file.add(P, new).map(drop).unwrap_err().code(), expected);
+    }
+}
+
+#[test]
+fn kerning_thresholds_and_conflicts_name_the_callers_key() {
+    use litchi_ops::{
+        BatchItem, BatchMode, ItemResult, Props,
+        batch::{Options, Unsupported},
+    };
+    let file = text_fixture("", "<text:p>ABC</text:p>");
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (first, key, value, code) in [
+        (("bold", "true"), "KeRn", "1200", Code::UnsupportedProperty),
+        (("bold", "true"), "KERN", "400001", Code::InvalidValue),
+        (("bold", "true"), "kern", "-1", Code::InvalidValue),
+        (("kerning", "false"), "Kern", "0", Code::UnsupportedProperty),
+        (("kern", "0"), "Kerning", "false", Code::UnsupportedProperty),
+        (
+            ("superscript", "true"),
+            "Subscript",
+            "true",
+            Code::UnsupportedProperty,
+        ),
+        (
+            ("baseline", "12%"),
+            "Superscript",
+            "true",
+            Code::UnsupportedProperty,
+        ),
+    ] {
+        let mut cmd = BatchItem::new("set");
+        cmd.path = Some(FIRST.into());
+        cmd.props = Some(Props::from_wire([first, (key, value), ("italic", "true")]));
+        let error = file.apply(&cmd).unwrap_err();
+        assert_eq!(error.code(), code, "{error}");
+        assert_eq!(error.property_wire(), Some(key));
+        let single = file.apply_with(&cmd, &warn);
+        let batch = [cmd];
+        let atomic = file.batch_with(&batch, &warn);
+        let best = file
+            .batch_with(&batch, &warn.mode(BatchMode::BestEffort))
+            .unwrap();
+        if code == Code::UnsupportedProperty {
+            let commit = single.unwrap();
+            assert_eq!(commit.value().warnings[0].property_wire(), Some(key));
+            for result in [commit.file(), atomic.unwrap().file(), best.file()] {
+                assert_eq!(prop(result, FIRST, "italic").as_deref(), Some("true"));
+                assert_eq!(prop(result, FIRST, first.0).as_deref(), Some(first.1));
+            }
+            assert!(
+                matches!(&best.value()[0],ItemResult::Applied(a) if a.warnings[0].property_wire()==Some(key))
+            );
+        } else {
+            assert_eq!(single.unwrap_err().code(), code);
+            assert_eq!(atomic.unwrap_err().item(), Some(0));
+            assert!(matches!(&best.value()[0], ItemResult::Failed(_)));
+        }
+    }
+}
+
+#[test]
+fn point_sizes_reported_from_powerpoint_inches_are_exact_noops() {
+    let file = super::styled_run(
+        r#"fo:font-size="0.30556in" style:font-size-asian="0.30556in" style:font-size-complex="0.30556in""#,
+    );
+    let size = prop(&file, FIRST, "size").unwrap();
+    assert_eq!(size, "22pt");
+    let same = file.set(FIRST, props! {Key::wire("size")=>size}).unwrap();
+    assert_eq!(same.to_bytes().unwrap(), file.to_bytes().unwrap());
+}

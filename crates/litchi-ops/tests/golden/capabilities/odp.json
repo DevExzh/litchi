@@ -2747,7 +2747,7 @@
         "r"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2779,43 +2779,43 @@
         },
         "bold": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "italic": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "underline": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "size": {
           "type": "font-size",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "color": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "lang": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2826,13 +2826,13 @@
             "double",
             "none"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "highlight": {
           "type": "color",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2843,61 +2843,67 @@
             "small",
             "none"
           ],
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "spacing": {
           "type": "number",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "kerning": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.ea": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.cs": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "font.latin": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "baseline": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "superscript": {
           "type": "bool",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "subscript": {
           "type": "bool",
-          "add": false,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "kern": {
+          "type": "int",
+          "add": true,
           "set": true,
           "get": true
         },
         "text": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": false
         }

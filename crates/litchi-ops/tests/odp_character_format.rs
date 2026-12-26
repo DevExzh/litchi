@@ -955,3 +955,6 @@ mod batches;
 
 #[path = "odp_character_format/scripts.rs"]
 mod scripts;
+
+#[path = "odp_character_format/runs.rs"]
+mod runs;

@@ -116,3 +116,68 @@ fn overrides(own: &litchi_odp::scene::TextProperties, format: &TextPropertyUpdat
             .zip(own.font())
             .is_some_and(|(set, held)| set != held)
 }
+
+pub(super) fn add_run(
+    parent: &Node<'_>,
+    node: &crate::NewNode<'_>,
+    limits: &super::SemanticLimits,
+) -> Result<(super::WriteCommit, crate::path::Path<'static>)> {
+    use super::{Item, Kind, Placement, Position};
+    use crate::{Code, Error};
+    let file = parent.file();
+    let error = |code, message: &'static str| {
+        Error::new(code, message).with_format(litchi_core::FileFormat::Odp)
+    };
+    let Item::Paragraph(story, paragraph) = parent.item() else {
+        return Err(error(Code::UnsupportedType, "runs go into a paragraph"));
+    };
+    let values = super::admit(file, None, Kind::Run, node.props(), limits)?;
+    let count = parent
+        .scene()
+        .story(story)
+        .and_then(|s| s.paragraphs().get(*paragraph))
+        .ok_or_else(|| error(Code::PathNotFound, "the paragraph is gone"))?
+        .runs()
+        .len();
+    let index = match node.placement() {
+        None | Some(Placement::End) => count,
+        Some(Placement::Start) => 0,
+        Some(Placement::Position(at)) => at.get().min(count),
+        Some(Placement::Before(path) | Placement::After(path)) => {
+            let sibling = crate::path::resolve::get(&super::Nav::new(file), path)?;
+            match sibling.item() {
+                Item::Run(s, p, r) if s == story && p == paragraph => {
+                    r + usize::from(matches!(node.placement(), Some(Placement::After(_))))
+                },
+                _ => {
+                    return Err(error(
+                        Code::InvalidArgument,
+                        "a run goes beside a run of the same paragraph",
+                    ));
+                },
+            }
+        },
+        Some(Placement::Into(..)) => {
+            return Err(error(
+                Code::UnsupportedCapability,
+                "a run is placed at the start, the end, a position or beside a sibling",
+            ));
+        },
+    };
+    let insert = Change::InsertRun {
+        story: story.clone(),
+        paragraph: *paragraph,
+        index,
+        text: values.text.unwrap_or_default(),
+    };
+    let style = (!values.format.is_empty()).then(|| Change::SetTextProperties {
+        story: story.clone(),
+        paragraph: *paragraph,
+        run: Some(index),
+        properties: values.format,
+    });
+    let commit = super::commit_scene(file, &[insert], style.as_slice(), limits)?;
+    let mut steps = parent.steps().to_vec();
+    steps.push(crate::node::PathStep::at("run", Position::new(index)));
+    Ok((commit, super::owned_path(&steps)))
+}

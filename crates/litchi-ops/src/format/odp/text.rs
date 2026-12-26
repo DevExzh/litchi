@@ -60,11 +60,12 @@ static PROPERTIES: &[Property] = &[
     prop(Attr::Position, "baseline", ValueType::Text),
     prop(Attr::Position, "superscript", ValueType::Bool),
     prop(Attr::Position, "subscript", ValueType::Bool),
+    prop(Attr::Kerning, "kern", ValueType::Int),
 ];
 
 const LANGUAGE: usize = 8;
 pub(super) static PARAGRAPH: &[Property] = PROPERTIES.split_at(LANGUAGE + 1).0;
-pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 3).0.split_at(3).1;
+pub(super) static SHAPE: &[Property] = PROPERTIES.split_at(PROPERTIES.len() - 4).0.split_at(3).1;
 pub(super) static RUN: &[Property] = PROPERTIES.split_at(LANGUAGE).1;
 
 pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
@@ -130,6 +131,8 @@ pub(super) fn read(p: &TextProperties, key: &str) -> Option<Value<'static>> {
         } else {
             Length::parse(raw?).ok()?.points()
         }),
+        // ODF can enable kerning at every size, but has no positive threshold.
+        Attr::Kerning if key == "kern" => matches!(raw?, "true" | "1").then_some(Value::Int(0)),
         Attr::Kerning => Some(Value::Bool(match raw? {
             "true" | "1" => true,
             "false" | "0" => false,
@@ -195,6 +198,13 @@ pub(super) fn stage(
                 return Err(invalid());
             }
             put(attr, &raw);
+        },
+        (Attr::Kerning, Scalar::Int(0)) => put(attr, "true"),
+        (Attr::Kerning, Scalar::Int(1..=400_000)) => {
+            return Err(Error::new(
+                Code::UnsupportedProperty,
+                "ODP cannot store a positive kerning threshold",
+            ));
         },
         (Attr::Kerning, Scalar::Bool(on)) => put(attr, if on { "true" } else { "false" }),
         (Attr::Asian | Attr::Complex, Scalar::Text(font)) => put(attr, font),

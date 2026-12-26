@@ -50,6 +50,32 @@ struct Format {
 }
 
 impl Planner<'_> {
+    /// An explicit span preserves the run boundary even without a style.
+    pub(super) fn insert_run(
+        &mut self,
+        story: &StoryRef,
+        paragraph: usize,
+        index: usize,
+        text: &str,
+    ) -> Result<()> {
+        if let Some((row, col)) = story.cell {
+            self.table_cell(&story.object, row, col)?;
+        }
+        let p = self.paragraph(story, paragraph)?;
+        if index > p.runs.len() {
+            return Err(missing("run"));
+        }
+        let prefix = self.text_prefix()?;
+        let body = super::encode(prefix, text)?.markup;
+        let markup = format!("<{prefix}:span>{body}</{prefix}:span>");
+        if p.empty {
+            return self.expand(p.range.clone(), &markup);
+        }
+        let at = p.runs.get(index).map_or(p.content.end, |r| r.range.start);
+        self.push(at..at, Fragment::Markup(markup));
+        Ok(())
+    }
+
     pub(super) fn set_text_properties(
         &mut self,
         story: &StoryRef,
