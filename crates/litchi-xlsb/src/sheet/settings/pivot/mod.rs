@@ -125,14 +125,8 @@ fn ensure_empty(
         let r = t.range;
         shared([r.first_row, r.last_row, r.first_column, r.last_column])?;
     }
-    for report in book.pivot_reports(sheet)? {
-        let mut r = bounds(Rect::from_a1(&report.table.location_ref)?);
-        let pages = report.table.filter_fields.len();
-        if pages != 0 {
-            r[0] = r[0].saturating_sub(pages as u32 + 1);
-            r[3] = r[3].max(r[2] + 1);
-        }
-        shared(r)?;
+    for report in book.iter_pivot_reports(sheet, Default::default())? {
+        shared(bounds(report?.occupied_area()?))?;
     }
     Ok(())
 }

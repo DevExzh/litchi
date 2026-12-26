@@ -308,7 +308,7 @@ mod reference;
 pub use reference::Reference;
 mod source;
 mod view;
-use crate::Cell as Address;
+use crate::{Cell as Address, Rect};
 use fields::Subtotal;
 pub use grid::{Grid, OutputCell, Value};
 use litchi_core::edit::{Refusal, RefusalKind};
@@ -456,4 +456,30 @@ pub fn name(
         }
     }
     Err(bad("name", "no available pivot name"))
+}
+
+impl Report {
+    /// The worksheet area reserved by the report, including page filters.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a view with incomplete layout information.
+    pub fn occupied_area(&self) -> Result<Rect> {
+        if self.settings.layout.is_none() {
+            return Err(unsupported(
+                "position",
+                "cannot determine pivot filter area",
+            ));
+        }
+        let rect = Rect::from_a1(&self.table.location_ref)?;
+        let filters = self.table.filter_fields.len() as u32;
+        let first =
+            rect.start()
+                .row()
+                .get()
+                .saturating_sub(if filters == 0 { 0 } else { filters + 1 });
+        let left = rect.start().column().get();
+        let width = rect.columns().max(if filters == 0 { 1 } else { 2 });
+        Ok(Rect::at(first, left, rect.end().0, left + width)?)
+    }
 }
