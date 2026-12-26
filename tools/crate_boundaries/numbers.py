@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from .iwa_codecs import WIRE_CRATE, check_cell_projection
 from .codec_source import iwa_codec_source
-from .metadata_imports import MetadataImports
 from .common import (
     CAMEL_CASE_WORD,
     CARGO_SECTION_HEADER,
@@ -62,6 +61,7 @@ from .common import (
     _mask_rust_non_code,
     _rust_any_function_body,
     _rust_balanced_delimited_end,
+    _rust_brace_depth_at,
     _rust_canonical_exports,
     _rust_impl_headers,
     _rust_named_struct_body,
@@ -5248,6 +5248,50 @@ NUMBERS_DOCUMENT_PUBLIC_MARKERS = frozenset(
 )
 
 
+def _numbers_names_metadata_imports(
+    code: str, relative: Path, violations: list[str]
+) -> set[str]:
+    """Only private, single-item imports at the file root can supply codec names."""
+    imported: set[str] = set()
+    guarded = NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_PUBLIC_TYPES | {
+        NUMBERS_NAMES_SAVE_TOKEN_REWRITE,
+        "inspect_package_metadata_with_visitor",
+    }
+    # Check every import, even in unreachable helpers. Importing the crate or
+    # its package module would also let a second import hide the codec path.
+    for match in re.finditer(
+        r"\b(?:pub(?:\s*\([^()]*\))?\s*)?\buse\b(?!\s*<)[^;]*;"
+        r"|\bextern\s+crate\s+(?:r#)?litchi_iwa_codecs\b"
+        r"|\blitchi_iwa_codecs\s*::\s*(?:r#)?package\s*::\s*(?:r#)?metadata\b"
+        rf"|(?:\bfn\s+|[.:]\s*)?(?:r#)?\b{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}\b",
+        code,
+    ):
+        statement = match.group()
+        if statement == NUMBERS_NAMES_SAVE_TOKEN_REWRITE:
+            if code[match.end():].lstrip().startswith("("):
+                continue
+        plain = re.fullmatch(
+            r"use litchi_iwa_codecs::package::metadata::(?!self\b)(\w+);", statement
+        )
+        if plain and _rust_brace_depth_at(code, match.start()) == 0:
+            imported.add(plain[1])
+            continue
+        names = {word[1] for word in RUST_IDENTIFIER.finditer(statement)}
+        codec_path = "litchi_iwa_codecs" in names and (
+            {"package", "metadata"} <= names
+            or re.search(r"\b(?:litchi_iwa_codecs|package)\b(?!\s*::)", statement)
+            or "self" in names or "*" in statement
+        )
+        if codec_path or names & guarded:
+            line = code.count("\n", 0, match.start()) + 1
+            violations.append(
+                "Numbers names metadata imports must be private and at module level. "
+                "Write `use litchi_iwa_codecs::package::metadata::Item;` once per item "
+                f"and use its name directly: {relative}:{line}"
+            )
+    return imported
+
+
 def _numbers_names_public_leak(identifier: str) -> str | None:
     """Classify implementation vocabulary forbidden in the Numbers names API."""
 
@@ -5848,8 +5892,10 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
     for path in sorted(dedicated_sources | export_sources):
         dedicated_source = path in dedicated_sources
         source = path.read_text(encoding="utf-8")
-        masked_source = _mask_rust_non_code(source)
-        codec_imports = MetadataImports(masked_source)
+        masked_source = _mask_rust_non_code(_mask_rust_cfg_test_items(source))
+        codec_items = _numbers_names_metadata_imports(
+            masked_source, path.relative_to(root), violations
+        ) | NUMBERS_NAMES_SAVE_TOKEN_FORBIDDEN_PUBLIC_TYPES
         public_codec_module = re.compile(
             r"^[ \t]*pub(?:[ \t\r\n]*\([^()]*\))?[ \t\r\n]+"
             r"mod[ \t\r\n]+(?:r#)?package_metadata_codec\b",
@@ -5877,7 +5923,9 @@ def audit_numbers_names_facade_source_topology(root: Path = ROOT) -> list[str]:
             public_declaration,
             complete_source_scope,
         ) in declarations:
-            codec_reexport = public_declaration and codec_imports.exposes(declaration)
+            codec_reexport = public_declaration and any(
+                word[1] in codec_items for word in RUST_IDENTIFIER.finditer(declaration)
+            )
             if codec_reexport:
                 violations.append(
                     "focused litchi-numbers names public API exposes "
@@ -15750,14 +15798,17 @@ def audit_numbers_names_save_token_publication_source_topology(
     if not source_paths:
         return violations
 
-    route_patterns: dict[Path, re.Pattern[str]] = {}
+    importing_files: set[Path] = set()
     production_source_by_path: dict[Path, str] = {}
     functions: dict[str, list[tuple[Path, str, int]]] = {}
     for path in source_paths:
         raw_source = path.read_text(encoding="utf-8")
         production_source = _mask_rust_cfg_test_items(raw_source)
-        imports = MetadataImports(_mask_rust_non_code(production_source))
-        route_patterns[path] = imports.call_pattern(NUMBERS_NAMES_SAVE_TOKEN_REWRITE)
+        imported = _numbers_names_metadata_imports(
+            _mask_rust_non_code(production_source), path.relative_to(root), violations
+        )
+        if NUMBERS_NAMES_SAVE_TOKEN_REWRITE in imported:
+            importing_files.add(path)
         production_source_by_path[path] = production_source
         for name, (body, body_offset) in _rust_top_level_function_bodies(
             production_source
@@ -15797,8 +15848,9 @@ def audit_numbers_names_save_token_publication_source_topology(
             pending.extend((helper_name, *record) for record in records)
 
     route_found = False
+    rewrite = re.compile(rf"(?<![\w:#.]){NUMBERS_NAMES_SAVE_TOKEN_REWRITE}\s*\(")
     for current_name, path, body, body_offset in reachable:
-        if route_patterns[path].search(body) is not None:
+        if path in importing_files and rewrite.search(body):
             route_found = True
         for label, pattern in NUMBERS_NAMES_SAVE_TOKEN_ROUTE_FORBIDDEN_PATTERNS:
             for match in pattern.finditer(body):
@@ -15823,8 +15875,9 @@ def audit_numbers_names_save_token_publication_source_topology(
         line_number = production_source.count("\n", 0, body_offset) + 1
         violations.append(
             "focused litchi-numbers names publication route does not call "
-            f"{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}: "
-            f"{path.relative_to(root)}:{line_number}"
+            f"{NUMBERS_NAMES_SAVE_TOKEN_REWRITE}. Import it at module level with "
+            f"`use litchi_iwa_codecs::package::metadata::{NUMBERS_NAMES_SAVE_TOKEN_REWRITE};` "
+            f"and call it directly: {path.relative_to(root)}:{line_number}"
         )
 
     return sorted(set(violations))

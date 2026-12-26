@@ -9812,9 +9812,9 @@ fn rewrite_movie_title_operation(
             source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
             source.parent.mkdir(parents=True)
             source.write_text(
-                "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
+                "use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;\n"
                 "fn rewrite_metadata() {\n"
-                "    metadata_codec::rewrite_package_metadata_save_tokens(\n"
+                "    rewrite_package_metadata_save_tokens(\n"
                 "        source, batch, options\n"
                 "    );\n"
                 "}\n"
@@ -9844,9 +9844,9 @@ fn rewrite_movie_title_operation(
             source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
             source.parent.mkdir(parents=True)
             source.write_text(
-                "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
+                "use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;\n"
                 "fn unreachable() {\n"
-                "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
+                "    rewrite_package_metadata_save_tokens(source, batch, options);\n"
                 "}\n"
                 "fn rewrite_names() { rewrite_native(source); }\n"
                 "fn rewrite_native() {}\n",
@@ -9890,10 +9890,10 @@ fn rewrite_movie_title_operation(
                     source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
                     source.parent.mkdir(parents=True)
                     source.write_text(
-                        "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
+                        "use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;\n"
                         "fn rewrite_metadata() {\n"
                         + marker
-                        + "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
+                        + "    rewrite_package_metadata_save_tokens(source, batch, options);\n"
                         "}\n"
                         "fn rewrite_names() { rewrite_metadata(); }\n",
                         encoding="utf-8",
@@ -9927,9 +9927,7 @@ fn rewrite_movie_title_operation(
             )
             helper.parent.mkdir(parents=True)
             helper.write_text(
-                "use litchi_iwa_codecs::package::metadata::{\n"
-                "    rewrite_package_metadata_save_tokens,\n"
-                "};\n"
+                "use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;\n"
                 "fn rewrite_metadata_tokens() {\n"
                 "    rewrite_package_metadata_save_tokens(source, batch, options);\n"
                 "}\n"
@@ -9968,9 +9966,9 @@ fn rewrite_movie_title_operation(
                     source = root / boundaries.NUMBERS_NAMES_PACKAGE_SOURCE
                     source.parent.mkdir(parents=True, exist_ok=True)
                     source.write_text(
-                        "use litchi_iwa_codecs::package::metadata as metadata_codec;\n"
+                        "use litchi_iwa_codecs::package::metadata::rewrite_package_metadata_save_tokens;\n"
                         "fn rewrite_names() {\n"
-                        "    metadata_codec::rewrite_package_metadata_save_tokens(source, batch, options);\n"
+                        "    rewrite_package_metadata_save_tokens(source, batch, options);\n"
                         "}\n",
                         encoding="utf-8",
                     )
