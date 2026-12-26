@@ -7,9 +7,11 @@
 //! `add`) already made, and `remove` for the ones the source does not have.
 //! Each command carries the node's readable properties that the registry
 //! marks as writable by that command, so a dump never names a property the
-//! replay would refuse. Content the commands cannot rebuild (pictures,
-//! charts, SmartArt, comments, fields, resources such as styles and
-//! masters) is skipped and reported in [`Dump::warnings`].
+//! replay would refuse. A DOCX dump may end with a batch-only `import`
+//! of type `wordStories` for the document's related parts and the blocks
+//! containing pictures, fields, comments and other anchors. Keep this item
+//! with its preceding commands and replay it once on a new document.
+//! [`Dump::warnings`] lists content the batch cannot rebuild.
 
 #[cfg(feature = "doc")]
 mod doc;

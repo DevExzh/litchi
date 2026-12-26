@@ -573,12 +573,32 @@ shapes at their original positions. It also carries headers, footers,
 notes and comments with their formatting and references. Several references
 to the same media part share one payload.
 
-The import is specific to DOCX batch replay in Litchi. It can include
-embedded files and field instructions. Review the source before opening the
-result in Word. If related content is unreadable or the group exceeds
-4 MiB, 128 package parts or the replay budget, the dump warns and uses
-ordinary text and formatting commands for those blocks. Charts and SmartArt
-diagrams are omitted.
+Schema and capabilities reports identify this batch-only item as
+`batchReplay`. The separate `import` verb describes worksheet import.
+Treat the item as part of the dump. It expects a blank DOCX, the version
+declaration and only the ordinary style, numbering, body and header-mode
+commands that the dump writes first.
+
+The item targets `/`. Its `props` keys can appear in any order.
+
+- `block/N` holds a Word block at its one-based position in the rebuilt
+  body. `section` holds the final section properties.
+- `header/ID`, `footer/ID`, `footnotes/ID`, `endnotes/ID` and `comments/ID`
+  hold the related XML parts. For a simple text watermark, edit `text` to
+  change the shared label.
+- `media/N.ext` and `embeddings/N.ext` carry a single base64 picture or
+  embedded file per part. Embedded files include a data URI prefix.
+- `image/OWNER/ID`, `ole/OWNER/ID` and `package/OWNER/ID` point to those
+  payloads. `link/OWNER/ID` carries a web or mail link. The owner is
+  `body` or a story ID.
+
+Review the source before opening the result in Word. Replay checks part
+types, references and payloads together. File links and macro-enabled
+objects are excluded. Invalid or unused references fail the whole item.
+Best effort can still apply independent commands. If related content is
+unreadable, unsupported or exceeds 4 MiB, 128 package parts or the replay
+budget, the dump warns and uses ordinary text and formatting commands
+for those blocks. Charts and SmartArt diagrams are omitted.
 
 ## DOCX section breaks
 

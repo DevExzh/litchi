@@ -445,10 +445,15 @@ impl Stories {
         false
     }
 
-    pub(crate) fn item(self) -> Result<BatchItem<'static>> {
+    pub(crate) fn descriptor() -> BatchItem<'static> {
         let mut item = BatchItem::new("import");
         item.path = Some("/".into());
         item.kind = Some("wordStories".into());
+        item
+    }
+
+    pub(crate) fn item(self) -> Result<BatchItem<'static>> {
+        let mut item = Self::descriptor();
         let mut places = self.placed.into_iter();
         item.props = Some(
             self.props

@@ -312,3 +312,6 @@ mod strict;
 
 #[path = "docx_story_dumps/water.rs"]
 mod water;
+
+#[path = "docx_story_dumps/discovery.rs"]
+mod discovery;
