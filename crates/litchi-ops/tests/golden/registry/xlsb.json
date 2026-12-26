@@ -2084,7 +2084,7 @@
       "element": "row",
       "parent": "sheet",
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2107,14 +2107,14 @@
             "maxEmu": 5201920
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2156,6 +2156,16 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "cols": {
+          "type": "int",
+          "constraint": {
+            "min": 0,
+            "max": 16384
+          },
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {
@@ -2175,7 +2185,7 @@
         "col"
       ],
       "operations": {
-        "add": false,
+        "add": true,
         "set": true,
         "get": true,
         "query": true,
@@ -2198,14 +2208,14 @@
             "max": 255.0
           },
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "hidden": {
           "type": "bool",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
@@ -2265,6 +2275,12 @@
           "clearable": true,
           "add": false,
           "set": true,
+          "get": false
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": false,
           "get": false
         }
       },

@@ -435,7 +435,7 @@ pub const COLOR: PropKey<Color> = PropKey::new("color");
 /// `colors` (string): chart in docx, pptx, xlsb, xlsx.
 pub const COLORS: PropKey<Text> = PropKey::new("colors");
 
-/// `cols` (int | string): pivottable, row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsx.
+/// `cols` (int | string): pivottable, row, table, tr in doc, docx, keynote, odm, odp, odt, oth, ppt, pptx, rtf, xlsb, xlsx.
 pub const COLS: PropKey<i64> = PropKey::new("cols");
 
 /// `colspan` (int): cell, tc in docx, odm, odt, oth, ppt, pptx.
@@ -3861,7 +3861,7 @@ pub mod column {
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
     /// `name` (string), scoped to the `column` element.
-    /// Declared by odb, xlsx.
+    /// Declared by odb, xlsb, xlsx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `numberformat` (string), scoped to the `column` element.
@@ -9670,7 +9670,7 @@ pub mod row {
     pub const COLLAPSED: PropKey<bool> = PropKey::new("collapsed");
 
     /// `cols` (int), scoped to the `row` element.
-    /// Declared by docx, rtf, xlsx.
+    /// Declared by docx, rtf, xlsb, xlsx.
     pub const COLS: PropKey<i64> = PropKey::new("cols");
 
     /// `customHeight` (bool, read only), scoped to the `row` element.

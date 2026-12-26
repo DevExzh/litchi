@@ -12,7 +12,7 @@ use std::ops::Range;
 
 mod dimensions;
 mod table;
-pub use dimensions::{Layout, Resize};
+pub use dimensions::{Layout, Line, Resize};
 mod page;
 pub(crate) mod print;
 pub(crate) mod titles;

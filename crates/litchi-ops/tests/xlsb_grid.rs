@@ -1,0 +1,262 @@
+//! Worksheet insertions, deletions and shifts through the command channel.
+#![cfg(feature = "xlsb")]
+
+use litchi_core::FileFormat;
+use litchi_ops::batch::{Options, Unsupported};
+use litchi_ops::{BatchItem, BatchMode, Code, File, ItemResult, Key, Props, props};
+
+fn new() -> File {
+    litchi_ops::create(FileFormat::Xlsb).unwrap()
+}
+
+fn add(
+    kind: &'static str,
+    index: Option<i32>,
+    props: impl litchi_ops::IntoProps<'static>,
+) -> BatchItem<'static> {
+    let mut item = BatchItem::new("add");
+    item.parent = Some("/Sheet1".into());
+    item.kind = Some(kind.into());
+    item.index = index;
+    item.props = Some(Props::from_props(props).unwrap());
+    item
+}
+
+fn read(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|p| p.key() == key)
+        .map(|p| p.value().to_string())
+}
+
+fn text(file: &File, path: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .text()
+        .unwrap()
+        .map(|s| s.into_owned())
+}
+
+#[test]
+fn insert_both_axes_preserves_styles_formulas_and_history() {
+    let seed = new()
+        .set(
+            "/Sheet1/B2",
+            props! {Key::wire("value")=>"kept",Key::wire("font.bold")=>true},
+        )
+        .unwrap()
+        .set("/Sheet1/C3", props! {Key::wire("formula")=>"$B2+B$2"})
+        .unwrap()
+        .set("/Sheet1/col[B]", props! {Key::wire("width")=>24})
+        .unwrap();
+    let before = seed.to_bytes().unwrap();
+    let edit=seed.batch([
+        add("row",Some(1),props!{Key::wire("cols")=>3,Key::wire("height")=>"21pt",Key::wire("hidden")=>true}),
+        add("column",None,props!{Key::wire("hidden")=>true,Key::wire("width")=>14,Key::wire("name")=>"B"}),
+    ],BatchMode::Atomic).unwrap();
+    let file = litchi_ops::open_bytes(edit.file().to_bytes().unwrap()).unwrap();
+    for (path, key, want) in [
+        ("row[2]", "height", "21pt"),
+        ("row[2]", "hidden", "true"),
+        ("col[B]", "width", "14"),
+        ("col[B]", "hidden", "true"),
+        ("col[C]", "width", "24"),
+        ("C3", "font.bold", "true"),
+        ("D4", "formula", "($C3+C$3)"),
+    ] {
+        assert_eq!(
+            read(&file, &format!("/Sheet1/{path}"), key).as_deref(),
+            Some(want),
+            "{path} {key}"
+        );
+    }
+    assert_eq!(text(&file, "/Sheet1/C3").as_deref(), Some("kept"));
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before
+    );
+}
+
+#[test]
+fn repeated_and_adjacent_insertions_match_individual_edits() {
+    for kind in ["row", "col"] {
+        let key = if kind == "row" { "height" } else { "width" };
+        for indices in [
+            [None, None, None],
+            [Some(1), Some(1), Some(1)],
+            [Some(0), Some(1), Some(2)],
+        ] {
+            let seed = new()
+                .set("/Sheet1/C4", props! {Key::wire("value")=>"end"})
+                .unwrap();
+            let items = indices
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| add(kind, n, props! {Key::wire(key)=>15+i as i32}))
+                .collect::<Vec<_>>();
+            let individual = items.iter().fold(seed.clone(), |file, item| {
+                file.apply(item.clone()).unwrap().file().clone()
+            });
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let group = seed.batch(items.clone(), mode).unwrap();
+                assert_eq!(group.diagnostics().commits(), 1);
+                assert_eq!(
+                    individual.to_bytes().unwrap(),
+                    group.file().to_bytes().unwrap(),
+                    "{kind} at {indices:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn warning_skips_only_an_unsupported_property() {
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    for (name, v) in [("WiDtH", "2cm"), ("extraneous", "1")] {
+        for props in [
+            props! {Key::wire(name)=>v,Key::wire("hidden")=>true},
+            props! {Key::wire("hidden")=>true,Key::wire(name)=>v},
+        ] {
+            let item = add("column", Some(1), props);
+            let one = new().apply_with(item.clone(), &warn).unwrap();
+            assert_eq!(one.value().warnings[0].property_wire(), Some(name));
+            assert_eq!(
+                read(one.file(), "/Sheet1/col[B]", "hidden").as_deref(),
+                Some("true")
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let batch = new()
+                    .batch_with([item.clone(), item.clone()], &warn.mode(mode))
+                    .unwrap();
+                assert!(batch.value().iter().all(|r|matches!(r,ItemResult::Applied(a) if a.changed && a.warnings[0].property_wire()==Some(name))));
+                assert_eq!(
+                    read(batch.file(), "/Sheet1/col[C]", "hidden").as_deref(),
+                    Some("true")
+                );
+            }
+        }
+    }
+    let invalid = add(
+        "row",
+        Some(0),
+        props! {Key::wire("height")=>-1,Key::wire("hidden")=>true},
+    );
+    assert_eq!(
+        new().apply_with(invalid.clone(), &warn).unwrap_err().code(),
+        Code::InvalidValue
+    );
+    let items = [add("row", Some(0), Props::new()), invalid];
+    assert_eq!(
+        new().batch_with(items.clone(), &warn).unwrap_err().item(),
+        Some(1)
+    );
+    let best = new()
+        .batch_with(items, &warn.mode(BatchMode::BestEffort))
+        .unwrap();
+    assert!(matches!(&best.value()[1],ItemResult::Failed(e) if e.code()==Code::InvalidValue));
+    assert!(
+        new()
+            .apply(add("column", Some(1), props! {Key::wire("name")=>"C"}))
+            .is_err()
+    );
+    assert!(
+        new()
+            .apply(add(
+                "row",
+                Some(1),
+                props! {Key::wire("hidden")=>true,Key::wire("Hidden")=>false}
+            ))
+            .is_err()
+    );
+}
+
+#[test]
+fn tables_names_and_freeze_move_together_or_stay_put() {
+    let seed = new().apply(add("table",None,props!{
+        Key::wire("range")=>"B2:C5",Key::wire("name")=>"Sales",Key::wire("columns")=>"Price,Quantity"
+    })).unwrap().file().set("/Sheet1",props!{Key::wire("printArea")=>"A1:F9",Key::wire("freeze")=>"B2"}).unwrap();
+    let before = seed.to_bytes().unwrap();
+    let inserted = seed
+        .batch(
+            [
+                add("row", Some(0), Props::new()),
+                add("col", Some(0), Props::new()),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    let file = inserted.file();
+    assert_eq!(
+        read(file, "/Sheet1/table[1]", "ref").as_deref(),
+        Some("C3:D6")
+    );
+    assert_eq!(text(file, "/Sheet1/C3").as_deref(), Some("Price"));
+    assert_eq!(read(file, "/Sheet1", "freeze").as_deref(), Some("C3"));
+    assert_eq!(
+        read(file, "/Sheet1", "printArea").as_deref(),
+        Some("B2:G10")
+    );
+    let invalid = seed
+        .batch(
+            [
+                add("row", Some(0), Props::new()),
+                add("row", Some(3), Props::new()),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap_err();
+    assert_eq!(invalid.item(), Some(1));
+    assert_eq!(before, seed.to_bytes().unwrap());
+}
+
+#[test]
+fn cross_sheet_references_and_formula_groups_move_without_touching_other_sheets() {
+    use litchi_xlsb::builder::{Builder, Worksheet};
+    let mut sheet = Worksheet::new("Sheet1");
+    sheet.set_cell(1, 1, 5.);
+    sheet.set_array_formula(3, 2, 4, 2, "$B$2").unwrap();
+    sheet.set_shared_formula(4, 4, 5, 4, "$B$2").unwrap();
+    let mut other = Worksheet::new("Other");
+    other.set_cell_formula_binary(
+        0,
+        0,
+        litchi_core::sheet::CellValue::Float(5.),
+        litchi_xlsb::formula::ParsedFormula {
+            rgce: litchi_xlsb::named_ranges::area3d_formula(0, 1, 2, 1, 1).unwrap(),
+            rgcb: Vec::new(),
+        },
+        true,
+        0,
+    );
+    let mut book = Builder::new();
+    book.add_worksheet(sheet);
+    book.add_worksheet(other);
+    let seed = litchi_ops::open_bytes(book.build().unwrap().to_bytes().unwrap()).unwrap();
+    let inserted = seed
+        .batch(
+            [
+                add("row", Some(1), Props::new()),
+                add("column", Some(1), Props::new()),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    let file = litchi_ops::open_bytes(inserted.file().to_bytes().unwrap()).unwrap();
+    let formula = read(&file, "/Other/A1", "formula").unwrap();
+    assert!(formula.contains("$C$3:$C$4"), "{formula}");
+    for addr in ["D5", "F6", "F7"] {
+        let formula = read(&file, &format!("/Sheet1/{addr}"), "formula").unwrap();
+        assert!(formula.contains("$C$3"), "{addr}: {formula}");
+    }
+    assert!(seed.apply(add("row", Some(4), Props::new())).is_err());
+}

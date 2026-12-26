@@ -21,6 +21,7 @@
 
 pub(crate) mod chart;
 mod dimensions;
+pub(super) mod grid;
 mod dropdown;
 pub(super) mod sparkline;
 pub(super) mod table;

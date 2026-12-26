@@ -1,0 +1,232 @@
+//! Shift addresses in worksheet records while preserving the original framing.
+
+use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused};
+use crate::cell_values::worksheet::append_spans;
+use crate::raw::Kind;
+
+impl Shift<'_> {
+    fn range(&self, p: &mut [u8], offset: usize, rigid: bool) -> Result<()> {
+        let (a, b) = (get(p, offset)?, get(p, offset + 4)?);
+        if a > b || b >= self.limit() {
+            return Err(outside());
+        }
+        if a == 0 && b == self.limit() - 1 && !rigid {
+            return Ok(());
+        }
+        let (first, last) = self.interval(a, b).ok_or_else(outside)?;
+        if rigid && last - first != b - a {
+            return Err(refused("cannot split a table, filter or formula group"));
+        }
+        if last >= self.limit() {
+            return Err(outside());
+        }
+        put(p, offset, first)?;
+        put(p, offset + 4, last)
+    }
+
+    fn ranges(&self, p: &mut [u8], at: usize) -> Result<()> {
+        for i in 0..get(p, at)? as usize {
+            self.range(p, at + 4 + i * 16 + if self.rows { 0 } else { 8 }, false)?;
+        }
+        Ok(())
+    }
+
+    fn address(&self, p: &mut [u8], at: usize) -> Result<()> {
+        let n = get(p, at)?;
+        put(p, at, self.point(n)?)
+    }
+
+    fn adjust(&self, k: Kind, p: &mut [u8], row_break: bool) -> Result<()> {
+        let axis = if self.rows { 0 } else { 4 };
+        match k {
+            kind::ROW_HDR if self.rows => self.address(p, 0)?,
+            k if !self.rows && is_cell_kind(k) => self.address(p, 0)?,
+            kind::COL_INFO if !self.rows => self.range(p, 0, false)?,
+            kind::WS_DIM | kind::MERGE_CELL | kind::H_LINK => self.range(p, axis * 2, false)?,
+            kind::BEGIN_LIST | kind::SHR_FMLA | kind::ARR_FMLA | kind::BEGIN_A_FILTER => {
+                self.range(p, axis * 2, true)?
+            },
+            kind::BEGIN_COND_FORMATTING => self.ranges(p, 8)?,
+            kind::D_VAL => self.ranges(p, 4)?,
+            // The destination follows the single FRTSqref header. Its
+            // source range is a separate formula, possibly on another tab.
+            kind::SPARKLINE => self.range(p, 16 + axis * 2, true)?,
+
+            kind::CELL_WATCH => self.address(p, axis)?,
+            kind::BRK if row_break == self.rows => self.address(p, 0)?,
+            kind::BRK => self.range(p, 4, false)?,
+            kind::SEL => {
+                self.address(p, 4 + axis)?;
+                self.ranges(p, 16)?;
+            },
+            kind::WS_PROP if get(p, 11 + axis)? != u32::MAX => self.address(p, 11 + axis)?,
+            kind::BEGIN_WS_VIEW if get(p, 6 + axis)? > self.at => self.address(p, 6 + axis)?,
+            kind::PANE => {
+                if p.len() < 29 || p[28] & 3 == 0 {
+                    return Err(refused("cannot shift split panes"));
+                }
+                let at = if self.rows { 8 } else { 0 };
+                let n = litchi_core::binary::read_f64_le_at(p, at)?;
+                if n > f64::from(self.at) {
+                    p[at..at + 8].copy_from_slice(&(n + f64::from(self.count)).to_le_bytes());
+                }
+                if get(p, 16 + axis)? > self.at {
+                    self.address(p, 16 + axis)?;
+                }
+            },
+            kind::SHEET_PROTECTION if get(p, 2)? == 0 => {},
+            kind::SHEET_PROTECTION
+            | kind::SHEET_PROTECTION_ISO
+            | kind::RANGE_PROTECTION
+            | kind::RANGE_PROTECTION_ISO
+            | kind::RANGE_PROTECTION14
+            | kind::RANGE_PROTECTION_ISO14 => {
+                return Err(refused("cannot shift protected rows or columns"));
+            },
+            kind::BEGIN_USER_SH_VIEWS
+            | kind::BEGIN_SCEN_MAN
+            | kind::BEGIN_SORT_STATE
+            | kind::BEGIN_CELL_IGNORE_ECS
+            | kind::BEGIN_CELL_IGNORE_ECS14
+            | kind::BEGIN_SMART_TAGS
+            | kind::DRAWING
+            | kind::LEGACY_DRAWING => {
+                return Err(refused(
+                    "cannot shift custom views, scenarios, sorting, error checks, objects or drawings",
+                ));
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+
+    pub(super) fn rewrite(&self, data: &[u8], local: bool) -> Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(data.len());
+        let mut row_break = false;
+        let mut in_data = false;
+        let mut future = false;
+        let mut records = Records::new(data, self.limits);
+        while let Some(record) = records.next() {
+            let r = record?;
+            let k = r.kind();
+            let p = r.payload();
+            let end = records.offset();
+            match k {
+                kind::FRT_BEGIN => future = true,
+                kind::FRT_END => future = false,
+                kind::BEGIN_SHEET_DATA => in_data = true,
+                kind::END_SHEET_DATA => in_data = false,
+                _ if in_data && (0x0c..=0x12).contains(&k.get()) => {
+                    return Err(refused("cannot shift an unrecognized cell type"));
+                },
+                kind::BEGIN_D_CON => {
+                    return Err(refused("cannot shift consolidation source ranges"));
+                },
+                kind::BEGIN_RW_BRK | kind::BEGIN_COL_BRK => row_break = k == kind::BEGIN_RW_BRK,
+                kind::H_LINK
+                    if crate::hyperlinks::Hyperlink::parse(p, self.limits)?
+                        .location
+                        .is_some() =>
+                {
+                    return Err(refused("cannot shift internal hyperlink targets"));
+                },
+                kind::SPARKLINE
+                    if !matches!(get(p, 0)?, 2 | 6) || get(p, 4)? != 1 || get(p, 12)? != 1 =>
+                {
+                    return Err(refused("cannot shift this sparkline destination"));
+                },
+                kind::BEGIN_SPARKLINE_GROUP if !matches!(get(p, 0)?, 0 | 4) => {
+                    return Err(refused("cannot shift this sparkline group"));
+                },
+                // Unmodeled future records can carry ranges or formulas
+                // in their FRTHeader. Leave opaque payloads in place only
+                // when they do not declare any of those dependencies.
+                _ if future
+                    && p.len() >= 4
+                    && get(p, 0)? & 7 != 0
+                    && !matches!(k, kind::BEGIN_SPARKLINE_GROUP | kind::SPARKLINE) =>
+                {
+                    return Err(refused("cannot shift references in a worksheet extension"));
+                },
+                kind::TABLE
+                | kind::D_VAL14
+                | kind::BEGIN_COND_FORMATTING14
+                | kind::BEGIN_CF_RULE14
+                | kind::CFVO14 => {
+                    return Err(refused("cannot shift data tables or extended rules"));
+                },
+                _ => {},
+            }
+            if local && !self.rows && k == kind::ROW_HDR {
+                let mut cols = std::collections::BTreeSet::new();
+                for next in Records::new(&data[end..], self.limits) {
+                    let cell = next?;
+                    if matches!(cell.kind(), kind::ROW_HDR | kind::END_SHEET_DATA) {
+                        break;
+                    }
+                    if is_cell_kind(cell.kind()) {
+                        cols.insert(self.point(get(cell.payload(), 0)?)?);
+                    }
+                }
+                let suffix = (get(p, 13)? as usize).saturating_mul(8).saturating_add(17);
+                let mut header = p[..13].to_vec();
+                append_spans(&mut header, Some(&cols))?;
+                header.extend_from_slice(p.get(suffix..).ok_or_else(outside)?);
+                if header != p {
+                    Encoder::new(&mut out, self.limits).write_record(k, &header)?;
+                    continue;
+                }
+            }
+            out.extend_from_slice(&data[r.offset()..end]);
+            let offset = out.len() - p.len();
+            let bytes = &mut out[offset..];
+            self.formulas(k, bytes, local)?;
+            if local {
+                self.adjust(k, bytes, row_break)?;
+            }
+            if k == kind::CALC_PROP {
+                *bytes.get_mut(24).ok_or_else(outside)? |= 1;
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::formula::Context;
+    use crate::raw::Limits;
+
+    #[test]
+    fn view_at_boundary_keeps_insertions_visible_and_extensions_keep_their_bytes() {
+        let limits = Limits::DEFAULT;
+        let mut source = Vec::new();
+        let mut view = [0; 30];
+        put(&mut view, 6, 3).unwrap();
+        put(&mut view, 10, 3).unwrap();
+        let mut writer = Encoder::new(&mut source, limits);
+        writer.write_record(kind::BEGIN_WS_VIEW, &view).unwrap();
+        writer.write_record(kind::FRT_BEGIN, &[0; 4]).unwrap();
+        writer
+            .write_record(Kind::new(7000).unwrap(), &[0, 0, 0, 0, 127])
+            .unwrap();
+        writer.write_record(kind::FRT_END, &[]).unwrap();
+        let context = Context::default();
+        for rows in [true, false] {
+            let shift = Shift {
+                at: 3,
+                count: 1,
+                rows,
+                sheet: 0,
+                limits,
+                context: &context,
+            };
+            assert_eq!(shift.rewrite(&source, true).unwrap(), source);
+            let mut bad = source.clone();
+            let field = Records::new(&source, limits).nth(2).unwrap().unwrap();
+            bad[field.offset() + 3] = 2;
+            assert!(shift.rewrite(&bad, true).is_err());
+        }
+    }
+}

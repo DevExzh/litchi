@@ -98,6 +98,62 @@ impl<'i> Groups<'i> {
                 if first.0 >= limits.max_operations() || (atomic && cell(&first.1)) {
                     return Ok(Some(first));
                 }
+                if Verb::of(&first.1) == Verb::Add
+                    && first.1.kind.as_deref().is_some_and(|k| {
+                        matches!(
+                            crate::path::vocabulary::WORKBOOK.canonical(k),
+                            Some("row" | "col")
+                        )
+                    })
+                {
+                    let mut group = Vec::new();
+                    let mut budget = limits.max_staged_bytes();
+                    while let Some((i, item)) = source.peek() {
+                        if *i >= limits.max_operations()
+                            || Verb::of(item) != Verb::Add
+                            || item.kind != first.1.kind
+                            || item.parent != first.1.parent
+                            || item.path != first.1.path
+                            || item.props.as_ref().is_some_and(|p| p.len() > 3)
+                        {
+                            break;
+                        }
+                        let bytes = size_of::<Indexed<'_>>()
+                            + item.parent.as_deref().map_or(0, str::len)
+                            + item.path.as_deref().map_or(0, str::len)
+                            + item.props.as_ref().map_or(0, |p| {
+                                p.iter()
+                                    .map(|(k, v)| {
+                                        k.as_str().len() + v.as_text().map_or(0, str::len)
+                                    })
+                                    .sum()
+                            });
+                        if bytes > budget {
+                            break;
+                        }
+                        budget -= bytes;
+                        group.push(source.next().expect("peeked item"));
+                    }
+                    if group.is_empty() {
+                        return Ok(Some(first));
+                    }
+                    group.insert(0, first);
+                    edit.flush_pending()?;
+                    if let Ok((paths, _)) = edit.isolated(|e| e.xlsb_insertions(&group)) {
+                        results.extend(paths.into_iter().map(|path| {
+                            ItemResult::Applied(Applied {
+                                changed: true,
+                                path: Some(Box::new(path)),
+                                warnings: Box::default(),
+                                found: 0,
+                            })
+                        }));
+                        continue;
+                    }
+                    // Preserve single-command diagnostics and warning handling.
+                    self.items = group.into_iter();
+                    return Ok(self.items.next());
+                }
                 let Some((sheet, bytes, first_cell)) = candidate(&first.1) else {
                     return Ok(Some(first));
                 };
