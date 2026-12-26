@@ -193,3 +193,32 @@ fn unsupported_mtef_never_masks_a_native_source() {
         }
     }
 }
+
+#[test]
+fn malformed_slide_equations_name_the_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "math.pptx", Some(MCE));
+    let before = std::fs::read(&path).unwrap();
+    for (key, value) in [
+        ("OmMl", "<m:oMath>"),
+        ("OmMl", "<math><mi>x</mi></math>"),
+        ("LaTeX", r"\frac{x}"),
+        ("FoRmUlA", r"\frac{x}"),
+    ] {
+        let prop = format!("{key}={value}");
+        for add in [true, false] {
+            let file = arg(&path);
+            let mut args = if add {
+                vec!["add", file, SLIDE, "--type", "equation"]
+            } else {
+                vec!["set", file, EQUATION]
+            };
+            args.extend(["--prop", &prop, "--unsupported", "warn", "--json"]);
+            let run = expect(4, args);
+            let error: serde_json::Value = serde_json::from_str(&run.stderr).unwrap();
+            assert_eq!(error["code"], "invalid_value");
+            assert_eq!(error["property"], key);
+            assert!(std::fs::read(file).unwrap() == before);
+        }
+    }
+}

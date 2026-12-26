@@ -664,6 +664,12 @@ impl Pptx {
                 .with_property_wire("mtef")
                 .with_suggestion("omit progId to add an Equation Editor 3.0 object"));
             }
+            let authored = |e| {
+                spelled(
+                    &props,
+                    crate::Error::from(e).with_property_wire(content.key()),
+                )
+            };
             let source = self.editable_owner()?;
             let mut edit = self.native_edit(&source, limits)?;
             let origin = (input.axes[0].unwrap_or(0), input.axes[1].unwrap_or(0));
@@ -674,7 +680,7 @@ impl Pptx {
                 {
                     let written = edit
                         .add_ole_equation(slide, ole_source(content), origin, input.size)
-                        .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
+                        .map_err(authored)?;
                     (written, self.slide_equations(slide)?.len())
                 }
             } else {
@@ -685,10 +691,10 @@ impl Pptx {
                     None => edit.add_equation(slide, self::source(content)?, origin, input.size),
                     Some(id) => edit.add_equation_to_shape(slide, id, self::source(content)?),
                 }
-                .map_err(|e| crate::Error::from(e).with_property_wire(content.key()))?;
+                .map_err(authored)?;
                 (written, 0)
             };
-            refuse_losses(&written.losses, content, input.ole)?;
+            refuse_losses(&written.losses, content, input.ole).map_err(|e| spelled(&props, e))?;
             if input.axes[2..] != [None; 2] {
                 edit.place_drawing(slide, written.shape_id, input.axes)?;
             }
