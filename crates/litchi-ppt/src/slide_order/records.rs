@@ -228,6 +228,10 @@ fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
     if long.len() - short.len() == 2 && one_click_difference(short, long, before.limits) {
         return true;
     }
+    if long.len() >= short.len() + 2 && split_interaction(short, long, before.limits) == Some(true)
+    {
+        return true;
+    }
     if long.len() == short.len() + 1 {
         let at = short.iter().zip(long).take_while(|(a, b)| a == b).count();
         if long[at].record_type == crate::RecordType::TextSpecInfoAtom {
@@ -240,6 +244,63 @@ fn same_outline_content(before: &Snapshot, after: &Snapshot) -> bool {
         .iter()
         .filter(keep)
         .eq(b.children.iter().filter(keep))
+}
+
+/// A run inserted through a link can add a second action/range pair to
+/// the outline. Reproduce the splice in that body and require byte equality
+/// for every record, including those that follow on other slides.
+fn split_interaction(
+    short: &[crate::Record],
+    long: &[crate::Record],
+    limits: crate::SourceLimits,
+) -> Option<bool> {
+    use crate::{RecordType as T, text_edit::runs};
+    let first = short.iter().zip(long).position(|(a, b)| a != b)?;
+    if !matches!(
+        short[first].record_type,
+        T::TextBytesAtom | T::TextCharsAtom
+    ) {
+        return None;
+    }
+    let header = first.checked_sub(1)?;
+    if short[header].record_type != T::TextHeaderAtom {
+        return None;
+    }
+    let end = short[first..]
+        .iter()
+        .position(|r| matches!(r.record_type, T::TextHeaderAtom | T::SlidePersistAtom))
+        .map_or(short.len(), |n| n + first);
+    let extra = long.len() - short.len();
+    if short[end..] != long[end + extra..] {
+        return None;
+    }
+    let before = &short[header..end];
+    let after = &long[header..end + extra];
+    let pair = before
+        .iter()
+        .zip(after)
+        .position(|(a, b)| a.record_type == T::TextInteractiveInfoAtom && a != b)?;
+    let at = super::read_payload_u32(&after[pair].data, 4).ok()? as usize;
+    let next = super::read_payload_u32(&after.get(pair + 2)?.data, 0).ok()? as usize;
+    let units = after[1].text().encode_utf16().collect::<Vec<_>>();
+    let text = String::from_utf16(units.get(at..next)?).ok()?;
+    let encode = |records: &[crate::Record]| {
+        let mut bytes = Vec::new();
+        for r in records {
+            bytes.extend(super::encode_record(r).ok()?);
+        }
+        Some(bytes)
+    };
+    let bytes = encode(before)?;
+    let records = crate::record_wire::sequence(&bytes).ok()?;
+    let expected = runs::replace_run(
+        &records,
+        at..at,
+        &text,
+        runs::interaction_limits_for_source(limits),
+    )
+    .ok()??;
+    Some(expected == encode(after)?)
 }
 
 /// Verify a single added or removed click and its adjacent UTF-16 range.
