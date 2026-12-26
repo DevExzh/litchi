@@ -4,6 +4,8 @@
 pub(crate) mod autofit;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod cell_add;
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+pub(crate) mod cell_type;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
@@ -19,13 +21,15 @@ pub(crate) mod fill;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;
-#[cfg(any(feature = "xlsx", feature = "xls", feature = "ods"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod merge;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod merge_value;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod rule_cell;
-#[cfg(any(feature = "xlsx", feature = "ods", feature = "xls"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods", feature = "xls"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;
@@ -34,18 +38,9 @@ pub(crate) mod spec;
 pub(crate) mod table;
 pub(crate) use label::Label;
 
-/// The cell `type` an `add` or `set` writes, with OfficeCLI's
-/// short spellings (`ExcelHandler.Set.Cells.cs`).
-#[cfg(any(feature = "xls", feature = "xlsx"))]
-pub(crate) static CELL_TYPE: crate::value::Tokens = crate::value::Tokens::new(
-    "cell type",
-    &["string", "number", "boolean", "date", "error", "richtext"],
-    &[("bool", 2), ("err", 4), ("num", 1), ("rich", 5), ("str", 0)],
-);
-
 /// Excel's declaration kind describes a procedure. Volatility is a
 /// property of calls in the formula body.
-#[cfg(any(feature = "xls", feature = "xlsx"))]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb"))]
 pub(crate) fn volatile(formula: &str) -> bool {
     use litchi_sheet::formula::{Expr, Function, functions, text};
     let Ok(expr) = text::parse(formula) else {

@@ -19,33 +19,13 @@ use super::spec::{MERGE_WRITE_TABLE, MergeSetter};
 use super::write::{Commit, PreparedCells, edit_with_snapshot_limit};
 use super::{Nav, Xlsx};
 use crate::error::{Code, Error, Result};
-use crate::format::workbook::merge::{MergeWord, merge_word};
+use crate::format::workbook::merge_value::{
+    ENTRY_OVERHEAD as MERGE_ENTRY_OVERHEAD, MergeMode, RANGE_MISMATCH, SINGLE_CELL, invalid,
+};
 use crate::props::{Key, Props};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
-use crate::value::Scalar;
-
-const MERGE_ENTRY_OVERHEAD: usize = 64;
-
-#[derive(Debug)]
-struct MergeAssignment {
-    mode: MergeMode,
-}
-
-#[derive(Debug)]
-enum MergeMode {
-    Enable,
-    Disable,
-    Sweep,
-    Explicit(Vec<Rect>),
-}
-
-impl MergeMode {
-    fn adds(&self) -> bool {
-        matches!(self, Self::Enable | Self::Explicit(_))
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct MergeTarget {
@@ -96,8 +76,8 @@ pub(crate) fn try_set_merge(
 
     file.check_source_for_replay()?;
     let result = (|| {
-        let assignment = admit_merge(props, limits)?;
-        let resolved = resolve_targets(file, target, &assignment.mode, limits)?;
+        let mode = admit_merge(props, limits)?;
+        let resolved = resolve_targets(file, target, &mode, limits)?;
 
         let other_props = non_merge_props(props);
         let (prepared_cells, sheet_assignments) = if other_props.is_empty() {
@@ -144,7 +124,7 @@ pub(crate) fn try_set_merge(
         // cell write is staged in that one transaction.
         let source = file.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit = edit_with_snapshot_limit(&source, limits.max_snapshot_bytes())?;
-        apply_merge_targets(&mut edit, &resolved.targets, assignment.mode.adds())?;
+        apply_merge_targets(&mut edit, &resolved.targets, mode.adds())?;
         if let Some(cells) = prepared_cells {
             cells.apply(&mut edit)?;
         }
@@ -172,7 +152,7 @@ impl Xlsx {
     }
 }
 
-fn admit_merge(props: &Props<'_>, limits: &SemanticLimits) -> Result<MergeAssignment> {
+fn admit_merge(props: &Props<'_>, limits: &SemanticLimits) -> Result<MergeMode> {
     let mut assignment = None;
     for (key, value) in props.iter() {
         // A merge route can share one native edit with ordinary cell
@@ -193,12 +173,7 @@ fn admit_merge(props: &Props<'_>, limits: &SemanticLimits) -> Result<MergeAssign
                         if assignment.is_some() {
                             return Err(duplicate_property(entry.spec.name));
                         }
-                        assignment = Some(MergeAssignment {
-                            mode: match value {
-                                Some(value) => parse_merge_value(value, limits)?,
-                                None => MergeMode::Disable,
-                            },
-                        });
+                        assignment = Some(MergeMode::of(value, FileFormat::Xlsx, limits)?);
                     },
                 }
                 Ok(())
@@ -212,69 +187,6 @@ fn admit_merge(props: &Props<'_>, limits: &SemanticLimits) -> Result<MergeAssign
         )
         .with_format(FileFormat::Xlsx)
     })
-}
-
-fn parse_merge_value(value: Scalar<'_>, limits: &SemanticLimits) -> Result<MergeMode> {
-    match value {
-        Scalar::Bool(true) => Ok(MergeMode::Enable),
-        Scalar::Bool(false) => Ok(MergeMode::Disable),
-        Scalar::Text(text) => parse_merge_text(text, limits),
-        _ => Err(invalid_property(
-            "merge",
-            "the merge property must be boolean or a bounded range operation",
-        )),
-    }
-}
-
-fn parse_merge_text(text: &str, limits: &SemanticLimits) -> Result<MergeMode> {
-    // Bound ingress work even if a long list deduplicates to one rectangle.
-    // Check before trimming so whitespace cannot evade the same byte bound.
-    if text.len() > limits.max_staged_bytes() {
-        return Err(staged_limit(text.len(), limits.max_staged_bytes()));
-    }
-    match merge_word(text) {
-        Some(MergeWord::Merge) => return Ok(MergeMode::Enable),
-        Some(MergeWord::Unmerge) => return Ok(MergeMode::Disable),
-        Some(MergeWord::Sweep) => return Ok(MergeMode::Sweep),
-        None => {},
-    }
-    let mut ranges = Vec::new();
-    let mut seen = HashSet::new();
-    for item in text.split(',') {
-        let item = item.trim();
-        if item.is_empty() {
-            return Err(invalid_property(
-                "merge",
-                "the merge range list contains an empty item",
-            ));
-        }
-        let range = Rect::from_a1(item)
-            .map_err(|_| invalid_property("merge", "the merge range is invalid"))?;
-        if seen.contains(&range) {
-            continue;
-        }
-        seen.try_reserve(1).map_err(allocation)?;
-        seen.insert(range);
-        let count = ranges
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| expanded_limit(usize::MAX, limits.max_expanded_targets()))?;
-        if count > limits.max_expanded_targets() {
-            return Err(expanded_limit(count, limits.max_expanded_targets()));
-        }
-        let staged = count
-            .checked_mul(MERGE_ENTRY_OVERHEAD)
-            .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-        if staged > limits.max_staged_bytes() {
-            return Err(staged_limit(staged, limits.max_staged_bytes()));
-        }
-        ranges.try_reserve(1).map_err(allocation)?;
-        ranges.push(range);
-    }
-    if ranges.is_empty() {
-        return Err(invalid_property("merge", "the merge range list is empty"));
-    }
-    Ok(MergeMode::Explicit(ranges))
 }
 
 fn non_merge_props<'a>(props: &'a Props<'a>) -> Props<'a> {
@@ -443,10 +355,7 @@ impl ResolvedTargets<'_> {
             MergeMode::Sweep => self.remove_sweep(node, sheet, range),
             MergeMode::Explicit(ranges) => {
                 if ranges.len() != 1 || ranges[0] != range {
-                    return Err(invalid_property(
-                        "merge",
-                        "a range merge value must match its range target",
-                    ));
+                    return Err(invalid(FileFormat::Xlsx, RANGE_MISMATCH));
                 }
                 self.add_ranges(node, sheet, ranges)
             },
@@ -494,10 +403,7 @@ impl ResolvedTargets<'_> {
         }
         for range in ranges {
             if range.rows() == 1 && range.columns() == 1 {
-                return Err(invalid_property(
-                    "merge",
-                    "a merged range must contain at least two cells",
-                ));
+                return Err(invalid(FileFormat::Xlsx, SINGLE_CELL));
             }
         }
 
@@ -791,12 +697,6 @@ fn duplicate_property(key: &'static str) -> Error {
         "the same XLSX merge property was supplied more than once",
     )
     .with_property_wire(key)
-}
-
-fn invalid_property(key: &'static str, message: &'static str) -> Error {
-    Error::new(Code::InvalidValue, message)
-        .with_format(FileFormat::Xlsx)
-        .with_property_wire(key)
 }
 
 fn property_error(error: Error, key: &Key<'_>) -> Error {

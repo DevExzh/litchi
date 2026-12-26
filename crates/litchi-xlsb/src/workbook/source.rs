@@ -114,6 +114,7 @@ struct SourceInner {
     styles_part: Option<PackURI>,
     incomplete_formula_context: bool,
     is_1904_date_system: bool,
+    flags: super::Flags,
     shared_strings: SemanticCache<Vec<SharedString>>,
     styles: SemanticCache<(Arc<StylesTable>, crate::styles::StyleDetails)>,
     tables: SemanticCache<TableDefinitions>,
@@ -321,7 +322,7 @@ impl SourceInner {
         limits: crate::raw::Limits,
         shared: &mut Option<Arc<Vec<SharedString>>>,
     ) -> Result<CellValue> {
-        use crate::cell_values::{CellError, Value};
+        use crate::cell_values::Value;
 
         Ok(match value {
             Value::Blank => CellValue::Empty,
@@ -366,17 +367,7 @@ impl SourceInner {
                 CellValue::String(text)
             },
             Value::Error(error) | Value::FormulaErrorCache(error) => {
-                let text = match error {
-                    CellError::Null => "#NULL!",
-                    CellError::DivisionByZero => "#DIV/0!",
-                    CellError::Value => "#VALUE!",
-                    CellError::Reference => "#REF!",
-                    CellError::Name => "#NAME?",
-                    CellError::Number => "#NUM!",
-                    CellError::NotAvailable => "#N/A",
-                    CellError::GettingData => "#GETTING_DATA",
-                };
-                CellValue::Error(text.to_string())
+                CellValue::Error(error.as_str().to_string())
             },
         })
     }
@@ -774,6 +765,7 @@ impl SourceBackedWorkbook {
                 styles_part,
                 incomplete_formula_context,
                 is_1904_date_system,
+                flags: info.flags,
                 shared_strings: SemanticCache::new(),
                 styles: SemanticCache::new(),
                 tables: SemanticCache::new(),
@@ -1349,6 +1341,23 @@ impl SourceBackedWorkbook {
         let is_1904 = self.inner.is_1904_date_system;
         postflight_package(&self.inner.package)?;
         Ok(is_1904)
+    }
+
+    /// Privacy, display and protection flags of the workbook.
+    pub fn flags(&self) -> Result<super::Flags> {
+        let _ = preflight_package(&self.inner.package)?;
+        let flags = self.inner.flags;
+        postflight_package(&self.inner.package)?;
+        Ok(flags)
+    }
+
+    /// The colours, typefaces and names that the theme states directly;
+    /// empty without a readable theme part.
+    pub fn theme_fields(&self) -> Result<litchi_drawingml::theme::direct::Fields> {
+        let _ = preflight_package(&self.inner.package)?;
+        let fields = crate::theme::direct::source_fields(&self.inner.package);
+        postflight_package(&self.inner.package)?;
+        fields
     }
 
     /// The workbook's defined names in record order, with their scope and

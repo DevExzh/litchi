@@ -2,7 +2,8 @@
 
 use super::super::runs::Runs;
 use super::{CellAssignment, CellPlan, Code, Error, NativeValue as V, Result, Xls};
-use crate::format::workbook::CELL_TYPE;
+use crate::format::workbook::cell_type::{self as types, CellType};
+use crate::value::Scalar;
 use crate::{Key, Props};
 use litchi_xls::cell_values::CellError;
 
@@ -15,33 +16,40 @@ pub(super) fn convert(
 ) -> Result<()> {
     let invalid = |message| Error::new(Code::InvalidValue, message).with_property_wire(key);
     let conflict = |message| Error::new(Code::InvalidArgument, message).with_property_wire(key);
-    let kind = CELL_TYPE
+    let token = types::CELL_TYPE
         .parse(kind)
-        .map_err(|_| invalid("invalid cell type"))?;
+        .map_err(|_| invalid(types::UNKNOWN))?;
+    let kind = CellType::of(Some(Scalar::Token(token))).ok_or_else(|| invalid(types::UNKNOWN))?;
     let value = match std::mem::replace(&mut payload.assignment, CellAssignment::Noop) {
         CellAssignment::Value(value) => value,
-        CellAssignment::Runs(runs) if kind == "richtext" => {
+        CellAssignment::Runs(runs) if kind == CellType::RichText => {
             payload.assignment = CellAssignment::Runs(runs);
             return Ok(());
         },
-        CellAssignment::Runs(_) => return Err(conflict("runs is valid only with type=richtext")),
+        CellAssignment::Runs(_) => return Err(conflict(types::RUNS_TYPE)),
+        CellAssignment::Noop if kind == CellType::RichText => {
+            return Err(
+                Error::new(Code::MissingProperty, types::NEEDS_RUNS).with_property_wire("runs")
+            );
+        },
         CellAssignment::Noop => {
             return Err(Error::new(Code::MissingProperty, "type needs a cell value")
                 .with_property_wire("value"));
         },
-        _ => return Err(conflict("type applies to a value")),
+        CellAssignment::Formula(_) => return Err(conflict(types::NOT_FORMULA)),
+        _ => return Err(conflict(types::NOT_CLEAR)),
     };
-    let bad_bool = || invalid("a boolean is true/false, yes/no or 1/0");
-    let bad_date = || invalid("a date is an ISO 8601 date or date-time");
+    let bad_bool = || invalid(types::BOOLEAN);
+    let bad_date = || invalid(types::DATE);
     let result = match (kind, value) {
-        ("string" | "richtext", v) => {
+        (CellType::String | CellType::RichText, v) => {
             let text = match v {
                 V::Text(s) => s,
                 V::Number(n) => n.to_string(),
                 V::Boolean(b) => if b { "TRUE" } else { "FALSE" }.into(),
-                _ => return Err(invalid("the value has no text form")),
+                _ => return Err(invalid(types::ERROR_TEXT)),
             };
-            if kind == "richtext" {
+            if kind == CellType::RichText {
                 payload.assignment = CellAssignment::Runs(Runs {
                     key: key.to_owned(),
                     format: None,
@@ -51,30 +59,28 @@ pub(super) fn convert(
             }
             V::Text(text)
         },
-        ("number", v @ V::Number(_)) | ("boolean", v @ V::Boolean(_)) => v,
-        ("number", V::Text(text)) => {
+        (CellType::Number, v @ V::Number(_)) | (CellType::Boolean, v @ V::Boolean(_)) => v,
+        (CellType::Number, V::Text(text)) => {
             let n = text
                 .trim()
                 .parse::<f64>()
                 .ok()
                 .filter(|v| v.is_normal() || v.to_bits() == 0)
-                .ok_or_else(|| invalid("the value is not a number"))?;
+                .ok_or_else(|| invalid(types::NUMBER))?;
             V::Number(n)
         },
-        ("boolean", V::Text(text)) => V::Boolean(match text.trim().to_ascii_lowercase().as_str() {
-            "true" | "yes" | "1" => true,
-            "false" | "no" | "0" => false,
-            _ => return Err(bad_bool()),
-        }),
-        ("boolean", V::Number(v)) if v == 1.0 || v == 0.0 => V::Boolean(v == 1.0),
-        ("boolean", _) => return Err(bad_bool()),
-        ("error", V::Text(s)) => {
+        (CellType::Boolean, V::Text(text)) => {
+            V::Boolean(types::boolean(&text).ok_or_else(bad_bool)?)
+        },
+        (CellType::Boolean, V::Number(v)) if v == 1.0 || v == 0.0 => V::Boolean(v == 1.0),
+        (CellType::Boolean, _) => return Err(bad_bool()),
+        (CellType::Error, V::Text(s)) => {
             let err = litchi_sheet::formula::ErrorValue::from_text(s.trim())
                 .and_then(|v| CellError::new(v.code()).ok())
-                .ok_or_else(|| invalid("the value is not an error value"))?;
+                .ok_or_else(|| invalid(types::ERROR_NAME))?;
             V::Error(err)
         },
-        ("date", v) => {
+        (CellType::Date, v) => {
             let (serial, time) = match v {
                 V::Number(n) if n >= 0.0 => (n, n.fract() != 0.0),
                 V::Text(text) => {
@@ -104,7 +110,8 @@ pub(super) fn convert(
             }
             V::Number(serial)
         },
-        _ => return Err(invalid("the value does not match the requested type")),
+        (CellType::Number, _) => return Err(invalid(types::NUMBER)),
+        (CellType::Error, _) => return Err(invalid(types::ERROR)),
     };
     payload.staged_bytes = payload
         .staged_bytes

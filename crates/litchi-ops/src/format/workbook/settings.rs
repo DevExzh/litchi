@@ -27,6 +27,72 @@ pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
     props[i + 5] = PropSpec::new("calc.fullPrecision", ValueType::Bool);
     props
 };
+/// The theme values Excel XML and binary workbooks share: 12 colours in
+/// the order of the theme editor, 4 typefaces and 4 names.
+pub(crate) const THEME_PROPS: [PropSpec; 20] = {
+    const COLOR: ValueType = ValueType::Color(ColorContext::Drawing);
+    [
+        PropSpec::new("theme.color.accent1", COLOR),
+        PropSpec::new("theme.color.accent2", COLOR),
+        PropSpec::new("theme.color.accent3", COLOR),
+        PropSpec::new("theme.color.accent4", COLOR),
+        PropSpec::new("theme.color.accent5", COLOR),
+        PropSpec::new("theme.color.accent6", COLOR),
+        PropSpec::new("theme.color.hlink", COLOR),
+        PropSpec::new("theme.color.folHlink", COLOR),
+        PropSpec::new("theme.color.dk1", COLOR),
+        PropSpec::new("theme.color.dk2", COLOR),
+        PropSpec::new("theme.color.lt1", COLOR),
+        PropSpec::new("theme.color.lt2", COLOR),
+        PropSpec::new("theme.font.major.latin", ValueType::Text),
+        PropSpec::new("theme.font.major.eastAsia", ValueType::Text),
+        PropSpec::new("theme.font.minor.latin", ValueType::Text),
+        PropSpec::new("theme.font.minor.eastAsia", ValueType::Text),
+        PropSpec::new("theme.name", ValueType::Text),
+        PropSpec::new("theme.colorScheme", ValueType::Text),
+        PropSpec::new("theme.fontScheme", ValueType::Text),
+        PropSpec::new("theme.formatScheme", ValueType::Text),
+    ]
+};
+
+static OBJECTS: Tokens = Tokens::new("object visibility", &["all", "placeholders", "none"], &[]);
+
+/// Workbook flags that both formats store.
+pub(crate) const FLAG_PROPS: [PropSpec; 4] = [
+    PropSpec::new("workbook.filterPrivacy", ValueType::Bool),
+    PropSpec::new("workbook.showObjects", ValueType::Token(&OBJECTS)),
+    PropSpec::new("workbook.lockStructure", ValueType::Bool),
+    PropSpec::new("workbook.lockWindows", ValueType::Bool),
+];
+
+/// The value of the property at `slot` of [`THEME_PROPS`].
+pub(crate) fn theme_value(
+    theme: &litchi_drawingml::theme::direct::Fields,
+    slot: usize,
+) -> Option<Value<'static>> {
+    let text = match slot {
+        0..12 => return theme.colors[slot].map(|[r, g, b]| Value::Color(Color::rgb(r, g, b))),
+        12..16 => &theme.fonts[slot - 12],
+        _ => theme.names.get(slot - 16)?,
+    };
+    text.clone().map(|text| Value::Text(text.into()))
+}
+
+/// The colour a theme slot stores.
+pub(crate) fn theme_rgb(color: &Color) -> Result<[u8; 3]> {
+    if let crate::value::Base::Rgb(rgb) = color.base()
+        && rgb.is_opaque()
+        && color.transforms().is_empty()
+        && color.spreadsheet_tint().is_none()
+    {
+        return Ok([rgb.red(), rgb.green(), rgb.blue()]);
+    }
+    Err(Error::new(
+        Code::InvalidValue,
+        "a theme slot requires an opaque RGB colour",
+    ))
+}
+
 pub(crate) const SHEET: &[PropSpec] = &[
     spec::SHEET_PROPS[0],
     spec::SHEET_PROPS[1],
