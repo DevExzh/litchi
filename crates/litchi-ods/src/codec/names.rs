@@ -10,6 +10,12 @@ use quick_xml::name::{Namespace, NamespaceResolver, PrefixDeclaration, ResolveRe
 use quick_xml::reader::NsReader;
 use std::collections::HashMap;
 
+pub(crate) mod order;
+pub(crate) mod splice;
+
+use order::Place;
+use splice::{Content, Edit, apply};
+
 const TABLE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 const OFFICE_NAMESPACE: &[u8] = b"urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 pub(crate) const MAX_CONTENT_BYTES: usize = 16 * 1024 * 1024;
@@ -20,13 +26,15 @@ struct Span {
     start: usize,
     end: usize,
     scope: Scope,
+    /// Whether a sibling that belongs before it follows.
+    early: bool,
 }
 
 #[derive(Debug, Clone)]
 struct Host {
     start: usize,
     end: usize,
-    content_start: Option<usize>,
+    place: Place,
     name: Option<String>,
     qualified_name: String,
 }
@@ -34,6 +42,8 @@ struct Host {
 #[derive(Debug, Clone)]
 struct TableFrame {
     name: Option<String>,
+    /// The position among the hosts, where the scan keeps them.
+    host: usize,
 }
 
 #[derive(Debug)]
@@ -53,6 +63,11 @@ pub(crate) fn parse(xml: &str) -> Result<Vec<Definition>> {
 
 /// Replace the complete named-definition catalog without rewriting unrelated XML.
 pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
+    apply(xml, &changes(xml, definitions)?)
+}
+
+/// The changes that give `xml` this named-definition catalog.
+pub(crate) fn changes(xml: &str, definitions: &[Definition]) -> Result<Vec<Edit>> {
     validate_collection(definitions)?;
     let scan = scan(xml)?;
 
@@ -61,22 +76,16 @@ pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
     let mut edits = Vec::with_capacity(scan.containers.len() + groups.len());
 
     for container in &scan.containers {
-        let replacement = if first_container
-            .insert(container.scope.clone(), container.start)
-            .is_none()
+        let mut content = Content::Nothing;
+        if !container.early
+            && first_container
+                .insert(container.scope.clone(), container.start)
+                .is_none()
+            && let Some(values) = groups.get(&container.scope)
         {
-            match groups.get(&container.scope) {
-                Some(values) => container_xml(values)?,
-                None => String::new(),
-            }
-        } else {
-            String::new()
-        };
-        edits.push(Edit {
-            start: container.start,
-            end: container.end,
-            replacement,
-        });
+            content = Content::Markup(container_xml(values)?);
+        }
+        Edit::put(&mut edits, container.start..container.end, content);
     }
 
     for (scope, values) in &groups {
@@ -93,66 +102,19 @@ pub(crate) fn replace(xml: &str, definitions: &[Definition]) -> Result<String> {
         }
         .ok_or_else(|| missing_host(scope))?;
 
-        if let Some(content_start) = host.content_start {
-            edits.push(Edit {
-                start: content_start,
-                end: content_start,
-                replacement: container,
-            });
-        } else {
-            edits.push(Edit {
-                start: host.start,
-                end: host.end,
-                replacement: expand_empty_host(xml, host, &container)?,
-            });
-        }
+        let (range, content) = match host.place.at {
+            Some(at) => (at..at, Content::Markup(container)),
+            None => (
+                host.start..host.end,
+                Content::Expanded(expand_empty_host(xml, host, &container)?),
+            ),
+        };
+        Edit::put(&mut edits, range, content);
     }
-
-    if edits.is_empty() {
-        return Ok(xml.to_owned());
-    }
-
-    edits.sort_by_key(|edit| (edit.start, edit.end));
-    let mut output_len = xml.len();
-    for edit in &edits {
-        if edit.start > edit.end
-            || edit.end > xml.len()
-            || !xml.is_char_boundary(edit.start)
-            || !xml.is_char_boundary(edit.end)
-        {
-            return invalid("named-definition XML span is invalid");
-        }
-        output_len = output_len
-            .checked_sub(edit.end - edit.start)
-            .and_then(|length| length.checked_add(edit.replacement.len()))
-            .ok_or_else(|| invalid_error("named-definition XML size overflow"))?;
-        if output_len > MAX_CONTENT_BYTES {
-            return invalid("updated ODS content.xml exceeds the mutation limit");
-        }
-    }
-
-    let mut output = String::with_capacity(output_len);
-    let mut cursor = 0usize;
-    for edit in edits {
-        if edit.start < cursor {
-            return invalid("overlapping named-definition XML spans");
-        }
-        output.push_str(&xml[cursor..edit.start]);
-        output.push_str(&edit.replacement);
-        cursor = edit.end;
-    }
-    output.push_str(&xml[cursor..]);
-    Ok(output)
+    Ok(edits)
 }
 
-#[derive(Debug)]
-struct Edit {
-    start: usize,
-    end: usize,
-    replacement: String,
-}
-
-fn groups(definitions: &[Definition]) -> HashMap<Scope, Vec<&Definition>> {
+pub(crate) fn groups(definitions: &[Definition]) -> HashMap<Scope, Vec<&Definition>> {
     let mut groups = HashMap::new();
     for definition in definitions {
         groups
@@ -227,7 +189,8 @@ fn scan(xml: &str) -> Result<Scan> {
     let mut containers = Vec::new();
     let mut definitions = Vec::new();
     let mut active: Option<(usize, Scope)> = None;
-    let mut spreadsheet = None;
+    let mut spreadsheet: Option<Host> = None;
+    let mut depth = 0usize;
 
     loop {
         let start = usize::try_from(reader.buffer_position())
@@ -240,6 +203,37 @@ fn scan(xml: &str) -> Result<Scan> {
         let end = usize::try_from(reader.buffer_position())
             .map_err(|_error| invalid_error("XML position overflow"))?;
 
+        // Note where each host ends its rows or tables.
+        match &event {
+            Event::Start(element) | Event::Empty(element) => {
+                let place = match table_stack.last() {
+                    Some(frame) => tables.get_mut(frame.host),
+                    None => spreadsheet.as_mut(),
+                };
+                if let Some(host) = place
+                    && host.place.depth == depth
+                {
+                    let local = element.local_name();
+                    let kind = order::kind(is_table, is_office, local.as_ref());
+                    host.place.child(kind, start, &mut containers);
+                }
+                depth += usize::from(matches!(event, Event::Start(_)));
+            },
+            Event::End(_) => {
+                depth = depth.saturating_sub(1);
+                let host = match table_stack.last() {
+                    Some(frame) => tables.get_mut(frame.host),
+                    None => spreadsheet.as_mut(),
+                };
+                if let Some(host) = host
+                    && host.place.depth == depth + 1
+                {
+                    host.place.at.get_or_insert(start);
+                }
+            },
+            _ => {},
+        }
+
         match event {
             Event::Start(element)
                 if is_office && element.local_name().as_ref() == b"spreadsheet" =>
@@ -247,7 +241,7 @@ fn scan(xml: &str) -> Result<Scan> {
                 if spreadsheet.is_some() {
                     return invalid("multiple office:spreadsheet elements");
                 }
-                spreadsheet = Some(host(&element, start, end, Some(end), None)?);
+                spreadsheet = Some(host(&element, start, end, Place::new(depth), None)?);
             },
             Event::Empty(element)
                 if is_office && element.local_name().as_ref() == b"spreadsheet" =>
@@ -255,16 +249,17 @@ fn scan(xml: &str) -> Result<Scan> {
                 if spreadsheet.is_some() {
                     return invalid("multiple office:spreadsheet elements");
                 }
-                spreadsheet = Some(host(&element, start, end, None, None)?);
+                spreadsheet = Some(host(&element, start, end, Place::default(), None)?);
             },
             Event::Start(element) if is_table && element.local_name().as_ref() == b"table" => {
                 let name = table_attribute(reader.resolver(), reader.decoder(), &element, b"name")?;
-                tables.push(host(&element, start, end, Some(end), name.clone())?);
-                table_stack.push(TableFrame { name });
+                tables.push(host(&element, start, end, Place::new(depth), name.clone())?);
+                let host = tables.len() - 1;
+                table_stack.push(TableFrame { name, host });
             },
             Event::Empty(element) if is_table && element.local_name().as_ref() == b"table" => {
                 let name = table_attribute(reader.resolver(), reader.decoder(), &element, b"name")?;
-                tables.push(host(&element, start, end, None, name)?);
+                tables.push(host(&element, start, end, Place::default(), name)?);
             },
             Event::Start(element) if is_table => match element.local_name().as_ref() {
                 b"named-expressions" => {
@@ -277,6 +272,7 @@ fn scan(xml: &str) -> Result<Scan> {
                         start,
                         end,
                         scope: scope.clone(),
+                        early: false,
                     });
                     active = Some((index, scope));
                 },
@@ -301,7 +297,12 @@ fn scan(xml: &str) -> Result<Scan> {
                         return invalid("nested table:named-expressions element");
                     }
                     let scope = scope(&table_stack)?;
-                    containers.push(Span { start, end, scope });
+                    containers.push(Span {
+                        start,
+                        end,
+                        scope,
+                        early: false,
+                    });
                 },
                 b"named-range" | b"named-expression" => {
                     if let Some((_, scope)) = &active {
@@ -417,7 +418,7 @@ impl NamesHandler {
             Event::Start(element) if is_table && element.local_name().as_ref() == b"table" => {
                 let name = table_attribute(resolver, decoder, element, b"name")?;
                 check_host_name(element)?;
-                self.table_stack.push(TableFrame { name });
+                self.table_stack.push(TableFrame { name, host: 0 });
             },
             Event::Empty(element) if is_table && element.local_name().as_ref() == b"table" => {
                 table_attribute(resolver, decoder, element, b"name")?;
@@ -514,7 +515,7 @@ fn host(
     element: &BytesStart<'_>,
     start: usize,
     end: usize,
-    content_start: Option<usize>,
+    place: Place,
     name: Option<String>,
 ) -> Result<Host> {
     let qualified_name = String::from_utf8(element.name().as_ref().to_vec())
@@ -522,7 +523,7 @@ fn host(
     Ok(Host {
         start,
         end,
-        content_start,
+        place,
         name,
         qualified_name,
     })
@@ -530,8 +531,10 @@ fn host(
 
 fn scope(tables: &[TableFrame]) -> Result<Scope> {
     match tables.last() {
-        Some(TableFrame { name: Some(name) }) => Ok(Scope::Sheet(name.clone())),
-        Some(TableFrame { name: None }) => {
+        Some(TableFrame {
+            name: Some(name), ..
+        }) => Ok(Scope::Sheet(name.clone())),
+        Some(TableFrame { name: None, .. }) => {
             invalid("sheet-local named definitions require table:name")
         },
         None => Ok(Scope::Global),
@@ -541,7 +544,7 @@ fn scope(tables: &[TableFrame]) -> Result<Scope> {
 /// Apply the checks of [`scope`] without cloning the sheet name.
 fn check_scope(tables: &[TableFrame]) -> Result<()> {
     match tables.last() {
-        Some(TableFrame { name: None }) => {
+        Some(TableFrame { name: None, .. }) => {
             invalid("sheet-local named definitions require table:name")
         },
         _ => Ok(()),

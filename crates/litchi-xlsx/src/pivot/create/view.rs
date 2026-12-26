@@ -1,26 +1,67 @@
 //! Bind headings to cache columns and build the view's field and item lists.
 
+use std::collections::HashMap;
+
+use super::keep::{Keep, Kept};
+use super::source::identity;
 use super::{Create, Source, bad, calculate::Axis, unsupported};
-use crate::Result;
 use crate::pivot::{
     AxisType, ItemType, Layout,
     fields::{AxisField, AxisItem, DataField, Field, FieldItem, PageField, Subtotal},
     styles::{Location, TableLayout},
     writer::{TableDefinition, write_pivot_table_with_layout},
 };
+use crate::sheet::key as fold;
+use crate::{Error, Result};
 
 #[derive(Default)]
-pub(super) struct View {
+pub(in crate::pivot) struct View {
     pub location: Location,
-    fields: Vec<Field>,
+    pub fields: Vec<Field>,
     pub rows: Vec<AxisField>,
     pub cols: Vec<AxisField>,
     pub pages: Vec<PageField>,
     pub data: Vec<DataField>,
+    // The cell format of each measure.
+    pub styles: Vec<Option<u32>>,
     // Position of each shared item in the sorted items of an axis field.
     pub ranks: Vec<Vec<u32>>,
     pub row_items: Vec<AxisItem>,
     pub col_items: Vec<AxisItem>,
+}
+
+/// The shared items of a field in the order of its report. Members in the
+/// usual order take in new ones at their place. After another order the new
+/// ones follow.
+#[inline(never)]
+fn order(source: &Source, i: usize, kept: Option<&Kept>) -> Vec<u32> {
+    let sorted = source.sorted(i);
+    let Some(kept) = kept.filter(|kept| !kept.members.is_empty()) else {
+        return sorted;
+    };
+    let items = &source.cache.cache_fields[i].shared_items;
+    let mut added: HashMap<_, _> = (items.iter().zip(0u32..))
+        .map(|(item, index)| (identity(item), index))
+        .collect();
+    let mut stored: Vec<_> = (kept.members.iter())
+        .filter_map(|member| added.remove(member))
+        .collect();
+    let mut new = vec![false; items.len()];
+    for item in added.into_values() {
+        new[item as usize] = true;
+    }
+    if sorted.iter().filter(|&&i| !new[i as usize]).eq(&stored) {
+        return sorted;
+    }
+    stored.extend(sorted.iter().filter(|&&i| new[i as usize]));
+    stored
+}
+
+#[cold]
+#[inline(never)]
+fn misused(key: &'static str, name: &str, reason: &'static str) -> Error {
+    let name = name.to_owned();
+    Error::PivotField { key, name, reason }
 }
 
 impl View {
@@ -29,14 +70,17 @@ impl View {
         source: &Source,
         request: &Create,
         layout: Layout,
-        subtotals: bool,
+        keep: &Keep,
     ) -> Result<Self> {
+        let settings = &request.settings;
+        let new = keep.fields.is_empty();
         let columns = &source.cache.cache_fields;
         let find = |key, name: &str| {
             let Some(i) = source.locate(name) else {
                 if key == "values" {
-                    return Err(bad(
+                    return Err(misused(
                         key,
+                        name,
                         "expected a source heading and a known aggregate; after a heading that ends in \
                          an aggregate, add another one, as in A:sum:sum",
                     ));
@@ -47,7 +91,7 @@ impl View {
                 {
                     return Err(unsupported(key, "grouping expressions are unavailable"));
                 }
-                return Err(bad(key, "pivot field is not a source heading"));
+                return Err(misused(key, name, "pivot field is not a source heading"));
             };
             if source.unusable[i] {
                 return Err(unsupported(
@@ -65,13 +109,20 @@ impl View {
         }
         let mut view = Self::default();
         view.ranks.resize_with(columns.len(), Vec::new);
-        view.fields.resize_with(columns.len(), || Field {
-            show_all: false,
-            compact: layout == Layout::Compact,
-            outline: layout != Layout::Tabular,
-            subtotal_top: layout != Layout::Tabular,
-            ..Field::default()
-        });
+        for column in columns {
+            let kept = keep.fields.get(&fold(&column.name));
+            let mut field = kept.map_or_else(Field::default, |kept| kept.field.clone());
+            if !matches!(
+                field.axis.take(),
+                Some(AxisType::AxisRow | AxisType::AxisCol)
+            ) {
+                field.subtotal_top = true;
+            }
+            field.show_all = false;
+            field.compact = layout == Layout::Compact;
+            field.outline = layout != Layout::Tabular;
+            view.fields.push(field);
+        }
         for (key, axis, names) in [
             ("rows", AxisType::AxisRow, &request.rows),
             ("cols", AxisType::AxisCol, &request.cols),
@@ -87,7 +138,11 @@ impl View {
                     continue;
                 }
                 if field.axis.replace(axis.clone()).is_some() {
-                    return Err(bad(key, "a pivot field cannot appear on two axes"));
+                    return Err(misused(
+                        key,
+                        name,
+                        "a pivot field cannot appear on two axes",
+                    ));
                 }
                 let x = i as u32;
                 match axis {
@@ -101,12 +156,22 @@ impl View {
                         cap: None,
                     }),
                 }
-                field.num_fmt_id = columns[i].num_fmt_id;
+                field.num_fmt_id = columns[i].num_fmt_id.or(field.num_fmt_id);
                 // Excel requires the default item wherever the flag is set,
                 // which it always is on a report filter.
-                field.default_subtotal = subtotals || axis == AxisType::AxisPage;
+                let kept = keep.fields.get(&fold(&columns[i].name));
+                let on_axis = (kept.and_then(|kept| kept.field.axis.as_ref()))
+                    .is_some_and(|axis| *axis != AxisType::AxisPage);
+                // On a stored report this setting is for the outer fields.
+                let first = names.first() == Some(name);
+                field.default_subtotal = axis == AxisType::AxisPage
+                    || (settings.default_subtotal)
+                        .or(settings.subtotals.filter(|_| new || first))
+                        .or(Some(field.default_subtotal).filter(|_| on_axis))
+                        .or(keep.subtotal)
+                        .unwrap_or(true);
                 view.ranks[i].resize(columns[i].shared_items.len(), 0);
-                for (position, index) in source.sorted(i).into_iter().enumerate() {
+                for (position, index) in order(source, i, kept).into_iter().enumerate() {
                     view.ranks[i][index as usize] = position as u32;
                     field.items.push(FieldItem {
                         index: Some(index),
@@ -122,6 +187,7 @@ impl View {
             }
         }
         let mut captions = Vec::new();
+        let mut kept: Vec<_> = keep.measures.iter().collect();
         for (name, subtotal) in &request.values {
             let i = find("values", name)?;
             let function = match subtotal {
@@ -138,14 +204,20 @@ impl View {
                 Subtotal::StdDevP => "StdDevp",
             };
             // Excel numbers a caption that a field or measure already has.
-            let base = format!("{function} of {}", columns[i].name);
+            // The same measure keeps its caption and number format.
+            let field = fold(&columns[i].name);
+            let old = (kept.iter())
+                .position(|old| old.subtotal == *subtotal && old.field == field)
+                .map(|at| kept.remove(at));
+            let base = (old.and_then(|old| old.caption.clone()))
+                .unwrap_or_else(|| format!("{function} of {}", columns[i].name));
             let mut caption = base.clone();
-            let mut folded = crate::sheet::key(&caption);
+            let mut folded = fold(&caption);
             let mut suffix = 1;
             while captions.contains(&folded) || source.headings.contains_key(&folded) {
                 suffix += 1;
                 caption = format!("{base}{suffix}");
-                folded = crate::sheet::key(&caption);
+                folded = fold(&caption);
             }
             captions.push(folded);
             if caption.encode_utf16().count() > 255 {
@@ -158,10 +230,19 @@ impl View {
                 subtotal: *subtotal,
                 base_field: 0,
                 base_item: 0,
+                num_fmt_id: old.and_then(|old| old.number_format),
                 ..Default::default()
             });
+            view.styles.push(old.and_then(|old| old.style));
         }
         Ok(view)
+    }
+
+    /// Which fields of an axis show subtotals.
+    pub(super) fn subtotals(&self, axis: &[AxisField]) -> Vec<bool> {
+        axis.iter()
+            .map(|field| self.fields[field.x as usize].default_subtotal)
+            .collect()
     }
 
     /// The shared item at a position of an axis field.
@@ -171,7 +252,12 @@ impl View {
             .unwrap_or_default() as usize
     }
 
-    pub(super) fn xml(mut self, name: &str, cache_id: u32, request: &Create) -> Result<String> {
+    pub(in crate::pivot) fn xml(
+        mut self,
+        name: &str,
+        cache_id: u32,
+        request: &Create,
+    ) -> Result<String> {
         if self.data.len() > 1 {
             self.cols.push(AxisField::DATA_LAYOUT);
         }

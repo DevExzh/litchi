@@ -17,13 +17,15 @@ use std::sync::Arc;
 
 use litchi_core::Position;
 use litchi_ods::advanced::sheet_features::{
-    self as sf, AutoFilter, DrawingKind, FormatStyle, Validation, from_odff,
+    self as sf, AutoFilter, DrawingKind, FormatStyle, Validation,
 };
+use litchi_ods::codec::formula::pieces::pieces;
 use litchi_ods::model::conditional_format::{self as cf, EntryType};
 
 use super::Ods;
 use super::node::{Item, Node};
 use super::spec::Kind;
+use super::write::formula::rule::shown;
 use crate::error::{Code, Error, Result};
 use crate::format::workbook::Label;
 use crate::node::spec::{Access as Flags, GapSpec, PropSpec, Subject};
@@ -588,18 +590,18 @@ fn call_args<'a>(text: &'a str, name: &str) -> Option<Vec<&'a str>> {
         .strip_prefix('(')?
         .strip_suffix(')')?;
     let mut out = Vec::new();
-    let (mut depth, mut quoted, mut start) = (0usize, false, 0usize);
-    for (at, char) in inner.char_indices() {
-        match char {
-            '"' => quoted = !quoted,
-            '(' | '[' if !quoted => depth += 1,
-            ')' | ']' if !quoted => depth = depth.saturating_sub(1),
-            ',' | ';' if !quoted && depth == 0 => {
+    let (mut depth, mut start, mut at) = (0usize, 0usize, 0usize);
+    for piece in pieces(inner) {
+        match piece.text {
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            "," | ";" if depth == 0 && !piece.in_array => {
                 out.push(inner[start..at].trim());
                 start = at + 1;
             },
             _ => {},
         }
+        at += piece.text.len();
     }
     out.push(inner[start..].trim());
     Some(out)
@@ -683,7 +685,7 @@ impl Rule {
     /// The projection of a `calcext:condition` value.
     fn condition(value: &str) -> Option<Self> {
         let value = value.trim();
-        let a1 = |text: &str| from_odff(text.trim());
+        let a1 = |text: &str| shown(text.trim());
         for (index, name) in [(0, "between"), (1, "not-between")] {
             if let Some(args) = call_args(value, name) {
                 return Some(Self {
@@ -1354,7 +1356,7 @@ fn threshold(kind: EntryType, value: &str) -> Option<Value<'static>> {
         EntryType::Number | EntryType::Percent | EntryType::Percentile => {
             Some(owned(value.to_owned()))
         },
-        EntryType::Formula => Some(owned(from_odff(value))),
+        EntryType::Formula => Some(owned(shown(value))),
         _ => None,
     }
 }
@@ -1527,7 +1529,7 @@ pub(crate) struct Condition {
 
 /// A validation operand in A1 syntax.
 fn operand(text: &str) -> String {
-    from_odff(text.trim())
+    shown(text.trim())
 }
 
 /// The projection of a `table:condition` value.

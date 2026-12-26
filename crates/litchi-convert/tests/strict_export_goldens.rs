@@ -496,13 +496,13 @@ fn native_strings_follow_xml_line_end_normalization() {
 #[test]
 fn strict_ods_never_repositions_separators_or_interprets_encoded_literals() {
     for (code, expected) in [
-        (r#"000"-"00.00"#, "2560:2b455c7946d4cc4c"),
-        (r#"0.0"+"00"#, "2558:19a3ede7d631ca45"),
-        (r#"00"-"00.00%"#, "2573:74094580908bc498"),
-        (r#####"####"_x0041_"##00-00"#####, "2566:e42ad90bb6542b0b"),
-        (r#"00"_x005F_x0041_"00"#, "2562:696abcd83af92f46"),
-        (r#"00"_x0022_"00"#, "2558:2717fde433c8697a"),
-        ("[ss].00", "2597:7b201a154591d650"),
+        (r#"000"-"00.00"#, "2587:8849f7949151d148"),
+        (r#"0.0"+"00"#, "2585:d190a9e95f12dfe5"),
+        (r#"00"-"00.00%"#, "2600:698b6ed2319b354d"),
+        (r#####"####"_x0041_"##00-00"#####, "2593:4c5666614c17cc33"),
+        (r#"00"_x005F_x0041_"00"#, "2589:2506a8ed96d96bee"),
+        (r#"00"_x0022_"00"#, "2585:df5a19360d1da896"),
+        ("[ss].00", "2625:fc52fab1d12736ba"),
     ] {
         let input = workbook("format", "12.25", code);
         let ordinary = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
@@ -525,7 +525,7 @@ fn a_column_label_matching_the_defined_name_is_a_range_not_a_cycle() {
         &Options::new().on_loss(OnLoss::Fail),
     )
     .unwrap();
-    assert_eq!(fingerprint(&ordinary.output), "2457:3887a852f16fd167");
+    assert_eq!(fingerprint(&ordinary.output), "2486:5a5d78c6dc3e6bd2");
     assert_only_master_page_changes(&ordinary.output, &strict.output);
 }
 
