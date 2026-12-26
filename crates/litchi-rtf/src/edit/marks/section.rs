@@ -184,7 +184,11 @@ impl SectionValue {
 }
 
 /// Visible body section breaks in source order, including formatting groups.
-fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
+/// The controls of the sections that `wanted` accepts.
+pub(super) fn controls(
+    source: &Source<'_>,
+    wanted: impl Fn(&crate::lexer::ControlWord<'_>) -> bool,
+) -> Vec<Range<usize>> {
     let bytes = source.bytes();
     let mut destinations = Vec::new();
     let mut out = Vec::new();
@@ -199,8 +203,8 @@ fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
             Token::CloseBrace => {
                 destinations.pop();
             },
-            Token::Control(crate::lexer::ControlWord::Section)
-                if !destinations.last().copied().unwrap_or(false) =>
+            Token::Control(word)
+                if wanted(word) && !destinations.last().copied().unwrap_or(false) =>
             {
                 out.push(span.clone())
             },
@@ -430,6 +434,12 @@ pub(super) struct Region {
 }
 
 /// Where the content of each section starts, behind its section break.
+fn section_breaks(source: &Source<'_>) -> Vec<Range<usize>> {
+    controls(source, |word| {
+        matches!(word, crate::lexer::ControlWord::Section)
+    })
+}
+
 pub(super) fn starts(package: &Package, source: &Source<'_>) -> Vec<Option<usize>> {
     let breaks = section_breaks(source);
     let mut result = vec![None; package.sections().len()];

@@ -611,7 +611,9 @@ them would exceed the limits of one replay, the dump omits them and says so.
 
 Add a `header` or `footer` at `/` for the last section or at `/section[N]`
 for another one. `type` is `default`, `first` or `even`, and a section holds
-one of each. A `first` header also gives the section a different first page,
+one of each. Files can also hold an `odd` header, which takes the same place as
+the `default` one, so change or remove it instead of adding another. A `first`
+header also gives the section a different first page,
 and an `even` one switches on facing pages. `text`, `align`, `direction`,
 `font`, `size`, `bold`, `italic` and `color` work on add and set. On add,
 `field` appends a field such as `page` or `numpages` to the text.
@@ -622,11 +624,12 @@ litchi add report.rtf / --type footer --prop text="Page " --prop field=page
 ```
 
 You can edit the paragraphs and runs inside, such as `/header[1]/p[1]/r[1]`,
-and add fields, links and pictures to them. Existing text that uses a
-paragraph style, as in most files from Word, cannot be changed in place:
-remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
+and add fields, links and pictures to them. In text that uses a paragraph
+style, as in most files from Word, you can set the text of a paragraph but not
+its character formatting: remove the header and add it again. At `/footnote[N]` and `/endnote[N]` you can
 set the text and formatting of an existing note, add a paragraph, or remove the
-note with its mark. Dumps recreate the headers and footers of the first section.
+note with its mark. Dumps recreate the headers and footers that the first
+section shows.
 
 ## Section settings in binary Word documents
 
