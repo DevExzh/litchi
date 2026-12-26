@@ -11,7 +11,7 @@ enum Item {
     /// A control word; `word` indexes its letters.
     Word {
         word: (usize, usize),
-        index: Option<u16>,
+        index: Option<usize>,
     },
     /// Text, a control symbol, or a `\bin` payload.
     Other,
@@ -99,7 +99,7 @@ impl Scanner<'_> {
         }
         Item::Word {
             word,
-            index: parameter.and_then(|n| u16::try_from(n).ok()),
+            index: parameter,
         }
     }
 }
@@ -108,6 +108,8 @@ impl Scanner<'_> {
 pub(super) struct InfoLayout {
     pub(super) style_end: Option<usize>,
     pub(super) next_style: usize,
+    /// Highest \ls reference, including those in other stories.
+    pub(super) highest_list: i32,
     pub(super) list_end: Option<usize>,
     pub(super) override_end: Option<usize>,
     pub(super) font_end: Option<usize>,
@@ -202,6 +204,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     // properties occur among the header's own controls, so every header
     // control there extends the header.
     let (mut style_end, mut next_style) = (None, 1);
+    let mut highest_list = 0;
     let (mut list_end, mut override_end) = (None, None);
     let (mut font_end, mut color_end, mut file_end) = (None, None, None);
     let mut font_at = insertion;
@@ -279,7 +282,12 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 let name = bytes.get(word.0..word.1).unwrap_or_default();
                 // Even unresolved references in styles and starred destinations
                 // must keep their meaning when a table grows.
-                if let Some(id) = index {
+                if name == b"ls"
+                    && let Some(id) = index.and_then(|n| i32::try_from(n).ok())
+                {
+                    highest_list = highest_list.max(id);
+                }
+                if let Some(id) = index.and_then(|n| u16::try_from(n).ok()) {
                     let next = usize::from(id) + 1;
                     if matches!(
                         name,
@@ -363,6 +371,7 @@ pub(super) fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
     Ok(InfoLayout {
         style_end,
         next_style,
+        highest_list,
         list_end,
         override_end,
         font_end,

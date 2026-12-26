@@ -14,6 +14,15 @@ pub(super) struct Lists {
 }
 
 impl RunTables {
+    /// Highest list override referenced anywhere in the source, including
+    /// unresolved references in headers, notes and table cells.
+    ///
+    /// # Errors
+    /// Returns an error if the document header cannot be located.
+    pub fn highest_list_override(&mut self) -> Result<i32, Error> {
+        Ok(self.layout()?.highest_list)
+    }
+
     /// Stage a nine-level list and its override. The override number is
     /// the paragraph's \ls value. Word derives the counters from the levels.
     ///

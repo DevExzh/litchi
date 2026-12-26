@@ -57,7 +57,7 @@ pub struct StoryPlaces {
     package: Package,
     /// The end of the header tables.
     head: usize,
-    /// The group with the highest font and color numbers, if the tables do
+    /// The group with the highest font, color and list numbers, if the tables do
     /// not have them.
     kept: Vec<u8>,
     /// The headers and footers, and the notes, or nothing if the source does
@@ -161,9 +161,16 @@ impl StoryPlaces {
         let tables = [bytes.get(..head).unwrap_or_default(), b"}"].concat();
         let fonts = header::layout(&tables)?.next_font;
         let mut kept = Vec::new();
-        if layout.next_font > fonts || layout.next_color > package.colors().len().max(1) {
+        if layout.next_font > fonts
+            || layout.next_color > package.colors().len().max(1)
+            || layout.highest_list > 0
+        {
             let (font, color) = (layout.next_font - 1, layout.next_color - 1);
-            kept = [KEPT, format!(r"\f{font}\cf{color}}}").as_bytes()].concat();
+            kept = [
+                KEPT,
+                format!(r"\f{font}\cf{color}\ls{}}}", layout.highest_list).as_bytes(),
+            ]
+            .concat();
         }
         let owned = run_transport(bytes)?;
         let view = match &owned {
@@ -697,6 +704,11 @@ impl Edit {
         ensure_changed_publication_allowed(&package)?;
         let output = splice_body_ranges(bytes, &edits, package.limits())?;
         let next = Package::from_bytes_with_options(&output, package.options())?;
+        if let Some(tables) = tables
+            && (tables.list_overrides() != next.list_overrides() || tables.lists() != next.lists())
+        {
+            return Err(refused());
+        }
         let found = stories(&next);
         let mut held: Vec<Story> = expected.into_iter().flatten().collect();
         for story in added {

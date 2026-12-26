@@ -132,3 +132,70 @@ fn original_level_is_retained_when_the_style_changes_in_either_order() {
         );
     }
 }
+
+#[test]
+fn story_numbering_is_published_before_the_next_list() {
+    let file = open_bytes(br"{\rtf1\ansi\sectd{\header\pard Header\par}{\footer\pard Footer\par}\pard Body{\super\chftn{\footnote\pard Note}}\par}".to_vec()).unwrap();
+    let file = edit(
+        &file,
+        r#"[
+      {"command":"set","path":"/header[1]/p[1]","props":{"listStyle":"ordered","start":6}},
+      {"command":"set","path":"/footer[1]/p[1]","props":{"listStyle":"ordered","start":8}},
+      {"command":"set","path":"/footnote[1]/p[1]","props":{"listStyle":"ordered","start":3}},
+      {"command":"set","path":"/body/p[1]","props":{"listStyle":"bullet"}}
+    ]"#,
+    );
+    let read = |f: &File, name: &str| {
+        f.get(&format!("/{name}[1]/p[1]"))
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "start")
+            .map(|p| p.to_string())
+    };
+    assert_eq!(read(&file, "header").as_deref(), Some("6"));
+    assert_eq!(read(&file, "footer").as_deref(), Some("8"));
+    let doc = litchi_rtf::Package::from_bytes(&file.to_bytes().unwrap()).unwrap();
+    let note = litchi_rtf::edit::StoryPlaces::new(&doc)
+        .unwrap()
+        .document(litchi_rtf::edit::StoryId::Note(0), None)
+        .unwrap();
+    let id = note
+        .body()
+        .paragraphs()
+        .next()
+        .unwrap()
+        .format()
+        .list_override()
+        .unwrap();
+    let (_, list) = doc
+        .raw()
+        .list_override_table()
+        .resolve(id, doc.raw().list_table())
+        .unwrap();
+    assert_eq!(list.levels[0].start_at, 3);
+    assert_eq!(prop(&file, 1, "listStyle").as_deref(), Some("bullet"));
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Rtf)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    assert_eq!(read(replay.file(), "header").as_deref(), Some("6"));
+    assert_eq!(read(replay.file(), "footer").as_deref(), Some("8"));
+}
+
+#[test]
+fn new_story_lists_do_not_resolve_other_dangling_references() {
+    let file = open_bytes(
+        br"{\rtf1\ansi\sectd{\header\pard Header\par}\pard\ls1\ilvl0 Body\par}".to_vec(),
+    )
+    .unwrap();
+    let file = edit(
+        &file,
+        r#"[{"command":"set","path":"/header[1]/p[1]","props":{"listStyle":"ordered"}}]"#,
+    );
+    assert_eq!(prop(&file, 1, "listStyle"), None);
+    let bytes = file.to_bytes().unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r"\ls2"));
+}

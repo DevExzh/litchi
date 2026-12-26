@@ -295,7 +295,12 @@ impl Stories {
     fn keep(&mut self, index: usize, commit: Commit, limits: &SemanticLimits) -> Result<()> {
         let count = |file: &Rtf| {
             let package = &file.0.package;
-            (package.fonts().len(), package.colors().len())
+            (
+                package.fonts().len(),
+                package.colors().len(),
+                package.lists().len(),
+                package.list_overrides().len(),
+            )
         };
         if count(&commit.before) != count(&commit.after) {
             self.generation += 1;

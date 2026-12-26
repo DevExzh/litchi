@@ -208,16 +208,10 @@ impl Planner {
             n
         } else {
             if self.next == 0 {
-                self.next = file
-                    .0
-                    .package
-                    .body()
-                    .paragraphs()
-                    .filter_map(|p| p.format().list_override())
-                    .chain(catalog.keys().copied())
-                    .max()
-                    .unwrap_or(0)
-                    .max(0);
+                self.next = tables
+                    .highest_list_override()
+                    .map_err(|e| appearance::refusal(e, wire))?
+                    .max(catalog.keys().copied().max().unwrap_or(0));
             }
             self.next = self.next.saturating_add(1);
             self.next
