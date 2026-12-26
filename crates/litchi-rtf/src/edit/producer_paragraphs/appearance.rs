@@ -310,13 +310,26 @@ impl Edit {
             .saturating_sub(bytes.len());
         let mut history = super::scope::History::default();
         let mut pending = changes.iter().peekable();
-        let mut renumbered = std::collections::HashSet::new();
+        // A dangling override has no counter. The fallback can be the only
+        // label on its unedited paragraphs, so keep those bytes intact.
+        let mut renumbered = std::collections::HashMap::new();
+        if !source.list_overrides().is_empty()
+            && (input.contains(r"\listtext") || input.contains(r"\pntext"))
+        {
+            let definitions: std::collections::HashSet<_> =
+                source.lists().iter().map(|l| l.id).collect();
+            for entry in source.list_overrides() {
+                if definitions.contains(&entry.list_id) {
+                    renumbered.insert(entry.index, false);
+                }
+            }
+        }
         for (index, para) in paragraphs.iter().enumerate() {
             let original = para.format().raw();
             let change = pending.next_if(|(i, _, _)| *i == index);
             let continued = original
                 .list_override
-                .is_some_and(|id| renumbered.contains(&id));
+                .is_some_and(|id| renumbered.get(&id) == Some(&true));
             if change.is_none() && !continued {
                 continue;
             }
@@ -338,12 +351,14 @@ impl Edit {
             let changed =
                 (original.list_override, original.list_level) != (p.list_override, p.list_level);
             if changed {
-                renumbered.extend(
-                    [original.list_override, p.list_override]
-                        .into_iter()
-                        .flatten()
-                        .filter(|&n| n > 0),
-                );
+                for id in [original.list_override, p.list_override]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(dirty) = renumbered.get_mut(&id) {
+                        *dirty = true;
+                    }
+                }
             }
             let mut prefix = controls::controls(&source, &scope, original, p, room)?;
             room = room.saturating_sub(prefix.len() + 1);

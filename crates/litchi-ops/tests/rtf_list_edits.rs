@@ -321,3 +321,19 @@ fn numbered_aliases_and_existing_documents_use_one_operation_per_paragraph() {
         );
     }
 }
+
+#[test]
+fn unresolved_list_keeps_the_only_label_on_the_next_paragraph() {
+    let file = open_bytes(
+        br"{\rtf1{\pntext 3.\tab}\pard\ls1 A\par{\pntext 4.\tab}\pard\ls1 B\par}".to_vec(),
+    )
+    .unwrap();
+    let next = edit(
+        &file,
+        r#"[{"command":"set","path":"/body/p[1]","props":{"listStyle":"none"}}]"#,
+    );
+    let bytes = next.to_bytes().unwrap();
+    let raw = String::from_utf8_lossy(&bytes);
+    assert!(!raw.contains("3."));
+    assert!(raw.contains(r"{\pntext 4.\tab}"));
+}
