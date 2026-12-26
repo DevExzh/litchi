@@ -71,3 +71,77 @@ fn previews_are_never_pictures() {
         );
     }
 }
+use super::part;
+const PIC: &str = "/Sheet1/picture[1]";
+
+#[test]
+fn validate_every_source_before_replacement() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let file = anchored();
+    let bytes = file.to_bytes().must();
+    let mut buf = STANDARD.decode(PNG.split_once(',').unwrap().1).unwrap();
+    let truncated = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(&buf[..buf.len() - 12])
+    );
+    buf[16..20].copy_from_slice(&32768u32.to_be_bytes());
+    buf[20..24].copy_from_slice(&8193u32.to_be_bytes());
+    let huge = format!("data:image/png;base64,{}", STANDARD.encode(&buf));
+    for bad in [
+        "data:image/png;base64,iVBORw0KGgo=",
+        "data:image/gif;base64,R0lGODlh",
+        "data:image/jpeg;base64,/9j/",
+        &truncated,
+        &huge,
+        &PNG.replace("png", "jpeg"),
+    ] {
+        let err = file
+            .set(
+                PIC,
+                props! {Key::wire("Image")=>bad,Key::wire("name")=>"Changed"},
+            )
+            .unwrap_err();
+        assert_eq!(err.property_wire(), Some("Image"));
+        assert!(
+            file.add(
+                "/Sheet1",
+                NewNode::wire("picture").prop(Key::wire("src"), bad)
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().must(), bytes);
+    }
+}
+
+#[test]
+fn broken_member_cannot_be_reused_or_dumped() {
+    let mut writer = litchi_odf_common::core::PackageWriter::new(Default::default());
+    writer
+        .set_mimetype("application/vnd.oasis.opendocument.spreadsheet")
+        .unwrap();
+    writer
+        .add_file("content.xml", part(&anchored(), "content.xml").as_bytes())
+        .unwrap();
+    writer
+        .add_file_with_media_type("Pictures/image1.png", b"\x89PNG\r\n\x1a\n", "image/png")
+        .unwrap();
+    let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
+    assert!(
+        file.add(
+            "/Sheet1",
+            NewNode::wire("picture").prop(Key::wire("PaTh"), "cid:Pictures/image1.png")
+        )
+        .is_err()
+    );
+    let dump = file.dump().must();
+    assert!(
+        dump.items()
+            .iter()
+            .all(|item| item.kind.as_deref() != Some("picture"))
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|e| e.to_string().contains("pictures"))
+    );
+}

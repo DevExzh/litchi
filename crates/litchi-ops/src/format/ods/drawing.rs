@@ -294,3 +294,19 @@ pub(super) fn picture_size(file: &super::Ods, path: &str) -> Option<i64> {
     };
     i64::try_from(size.ok()??).ok()
 }
+
+/// Replay and explicit package references must satisfy the same image
+/// limits as a local file, including for foreign package members.
+pub(super) fn validate(
+    image: &litchi_ods::document::Resource,
+) -> Result<litchi_odf_common::media::authoring::Format> {
+    let format = litchi_odf_common::media::authoring::Format::sniff(image.as_bytes())
+        .filter(|format| {
+            format.media_type().eq_ignore_ascii_case(image.media_type())
+                || (format.media_type() == "image/jpeg"
+                    && image.media_type().eq_ignore_ascii_case("image/jpg"))
+        })
+        .ok_or_else(|| invalid("src", "invalid embedded picture or media type"))?;
+    crate::format::odf_picture::dimensions(image.as_bytes())?;
+    Ok(format)
+}

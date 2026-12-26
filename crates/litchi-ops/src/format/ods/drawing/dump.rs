@@ -146,7 +146,7 @@ impl Pictures {
             .ok()?
             .resource(path.strip_prefix("./").unwrap_or(path))
             .ok()??;
-        let format = Format::sniff(image.as_bytes())?;
+        let format = super::validate(&image).ok()?;
         if let Some((_, cid)) = self
             .members
             .iter()

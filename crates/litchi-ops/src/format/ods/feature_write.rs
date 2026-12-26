@@ -661,37 +661,33 @@ fn set_hyperlink(
 // ---------------------------------------------------------------------------
 // Pictures and shapes
 
-/// The largest image a picture embeds.
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-
-/// A picture source: a base64 `data:` URI or a local file path.
-fn read_source(src: &str) -> Result<Vec<u8>> {
-    Ok(crate::format::picture_source::read(src, MAX_IMAGE_BYTES, FileFormat::Ods)?.0)
-}
-
 fn resource(file: &Ods, src: &str) -> Result<Resource> {
-    if let Some(path) = src
-        .strip_prefix("cid:")
-        .filter(|p| p.starts_with("Pictures/"))
-    {
-        return file
-            .materialized()?
-            .resource(path)
-            .map_err(native)?
-            .filter(|r| litchi_odf_common::media::authoring::Format::sniff(r.as_bytes()).is_some())
-            .ok_or_else(|| invalid("src", "missing embedded picture"));
-    }
-    let bytes = read_source(src)?;
-    let format = litchi_odf_common::media::authoring::Format::sniff(&bytes).ok_or_else(|| {
-        error(
-            Code::UnsupportedProperty,
-            "the ODS picture editor embeds PNG, JPEG and GIF images",
-        )
-        .with_property_wire("src")
-    })?;
-    file.materialized()?
-        .picture_resource(bytes, format)
-        .map_err(native)
+    use crate::format::odf_picture;
+    let package = file.materialized()?;
+    let limit = package.limits().max_resource_bytes();
+    let load = || {
+        if let Some(path) = src.strip_prefix("cid:") {
+            if !path.starts_with("Pictures/") {
+                return Err(invalid("src", "invalid embedded picture path"));
+            }
+            if package
+                .picture_size(path)
+                .map_err(native)?
+                .is_some_and(|n| n > limit as u64)
+            {
+                return Err(invalid("src", "the image is too large"));
+            }
+            let image = package
+                .resource(path)
+                .map_err(native)?
+                .ok_or_else(|| invalid("src", "missing embedded picture"))?;
+            super::drawing::validate(&image)?;
+            return Ok(image);
+        }
+        let (bytes, format, _) = odf_picture::payload(src, limit, FileFormat::Ods)?;
+        package.picture_resource(bytes, format).map_err(native)
+    };
+    load().map_err(|e| e.with_property_wire("src"))
 }
 
 /// A drawing length in centimetres: a length with a unit, or EMU.
