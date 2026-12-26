@@ -170,6 +170,8 @@ impl PivotTable {
             .filter(|n| !n.is_empty())
             .cloned();
         s.layout = Some(Layout::Classic);
+        // In the absence of an SXDTblStyle record Excel enables the last column.
+        s.style.show_last_column = Some(true);
         for e in &self.additional_extensions {
             match (e.class, e.kind) {
                 (0, 0x19) => {

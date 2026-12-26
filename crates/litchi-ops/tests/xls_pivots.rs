@@ -124,6 +124,7 @@ fn removing_a_standalone_pivot_clears_its_result_and_only_its_cache() {
     let source = std::fs::read(path).unwrap();
     for mode in [SourceMode::Auto, SourceMode::Eager] {
         let file = litchi_ops::open_with(path, &OpenOptions::new().source_mode(mode)).unwrap();
+        assert_eq!(file.query("pivot[showLastColumn=true]").unwrap().count(), 1);
         let edit = file
             .edit(|tx| tx.remove("/sheet[1]/pivottable[1]"))
             .unwrap();
