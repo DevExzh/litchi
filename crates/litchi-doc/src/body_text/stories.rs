@@ -450,7 +450,7 @@ impl Edit {
                     .unwrap_or(true)
         });
         let cp = previous.unwrap_or(at);
-        plain(&self.editor.character_grpprl_at(cp).unwrap_or_default())
+        plain(&self.editor.typing_grpprl(cp).unwrap_or_default())
     }
 
     /// Replace text inside one paragraph of the main story, a note, a

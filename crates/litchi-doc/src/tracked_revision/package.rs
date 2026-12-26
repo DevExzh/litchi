@@ -1711,8 +1711,7 @@ impl RevisionEditor {
                 ));
             }
             candidate.reject_destructive_interactions(start, end)?;
-            let formatting =
-                candidate.character_grpprl_at(candidate.insertion_format_cp(start, end)?)?;
+            let formatting = candidate.typing_grpprl(candidate.insertion_format_cp(start, end)?)?;
             let units = replacement.encode_utf16().collect::<Vec<_>>();
             if start == end && units.is_empty() {
                 return Err(corrupted("body insertion text is empty"));
@@ -2229,7 +2228,7 @@ impl RevisionEditor {
 
     /// A new paragraph holding `units` (its mark included) with the
     /// paragraph formatting of the paragraph marked at `template_mark` and
-    /// that mark's character formatting. A special-character mark
+    /// its shared typing format. A special-character mark
     /// (`sprmCFSpec` set to 1, `sprmCSymbol`) is not copied: the new text is
     /// ordinary text, which would otherwise display as the special character.
     pub(crate) fn template_paragraph(
@@ -2252,7 +2251,7 @@ impl RevisionEditor {
         {
             Vec::new()
         } else {
-            self.character_grpprl_at(template_mark)?
+            self.typing_grpprl(template_mark)?
         };
         let mut grpprl = Vec::with_capacity(template.len());
         for sprm in strict_sprms(&template)? {

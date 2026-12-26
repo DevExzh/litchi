@@ -371,3 +371,61 @@ fn misplaced_paragraph_keys_only_skip_the_named_key() {
         }
     }
 }
+#[test]
+fn a_mark_is_not_an_insertion_template_for_visible_text() {
+    let plain = create(litchi_core::FileFormat::Doc).unwrap();
+    let mark = Props::from_wire([("markRPr.bold", "true"), ("markRPr.size", "28pt")]);
+    let marked = plain.set(PATH, mark.clone()).unwrap();
+    let typed = marked
+        .set(PATH, Props::from_wire([("text", "Alpha")]))
+        .unwrap();
+    let filled = plain
+        .set(PATH, Props::from_wire([("text", "Alpha")]))
+        .unwrap()
+        .set(PATH, mark)
+        .unwrap();
+    let added = filled
+        .add("/body", NewNode::wire("p").prop(Key::wire("text"), "Bravo"))
+        .unwrap()
+        .file;
+    let grouped = filled
+        .edit(|tx| {
+            for name in ["Bravo", "Charlie"] {
+                tx.add("/body", NewNode::wire("p").prop(Key::wire("text"), name))?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    for (doc, n) in [(&added, 2), (grouped.file(), 3), (&typed, 1)] {
+        let path = format!("/body/p[{n}]/r[1]");
+        assert_ne!(prop(doc, &path, "bold").as_deref(), Some("true"), "{path}");
+        assert_ne!(prop(doc, &path, "size").as_deref(), Some("28pt"));
+        assert_eq!(prop(doc, PATH, "markRPr.size").as_deref(), Some("28pt"));
+    }
+}
+
+#[test]
+fn shared_character_format_continues_on_an_appended_paragraph() {
+    let mut builder = litchi_doc::Builder::new();
+    builder
+        .add_paragraph_with_format(
+            "Alpha",
+            litchi_doc::writer::CharacterFormatting {
+                bold: Some(true),
+                ..Default::default()
+            },
+            Default::default(),
+        )
+        .unwrap();
+    let added = layout::built(builder)
+        .add(
+            "/body",
+            NewNode::wire("paragraph").prop(Key::wire("text"), "Bravo"),
+        )
+        .unwrap()
+        .file;
+    assert_eq!(
+        prop(&added, "/body/p[2]/r[1]", "bold").as_deref(),
+        Some("true")
+    );
+}

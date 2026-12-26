@@ -17,6 +17,21 @@ const fn width(piece: &RawPiece) -> u32 {
 }
 
 impl RevisionEditor {
+    /// A CHPX shared with visible text is a typing format. A separate run
+    /// starting on the paragraph mark belongs only to the mark.
+    pub(crate) fn typing_grpprl(&self, cp: u32) -> Result<Vec<u8>> {
+        let fc = self.fc_at_cp(cp)?;
+        let index = self.chpx.partition_point(|r| r.end <= fc);
+        if (self.chpx.get(index).is_some_and(|r| r.start == fc)
+            || super::containing_piece(&self.pieces, cp).is_some_and(|p| p.start == cp))
+            && let Some(&unit) = super::read_units(&self.word, &self.pieces, cp, cp + 1)?.first()
+            && self.ends_paragraph(cp, unit)
+        {
+            return Ok(Vec::new());
+        }
+        self.character_grpprl_at(cp)
+    }
+
     /// End text just appended to `WordDocument`. Text that stops inside its
     /// paragraph gets one unused unit. Returns the end of its PAPX run.
     pub(super) fn end_appended_text(&mut self) -> u32 {

@@ -2758,7 +2758,7 @@ impl Edit {
     /// Inserts one ordinary main-story paragraph holding `text` before the
     /// paragraph at `position`, or after the last one when `position` is the
     /// paragraph count. The new paragraph copies the paragraph formatting of
-    /// that neighbour and the character formatting of its paragraph mark.
+    /// that neighbour and the typing format it shares with its text.
     ///
     /// # Errors
     ///
@@ -8050,7 +8050,7 @@ mod tests {
     }
 
     #[test]
-    fn formatted_empty_body_paragraph_copies_paragraph_mark_character_format() {
+    fn formatted_empty_body_paragraph_keeps_character_format_on_the_mark() {
         let source = Snapshot::parse(&formatted_empty_doc()).expect("formatted empty source");
         let mut edit = source.edit().expect("formatted empty edit");
         edit.replace_paragraph(Position::new(0), "formatted")
@@ -8071,8 +8071,11 @@ mod tests {
             .into_iter()
             .next()
             .expect("formatted candidate run");
-        assert_eq!(run.bold(), Some(true));
-        assert_eq!(run.italic(), Some(true));
+        assert_ne!(run.bold(), Some(true));
+        assert_ne!(run.italic(), Some(true));
+        let mark = document.paragraph_mark(&paragraph).expect("retained mark");
+        assert_eq!(mark.is_bold, Some(true));
+        assert_eq!(mark.is_italic, Some(true));
     }
 
     #[test]
