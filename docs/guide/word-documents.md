@@ -561,7 +561,23 @@ its picture until you open and save it in Word. `contentType`, `embedExt` and
 `oleKind` say what a new file is when its name does not. Reads report the
 program, size, content type and file size, never the file itself. Removing an
 object also removes its file and picture, unless something else uses them.
-Dumps do not carry embedded objects.
+
+## DOCX dump replay
+
+Replay the entire batch, starting with its version declaration, on a newly
+created DOCX. Keep the final `import` item of type `wordStories` together
+with the preceding commands. It inserts the WordprocessingML blocks that
+hold fields, bookmarks, controls, links, pictures, embedded objects and
+shapes at their original positions. It also carries headers, footers,
+notes and comments with their formatting and references. Several references
+to the same media part share one payload.
+
+The import is specific to DOCX batch replay in Litchi. It can include
+embedded files and field instructions. Review the source before opening the
+result in Word. If related content is unreadable or the group exceeds
+4 MiB, 128 package parts or the replay budget, the dump warns and uses
+ordinary text and formatting commands for those blocks. Charts and SmartArt
+diagrams are omitted.
 
 ## DOCX section breaks
 
