@@ -228,11 +228,13 @@ also sets the opacity.
   `radial:FF0000-0000FF` and `path:FF0000-0000FF` start at the focus instead,
   with red at the center and blue at the edge. Add `-tl`, `-tr`, `-bl` or `-br`
   to place the focus at a corner.
-  In ODP and FODP, new files and files written by Impress use degrees.
-  PowerPoint interprets those angles as tenths of a degree, so it can draw
-  the gradient at a different angle. In files whose generator is PowerPoint,
-  Litchi reads unitless angles and writes new angles in tenths of a degree.
-  In other files, a unitless angle means degrees. Explicit units are respected.
+  New ODP and FODP files use degrees. PowerPoint interprets the number as
+  tenths of a degree, so it can draw the gradient at a different angle.
+  Litchi reads unitless angles and writes new angles in tenths of a degree
+  for PowerPoint files and for files with no ODF version or one before 1.2.
+  For ODF 1.2, the same rule applies when the generator identifies an
+  OpenOffice or StarOffice build or a LibreOffice version before 7.0.
+  Otherwise, unitless angles mean degrees. Explicit units take precedence.
   Impress displays the gradient border and opacity. PowerPoint can discard
   both, display ellipsoids as circles and squares as rectangles.
 - `pattern=diagCross:4472C4:FFFFFF` draws a hatch over a white background.

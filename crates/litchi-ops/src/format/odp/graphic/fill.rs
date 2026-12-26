@@ -4,7 +4,7 @@ use super::{Attr, Color, ColorContext, GraphicProperties, Value};
 use crate::{Code, Error, Result, format::odp::Odp};
 use litchi_odf_common::{
     drawing::resources::{
-        area::{Angles, Fill, GEOMETRIES, Index},
+        area::{Fill, GEOMETRIES, Index},
         gradient::LegacyStyle as Geometry,
         hatch::Style,
         outline::Outline,
@@ -21,7 +21,7 @@ pub(in crate::format::odp) fn index(file: &Odp) -> Option<&Index> {
             let generator = if file.is_flat() {
                 use litchi_odf_common::core::{XmlStreamLimits, metadata::Metadata};
                 // Flat metadata lives before the common styles in the same part.
-                xml.contains(":generator")
+                xml.contains("generator")
                     .then(|| {
                         Metadata::from_xml(xml, XmlStreamLimits::owner_default_value())
                             .ok()?
@@ -31,12 +31,7 @@ pub(in crate::format::odp) fn index(file: &Odp) -> Option<&Index> {
             } else {
                 file.metadata().ok().flatten().and_then(|m| m.application)
             };
-            let angles = if generator.is_some_and(|g| g.contains("PowerPoint")) {
-                Angles::PowerPoint
-            } else {
-                Angles::Degrees
-            };
-            Outline::scan(xml, Some(angles)).map(Box::new)
+            Outline::with_fills(xml, generator.as_deref().unwrap_or_default()).map(Box::new)
         })
         .as_deref()
         .map(|s| &s.fills)

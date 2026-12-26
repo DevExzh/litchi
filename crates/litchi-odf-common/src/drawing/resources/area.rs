@@ -3,7 +3,7 @@ use super::{gradient::LegacyStyle, hatch::Style, write_attribute};
 use crate::{
     core::{ResolvedReader, XmlStreamLimits},
     drawing::GraphicAttribute as Attr,
-    namespace::{DRAWNS, XLINKNS},
+    namespace::{DRAWNS, OFFICENS, XLINKNS},
     value::{Angle, RGBColor, parse_color, parse_length},
 };
 use quick_xml::{
@@ -39,7 +39,70 @@ pub const REFERENCES: [Attr; 3] = [
 pub enum Angles {
     #[default]
     Degrees,
-    PowerPoint,
+    Tenths,
+}
+
+impl Angles {
+    pub(super) fn for_document(
+        reader: &ResolvedReader<'_>,
+        root: &BytesStart<'_>,
+        generator: &str,
+    ) -> Self {
+        if generator.contains("PowerPoint") {
+            return Self::Tenths;
+        }
+        for a in root.attributes().with_checks(false).flatten() {
+            let (ns, local) = reader.resolver().resolve_attribute(a.key);
+            if local.as_ref() == b"version"
+                && matches!(ns, ResolveResult::Bound(n) if n.as_ref() == OFFICENS.as_bytes())
+            {
+                let version = a
+                    .decoded_and_normalized_value(XmlVersion::Explicit1_0, reader.decoder())
+                    .ok();
+                return match version.as_deref() {
+                    Some("1.0" | "1.1" | "") => Self::Tenths,
+                    Some("1.2") if legacy_impress(generator) => Self::Tenths,
+                    _ => Self::Degrees,
+                };
+            }
+        }
+        // Impress treats a missing office:version like a pre-1.2 document.
+        Self::Tenths
+    }
+}
+
+// Impress identifies old ODF 1.2 writers by the project and build suffix.
+// A product name alone does not enable the compatibility behaviour.
+fn legacy_impress(generator: &str) -> bool {
+    let Some((product, project)) = generator.split_once(' ') else {
+        return false;
+    };
+    let Some((name, build)) = project.trim_ascii_start().split_once('/') else {
+        return false;
+    };
+    if name == "LibreOffice_project" {
+        return product
+            .split_once('/')
+            .is_some_and(|(_, version)| matches!(version.as_bytes(), [b'3'..=b'6', b'.', ..]));
+    }
+    // OpenOffice and StarOffice share the update and build notation
+    // (e.g. 416m1$Build-9790). Impress recognizes only the shipped 3.x
+    // updates, with a build cutoff for the original 3.0 release.
+    let Some((update, milestone)) = build.split_once('m') else {
+        return false;
+    };
+    let Some((_, number)) = milestone.split_once("$Build-") else {
+        return false;
+    };
+    match update.parse::<u32>() {
+        Ok(300) => number
+            .split(' ')
+            .next()
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| n <= 9379),
+        Ok(310 | 320 | 330 | 340 | 400..) => true,
+        _ => false,
+    }
 }
 
 /// Gradients use hundredths of a degree. Hatches use tenths of a degree and hundredths of a millimetre.
@@ -102,7 +165,7 @@ impl Fill {
                     // degree even when the value has a degree suffix.
                     let (scale, unit) = match angles {
                         Angles::Degrees => (100., "deg"),
-                        Angles::PowerPoint => (10., ""),
+                        Angles::Tenths => (10., ""),
                     };
                     let _ = write!(out, r#" draw:angle="{}{unit}""#, f64::from(*angle) / scale);
                 }

@@ -80,23 +80,74 @@ fn replace_only_the_last_reference_and_undo() {
     }
 }
 
+const OLD_IMPRESS: &str = "LibreOffice/6.4.7.2$Linux_X86_64 LibreOffice_project/40";
+
+fn angled_source(producer: &str, version: &str, raw: &str) -> String {
+    let version = if version.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"d:version="1.3" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" o:version="{version}""#
+        )
+    };
+    let meta = if producer.is_empty() {
+        String::new()
+    } else {
+        format!(
+            r#"<office:meta><generator xmlns="urn:oasis:names:tc:opendocument:xmlns:meta:1.0">{producer}</generator></office:meta>"#
+        )
+    };
+    source()
+        .replace("90deg", raw)
+        .replace(r#"office:version="1.3""#, &version)
+        .replace("<office:styles>", &format!("{meta}<office:styles>"))
+}
+
 #[test]
 fn gradient_angles_follow_the_generator_in_both_containers() {
-    for (producer, raw, angle, expected) in [
-        ("", "45", "45", "90deg"),
-        ("LibreOffice/26", "450", "0", "90deg"),
-        ("Other", "30deg", "60", "90deg"),
-        ("OpenOffice", "30", "60", "90deg"),
-        (
-            "MicrosoftOffice/14.0 MicrosoftPowerPoint",
-            "450",
-            "45",
-            "900",
-        ),
-        ("MicrosoftPowerPoint", "45deg", "45", "900"),
+    let open = "OpenOffice/4.1.6$Win32 OpenOffice.org_project/416m1$Build-9790";
+    let star = "StarOffice/9$Win32 StarOffice_project/320m18$Build-9502";
+    let early = "OpenOffice.org/3.0$Linux OpenOffice.org_project/300m15$Build-9379";
+    let later = "OpenOffice.org/3.0$Linux OpenOffice.org_project/300m15$Build-9380";
+    let lo4 = "LibreOffice/4.2.0.1$Linux  LibreOffice_project/5";
+    let lo5 = "LibreOffice/5.1.6.2$Linux LibreOffice_project/10";
+    let ooo = "OpenOffice.org/3.2$Win32 OpenOffice.org_project/320m18$Build-9502";
+    let lo7 = "LibreOffice/7.0.0.0$Linux LibreOffice_project/40";
+    let recent = "LibreOffice/26.2$Linux LibreOffice_project/40";
+    let malformed = "LibreOffice/é.4$Linux LibreOffice_project/40";
+    let short_lo = "LibreOffice/6.4.7.2$Linux_X86_64";
+    let powerpoint = "MicrosoftOffice/14.0 MicrosoftPowerPoint";
+    for (producer, version, raw, angle, expected) in [
+        (OLD_IMPRESS, "1.2", "900", "0", "900"),
+        (lo4, "1.2", "600", "30", "900"),
+        (lo5, "1.2", "300", "60", "900"),
+        (OLD_IMPRESS, "1.2", "45deg", "45", "900"),
+        (open, "1.2", "600", "30", "900"),
+        (ooo, "1.2", "300", "60", "900"),
+        (early, "1.2", "600", "30", "900"),
+        (later, "1.2", "600", "210", "90deg"),
+        (star, "1.2", "450", "45", "900"),
+        (star, "1.1", "450", "45", "900"),
+        ("litchi", "1.1", "600", "30", "900"),
+        ("litchi", "1.0", "600", "30", "900"),
+        ("", "", "600", "30", "900"),
+        ("", "1.2", "600", "210", "90deg"),
+        ("litchi", "1.2", "600", "210", "90deg"),
+        (lo7, "1.2", "600", "210", "90deg"),
+        (recent, "1.2", "600", "210", "90deg"),
+        (malformed, "1.2", "600", "210", "90deg"),
+        (short_lo, "1.2", "600", "210", "90deg"),
+        ("OpenOffice/4.1.6$Win32", "1.2", "600", "210", "90deg"),
+        (OLD_IMPRESS, "1.3", "600", "210", "90deg"),
+        (open, "1.3", "600", "210", "90deg"),
+        ("", "1.3", "45", "45", "90deg"),
+        ("LibreOffice/26", "1.3", "450", "0", "90deg"),
+        ("Other", "1.3", "30deg", "60", "90deg"),
+        ("OpenOffice", "1.3", "30", "60", "90deg"),
+        (powerpoint, "1.3", "450", "45", "900"),
+        ("MicrosoftPowerPoint", "1.3", "45deg", "45", "900"),
     ] {
-        let input=source().replace("90deg",raw)
-            .replace("<office:styles>",&format!(r#"<office:meta xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"><m:generator>{producer}</m:generator></office:meta><office:styles>"#));
+        let input = angled_source(producer, version, raw);
         for file in presentations(&input) {
             let value = format!("linear;FF0000;0000FF;{angle}");
             check(&file, A, "gradient", &value);
@@ -113,7 +164,29 @@ fn gradient_angles_follow_the_generator_in_both_containers() {
             );
             check(&changed, A, "gradient", "linear;11AABB;332211;0");
             check(&changed, B, "gradient", &value);
+            let cleared = changed
+                .set(A, props! {Key::wire("gradient")=>"none"})
+                .unwrap();
+            check(&cleared, A, "fill", "none");
+            check(&cleared, B, "gradient", &value);
         }
+    }
+}
+
+#[test]
+fn legacy_gradient_angles_survive_dump_into_a_modern_presentation() {
+    let input = angled_source(OLD_IMPRESS, "1.2", "600").replace(
+        r#"<d:rect d:style-name="Paint"/>"#,
+        r#"<d:rect d:style-name="Paint" svg:width="4cm" svg:height="1cm"/>"#,
+    );
+    for file in presentations(&input) {
+        let dump = file.dump().unwrap();
+        let replay = litchi_ops::create(litchi_core::FileFormat::Odp)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        check(replay.file(), A, "gradient", "linear;FF0000;0000FF;30");
+        assert!(styles(replay.file()).contains(r#"draw:angle="60deg""#));
     }
 }
 

@@ -142,6 +142,11 @@ pub struct Outline {
     standalone: bool,
 }
 
+enum FillSource<'a> {
+    Generator(&'a str),
+    Known(area::Angles),
+}
+
 impl Outline {
     /// Index only the direct children of the common styles container.
     /// Malformed definitions do not hide other readable presets.
@@ -150,7 +155,11 @@ impl Outline {
     }
 
     /// Include the names and placements of area fills.
-    pub fn scan(xml: &str, angles: Option<area::Angles>) -> Option<Self> {
+    pub fn with_fills(xml: &str, generator: &str) -> Option<Self> {
+        Self::scan(xml, Some(FillSource::Generator(generator)))
+    }
+
+    fn scan(xml: &str, source: Option<FillSource<'_>>) -> Option<Self> {
         let mut reader =
             ResolvedReader::from_xml(xml, XmlStreamLimits::owner_default_value()).ok()?;
         let offsets = XmlOffsets::new(xml);
@@ -158,8 +167,7 @@ impl Outline {
             writable: true,
             ..Self::default()
         };
-        let fills = angles.is_some();
-        out.fills.angles = angles.unwrap_or_default();
+        let fills = source.is_some();
         let mut aggregate = 0usize;
         let mut depth = 0usize;
         let mut inside = false;
@@ -169,7 +177,16 @@ impl Outline {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(tag) | Event::Empty(tag) => {
-                    if fills && inside && depth == 3 {
+                    if depth == 0
+                        && let Some(source) = &source
+                    {
+                        out.fills.angles = match source {
+                            FillSource::Generator(g) => {
+                                area::Angles::for_document(&reader, &tag, g)
+                            },
+                            FillSource::Known(angles) => *angles,
+                        };
+                    } else if fills && inside && depth == 3 {
                         let stop = tag.local_name().as_ref() == b"gradient-stop"
                             && matches!(ns,ResolveResult::Bound(n) if n.as_ref()==crate::namespace::LOEXTNS.as_bytes());
                         out.fills.child(&reader, &tag, stop);
@@ -329,7 +346,8 @@ impl Required {
         let part = XmlSourcePart::load(&source, "styles.xml")?;
         let refused = || Error::Unsupported("cannot insert an ODF line resource".into());
         let xml = std::str::from_utf8(part.bytes()).map_err(|_| refused())?;
-        let index = Outline::scan(xml, fills.then_some(self.angles)).ok_or_else(refused)?;
+        let index = Outline::scan(xml, fills.then_some(FillSource::Known(self.angles)))
+            .ok_or_else(refused)?;
         let mut added = String::new();
         let mut remaining = self.presets;
         while remaining != 0 {
