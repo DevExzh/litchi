@@ -167,24 +167,40 @@ pub(crate) fn add_axis(
     };
     super::structure::admit(line.cells.max(1), staged, limits)?;
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
-    let mut edit = file
-        .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
-        .edit()
-        .map_err(native_edit_error)?;
-    let selector = Selector::Position(Position::new(sheet));
-    match axis {
-        Axis::Row => edit.insert_rows(selector, index as u16, 1),
-        Axis::Column => edit.insert_columns(selector, index as u8, 1),
-    }
-    .map_err(native_edit_error)?;
-    let native = edit.commit().map_err(native_edit_error)?;
-    let moved = native.diagnostics().changed();
-    let mut commit = finish_commit(file, native, 1, limits)?;
+    let mut commit = file.insert_span(axis, sheet, index, 1, limits)?;
+    let moved = !commit.before.same_snapshot(&commit.after);
     if !node.props().is_empty() || !moved || matches!(node.placement(), None | Some(Placement::End))
     {
         commit = insertion::apply(&[line], commit, axis, sheet, index, limits)?;
     }
     Ok((commit, axis_path(sheet, axis, index)))
+}
+
+impl Xls {
+    fn insert_span(
+        &self,
+        axis: Axis,
+        sheet: usize,
+        index: usize,
+        count: usize,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let mut edit = self
+            .editable_package_with_snapshot_limit(limits.max_snapshot_bytes())?
+            .edit()
+            .map_err(native_edit_error)?;
+        match axis {
+            Axis::Row => edit.insert_rows(sheet, index as u16, count as u16),
+            Axis::Column => edit.insert_columns(sheet, index as u8, count as u8),
+        }
+        .map_err(native_edit_error)?;
+        finish_commit(
+            self,
+            edit.commit().map_err(native_edit_error)?,
+            count,
+            limits,
+        )
+    }
 }
 
 fn same_sheet(parent: usize, anchor: usize) -> Result<()> {

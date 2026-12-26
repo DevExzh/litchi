@@ -229,20 +229,8 @@ impl Xls {
         if reverse {
             lines.reverse();
         }
-        let max = limits.max_snapshot_bytes();
-        self.preflight_snapshot_bytes(max, lines.len() * 16)?;
-        let mut edit = self
-            .editable_package_with_snapshot_limit(max)?
-            .edit()
-            .map_err(native_edit_error)?;
-        edit.insert_rows(sheet, start as u16, lines.len() as u16)
-            .map_err(native_edit_error)?;
-        let shift = finish_commit(
-            self,
-            edit.commit().map_err(native_edit_error)?,
-            lines.len(),
-            limits,
-        )?;
+        self.preflight_snapshot_bytes(limits.max_snapshot_bytes(), lines.len() * 16)?;
+        let shift = self.insert_span(Axis::Row, sheet, start, lines.len(), limits)?;
         let commit = apply(&lines, shift, Axis::Row, sheet, start, limits)?;
         // A switch from mini sectors to regular sectors leaves the last
         // mini-stream image in the compound file. Isolate that insertion.
@@ -258,13 +246,10 @@ impl Xls {
 }
 
 fn small_stream(bytes: &[u8]) -> bool {
-    litchi_cfb::OleFile::open(
-        std::io::Cursor::new(bytes),
-        litchi_cfb::OleFileLimits::default(),
-    )
-    .and_then(|file| {
-        file.stream_len(&["Workbook"])
-            .or_else(|_| file.stream_len(&["Book"]))
-    })
-    .is_ok_and(|n| n < 4096)
+    litchi_cfb::OleFile::open_slice(bytes, litchi_cfb::OleFileLimits::default())
+        .and_then(|file| {
+            file.stream_len(&["Workbook"])
+                .or_else(|_| file.stream_len(&["Book"]))
+        })
+        .is_ok_and(|n| n < 4096)
 }

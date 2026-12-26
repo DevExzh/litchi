@@ -39,6 +39,7 @@ fn row<'a>(item: &'a BatchItem<'_>) -> Option<(&'a str, Option<i32>, usize)> {
     Some((parent, item.index, cost))
 }
 
+#[inline(never)]
 pub(super) fn group<'i>(
     items: &mut Input<'_, 'i>,
     item: &mut BatchItem<'i>,
@@ -86,7 +87,7 @@ fn apply(
     results: &mut Vec<ItemResult>,
 ) -> Result<()> {
     if items.len() > 1 {
-        if let Ok((paths, true)) = edit.isolated(|e| e.insert_xls_rows(items)) {
+        if let Ok(paths) = edit.insert_xls_rows(items) {
             results.extend(paths.into_iter().map(|path| {
                 ItemResult::Applied(Applied {
                     changed: true,
