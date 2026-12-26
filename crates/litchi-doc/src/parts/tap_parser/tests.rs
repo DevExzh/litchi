@@ -168,6 +168,14 @@ fn a_cell_switches_off_only_the_lines_that_are_all_ones() {
     let cell = &tap.cell_properties[0];
     assert!(cell.borders.top.is_none() && cell.direct_style.border_top);
     assert!(cell.borders.left.is_none() && !cell.direct_style.border_left);
+
+    // The colors of cells without own lines say nothing.
+    append_variable_sprm(&mut grpprl, 0xD61B, &[0, 0, 0, 0xFF]);
+    append_variable_sprm(&mut grpprl, 0xD61C, &[0xFF; 4]);
+    let tap = TapParser::new(&arena).parse_tap(&grpprl).unwrap();
+    let cell = &tap.cell_properties[0];
+    assert!(!cell.direct_style.border_left);
+    assert!(cell.direct_style.border_bottom);
 }
 
 /// Word writes 1 for the first cell of a merge, MS-DOC says 2.

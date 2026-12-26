@@ -98,6 +98,12 @@ impl Reader<'_, '_, '_> {
             .map(|pair| pair[1] - pair[0])
             .filter(|width| *width > 0)
             .collect();
+        let props = rows
+            .first()
+            .map(|row| self.table_props(row.properties.unwrap_or(&default_properties)))
+            .unwrap_or_default();
+        // Only a line of the table can be switched off.
+        let lined = props.borders != TableBorders::default();
         let mut model_rows = Vec::with_capacity(rows.len());
         for row in &rows {
             let properties = row.properties.unwrap_or(&default_properties);
@@ -136,7 +142,7 @@ impl Reader<'_, '_, '_> {
                 }
                 let blocks = self.cell_blocks(cell_paragraphs, depth, context)?;
                 model_cells.push(Cell {
-                    props: cell_props(properties, column, &cell_properties, span),
+                    props: cell_props(properties, column, &cell_properties, span, lined),
                     blocks,
                 });
             }
@@ -158,10 +164,6 @@ impl Reader<'_, '_, '_> {
             });
         }
         self.recorder.converted(Category::Tables, 1);
-        let props = rows
-            .first()
-            .map(|row| self.table_props(row.properties.unwrap_or(&default_properties)))
-            .unwrap_or_default();
         Ok(Table {
             props,
             grid,
@@ -290,12 +292,13 @@ fn cell_props(
     column: usize,
     cell: &litchi_doc::parts::tap::CellProperties,
     span: u16,
+    lined: bool,
 ) -> CellProps {
     // A line that the cell states without having it is switched off.
     let border = |border: Option<litchi_doc::parts::tap::BorderStyle>, direct: bool| {
         border
             .and_then(props::table_border)
-            .or(direct.then_some(props::NO_BORDER))
+            .or((direct && lined).then_some(props::NO_BORDER))
     };
     let direct = cell.direct_style;
     CellProps {
