@@ -394,3 +394,36 @@ fn word_conversion_errors_preserve_the_source_spelling() {
         assert_eq!(error["property"], key);
     }
 }
+
+#[cfg(feature = "equation")]
+#[test]
+fn conflicting_enabled_equation_sources_are_atomic() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "math.pptx", Some(MCE));
+    let file = arg(&path);
+    let before = std::fs::read(file).unwrap();
+    let raw = "MteF=HAAAAAIAbcENAAAAAAAAAAAAAAAAAAAAAAAAAAMBAQMACgECiDIAAAA=";
+    for text in ["FoRmUlA=z", "LaTeX=z"] {
+        for (a, b) in [(text, raw), (raw, text)] {
+            let run = expect(
+                4,
+                [
+                    "add",
+                    file,
+                    SLIDE,
+                    "--type",
+                    "equation",
+                    "--prop",
+                    a,
+                    "--prop",
+                    b,
+                    "--unsupported",
+                    "warn",
+                    "--json",
+                ],
+            );
+            assert!(run.stderr.contains("invalid_argument"), "{}", run.stderr);
+            assert!(std::fs::read(file).unwrap() == before);
+        }
+    }
+}

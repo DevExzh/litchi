@@ -65,10 +65,15 @@ pub(super) fn inputs<'a>(props: &'a Props<'_>, format: FileFormat) -> Result<Cow
         return Ok(Cow::Borrowed(props));
     };
     let latex = props.get(Key::wire("latex"));
-    let other = latex.is_some_and(|v| v != formula)
-        || ["omml", "mtef"]
-            .into_iter()
-            .any(|name| props.get(Key::wire(name)).is_some());
+    // When MTEF is enabled it is a competing source. Silently dropping
+    // formula here would create an OLE object instead of native math.
+    if cfg!(feature = "equation") && props.get(Key::wire("mtef")).is_some() {
+        return Err(Error::new(
+            Code::InvalidArgument,
+            "an equation takes one of latex, omml and mtef",
+        ));
+    }
+    let other = latex.is_some_and(|v| v != formula) || props.get(Key::wire("omml")).is_some();
     let mut result = Props::with_capacity(props.len());
     let mut seen = false;
     for (key, value) in props.iter() {
