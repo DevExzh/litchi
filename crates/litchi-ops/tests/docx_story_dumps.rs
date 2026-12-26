@@ -297,3 +297,6 @@ mod staged;
 
 #[path = "docx_story_dumps/lists.rs"]
 mod lists;
+
+#[path = "docx_story_dumps/ids.rs"]
+mod ids;

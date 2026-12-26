@@ -1,5 +1,5 @@
 //! Collect only the parts referenced by the selected Word blocks.
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{
     Docx, DocxOwner, Event, LIMIT, PARTS, PackURI, Props, Result, STANDARD, WORD, image_type,
@@ -21,7 +21,7 @@ pub(crate) struct Stories {
     bytes: usize,
     media: Vec<(PackURI, String, String)>,
     references: HashSet<String>,
-    assigned: HashSet<String>,
+    assigned: HashMap<String, usize>,
     resources: Vec<String>,
 }
 
@@ -126,7 +126,7 @@ impl Stories {
                 "footer"
             };
             let name = PackURI::new(entry.name().to_owned()).map_err(|_| invalid())?;
-            let owner = stories.reserve_id(id)?;
+            let owner = stories.replay_id(id);
             let xml = parts::story_xml(doc, index)?;
             let key = format!("{kind}/{owner}");
             stories.xml(key, &xml, false, number)?;
@@ -184,14 +184,12 @@ impl Stories {
         Ok(Some(stories))
     }
 
-    // Distinct source IDs must stay distinct, including in an authored
-    // document with identifiers in the replay namespace.
-    fn reserve_id(&mut self, id: &str) -> Result<String> {
-        let name = replay_id(id);
-        if !self.assigned.insert(name.clone()) {
-            return Err(invalid());
-        }
-        Ok(name)
+    // Assign by first use in the body, independently of the original
+    // spelling and of the order of relationships in the package.
+    fn replay_id(&mut self, id: &str) -> String {
+        let next = self.assigned.len() + 1;
+        let n = self.assigned.entry(id.to_owned()).or_insert(next);
+        format!("story{n}")
     }
 
     #[inline(never)]
@@ -239,7 +237,7 @@ impl Stories {
             let rel = rels.get(id).ok_or_else(invalid)?;
             let assigned;
             let id = if owner == "body" {
-                assigned = self.reserve_id(id)?;
+                assigned = self.replay_id(id);
                 assigned.as_str()
             } else {
                 rel.r_id()
@@ -384,7 +382,7 @@ impl Stories {
                             if !main {
                                 continue;
                             }
-                            replay_id(id)
+                            self.replay_id(id)
                         } else {
                             continue;
                         };
@@ -438,14 +436,6 @@ impl Stories {
                 .collect(),
         );
         item
-    }
-}
-
-fn replay_id(id: &str) -> String {
-    if id.starts_with("story") {
-        id.to_owned()
-    } else {
-        format!("story{id}")
     }
 }
 
