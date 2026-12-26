@@ -23,6 +23,7 @@ use super::{Limits, Shape};
 use crate::leniency::ToleranceReport;
 use litchi_core::Position;
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+use quick_xml::name::NamespaceResolver;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::{borrow::Cow, fmt, iter::FusedIterator};
@@ -275,6 +276,7 @@ struct Data {
     strings: String,
     limits: Limits,
     tolerance: ToleranceReport,
+    table_scope: OnceLock<NamespaceResolver>,
     /// How the slide plays its media pictures, read at the first request.
     playback: OnceLock<BTreeMap<u32, crate::opened::MediaPlayback>>,
 }
@@ -362,6 +364,7 @@ impl Scene {
                 strings,
                 limits,
                 tolerance,
+                table_scope: OnceLock::new(),
                 playback: OnceLock::new(),
             }),
         })
@@ -594,6 +597,26 @@ impl Handle {
             Some(shape) => shape.text_body(),
             None => Ok(None),
         }
+    }
+
+    /// All direct drawings inherit the same scope from the one shape tree.
+    /// Group members may inherit additional bindings from their ancestors.
+    pub(crate) fn table_scope(&self) -> crate::Result<NamespaceResolver> {
+        let data = &self.scene.data;
+        let record = &data.records[self.index];
+        let xml = data.xml.bytes();
+        if record.parent.is_some() {
+            return crate::table::shape::navigation_scope(
+                xml,
+                self.view().common().namespace_offset(),
+            );
+        }
+        if let Some(scope) = data.table_scope.get() {
+            return Ok(scope.clone());
+        }
+        let scope =
+            crate::table::shape::navigation_scope(xml, data.records[0].span.start() as usize)?;
+        Ok(data.table_scope.get_or_init(|| scope).clone())
     }
 
     /// Borrow the table projection from this graphic-frame shape.

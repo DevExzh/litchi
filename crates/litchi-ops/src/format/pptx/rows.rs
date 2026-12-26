@@ -806,7 +806,7 @@ impl super::Node<'_> {
         let Item::Tree(tree) = self.item() else {
             return None;
         };
-        let table = tree.handle.table().ok()?;
+        let table = tree.table_index().ok()?;
         let options = TableOptions::parse(add, Operation::Add, &SemanticLimits::default()).ok()?;
         let cols = options.cols? as usize;
         let rows = options.rows?;
@@ -823,24 +823,31 @@ impl super::Node<'_> {
         {
             return None;
         }
-        if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id)
-            && let Ok(style) = style_id(&style)
+        if let Some(style) = table.properties().ok()?.and_then(|p| p.style_id.as_deref())
+            && let Ok(style) = style_id(style)
         {
             add.push(crate::Key::wire("style"), style);
         }
         let mut data = String::new();
-        for (i, value) in super::text::table_cells(&tree.handle)
-            .ok()?
-            .iter()
-            .enumerate()
-        {
-            if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+        if table.grid().ok()?.len() != rows as usize {
+            return None;
+        }
+        for row in 0..rows as usize {
+            if table.cell_count(row).ok()? != cols {
                 return None;
             }
-            if i > 0 {
-                data.push(if i % cols == 0 { ';' } else { ',' });
+            for col in 0..cols {
+                let value = table.cell(row, col).ok()??.text().ok()?;
+                if value.contains([',', ';', '\r', '\n']) || value.trim() != value {
+                    return None;
+                }
+                if col > 0 {
+                    data.push(',');
+                } else if row > 0 {
+                    data.push(';');
+                }
+                data.push_str(&value);
             }
-            data.push_str(value);
         }
         add.push(crate::Key::wire("data"), data);
         Some(())
