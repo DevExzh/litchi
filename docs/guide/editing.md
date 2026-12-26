@@ -109,6 +109,25 @@ also covers the fields after it. Without `aggregate` they are summed.
 LibreOffice may mix up the measures when it refreshes a report with more than
 two measures of the same field.
 
+Use `sort=asc` or `sort=desc` on axis labels. The `locale` and `locale-desc`
+orders enable Excel's custom lists. The saved grid recognizes English month
+and weekday names. Use `value-asc` or `value-desc` to sort the outer row
+labels by the first measure, or `none` to clear automatic sorting.
+
+`topN=5` keeps the five largest outer row groups by the first measure,
+including ties. `labelFilter=Region:beginsWith:N` selects matching row labels.
+The comparisons are `equals`, `notEquals`, `beginsWith`, `endsWith`, `contains`,
+`notContains`, `greaterThan`, `greaterThanEqual`, `lessThan`, `lessThanEqual`,
+`between` and `notBetween`. Give two bounds as in `Region:between:East:North`.
+The label comparison uses literal text. Date filters and wildcard patterns
+are unsupported. Use an empty string to clear either filter.
+
+`showDataAs` sets the default calculation for all measures. Choose `normal`,
+`percentOfTotal`, `percentOfRow`, `percentOfCol` or `index`. With a single row
+field, `runningTotal` accumulates down the rows, and `difference` and
+`percentDifference` compare with the first item. For a different calculation
+on each measure use `values=Sales:sum,Sales:sum:percentOfTotal`.
+
 Times that round to the same second share one
 row or column.
 If the same field is also in `values`, each time gets its own.
@@ -119,14 +138,20 @@ Leave room for headings,
 subtotals and grand totals. Output cannot overlap populated cells, merged
 ranges, tables or another report. Choose `layout` from `compact`,
 `outline` or `tabular`. Use `grandTotals` and `subtotals` to control totals.
-A dump retains the displayed cells and warns that it omitted the pivot.
+Use `repeatLabels` to fill down outer labels in tabular or outline layout.
+Use `mergeLabels` to merge the labels of a group in tabular layout.
+Use `blankRows` to separate outer row groups.
+
+A dump can recreate a worksheet range pivot with these options. For complex
+reports or large batches it retains the displayed cells and warns that it
+omitted the pivot.
 
 ## Changing or removing an XLSX pivot table
 
-Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate` or
-`position` writes the report again from the present source cells. Everything
-you do not name stays, including captions, number formats and the order of the
-items. This also works on pivots that Excel saved.
+Setting `source`, `rows`, `cols`, `filters`, `values`, `aggregate`, `position`,
+`sort`, `topN`, `labelFilter`, `mergeLabels` or `showDataAs` writes the report
+again from the present source cells. Unchanged fields retain their captions
+and number formats. This also works on pivots that Excel saved.
 
 ```rust
 use litchi::{keys::pivottable, props};
@@ -150,10 +175,10 @@ If the report would grow over a cell that is in use, the change is refused and
 the message names the cell. Cell formats that you applied by hand are reset.
 
 A change is also refused when the report would lose something. The message
-names it. This concerns sorted, hidden, selected, collapsed and grouped items,
-label, value and top filters, `showDataAs` modes, calculated fields, merged
-labels, hidden drill buttons, values on rows, the classic layout, formats of
-single areas and external or OLAP sources. Settings such as `style` and
+names it. This concerns mixed sort orders, manually hidden, selected, collapsed
+and grouped items, other filters and calculations, calculated fields,
+hidden drill buttons, values on rows, the classic layout, formats of single
+areas and external or OLAP sources. Settings such as `style` and
 `layout` can still change on such pivots.
 
 Slicers, timelines, pivot charts and `GETPIVOTDATA` formulas that use a pivot
