@@ -168,7 +168,8 @@ pub(super) fn check<'a>(
                         || !value.split_once(super::LABEL).is_some_and(|(left, _)| {
                             left.rsplit('<')
                                 .next()
-                                .is_some_and(|t| t.starts_with("v:textpath "))
+                                .and_then(|tag| tag.split_ascii_whitespace().next())
+                                .is_some_and(|name| name.rsplit(':').next() == Some("textpath"))
                         })
                     {
                         return Err(error(key, "invalid watermark label"));
