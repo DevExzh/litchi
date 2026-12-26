@@ -124,3 +124,28 @@ fn deferred_layout_does_not_split_appended_sections() {
     let back = super::replay(source.file());
     assert_eq!(back.query("section").unwrap().count(), 5);
 }
+
+#[test]
+fn paragraph_units_precede_fields_and_notes_that_split_the_target() {
+    for (source, path, key) in [
+        (
+            include_bytes!("../../../../../test-data/word/defaults/override.doc").as_slice(),
+            "/body/p[1]",
+            "lineSpacing",
+        ),
+        (
+            include_bytes!("../../../../../test-data/govdocs1/doc/102760.doc").as_slice(),
+            "/footer[1]/p[1]",
+            "textAlignment",
+        ),
+    ] {
+        let file = open_bytes(source.to_vec()).unwrap();
+        let value = crate::prop(&file, path, key).unwrap();
+        let dump = file.dump().unwrap();
+        let back = create(litchi_core::FileFormat::Doc)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(crate::prop(back.file(), path, key), Some(value));
+    }
+}

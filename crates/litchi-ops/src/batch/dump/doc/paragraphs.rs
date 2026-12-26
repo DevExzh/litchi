@@ -1,4 +1,4 @@
-//! Replay the original DOC commands first. Extra paragraph units and
+//! Budget the original DOC commands first. Extra paragraph units and
 //! character formatting on a mark must fit alongside every existing story.
 use super::{Key, Out, Props, SemanticLimits, warn};
 use litchi_core::selector::limits::MAX_ALTERNATIVES;
@@ -7,6 +7,7 @@ use litchi_core::selector::limits::MAX_ALTERNATIVES;
 pub(super) struct Paragraphs {
     groups: Vec<(Props<'static>, Vec<String>)>,
     operations: usize,
+    story_offsets: Vec<usize>,
 }
 
 fn optional(key: &str) -> bool {
@@ -30,7 +31,12 @@ impl Paragraphs {
         self.groups.is_empty()
     }
 
-    pub(super) fn collect(&mut self, path: &str, mut props: Props<'static>) -> Props<'static> {
+    pub(super) fn collect(
+        &mut self,
+        path: &str,
+        story_at: usize,
+        mut props: Props<'static>,
+    ) -> Props<'static> {
         if !props.iter().any(|(k, _)| optional(k.as_str())) {
             return props;
         }
@@ -58,12 +64,21 @@ impl Paragraphs {
                 self.groups.push((extra, vec![step.to_owned()]));
             }
         } else {
+            self.story_offsets
+                .push(story_at + usize::from(!props.is_empty()));
             self.groups.push((extra, vec![path.to_owned()]));
         }
         props
     }
 
-    pub(super) fn emit(self, out: &mut Out, limits: &SemanticLimits, history: super::History) {
+    pub(super) fn emit(
+        self,
+        out: &mut Out,
+        limits: &SemanticLimits,
+        history: super::History,
+        story_start: usize,
+        appended: usize,
+    ) {
         if self.groups.is_empty() {
             return;
         }
@@ -89,8 +104,19 @@ impl Paragraphs {
             );
             return;
         }
+        // Once fields, notes or runs split the paragraph, its layout may
+        // no longer be independently writable. Weave the extra commands
+        // into the staged stories at the point before each split. Appended
+        // sections already supply their own trailing body paragraphs.
+        let mut stories = out.items.split_off(story_start + appended).into_iter();
+        let mut offsets = self.story_offsets.into_iter();
+        let mut written = appended;
         for (props, steps) in self.groups {
-            if steps[0].starts_with('/') {
+            if steps[0].starts_with('/')
+                && let Some(offset) = offsets.next()
+            {
+                out.items.extend(stories.by_ref().take(offset - written));
+                written = offset;
                 out.set(&steps[0], props);
                 continue;
             }
@@ -98,5 +124,6 @@ impl Paragraphs {
                 out.set(&format!("/body/{}", chunk.join(", ")), props.clone());
             }
         }
+        out.items.extend(stories);
     }
 }

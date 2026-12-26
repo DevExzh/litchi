@@ -248,7 +248,7 @@ pub(in crate::batch::dump) fn paragraph_end(
     props: Props<'static>,
 ) -> Props<'static> {
     if out.format == litchi_core::FileFormat::Doc && path.starts_with("/body/p[") {
-        out.doc_marks.paragraphs.collect(path, props)
+        out.doc_marks.paragraphs.collect(path, 0, props)
     } else {
         props
     }
@@ -638,7 +638,10 @@ pub(in crate::batch::dump) fn story(out: &mut Out, node: &Node<'_>, doc: &Doc) -
                 !doc_layout(key.as_str()) || doc.paragraph_defaults.get(key.clone()) != Some(value)
             })
             .collect();
-        let layout = out.doc_marks.paragraphs.collect(&place, layout);
+        let layout = out
+            .doc_marks
+            .paragraphs
+            .collect(&place, out.doc_marks.items.len(), layout);
         set(&mut out.doc_marks.items, place.clone(), layout);
         // The number of a note is a run before its text.
         let run = if note && at == 0 { 2 } else { 1 };
@@ -731,6 +734,14 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         return true;
     }
     let added = !marks.items.is_empty() || !marks.contents.is_empty();
+    let story_start = out.items.len();
+    let appended = marks
+        .items
+        .iter()
+        .take_while(|item| {
+            item.parent.as_deref() == Some("/body") && item.kind.as_deref() == Some("section")
+        })
+        .count();
     out.items.extend(marks.items);
     for (unused, path, key) in [
         (marks.unused[0], "/section[1]", "titlePage"),
@@ -746,7 +757,6 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
             Props::new().with(Key::wire("titlePage"), false),
         );
     }
-    let before_contents = out.items.len();
     // The last first, so that none moves a paragraph that is named later.
     for (index, instruction) in marks.contents.into_iter().rev() {
         let props = Props::new()
@@ -766,10 +776,9 @@ pub(in crate::batch::dump) fn finish(out: &mut Out) -> bool {
         {
             return false;
         }
-        let previous = out.items.len();
-        marks.paragraphs.emit(out, &limits, history);
-        // Contents insertions change the paragraph positions.
-        out.items[before_contents..].rotate_left(previous - before_contents);
+        marks
+            .paragraphs
+            .emit(out, &limits, history, story_start, appended);
     }
     for (bit, message) in LOST {
         if marks.lost & bit != 0 {
