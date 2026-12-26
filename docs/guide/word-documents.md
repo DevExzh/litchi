@@ -537,12 +537,12 @@ PowerPoint files open in Office. Any other file becomes a package, which
 Windows opens with the program for that type of file.
 
 ```rust
-use litchi::{props, Key};
+use litchi::{props, ElementKind, Key};
 
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let file = litchi::create(litchi::FileFormat::Docx)?;
     let notes = "data:text/plain;base64,TGl0Y2hp";
-    let added = file.add("/body", ("ole", props! {
+    let added = file.add("/body", (ElementKind::Ole, props! {
         Key::wire("src") => notes,
         Key::wire("embedExt") => "txt",
         Key::wire("width") => "4cm",
