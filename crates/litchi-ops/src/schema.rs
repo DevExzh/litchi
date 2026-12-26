@@ -170,6 +170,24 @@ impl Schema {
 /// Only tables declared with aliases appear here; a new aliased table adds
 /// its arm (the `aliased_tables_are_exported` test lists them).
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
+    // These adapters share equation input normalization. The spelling
+    // applies to writes only and does not alias spreadsheet cell formulas.
+    if canonical == "equation"
+        && matches!(
+            adapter.format(),
+            FileFormat::Doc
+                | FileFormat::Docx
+                | FileFormat::Ppt
+                | FileFormat::Pptx
+                | FileFormat::Xls
+                | FileFormat::Xlsx
+        )
+    {
+        return &[PropAlias {
+            name: "latex",
+            alias: "formula",
+        }];
+    }
     #[cfg(feature = "rtf")]
     if adapter == Adapter::Rtf && matches!(canonical, "p" | "paragraph") {
         return crate::format::rtf::PARAGRAPH_ALIASES;
