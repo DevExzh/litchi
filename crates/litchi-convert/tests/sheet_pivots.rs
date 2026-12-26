@@ -732,7 +732,11 @@ fn binary_target_reports_each_xls_view_sharing_a_cache_at_its_output_range() {
 
 #[test]
 fn binary_and_xml_pivot_losses_are_reported() {
-    for (ext, target) in [("xlsb", FileFormat::Xlsx), ("xlsx", FileFormat::Xlsb)] {
+    for (ext, target) in [
+        ("xlsb", FileFormat::Xlsx),
+        ("xlsx", FileFormat::Xlsb),
+        ("xlsb", FileFormat::Xls),
+    ] {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-data/microsoft-office/excel");
         let bytes = std::fs::read(root.join(format!("excel-pivot-controls.{ext}"))).unwrap();

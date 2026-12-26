@@ -183,13 +183,28 @@ impl SourceBackedWorksheet {
             for uri in pivots::tables(sheet.rels())? {
                 let part = package.part(&uri)?;
                 require_content_type(&part, "application/vnd.ms-excel.pivotTable")?;
+                let data = part.data()?;
                 let cache = pivots::cache(part.rels())
                     .and_then(|uri| package.part(&uri).ok())
                     .filter(|p| p.content_type() == pivots::CACHE_TYPE)
                     .map(|p| p.data())
-                    .transpose()?;
+                    .transpose();
+                let cache = match cache {
+                    Ok(cache) => cache,
+                    Err(litchi_opc::OpcError::ZipError(_)) => {
+                        let view = crate::Workbook::parse_pivot_view(
+                            data.as_bytes(),
+                            self.metadata().workbook_position,
+                            self.inner.raw_limits,
+                            None,
+                        )?;
+                        reports.push(pivots::binding(&view, &self.metadata().name));
+                        continue;
+                    },
+                    Err(error) => return Err(error.into()),
+                };
                 reports.push(pivots::read(
-                    part.data()?.as_bytes(),
+                    data.as_bytes(),
                     cache.as_ref().map(|d| d.as_bytes()),
                     &self.metadata().name,
                     self.inner.raw_limits,

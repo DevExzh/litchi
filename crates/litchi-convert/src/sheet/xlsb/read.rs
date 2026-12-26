@@ -246,7 +246,7 @@ pub(crate) fn read(
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
     // A pivot leaves its saved values in the sheet, but loses its cache and view.
-    if target == FileFormat::Xlsx {
+    if matches!(target, FileFormat::Xlsx | FileFormat::Xls) {
         let mut previous = None;
         for view in source.pivot_views() {
             let sheet = view.sheet_index();

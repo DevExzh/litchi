@@ -3,6 +3,7 @@
 
 use super::Workbook;
 use crate::package::error::{Error, Result};
+use crate::package::formula::View;
 use crate::package::pivot::PivotCacheWorksheetSource;
 use crate::raw::{Cursor, Limits, Record, kind};
 use litchi_opc::{PackURI, Relationships, constants::relationship_type as rt};
@@ -66,11 +67,27 @@ struct Field {
 pub(super) struct Details {
     report: Report,
     incomplete: bool,
+    in_field: bool,
     fields: Vec<Field>,
     rows: Vec<u32>,
     columns: Vec<u32>,
     pages: Vec<u32>,
     data: Vec<(u32, Function, Option<String>)>,
+}
+
+fn set_binding(table: &mut litchi_sheet::pivot::PivotTable, view: &View, sheet: &str) {
+    table.sheet_name = sheet.to_owned();
+    table.name = view.name().to_owned();
+    table.cache_id = view.cache_id();
+    if let Some(rect) = view.location() {
+        table.location_ref = rect.a1();
+    }
+}
+
+pub(super) fn binding(view: &View, sheet: &str) -> Report {
+    let mut report = Report::default();
+    set_binding(&mut report.table, view, sheet);
+    report
 }
 
 pub(super) fn read(
@@ -81,21 +98,12 @@ pub(super) fn read(
 ) -> Result<Report> {
     let mut details = Details::default();
     let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
-    let mut r = if details.incomplete {
-        Report::default()
-    } else {
-        details.report
-    };
+    let mut r = details.report;
     let t = &mut r.table;
-    t.sheet_name = sheet.to_owned();
-    t.name = view.name().to_owned();
-    t.cache_id = view.cache_id();
-    if let Some(rect) = view.location() {
-        t.location_ref = rect.a1();
-    }
     if details.incomplete {
-        return Ok(r);
+        return Ok(binding(&view, sheet));
     }
+    set_binding(t, &view, sheet);
     let s = &mut r.settings;
     s.name = Some(t.name.clone());
     if let Some((refresh, source, names)) =
@@ -127,6 +135,21 @@ pub(super) fn read(
             });
         }
     }
+    // Check the whole report before copying a heading for each reference.
+    let mut indexes = details
+        .rows
+        .iter()
+        .chain(&details.columns)
+        .chain(&details.pages)
+        .chain(details.data.iter().map(|d| &d.0));
+    let mut remaining = 32 * 1024 * 1024usize;
+    for &index in &mut indexes {
+        let len = t.field_names.get(index as usize).map_or(15, String::len);
+        let Some(left) = remaining.checked_sub(len) else {
+            return Ok(binding(&view, sheet));
+        };
+        remaining = left;
+    }
     let row = details.rows.first();
     let outer = row.or_else(|| details.columns.first());
     for (i, f) in details.fields.into_iter().enumerate() {
@@ -147,19 +170,11 @@ pub(super) fn read(
             s.subtotals = Some(f.subtotal);
         }
     }
-    // One heading may be referenced many times. Bound expanded labels separately
-    // from the part size so repeated references cannot multiply a long string.
-    let mut remaining = 32 * 1024 * 1024usize;
-    let mut name = |index: u32| -> Result<String> {
-        let Some(text) = t.field_names.get(index as usize) else {
-            return Ok(format!("Field{index}"));
-        };
-        remaining = remaining
-            .checked_sub(text.len())
-            .ok_or(Error::InvalidFormat(
-                "PivotTable field labels exceed the report budget",
-            ))?;
-        Ok(text.clone())
+    let name = |index: u32| {
+        t.field_names
+            .get(index as usize)
+            .cloned()
+            .unwrap_or_else(|| format!("Field{index}"))
     };
     for (indexes, axis, roles) in [
         (details.rows, PivotAxis::Row, &mut t.row_fields),
@@ -168,7 +183,7 @@ pub(super) fn read(
     ] {
         for (index, position) in indexes.into_iter().zip(0..) {
             roles.push(PivotFieldRole {
-                field_name: name(index)?,
+                field_name: name(index),
                 axis,
                 position,
             });
@@ -176,7 +191,7 @@ pub(super) fn read(
     }
     for (index, function, display_name) in details.data {
         t.data_fields.push(PivotDataField {
-            field_name: name(index)?,
+            field_name: name(index),
             function,
             display_name,
         });
@@ -237,7 +252,9 @@ impl Details {
                     .read_nullable_wide_string()?
                     .filter(|name| !name.is_empty());
             },
+            kind::END_SXVD => self.in_field = false,
             kind::BEGIN_SXVD => {
+                self.in_field = true;
                 let b = c.read_bytes(20)?;
                 let axis = b[0] & 3 != 0;
                 r.axis_as_data_field |= axis && b[0] & 8 != 0;
@@ -261,12 +278,12 @@ impl Details {
                     sort,
                 });
             },
-            kind::BEGIN_SXVI => {
+            kind::BEGIN_SXVI if self.in_field => {
                 if let Some(field) = self.fields.last_mut() {
                     field.collapsed |= c.read_bytes(2)?[1] & 2 != 0;
                 }
             },
-            kind::SXVD14 => {
+            kind::SXVD14 if self.in_field => {
                 if self.fields.last().is_some_and(|f| f.axis) {
                     c.skip(4)?;
                     r.repeat_labels |= c.read_bool32()?;
@@ -318,6 +335,56 @@ impl Details {
 mod tests {
     use super::*;
     use crate::raw::Encoder;
+
+    #[test]
+    fn extensions_cannot_override_the_view_or_cache() {
+        let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+        let mut view = vec![0; 32];
+        Encoder::new(&mut view, Limits::DEFAULT)
+            .write_wide_string("Sales")
+            .unwrap();
+        out.write_record(kind::BEGIN_SX_VIEW, &view).unwrap();
+        let mut field = [0; 20];
+        field[0] = 1;
+        out.write_record(kind::BEGIN_SXVD, &field).unwrap();
+        out.write_record(kind::TABLE_STYLE_CLIENT, &[0x30, 0, 1, 0, 0, 0, b'A', 0])
+            .unwrap();
+        out.write_record(kind::FRT_BEGIN, &[0; 4]).unwrap();
+        out.write_record(kind::SXVD14, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+            .unwrap();
+        out.write_record(kind::AC_BEGIN, &[0; 6]).unwrap();
+        out.write_record(kind::TABLE_STYLE_CLIENT, &[0, 0, 1, 0, 0, 0, b'B', 0])
+            .unwrap();
+        out.write_record(kind::AC_END, &[]).unwrap();
+        out.write_record(kind::BEGIN_SX_LOCATION, &[0; 36]).unwrap();
+        out.write_record(kind::FRT_END, &[]).unwrap();
+        out.write_record(kind::END_SXVD, &[]).unwrap();
+        out.write_record(kind::END_SX_VIEW, &[]).unwrap();
+
+        let mut cache = Encoder::new(Vec::new(), Limits::DEFAULT);
+        cache
+            .write_record(kind::BEGIN_PIVOT_CACHE_DEF, &[0; 4])
+            .unwrap();
+        cache.write_record(kind::AC_BEGIN, &[0; 6]).unwrap();
+        cache.write_record(kind::BEGIN_PCD_FIELD, &[0; 24]).unwrap();
+        cache.write_record(kind::AC_END, &[]).unwrap();
+        let mut heading = vec![0; 20];
+        Encoder::new(&mut heading, Limits::DEFAULT)
+            .write_wide_string("Date")
+            .unwrap();
+        cache.write_record(kind::BEGIN_PCD_FIELD, &heading).unwrap();
+        let report = read(
+            &out.finish(),
+            Some(&cache.finish()),
+            "Report",
+            Limits::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(report.settings.style.name.as_deref(), Some("A"));
+        assert!(report.repeat_labels);
+        assert!(report.table.location_ref.is_empty());
+        assert_eq!(report.table.field_names, ["Date"]);
+    }
 
     #[test]
     fn malformed_field_keeps_the_original_binding() {
