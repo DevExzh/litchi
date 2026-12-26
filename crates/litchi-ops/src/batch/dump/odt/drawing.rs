@@ -132,7 +132,7 @@ pub(in crate::batch::dump) fn budget(out: &mut Out, blank: &crate::File) -> Resu
             super::marks::remove(out);
         }
     }
-    super::marks::finish(out, blank)
+    Ok(())
 }
 
 /// Whether the batch stays within the replay limits. Without frames and marks

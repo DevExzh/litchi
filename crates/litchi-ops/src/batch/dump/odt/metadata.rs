@@ -1,4 +1,4 @@
-//! ODT document properties are a single final edit. Putting them before
+//! ODT document properties follow the body in a single edit. Putting them before
 //! the body would charge their bytes to every replay snapshot.
 
 use super::super::{Code, Command, ElementKind, Error, FileFormat, Node, Out, PropValue, Result};

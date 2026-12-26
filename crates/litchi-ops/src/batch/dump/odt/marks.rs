@@ -169,7 +169,7 @@ pub(in crate::batch::dump) fn link(
 
 /// Comments form a separate append run. Do not retain that run if replay
 /// would lose another object or exceed a transaction limit.
-pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
+pub(in crate::batch::dump) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
     if out.marks.comments.is_empty() {
         return Ok(());
     }
@@ -177,7 +177,12 @@ pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
     // absolute range endpoints past all list paragraphs preceding them.
     let lists = std::mem::take(&mut out.marks.lists);
     let before = out.items.len();
-    let pending = std::mem::take(&mut out.marks.comments);
+    // Reserve only the room left by the body, regions and metadata.
+    // Reply links refer to earlier entries, so any prefix is replayable.
+    let limits = crate::transaction::SemanticLimits::default();
+    let mut pending = std::mem::take(&mut out.marks.comments);
+    let count = pending.len();
+    pending.truncate(limits.max_operations().saturating_sub(before));
     out.items.reserve_exact(pending.len());
     for (path, mut props) in pending {
         if !lists.is_empty() {
@@ -193,11 +198,12 @@ pub(super) fn finish(out: &mut Out, blank: &crate::File) -> Result<()> {
         }
         out.add(&path, ElementKind::Comment, props);
     }
-    let limits = crate::transaction::SemanticLimits::default();
-    if out.items.len() > limits.max_operations()
-        || !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
+    if out.items.len() > before
+        && !super::history::fits(out, blank, 0, limits.max_snapshot_bytes())?
     {
         out.items.truncate(before);
+    }
+    if out.items.len() - before < count {
         warn(
             out,
             64,

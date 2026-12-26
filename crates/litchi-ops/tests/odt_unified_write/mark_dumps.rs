@@ -415,6 +415,31 @@ fn comment_dump_allows_exact_operation_limit() {
 }
 
 #[test]
+fn comment_dump_keeps_the_prefix_that_fits_after_existing_items() {
+    let limit = litchi_ops::transaction::SemanticLimits::default().max_operations();
+    let mut body = "<text:p>x</text:p>".repeat(limit / 2 - 2);
+    let note = "<office:annotation><text:p>n</text:p></office:annotation>";
+    body.push_str(&format!("<text:p>y{note}{note}</text:p>"));
+    let dump = super::regressions::document("", &body).dump().unwrap();
+    assert_eq!(dump.items().len(), limit);
+    assert_eq!(
+        dump.items().last().unwrap().kind.as_deref(),
+        Some("comment")
+    );
+    assert!(warned(&dump, "comment"));
+    let dump = page("<style:header><text:p>H</text:p></style:header>", &body)
+        .dump()
+        .unwrap();
+    let has = |kind| {
+        dump.items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some(kind))
+    };
+    assert!(has("header") && !has("comment"), "{:?}", dump.warnings());
+    assert!(warned(&dump, "comment"));
+}
+
+#[test]
 fn comment_dump_skips_escaped_payloads_above_the_event_budget() {
     for repeated in ["&", "&x", "\""] {
         let text = repeated.repeat(1_000_000 / repeated.len());
