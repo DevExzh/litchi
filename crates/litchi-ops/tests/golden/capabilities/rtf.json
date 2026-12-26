@@ -292,6 +292,10 @@
         {
           "element": "tab",
           "pathSegment": "tab"
+        },
+        {
+          "element": "break",
+          "pathSegment": "break"
         }
       ],
       "properties": {
@@ -3492,6 +3496,60 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "rtf",
+      "element": "break",
+      "parent": "paragraph",
+      "operations": {
+        "add": true,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/break[M]"
+        ]
+      },
+      "properties": {
+        "breakType": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "page",
+            "column",
+            "textWrapping",
+            "line"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      },
+      "aliases": [
+        "br",
+        "pagebreak"
+      ]
     }
   ],
   "gaps": [

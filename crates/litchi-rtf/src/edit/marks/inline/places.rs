@@ -30,7 +30,7 @@ pub struct InlinePlaces {
     paragraphs: Vec<Paragraph>,
     /// For each kind, where every object of the body and its cells ends, or
     /// nothing if the source cannot tell.
-    ends: [Option<Vec<usize>>; 5],
+    ends: [Option<Vec<usize>>; 6],
     /// The end of the header.
     head: usize,
     /// Where the switch for footnotes goes, if the document has none.
@@ -68,7 +68,8 @@ impl InlinePlaces {
         let (_, view) = source_text(package)?;
         let arena = Bump::new();
         let source = Source::new(package, &view, &arena)?;
-        let paragraphs = paragraphs(&source, package)?;
+        let mut breaks = Vec::new();
+        let paragraphs = paragraphs(&source, package, &mut breaks)?;
         let groups = field::groups(&source, package).ok();
         let mut fields = groups.is_some().then(Vec::new);
         let mut links = fields.clone();
@@ -106,6 +107,7 @@ impl InlinePlaces {
                 (marks.len() == held)
                     .then(|| marks.into_iter().map(|group| group.range.end).collect()),
                 (notes.len() == package.notes().len()).then_some(notes),
+                Some(breaks),
             ],
             head: layout.map_or(0, |l| l.insertion),
             switch: switch.filter(|_| !switched),
@@ -200,7 +202,7 @@ impl InlinePlaces {
     pub fn count(&self, kind: InlineKind, paragraph: usize, place: InlinePlace) -> Option<usize> {
         let count = self.preceding(kind, place)?;
         Some(match kind {
-            InlineKind::Picture | InlineKind::Hyperlink => {
+            InlineKind::Picture | InlineKind::Hyperlink | InlineKind::Break => {
                 let first = InlinePlace {
                     at: self.previous(paragraph),
                     ..place
@@ -235,7 +237,11 @@ fn is_object(word: &[u8]) -> bool {
 
 /// The places of every body paragraph. An empty one has its first character
 /// at its terminator.
-fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, Error> {
+fn paragraphs(
+    source: &Source<'_>,
+    package: &Package,
+    breaks: &mut Vec<usize>,
+) -> Result<Vec<Paragraph>, Error> {
     let mut found = Vec::with_capacity(package.paragraph_count());
     let mut scopes = Vec::new();
     let mut scope = Scope::default();
@@ -257,6 +263,15 @@ fn paragraphs(source: &Source<'_>, package: &Package) -> Result<Vec<Paragraph>, 
     for (i, (token, span)) in source.tokens.iter().zip(&source.spans).enumerate() {
         let structural = separators.next_if_eq(&i).is_some();
         let body = !(scope.destination || scope.in_table || scope.level >= 2 || structural);
+        if body
+            && matches!(
+                token,
+                Token::Control(ControlWord::Page(_) | ControlWord::Column(_) | ControlWord::Line)
+            )
+        {
+            breaks.push(span.end);
+            _ = start.get_or_insert(span.start);
+        }
         match token {
             Token::OpenBrace => {
                 _ = opened.get_or_insert((scopes.len(), span.start));

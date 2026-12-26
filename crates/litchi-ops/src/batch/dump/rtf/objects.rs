@@ -17,10 +17,12 @@ enum Object {
     Bookmark(usize),
     Picture(usize),
     Note(usize),
+    Break(litchi_rtf::edit::BreakKind),
 }
 
 /// Every object of the body with its text position, in source order.
-fn objects(package: &Package) -> Vec<(usize, Object)> {
+fn objects(file: &Rtf) -> Vec<(usize, Object)> {
+    let package = file.package();
     let raw = package.raw();
     let events = raw.body_story_events();
     let bookmarks = raw.bookmarks().bookmarks();
@@ -54,6 +56,11 @@ fn objects(package: &Package) -> Vec<(usize, Object)> {
             _ => None,
         });
     }
+    out.extend(
+        file.breaks()
+            .iter()
+            .map(|&(at, kind)| (at, Object::Break(kind))),
+    );
     out.extend(pictures.map(|(i, at)| (at, Object::Picture(i))));
     // A field can follow the objects of its own result.
     let mut order: Vec<_> = out.iter().enumerate().map(|(i, o)| (o.0, i)).collect();
@@ -71,10 +78,11 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         && package.pictures().is_empty()
         && raw.bookmarks().bookmarks().is_empty()
         && package.notes().is_empty()
+        && file.breaks().is_empty()
     {
         return;
     }
-    let mut objects = objects(package).into_iter().peekable();
+    let mut objects = objects(file).into_iter().peekable();
     let mut seen = HashSet::new();
     // The text position of a bookmark in a cell is that of the next paragraph.
     let placed = package.tables().is_empty() || !package.has_cell_marks();
@@ -92,19 +100,27 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
         let mut runs = paragraph.runs().enumerate();
         let mut end = range.start;
         let mut previous = None;
+        let mut lines = 0;
         while let Some((at, object)) = objects.next_if(|(at, _)| *at <= range.end) {
-            // A note can also follow a run.
-            let run = if matches!(object, Object::Note(_)) && at > range.start && at < range.end {
-                while end < at {
+            // Run locations refer to the text before the line breaks are inserted.
+            let at_no_lines = at.saturating_sub(lines);
+            let line = matches!(object, Object::Break(litchi_rtf::edit::BreakKind::Line));
+            lines += usize::from(line);
+            let run = if matches!(object, Object::Note(_) | Object::Break(_))
+                && at_no_lines > range.start
+                && at + usize::from(line) < range.end
+            {
+                while end < at_no_lines {
                     let Some((i, run)) = runs.next() else { break };
                     end += run.text().len();
                     previous = Some(i + 1);
                 }
-                previous.filter(|_| end == at)
+                previous.filter(|_| end == at_no_lines)
             } else {
                 None
             };
-            let item = if at != range.start && at != range.end && run.is_none()
+            let at_end = at + usize::from(line) == range.end;
+            let item = if at_no_lines != range.start && !at_end && run.is_none()
                 || out.items.len() >= max
             {
                 None
@@ -122,6 +138,16 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                         .get(i)
                         .filter(|pic| pic.data().len() < budget / 2)
                         .and_then(picture),
+                    Object::Break(kind) if path == "/body" => {
+                        let mut props = Props::new();
+                        push(
+                            &mut props,
+                            "breakType",
+                            Some(crate::format::rtf::breaks::name(kind)),
+                        );
+                        Some((ElementKind::Break, props))
+                    },
+                    Object::Break(_) => None,
                     Object::Note(i) => blank
                         .as_ref()
                         .filter(|_| placed)
@@ -154,7 +180,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
                 Some(run) => format!("{path}/p[{}]/r[{run}]", i + 1).into(),
                 None => format!("{path}/p[{}]", i + 1).into(),
             });
-            item.index = (at != range.end && run.is_none()).then_some(0);
+            item.index = (!at_end && run.is_none()).then_some(0);
             item.props = Some(props);
             out.items.push(item);
         }
@@ -176,7 +202,7 @@ pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, path: &str) {
     if !exact || objects.peek().is_some() {
         out.warnings.push(Error::new(
             Code::UnsupportedElement,
-            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, objects or notes with settings that replay cannot write, or those beyond its limits",
+            "dump skipped RTF bookmarks, fields or pictures inside a paragraph's text, objects, breaks or notes with settings that replay cannot write, or those beyond its limits",
         ));
     }
 }

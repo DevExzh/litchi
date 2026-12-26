@@ -71,6 +71,8 @@ pub enum Kind {
     TextBox,
     /// A main-story drawing shape (`/body/shape[N]`).
     Shape,
+    /// An explicit break in a body paragraph.
+    Break,
 }
 
 impl Kind {
@@ -111,6 +113,7 @@ impl Kind {
             Self::Tab => "tab",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
+            Self::Break => "break",
         }
     }
 }
@@ -149,6 +152,7 @@ impl ElementKind for Kind {
             "tab" => Some(Self::Tab),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
+            "break" | "br" | "pagebreak" => Some(Self::Break),
             _ => None,
         }
     }
@@ -183,6 +187,7 @@ impl ElementKind for Kind {
             Self::Tab => "tab",
             Self::TextBox => "textbox",
             Self::Shape => "shape",
+            Self::Break => "break",
         }
     }
 
@@ -1116,12 +1121,28 @@ pub(crate) const SHAPE_PROPS: &[PropSpec] = &[
     prop("name", ValueType::Text, Access::READ),
 ];
 
+static BREAK_TYPE: Tokens = Tokens::new(
+    "break type",
+    &["page", "column", "textWrapping", "line"],
+    &[],
+);
+pub(crate) static BREAK_PROPS: &[PropSpec] = &[
+    prop("breakType", ValueType::Token(&BREAK_TYPE), READ_ADD),
+    prop("type", ValueType::Token(&BREAK_TYPE), ADD_ONLY),
+];
+
 const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
     kind: Kind::Paragraph,
     element: crate::vocab::kind_of("paragraph"),
     aliases: &["p", "paragraph"],
     parents: &[Kind::Body, Kind::Header, Kind::Footer],
-    children: &[Kind::Run, Kind::Hyperlink, Kind::Picture, Kind::Tab],
+    children: &[
+        Kind::Run,
+        Kind::Hyperlink,
+        Kind::Picture,
+        Kind::Tab,
+        Kind::Break,
+    ],
     identities: &[],
     paths: &["/body/p[N]", "/header[N]/p[M]", "/footer[N]/p[M]"],
     props: PARAGRAPH_PROPS,
@@ -1428,6 +1449,15 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/shape[N]"],
                 SHAPE_PROPS,
             ),
+            element(
+                K::Break,
+                "break",
+                &["br", "break", "pagebreak"],
+                &[K::Paragraph],
+                &[],
+                &["/body/p[N]/break[M]"],
+                BREAK_PROPS,
+            ),
         ],
         gaps: &[
             GapSpec {
@@ -1569,6 +1599,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "footer",
     "footnote",
     "endnote",
+    "break",
 ];
 /// Elements the unified RTF writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[

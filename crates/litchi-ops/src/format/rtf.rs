@@ -3,6 +3,7 @@
 //! The handle retains the native immutable `Package`. Existing family views
 //! borrow its advanced read-only model; unified editing can use the same owner.
 
+pub(crate) mod breaks;
 pub(crate) mod children;
 mod nav;
 mod node;
@@ -80,6 +81,7 @@ struct RtfState {
     origin: Option<Arc<Path>>,
     /// The native immutable owner, including retained open policies.
     package: Package,
+    breaks: std::sync::OnceLock<Vec<(usize, litchi_rtf::edit::BreakKind)>>,
     style_names: std::sync::OnceLock<Vec<usize>>,
     /// The documents of the headers, footers and notes that were read.
     stories: Arc<std::sync::OnceLock<stories::Documents>>,
@@ -123,6 +125,7 @@ impl Rtf {
     /// keeps saving to the same origin as its input.
     pub(crate) fn with_package(&self, package: Package) -> Self {
         Self(Arc::new(RtfState {
+            breaks: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             origin: self.0.origin.clone(),
@@ -298,6 +301,7 @@ impl Rtf {
         }
         let package = Package::new()?;
         Ok(Self(Arc::new(RtfState {
+            breaks: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             package,
@@ -315,6 +319,7 @@ impl Rtf {
         let package =
             Package::from_owned_bytes_with_options(bytes, options.rtf_options.unwrap_or_default())?;
         Ok(Self(Arc::new(RtfState {
+            breaks: Default::default(),
             style_names: Default::default(),
             stories: Default::default(),
             package,

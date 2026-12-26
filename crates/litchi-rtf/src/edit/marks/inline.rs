@@ -9,6 +9,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 mod bookmark;
+mod breaks;
+pub use breaks::BreakKind;
 mod field;
 mod story_text;
 pub use story_text::StoryText;
@@ -43,6 +45,8 @@ pub enum InlineKind {
     Bookmark,
     /// A footnote or an endnote.
     Note,
+    /// A page, column or line break.
+    Break,
 }
 
 /// A complete, escaped group to insert into a body paragraph.
@@ -58,6 +62,7 @@ enum Expected {
     Field(String, String),
     Bookmark(String),
     Note(bool, String),
+    Break(BreakKind),
 }
 
 impl InlineObject {
@@ -266,7 +271,11 @@ impl Edit {
         }
         let output = splice_body_ranges(bytes, &edits, package.limits())?;
         let next = Package::from_bytes_with_options(&output, package.options())?;
-        if next.text() != package.text()
+        let text_matches = match &change {
+            InlineChange::Insert(_, items) => breaks::same_text(package.text(), next.text(), items),
+            _ => next.text() == package.text(),
+        };
+        if !text_matches
             || next.paragraph_count() != package.paragraph_count()
             || !same_source_runs(&package, &next)
             || next.tables().len() != package.tables().len()
@@ -320,19 +329,34 @@ fn verify(
 ) -> Result<(), Error> {
     let after = positions(new);
     let mut added = [0; 4];
+    let mut lines = 0;
+    let mut breaks = None;
+    let mut count = 0;
     for (i, (place, object)) in items.iter().enumerate() {
         let (list, kind) = match object.expected {
             Expected::Picture(_) => (0, InlineKind::Picture),
             Expected::Field(..) => (1, InlineKind::Field),
             Expected::Bookmark(_) => (2, InlineKind::Bookmark),
             Expected::Note(..) => (3, InlineKind::Note),
+            Expected::Break(kind) => {
+                let all = breaks.get_or_insert_with(|| BreakKind::in_body(new));
+                let actual = places
+                    .preceding(InlineKind::Break, *place)
+                    .and_then(|n| all.get(n + count));
+                if actual != Some(&(place.position + lines, kind)) {
+                    return Err(UNSAFE.at_update(i));
+                }
+                lines += usize::from(kind == BreakKind::Line);
+                count += 1;
+                continue;
+            },
         };
         let earlier = added.get_mut(list).ok_or_else(refused)?;
         let valid = places
             .preceding(kind, *place)
             .and_then(|kept| after.get(list)?.get(kept + *earlier))
             .is_some_and(|(index, position)| {
-                *position == place.position && object.expected.matches(new, *index)
+                *position == place.position + lines && object.expected.matches(new, *index)
             });
         *earlier += 1;
         if !valid {
@@ -366,6 +390,7 @@ impl Expected {
                 .bookmarks()
                 .get(index)
                 .is_some_and(|mark| mark.content.is_empty() && mark.name == *name),
+            Self::Break(_) => false,
             Self::Note(footnote, text) => package
                 .notes()
                 .get(index)

@@ -1791,7 +1791,8 @@ fn inlines(out: &mut Out, paragraph: &Node<'_>, path: &str, doc: &Doc) -> Result
             run_end = leaf.content_range().end;
         }
         match child.kind() {
-            ElementKind::Hyperlink | ElementKind::Picture if out.format == FileFormat::Rtf => {},
+            ElementKind::Hyperlink | ElementKind::Picture | ElementKind::Break
+                if out.format == FileFormat::Rtf => {},
             kind @ (ElementKind::Run | ElementKind::Hyperlink) => {
                 #[cfg_attr(not(feature = "odt"), allow(unused_mut))]
                 let (mut add, rest) = out.split(&child, kind, &["text"])?;

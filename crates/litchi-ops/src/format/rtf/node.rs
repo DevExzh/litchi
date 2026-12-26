@@ -139,6 +139,7 @@ pub(crate) enum Item<'f> {
         index: usize,
         value: &'f Field<'f>,
     },
+    Break(litchi_rtf::edit::BreakKind),
     /// A tab stop of a main-story paragraph, by value.
     Tab {
         index: usize,
@@ -383,6 +384,7 @@ impl<'f> Node<'f> {
             | Item::Num(_)
             | Item::Level(_)
             | Item::Section { .. }
+            | Item::Break(_)
             | Item::Tab { .. } => None,
         })
     }
@@ -527,6 +529,7 @@ impl<'f> Node<'f> {
                     (spec::FIELD_PROPS, Props::Field(value))
                 }
             },
+            Item::Break(kind) => (spec::BREAK_PROPS, Props::Break(kind)),
             Item::Tab { value, .. } => (spec::TAB_PROPS, Props::Tab(value)),
             Item::ShapeTextBox { value, .. } => (spec::TEXT_BOX_PROPS, Props::ShapeTextBox(value)),
             Item::LegacyTextBox { value, .. } => {
@@ -567,6 +570,7 @@ pub(super) const fn kind_step(kind: Kind) -> &'static str {
         Kind::Bookmark => "bookmark",
         Kind::Field => "field",
         Kind::Toc => "toc",
+        Kind::Break => "break",
         Kind::Tab => "tab",
         Kind::TextBox => "textbox",
         Kind::Shape => "shape",
@@ -622,6 +626,7 @@ pub(crate) enum Props<'a> {
     Bookmark(&'a litchi_rtf::Bookmark<'a>),
     Field(&'a Field<'a>),
     Toc(&'a Field<'a>),
+    Break(litchi_rtf::edit::BreakKind),
     Tab(litchi_rtf::TabStop),
     ShapeTextBox(&'a litchi_rtf::Shape<'a>),
     LegacyTextBox(&'a litchi_rtf::LegacyTextBox<'a>),
@@ -947,6 +952,7 @@ impl<'a> Props<'a> {
             },
             Self::Field(field) => super::parts::field_value(field, index),
             Self::Toc(field) => super::parts::toc_value(field, index),
+            Self::Break(kind) => (index == 0).then(|| Value::Token(super::breaks::name(kind))),
             Self::Tab(stop) => super::parts::tab_value(stop, index),
             Self::ShapeTextBox(shape) => match index {
                 0 => twips_length(shape.geometry.width),

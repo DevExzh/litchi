@@ -30,6 +30,13 @@ fn kind(node: &NewNode<'_>) -> Option<Kind> {
     let name = node.kind_name();
     match node.kind() {
         Some(K::Hyperlink) => Some(Kind::Hyperlink),
+        Some(K::Break) => Some(Kind::Break),
+        _ if ["columnbreak", "linebreak", "pagebreak", "br"]
+            .iter()
+            .any(|k| name.eq_ignore_ascii_case(k)) =>
+        {
+            Some(Kind::Break)
+        },
         Some(K::Bookmark) => Some(Kind::Bookmark),
         Some(K::Field) => Some(Kind::Field),
         Some(K::Footnote | K::Endnote) => Some(Kind::Note),
@@ -66,7 +73,7 @@ fn at(node: &NewNode<'_>) -> Option<At> {
         None | Some(Placement::End) => Some(At::End),
         Some(Placement::Start) => Some(At::Leading(0)),
         Some(Placement::Position(position)) => Some(match (kind(node), position.get()) {
-            (Some(Kind::Note), run @ 1..) => At::Run(run),
+            (Some(Kind::Note | Kind::Break), run @ 1..) => At::Run(run),
             (_, index) => At::Leading(index),
         }),
         _ => None,
@@ -82,7 +89,9 @@ pub(super) fn target(parent: &PathArg<'_>, node: &NewNode<'_>) -> Option<Place> 
     let at = at(node)?;
     match coalesce::direct_target(parent.path())? {
         coalesce::Target::Paragraph(p) if !matches!(at, At::Leading(1..)) => Some((p.get(), at)),
-        coalesce::Target::Run { paragraph, run } if kind == Kind::Note && at == At::End => {
+        coalesce::Target::Run { paragraph, run }
+            if matches!(kind, Kind::Note | Kind::Break) && at == At::End =>
+        {
             Some((paragraph.get(), At::Run(run.get() + 1)))
         },
         _ => None,
@@ -101,7 +110,7 @@ pub(super) fn add(
     node: &NewNode<'_>,
     limits: &SemanticLimits,
 ) -> Result<(Commit, Path<'static>)> {
-    let note = kind(node) == Some(Kind::Note);
+    let note = matches!(kind(node), Some(Kind::Note | Kind::Break));
     let at = at(node).ok_or_else(|| refusal(Code::UnsupportedCapability, PLACES))?;
     let place = match (parent.paragraph_position(), parent.run_position()) {
         (Some(p), None) if parent.body_paragraph().is_some() => Some((p.get(), at)),
@@ -109,7 +118,7 @@ pub(super) fn add(
             if at != At::End {
                 return Err(refusal(
                     Code::UnsupportedCapability,
-                    "a note under a run goes right after the run",
+                    "a note or break under a run goes right after the run",
                 ));
             }
             Some((p.get(), At::Run(run.get() + 1)))
@@ -120,7 +129,7 @@ pub(super) fn add(
         refusal(
             Code::UnsupportedCapability,
             if note {
-                "footnotes and endnotes are added under a body paragraph or its runs"
+                "footnotes, endnotes and breaks are added under a body paragraph or its runs"
             } else {
                 "RTF pictures, links, fields and bookmarks go under a paragraph of the body"
             },
@@ -267,6 +276,7 @@ impl Objects {
                 super::picture::create(node.props(), limits.max_staged_bytes())?,
                 false,
             ),
+            Kind::Break => (super::super::breaks::parse(node)?.object(), false),
             Kind::Bookmark => (self.bookmark(node.props())?, false),
             Kind::Field | Kind::Hyperlink => field::create(node)?,
             Kind::Note => (
@@ -289,7 +299,7 @@ impl Objects {
             At::End => (place.offset() * 2 + 1, i),
             _ => (place.offset() * 2, !i),
         };
-        let under = matches!(kind, Kind::Picture | Kind::Hyperlink);
+        let under = matches!(kind, Kind::Picture | Kind::Hyperlink | Kind::Break);
         // The number of items in a batch is limited. An object at the start
         // precedes what others have put there.
         let staged = self.items.iter().filter(|item| {
@@ -312,6 +322,7 @@ impl Objects {
         };
         let position = count + rank + 1;
         let name = match kind {
+            Kind::Break => "break",
             Kind::Picture => "picture",
             Kind::Hyperlink => "hyperlink",
             Kind::Field => "field",
