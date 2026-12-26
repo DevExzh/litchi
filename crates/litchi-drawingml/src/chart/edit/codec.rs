@@ -537,7 +537,7 @@ pub(crate) fn set_series_title(
         (Some(tx), Some(title)) => {
             match (title, document.child(tx, b"strRef", NamespaceKind::Chart)?) {
                 (TitleText::Literal(value), Some(reference)) => {
-                    replace_series_reference(xml, &document, reference, &value.text)
+                    replace_series_reference(xml, &document, reference, index, &value.text)
                 },
                 _ => set_title_in_node(xml, &document, tx, title),
             }
@@ -570,19 +570,28 @@ fn replace_series_reference(
     xml: &[u8],
     document: &Document,
     reference: usize,
+    index: u32,
     name: &str,
 ) -> Result<Vec<u8>> {
     validation::validate_text(name, "title text")?;
-    let text = escape_xml(name);
-    let shown = document.descendants(reference, b"v", NamespaceKind::Chart);
-    if let Some(shown) = shown.first().map(|at| document.node(*at)) {
-        let end = shown.close_start.unwrap_or(shown.open_end);
-        if xml[shown.open_end..end] == *text.as_bytes() {
-            return Ok(xml.to_vec());
-        }
+    let (_, header) = reader::read_with_header(xml, &crate::chart::Limits::DEFAULT)?;
+    let cached = header.series_names.iter().rfind(|(at, _)| *at == index);
+    let same = if let Some((_, cached)) = cached {
+        cached == name
+    } else {
+        // Without a cache the formula is all there is to show.
+        document
+            .child(reference, b"f", NamespaceKind::Chart)?
+            .map(|at| document.node(at))
+            .and_then(|node| xml.get(node.open_end..node.close_start?))
+            .and_then(|formula| std::str::from_utf8(formula).ok())
+            .is_some_and(|formula| unescape_xml(formula) == name)
+    };
+    if same {
+        return Ok(xml.to_vec());
     }
     let node = document.node(reference);
-    let literal = element(&document.prefix(reference), "v", "", &text);
+    let literal = element(&document.prefix(reference), "v", "", &escape_xml(name));
     replace_range(xml, node.start..node.end, literal.as_bytes())
 }
 
