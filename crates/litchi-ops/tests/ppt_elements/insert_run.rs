@@ -69,3 +69,96 @@ fn inserted_script_does_not_shift_the_next_paragraph_or_run() {
         assert_eq!(text(&source, prior), text(&next, prior));
     });
 }
+
+#[test]
+fn inserting_after_a_link_leaves_the_new_run_independent() {
+    let path = "/slide[1]/shape[2]/paragraph[2]";
+    let first = format!("{path}/run[1]");
+    let second = format!("{path}/run[2]");
+    let source = fixture("poi/test-data/slideshow/WithLinks.ppt");
+    let first_link = format!("{first}/hyperlink");
+    let second_link = format!("{second}/hyperlink");
+    for mark in [true, false] {
+        let mut file = source.clone();
+        if !mark {
+            // The first outline link covers 30 units and its paragraph mark.
+            let at = file
+                .windows(8)
+                .position(|w| w == [25, 0, 0, 0, 56, 0, 0, 0])
+                .unwrap();
+            file[at + 4] = 55;
+        }
+        let src = super::eager(&file);
+        let original = prop(&src, &first_link, "link").unwrap();
+        let node = NewNode::wire("run")
+            .prop(Key::wire("text"), "More🦊")
+            .prop(Key::wire("font"), "Georgia")
+            .at(Placement::after(first.as_str()).unwrap());
+        let added = reopen(&src.add(path, node).unwrap().file);
+        assert_eq!(super::paths(&added, "hyperlink").len(), 3);
+        assert!(added.get(second_link.as_str()).is_err());
+        assert_eq!(
+            prop(&added, &first_link, "link").as_deref(),
+            Some(original.as_str())
+        );
+        let changed = reopen(
+            &added
+                .set(
+                    second.as_str(),
+                    wire_entries(&["link=https://example.org/new"][..]),
+                )
+                .unwrap(),
+        );
+        assert_eq!(
+            prop(&changed, &first_link, "link").as_deref(),
+            Some(original.as_str())
+        );
+        let changed = changed
+            .set(
+                first.as_str(),
+                wire_entries(&["link=https://example.org/first"][..]),
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&changed, &second_link, "link").as_deref(),
+            Some("https://example.org/new")
+        );
+    }
+}
+
+#[test]
+fn a_link_across_two_styles_is_split_around_a_new_run() {
+    use litchi_core::Position;
+    use litchi_ppt::text_edit::{RunFormat, Target};
+    let source = fixture("poi/test-data/slideshow/WithLinks.ppt");
+    let ppt = litchi_ppt::Package::from_bytes(&source).unwrap();
+    let mut edit = ppt.edit().unwrap();
+    edit.set_run_format(
+        Target::new(Position::new(0), Position::new(1)),
+        25,
+        7,
+        &RunFormat {
+            bold: Some(true),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let file = super::eager(&edit.commit().unwrap().package().to_bytes().unwrap());
+    let path = "/slide[1]/shape[2]/paragraph[2]";
+    let first = format!("{path}/run[1]");
+    let new = NewNode::wire("run")
+        .at(Placement::after(first.as_str()).unwrap())
+        .prop(Key::wire("text"), "🦊");
+    let edited = reopen(&file.add(path, new).unwrap().file);
+    assert!(
+        edited
+            .get(format!("{path}/run[2]/hyperlink").as_str())
+            .is_err()
+    );
+    for run in [1, 3] {
+        assert_eq!(
+            prop(&edited, &format!("{path}/run[{run}]/hyperlink"), "link").as_deref(),
+            Some("http://jakarta.apache.org/poi/")
+        );
+    }
+}
