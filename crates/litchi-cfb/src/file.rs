@@ -685,6 +685,10 @@ impl HeaderPlan {
     }
 }
 
+/// Validation that no reader takes part in goes through this type, so that it
+/// is compiled once and not for every reader.
+type AnyReader = OleFile<io::Empty>;
+
 /// Main OLE file parser structure
 ///
 /// This struct represents an OLE2 structured storage file and provides
@@ -1926,7 +1930,7 @@ impl<R: Read + Seek> OleFile<R> {
 
         let mut tolerance = ToleranceReport::default();
         let (validated_entries, misordered_siblings) =
-            Self::validated_directory_entries(&dir_data, self.sector_size, &mut tolerance)?;
+            AnyReader::validated_directory_entries(&dir_data, self.sector_size, &mut tolerance)?;
 
         // Each directory entry is 128 bytes
         let num_entries = dir_data.len() / DIRENTRY_SIZE;
@@ -2352,7 +2356,7 @@ impl<R: Read + Seek> OleFile<R> {
         sector_size: usize,
     ) -> Result<ToleranceReport, OleError> {
         let mut tolerance = ToleranceReport::default();
-        Self::validated_directory_entries(dir_data, sector_size, &mut tolerance)?;
+        AnyReader::validated_directory_entries(dir_data, sector_size, &mut tolerance)?;
         Ok(tolerance)
     }
 

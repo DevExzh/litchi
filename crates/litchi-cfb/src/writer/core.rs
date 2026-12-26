@@ -288,6 +288,10 @@ pub(super) struct DirectoryMetadata {
     pub(super) modified_time: u64,
 }
 
+/// Where a compound file is written.
+trait Sink: Write + Seek {}
+impl<T: Write + Seek> Sink for T {}
+
 /// OLE file writer
 ///
 /// Provides methods to create and modify OLE2 structured storage files.
@@ -1844,6 +1848,12 @@ impl OleWriter {
     /// too many sectors), if an allocation cannot grow, or if writing to
     /// `writer` fails.
     pub fn write_to<W: Write + Seek>(&mut self, writer: &mut W) -> Result<(), OleError> {
+        self.write_sectors(writer)
+    }
+
+    /// Compiled once for all sinks: the layout is planned here, and the sink
+    /// gets a few vectored writes.
+    fn write_sectors(&mut self, mut writer: &mut dyn Sink) -> Result<(), OleError> {
         for (_, data) in &self.streams {
             validate_stream_size(self.sector_size, data.len(), "user stream")?;
         }
@@ -1859,7 +1869,7 @@ impl OleWriter {
                 match plan.validate(&inputs) {
                     Ok(()) => {
                         writer.seek(SeekFrom::Start(0))?;
-                        plan.emit(&inputs, writer)?;
+                        plan.emit(&inputs, &mut writer)?;
                         writer.flush()?;
                         self.last_sector_layout = Some(report);
                         return Ok(());
@@ -2211,7 +2221,7 @@ impl OleWriter {
         for (sector, bytes) in fat_sector_ids.into_iter().zip(&fat_sectors_data) {
             output.push(sector, bytes)?;
         }
-        output.write_to(writer, fat.total_sectors())?;
+        output.write_to(&mut writer, fat.total_sectors())?;
         writer.flush()?;
 
         self.last_sector_layout =
