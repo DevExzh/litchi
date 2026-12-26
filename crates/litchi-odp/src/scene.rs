@@ -280,6 +280,7 @@ impl Scene {
 /// One `draw:page`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
+    pub(crate) comments: bool,
     pub(crate) range: Range<usize>,
     pub(crate) start_tag: Range<usize>,
     pub(crate) empty: bool,
@@ -296,6 +297,12 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether an annotation element occurs on this page.
+    #[must_use]
+    pub fn has_comments(&self) -> bool {
+        self.comments
+    }
+
     /// The bytes of the whole element.
     #[must_use]
     pub fn range(&self) -> Range<usize> {

@@ -126,6 +126,7 @@ impl Projection {
 }
 
 struct PageBuilder {
+    comments: bool,
     start: usize,
     start_tag: Range<usize>,
     name: Option<String>,
@@ -427,6 +428,12 @@ impl Scanner<'_> {
                     Some(TEXT_NS) => Some(TEXT_NS),
                     Some(DRAW_NS) => Some(DRAW_NS),
                     Some(OFFICE_NS) => Some(OFFICE_NS),
+                    Some(ns)
+                        if ns == litchi_odf_common::namespace::OFFICEOOONS.as_bytes()
+                            && tag.local_name().as_ref() == b"annotation" =>
+                    {
+                        Some(OFFICE_NS)
+                    },
                     Some(PRESENTATION_NS) => Some(PRESENTATION_NS),
                     Some(SVG_NS) => Some(SVG_NS),
                     Some(TABLE_NS) => Some(TABLE_NS),
@@ -521,6 +528,12 @@ impl Scanner<'_> {
             RootPhase::Rooted => {},
         }
         let parent = self.parent();
+        if local == b"annotation"
+            && ns == Some(OFFICE_NS)
+            && let Some(page) = &mut self.page
+        {
+            page.comments = true;
+        }
         // Inside a paragraph: runs, controls and opaque inline content.
         match parent {
             Some(Frame::Paragraph) => {
@@ -658,6 +671,7 @@ impl Scanner<'_> {
             return Err(invalid("ODP content exceeds the scene page limit"));
         }
         self.page = Some(PageBuilder {
+            comments: false,
             start,
             start_tag: start..end,
             name: self.attribute(element, DRAW_NS, b"name")?,
@@ -1240,6 +1254,7 @@ impl Scanner<'_> {
             Some(page.insertion)
         };
         self.pages.push(Page {
+            comments: page.comments,
             range: page.start..end,
             start_tag: page.start_tag,
             empty,
