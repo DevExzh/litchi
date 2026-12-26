@@ -1396,6 +1396,17 @@ class File:
     def add(
         self,
         parent: PathArg,
+        type: Literal[ElementKind.Ole],
+        props: Optional[_v.OleProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Tuple[File, Path]: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
         type: Literal[ElementKind.Page],
         props: Optional[_v.PageProps] = None,
         *,
@@ -2537,6 +2548,17 @@ class Edit:
         parent: PathArg,
         type: Literal[ElementKind.Num],
         props: Optional[_v.NumProps] = None,
+        *,
+        index: Optional[int] = None,
+        after: Optional[PathArg] = None,
+        before: Optional[PathArg] = None,
+    ) -> Path: ...
+    @overload
+    def add(
+        self,
+        parent: PathArg,
+        type: Literal[ElementKind.Ole],
+        props: Optional[_v.OleProps] = None,
         *,
         index: Optional[int] = None,
         after: Optional[PathArg] = None,
