@@ -163,6 +163,14 @@ impl<'a> TextProperties<'a> {
         [0, 2].map(|i| self.raw(i).or_else(|| self.raw(i + 1).map(unquote)))
     }
 
+    /// Language components and relative sizes have no document property in a dump.
+    #[doc(hidden)]
+    pub fn has_unmapped_script_defaults(&self) -> bool {
+        self.extra
+            .iter()
+            .any(|(slot, _)| matches!(slot, 11..=13 | 16..=27))
+    }
+
     /// Explicit Western, Asian and complex-script values for default style replay.
     #[doc(hidden)]
     pub fn default_slots(&self, group: usize) -> [&str; 3] {

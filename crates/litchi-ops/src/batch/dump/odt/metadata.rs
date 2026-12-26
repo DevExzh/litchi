@@ -77,7 +77,7 @@ pub(in crate::batch::dump) fn document_properties(
             if odt.dump_default_scripts(&mut props)? {
                 warn(
                     out,
-                    "dump skipped unsupported ODT font, size, weight or posture declarations",
+                    "dump skipped unsupported ODT defaults for script languages, relative sizes or font formatting",
                     Some("docDefaults"),
                 );
             } else if props.is_empty() {

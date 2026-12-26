@@ -183,10 +183,11 @@ impl Odt {
                 super::super::document::project(&mut visible, &mut |i| value(&d, i));
                 let mut scripts = Vec::new();
                 let [asian, complex] = d.text.script_fonts();
-                let mut omitted = [d.text.font(), asian, complex]
-                    .into_iter()
-                    .zip(&visible)
-                    .any(|(raw, shown)| raw.is_some() && shown.is_none());
+                let mut omitted = d.text.has_unmapped_script_defaults()
+                    || [d.text.font(), asian, complex]
+                        .into_iter()
+                        .zip(&visible)
+                        .any(|(raw, shown)| raw.is_some() && shown.is_none());
                 for (group, key) in SCRIPT_KEYS.into_iter().enumerate() {
                     let mut slots = d.text.default_slots(group);
                     if slots == [""; 3] {

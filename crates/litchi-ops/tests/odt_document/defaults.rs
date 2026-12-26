@@ -456,3 +456,38 @@ fn unrepresentable_default_face_warns_even_without_other_properties() {
         assert!(property(replay.file(), "docDefaults.font").is_none());
     }
 }
+
+#[test]
+fn dump_warns_once_about_unrepresented_language_and_relative_sizes() {
+    for attrs in [
+        r#"fo:language="fr" fo:country="FR" style:language-asian="ja" style:country-asian="JP" style:language-complex="ar" style:country-complex="EG""#,
+        r#"style:rfc-language-tag="fr-CA""#,
+        r#"style:script-asian="Hant""#,
+        r#"style:country-complex="EG""#,
+        r#"style:font-size-rel="2pt""#,
+        r#"style:font-size-rel-asian="2pt""#,
+        r#"style:font-size-rel-complex="1pt" fo:font-style="italic""#,
+        "",
+    ] {
+        let file = packaged_styles("", attrs);
+        let dump = file.dump().unwrap();
+        assert_eq!(
+            dump.warnings()
+                .iter()
+                .filter(|w| w.property_wire() == Some("docDefaults"))
+                .count(),
+            usize::from(!attrs.is_empty()),
+            "{attrs}"
+        );
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        if attrs.contains("italic") {
+            assert_eq!(
+                property(replay.file(), "docDefaults.italic").as_deref(),
+                Some("true")
+            );
+        }
+    }
+}
