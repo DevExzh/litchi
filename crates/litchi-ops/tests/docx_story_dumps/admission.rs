@@ -42,6 +42,46 @@ fn named_keys_and_limits() {
 }
 
 #[test]
+fn typed_references_and_consumed_parts() {
+    let head =
+        format!(r#"<w:sectPr {NS}><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>"#);
+    refuses(json!({"section":head}), "section", "reference");
+    for reference in [
+        r#"<w:footnoteReference w:id="8"/>"#,
+        r#"<w:endnoteReference w:id="8"/>"#,
+        r#"<w:commentReference w:id="8"/>"#,
+        r#"<w:hyperlink r:id="gone"/>"#,
+    ] {
+        refuses(
+            json!({"block/1":format!("<w:p {NS}>{reference}</w:p>")}),
+            "block/1",
+            "reference",
+        );
+    }
+    refuses(
+        json!({"block/1":format!(r#"<w:p {NS}><w:footnoteReference w:id="8"/></w:p>"#),"footnotes/n":format!(r#"<w:footnotes {NS}><w:footnote w:id="9"><w:p/></w:footnote></w:footnotes>"#)}),
+        "block/1",
+        "reference",
+    );
+    refuses(
+        json!({"block/1":paragraph("x"),"header/H":format!("<w:hdr {NS}><w:p/></w:hdr>")}),
+        "header/H",
+        "unused",
+    );
+    refuses(
+        json!({"block/1":paragraph("x"),"link/body/u":"https://example.org"}),
+        "link/body/u",
+        "unused",
+    );
+    let broken = modify(&blank(), "word/document.xml", |s| {
+        s.replace("<w:body>",r#"<w:body><w:p><w:hyperlink r:id="missing"><w:r><w:t>Original</w:t></w:r></w:hyperlink></w:p>"#)
+    });
+    let dump = broken.dump().unwrap();
+    assert!(dump.items().iter().all(|i| i.command != "import"));
+    assert!(!dump.warnings().is_empty());
+}
+
+#[test]
 fn incompatible_payloads_and_external_files() {
     for (key, value) in [
         ("media/1.png", "YWJj"),

@@ -5,6 +5,7 @@ use super::{
     Result, STANDARD, TargetMode, block_root, image_type, part, relate, root, rt,
 };
 use std::collections::HashSet;
+mod references;
 
 pub(super) struct Admitted<'a> {
     pub blocks: Vec<Option<(&'a str, &'a str)>>,
@@ -18,7 +19,7 @@ pub(super) fn error(key: &str, reason: &'static str) -> Error {
 }
 
 fn ncname(name: &str) -> bool {
-    litchi_ooxml_common::xml_name::is_ncname(name)
+    name.len() <= 256 && litchi_ooxml_common::xml_name::is_ncname(name)
 }
 
 pub(super) fn check<'a>(
@@ -51,6 +52,7 @@ pub(super) fn check<'a>(
             }
         }
     }
+    let mut graph = references::Graph::default();
     let mut names = Vec::new();
     let mut section = None;
     let mut blocks = Vec::new();
@@ -64,6 +66,7 @@ pub(super) fn check<'a>(
                 if !value.starts_with('<') || value.starts_with("<?") {
                     return Err(error(key, "expected a single XML block"));
                 }
+                graph.scan(key, "body", kind, value)?;
                 if key == "section" && tag == "sectPr" {
                     section = Some(value);
                 } else if kind == "block" && block_root(&tag) {
@@ -87,6 +90,7 @@ pub(super) fn check<'a>(
                 }
             },
             "media" | "embeddings" => {
+                graph.define(key, kind, id)?;
                 let bad = || error(key, "invalid DOCX payload");
                 let (n, ext) = id.split_once('.').ok_or_else(bad)?;
                 n.parse::<u32>().map_err(|_| bad())?;
@@ -126,6 +130,7 @@ pub(super) fn check<'a>(
                 }
             },
             "image" | "ole" | "package" | "link" => {
+                graph.define(key, kind, id)?;
                 if !id
                     .split_once('/')
                     .is_some_and(|(owner, id)| ncname(owner) && ncname(id))
@@ -143,6 +148,10 @@ pub(super) fn check<'a>(
                 }
                 if !root(value).is_ok_and(|name| name == expected) {
                     return Err(error(key, "invalid story XML or root"));
+                }
+                graph.scan(key, id, kind, value)?;
+                if kind != expected {
+                    graph.define(key, kind, id)?;
                 }
                 let target = if kind == expected {
                     format!("{kind}.xml")
@@ -201,6 +210,7 @@ pub(super) fn check<'a>(
             {
                 return Err(error(key, "missing or incompatible payload reference"));
             }
+            graph.payload(key, target)?;
             TargetMode::Internal
         };
         if let Some(opc) = opc.as_deref_mut() {
@@ -215,6 +225,7 @@ pub(super) fn check<'a>(
                 .map_err(|_| error(key, "conflicting relationship"))?;
         }
     }
+    graph.finish()?;
     Ok(Admitted { blocks, section })
 }
 
