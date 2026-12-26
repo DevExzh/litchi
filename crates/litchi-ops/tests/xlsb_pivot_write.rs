@@ -188,3 +188,65 @@ fn remove_releases_only_the_last_cache_and_keeps_nearby_cells() {
     assert!(clear.query("pivot").unwrap().next().is_none());
     clear.add("/Sheet1", pivot()).unwrap();
 }
+
+#[test]
+fn named_and_table_sources_keep_integral_values_and_date_styles() {
+    for (parent, kind, reference) in [
+        ("/", "namedrange", "Sheet1!$A$1:$D$4"),
+        ("/Sheet1", "table", "A1:D4"),
+    ] {
+        let file = source()
+            .set("/Sheet1/C3", props! {Key::wire("value")=>4_294_967_296_i64})
+            .unwrap()
+            .set(
+                "/Sheet1/B2",
+                props! {Key::wire("value")=>45_200,Key::wire("numberformat")=>"yyyy-mm-dd"},
+            )
+            .unwrap()
+            .add(
+                parent,
+                NewNode::wire(kind)
+                    .prop(Key::wire("name"), "SalesData")
+                    .prop(Key::wire("ref"), reference),
+            )
+            .unwrap()
+            .file;
+        let added = file
+            .add(
+                "/Sheet1",
+                NewNode::wire("pivot")
+                    .prop(Key::wire("source"), "salesdata")
+                    .prop(Key::wire("rows"), "Year")
+                    .prop(Key::wire("values"), "Amount"),
+            )
+            .unwrap();
+        let reopened = litchi_ops::open_bytes(added.file.to_bytes().unwrap()).unwrap();
+        assert_eq!(prop(&reopened, FIRST, "source"), "SalesData");
+        assert_eq!(prop(&reopened, "/Sheet1/G4", "display"), "4294967326");
+        let book = litchi_xlsb::Package::from_bytes(&added.file.to_bytes().unwrap()).unwrap();
+        let grid = book.workbook().unwrap().grid(0usize).unwrap().unwrap();
+        assert_ne!(grid.cell_at("F3").unwrap().unwrap().style_id(), 0);
+    }
+}
+
+#[test]
+fn empty_column_axis_has_no_member_index() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+    let bytes = source()
+        .add("/Sheet1", pivot())
+        .unwrap()
+        .file
+        .to_bytes()
+        .unwrap();
+    let package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/xl/pivotTables/pivotTable1.bin".to_string()).unwrap();
+    let data = package.get_part(&uri).unwrap().blob();
+    let mut axis = Records::new(data, Limits::DEFAULT)
+        .map(Result::unwrap)
+        .skip_while(|r| r.kind() != kind::BEGIN_SXLI_COLS);
+    assert_eq!(axis.next().unwrap().kind(), kind::BEGIN_SXLI_COLS);
+    let line = axis.next().unwrap();
+    assert_eq!(line.kind(), kind::BEGIN_SXLI);
+    assert_eq!(line.payload(), [0; 12]);
+    assert_eq!(axis.next().unwrap().kind(), kind::END_SXLI);
+}

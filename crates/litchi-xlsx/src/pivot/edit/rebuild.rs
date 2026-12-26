@@ -119,13 +119,7 @@ impl Package {
         stage.replace_blob(&owner, xml)?;
         deselect(&mut stage, &owner, &pivot.uri)?;
 
-        let cache = &mut source.cache;
-        cache.refresh_on_load = stored.refresh_on_load;
-        [
-            cache.created_version,
-            cache.refreshed_version,
-            cache.min_refreshable_version,
-        ] = stored.versions;
+        source.set_refresh(stored.refresh_on_load, stored.versions);
         let (id, uri) = parts::cache(&mut stage, book, source)?;
         if uri != stored.cache {
             for rel in links(stage.opc().get_part(&pivot.uri)?.rels(), &stored.cache) {

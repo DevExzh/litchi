@@ -8,24 +8,26 @@ use super::{
 use crate::Rect;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
+/// A validated set of interned columns and their source records.
+/// The member ranks, date serials and cache indexes share one ordering.
 pub struct Source {
     pub sheet: usize,
     pub area: Rect,
-    pub cache: Definition,
-    pub records: Records,
+    pub(super) cache: Definition,
+    pub(super) records: Records,
     // Columns by folded field name.
-    pub headings: HashMap<Box<str>, u32>,
+    pub(super) headings: HashMap<Box<str>, u32>,
     // A date-formatted number keeps its serial and cell style for arithmetic
     // and labels, while its cached member uses the ISO representation
     // required by SpreadsheetML.
-    pub serials: Vec<Vec<Option<(f64, u32)>>>,
+    pub(super) serials: Vec<Vec<Option<(f64, u32)>>>,
     // The date-formatted number of each record. Numbers within one second
     // share a member but not their value. A cell without one holds NaN.
-    pub numbers: Vec<Vec<f64>>,
+    pub(super) numbers: Vec<Vec<f64>>,
     // Columns with date-formatted numbers between two whole seconds.
     fractional: Vec<bool>,
     // Columns holding a formula without a saved result or an unknown cell.
-    pub unusable: Vec<bool>,
+    pub(super) unusable: Vec<bool>,
     date_1904: bool,
     formats: HashMap<u32, String>,
     pub(super) key: fn(&str) -> Box<str>,
@@ -80,6 +82,26 @@ fn date_text(serial: f64, date_1904: bool) -> Option<String> {
 }
 
 impl Source {
+    /// Borrow the cache fields in source-column order.
+    pub fn definition(&self) -> &Definition {
+        &self.cache
+    }
+
+    /// Borrow the cache rows in source-row order.
+    pub fn records(&self) -> &Records {
+        &self.records
+    }
+
+    /// Carry over the refresh policy of an existing cache.
+    pub fn set_refresh(&mut self, on_load: bool, versions: [u8; 3]) {
+        self.cache.refresh_on_load = on_load;
+        [
+            self.cache.created_version,
+            self.cache.refreshed_version,
+            self.cache.min_refreshable_version,
+        ] = versions;
+    }
+
     /// The members of a field in the order in which Excel lists them:
     /// numbers and dates, text without regard to case, false, true, errors
     /// and blanks.
@@ -224,9 +246,6 @@ impl Input {
         } else {
             self.record.values.len()
         };
-        if i >= self.source.unusable.len() {
-            return Err(bad("source", "too many cells"));
-        }
         self.source.unusable[i] = true;
         self.push(Item::Missing, None)
     }
@@ -279,6 +298,9 @@ impl Input {
             serials,
             ..
         } = &mut self.source;
+        if records.records.len() >= area.rows() as usize - 1 {
+            return Err(bad("source", "too many cells"));
+        }
         let heading = headings.len() < cache.cache_fields.len();
         let i = if heading {
             headings.len()
@@ -295,6 +317,9 @@ impl Input {
             field.name.clone_from(&label);
             let mut suffix = 1;
             while *headings.entry(key(&field.name)).or_insert(i as u32) != i as u32 {
+                if suffix > i + 1 {
+                    return Err(bad("source", "pivot headings cannot be distinguished"));
+                }
                 suffix += 1;
                 field.name = format!("{label}{suffix}");
             }
@@ -329,6 +354,9 @@ impl Input {
                 "source",
                 "pivot member text exceeds the cache budget",
             ));
+        }
+        if self.record.values.is_empty() {
+            self.record.values.reserve_exact(area.columns() as usize);
         }
         self.record.values.push(Item::Index(id));
         if self.record.values.len() == area.columns() as usize {

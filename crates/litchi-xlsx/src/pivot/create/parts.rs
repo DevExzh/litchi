@@ -66,8 +66,8 @@ pub(in crate::pivot) fn cache(
             "pivot creation requires a transitional workbook",
         ));
     }
-    let definition = write_pivot_cache_definition(&source.cache)?;
-    let records = write_pivot_cache_records(&source.records)?;
+    let definition = write_pivot_cache_definition(source.definition())?;
+    let records = write_pivot_cache_records(source.records())?;
     let mut id = 0;
     for cache in book.pivot_caches() {
         id = id.max(cache.cache_id);

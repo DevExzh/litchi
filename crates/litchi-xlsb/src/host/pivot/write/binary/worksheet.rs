@@ -32,7 +32,7 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     )?;
     out.write_record(kind::BEGIN_PCD_SOURCE, &[0; 8])?;
     let area = source.area;
-    let cache = &source.cache;
+    let cache = source.definition();
     let range = PivotCacheWorksheetSource {
         named_range: cache.source_name.clone(),
         built_in_name: false,
@@ -90,9 +90,11 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
             numeric_field: types.number && !types.date,
             integer_field: types.integer && !types.date,
             has_long_text_item: types.long_text,
-            item_count: u32::try_from(f.shared_items.len()).map_err(|_overflow| Error::InvalidLength {
-                expected: u32::MAX as usize,
-                found: f.shared_items.len(),
+            item_count: u32::try_from(f.shared_items.len()).map_err(|_overflow| {
+                Error::InvalidLength {
+                    expected: u32::MAX as usize,
+                    found: f.shared_items.len(),
+                }
             })?,
             minimum: None,
             maximum: None,
@@ -139,7 +141,7 @@ pub(crate) fn worksheet_cache(source: &Source, limits: Limits) -> Result<(Vec<u8
     out.write_record(kind::END_PIVOT_CACHE_DEF, &[])?;
     let mut rows = Encoder::new(Vec::new(), limits);
     rows.write_record(kind::BEGIN_PIVOT_CACHE_RECORDS, &count.to_le_bytes())?;
-    for row in &source.records.records {
+    for row in &source.records().records {
         payload.clear();
         for item in &row.values {
             let Item::Index(i) = item else {

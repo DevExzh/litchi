@@ -72,17 +72,25 @@ fn axis(out: &mut Writer, fields: &[AxisField], items: &[AxisItem], row: bool) -
                 },
             };
             word(&mut payload, it.r | k << 16);
-            word(&mut payload, it.x.len().max(1) as u32);
+            // Excel writes a zero-length line with no BrtBeginISXVis
+            // on an empty axis. A grand total on a populated axis has
+            // one placeholder even when it has no explicit members.
+            word(
+                &mut payload,
+                it.x.len().max(usize::from(!fields.is_empty())) as u32,
+            );
             word(&mut payload, it.i);
             add(out, BEGIN_SXLI, &payload)?;
-            payload.clear();
-            for x in &it.x {
-                word(&mut payload, *x)
+            if !fields.is_empty() {
+                payload.clear();
+                for x in &it.x {
+                    word(&mut payload, *x)
+                }
+                if payload.is_empty() {
+                    word(&mut payload, 0)
+                }
+                pair(out, BEGIN_ISXVIS, &payload, END_ISXVIS)?;
             }
-            if payload.is_empty() {
-                word(&mut payload, 0)
-            }
-            pair(out, BEGIN_ISXVIS, &payload, END_ISXVIS)?;
             add(out, END_SXLI, &[])?;
         }
         add(out, d, &[])?;

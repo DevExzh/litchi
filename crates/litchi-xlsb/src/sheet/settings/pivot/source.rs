@@ -115,39 +115,50 @@ pub(super) fn read(book: &Workbook, target: usize, request: &Create) -> Result<S
                     continue;
                 };
                 let value = cell.cached_value().unwrap_or_else(|| cell.value());
-                let item = match value {
-                    CellValue::String(s) if !s.is_empty() => Item::String(s.clone()),
-                    CellValue::Bool(b) => Item::Boolean(*b),
-                    CellValue::Error(s) => Item::Error(s.clone()),
+                let number = match value {
+                    // The reader stores exact integral Xnums as i64. A cache
+                    // uses the original binary64 representation for both.
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "this integer was decoded from a worksheet Xnum"
+                    )]
+                    CellValue::Int(i) => *i as f64,
+                    CellValue::Float(n) | CellValue::DateTime(n) => *n,
                     CellValue::Formula { .. } => {
                         input.unavailable()?;
                         continue;
                     },
-                    CellValue::Int(i) => {
-                        Item::Number(f64::from(i32::try_from(*i).map_err(|_overflow| {
-                            unsupported("integer outside the XLSB RK range")
-                        })?))
-                    },
-                    CellValue::Float(n) | CellValue::DateTime(n) => {
-                        let id = book.style_for_cell(cell).map_or(0, |xf| xf.num_fmt_id);
-                        let code = book
-                            .styles()
-                            .get_num_fmt(id)
-                            .or_else(|| builtin(id))
-                            .unwrap_or("General");
-                        input.number(
-                            *n,
-                            cell.style_id(),
-                            id,
-                            code,
-                            book.styles().is_date_format(id),
-                            plain,
-                        )?;
+                    CellValue::Bool(b) => {
+                        input.item(Item::Boolean(*b))?;
                         continue;
                     },
-                    CellValue::Empty | CellValue::String(_) => Item::Missing,
+                    CellValue::String(s) if !s.is_empty() => {
+                        input.item(Item::String(s.clone()))?;
+                        continue;
+                    },
+                    CellValue::Error(e) => {
+                        input.item(Item::Error(e.clone()))?;
+                        continue;
+                    },
+                    CellValue::Empty | CellValue::String(_) => {
+                        input.item(Item::Missing)?;
+                        continue;
+                    },
                 };
-                input.item(item)?;
+                let id = book.style_for_cell(cell).map_or(0, |xf| xf.num_fmt_id);
+                let code = book
+                    .styles()
+                    .get_num_fmt(id)
+                    .or_else(|| builtin(id))
+                    .unwrap_or("General");
+                input.number(
+                    number,
+                    cell.style_id(),
+                    id,
+                    code,
+                    book.styles().is_date_format(id),
+                    plain,
+                )?;
             }
         }
         Ok(input.finish()?)
