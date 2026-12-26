@@ -33,21 +33,14 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
         // The first item adds the slide.
         let items = &out.items[slide.first + 1..end];
-        let content = items.iter().map(growth).fold(SLIDE, usize::saturating_add);
-        let last = content.max(slide.content);
-        if last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes
-            && items
-                .iter()
-                .any(|item| item.kind.as_deref() == Some("table"))
-        {
-            return false;
-        }
+        let mut table = false;
         let mut size = SLIDE;
         let mut steps = 0usize;
         let mut adding = false;
         for item in items {
             let growth = growth(item);
             size = size.saturating_add(growth);
+            table |= item.kind.as_deref() == Some("table");
             let add = item.kind.as_deref() == Some("shape");
             // Only consecutive shape additions share a commit.
             steps = steps.saturating_add(if add && adding {
@@ -57,8 +50,12 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
             });
             adding = add;
         }
+        let last = size.max(slide.content);
+        if table && last > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
+            return false;
+        }
         // Spread what the source has beyond the properties over the items.
-        let steps = (steps as u64).saturating_mul(last as u64) / content as u64;
+        let steps = (steps as u64).saturating_mul(last as u64) / size as u64;
         bytes = bytes
             .saturating_add(PRESENTATION + LISTED * (i + 1))
             .saturating_add(usize::try_from(steps).unwrap_or(usize::MAX));
@@ -78,15 +75,13 @@ fn growth(item: &BatchItem<'_>) -> usize {
     for (key, value) in props {
         let text = value.as_text().unwrap_or_default();
         bytes += 33 + text.len();
-        if key.as_str() == "data" {
+        let data = key.as_str() == "data";
+        if data || key.as_str() == "text" {
             // One text body, paragraph, run and properties per grid slot.
-            bytes = bytes.saturating_add(
-                160 * (1 + text.bytes().filter(|b| matches!(b, b',' | b';')).count()),
-            );
-        }
-        if matches!(key.as_str(), "text" | "data") {
+            bytes += if data { 160 } else { 0 };
             for b in text.bytes() {
                 bytes += match b {
+                    b',' | b';' if data => 160,
                     b'\n' => 45,
                     b'&' | b'<' | b'>' | b'"' => 5,
                     _ => 0,

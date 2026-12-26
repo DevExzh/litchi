@@ -15,7 +15,7 @@ struct Omissions {
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
     // The replay target's layouts and the placeholders each instantiates.
     let blank = crate::create(format)?;
-    let mut layouts: Vec<(String, Vec<String>)> = Vec::new();
+    let mut layouts = Vec::new();
     let mut slides = 0_usize;
     let mut skipped = [false; ElementKind::ALL.len()];
     #[cfg(feature = "pptx")]
@@ -37,43 +37,36 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
             .find(|prop| prop.key() == "layout")
             .map(|prop| prop.to_string())
             .unwrap_or_default();
-        let placeholders = match layouts.iter().find(|(name, _)| *name == layout) {
-            Some((_, placeholders)) => Some(placeholders.clone()),
+        let index = match layouts.iter().position(|(name, _)| *name == layout) {
+            Some(index) => index,
             None => {
-                let probe = blank.add(
+                let Ok(added) = blank.add(
                     "/",
                     crate::NewNode::wire("slide").with_props(
                         Props::new().with(crate::Key::wire("layout"), layout.as_str()),
                     )?,
-                );
-                match probe {
-                    Ok(added) => {
-                        let slide = added.file.get(&added.path)?;
-                        let mut types = Vec::new();
-                        for shape in children(&slide) {
-                            let shape = shape?;
-                            if matches!(shape.kind(), ElementKind::Title | ElementKind::Placeholder)
-                            {
-                                types.push(placeholder_type(&shape)?.unwrap_or_default());
-                            }
-                        }
-                        layouts.push((layout.clone(), types.clone()));
-                        Some(types)
-                    },
-                    Err(_) => None,
+                ) else {
+                    out.skip(&child);
+                    slides -= 1;
+                    continue;
+                };
+                let slide = added.file.get(&added.path)?;
+                let mut types = Vec::new();
+                for shape in children(&slide) {
+                    let shape = shape?;
+                    if matches!(shape.kind(), ElementKind::Title | ElementKind::Placeholder) {
+                        types.push((placeholder_type(&shape)?.unwrap_or_default(), false));
+                    }
                 }
+                layouts.push((layout.clone(), types));
+                layouts.len() - 1
             },
         };
-        let Some(mut placeholders) = placeholders.map(|types| {
-            types
-                .into_iter()
-                .map(|kind| (kind, false))
-                .collect::<Vec<(String, bool)>>()
-        }) else {
-            out.skip(&child);
-            slides -= 1;
-            continue;
-        };
+        // Only the occupancy of each placeholder changes between slides.
+        let placeholders = &mut layouts[index].1;
+        for (_, used) in placeholders.iter_mut() {
+            *used = false;
+        }
         #[cfg(feature = "pptx")]
         if child.as_pptx().is_some_and(|slide| slide.has_notes_page()) {
             out.warnings.push(
