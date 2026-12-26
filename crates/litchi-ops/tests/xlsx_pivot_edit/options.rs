@@ -232,3 +232,22 @@ fn repeat_and_merge_account_for_the_present_setting() {
         }
     }
 }
+
+#[test]
+fn ranking_keeps_columns_that_have_no_winning_row() {
+    let file = add(r#""topN":"1""#);
+    let file = set(&file, r#""rows":"Year","cols":"Region""#);
+    assert_eq!(
+        cells(&file, "B5:F7"),
+        [
+            ["Row Labels", "East", "North", "West", "Grand Total"],
+            ["2021", "40", "", "20", "60"],
+            ["Grand Total", "40", "", "20", "60"],
+        ]
+    );
+    let file = set(&file, r#""labelFilter":"Year:equals:2021""#);
+    assert_eq!(
+        cells(&file, "B5:E5"),
+        [["Row Labels", "East", "West", "Grand Total"]]
+    );
+}

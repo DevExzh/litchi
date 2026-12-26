@@ -164,10 +164,18 @@ impl<'a> Label<'a> {
     }
 }
 
+/// A label filter removes the whole record. A value filter on the row
+/// axis still lets the record introduce columns, including nested ones.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Inclusion {
+    Neither,
+    Columns,
+    Both,
+}
+
 impl Selection {
-    /// Select records without removing them from the cache. The axes and
-    /// every subtotal must be built from exactly the same record set.
-    pub(super) fn apply(&self, source: &Source, view: &mut View) -> Result<Vec<bool>> {
+    /// Select records without removing them from the cache.
+    pub(super) fn apply(&self, source: &Source, view: &mut View) -> Result<Vec<Inclusion>> {
         let records = &source.records.records;
         let order = self.order.unwrap_or_default();
         if order != Order::Manual && view.rows.is_empty() && view.cols.is_empty() {
@@ -201,7 +209,11 @@ impl Selection {
                         &text
                     },
                 };
-                keep.push(label.matches(&key(name), &a, &b));
+                keep.push(if label.matches(&key(name), &a, &b) {
+                    Inclusion::Both
+                } else {
+                    Inclusion::Neither
+                });
             }
             visible.extend(
                 records
@@ -220,7 +232,7 @@ impl Selection {
             let data = &view.data[0];
             let mut scores = vec![Summary::default(); ranks.len()];
             for (line, record) in records.iter().enumerate() {
-                if !visible.is_empty() && !visible[line] {
+                if !visible.is_empty() && visible[line] == Inclusion::Neither {
                     continue;
                 }
                 let i = member(&record.values, row.x) as usize;
@@ -253,14 +265,18 @@ impl Selection {
                         ranked.len() - n as usize
                     };
                     let limit = values[ranked[at] as usize];
-                    visible.resize(records.len(), true);
+                    visible.resize(records.len(), Inclusion::Both);
                     for (record, keep) in records.iter().zip(&mut visible) {
                         let value = values[member(&record.values, row.x) as usize];
-                        *keep &= if descending {
-                            value <= limit
-                        } else {
-                            value >= limit
-                        };
+                        if *keep == Inclusion::Both
+                            && (if descending {
+                                value > limit
+                            } else {
+                                value < limit
+                            })
+                        {
+                            *keep = Inclusion::Columns;
+                        }
                     }
                 }
             }

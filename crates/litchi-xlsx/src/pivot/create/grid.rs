@@ -197,16 +197,18 @@ impl Grid {
             return Err(unsupported("values", "too many pivot group combinations"));
         }
         let visible = request.selection.apply(source, &mut view)?;
-        let selected = || {
-            records
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| visible.is_empty() || visible[*i])
-        };
+        use super::selection::Inclusion;
+        let include = |i: usize| visible.get(i).copied().unwrap_or(Inclusion::Both);
         let mut path = Vec::new();
-        for (_, record) in selected() {
-            key(&record.values, &view.rows, &view.ranks, &mut path);
-            rows.include(&path);
+        for (line, record) in records.iter().enumerate() {
+            match include(line) {
+                Inclusion::Neither => continue,
+                Inclusion::Both => {
+                    key(&record.values, &view.rows, &view.ranks, &mut path);
+                    rows.include(&path);
+                },
+                Inclusion::Columns => {},
+            }
             key(&record.values, &view.cols, &view.ranks, &mut path);
             cols.include(&path);
         }
@@ -295,7 +297,10 @@ impl Grid {
         let columns = &source.cache.cache_fields;
         let mut summaries = vec![Summary::default(); count * stride];
         let (mut r, mut c) = (Vec::new(), Vec::new());
-        for (line, record) in selected() {
+        for (line, record) in records.iter().enumerate() {
+            if include(line) != Inclusion::Both {
+                continue;
+            }
             let row = &record.values;
             key(row, &view.rows, &view.ranks, &mut path);
             rows.contributors(&path, &mut r);
