@@ -319,7 +319,7 @@ fn inserted_rows_inherit_custom_height_and_visibility() {
 }
 
 #[test]
-fn tiny_default_heights_never_create_an_illegal_row() {
+fn tiny_defaults_allow_a_visible_row_in_excel() {
     for height in [0, 1] {
         let book = layout_book(height, true);
         for hidden in [None, Some(true), Some(false)] {
@@ -335,7 +335,7 @@ fn tiny_default_heights_never_create_an_illegal_row() {
             );
             assert_eq!(
                 property(&reopened, "/Data/row[1]", "height").as_deref(),
-                Some("0.1pt")
+                Some("12.75pt")
             );
         }
     }

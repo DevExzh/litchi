@@ -216,11 +216,18 @@ pub(super) fn find_row(stream: &[u8], offset: usize, row: u16) -> Result<(RowSta
     // DefaultRowHeight uses bits 0 and 1 for fUnsynced and fDyZero.
     // A materialized ROW needs both flags even if it also gains cells.
     let defaults = defaults.unwrap_or(u32::from(FALLBACK_ROW_HEIGHT) << 16);
+    // ROW cannot store zero or one twip. Excel rounds the minimum
+    // two-twip ROW to hidden even with fDyZero clear, so give those
+    // defaults the usual height and preserve visibility independently.
+    let height = (defaults >> 16) as u16 & 0x7fff;
     Ok((
         RowState {
             present: false,
-            // DefaultRowHeight permits zero and one twip. ROW starts at two.
-            height: ((defaults >> 16) as u16 & 0x7fff).max(2),
+            height: if height < 2 {
+                FALLBACK_ROW_HEIGHT
+            } else {
+                height
+            },
             custom: defaults & 1 != 0,
             hidden: defaults & 2 != 0,
             outline: Outline::default(),
