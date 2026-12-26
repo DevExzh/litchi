@@ -196,8 +196,7 @@ impl DecodeError {
     }
 }
 
-/// Failure from the private Buffa header encoder without exposing its runtime
-/// type across the schema crate boundary.
+/// A header encoding failure that hides the Buffa runtime error type from codec callers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EncodeError(buffa::EncodeError);
 

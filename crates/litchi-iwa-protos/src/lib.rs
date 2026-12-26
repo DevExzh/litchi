@@ -37,8 +37,8 @@ fn nested_size<T: Message>(value: &T, cache: &mut buffa::SizeCache) -> u64 {
     buffa::encoding::varint_len(len) as u64 + len
 }
 
-// Owned schema messages represent known fields. Package rewrites retain
-// unknown fields in the original source bytes using the focused codecs below.
+// Owned schema messages represent known fields. The package codecs in
+// `litchi-iwa-codecs` preserve unknown fields in the original source bytes.
 mod generated {
     #![allow(
         dead_code,
