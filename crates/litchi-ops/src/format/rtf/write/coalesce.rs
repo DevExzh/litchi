@@ -326,7 +326,7 @@ pub(crate) fn direct_candidate(target: &TargetArg<'_>, props: &Props<'_>) -> Res
     let Some(path_arg) = target.path() else {
         return Ok(false);
     };
-    if path_arg.raw {
+    if path_arg.raw || super::story::sets(target, props) {
         return Ok(false);
     }
     Ok(text_or_body_target(path_arg.path(), props).is_some()

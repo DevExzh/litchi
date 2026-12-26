@@ -12,7 +12,7 @@ use litchi_rtf::edit::{InlineChange, InlineKind as Kind, InlineObject, InlinePla
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-mod field;
+pub(super) mod field;
 
 /// An error that names the key as it was typed.
 #[cold]
