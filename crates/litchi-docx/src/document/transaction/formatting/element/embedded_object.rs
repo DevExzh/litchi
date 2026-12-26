@@ -43,7 +43,17 @@ impl Edit {
         let listed = crate::Paragraph::new(before.as_ref().clone())
             .embedded_objects()
             .map_err(Error::Document)?;
-        let missing = || refusal(Refusal::RunNotFound);
+        // An object that only the reader of the whole document sees stands in
+        // a compatibility branch.
+        let missing = || {
+            let name = b"AlternateContent";
+            let branches = before.windows(name.len()).any(|part| part == name);
+            refusal(if branches {
+                Refusal::ComplexContent
+            } else {
+                Refusal::RunNotFound
+            })
+        };
         let id = listed.get(index.get()).ok_or_else(missing)?.ole_r_id();
         // The reader and the scan may see different objects in content that
         // stands for other content; the relationship names the object.
@@ -59,8 +69,7 @@ impl Edit {
         .into_iter()
         .filter(|span| span.object_relationship_id.as_deref() == id)
         .nth(earlier)
-        // An object that only the reader sees stands in other content.
-        .ok_or_else(|| refusal(Refusal::ComplexContent))?;
+        .ok_or_else(missing)?;
         if span.alternate {
             return Err(refusal(Refusal::ComplexContent));
         }

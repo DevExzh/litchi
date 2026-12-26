@@ -485,3 +485,26 @@ fn what_an_object_cannot_take_is_left_out_with_a_warning() {
         }
     }
 }
+
+/// An object in a compatibility branch has a second form that would stay.
+#[test]
+fn an_object_with_a_fallback_is_not_changed() {
+    let source = data(SHEET, WORKBOOK);
+    let mut file = blank();
+    let path = file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
+    let file = with_markup(&file, |xml| {
+        let start = xml.find("<w:object").unwrap();
+        let end = xml.find("</w:object>").unwrap() + "</w:object>".len();
+        format!(
+            r#"{}<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="v">{}</mc:Choice><mc:Fallback><w:t>object</w:t></mc:Fallback></mc:AlternateContent>{}"#,
+            &xml[..start],
+            &xml[start..end],
+            &xml[end..]
+        )
+    });
+    assert!(property(&file, &path, "progId").is_some());
+    let error = file.0.set(&path, props(&[("width", "3cm")])).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+    let error = file.0.remove(&path).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
+}
