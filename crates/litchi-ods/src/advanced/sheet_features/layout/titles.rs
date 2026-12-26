@@ -10,6 +10,37 @@ use std::ops::Range;
 
 const NAME: &str = "Print_Titles";
 
+type Axes = [Option<Range<u32>>; 2];
+
+fn bands(xml: &str, span: &Span, sheet: &str) -> Result<Option<Axes>> {
+    let value = if span.local == "named-expression" {
+        attribute(xml, span, b"table:expression")?
+    } else {
+        attribute(xml, span, b"table:cell-range-address")?.map(|r| format!("of:=[{r}]"))
+    };
+    Ok(value.as_deref().and_then(|v| read(sheet, v)))
+}
+
+/// Only a whole-axis definition inside its owning sheet is a print title.
+pub(in crate::advanced) fn local(xml: &str, spans: &[Span], span: &Span) -> Option<Axes> {
+    let is = super::super::is_element;
+    if !matches!(span.local.as_str(), "named-expression" | "named-range")
+        || span.namespace.as_deref() != Some(TABLE)
+        || !attribute(xml, span, b"table:name")
+            .ok()??
+            .eq_ignore_ascii_case(NAME)
+    {
+        return None;
+    }
+    let host = &spans[span.parent?];
+    let table = &spans[host.parent?];
+    if !is(host, TABLE, "named-expressions") || !is(table, TABLE, "table") {
+        return None;
+    }
+    let sheet = attribute(xml, table, b"table:name").ok()??;
+    bands(xml, span, &sheet).ok()?
+}
+
 pub(crate) fn set(
     source: &[u8],
     sheet: &str,
@@ -39,12 +70,7 @@ pub(crate) fn set(
         }
     }
     if let Some(span) = existing {
-        let value = if span.local == "named-expression" {
-            attribute(&xml, span, b"table:expression")?
-        } else {
-            attribute(&xml, span, b"table:cell-range-address")?.map(|r| format!("of:=[{r}]"))
-        };
-        let Some([old_cols, old_rows]) = value.as_deref().and_then(|v| read(sheet, v)) else {
+        let Some([old_cols, old_rows]) = bands(&xml, span, sheet)? else {
             return invalid("the local Print_Titles name is not a whole row or column range");
         };
         if old_cols.as_ref() == cols && old_rows.as_ref() == rows {
@@ -116,7 +142,7 @@ fn expression(
 
 /// Excel saves the name without the header wrappers. Only recognize its
 /// local whole-axis references. A user-defined expression can have this name.
-pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]> {
+pub(crate) fn read(sheet: &str, formula: &str) -> Option<Axes> {
     let quoted = quoted_sheet(sheet);
     let mut axes = [None, None];
     for part in super::super::split_unquoted(formula.strip_prefix("of:=").unwrap_or(formula), '~') {

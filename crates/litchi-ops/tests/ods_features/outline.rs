@@ -380,3 +380,25 @@ fn calc_unqualified_print_titles_are_editable_without_normalizing_on_readback() 
         .must();
     assert!(part(&edited, "content.xml").contains("[S.$B:.$C]~[S.$1:.$2]"));
 }
+
+#[test]
+fn moving_either_sheet_keeps_print_titles_local() {
+    let file = super::workbook()
+        .add("/", super::NewNode::wire("sheet"))
+        .must()
+        .file
+        .set("/Sheet1", props! {Key::wire("printTitleRows")=>"1:2"})
+        .must();
+    for (path, pos) in [
+        ("/Sheet1", litchi_ops::Placement::End),
+        ("/Sheet2", litchi_ops::Placement::Start),
+    ] {
+        let moved = file.move_to(path, pos).must();
+        assert_eq!(
+            prop(&moved, "/sheet[2]", "printTitleRows").as_deref(),
+            Some("1:2")
+        );
+        assert_eq!(prop(&moved, "/sheet[1]", "printTitleRows"), None);
+        assert!(part(&moved, "content.xml").contains("[Sheet1.$1:.$2]"));
+    }
+}

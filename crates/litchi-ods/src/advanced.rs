@@ -1822,9 +1822,10 @@ pub(crate) fn move_sheet(
     }
 
     if package.package().has_file("settings.xml")?
-        || spans
-            .iter()
-            .any(|s| is_element(s, TABLE, "database-ranges"))
+        || spans.iter().any(|s| {
+            is_element(s, TABLE, "database-ranges")
+                || sheet_features::layout::titles::local(&xml, &spans, s).is_some()
+        })
     {
         audit_logical_row_package(&package, true)?;
         let grid = Grid {
