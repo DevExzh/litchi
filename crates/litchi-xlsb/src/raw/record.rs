@@ -304,6 +304,13 @@ impl<'a> Records<'a> {
         }
     }
 
+    /// The next record, through one function that is not inlined. For edits
+    /// that pass over a stream once, where size matters more than speed.
+    #[inline(never)]
+    pub(crate) fn step(&mut self) -> Option<Result<Record<'a>>> {
+        self.next()
+    }
+
     /// Current byte offset at the next record boundary.
     #[must_use]
     pub const fn offset(&self) -> usize {

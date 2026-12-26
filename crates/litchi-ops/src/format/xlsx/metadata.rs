@@ -170,18 +170,8 @@ impl Xlsx {
                             calculation.full_precision = Some(v)
                         },
                         (Key::Theme(i), Some(Scalar::Color(v))) => {
-                            if let crate::value::Base::Rgb(rgb) = v.base()
-                                && rgb.is_opaque()
-                                && v.transforms().is_empty()
-                                && v.spreadsheet_tint().is_none()
-                            {
-                                theme.colors[i] = Some([rgb.red(), rgb.green(), rgb.blue()]);
-                            } else {
-                                return Err(Error::new(
-                                    Code::InvalidValue,
-                                    "a theme slot requires an opaque RGB colour",
-                                ));
-                            }
+                            theme.colors[i] =
+                                Some(crate::format::workbook::settings::theme_rgb(&v)?);
                         },
                         (Key::ThemeFont(i), Some(Scalar::Text(v))) => {
                             xlsx::workbook::settings::theme::validate_typeface(i, v)?;

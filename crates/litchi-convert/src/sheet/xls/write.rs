@@ -18,7 +18,7 @@ pub(crate) fn write(
     objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
-    let book = translate_book(workbook, recorder)?;
+    let book = translate_book(workbook, objects, recorder)?;
     use litchi_xlsx::calculation_properties::Mode;
     let mode = match objects.calculation_mode() {
         Mode::Manual => litchi_xls::CalculationMode::Manual,
@@ -196,7 +196,11 @@ fn map_location(location: leaf::Location) -> Location {
     }
 }
 
-fn translate_book(mut source: model::Workbook, recorder: &mut Recorder<'_>) -> Result<leaf::Book> {
+fn translate_book(
+    mut source: model::Workbook,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+    recorder: &mut Recorder<'_>,
+) -> Result<leaf::Book> {
     // A missing workbook view defaults to tab zero, even when it is hidden.
     // Both tab indices in the BIFF8 Window1 record must refer to visible tabs.
     let visible = |sheet: &model::Sheet| sheet.visibility == model::Visibility::Visible;
@@ -267,7 +271,7 @@ fn translate_book(mut source: model::Workbook, recorder: &mut Recorder<'_>) -> R
             )?;
         }
         book.sheets
-            .push(translate_sheet(&source, sheet, index, recorder)?);
+            .push(translate_sheet(&source, sheet, index, objects, recorder)?);
     }
     Ok(book)
 }
@@ -370,6 +374,7 @@ fn translate_sheet(
     source: &model::Workbook,
     sheet: model::Sheet,
     sheet_index: usize,
+    objects: &litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<leaf::Sheet> {
     let mut result = leaf::Sheet {
@@ -423,11 +428,12 @@ fn translate_sheet(
         },
         autofilter: sheet.autofilter.map(map_range),
         validations: sheet.validations.iter().map(map_validation).collect(),
-        conditional_formats: sheet
-            .conditional_formats
-            .iter()
-            .map(|format| map_conditional(source, format))
-            .collect(),
+        conditional_formats: conditional_formats(
+            source,
+            &sheet.conditional_formats,
+            sheet_index,
+            objects,
+        ),
     };
     for comment in &sheet.comments {
         let author = if comment.author.is_empty() {
@@ -637,6 +643,36 @@ fn map_validation(validation: &model::Validation) -> leaf::Validation {
         formula1: validation.formula1.clone(),
         formula2: validation.formula2.clone(),
     }
+}
+
+/// Classic rules and icon sets in the order of their priorities. The reader
+/// admits only icon sets that have a BIFF8 form.
+fn conditional_formats(
+    source: &model::Workbook,
+    formats: &[model::ConditionalFormat],
+    sheet_index: usize,
+    objects: &litchi_xlsx::authoring::ObjectParts,
+) -> Vec<leaf::ConditionalFormat> {
+    let mut visuals = objects.visual_rules(sheet_index).peekable();
+    let mut out = Vec::with_capacity(formats.len());
+    for index in 0..=formats.len() {
+        while let Some((_, ranges, rule, stop_if_true)) = visuals.next_if(|rule| rule.0 == index) {
+            out.extend(
+                super::visual::leaf_icons(rule).map(|rule| leaf::ConditionalFormat {
+                    ranges: ranges.iter().map(|range| map_range(*range)).collect(),
+                    rule,
+                    style: leaf::FormatStyle::default(),
+                    stop_if_true,
+                }),
+            );
+        }
+        out.extend(
+            formats
+                .get(index)
+                .map(|format| map_conditional(source, format)),
+        );
+    }
+    out
 }
 
 fn map_conditional(

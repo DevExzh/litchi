@@ -321,7 +321,7 @@ impl Xlsb {
             edit.set(sheet, Groups::new(groups, limits).map_err(invalid_group)?)?;
         }
         Ok((
-            self.publish(edit.commit()?, 1, maximum)?,
+            self.publish(edit, 1, maximum)?,
             feature_path(sheet, "sparkline", Some(index)),
         ))
     }

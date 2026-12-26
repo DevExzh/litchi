@@ -90,6 +90,12 @@ impl Workbook {
         crate::theme::read(&self.package, self.semantic_limits.theme_value())
     }
 
+    /// The colours, typefaces and names that the theme states directly;
+    /// empty without a readable theme part.
+    pub fn theme_fields(&self) -> Result<litchi_drawingml::theme::direct::Fields> {
+        crate::theme::direct::fields(&self.package)
+    }
+
     /// Read and bind the Worksheet Binary Index attached to one worksheet.
     /// Offsets are validated against the worksheet bytes during this call;
     /// the returned metadata owns the parsed index bytes but does not retain a
@@ -650,6 +656,7 @@ impl Workbook {
             style_details: Default::default(),
             calc: Props::default(),
             is_1904: false,
+            flags: super::Flags::default(),
             pivot_cache_definitions: Vec::new(),
             structured_tables: Vec::new(),
             chart_sheets: Vec::new(),
@@ -1055,6 +1062,7 @@ impl Workbook {
         self.active_catalog_position = active_catalog_position;
         self.first_catalog_position = info.first_catalog_position;
         self.is_1904 = info.is_1904;
+        self.flags = info.flags;
         self.calc = info.calc.unwrap_or_default();
         self.pivot_cache_definitions = pivot_cache_definitions;
         self.connections = connections;

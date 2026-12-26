@@ -6,8 +6,18 @@
 
 #[path = "xlsb_features/cell.rs"]
 mod cell;
+#[path = "xlsb_features/content.rs"]
+mod content;
+#[path = "xlsb_features/data_bars.rs"]
+mod data_bars;
 #[path = "xlsx_features/effects.rs"]
 mod effects;
+#[path = "xlsb_features/merges.rs"]
+mod merges;
+#[path = "xlsb_features/names.rs"]
+mod names;
+#[path = "xlsb_features/password.rs"]
+mod password;
 #[path = "xlsb_features/picture.rs"]
 mod picture;
 #[path = "xlsb_features/source.rs"]
@@ -18,10 +28,14 @@ mod table;
 mod table_header_moves;
 #[path = "xlsb_features/table_headers.rs"]
 mod table_headers;
+#[path = "xlsb_features/theme_version.rs"]
+mod theme_version;
 #[path = "xlsb_features/titles.rs"]
 mod titles;
 #[path = "xlsb_features/validation.rs"]
 mod validation;
+#[path = "xlsb_features/workbook.rs"]
+mod workbook_settings;
 
 use litchi_core::FileFormat;
 use litchi_ops::transaction::SemanticLimits;
@@ -495,15 +509,6 @@ fn conditional_formats_of_every_kind() {
     );
     let file = file.remove("/Sheet1/cf[1]").unwrap();
     assert_eq!(file.query("cf").unwrap().count(), rules.len());
-    let error = workbook()
-        .add(
-            "/Sheet1",
-            NewNode::wire("cf")
-                .prop(litchi_ops::Key::wire("type"), "dataBar")
-                .prop(litchi_ops::Key::wire("negativeColor"), "FF0000"),
-        )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedProperty);
 }
 
 #[test]

@@ -145,3 +145,60 @@ pub(crate) static RUN_WRITE_TABLE: Table<RunSetter, 10, 9> = Table::new(
 /// The run element's properties (read and capability table).
 #[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(crate) static RUN_PROPS: &[PropSpec] = &RUN_WRITE_TABLE.readable();
+
+/// Parse a cell's `runs` value: a JSON array of run objects, each with
+/// `text` and run keys (OfficeCLI's `ApplyRichTextToCell`). `add` admits one.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) fn parse_json(
+    value: &str,
+    key: &str,
+    format: litchi_core::FileFormat,
+    add: &mut dyn FnMut(&crate::Props<'_>) -> crate::Result<()>,
+) -> crate::Result<()> {
+    use crate::PropValue;
+    let refused = |message: String| {
+        crate::Error::new(crate::Code::InvalidValue, message)
+            .with_property_wire(key.to_owned())
+            .with_format(format)
+    };
+    let parsed: serde_json::Value = serde_json::from_str(value)
+        .map_err(|error| refused(format!("`runs` is not JSON: {error}")))?;
+    let serde_json::Value::Array(items) = parsed else {
+        return Err(refused(
+            "`runs` must be a JSON array of run objects".to_owned(),
+        ));
+    };
+    if items.is_empty() {
+        return Err(refused("`runs` needs at least one run".to_owned()));
+    }
+    for item in &items {
+        let serde_json::Value::Object(object) = item else {
+            return Err(refused(
+                "each run in `runs` must be a JSON object".to_owned(),
+            ));
+        };
+        let mut props = crate::Props::new();
+        for (name, value) in object {
+            let value = match value {
+                serde_json::Value::Null => PropValue::Null,
+                serde_json::Value::Bool(value) => PropValue::Bool(*value),
+                serde_json::Value::Number(number) => match number.as_i64() {
+                    Some(value) => PropValue::Int(value),
+                    None => PropValue::Number(number.as_f64().unwrap_or(f64::NAN)),
+                },
+                serde_json::Value::String(text) => PropValue::from(text.as_str()),
+                _ => {
+                    return Err(refused(format!(
+                        "run key `{name}` in `runs` must be a scalar"
+                    )));
+                },
+            };
+            props.push(crate::Key::wire(name.as_str()), value);
+        }
+        add(&props).map_err(|error| {
+            let inner = error.property_wire().unwrap_or_default().to_owned();
+            refused(format!("run key `{inner}` in `runs`: {}", error.message()))
+        })?;
+    }
+    Ok(())
+}

@@ -44,6 +44,7 @@ pub(super) fn invalid(typ: &'static str, val: &'static str) -> Error {
     Error::Unrecognized { typ, val }
 }
 
+pub(crate) use binary::write_bar14_colors;
 pub use binary::{
     parse_classic_header, parse_rule_extension_guid, serialize_rule_extension_guid,
     write_conditional_formattings,

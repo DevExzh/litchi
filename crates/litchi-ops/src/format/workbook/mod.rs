@@ -5,6 +5,8 @@ pub(crate) mod autofit;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod cell_add;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod cell_type;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod chart;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) mod detected;
@@ -19,13 +21,15 @@ pub(crate) mod fill;
 mod label;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod links;
-#[cfg(any(feature = "xlsx", feature = "xls", feature = "ods"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod merge;
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod merge_value;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod objects;
 #[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls", feature = "ods"))]
 pub(crate) mod rule_cell;
-#[cfg(any(feature = "xlsx", feature = "ods", feature = "xls"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "ods", feature = "xls"))]
 pub(crate) mod runs;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 pub(crate) mod settings;
@@ -36,7 +40,7 @@ pub(crate) use label::Label;
 
 /// Excel's declaration kind describes a procedure. Volatility is a
 /// property of calls in the formula body.
-#[cfg(any(feature = "xls", feature = "xlsx"))]
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb"))]
 pub(crate) fn volatile(formula: &str) -> bool {
     use litchi_sheet::formula::{Expr, Function, functions, text};
     let Ok(expr) = text::parse(formula) else {
