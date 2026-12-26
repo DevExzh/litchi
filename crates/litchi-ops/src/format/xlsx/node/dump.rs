@@ -26,6 +26,16 @@ impl super::Node<'_> {
         }
     }
 
+    /// How many different merged ranges the worksheet has.
+    pub(crate) fn dump_merge_count(&self) -> usize {
+        let super::Item::Sheet(sheet) = self.item() else {
+            return 0;
+        };
+        let merges = sheet.grid.get().and_then(|grid| grid.merges().ok());
+        let ranges = merges.into_iter().flatten();
+        ranges.collect::<std::collections::HashSet<_>>().len()
+    }
+
     pub(crate) fn dump_omissions(&self) -> (bool, bool) {
         use super::{GridInner, Item, SheetHandle};
         let Item::Sheet(sheet) = self.item() else {

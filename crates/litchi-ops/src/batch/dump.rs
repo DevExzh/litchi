@@ -2313,8 +2313,10 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
     };
     #[cfg(feature = "xlsx")]
     if let Node::Xlsx(node) = sheet
-        && let Some(content) = node.dump_content_kinds()
+        && let Some(mut content) = node.dump_content_kinds()
     {
+        // The cells carry them.
+        content.merges = false;
         omissions::warn(out, &format!("/sheet[{index}]"), &content);
     }
     #[cfg(any(feature = "xlsx", feature = "xlsb"))]
@@ -2351,7 +2353,14 @@ fn sheet(out: &mut Out, sheet: &Node<'_>, index: usize, separate: bool) -> Resul
             format!("dump skipped XLSB row and column layout on /sheet[{index}]"),
         ));
     }
+    #[cfg(feature = "xlsx")]
+    let first_item = out.items.len();
     sheet::rows_and_cells(out, sheet, index, separate)?;
+    #[cfg(feature = "xlsx")]
+    if let Some(node) = sheet.as_xlsx() {
+        let written = out.items.get(first_item..).unwrap_or_default();
+        omissions::merges(&mut out.warnings, written, node.dump_merge_count(), index);
+    }
     #[cfg(feature = "xlsx")]
     if sheet.as_xlsx().is_some_and(|node| node.dump_omits_pivots()) {
         out.warnings.push(Error::new(

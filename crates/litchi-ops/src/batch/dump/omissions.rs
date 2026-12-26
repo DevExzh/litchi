@@ -15,6 +15,35 @@ fn push(out: &mut Out, what: &str, path: &str) {
     ));
 }
 
+/// Warn when a merged range of an XLSX worksheet is not in `written`, the
+/// items of its rows and cells. A blank first cell has no item.
+#[cfg(feature = "xlsx")]
+pub(super) fn merges(
+    warnings: &mut Vec<Error>,
+    written: &[super::BatchItem<'_>],
+    stored: usize,
+    index: usize,
+) {
+    if stored == 0 {
+        return;
+    }
+    let ranges: std::collections::HashSet<_> = written
+        .iter()
+        .filter_map(|item| {
+            item.props
+                .as_ref()?
+                .get(crate::Key::wire("merge"))?
+                .as_text()
+        })
+        .collect();
+    if ranges.len() < stored {
+        warnings.push(Error::new(
+            Code::UnsupportedElement,
+            format!("dump skipped merged cells on /sheet[{index}]"),
+        ));
+    }
+}
+
 /// Warn about the kinds in `content` that a dump of this format leaves out.
 pub(super) fn warn(out: &mut Out, path: &str, content: &Content) {
     let (xls, xlsb) = (
