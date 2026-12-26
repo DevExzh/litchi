@@ -94,6 +94,8 @@ class IwaCodecBoundaryTests(unittest.TestCase):
             ("use litchi_iwa_codecs::{package::media::DecodeOptions, package::metadata::*};\n"
              "fn rewrite_package_metadata_save_tokens() {}", rewrite),
             (f"use litchi_iwa_codecs::package::metadata::*; use other::{rewrite};", rewrite),
+            (f"make!({rewrite}() => use litchi_iwa_codecs::package::metadata::{rewrite};);", rewrite),
+            (f"make![x use litchi_iwa_codecs::package::metadata::{rewrite};];", rewrite),
         ]:
             with self.subTest(imports=imports):
                 owner.write_text(

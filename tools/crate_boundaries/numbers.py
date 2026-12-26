@@ -61,7 +61,6 @@ from .common import (
     _mask_rust_non_code,
     _rust_any_function_body,
     _rust_balanced_delimited_end,
-    _rust_brace_depth_at,
     _rust_canonical_exports,
     _rust_impl_headers,
     _rust_named_struct_body,
@@ -5273,7 +5272,10 @@ def _numbers_names_metadata_imports(
         plain = re.fullmatch(
             r"use litchi_iwa_codecs::package::metadata::(?!self\b)(\w+);", statement
         )
-        if plain and _rust_brace_depth_at(code, match.start()) == 0:
+        before = code[: match.start()]
+        # Inside any bracket it can also be the argument of a macro.
+        at_root = all(before.count(o) == before.count(c) for o, c in ("{}", "()", "[]"))
+        if plain and at_root:
             imported.add(plain[1])
             continue
         names = {word[1] for word in RUST_IDENTIFIER.finditer(statement)}
