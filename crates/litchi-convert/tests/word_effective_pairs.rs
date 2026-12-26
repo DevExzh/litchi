@@ -696,3 +696,20 @@ fn an_rtf_paragraph_without_lines_has_none_of_its_style() {
         "framed true true; plain false false; "
     );
 }
+
+/// Word keeps the line of the style unless its padding goes as well.
+#[test]
+fn odt_switches_a_line_off_with_its_padding() {
+    let docx = write(&paragraph_borders().document)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let odt = to(&docx, FileFormat::Odt);
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(odt).unwrap();
+    let content = String::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
+    assert!(
+        content.contains(r#"fo:border-top="none" fo:padding-top="0pt""#),
+        "{content}"
+    );
+}

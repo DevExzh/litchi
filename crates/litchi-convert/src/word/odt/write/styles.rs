@@ -116,7 +116,9 @@ impl Writer<'_, '_, '_> {
             )
         };
         attr(attrs, &format!("fo:border{side}"), &value);
-        if b.space > 0 {
+        // Word keeps the line of the style as long as its padding stands.
+        let off = line == "none" && cat == Category::ParagraphFormatting;
+        if b.space > 0 || off {
             attr_format(
                 attrs,
                 &format!("fo:padding{side}"),
