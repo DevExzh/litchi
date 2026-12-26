@@ -59,6 +59,23 @@ fn excel_pivot_properties() {
 }
 
 #[test]
+fn one_dump_warning_per_sheet_with_pivots() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel/excel-pivot-controls.xls");
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let options = OpenOptions::new().source_mode(mode);
+        let file = litchi_ops::open_with(&path, &options).unwrap();
+        let dump = file.dump().unwrap();
+        let mut warnings = dump
+            .warnings()
+            .iter()
+            .filter(|w| w.message().contains("pivot tables"));
+        assert!(warnings.next().unwrap().message().contains("/sheet[2]"));
+        assert!(warnings.next().is_none());
+    }
+}
+
+#[test]
 fn filters_match_the_linked_cache() {
     let file = litchi_ops::open(concat!(
         env!("CARGO_MANIFEST_DIR"),

@@ -164,6 +164,17 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             litchi_ops::conversion::OnLoss::Degrade
         });
     let exported = file.export_with(&args.output, &options)?;
+    // XLSB exports already aggregate losses by sheet, including pivot losses.
+    let show_pivots = file.format() == Some(litchi_core::FileFormat::Xls)
+        && exported.target != litchi_core::FileFormat::Xlsb
+        && !args.upgrade_biff8;
+    let warnings = exported.report.xlsb_warnings().chain(
+        show_pivots
+            .then(|| exported.report.findings_in(Category::Pivots))
+            .into_iter()
+            .flatten()
+            .map(|finding| (finding, 1)),
+    );
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
     if json {
@@ -174,9 +185,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
-                warnings: exported
-                    .report
-                    .xlsb_warnings()
+                warnings: warnings
                     .map(|(finding, count)| ConvertWarning { finding, count })
                     .collect(),
                 findings: args.upgrade_biff8.then(|| exported.report.findings()),
@@ -205,7 +214,7 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             )
         }
         .map_err(|error| render::io(&error))?;
-        for (warning, count) in exported.report.xlsb_warnings() {
+        for (warning, count) in warnings {
             writeln!(out, "warning {warning} (count {count})")
                 .map_err(|error| render::io(&error))?;
         }
