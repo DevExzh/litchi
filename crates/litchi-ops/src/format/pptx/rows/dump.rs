@@ -65,15 +65,9 @@ impl Node<'_> {
         {
             return None;
         }
-        if let Some(id) = tree
-            .handle
-            .table()
-            .ok()?
-            .properties()
-            .ok()?
-            .and_then(|p| p.style_id)
-        {
-            match style_id(&id) {
+        let index = tree.table_index().ok()?;
+        if let Some(id) = index.properties().ok()?.and_then(|p| p.style_id.as_deref()) {
+            match style_id(id) {
                 Ok(style) => props.push(Key::wire("style"), style),
                 Err(_) => *loss = true,
             }
@@ -93,7 +87,6 @@ impl Node<'_> {
             return None;
         }
         if options.row_height.is_none() {
-            let index = tree.table_index().ok()?;
             let mut height = 0;
             for i in 0..rows {
                 let h = index.row_height(i).ok()??;

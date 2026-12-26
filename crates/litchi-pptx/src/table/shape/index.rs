@@ -7,7 +7,7 @@ use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
 
 use super::{Cell, MAX_ROWS, NamespaceContext, Namespaced, Row, Span, Table, invalid, limit, scan};
-use crate::shape::owned::{Handle, raw};
+use crate::shape::owned::Handle;
 use crate::table::GridNode;
 use crate::{Error, Result};
 
@@ -18,10 +18,12 @@ pub struct TableIndex {
     frame: Handle,
     grid: Arc<Vec<u32>>,
     spans: Spans,
+    properties: std::sync::OnceLock<Option<super::Properties>>,
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Spans {
+    table: Range<u32>,
     rows: Vec<(Range<u32>, Range<u32>)>,
     cells: Vec<(Range<u32>, u32)>,
     scope: NamespaceResolver,
@@ -36,15 +38,43 @@ impl TableIndex {
     /// # Errors
     /// Returns the errors of [`Handle::table`].
     pub fn read(frame: &Handle) -> Result<Self> {
-        let scene = frame.scene();
-        let owner = raw::xml(&scene);
-        let offset = frame.view().span()?.start() as usize;
-        let builder = Builder::read(frame.view().xml()?, NamespaceContext { owner, offset })?;
+        let builder = Builder::read(frame.view().xml()?, frame.table_scope()?)?;
         Ok(Self {
             frame: frame.clone(),
             grid: Arc::new(builder.grid),
             spans: builder.spans,
+            properties: std::sync::OnceLock::new(),
         })
+    }
+
+    fn inherited_scope(&self) -> NamespaceResolver {
+        // The index retained the scope inside tbl for cell reads. The table
+        // reader pushes the table's own declarations when it sees that tag.
+        let mut scope = self.spans.scope.clone();
+        scope.pop();
+        scope
+    }
+
+    /// The indexed table element, excluding its surrounding frame.
+    #[doc(hidden)]
+    pub fn xml(&self) -> Result<&[u8]> {
+        Span::from(&self.spans.table).get(self.frame.view().xml()?)
+    }
+
+    /// Read the table properties with the frame's inherited namespaces.
+    #[doc(hidden)]
+    pub fn properties(&self) -> Result<Option<&super::Properties>> {
+        if let Some(props) = self.properties.get() {
+            return Ok(props.as_ref());
+        }
+        let props = super::parse_properties(self.xml()?, Some(self.inherited_scope()))?;
+        Ok(self.properties.get_or_init(|| props).as_ref())
+    }
+
+    /// Project the layout from the indexed table without scanning the slide again.
+    #[doc(hidden)]
+    pub fn display_layout(&self) -> Result<crate::table::Layout> {
+        crate::table::layout::read(self.xml()?, Some(self.inherited_scope()), true)
     }
 
     /// Direct child counts for path navigation, as in [`super::Table::row_cell_counts`].
@@ -208,7 +238,7 @@ impl Table<'_> {
             return Ok(());
         };
         let xml = self.xml()?;
-        let spans = Builder::read(xml, context)?.spans;
+        let spans = Builder::read(xml, context.resolver()?)?.spans;
         spans.row_count()?;
         for (_, cells) in &spans.rows {
             visit(&mut cells.clone().map(|i| spans.cell(xml, i)))?;
@@ -218,15 +248,9 @@ impl Table<'_> {
 }
 
 impl Builder {
-    fn read(xml: &[u8], context: NamespaceContext<'_>) -> Result<Self> {
+    fn read(xml: &[u8], scope: NamespaceResolver) -> Result<Self> {
         let mut builder = Self::default();
-        let tables = scan::scan_with_scope(
-            xml,
-            b"tbl",
-            Some(context.resolver()?),
-            false,
-            Some(&mut builder),
-        )?;
+        let tables = scan::scan_with_scope(xml, b"tbl", Some(scope), false, Some(&mut builder))?;
         if tables.is_empty() {
             return Err(Error::PartNotFound("DrawingML table not found".into()));
         }
@@ -295,7 +319,10 @@ impl Builder {
             self.link = open.parent_scope;
             let span = open.start..end as u32;
             match open.kind {
-                Table => self.done = true,
+                Table => {
+                    self.spans.table = span;
+                    self.done = true;
+                },
                 Row => self
                     .spans
                     .rows
@@ -334,6 +361,36 @@ mod tests {
             .shape("Grid")
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn sibling_tables_share_the_tree_scope_but_not_frame_declarations() -> Result<()> {
+        let handle = frame(r#"<d:tr h="42"><a:tc/></d:tr>"#);
+        let xml = std::str::from_utf8(handle.view().xml()?).unwrap();
+        let frames = (0..24)
+            .map(|i| {
+                xml.replace(r#"id="5""#, &format!(r#"id="{}""#, i + 2))
+                    .replace("xmlns:a", &format!("xmlns:t{i}"))
+                    .replace("<a:", &format!("<t{i}:"))
+                    .replace("</a:", &format!("</t{i}:"))
+            })
+            .collect::<String>();
+        let xml = format!(
+            r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+            <p:cSld><p:spTree xmlns:d="http://schemas.openxmlformats.org/drawingml/2006/main">{frames}</p:spTree></p:cSld></p:sld>"#
+        );
+        let scene = Scene::read(xml.into_bytes(), Limits::DEFAULT)?;
+        SCANS.set(0);
+        for handle in scene.roots() {
+            let index = TableIndex::read(&handle)?;
+            assert_eq!(index.grid()?.as_slice(), [1]);
+        }
+        assert_eq!(
+            SCANS.get(),
+            25,
+            "one inherited scope plus one scan per table"
+        );
+        Ok(())
     }
 
     #[test]
