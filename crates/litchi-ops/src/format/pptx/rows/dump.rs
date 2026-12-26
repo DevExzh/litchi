@@ -186,6 +186,7 @@ impl Node<'_> {
                 result.paragraphs = body.paragraphs;
             }
         }
+        check_attributes(props, loss);
         if !props.is_empty()
             && write::text::admit_for(
                 &CELL_WRITE_TABLE,
@@ -208,6 +209,14 @@ impl Node<'_> {
     }
 }
 
+fn check_attributes(props: &mut Props<'_>, loss: &mut bool) {
+    props.retain(&mut |key, value| {
+        let keep = super::super::fits_property(key, value);
+        *loss |= !keep;
+        keep
+    });
+}
+
 fn character(run: &Run, props: &mut Props<'static>) {
     for &(key, name) in CHARACTER {
         if let Some(v) = text::run_value(&run.properties, key) {
@@ -224,6 +233,7 @@ impl Cell {
                 props.push(Key::wire(name), v.to_string());
             }
         }
+        check_attributes(&mut props, loss);
         if write::text::admit_for(
             &PARAGRAPH_WRITE_TABLE,
             &props,
@@ -253,6 +263,7 @@ impl Cell {
         let mut props = Props::new();
         character(run, &mut props);
         *loss |= !run.is_text();
+        check_attributes(&mut props, loss);
         if write::text::admit_for(
             &RUN_WRITE_TABLE,
             &props,

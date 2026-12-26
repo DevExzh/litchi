@@ -1,7 +1,7 @@
 //! Frame attributes and click actions. A jump may name a later slide,
 //! and grouping changes the addresses of its members.
 use super::{ElementKind, Node, Omissions, Props, history};
-use crate::format::pptx::{attribute_bytes, fits_attribute, parse_link};
+use crate::format::pptx::{attribute_bytes, fits_property, parse_link};
 use crate::{BatchItem, Key, PropValue};
 use litchi_pptx::hyperlinks::Target;
 
@@ -38,9 +38,7 @@ impl Omissions {
         let mut tooltip = None;
         let mut oversized = false;
         props.retain(&mut |key, value| {
-            if matches!(key, "name" | "alt" | "tooltip" | "link")
-                && value.as_text().is_some_and(|v| !fits_attribute(v))
-            {
+            if !fits_property(key, value) {
                 oversized = true;
                 return false;
             }

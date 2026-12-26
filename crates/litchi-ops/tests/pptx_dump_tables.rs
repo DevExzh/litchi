@@ -703,3 +703,37 @@ fn each_table_paragraph_keeps_its_line_spacing() {
         assert_eq!(spacing(&restored), spacing(&file));
     }
 }
+
+#[test]
+fn a_long_typeface_does_not_invalidate_the_cell_text() {
+    for n in [1024, 1025] {
+        let file = rewrite(&deck(), |xml| {
+            xml.replace(
+                "<a:r><a:t>",
+                &format!(
+                    r#"<a:r><a:rPr><a:latin typeface="{}"/></a:rPr><a:t>"#,
+                    "f".repeat(n)
+                ),
+            )
+        });
+        assert_eq!(
+            file.dump()
+                .unwrap()
+                .warnings()
+                .iter()
+                .any(|e| e.message().contains("cell formatting")),
+            n > 1024
+        );
+        let table = replay(&file);
+        assert_eq!(
+            table
+                .get("/slide[1]/table[1]/tr[1]/tc[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("a")
+        );
+    }
+}

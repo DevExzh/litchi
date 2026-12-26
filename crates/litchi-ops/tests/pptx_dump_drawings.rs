@@ -491,3 +491,24 @@ fn a_repeated_tooltip_yields_to_the_group_and_the_link() {
     assert!(link.get(Key::wire("link")).is_some());
     assert!(link.get(Key::wire("tooltip")).is_none());
 }
+
+#[test]
+fn a_long_typeface_does_not_invalidate_a_group() {
+    let file = edit_xml(&group(pair()), |xml| {
+        xml.replace(
+            "<a:r><a:t>",
+            &format!(
+                r#"<a:r><a:rPr><a:latin typeface="{}"/></a:rPr><a:t>"#,
+                "f".repeat(1025)
+            ),
+        )
+    });
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("attributes"))
+    );
+    assert!(replay(&file).get(GROUP).is_ok());
+}
