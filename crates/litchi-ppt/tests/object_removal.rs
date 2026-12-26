@@ -273,3 +273,70 @@ fn stored_inverse_composes_with_slide_insertions_and_deletions() {
     }
     assert!(failures.is_empty(), "{failures:?}");
 }
+
+#[test]
+fn opaque_slide_tags_survive_without_hiding_object_deletions() {
+    let mut bytes = include_bytes!(
+        "../../../test-data/microsoft-office/powerpoint/powerpoint-media-objects.ppt"
+    )
+    .to_vec();
+    let utf16 = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let timestamp = [
+        utf16("___PPT10"),
+        vec![0, 0, 0x8b, 0x13, 16, 0, 0, 0, 0, 0, 0xeb, 0x2e],
+    ]
+    .concat();
+    let offset = bytes
+        .windows(timestamp.len())
+        .position(|r| r == timestamp)
+        .unwrap();
+    bytes[offset..offset + 16].copy_from_slice(&utf16("MY_APP_1"));
+    bytes[offset + 24..offset + 40].copy_from_slice(b"0123456789abcdef");
+    let source = Package::from_bytes(&bytes).unwrap();
+    let ole = Position::new(3);
+    let media = Position::new(2);
+    let view = source.presentation().unwrap();
+    let page = view.slide_at(3).unwrap().unwrap();
+    let shapes = page.shapes().unwrap();
+    let (pos, shape) = shapes
+        .iter()
+        .enumerate()
+        .find(|(_, s)| s.as_object_frame().is_some())
+        .unwrap();
+    for op in ["slide", "frame", "replace", "audio"] {
+        let mut edit = source.edit().unwrap();
+        match op {
+            "slide" => edit.remove_slide(ole).unwrap(),
+            "frame" => edit.remove_drawing(ole, shape.id()).unwrap(),
+            "replace" => edit
+                .set_picture_sources(&[(
+                    litchi_ppt::text_edit::Target::new(ole, Position::new(pos)),
+                    include_bytes!("../../../test-data/equations/x-squared.png"),
+                )])
+                .unwrap(),
+            _ => edit.remove_drawing(media, 4098).unwrap(),
+        }
+        let done = edit.commit().unwrap();
+        let changed = done.package().presentation().unwrap();
+        assert_eq!(
+            changed.ole_storage(2).unwrap().is_some(),
+            op == "audio",
+            "{op}"
+        );
+        assert_eq!(
+            changed.embedded_sounds().unwrap().is_some(),
+            op != "audio",
+            "{op}"
+        );
+        assert_eq!(
+            changed.slide_at(0).unwrap().unwrap().record().data,
+            view.slide_at(0).unwrap().unwrap().record().data
+        );
+        let undo = done.package().apply(&done.patch().inverse()).unwrap();
+        assert!(undo.package().to_bytes().unwrap() == bytes);
+    }
+}
