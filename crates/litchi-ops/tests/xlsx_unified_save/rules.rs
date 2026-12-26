@@ -349,3 +349,58 @@ fn empty_text_caches_are_distinct_from_missing_caches() {
         assert!(sheet.contains("ISBLANK(A1)"));
     }
 }
+
+#[test]
+fn block_target_warnings_preserve_the_qualified_key_and_valid_neighbours() {
+    use litchi_ops::{BatchItem, Props};
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="3"><c r="A3"><f t="array" ref="A3:A4">ROW(A3:A4)</f><v>3</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells></worksheet>"#
+    );
+    let file = open_bytes_owner(package_with(false, &xml), false);
+    for (key, value) in [
+        ("A2.FiLlBg", "#FF0000"),
+        ("A2.BoRdEr.Left.CoLoR", "#FF0000"),
+        ("B1.VaLuE", "1"),
+        ("A3.VaLuE", "2"),
+    ] {
+        for mut pairs in [
+            vec![(key, value), ("C2.value", "GOOD")],
+            vec![("C2.value", "GOOD"), (key, value)],
+        ] {
+            let mut item = BatchItem::new("import");
+            item.path = Some("/sheet[1]".into());
+            item.kind = Some("cells".into());
+            item.props = Some(Props::from_wire(pairs.clone()));
+            let options = batch::Options::default().unsupported(batch::Unsupported::Warn);
+            let single = file.apply_with(&item, &options).unwrap();
+            assert_eq!(single.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(
+                single
+                    .file()
+                    .get("/Data/C2")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .unwrap(),
+                "GOOD"
+            );
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let result = file.batch_with([&item], &options.mode(mode)).unwrap();
+                let batch::ItemResult::Applied(applied) = &result.value()[0] else {
+                    panic!("expected a partial import")
+                };
+                assert_eq!(applied.warnings[0].property_wire(), Some(key));
+                assert_eq!(
+                    result.file().to_bytes().unwrap(),
+                    single.file().to_bytes().unwrap()
+                );
+            }
+            pairs.push(("D1.font.size", "garbage"));
+            item.props = Some(Props::from_wire(pairs));
+            let err = file.apply_with(&item, &options).unwrap_err();
+            assert_eq!(err.code(), Code::InvalidValue);
+            assert_eq!(err.property_wire(), Some("D1.font.size"));
+        }
+    }
+}

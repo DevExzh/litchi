@@ -5,7 +5,9 @@ use super::super::{
     edit_with_snapshot_limit, expanded_target_limit, import, native_error, per_target_charge,
     prepare_border_change, prepare_fill_changes, staged_bytes_limit,
 };
-use crate::{Code, Error, Key, Props, Result, path::PathArg, transaction::SemanticLimits};
+use crate::{
+    Code, Error, Key, PropValue, Props, Result, path::PathArg, transaction::SemanticLimits,
+};
 use litchi_xlsx::Address;
 use std::collections::HashSet;
 
@@ -20,6 +22,38 @@ impl Xlsx {
         let result = write(self, path, props, limits);
         self.check_source()?;
         result
+    }
+}
+
+// Bind a native refusal to the exact field of the current cell. Only
+// target-dependent errors may be skipped. Syntax and value errors stay fatal.
+#[cold]
+fn qualify(mut error: Error, group: &[(Key<'_>, PropValue<'_>)]) -> Error {
+    if matches!(
+        error.code(),
+        Code::UnsupportedCapability | Code::DocumentProtected
+    ) {
+        error = error.caused_by_argument(Code::UnsupportedProperty);
+    }
+    let field = error.property_wire().unwrap_or_default();
+    let key = group.iter().max_by_key(|(key, _)| {
+        let suffix = key.as_str().split_once('.').expect("address checked").1;
+        let canonical = super::super::CELL_WRITE_TABLE
+            .lookup(suffix)
+            .map_or(suffix, |(_, e)| e.spec.name);
+        if suffix.eq_ignore_ascii_case(field) || canonical.eq_ignore_ascii_case(field) {
+            4
+        } else if canonical == "border.color" && field.starts_with("border.") {
+            3
+        } else if matches!(canonical, "value" | "formula" | "clear" | "runs") {
+            2
+        } else {
+            u8::from(canonical == "type")
+        }
+    });
+    match key {
+        Some((k, _)) => error.with_property_wire(k.as_str()),
+        None => error,
     }
 }
 
@@ -80,18 +114,7 @@ fn write(
             let (_, key) = k.as_str().split_once('.').expect("address checked");
             fields.push(Key::wire(key), v.reborrow());
         }
-        let op = admit_properties_with_limits(&fields, limits).map_err(|e| {
-            if let Some(name) = e.property_wire()
-                && let Some((key, _)) = group.iter().find(|(key, _)| {
-                    key.as_str()
-                        .split_once('.')
-                        .is_some_and(|(_, s)| s.eq_ignore_ascii_case(name))
-                })
-            {
-                return e.with_property_wire(key.as_str());
-            }
-            e
-        })?;
+        let op = admit_properties_with_limits(&fields, limits).map_err(|e| qualify(e, group))?;
         staged = staged.saturating_add(per_target_charge(&op, limits)?);
         if staged > limits.max_staged_bytes() {
             return Err(staged_bytes_limit(staged, limits.max_staged_bytes()));
@@ -100,10 +123,29 @@ fn write(
             sheet: origin.sheet,
             address: at,
         }];
-        let fill = prepare_fill_changes(file, &target, &op)?;
-        let border = prepare_border_change(file, &target, &op)?;
-        apply_operation(&mut edit, &target, &op, &fill, &border)?;
+        let fill = prepare_fill_changes(file, &target, &op).map_err(|e| qualify(e, group))?;
+        let border = prepare_border_change(file, &target, &op).map_err(|e| {
+            // The colors were already validated. Only the target can
+            // lack the line needed to apply a valid border color.
+            let e = if e.code() == Code::InvalidValue {
+                e.caused_by_argument(Code::UnsupportedProperty)
+            } else {
+                e
+            };
+            qualify(e, group)
+        })?;
+        apply_operation(&mut edit, &target, &op, &fill, &border).map_err(|e| qualify(e, group))?;
     }
-    let native = edit.commit().map_err(native_error)?;
+    let native = edit.commit().map_err(|error| {
+        if let litchi_xlsx::Error::EditBlocked { address: at, .. } = &error
+            && let Some(group) = props
+                .as_slice()
+                .chunk_by(|a, b| address(&a.0) == address(&b.0))
+                .find(|g| address(&g[0].0) == Some(*at))
+        {
+            return qualify(native_error(error), group);
+        }
+        native_error(error)
+    })?;
     Commit::from_native_with_limit(file, source, native, budget)
 }
