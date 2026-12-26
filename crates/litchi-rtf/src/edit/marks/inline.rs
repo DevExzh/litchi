@@ -12,7 +12,9 @@ mod bookmark;
 mod field;
 mod picture;
 mod places;
+mod story_text;
 pub use places::{InlinePlace, InlinePlaces};
+pub use story_text::StoryText;
 
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 /// Sets the number of fallback characters that a picture's description

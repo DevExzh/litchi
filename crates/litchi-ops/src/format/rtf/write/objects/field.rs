@@ -34,7 +34,7 @@ static ALIASES: &[(&str, usize)] = &[
 ];
 
 /// The field type an element name such as `pagenum` stands for.
-pub(super) fn shortcut(kind: &str) -> Option<&'static str> {
+pub(in super::super) fn shortcut(kind: &str) -> Option<&'static str> {
     // `section` is an element of its own.
     FIELD_TYPES
         .iter()
