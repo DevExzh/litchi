@@ -121,6 +121,10 @@ impl Fonts {
         self.needed = self.names.len();
     }
 
+    pub(super) fn discard_pending(&mut self) {
+        self.names.truncate(self.needed);
+    }
+
     pub(super) fn named(&self, index: u16) -> bool {
         self.names
             .get(usize::from(index))

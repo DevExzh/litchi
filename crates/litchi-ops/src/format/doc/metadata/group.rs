@@ -251,10 +251,7 @@ pub(in crate::format::doc) fn orient(
     if let Some(landscape) = values.iter().find_map(|v| match *v {
         V::Landscape(v) => Some(v),
         _ => None,
-    }) && (landscape != source.2
-        || values
-            .iter()
-            .any(|v| matches!(v, V::PageWidth(_) | V::PageHeight(_))))
+    }) && paper(source, values) != source
     {
         let (mut w, mut h, _) = source;
         if (w > h) != landscape {

@@ -277,20 +277,22 @@ impl StyleEdits<'_> {
             paragraph,
             ..Default::default()
         };
-        if faces.iter().all(Option::is_none) {
-            return self.apply_roots(source, &update, line);
-        }
+        let sync = faces.iter().any(Option::is_some);
         if faces[3].is_some() && self.sheet.stshi_tail().len() == 1 {
             return Err(INVALID);
         }
-        self.admit()?;
-        let changed = self.apply_roots(source, &update, line)?;
-        if self.sheet.set_default_fonts(faces) && !changed {
+        if sync {
+            self.admit()?;
+        }
+        let changed = self
+            .apply_roots(source, &update, line)
+            .inspect_err(|_| self.fonts.discard_pending())?;
+        let header = sync && self.sheet.set_default_fonts(faces);
+        if header || changed {
             self.changes += 1;
             self.fonts.keep();
-            return Ok(true);
         }
-        Ok(changed)
+        Ok(header || changed)
     }
 
     fn stage_style(
@@ -472,8 +474,11 @@ impl StyleEdits<'_> {
             self.names.retain(|(slot, _)| *slot != index);
             record_names(&mut self.names, style);
         }
-        self.changes += 1;
-        self.fonts.keep();
+        // Multiple root records make up a single default assignment.
+        if !defaults {
+            self.changes += 1;
+            self.fonts.keep();
+        }
         Ok(true)
     }
 
