@@ -3352,14 +3352,22 @@ const fn equation_write_entries() -> [crate::registry::Entry<EquationSetter>; EQ
             EQUATION_PROPS[EquationKey::Omml as usize],
             EquationSetter::Omml,
         ),
-        content(
-            EQUATION_PROPS[EquationKey::Mtef as usize],
-            EquationSetter::Mtef,
-        ),
-        creation(
-            EQUATION_PROPS[EquationKey::ProgId as usize],
-            EquationSetter::ProgId,
-        ),
+        if cfg!(all(feature = "pptx-math", not(feature = "equation"))) {
+            Entry::read(EQUATION_PROPS[EquationKey::Mtef as usize])
+        } else {
+            content(
+                EQUATION_PROPS[EquationKey::Mtef as usize],
+                EquationSetter::Mtef,
+            )
+        },
+        if cfg!(all(feature = "pptx-math", not(feature = "equation"))) {
+            Entry::read(EQUATION_PROPS[EquationKey::ProgId as usize])
+        } else {
+            creation(
+                EQUATION_PROPS[EquationKey::ProgId as usize],
+                EquationSetter::ProgId,
+            )
+        },
         Entry::read(EQUATION_PROPS[EquationKey::Error as usize]),
         creation(write_only("x", POSITION), EquationSetter::X),
         creation(write_only("y", POSITION), EquationSetter::Y),

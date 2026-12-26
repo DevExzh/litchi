@@ -271,6 +271,7 @@ struct Data {
     _reservation: Option<Arc<litchi_core::Reservation>>,
     _scene_reservation: Option<Arc<litchi_core::Reservation>>,
     xml: Xml,
+    source_math: Option<bool>,
     records: Vec<Record>,
     strings: String,
     limits: Limits,
@@ -292,7 +293,24 @@ impl Xml {
         }
     }
 }
+fn equation_markup(xml: &[u8]) -> bool {
+    memchr::memmem::find(xml, b":oMath").is_some()
+        || memchr::memmem::find(xml, b"<oMath").is_some()
+        || memchr::memmem::find(xml, b"oleObj").is_some()
+            && memchr::memmem::find(xml, b"Equation.").is_some()
+}
+
 impl Scene {
+    /// Whether the original XML contains markers of Office Math or an OLE
+    /// equation, even if this scene displays only the fallback picture.
+    /// This is a presence hint and does not decode or validate equations.
+    #[must_use]
+    pub fn has_equation_markup(&self) -> bool {
+        self.data
+            .source_math
+            .unwrap_or_else(|| equation_markup(self.data.xml.bytes()))
+    }
+
     /// How the slide plays the audio or video picture with the identifier
     /// `shape`. The timing tree is read once for all pictures of the scene;
     /// one this crate cannot edit counts as none.
@@ -352,12 +370,16 @@ impl Scene {
                 Some(copied)
             },
         };
+        // Compatibility processing replaces Office Math with its fallback.
+        // Remember just the presence flag before discarding the source XML.
+        let source_math = processed.as_ref().map(|_| equation_markup(input.bytes()));
         let xml = processed.map_or(input, Xml::Processed);
         Ok(Self {
             data: Arc::new(Data {
                 _reservation: reservation,
                 _scene_reservation: None,
                 xml,
+                source_math,
                 records,
                 strings,
                 limits,

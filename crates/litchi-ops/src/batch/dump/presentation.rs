@@ -121,6 +121,15 @@ pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -
         props.push(crate::Key::wire("layout"), layout);
         #[cfg(feature = "pptx")]
         if let Some(slide) = child.as_pptx() {
+            if slide.has_equation_markup() {
+                out.warnings.push(
+                    Error::new(
+                        Code::UnsupportedElement,
+                        format!("dump omitted equations on {}", child.positional_path()),
+                    )
+                    .with_format(FileFormat::Pptx),
+                );
+            }
             let (content, timing) = slide.replay_sizes().unwrap_or_default();
             sizes.push(history::Slide {
                 first: out.items.len(),

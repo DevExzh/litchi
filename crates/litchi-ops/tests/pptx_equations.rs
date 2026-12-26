@@ -9,11 +9,11 @@ use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 const HANDOUT: &[u8] = include_bytes!(
     "../../../test-data/microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx"
 );
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 const MCE: &[u8] =
     include_bytes!("../../../test-data/libreoffice-core/oox/qa/unit/data/import-mce.pptx");
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn prop(file: &File, path: &str, key: &str) -> Option<String> {
     file.get(path)
         .unwrap()
@@ -24,7 +24,7 @@ fn prop(file: &File, path: &str, key: &str) -> Option<String> {
         .map(|prop| prop.value().to_string())
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 /// The OMML of the `index`-th equation of slide `slide` (both from 1).
 fn omml(file: &File, slide: usize, index: usize) -> String {
     prop(file, &format!("/slide[{slide}]/equation[{index}]"), "omml").unwrap_or_default()
@@ -37,17 +37,17 @@ fn owners(bytes: &[u8]) -> [File; 2] {
     })
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn reopen(file: &File) -> File {
     litchi_ops::open_bytes(file.to_bytes().unwrap()).unwrap()
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn compact(text: Option<String>) -> Option<String> {
     text.map(|text| text.chars().filter(|ch| !ch.is_whitespace()).collect())
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 fn equation_paths(file: &File) -> Vec<String> {
     file.query("equation")
         .unwrap()
@@ -55,7 +55,7 @@ fn equation_paths(file: &File) -> Vec<String> {
         .collect()
 }
 
-#[cfg(not(feature = "equation"))]
+#[cfg(not(feature = "pptx-math"))]
 #[test]
 fn writes_need_the_equation_feature() {
     for file in owners(HANDOUT) {
@@ -78,7 +78,7 @@ fn writes_need_the_equation_feature() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn equations_are_added_to_a_slide_as_text_boxes() {
     for file in owners(HANDOUT) {
@@ -121,7 +121,7 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
     for file in owners(HANDOUT) {
@@ -166,7 +166,7 @@ fn a_powerpoint_equation_is_replaced_and_the_others_keep_their_bytes() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_is_removed_with_its_shape() {
     for file in owners(HANDOUT) {
@@ -181,7 +181,7 @@ fn an_equation_is_removed_with_its_shape() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_autofit_text_box_equation_round_trips() {
     for file in owners(MCE) {
@@ -201,7 +201,7 @@ fn an_autofit_text_box_equation_round_trips() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
     for file in owners(HANDOUT) {
@@ -294,7 +294,7 @@ fn bad_equation_writes_are_typed_and_leave_the_input_intact() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_beside_text_is_edited_with_a_text_fallback() {
     // A text box holding text and an equation, in PowerPoint's block.
@@ -355,7 +355,7 @@ fn capabilities_report_equation_writes() {
     }
 }
 
-#[cfg(feature = "equation")]
+#[cfg(feature = "pptx-math")]
 #[test]
 fn an_equation_is_added_to_a_shapes_text_and_edited_there() {
     for file in owners(HANDOUT) {

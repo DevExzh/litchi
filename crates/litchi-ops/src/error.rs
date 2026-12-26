@@ -1897,7 +1897,10 @@ impl Classify for litchi_docx::metadata::Error {
 }
 
 /// The class of an equation that does not convert or render.
-#[cfg(all(feature = "equation", any(feature = "pptx", feature = "xlsx")))]
+#[cfg(any(
+    all(feature = "pptx-math", feature = "pptx"),
+    all(feature = "equation", feature = "xlsx")
+))]
 fn classify_equation(error: &litchi_equation::Error) -> Class {
     match error {
         litchi_equation::Error::Malformed { .. } | litchi_equation::Error::Unsupported(_) => {
@@ -1966,7 +1969,7 @@ impl Classify for litchi_pptx::Error {
             | Self::CapacityOverflow { .. }
             | Self::Internal { .. } => Class::of(Code::InternalError),
             // The caller's equation does not convert or render.
-            #[cfg(feature = "equation")]
+            #[cfg(feature = "pptx-math")]
             Self::Equation(error) => classify_equation(error),
             _ => Class::of(Code::CorruptFile),
         }

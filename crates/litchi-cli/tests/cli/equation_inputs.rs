@@ -1,47 +1,135 @@
-//! `formula` on an equation, in builds that write LaTeX and builds that do not.
-use super::{arg, expect, json, litchi, scratch};
+//! Exercise equation writing through the features selected by the CLI.
+use super::{arg, expect, json, scratch};
 
-const EQUATION: &str = "/slide[1]/shape[1]/equation[1]";
+const SLIDE: &str = "/slide[1]";
+const EQUATION: &str = "/slide[1]/equation[1]";
+const SHAPE_EQUATION: &str = "/slide[1]/shape[1]/equation[1]";
+const MCE: &str = "libreoffice-core/oox/qa/unit/data/import-mce.pptx";
 
-/// The command line alone is built without equation writing, but a build of
-/// the whole workspace with all features turns it on. The formula is written
-/// or skipped by name; it never disappears silently.
 #[test]
-fn a_formula_is_written_or_skipped_by_name() {
+fn change_a_shape_equation_and_reapply_its_reported_sources() {
     let dir = tempfile::tempdir().unwrap();
-    let source = scratch(
-        dir.path(),
-        "equation.pptx",
-        Some("libreoffice-core/oox/qa/unit/data/import-mce.pptx"),
-    );
-    let out = dir.path().join("out.pptx");
-    let run = litchi([
-        "set",
-        arg(&source),
-        EQUATION,
-        "--prop",
-        "Formula=y",
-        "--unsupported",
-        "warn",
-        "--out",
-        arg(&out),
-        "--json",
+    let source = scratch(dir.path(), "equation.pptx", Some(MCE));
+    let file = arg(&source);
+    let get = || expect(0, ["get", file, SHAPE_EQUATION, "--json"]).json();
+    let original = std::fs::read(file).unwrap();
+    let value = get();
+    for key in ["latex", "Formula", "omml"] {
+        let field = if key == "omml" { key } else { "latex" };
+        let assignment = format!("{key}={}", value["format"][field].as_str().unwrap());
+        expect(0, ["set", file, SHAPE_EQUATION, "--prop", &assignment]);
+        assert!(std::fs::read(file).unwrap() == original, "{key}");
+    }
+    expect(0, ["set", file, SHAPE_EQUATION, "--prop", "Formula=y"]);
+    assert_eq!(get()["format"]["latex"], "y");
+    let items = json!([
+        {"command":"set", "path":SHAPE_EQUATION, "props":{"formula":"x"}},
+        {"command":"set", "path":SHAPE_EQUATION, "props":{"latex":"y"}}
     ]);
-    let result = &run.json()["results"][0];
-    match run.status {
-        0 => {
-            assert!(result.get("warnings").is_none(), "{result}");
-            let equation = expect(0, ["get", arg(&out), EQUATION, "--json"]).json();
-            let omml = equation["format"]["omml"]
-                .as_str()
-                .unwrap_or_else(|| panic!("no equation source: {equation}"));
-            assert!(omml.contains(">y<"), "{omml}");
-        },
-        9 => {
-            let warning = &result["warnings"][0];
-            assert_eq!(warning["code"], json!("unsupported_property"));
-            assert_eq!(warning["property"], json!("Formula"));
-        },
-        status => panic!("unexpected status {status}: {}{}", run.stdout, run.stderr),
+    expect(0, ["batch", file, "--commands", &items.to_string()]);
+    assert_eq!(get()["format"]["latex"], "y");
+    for (first, second) in [("formula=x", "latex=y"), ("latex=y", "formula=x")] {
+        let before = std::fs::read(file).unwrap();
+        expect(
+            4,
+            [
+                "set",
+                file,
+                SHAPE_EQUATION,
+                "--prop",
+                first,
+                "--prop",
+                second,
+            ],
+        );
+        assert!(std::fs::read(file).unwrap() == before);
+    }
+}
+
+#[test]
+fn write_and_remove_a_slide_equation() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = scratch(dir.path(), "math.pptx", None);
+    let file = arg(&source);
+    expect(0, ["add", file, "/", "--type", "slide"]);
+    expect(
+        0,
+        [
+            "add",
+            file,
+            SLIDE,
+            "--type",
+            "equation",
+            "--prop",
+            "latex=x",
+            "--prop",
+            "size=20pt",
+        ],
+    );
+    let query = || expect(0, ["query", file, "equation", "--json"]).json();
+    assert_eq!(query()["results"][0]["format"]["latex"], "x");
+    let omml = "omml=<m:oMath><m:r><m:t>z</m:t></m:r></m:oMath>";
+    expect(0, ["set", file, EQUATION, "--prop", omml]);
+    assert_eq!(query()["results"][0]["format"]["latex"], "z");
+    let dump = expect(0, ["dump", file]);
+    assert!(dump.stderr.contains("omitted equations on /slide[1]"));
+    expect(0, ["remove", file, EQUATION]);
+    assert_eq!(query()["matches"], 0);
+}
+
+#[test]
+fn shape_geometry_is_skipped_by_name_but_invalid_sizes_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent = "/slide[1]/shape[2]";
+    for (key, value) in [
+        ("Size", "12pt"),
+        ("X", "1cm"),
+        ("y", "2cm"),
+        ("Size", "0pt"),
+    ] {
+        for mode in ["single", "atomic", "best"] {
+            let source = scratch(
+                dir.path(),
+                "sample.pptx",
+                Some("microsoft-office/powerpoint/powerpoint-fonts-math-handout.pptx"),
+            );
+            let file = arg(&source);
+            let assignment = format!("{key}={value}");
+            let items = json!([{"command":"add","parent":parent,"type":"equation","props":{"formula":"w", (key): value}}]).to_string();
+            let mut args = match mode {
+                "single" => vec![
+                    "add",
+                    file,
+                    parent,
+                    "--type",
+                    "equation",
+                    "--prop",
+                    &assignment,
+                    "--prop",
+                    "formula=w",
+                ],
+                "atomic" => vec!["batch", file, "--commands", &items],
+                _ => vec!["batch", file, "--commands", &items, "--best-effort"],
+            };
+            args.extend(["--unsupported", "warn", "--json"]);
+            let invalid = value == "0pt";
+            let original = std::fs::read(file).unwrap();
+            let run = expect(if invalid && mode != "best" { 4 } else { 9 }, args);
+            if invalid {
+                let error = format!("{}{}", run.stdout, run.stderr);
+                assert!(
+                    error.contains("invalid_value") && error.contains(key),
+                    "{error}"
+                );
+                assert!(std::fs::read(file).unwrap() == original);
+            } else {
+                let report = run.json();
+                let warning = &report["results"][0]["warnings"][0];
+                assert_eq!(warning["code"], "unsupported_property", "{report}");
+                assert_eq!(warning["property"], key);
+                let equation = expect(0, ["get", file, EQUATION, "--json"]).json();
+                assert_eq!(equation["format"]["latex"], "w");
+            }
+        }
     }
 }
