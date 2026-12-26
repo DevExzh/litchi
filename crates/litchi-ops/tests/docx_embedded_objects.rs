@@ -2,10 +2,10 @@
 //! Embedded objects of DOCX paragraphs: a file added, changed and removed
 //! with the parts that hold it.
 
-use std::io::{Cursor, Read as _};
+use std::io::{Cursor, Read as _, Write as _};
 
 use base64::Engine as _;
-use litchi_ops::{Code, File, Key, NewNode, Props};
+use litchi_ops::{BatchMode, Code, File, Key, NewNode, Props};
 
 const SHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const OBJECT: &str = "application/vnd.openxmlformats-officedocument.oleObject";
@@ -410,7 +410,7 @@ fn values_that_make_no_object_are_refused_by_name() {
         let error = file
             .add("/body", object(&[(first, &source), (second, &text)]))
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.code(), Code::InvalidValue);
         assert_eq!(
             error.property().map(|name| name.to_string()).as_deref(),
             Some(second)
@@ -420,5 +420,68 @@ fn values_that_make_no_object_are_refused_by_name() {
     for key in ["preview", "contentType", "embedExt", "oleKind"] {
         let error = file.set(&path, &[(key, "object")]).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
+    }
+}
+
+/// `file` with its main part changed by `change`.
+fn with_markup(file: &Document, change: impl Fn(&str) -> String) -> Document {
+    let mut target = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, mut bytes) in parts(file) {
+        if name == "word/document.xml" {
+            bytes = change(std::str::from_utf8(&bytes).unwrap()).into_bytes();
+        }
+        target
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        target.write_all(&bytes).unwrap();
+    }
+    Document(litchi_ops::open_bytes(target.finish().unwrap().into_inner()).unwrap())
+}
+
+/// A linked object has no file here, and one without a picture no size. A
+/// caller that warns gets the rest of its command.
+#[test]
+fn what_an_object_cannot_take_is_left_out_with_a_warning() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let source = data(SHEET, WORKBOOK);
+    let mut file = blank();
+    let path = file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
+    let linked = with_markup(&file, |xml| {
+        xml.replace(r#"Type="Embed""#, r#"Type="Link""#)
+    });
+    let bare = with_markup(&file, |xml| {
+        let start = xml.find("<v:shape ").unwrap();
+        let end = xml.find("</v:shape>").unwrap() + "</v:shape>".len();
+        format!("{}{}", &xml[..start], &xml[end..])
+    });
+    for (file, key, value) in [
+        (&linked, "src", source.as_str()),
+        (&linked, "path", source.as_str()),
+        (&bare, "width", "3cm"),
+        (&bare, "height", "3cm"),
+    ] {
+        let mut pairs = [(key, value), ("progId", "Other.Program")];
+        for _ in 0..2 {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.clone().into());
+            item.props = Some(props(&pairs));
+            let error = file.0.set(&path, props(&pairs)).unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedProperty, "{error}");
+            assert_eq!(error.property_wire(), Some(key));
+            for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+                let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+                let commit = file.0.batch_with([item.clone()], &options).unwrap();
+                let changed = Document(commit.file().clone());
+                let program = property(&changed, &path, "progId");
+                assert_eq!(program.as_deref(), Some("Other.Program"), "{key}");
+            }
+            let options = Options::new().unsupported(Unsupported::Warn);
+            let commit = file.0.apply_with(&item, &options).unwrap();
+            let [warning] = &*commit.value().warnings else {
+                panic!("one skipped property");
+            };
+            assert_eq!(warning.property_wire(), Some(key));
+            pairs.reverse();
+        }
     }
 }

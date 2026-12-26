@@ -159,6 +159,8 @@ struct Request {
     prog_id: Option<String>,
     preview: Option<Vec<u8>>,
     content: Option<Content>,
+    /// `src` as the caller spelled it.
+    source_key: String,
 }
 
 fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
@@ -176,7 +178,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
             .prepare(operation, value, |field, value| {
                 if seen.contains(&field) {
                     return Err(error(
-                        Code::UnsupportedProperty,
+                        Code::InvalidValue,
                         "a property was supplied more than once",
                     ));
                 }
@@ -204,6 +206,7 @@ fn request(props: &Props<'_>, operation: Operation) -> Result<Request> {
                     },
                     (Field::Source, Some(Scalar::Text(source))) => {
                         hints.source = Some(source.to_owned());
+                        request.source_key = key.as_str().to_owned();
                     },
                     (Field::ContentType, Some(Scalar::Text(text))) => {
                         hints.content_type = Some(content::content_type(text)?);
@@ -275,6 +278,24 @@ impl Docx {
             let MarkValue::Ole(object) = mark.as_ref() else {
                 return Err(error(Code::InternalError, "an object node holds no object"));
             };
+            // What the object cannot take is refused by its name, so that a
+            // caller can leave it out.
+            let refused = |key: &str, message| {
+                Err(error(Code::UnsupportedProperty, message).with_property_wire(key.to_owned()))
+            };
+            let linked = object
+                .object_type()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("Link"));
+            if request.content.is_some() && (linked || object.ole_r_id().is_none()) {
+                return refused(
+                    &request.source_key,
+                    "a linked object holds no file to replace",
+                );
+            }
+            if object.preview_image().is_none() && request.size.iter().any(Option::is_some) {
+                let key = ["width", "height"][usize::from(request.size[0].is_none())];
+                return refused(key, "an object that shows no picture has no size");
+            }
             // A size as `get` shows it keeps the exact one of the file.
             let shown = |length: Length| length.display(LengthSpec::EXTENT.style).to_string();
             let current = size(object);

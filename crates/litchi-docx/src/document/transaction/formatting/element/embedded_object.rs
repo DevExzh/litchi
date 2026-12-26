@@ -59,7 +59,8 @@ impl Edit {
         .into_iter()
         .filter(|span| span.object_relationship_id.as_deref() == id)
         .nth(earlier)
-        .ok_or_else(missing)?;
+        // An object that only the reader sees stands in other content.
+        .ok_or_else(|| refusal(Refusal::ComplexContent))?;
         if span.alternate {
             return Err(refusal(Refusal::ComplexContent));
         }
