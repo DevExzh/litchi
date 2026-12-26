@@ -60,6 +60,9 @@ fn line_value(height: LineHeight) -> Option<String> {
         },
         LineHeight::Length(_) => {
             let length = Length::parse(&height.to_string()).ok()?;
+            // Match the twip precision accepted by the setter. Word saves
+            // fixed line heights as truncated fractions of an inch.
+            let length = Length::from_emu((length.emu() as f64 / 635.).round() as i64 * 635);
             (length.emu() > 0 && length.points() <= 1584.).then(|| super::odf_length(length))
         },
         _ => None,
@@ -310,34 +313,44 @@ impl<'a> Assignments<'a> {
                 slot.get_or_insert_with(|| font.clone());
             }
         }
-        if !held.text.has_conflicting_attributes(&d.text) {
-            let fonts = held.text.script_fonts();
-            if let Some(s) = &mut d.text.scripts {
-                for (slot, old) in s.fonts.iter_mut().zip(fonts) {
+        // A conflicting script weight must not rewrite an unrelated
+        // font reference or synthesize an explicit italic declaration.
+        let text = &mut d.text;
+        let mut one = super::TextPropertyUpdate::default();
+        macro_rules! skip_equal {
+            ($field:ident, $equal:expr) => {
+                if text.$field.is_some() && $equal {
+                    one.$field = text.$field;
+                    if !held.text.has_conflicting_attributes(&one) {
+                        text.$field = None;
+                    }
+                    one.$field = None;
+                }
+            };
+        }
+        skip_equal!(bold, text.bold == held.text.bold());
+        skip_equal!(italic, text.italic == held.text.italic());
+        skip_equal!(color, text.color == held.text.color());
+        skip_equal!(size, equal_length(value(&held, 3), text.size));
+        one.font = text.font.take();
+        one.scripts = text.scripts.take();
+        if !held.text.has_conflicting_attributes(&one) {
+            if let Some(s) = &mut one.scripts {
+                for (slot, old) in s.fonts.iter_mut().zip(held.text.script_fonts()) {
                     if slot.as_deref() == old {
                         *slot = None;
                     }
                 }
                 if s.fonts == [None, None] {
-                    d.text.scripts = None;
+                    one.scripts = None;
                 }
             }
-            if d.text.font.as_deref() == held.text.font() {
-                d.text.font = None;
-            }
-            if d.text.bold == held.text.bold() {
-                d.text.bold = None;
-            }
-            if d.text.italic == held.text.italic() {
-                d.text.italic = None;
-            }
-            if d.text.color == held.text.color() {
-                d.text.color = None;
-            }
-            if equal_length(value(&held, 3), d.text.size) {
-                d.text.size = None;
+            if one.font.as_deref() == held.text.font() {
+                one.font = None;
             }
         }
+        text.font = one.font;
+        text.scripts = one.scripts;
         if d.rtl == held.rtl && !held.automatic {
             d.rtl = None;
         }

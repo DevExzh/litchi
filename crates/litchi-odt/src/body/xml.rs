@@ -139,6 +139,7 @@ impl Prefixes {
                 OFFICENS => Ns::Office,
                 STYLENS => Ns::Style,
                 FONS => Ns::Fo,
+                litchi_odf_common::namespace::SVGNS if !names.is_bound(Ns::Svg) => Ns::Svg,
                 litchi_odf_common::namespace::LOEXTNS if !names.is_bound(Ns::Loext) => Ns::Loext,
                 _ => continue,
             };

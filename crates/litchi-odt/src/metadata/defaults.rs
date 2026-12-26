@@ -6,6 +6,8 @@ use crate::body::{ParagraphProperties, TextProperties};
 /// Opening tags captured during the existing styles registry pass.
 #[derive(Default)]
 pub(crate) struct Index {
+    faces: Vec<u32>,
+    in_faces: bool,
     common: usize,
     in_common: bool,
     style: usize,
@@ -16,15 +18,23 @@ pub(crate) struct Index {
 }
 
 impl Index {
+    #[inline]
     pub(crate) fn record(&mut self, depth: usize, local: &[u8], at: usize, xml: &str) {
         if depth == 1 {
             self.in_common = local == b"styles";
+            self.in_faces = local == b"font-face-decls";
             if self.in_common {
                 self.invalid |= self.common != 0;
                 self.common = at;
             }
             self.inside = false;
         } else if depth == 2 {
+            if self.in_faces
+                && local == b"font-face"
+                && let Ok(offset) = u32::try_from(at)
+            {
+                self.faces.push(offset);
+            }
             self.inside = self.in_common
                 && local == b"default-style"
                 && opening(xml, at).is_some_and(|tag| {
@@ -93,6 +103,19 @@ impl Index {
             xml::attributes(paragraph)
                 .find_map(|(k, v)| p.is(k.as_bytes(), ns, name).then(|| xml::unescape(v)))
         };
+        let mut properties = TextProperties::read(text, &p);
+        if p.is_bound(Ns::Svg) {
+            let mut resolved = [false; 3];
+            for &at in &self.faces {
+                let Some(face) = opening(xml, at as usize) else {
+                    continue;
+                };
+                if !p.is(xml::tag_name(face).as_bytes(), Ns::Style, "font-face") {
+                    continue;
+                }
+                properties.resolve_default_face(face, &p, &mut resolved);
+            }
+        }
         Some(Defaults {
             tags: [style, paragraph, text],
             tab_stop: attr(Ns::Style, "tab-stop-distance").and_then(|s| s.parse().ok()),
@@ -117,7 +140,7 @@ impl Index {
                 _ => None,
             },
             paragraph: ParagraphProperties::read(paragraph, &p),
-            text: TextProperties::read(text, &p),
+            text: properties,
             rtl: match attr(Ns::Style, "writing-mode").as_deref() {
                 Some("rl" | "rl-tb") => Some(true),
                 Some("lr" | "lr-tb") => Some(false),

@@ -244,3 +244,60 @@ fn tracking_uses_expanded_names_and_skips_protected_replay() {
         }
     }
 }
+
+#[test]
+fn font_face_identifiers_resolve_once_before_replay() {
+    let xml = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+        o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">
+        <o:font-face-decls>
+          <s:font-face s:name="Latin" v:font-family="Calibri"/>
+          <s:font-face s:name="Calibri" v:font-family="&apos;Courier New&apos;"/>
+        </o:font-face-decls>
+        <o:styles><s:default-style s:family="paragraph"><s:text-properties s:font-name="Latin" s:font-name-complex="Calibri"/></s:default-style></o:styles>
+        <o:body><o:text><t:p>Text</t:p></o:text></o:body></o:document>"#;
+    let file = open_bytes(xml.as_bytes().to_vec()).unwrap();
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (key, v) in [
+        ("docDefaults.font", "Calibri"),
+        ("docDefaults.font.complexScript", "Courier New"),
+    ] {
+        assert_eq!(property(&file, key).as_deref(), Some(v));
+        assert_eq!(property(replay.file(), key).as_deref(), Some(v));
+        assert_eq!(
+            file.set("/", Props::from_wire([(key, v)]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            xml.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn conflicting_script_size_does_not_also_replace_the_font_reference() {
+    let styles = r#"<o:styles xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><s:default-style s:family="paragraph"><s:paragraph-properties f:line-height="0.2777in"/><s:text-properties s:font-name="Serif" f:font-size="12pt" s:font-size-asian="10.5pt"/></s:default-style></o:styles>"#;
+    let file = super::with_styles("", styles, "<t:p>Body</t:p>");
+    assert_eq!(
+        property(&file, "docDefaults.lineSpacing").as_deref(),
+        Some("20pt")
+    );
+    let values = Props::from_wire([
+        ("docDefaults.font", "Serif"),
+        ("docDefaults.fontSize", "12pt"),
+        ("docDefaults.lineSpacing", "20pt"),
+    ]);
+    let saved = file.set("/", values.clone()).unwrap();
+    let bytes = saved.to_bytes().unwrap();
+    let xml = std::str::from_utf8(&bytes).unwrap();
+    assert!(xml.contains(r#"s:font-size-asian="12pt""#));
+    assert!(xml.contains(r#"s:font-name="Serif""#));
+    assert!(xml.contains(r#"f:line-height="0.2777in""#));
+    assert_eq!(saved.set("/", values).unwrap().to_bytes().unwrap(), bytes);
+}

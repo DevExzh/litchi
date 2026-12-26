@@ -103,6 +103,39 @@ impl<'a> TextProperties<'a> {
         fields.push((slot, store(raw)));
     }
 
+    /// Resolve the font-face identifier to its family before exposing a
+    /// default as a font assignment on a document with a different catalog.
+    pub(crate) fn resolve_default_face(
+        &mut self,
+        tag: &str,
+        p: &xml::Prefixes,
+        resolved: &mut [bool; 3],
+    ) {
+        let Some(id) = xml::attribute(tag, p, Ns::Style, "name") else {
+            return;
+        };
+        if ![self.fields[6].as_deref(), self.raw(0), self.raw(2)].contains(&Some(id.as_ref())) {
+            return;
+        }
+        let Some(raw) = xml::attribute(tag, p, Ns::Svg, "font-family") else {
+            return;
+        };
+        let family = unquote(&raw);
+        if family.is_empty() || family == id {
+            return;
+        }
+        if !resolved[0] && self.fields[6].as_deref() == Some(id.as_ref()) {
+            resolved[0] = true;
+            self.fields.to_mut()[6] = Some(Field::Shared(family.into()));
+        }
+        for (slot, name) in self.extra.to_mut() {
+            if matches!(*slot, 0 | 2) && !resolved[1 + *slot / 2] && &**name == id.as_ref() {
+                resolved[1 + *slot / 2] = true;
+                *name = Field::Shared(family.into());
+            }
+        }
+    }
+
     fn raw(&self, slot: usize) -> Option<&str> {
         self.extra
             .iter()
