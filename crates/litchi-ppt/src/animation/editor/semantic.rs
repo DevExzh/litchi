@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(super) const ESCHER_SP_CONTAINER: u16 = 0xF004;
 pub(super) const ESCHER_SP: u16 = 0xF00A;
 pub(super) const ESCHER_CLIENT_DATA: u16 = 0xF011;
+pub(super) const ESCHER_CLIENT_TEXTBOX: u16 = 0xF00D;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
