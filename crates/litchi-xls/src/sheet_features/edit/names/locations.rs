@@ -17,15 +17,21 @@ pub(super) fn update(
         .checked_sub(1)
         .and_then(|i| globals.bounds.get(usize::from(i)))
         .and_then(|sheet| crate::sheet_features::read::sheet_name(sheet.record.payload(bytes)));
-    let mut links = Vec::new();
+    // BoundSheet order can differ from the physical sheet order.
+    let mut sheets = Vec::new();
     for sheet in &globals.bounds {
         if matches!(sheet.kind, 0 | 1) {
-            stream::visit_substream(bytes, sheet.position, |r| {
-                if r.kind == stream::HLINK {
-                    links.push(r);
-                }
-            })?;
+            sheets.push(sheet.position);
         }
+    }
+    sheets.sort_unstable();
+    let mut links = Vec::new();
+    for position in sheets {
+        stream::visit_substream(bytes, position, |r| {
+            if r.kind == stream::HLINK {
+                links.push(r);
+            }
+        })?;
     }
     if links.is_empty() {
         return Ok(());
@@ -45,7 +51,6 @@ pub(super) fn update(
 
     // Rebuild all matching records together so every INDEX and BoundSheet
     // pointer is relocated once. Preserve display, frame, GUID and time.
-    links.sort_unstable_by_key(|r| r.start);
     let mut spans = Vec::new();
     let mut delta = 0i64;
     for r in links {
