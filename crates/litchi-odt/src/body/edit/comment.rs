@@ -323,7 +323,7 @@ impl BodyEdits {
 /// The start tag of `target` with the state `done`.
 pub(super) fn tag(target: Node<'_>, done: Option<bool>) -> String {
     let prefixes = target.body().prefixes();
-    let mut tag = target.start_tag().to_owned();
+    let mut tag = super::normalize_tag(target.start_tag());
     let Some(done) = done else {
         return tag;
     };
@@ -391,15 +391,18 @@ fn header(
             }
         }
         let raw = &source[range.clone()];
-        if let Some(text) = fields[index].2 {
+        if fields[index].2.is_some() || whole || !bytes.is_empty() {
             let end =
                 xml::tag_end(raw.as_bytes(), 0).ok_or_else(|| invalid("invalid comment field"))?;
-            let tag = &raw[..end];
-            bytes.push_str(&open_form(tag));
-            xml::escape_into(&mut bytes, text);
-            bytes.push_str(&end_tag(tag));
-        } else if whole || !bytes.is_empty() {
-            bytes.push_str(raw);
+            let tag = super::normalize_tag(&raw[..end]);
+            if let Some(text) = fields[index].2 {
+                bytes.push_str(&open_form(&tag));
+                xml::escape_into(&mut bytes, text);
+                bytes.push_str(&end_tag(&tag));
+            } else {
+                bytes.push_str(&tag);
+                bytes.push_str(&raw[end..]);
+            }
         }
         seen[index] = true;
         after = range.end;
