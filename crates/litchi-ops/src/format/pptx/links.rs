@@ -550,7 +550,7 @@ impl ClickInput {
 
 /// Whether a property key is a click-action key of shapes, runs, pictures
 /// and groups.
-fn is_click_key(key: &str) -> bool {
+pub(super) fn is_click_key(key: &str) -> bool {
     key.eq_ignore_ascii_case("link") || key.eq_ignore_ascii_case("tooltip")
 }
 
