@@ -625,7 +625,7 @@ fn an_equation_with_an_unknown_drawing_leaves_the_others_their_place() {
             place.each_ref().map(Option::as_deref),
             [None, Some("5.08cm"), Some("7.62cm")]
         );
-        let moved = file.apply(&step("set", "/slide[1]/equation[2]", &[("x", "5in")]));
+        let moved = file.apply(step("set", "/slide[1]/equation[2]", &[("x", "5in")]));
         let moved = moved.unwrap();
         assert_eq!(
             prop(moved.file(), "/slide[1]/equation[2]", "x").as_deref(),
