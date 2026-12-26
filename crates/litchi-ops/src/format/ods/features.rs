@@ -396,12 +396,13 @@ fn cached(file: &Ods, sheet: u32) -> Result<&SheetFeatures> {
         let (mut data, formats) =
             sf::drawing::read(file.format_xml()?, name).map_err(super::core_error)?;
         let mut drawings: [Vec<Data>; 2] = Default::default();
+        let mut source = Default::default();
         for (mut drawing, format) in data.drawings.drain(..).zip(formats) {
-            let size = super::drawing::Image::read(file, &mut drawing, &format);
+            let image = super::drawing::Image::read(file, &mut drawing, &format, &mut source);
             drawings[usize::from(drawing.kind == DrawingKind::Picture)].push(Data::Drawing(
                 Box::new(drawing),
                 format,
-                size,
+                image,
             ));
         }
         Ok(SheetFeatures { data, drawings })
@@ -1009,7 +1010,7 @@ pub(crate) enum PictureKey {
 keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS, [
     entry(read("name", TEXT), Access::SetAndAdd(PictureKey::Name)) => Name,
     clearable(read("alt", TEXT), Access::SetAndAdd(PictureKey::Alt)) => Alt,
-    clearable(read("title", TEXT), Access::Add(PictureKey::Title)) => Title,
+    clearable(read("title", TEXT), Access::SetAndAdd(PictureKey::Title)) => Title,
     entry(read("decorative", BOOL), Access::ReadOnly) => Decorative,
     clearable(read("hyperlink", TEXT), Access::Add(PictureKey::Hyperlink)) => Hyperlink,
     entry(read("x", SCALAR), Access::SetAndAdd(PictureKey::X)) => X,
@@ -1017,27 +1018,27 @@ keyed!(static PictureKey, PictureKey, PICTURE_TABLE, PICTURE_INPUT, PICTURE_KEYS
     entry(read("width", SCALAR), Access::SetAndAdd(PictureKey::Width)) => Width,
     entry(read("height", SCALAR), Access::SetAndAdd(PictureKey::Height)) => Height,
     entry(read("anchorMode", TEXT), Access::Add(PictureKey::AnchorMode)) => AnchorMode,
-    entry(read("rotation", NUMBER), Access::Add(PictureKey::Rotation)) => Rotation,
+    entry(read("rotation", NUMBER), Access::SetAndAdd(PictureKey::Rotation)) => Rotation,
     entry(write_only("flip", TEXT), Access::Gap(&PICTURE_FLIP_GAP)) => Pending,
     entry(read("contentType", TEXT), Access::ReadOnly) => ContentType,
     entry(read("fileSize", INT), Access::ReadOnly) => FileSize,
-    entry(read("src", TEXT), Access::Add(PictureKey::Src)) => Src,
+    entry(read("src", TEXT), Access::SetAndAdd(PictureKey::Src)) => Src,
     entry(write_only("anchor", TEXT), Access::Add(PictureKey::Anchor)) => Anchor,
     entry(write_only("flipH", BOOL), Access::Gap(&PICTURE_FLIP_H_GAP)) => Pending,
     entry(write_only("flipV", BOOL), Access::Gap(&PICTURE_FLIP_V_GAP)) => Pending,
     entry(write_only("flipBoth", BOOL), Access::Gap(&PICTURE_FLIP_BOTH_GAP)) => Pending,
-    entry(read("crop", TEXT), Access::Add(PictureKey::Crop)) => Crop,
+    entry(read("crop", TEXT), Access::SetAndAdd(PictureKey::Crop)) => Crop,
     entry(read("opacity", TEXT), Access::SetAndAdd(PictureKey::Opacity)) => Opacity,
     entry(read("shadow", TEXT), Access::SetAndAdd(PictureKey::Shadow)) => Shadow,
     entry(write_only("glow", TEXT), Access::Gap(&PICTURE_GLOW_GAP)) => Pending,
     entry(write_only("reflection", TEXT), Access::Gap(&PICTURE_REFLECTION_GAP)) => Pending,
     entry(write_only("softEdge", TEXT), Access::Gap(&PICTURE_SOFT_EDGE_GAP)) => Pending,
-    entry(read("contrast", TEXT), Access::Add(PictureKey::Contrast)) => Contrast,
-    entry(read("brightness", TEXT), Access::Add(PictureKey::Brightness)) => Brightness,
-    entry(read("cropBottom", TEXT), Access::Add(PictureKey::CropBottom)) => CropBottom,
-    entry(read("cropRight", TEXT), Access::Add(PictureKey::CropRight)) => CropRight,
-    entry(read("cropTop", TEXT), Access::Add(PictureKey::CropTop)) => CropTop,
-    entry(read("cropLeft", TEXT), Access::Add(PictureKey::CropLeft)) => CropLeft,
+    entry(read("contrast", TEXT), Access::SetAndAdd(PictureKey::Contrast)) => Contrast,
+    entry(read("brightness", TEXT), Access::SetAndAdd(PictureKey::Brightness)) => Brightness,
+    entry(read("cropBottom", TEXT), Access::SetAndAdd(PictureKey::CropBottom)) => CropBottom,
+    entry(read("cropRight", TEXT), Access::SetAndAdd(PictureKey::CropRight)) => CropRight,
+    entry(read("cropTop", TEXT), Access::SetAndAdd(PictureKey::CropTop)) => CropTop,
+    entry(read("cropLeft", TEXT), Access::SetAndAdd(PictureKey::CropLeft)) => CropLeft,
 ], [
     alias("alttext", 1),
     alias("description", 1),

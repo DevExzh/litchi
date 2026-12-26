@@ -1,6 +1,6 @@
 //! Direct formatting of spreadsheet drawings and their text.
 
-pub(super) mod anchor;
+pub(crate) mod anchor;
 mod references;
 
 /// Additional placement information for a worksheet drawing.
@@ -346,13 +346,19 @@ pub fn read(xml: &str, sheet: &str) -> Result<(Features, Vec<Format>)> {
         let styles = Styles::new(xml, &spans);
         for i in positions {
             let mut format = styles.read(i).unwrap_or_default();
-            if let Some(p) = spans[i].parent
-                && is_element(&spans[p], DRAW, "a")
-                && let Some(link) = attribute(xml, &spans[p], b"xlink:href")?
-            {
-                format.push((Attr::Link, link));
+            let mut parent = spans[i].parent;
+            while let Some(p) = parent.filter(|&p| spans[p].namespace.as_deref() == Some(DRAW)) {
+                if is_element(&spans[p], DRAW, "a")
+                    && let Some(link) = attribute(xml, &spans[p], b"xlink:href")?
+                {
+                    format.push((Attr::Link, link));
+                    break;
+                }
+                parent = spans[p].parent;
             }
-            if let Some(value) = attribute(xml, &spans[i], b"draw:transform")? {
+            if xml[spans[i].start..spans[i].tag_end].contains("draw:transform")
+                && let Some(value) = attribute(xml, &spans[i], b"draw:transform")?
+            {
                 format.push((Attr::Transform, value));
             }
             formats.push(format);
@@ -630,4 +636,56 @@ pub(super) fn release_styles(xml: &str, spans: &[Span], i: usize, edits: &mut Ve
         references.release(xml, s, "text:style-name");
     }
     references.prune(xml, spans, edits, true);
+}
+
+/// Changes to a picture in addition to its drawing properties.
+#[derive(Default)]
+pub struct Update {
+    /// The new title. An explicit empty option removes it.
+    pub title: Option<Option<String>>,
+    /// The embedded replacement, if any.
+    pub resource: Option<crate::document::Resource>,
+}
+
+pub(super) fn replace(
+    source: &[u8],
+    xml: &str,
+    spans: &[Span],
+    at: usize,
+    path: &str,
+    mut edits: Vec<Splice>,
+    limit: usize,
+) -> Result<Vec<u8>> {
+    let images = direct(spans, at, DRAW, "image");
+    let [i] = images.as_slice() else {
+        return Err(litchi_core::Error::Unsupported(
+            "the picture has several image representations".into(),
+        ));
+    };
+    let span = &spans[*i];
+    let href = crate::advanced::attribute_field(xml, spans, *i, super::XLINK, "href", true)?
+        .ok_or_else(|| litchi_core::Error::Unsupported("the picture has no package link".into()))?;
+    let old = attribute(xml, span, href.as_bytes())?;
+    if old.as_deref() == Some(path) {
+        return splice_sheet(source, edits, limit);
+    }
+    let new = super::set_attr(&xml[span.start..span.tag_end], &href, Some(path))?;
+    edits.push((span.start..span.tag_end, new.into_bytes()));
+    let bytes = splice_sheet(source, edits, limit)?;
+    litchi_odf_common::package::edit::prune_pictures(bytes, old.as_slice())
+}
+
+/// Splitting a repeated row or cell can duplicate earlier physical frames.
+/// Only in this case look up the unique new name after the splice.
+pub(super) fn inserted(bytes: &[u8], sheet: &str, kind: DrawingKind, name: &str) -> Result<usize> {
+    let (xml, spans) = content(bytes)?;
+    for (i, at) in drawing_spans(&xml, &spans, sheet, kind)?
+        .into_iter()
+        .enumerate()
+    {
+        if attribute(&xml, &spans[at], b"draw:name")?.as_deref() == Some(name) {
+            return Ok(i);
+        }
+    }
+    invalid("the inserted drawing is missing")
 }

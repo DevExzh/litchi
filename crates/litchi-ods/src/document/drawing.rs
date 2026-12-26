@@ -101,3 +101,56 @@ impl Edit {
         Ok(position)
     }
 }
+
+impl Edit {
+    /// Edit a picture and replace its image atomically.
+    ///
+    /// # Errors
+    /// Returns an error for invalid resources, unavailable frames or a failed splice.
+    pub fn set_sheet_picture(
+        &mut self,
+        sheet: &str,
+        index: usize,
+        change: &crate::advanced::sheet_features::DrawingChange,
+        update: &drawing::Update,
+    ) -> FamilyResult<()> {
+        let mut candidate = self.clone();
+        if let Some(resource) = &update.resource {
+            candidate.put_resource(resource.clone(), Collision::ReuseEquivalent)?;
+        }
+        let bytes = crate::advanced::sheet_features::set_drawing(
+            &candidate.candidate,
+            sheet,
+            crate::advanced::sheet_features::DrawingKind::Picture,
+            index,
+            change,
+            update,
+            self.before.limits.package_bytes,
+        )?;
+        candidate.stage_spliced("drawing.set", sheet, bytes)?;
+        *self = candidate;
+        Ok(())
+    }
+}
+
+impl Edit {
+    /// Move an existing cell-anchored picture, retaining the frame markup.
+    ///
+    /// # Errors
+    /// Returns an error if the picture has no independent cell anchor.
+    pub fn move_sheet_picture(
+        &mut self,
+        sheet: &str,
+        index: usize,
+        cell: (u32, u32),
+    ) -> FamilyResult<()> {
+        let bytes = drawing::anchor::relocate(
+            &self.candidate,
+            sheet,
+            index,
+            cell,
+            self.before.limits.package_bytes,
+        )?;
+        self.stage_spliced_family("drawing.set", sheet, bytes)
+    }
+}

@@ -2774,8 +2774,17 @@ pub(crate) fn add_drawing(
         None => drawing::insert_drawing(&xml, &spans, table, element)?,
     };
     let position = positions.partition_point(|&i| spans[i].start < insertion.0.start);
+    let split = positions
+        .get(position)
+        .is_some_and(|&i| spans[i].start < insertion.0.end);
     edits.push(insertion);
-    Ok((splice_sheet(source, edits, max_output)?, position))
+    let bytes = splice_sheet(source, edits, max_output)?;
+    let position = if split {
+        drawing::inserted(&bytes, sheet, kind, &spec.name)?
+    } else {
+        position
+    };
+    Ok((bytes, position))
 }
 
 /// Change a drawing's frame, end cell, name or alternative text.
@@ -2785,6 +2794,7 @@ pub(crate) fn set_drawing(
     kind: DrawingKind,
     index: usize,
     change: &DrawingChange,
+    picture: &drawing::Update,
     max_output: usize,
 ) -> Result<Vec<u8>> {
     let (xml, spans) = content(source)?;
@@ -2810,6 +2820,10 @@ pub(crate) fn set_drawing(
     if let Some(end) = change.end_cell {
         let value = end.map(|(row, column)| address(sheet, (row, column, row, column)));
         tag = set_attr(&tag, "table:end-cell-address", value.as_deref())?;
+        if end.is_none() {
+            tag = set_attr(&tag, "table:end-x", None)?;
+            tag = set_attr(&tag, "table:end-y", None)?;
+        }
     }
     if let Some(name) = &change.name {
         let current = attribute(&xml, span, b"draw:name")?;
@@ -2825,33 +2839,35 @@ pub(crate) fn set_drawing(
     if tag != original {
         edits.push((span.start..span.tag_end, tag.into_bytes()));
     }
-    if let Some(description) = &change.description {
-        let existing = children(&spans, at, SVG, "desc").first().copied();
-        let markup = description.as_ref().map(|text| {
-            bind(
-                format!("<svg:desc>{}</svg:desc>", escape_xml(text)),
-                &xml,
-                "svg",
-                SVG,
-            )
-        });
-        match (existing, markup) {
-            (Some(existing), markup) => edits.push((
-                spans[existing].start..spans[existing].end,
-                markup.unwrap_or_default().into_bytes(),
-            )),
-            (None, Some(markup)) => {
-                if is_self_closing_span(&xml, span)? {
-                    return invalid("ODS drawing element is empty");
-                }
-                // After a title, else first.
-                let after = children(&spans, at, SVG, "title")
-                    .first()
-                    .map_or(span.tag_end, |title| spans[*title].end);
-                edits.push((after..after, markup.into_bytes()));
-            },
-            (None, None) => {},
+    let mut append = String::new();
+    for (local, change) in [("title", &picture.title), ("desc", &change.description)] {
+        let Some(value) = change else { continue };
+        let existing = drawing::direct(&spans, at, SVG, local).first().copied();
+        let markup = value
+            .as_ref()
+            .map(|text| {
+                bind(
+                    format!("<svg:{local}>{}</svg:{local}>", escape_xml(text)),
+                    &xml,
+                    "svg",
+                    SVG,
+                )
+            })
+            .unwrap_or_default();
+        if let Some(i) = existing {
+            edits.push((spans[i].start..spans[i].end, markup.into_bytes()));
+        } else if !markup.is_empty() {
+            if is_self_closing_span(&xml, span)? {
+                return invalid("ODS drawing element is empty");
+            }
+            append.push_str(&markup);
         }
+    }
+    if !append.is_empty() {
+        edits.push((span.close_start..span.close_start, append.into_bytes()));
+    }
+    if let Some(resource) = &picture.resource {
+        return drawing::replace(source, &xml, &spans, at, resource.path(), edits, max_output);
     }
     splice_sheet(source, edits, max_output)
 }

@@ -91,3 +91,44 @@ pub(in crate::advanced::sheet_features) fn insert(
     );
     super::insert(xml, &spans[table], after_rows(spans, table), row)
 }
+
+/// A frame moves with its bytes and style references. A group cannot move
+/// just one of its children to another cell.
+pub(crate) fn relocate(
+    source: &[u8],
+    sheet: &str,
+    index: usize,
+    cell: (u32, u32),
+    limit: usize,
+) -> Result<Vec<u8>> {
+    use super::super::{
+        DrawingKind, TABLE, content, drawing_spans, invalid_error, is_element, select_sheet,
+        splice_sheet,
+    };
+    let (xml, spans) = content(source)?;
+    let table = select_sheet(&xml, &spans, sheet)?;
+    let at = *drawing_spans(&xml, &spans, sheet, DrawingKind::Picture)?
+        .get(index)
+        .ok_or_else(|| invalid_error("ODS picture is missing"))?;
+    let span = &spans[at];
+    if !span
+        .parent
+        .is_some_and(|i| is_element(&spans[i], TABLE, "table-cell"))
+    {
+        return Err(litchi_core::Error::Unsupported(
+            "cannot detach a grouped picture".into(),
+        ));
+    }
+    let insertion = insert(
+        &xml,
+        &spans,
+        table,
+        cell,
+        xml[span.start..span.end].to_owned(),
+    )?;
+    splice_sheet(
+        source,
+        vec![(span.start..span.end, Vec::new()), insertion],
+        limit,
+    )
+}

@@ -2590,6 +2590,7 @@ impl Edit {
             kind,
             index,
             change,
+            &Default::default(),
             self.before.limits.package_bytes,
         )?;
         self.stage_spliced_family("drawing.set", sheet, bytes)
@@ -2607,24 +2608,15 @@ impl Edit {
         kind: crate::advanced::sheet_features::DrawingKind,
         index: usize,
     ) -> FamilyResult<()> {
-        let mut candidate = self.clone();
         let (bytes, image) = crate::advanced::sheet_features::remove_drawing(
-            &candidate.candidate,
+            &self.candidate,
             sheet,
             kind,
             index,
-            candidate.before.limits.package_bytes,
+            self.before.limits.package_bytes,
         )?;
-        candidate.stage_spliced("drawing.remove", sheet, bytes)?;
-        if let Some(path) = image
-            && !path.contains("://")
-            && candidate.package.package().has_file(&path)?
-            && refuse_referenced_removal(&candidate.package, &path).is_ok()
-        {
-            candidate.remove_resource(&path)?;
-        }
-        *self = candidate;
-        Ok(())
+        let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, image.as_slice())?;
+        self.stage_spliced_family("drawing.remove", sheet, bytes)
     }
 
     /// Replace or remove the typed sparkline-group catalog of one sheet.

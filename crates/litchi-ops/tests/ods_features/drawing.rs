@@ -480,10 +480,10 @@ fn pictures_follow_frame_order_through_groups_links_and_cells() {
     let file = with_sheet(
         "",
         r#"<table:shapes><draw:g xmlns:xlink="http://www.w3.org/1999/xlink">
-        <draw:g><draw:a xlink:href="https://example.org/">
+        <draw:a xlink:href="https://example.org/"><draw:g>
         <draw:frame draw:name="First" svg:x="1cm" svg:width="3cm">
         <draw:image xlink:href="Pictures/first.png"/><svg:desc>Badge</svg:desc>
-        </draw:frame></draw:a></draw:g></draw:g>
+        </draw:frame></draw:g></draw:a></draw:g>
         </table:shapes>
         <table:table-row><table:table-cell table:number-columns-repeated="3"/>
         <table:table-cell><draw:g><draw:frame draw:name="Second">
@@ -494,6 +494,7 @@ fn pictures_follow_frame_order_through_groups_links_and_cells() {
         ("name", "First"),
         ("alt", "Badge"),
         ("src", "Pictures/first.png"),
+        ("hyperlink", "https://example.org/"),
         ("x", "360000emu"),
         ("width", "1080000emu"),
     ] {
@@ -626,5 +627,142 @@ fn pictures_store_clip_in_source_units_and_rotate_about_the_centre() {
             Some(value),
             "{key} {xml}"
         );
+    }
+}
+
+#[test]
+fn pictures_replace_only_one_reference_and_release_unused_images() {
+    let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
+    let file = workbook()
+        .add("/Sheet1", picture())
+        .must()
+        .file
+        .add("/Sheet1", picture())
+        .must()
+        .file;
+    let gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    let saved = file.to_bytes().must();
+    let edit = file
+        .edit(|tx| {
+            tx.set(
+                PICTURE,
+                props! {Key::wire("image")=>gif,Key::wire("title")=>"new",Key::wire("alt")=>"logo"},
+            )?;
+            Ok(())
+        })
+        .must();
+    let result = edit.file();
+    assert_eq!(
+        prop(result, PICTURE, "contentType").as_deref(),
+        Some("image/gif")
+    );
+    assert_eq!(prop(result, PICTURE, "title").as_deref(), Some("new"));
+    assert_eq!(prop(result, PICTURE, "alt").as_deref(), Some("logo"));
+    assert_eq!(
+        prop(result, "/Sheet1/picture[2]", "contentType").as_deref(),
+        Some("image/png")
+    );
+    let xml = part(result, "META-INF/manifest.xml");
+    assert!(xml.contains("image/png") && xml.contains("image/gif"));
+    let removed = result.remove("/Sheet1/picture[2]").must();
+    assert!(!part(&removed, "META-INF/manifest.xml").contains("image/png"));
+    let replaced = removed.set(PICTURE, props! {Key::wire("path")=>PNG}).must();
+    assert!(!part(&replaced, "META-INF/manifest.xml").contains("image/gif"));
+    assert_eq!(file.to_bytes().must(), saved);
+}
+
+#[test]
+fn pictures_address_the_original_cell_and_batch_state() {
+    let file = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "B3:D5")
+                .prop(Key::wire("rotation"), 30)
+                .prop(Key::wire("crop"), "20,0,0,0"),
+        )
+        .must()
+        .file;
+    let bytes = file.to_bytes().must();
+    for name in [
+        "x", "y", "width", "height", "src", "name", "rotation", "crop", "cropLeft",
+    ] {
+        let value = prop(&file, PICTURE, name).unwrap();
+        let same = file.set(PICTURE, props! {Key::wire(name)=>value}).must();
+        assert_eq!(same.to_bytes().must(), bytes, "{name}");
+    }
+    for changes in [
+        props! {Key::wire("width")=>4,Key::wire("x")=>3},
+        props! {Key::wire("x")=>3,Key::wire("width")=>4},
+    ] {
+        let moved = file.set(PICTURE, changes).must();
+        assert_eq!(prop(&moved, PICTURE, "x").as_deref(), Some("3"));
+        assert_eq!(prop(&moved, PICTURE, "width").as_deref(), Some("4"));
+        assert_eq!(prop(&moved, PICTURE, "rotation").as_deref(), Some("30"));
+    }
+    let commit = file
+        .edit(|tx| {
+            for (angle, brightness) in [(60, 30), (30, -10)] {
+                tx.set(
+                    PICTURE,
+                    props! {Key::wire("rotation")=>angle,Key::wire("brightness")=>brightness},
+                )?;
+            }
+            Ok(())
+        })
+        .must();
+    assert_eq!(
+        prop(commit.file(), PICTURE, "rotation").as_deref(),
+        Some("30")
+    );
+    assert_eq!(
+        prop(commit.file(), PICTURE, "brightness").as_deref(),
+        Some("-10")
+    );
+}
+
+#[test]
+fn picture_in_a_split_row_formats_only_the_inserted_frame() {
+    let rows = r#"<table:table-row table:number-rows-repeated="3">
+        <table:table-cell><draw:frame xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" draw:name="Old"><draw:image/></draw:frame></table:table-cell>
+        <table:table-cell table:number-columns-repeated="3"/></table:table-row>"#;
+    let result = structure::input("", "", &rows.replace(">\n        <", "><"), "", "")
+        .add(
+            "/S",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("anchor"), "C2:D3")
+                .prop(Key::wire("name"), "Added")
+                .prop(Key::wire("opacity"), "70%"),
+        )
+        .must();
+    let path = result.path.to_string();
+    assert_eq!(prop(&result.file, &path, "name").as_deref(), Some("Added"));
+    assert_eq!(prop(&result.file, &path, "opacity").as_deref(), Some("0.7"));
+    assert_eq!(prop(&result.file, "/S/picture[1]", "opacity"), None);
+}
+
+#[test]
+fn picture_warning_keeps_the_callers_spelling_and_applies_the_other_key() {
+    use litchi_ops::batch::{Options, Unsupported};
+    let row = r#"<table:table-row><table:table-cell><draw:g xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><draw:frame draw:name="Old"><draw:image/></draw:frame></draw:g></table:table-cell></table:table-row>"#;
+    let file = structure::input("", "", row, "", "");
+    let path = "/S/picture[1]";
+    let options = Options::new().unsupported(Unsupported::Warn);
+    for (key, value) in [("X", "1"), ("Y", "2cm"), ("crop.l", "10"), ("Path", PNG)] {
+        for props in [
+            props! {Key::wire(key)=>value,Key::wire("name")=>"New"},
+            props! {Key::wire("name")=>"New",Key::wire(key)=>value},
+        ] {
+            let mut item = litchi_ops::BatchItem::new("set");
+            item.path = Some(path.into());
+            item.props = Some(litchi_ops::Props::from_props(props).must());
+            let err = file.apply(&item).unwrap_err();
+            assert_eq!(err.code(), Code::UnsupportedProperty, "{key} {err}");
+            let result = file.apply_with(&item, &options).must();
+            assert_eq!(result.value().warnings[0].property_wire(), Some(key));
+            assert_eq!(prop(result.file(), path, "name").as_deref(), Some("New"));
+        }
     }
 }

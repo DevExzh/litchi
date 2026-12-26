@@ -292,7 +292,9 @@ pub(super) fn add(
     match kind {
         Kind::Chart => super::charts::publish::add(file, parent, node, limits),
         Kind::Hyperlink => add_hyperlink(file, parent, props, limits),
-        Kind::Picture => add_drawing(file, parent, true, props, limits),
+        Kind::Picture => {
+            add_drawing(file, parent, true, props, limits).map_err(|e| placement::spelled(e, props))
+        },
         Kind::Shape => add_drawing(file, parent, false, props, limits),
         Kind::Cf => add_cf(file, parent, implied, props, limits),
         Kind::DataValidation => add_validation(file, parent, props, limits),
@@ -343,7 +345,15 @@ pub(super) fn try_set(
     Ok(Some(match feature.kind {
         Kind::Chart | Kind::Axis => super::charts::set(file, sheet, feature, props, limits)?,
         Kind::Hyperlink => set_hyperlink(file, sheet, feature, props, limits)?,
-        Kind::Picture | Kind::Shape => set_drawing(file, sheet, feature, props, limits)?,
+        Kind::Picture | Kind::Shape => {
+            set_drawing(file, sheet, feature, props, limits).map_err(|e| {
+                if feature.kind == Kind::Picture {
+                    placement::spelled(e, props)
+                } else {
+                    e
+                }
+            })?
+        },
         Kind::Cf => set_cf(file, sheet, feature, props, limits)?,
         Kind::DataValidation => set_validation(file, sheet, feature, props, limits)?,
         Kind::Autofilter => set_autofilter(file, sheet, feature, props, limits)?,
@@ -946,7 +956,9 @@ pub(super) fn drawing_plan(
     };
     let mut format = Vec::new();
     if feature.kind == Kind::Picture {
-        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
+        for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)
+            .map_err(|e| placement::spelled(e, props))?
+        {
             let Some(attr) = key.attr() else {
                 return Ok(None);
             };
@@ -974,7 +986,7 @@ fn set_drawing(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Commit> {
-    let Data::Drawing(drawing, original, _) = &feature.data else {
+    let Data::Drawing(drawing, original, info) = &feature.data else {
         return Err(error(
             Code::InternalError,
             "a drawing node holds no drawing",
@@ -992,6 +1004,10 @@ fn set_drawing(
         );
         Ok(())
     };
+    let mut position = placement::Position::default();
+    let mut effects = super::drawing::Effects::default();
+    let mut update = sf::drawing::Update::default();
+    let mut destination = None;
     let mut description = None;
     if picture {
         for (key, name, arg) in admit(&features::PICTURE_TABLE, Operation::Set, props)? {
@@ -1002,18 +1018,38 @@ fn set_drawing(
             match key {
                 PictureKey::Name => set_name(arg.text())?,
                 PictureKey::Alt => description = Some(arg.text()),
-                PictureKey::X => frame.set(0, name, &arg)?,
-                PictureKey::Y => frame.set(1, name, &arg)?,
-                PictureKey::Width => frame.set(2, name, &arg)?,
-                PictureKey::Height => frame.set(3, name, &arg)?,
-                _ => {
-                    return Err(
-                        error(Code::UnsupportedProperty, "the property is not settable")
-                            .with_property_wire(name),
-                    );
+                PictureKey::X => position.set(0, name, &arg)?,
+                PictureKey::Y => position.set(1, name, &arg)?,
+                PictureKey::Width => position.set(2, name, &arg)?,
+                PictureKey::Height => position.set(3, name, &arg)?,
+                PictureKey::Title => update.title = Some(arg.text()),
+                PictureKey::Src => {
+                    let src = arg
+                        .text()
+                        .ok_or_else(|| invalid("src", "a picture needs a src"))?;
+                    if Some(&src) != drawing.image.as_ref() {
+                        let new = resource(file, &src)?;
+                        if Some(new.path()) != drawing.image.as_deref() {
+                            update.resource = Some(new);
+                        }
+                    }
                 },
+                _ => effects.set(key, name, &arg)?,
             }
         }
+        if update.title.as_ref() == Some(&drawing.title) {
+            update.title = None;
+        }
+        destination = position.change(file, sheet, drawing, &mut change)?;
+        effects.change(
+            file,
+            drawing,
+            original,
+            *info,
+            &mut format,
+            &mut change,
+            update.resource.as_ref(),
+        )?;
     } else {
         for (key, name, arg) in admit(&features::SHAPE_TABLE, Operation::Set, props)? {
             if let Some(attr) = key.attr() {
@@ -1036,7 +1072,10 @@ fn set_drawing(
             }
         }
     }
-    change.description = description;
+    if change.name == drawing.name {
+        change.name = None;
+    }
+    change.description = description.filter(|d| *d != drawing.description);
     if !frame.is_empty() {
         if drawing.cell.is_some() && (frame.0[0].is_some() || frame.0[1].is_some()) {
             return Err(error(
@@ -1057,7 +1096,10 @@ fn set_drawing(
     let kind = drawing_kind(feature.kind);
     let index = feature.index as usize;
     publish(file, limits, |edit| {
-        if change != DrawingChange::default() {
+        if update.resource.is_some() || update.title.is_some() {
+            edit.set_sheet_picture(&name, index, &change, &update)
+                .map_err(|err| placement::refusal(err, "src"))?;
+        } else if change != DrawingChange::default() {
             edit.set_sheet_drawing(&name, kind, index, &change)
                 .map_err(native)?;
         }
@@ -1071,6 +1113,15 @@ fn set_drawing(
                 }],
             )
             .map_err(native)?;
+        }
+        if let Some(cell) = destination {
+            let key = if drawing.cell.is_some_and(|old| old.1 != cell.1) {
+                "x"
+            } else {
+                "y"
+            };
+            edit.move_sheet_picture(&name, index, cell)
+                .map_err(|err| placement::refusal(err, key))?;
         }
         Ok(())
     })

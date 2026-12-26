@@ -24,8 +24,21 @@ fn extent(bytes: &[u8]) -> Option<[i64; 2]> {
     ))
 }
 
+/// Repeated pictures normally refer to the same package member.
+#[derive(Default)]
+pub(in crate::format::ods) struct Source {
+    path: String,
+    size: Option<i64>,
+    extent: Option<[i64; 2]>,
+}
+
 impl Image {
-    pub(in crate::format::ods) fn read(file: &Ods, drawing: &mut Drawing, format: &Format) -> Self {
+    pub(in crate::format::ods) fn read(
+        file: &Ods,
+        drawing: &mut Drawing,
+        format: &Format,
+        source: &mut Source,
+    ) -> Self {
         let mut image = Self::default();
         let get = |a| format.iter().find(|p| p.0 == a).map(|p| p.1.as_str());
         if let Some(raw) = get(A::Transform)
@@ -42,12 +55,22 @@ impl Image {
         let Some(path) = drawing.image.as_deref() else {
             return image;
         };
-        image.size = super::picture_size(file, path);
-        if let Some(edges) = get(A::Clip).and_then(odf_picture::rectangle)
-            && let Ok(package) = file.materialized()
-            && let Some(bytes) = package.picture_prefix(path, &mut vec![0; 96 * 1024])
-            && let Some(size) = extent(bytes)
-        {
+        if source.path != path {
+            path.clone_into(&mut source.path);
+            source.size = super::picture_size(file, path);
+            source.extent = None;
+        }
+        image.size = source.size;
+        if let Some(edges) = get(A::Clip).and_then(odf_picture::rectangle) {
+            if source.extent.is_none()
+                && let Ok(package) = file.materialized()
+                && let Some(bytes) = package.picture_prefix(path, &mut vec![0; 96 * 1024])
+            {
+                source.extent = extent(bytes);
+            }
+            let Some(size) = source.extent else {
+                return image;
+            };
             image.crop = Some(std::array::from_fn(|i| {
                 let emu = odf_picture::emu(edges[i]).unwrap_or_default();
                 (emu * 100_000. / size[i % 2] as f64).round() / 1000.
@@ -178,5 +201,63 @@ impl Effects {
         });
         format.push((A::Clip, format!("rect({t}, {r}, {b}, {l})")));
         Ok(())
+    }
+}
+
+impl Effects {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "use the original frame and image for all simultaneous picture changes"
+    )]
+    pub(in crate::format::ods) fn change(
+        mut self,
+        file: &Ods,
+        drawing: &Drawing,
+        attrs: &Format,
+        image: Image,
+        format: &mut Format,
+        change: &mut litchi_ods::advanced::sheet_features::DrawingChange,
+        replacement: Option<&litchi_ods::document::Resource>,
+    ) -> Result<()> {
+        if self.rotation == image.rotation {
+            self.rotation = None;
+        }
+        let frame = change
+            .frame
+            .unwrap_or_else(|| drawing.frame.map(Option::unwrap_or_default));
+        if self.rotation.is_some() || change.frame.is_some() {
+            if image.rotation.is_none() && attrs.iter().any(|p| p.0 == A::Transform) {
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "the picture has an unsupported transform",
+                )
+                .with_property_wire("rotation"));
+            }
+            if image.rotation.is_some() {
+                change.frame = Some(frame);
+                self.rotation = self.rotation.or(image.rotation);
+            }
+        }
+        let package;
+        let mut header = Vec::new();
+        let bytes = if let Some(new) = replacement {
+            if let Some(old) = image.crop {
+                self.crop_key.get_or_insert("src");
+                for (new, v) in self.crop.iter_mut().zip(old) {
+                    new.get_or_insert(v);
+                }
+            }
+            Some(new.as_bytes())
+        } else if self.crop_key.is_some() {
+            package = file.materialized()?;
+            header.resize(96 * 1024, 0);
+            drawing
+                .image
+                .as_deref()
+                .and_then(|p| package.picture_prefix(p, &mut header))
+        } else {
+            None
+        };
+        self.apply(format, frame, bytes, replacement.is_none().then_some(image))
     }
 }

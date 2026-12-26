@@ -155,3 +155,92 @@ pub(super) fn link(arg: &Arg) -> Result<Option<String>> {
     }
     Ok(Some(raw))
 }
+
+impl Position {
+    pub(super) fn change(
+        mut self,
+        file: &Ods,
+        sheet: u32,
+        drawing: &litchi_ods::advanced::sheet_features::Drawing,
+        change: &mut litchi_ods::advanced::sheet_features::DrawingChange,
+    ) -> Result<Option<(u32, u32)>> {
+        if self.frame.is_empty() && self.cells.iter().all(Option::is_none) {
+            return Ok(None);
+        }
+        let mut destination = None;
+        let current = [0, 1, 2, 3].map(|i| drawing.frame[i].unwrap_or(if i < 2 { 0. } else { 1. }));
+        if let Some((row, col)) = drawing.cell {
+            let [x, y, w, h] = self.cells;
+            let (x, y) = (x.unwrap_or(col), y.unwrap_or(row));
+            if x >= 16384 || y >= 1048576 {
+                return Err(invalid("x", "the picture extends past the worksheet"));
+            }
+            if self.frame.0[0].is_some() || self.frame.0[1].is_some() {
+                let key = if self.frame.0[0].is_some() { "x" } else { "y" };
+                return Err(Error::new(
+                    Code::UnsupportedProperty,
+                    "a cell anchor needs column and row numbers",
+                )
+                .with_property_wire(key));
+            }
+            if (y, x) != (row, col) {
+                destination = Some((y, x));
+            }
+            if let Some((end_row, end_col)) = drawing.end_cell {
+                if !self.frame.is_empty() {
+                    change.end_cell = Some(None);
+                } else {
+                    let (w, h) = (
+                        w.unwrap_or(end_col.saturating_sub(col)),
+                        h.unwrap_or(end_row.saturating_sub(row)),
+                    );
+                    if w >= 16384 - x || h >= 1048576 - y {
+                        return Err(invalid("width", "the picture extends past the worksheet"));
+                    }
+                    let end = (y + h, x + w);
+                    if end == (end_row, end_col) && destination.is_none() {
+                        return Ok(None);
+                    }
+                    if w == 0 || h == 0 {
+                        return Err(invalid("width", "a size must be positive"));
+                    }
+                    change.end_cell = Some(Some(end));
+                    let [_, _, width, height] = geometry(file, sheet, [x, y, w, h])?;
+                    self.frame.0[2] = Some(width);
+                    self.frame.0[3] = Some(height);
+                }
+            }
+            self.cells[..2].fill(None);
+        }
+        for (i, n) in self.cells.into_iter().enumerate() {
+            if let Some(n) = n {
+                self.frame.0[i].get_or_insert(f64::from(n) * [2.258, 0.452][i % 2]);
+            }
+        }
+        let target = self.frame.resolve(current);
+        if target.map(|v| (v * 360_000.).round()) != current.map(|v| (v * 360_000.).round()) {
+            change.frame = Some(target);
+        }
+        Ok(destination)
+    }
+}
+
+pub(super) fn refusal(error: litchi_odf_common::Error, key: &'static str) -> Error {
+    if let litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(message)) = error {
+        return Error::new(Code::UnsupportedProperty, message).with_property_wire(key);
+    }
+    super::native(error)
+}
+
+pub(super) fn spelled(error: Error, props: &crate::Props<'_>) -> Error {
+    if let Some(name) = error.property_wire()
+        && let Some((key, _)) = props.iter().find(|(key, _)| {
+            super::features::PICTURE_TABLE
+                .resolve(key.as_str())
+                .is_ok_and(|(_, entry)| entry.spec.name == name)
+        })
+    {
+        return error.with_property_wire(key.as_str().to_owned());
+    }
+    error
+}
