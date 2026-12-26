@@ -50,7 +50,9 @@ pub(super) fn native_edit_error(error: litchi_ppt::package::edit::Error) -> Erro
 pub(super) fn authored_key(error: Error, props: &crate::Props<'_>) -> Error {
     if let Some(name) = error.property_wire()
         && let Some((key, _)) = props.iter().find(|(k, _)| {
-            k.eq_ignore_ascii_case(name) || (name == "src" && k.eq_ignore_ascii_case("path"))
+            k.eq_ignore_ascii_case(name)
+                || (name == "direction" && k.eq_ignore_ascii_case("dir"))
+                || (name == "src" && k.eq_ignore_ascii_case("path"))
         })
         && key.as_str() != name
     {

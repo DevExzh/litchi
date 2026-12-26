@@ -116,6 +116,69 @@ fn update_list(document: &[u8], id: u32, persist: u32, insert: bool) -> Result<V
 }
 
 impl Transaction {
+    pub(crate) fn set_notes_format(
+        &mut self,
+        slide: Position,
+        direction: Option<crate::text_run::ParagraphTextDirection>,
+        language: Option<crate::text_edit::TextLanguage>,
+    ) -> Result<()> {
+        use crate::text_edit::{TextStyle, runs};
+        self.require_position(slide)?;
+        let projected = self.document.slides()?[slide.get()];
+        let index = self
+            .working
+            .document
+            .slides()
+            .iter()
+            .position(|s| s.persist_id() == projected.persist_id())
+            .ok_or_else(unsupported)?;
+        let reader = self.working_presentation()?;
+        let selected = reader.slide_at(index)?.ok_or_else(unsupported)?;
+        let page = selected.speaker_notes()?.ok_or_else(unsupported)?;
+        let [id] = *page.body_shape_ids()?.as_slice() else {
+            return Err(unsupported());
+        };
+        let owner = Owner::Persist(page.persist_id());
+        let before = reader.record_bytes_in_snapshot(page.persist_id())?;
+        let mut defaults = super::effective::Defaults::default();
+        if let Some(master) = reader.masters()?.notes() {
+            defaults.masters.push(master.record());
+        }
+        let limits = runs::interaction_limits_for_source(self.working.limits);
+        let after = runs::rewrite_textbox(before, id, &|records| {
+            let span = 0..runs::text_units(records)? + 1;
+            let mut changed = None;
+            if direction.is_some() {
+                let mut style = TextStyle::default();
+                style.paragraph.direction = direction;
+                changed =
+                    runs::style_body(records, span.clone(), &style, false, limits, &defaults)?;
+            }
+            if let Some(language) = language {
+                let split;
+                let current = if let Some(data) = &changed {
+                    split = wire::sequence(data)?;
+                    &split[..]
+                } else {
+                    records
+                };
+                if let Some(data) = runs::language::rewrite(current, span, language)? {
+                    return Ok(Some(data));
+                }
+            }
+            Ok(changed)
+        })?;
+        if let Some(after) = after {
+            self.require_change_allowed()?;
+            self.publish_element(vec![Rewrite {
+                owner,
+                before: before.into(),
+                after: after.into(),
+            }])?;
+        }
+        Ok(())
+    }
+
     /// A notes list entry makes its page live even after the slide goes
     /// away. `PowerPoint` rejects the dangling `NotesAtom.slideIdRef`. Leave
     /// both persisted pages intact for undo and detach just the list entry.

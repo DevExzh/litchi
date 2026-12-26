@@ -2054,7 +2054,14 @@ const _: () = assert!(NOTES_PROPS.len() == 1 && same_name(NOTES_PROPS[0].name, "
 
 pub(super) const NOTES_WRITE_TABLE: crate::registry::Table<TextSetter, 1, 0> =
     crate::registry::Table::new(text_write_entries(true), []);
-pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
+pub(crate) static NOTES_CAPABILITY_PROPS: &[PropSpec] = &{
+    let mut direction = PARAGRAPH_FORMAT_TABLE.readable()[1];
+    let mut lang = RUN_WRITE_TABLE.readable()[11];
+    direction.access.get = false;
+    direction.access.add = true;
+    lang.access.get = false;
+    [NOTES_WRITE_TABLE.readable()[0], direction, lang]
+};
 
 const fn text_body_write_entries<const N: usize>(
     props: &[PropSpec],

@@ -2,6 +2,21 @@
 use super::{Edit, NewSlide, Position, Result};
 
 impl Edit {
+    /// Apply a reading direction or proofing language to all of a slide's
+    /// speaker notes, including the final paragraph mark.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a missing notes page or a body without one editable text box.
+    pub fn set_notes_format(
+        &mut self,
+        slide: Position,
+        direction: Option<crate::text_run::ParagraphTextDirection>,
+        language: Option<crate::text_edit::TextLanguage>,
+    ) -> Result<()> {
+        self.stage(1, |tx| tx.set_notes_format(slide, direction, language))
+    }
+
     /// Insert text before a zero-based paragraph, appending past the last
     /// paragraph or filling an empty body. Separate paragraphs with CR.
     /// The returned UTF-16 range includes the new final paragraph mark.

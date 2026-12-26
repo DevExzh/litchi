@@ -758,7 +758,11 @@ pub(crate) fn rewrite(
     rewrite_textbox(slide, shape_id, edit).map(|slide| (slide, None))
 }
 
-fn rewrite_textbox(slide: &[u8], shape_id: u32, edit: BodyEdit<'_>) -> Result<Option<Vec<u8>>> {
+pub(crate) fn rewrite_textbox(
+    slide: &[u8],
+    shape_id: u32,
+    edit: BodyEdit<'_>,
+) -> Result<Option<Vec<u8>>> {
     let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
         .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
     let mut matches = 0usize;
@@ -892,7 +896,7 @@ fn rewrite_outline(
 }
 
 /// The UTF-16 length of a body's text.
-fn text_units(records: &[&[u8]]) -> Result<usize> {
+pub(crate) fn text_units(records: &[&[u8]]) -> Result<usize> {
     for record in records {
         let kind = record_type(record)?;
         if kind == RecordType::TextCharsAtom as u16 {

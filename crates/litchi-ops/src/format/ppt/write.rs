@@ -21,6 +21,7 @@ pub(crate) mod elements;
 mod equations;
 pub(crate) mod find;
 pub(crate) mod fonts;
+mod notes;
 mod paragraph;
 pub(super) mod picture;
 use text::native_edit_error;
@@ -218,6 +219,7 @@ enum Plan {
     SlideName(SlideTextPlan),
     Title(SlideTextPlan),
     Notes(SlideTextPlan),
+    NotesStyle(Position, notes::Style),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -760,13 +762,19 @@ pub(crate) fn add_with_limits(
             .slide()
             .ok_or_else(|| unsupported_target("notes target has no slide"))?;
         admit_structural_targets(1, limits)?;
-        let text = admit_text_prop(node.props(), &NOTES_WRITE_TABLE, limits)?;
+        let (text, style) = notes::parse(file, node.props(), limits)?;
+        let text = text.ok_or_else(|| style.missing_text(node.props()))?;
         bound(
             LimitKind::StagedBytes,
             text.len().saturating_add(size_of::<Position>()),
             limits.max_staged_bytes(),
         )?;
-        let native = stage_structural(file, 1, limits, |edit| edit.add_notes_page(slide, &text))?;
+        let mut key = "text";
+        let native = stage_structural(file, 1 + usize::from(style.present()), limits, |edit| {
+            edit.add_notes_page(slide, &text)?;
+            style.apply(edit, slide, &mut key)
+        })
+        .map_err(|error| style.error(error, key, node.props()))?;
         file.check_source_for_write()?;
         let path = crate::path::Path::from_steps([
             crate::path::Step::new("slide").with(crate::path::Predicate::Index(slide)),
@@ -1791,13 +1799,17 @@ fn build_notes_plans(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<Vec<Plan>> {
-    if props.is_empty() {
+    if props.is_empty() || nodes.is_empty() {
         return Ok(Vec::new());
     }
-    let text = admit_text_prop(props, &NOTES_WRITE_TABLE, limits)?;
+    let (text, style) = notes::parse(nodes[0].file(), props, limits)?;
     let staged = nodes
         .len()
-        .checked_mul(text.len().saturating_add(2 * size_of::<usize>()))
+        .checked_mul(
+            text.as_ref()
+                .map_or(0, String::len)
+                .saturating_add(2 * size_of::<usize>()),
+        )
         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
     bound(LimitKind::StagedBytes, staged, limits.max_staged_bytes())?;
     let mut plans = Vec::new();
@@ -1808,14 +1820,21 @@ fn build_notes_plans(
         let position = node
             .slide_position()
             .ok_or_else(|| unsupported_target("notes target has no slide"))?;
-        plans.push(Plan::Notes(SlideTextPlan {
-            position: Position::new(position),
-            text: text.clone(),
-        }));
+        let position = Position::new(position);
+        if let Some(text) = &text {
+            plans.push(Plan::Notes(SlideTextPlan {
+                position,
+                text: text.clone(),
+            }));
+        }
+        if style.present() {
+            plans.push(Plan::NotesStyle(position, style));
+        }
     }
     plans.sort_by_key(|plan| match plan {
-        Plan::Notes(plan) => plan.position.get(),
-        _ => usize::MAX,
+        Plan::Notes(plan) => (plan.position.get(), false),
+        Plan::NotesStyle(position, _) => (position.get(), true),
+        _ => (usize::MAX, false),
     });
     Ok(plans)
 }
@@ -2450,6 +2469,7 @@ fn stage_plans(
             Plan::SlideName(_)
             | Plan::Title(_)
             | Plan::Notes(_)
+            | Plan::NotesStyle(..)
             | Plan::MasterName(..)
             | Plan::MasterBackground(..)
             | Plan::Scheme(_)
@@ -2630,6 +2650,12 @@ fn stage_plans(
             Plan::Title(plan) => edit
                 .set_slide_title(plan.position, &plan.text)
                 .map_err(native_edit_error)?,
+            Plan::NotesStyle(position, style) => {
+                let mut key = "direction";
+                style
+                    .apply(&mut edit, position, &mut key)
+                    .map_err(|e| presentation::named_error(native_edit_error(e), key))?;
+            },
             Plan::Notes(plan) => edit
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
