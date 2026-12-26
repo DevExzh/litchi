@@ -4,12 +4,13 @@ use crate::advanced::sheet_features::maps;
 use std::borrow::Cow;
 
 impl Edit {
-    pub(super) fn rule_source(&self, sheet: &str) -> CoreResult<Cow<'_, [u8]>> {
+    pub(super) fn rule_source(&self, sheet: &str, insertions: usize) -> CoreResult<Cow<'_, [u8]>> {
         maps::source(
             &self.package,
             &self.candidate,
             sheet,
             self.before.limits.package_bytes,
+            insertions,
         )
     }
 

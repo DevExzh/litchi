@@ -1,7 +1,7 @@
 //! Intersect physical row and cell runs with rule boundaries. Missing runs
-//! are represented by a single empty tail. Full columns use the column default.
+//! are represented by a single empty tail. Excel needs direct maps even on empty cells.
 
-use super::super::{MAX_ROWS, RowRun, TABLE, column_runs, layout::compact, set_attr};
+use super::super::{RowRun, TABLE, column_runs, layout::compact, set_attr};
 use super::{
     Result, Rules, Span, Splice, after_rows, attribute, cell_runs, row_runs, styles::Styles,
 };
@@ -46,42 +46,40 @@ pub(super) fn project(
     let rows = row_runs(xml, spans, table)?;
     let mut breaks = Vec::new();
     for &((top, _, bottom, _), _) in &rules.ranges {
-        if top != 0 || bottom + 1 != MAX_ROWS {
-            breaks.extend([top, bottom + 1]);
-        }
+        breaks.extend([top, bottom + 1]);
     }
     cuts(&rows, &mut breaks);
     let mut defaults: Vec<(u32, u32, String)> = Vec::new();
+    for c in column_runs(xml, spans, table)? {
+        let span = &spans[c.span];
+        if let Some(name) = attribute(xml, span, DEFAULT)? {
+            if styles.mapped(&name) {
+                let mut tag = styles.default_tag(&xml[span.start..span.tag_end], &name)?;
+                tag.push_str(&xml[span.tag_end..span.end]);
+                edits.push((span.start..span.end, compact(tag)?));
+            }
+            defaults.push((c.first, c.first.saturating_add(c.repeat), name));
+        }
+    }
     let mut extra = String::new();
     let mut replacement = String::new();
     let mut idx = 0;
     // Only a suffix made entirely of padding can disappear. A blank row
     // between two ranges still counts toward every later address.
     let mut padding = Vec::new();
-    // The column declarations and the cells in a row have the same
-    // horizontal runs. Apply whole-column maps to the defaults first.
-    for band in 0..breaks.len() {
-        let columns = band == 0;
-        let first = breaks[band.saturating_sub(1)];
-        let end = breaks[band];
-        let run = if columns { None } else { rows.get(idx) };
+    for part in breaks.windows(2) {
+        let (first, end) = (part[0], part[1]);
+        let run = rows.get(idx);
         let row = run.map(|r| &spans[r.span]);
         let cells = match run {
             Some(r) => cell_runs(xml, spans, r.span)?,
-            None if columns => column_runs(xml, spans, table)?,
             None => Vec::new(),
         };
         let mut boundaries = Vec::new();
         let mut active = Vec::new();
         for &((a, b, c, d), i) in &rules.ranges {
-            let full = a == 0 && c + 1 == MAX_ROWS;
-            if (columns && full) || (!columns && a <= first && first <= c) {
-                if columns || !full {
-                    boundaries.extend([b, d + 1]);
-                } else if let Some(last) = cells.last() {
-                    let end = last.first.saturating_add(last.repeat);
-                    boundaries.extend([b.min(end), (d + 1).min(end)]);
-                }
+            if a <= first && first <= c {
+                boundaries.extend([b, d + 1]);
                 active.push((b, d, i));
             }
         }
@@ -121,28 +119,17 @@ pub(super) fn project(
                         .map(|x| x.2.as_str())
                 })
                 .unwrap_or("");
-            let key = if columns {
-                "table:default-cell-style-name"
-            } else {
-                "table:style-name"
-            };
+            let key = "table:style-name";
             let current = s
                 .map(|s| attribute(xml, s, key.as_bytes()))
                 .transpose()?
                 .flatten()
                 .unwrap_or_default();
             let name = styles.select(&current, default, &maps)?;
-            if columns && !current.is_empty() {
-                defaults.push((col, next, current.clone()));
-            }
-            let blank = if columns {
-                "<table:table-column/>"
-            } else {
-                "<table:table-cell/>"
-            };
-            let mut tag = s.map_or(blank, |s| &xml[s.start..s.tag_end]).to_owned();
-            if !columns
-                && let Some(s) = s
+            let mut tag = s
+                .map_or("<table:table-cell/>", |s| &xml[s.start..s.tag_end])
+                .to_owned();
+            if let Some(s) = s
                 && cursor < s.start
             {
                 body.push_str(&xml[cursor..s.start]);
@@ -162,34 +149,9 @@ pub(super) fn project(
                 body.push_str(&xml[s.tag_end..s.end]);
                 cursor = s.end;
                 if cell.first.saturating_add(cell.repeat) == next {
-                    if columns {
-                        if body != xml[s.start..s.end] {
-                            edits.push((s.start..s.end, compact(std::mem::take(&mut body))?));
-                        }
-                        body.clear();
-                    }
                     ci += 1;
                 }
             }
-        }
-        if columns {
-            if !body.is_empty() {
-                let at = spans[table + 1..]
-                    .iter()
-                    .find(|s| {
-                        s.parent == Some(table)
-                            && matches!(
-                                s.local.as_str(),
-                                "table-row"
-                                    | "table-rows"
-                                    | "table-header-rows"
-                                    | "table-row-group"
-                            )
-                    })
-                    .map_or_else(|| after_rows(spans, table), |s| s.start);
-                edits.push((at..at, body.into_bytes()));
-            }
-            continue;
         }
         if let (Some(s), Some(run)) = (row, run) {
             if cursor < s.close_start {

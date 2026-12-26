@@ -144,24 +144,23 @@ fn overlaps_duplicates_and_insertions_keep_priority_and_ordinary_styles() {
 }
 
 #[test]
-fn whole_column_rules_share_the_column_default() {
+fn whole_column_rules_use_a_single_repeated_tail() {
     let file = workbook()
         .add(
             "/Sheet1",
-            comparison("B1:F1048576", "greaterThan", "1", "#FFFF00"),
+            comparison("B1:B1048576", "greaterThan", "1", "#FFFF00"),
         )
         .must()
         .file;
     let content = xml(&file);
-    assert!(content.contains(r#"table:default-cell-style-name="LitchiMap"#));
-    assert!(content.contains(r#"table:number-columns-repeated="5""#));
+    assert!(content.contains(r#"table:number-rows-repeated="1048573""#));
     let inserted = file
         .add("/Sheet1", NewNode::wire("row").at(position(1)))
         .must()
         .file;
     assert_eq!(
         prop(&inserted, "/Sheet1/cf[1]", "ref").as_deref(),
-        Some("B1:F1048576")
+        Some("B1:B1048576")
     );
     assert_eq!(content.matches("<style:map ").count(), 1);
     assert!(content.len() < 5000);
@@ -215,6 +214,21 @@ fn extension_only_rules_warn_once_and_stay_out_of_the_cell_map() {
     );
     assert!(!xml(commit.file()).contains("style:map"));
     assert_eq!(commit.file().dump().must().warnings().len(), 1);
+
+    add.props = Some(
+        litchi_ops::Props::from_props(props! {
+            Key::wire("type")=>"cellIs",Key::wire("value")=>"1",
+            Key::wire("ref")=>"B1:F1048576",Key::wire("fill")=>"#FFFF00"
+        })
+        .must(),
+    );
+    let large = workbook().apply(&add).must();
+    assert_eq!(large.value().warnings.len(), 1);
+    assert_eq!(
+        prop(large.file(), "/Sheet1/cf[1]", "ref").as_deref(),
+        Some("B1:F1048576")
+    );
+    assert!(!xml(large.file()).contains("<style:map"));
 }
 
 #[test]

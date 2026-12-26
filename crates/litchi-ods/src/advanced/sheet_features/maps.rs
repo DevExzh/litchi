@@ -211,11 +211,45 @@ pub(crate) fn source<'a>(
     bytes: &'a [u8],
     sheet: &str,
     max: usize,
+    insertions: usize,
 ) -> Result<Cow<'a, [u8]>> {
     let xml = package.content_xml();
     if xml.contains(":map") {
         let spans = scan(xml)?;
         let (table, container, _) = format_spans(xml, &spans, sheet)?;
+        // Make space for an insertion by shortening only the repeated
+        // blank tail added for a map that reaches the last row.
+        if insertions > 0
+            && container.is_some()
+            && let Some(row) = row_runs(xml, &spans, table)?.last()
+            && row.first.saturating_add(row.repeat) == super::MAX_ROWS
+            && let Ok(count) = u32::try_from(insertions)
+            && row.repeat > count
+        {
+            let s = &spans[row.span];
+            let tag = &xml[s.start..s.tag_end];
+            if tag.starts_with("<table:table-row xmlns:table=")
+                && xml[s.tag_end..s.end].split_inclusive('>').all(|part| {
+                    part == "</table:table-row>"
+                        || part.starts_with("<table:table-cell")
+                            && part.ends_with("/>")
+                            && !part.contains("office:")
+                            && !part.contains("formula")
+                })
+            {
+                let tag = super::set_attr(
+                    tag,
+                    "table:number-rows-repeated",
+                    Some(&(row.repeat - count).to_string()),
+                )?;
+                let text = tag + &xml[s.tag_end..s.end];
+                return Ok(Cow::Owned(splice_sheet(
+                    bytes,
+                    vec![(s.start..s.end, text.into_bytes())],
+                    max,
+                )?));
+            }
+        }
         if container.is_none() {
             let formats = imported(xml, &spans, table, sheet)?;
             if !formats.is_empty() {
@@ -260,8 +294,30 @@ fn render(rule: &cf::Condition, names: &BTreeMap<String, String>) -> Option<Stri
     Some(map)
 }
 
+/// Whether a rule has a standard cell-map representation within the
+/// worksheet's logical cell budget. Oversized ranges stay in Calc's catalog.
+#[must_use]
+#[cold]
+pub fn supports_maps(format: &Format) -> bool {
+    let mut cells = 0u64;
+    for target in &format.target_range_addresses {
+        if let Some((_, (a, b, c, d))) = parse_address(target) {
+            cells += u64::from(c - a + 1) * u64::from(d - b + 1);
+            if cells >= crate::worksheet::validation::MAX_LOGICAL_CELLS as u64 {
+                return false;
+            }
+        }
+    }
+    format
+        .conditions()
+        .any(|r| expression(&r.condition).is_some())
+}
+
 impl Rules {
     fn push(&mut self, format: &Format, names: &BTreeMap<String, String>) {
+        if !supports_maps(format) {
+            return;
+        }
         for rule in &format.rules {
             let cf::Rule::Condition(rule) = rule else {
                 continue;

@@ -1486,16 +1486,12 @@ fn add_cf(
             .map_err(native)?;
         Ok(())
     })?;
-    mark_calc_only(&commit, &state);
+    mark_calc_only(&commit, &format);
     Ok((commit, feature_path(parent.sheet, "cf", Some(index))))
 }
 
-fn mark_calc_only(commit: &Commit, state: &CfState) {
-    if !matches!(
-        state.kind,
-        CfKind::CellIs | CfKind::Formula | CfKind::ContainsBlanks | CfKind::NotContainsBlanks
-    ) && !commit.patch.is_noop()
-    {
+fn mark_calc_only(commit: &Commit, format: &cf::Format) {
+    if !commit.patch.is_noop() && !sf::supports_maps(format) {
         let _ = commit.after.cache().calc_only.set(());
     }
 }
@@ -1564,7 +1560,7 @@ fn set_cf(
         edit.set_sheet_format(&name, index, &format, &style)
             .map_err(native)
     })?;
-    mark_calc_only(&commit, &state);
+    mark_calc_only(&commit, &format);
     Ok(commit)
 }
 

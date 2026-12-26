@@ -22,6 +22,7 @@ mod geometry;
 pub mod layout;
 pub(crate) mod maps;
 pub(crate) use content::splice_sheet;
+pub use maps::supports_maps;
 pub mod runs;
 pub(crate) mod view;
 pub use formula::{from_odff, to_odff};
