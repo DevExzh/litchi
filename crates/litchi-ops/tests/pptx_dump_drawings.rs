@@ -198,3 +198,64 @@ fn unsupported_groups_are_counted_across_slides() {
     assert_eq!(messages.len(), 1);
     assert!(messages[0].message().contains(GROUP) && messages[0].message().contains("and 1 more"));
 }
+
+#[test]
+fn forward_links_use_the_final_group_paths() {
+    let nested = group(shape(group(pair()), "Third", "3in"));
+    let mut file = add(nested, "slide", &[("layout", "Blank")]);
+    let paths = [
+        GROUP,
+        "/slide[1]/group[1]/group[1]",
+        "/slide[1]/group[1]/group[1]/shape[1]",
+        "/slide[1]/group[1]/shape[1]",
+    ];
+    for (i, path) in paths.iter().enumerate() {
+        file=file.set(*path,props!{Key::wire("link")=>if i%2==0{"https://example.com"}else{"slide[2]"},Key::wire("tooltip")=>format!("jump {i}")}).unwrap();
+    }
+    let output = replay(&file);
+    for path in paths {
+        for key in ["link", "tooltip"] {
+            assert_eq!(
+                prop(&output, path, key),
+                Some(prop(&file, path, key).unwrap()),
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn escaped_frame_attributes_do_not_discard_the_drawing() {
+    let big = "'".repeat(11_000);
+    let mut file = group(pair());
+    file = add(file, "connector", &[("name", "Arrow")]);
+    file = add(
+        file,
+        "picture",
+        &[
+            ("src", IMAGE),
+            ("link", "https://example.com"),
+            ("tooltip", "Click"),
+        ],
+    );
+    let file = edit_xml(&file, |x| {
+        x.replace("name=\"Pair\"", &format!("name=\"{big}\""))
+            .replace("name=\"Arrow\"", &format!("name=\"{big}\""))
+            .replace("tooltip=\"Click\"", &format!("tooltip=\"{big}\""))
+    });
+    let out = replay(&file);
+    for path in [GROUP, "/slide[1]/connector[1]", "/slide[1]/picture[1]"] {
+        assert!(out.get(path).is_ok(), "{path}");
+    }
+    assert_eq!(
+        prop(&out, "/slide[1]/picture[1]", "link").as_deref(),
+        Some("https://example.com")
+    );
+    assert!(
+        file.dump()
+            .unwrap()
+            .warnings()
+            .iter()
+            .any(|e| e.message().contains("attribute"))
+    );
+}

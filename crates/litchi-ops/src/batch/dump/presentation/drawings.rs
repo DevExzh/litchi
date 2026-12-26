@@ -18,6 +18,8 @@ pub(super) fn has_frame(node: &Node<'_>) -> bool {
 pub(super) struct Siblings {
     connectors: usize,
     groups: usize,
+    base_groups: usize,
+    address: String,
     ids: HashMap<u32, (ElementKind, usize)>,
     ends: Vec<(usize, [u32; 4], String)>,
     pub(super) connected: bool,
@@ -75,6 +77,7 @@ impl Siblings {
             }
             true
         });
+        loss.frame(node, &mut props, format_args!("{path}"));
         let mut ends = [0; 4];
         for prop in node.view().format()? {
             if let Some(i) = ["startShape", "startIdx", "endShape", "endIdx"]
@@ -131,7 +134,14 @@ impl Siblings {
         other: usize,
         loss: &mut Omissions,
     ) -> Result<bool> {
+        let prefix = if self.address.is_empty() {
+            path
+        } else {
+            &self.address
+        };
         let mut inner = Self {
+            address: format!("{prefix}/group[{}]", self.groups - self.base_groups + 1),
+            base_groups: self.groups,
             connectors: self.connectors,
             groups: self.groups,
             connected: true,
@@ -150,7 +160,15 @@ impl Siblings {
                 ElementKind::Shape => {
                     count += 1;
                     inner.record(&child, count);
-                    super::add_shape(out, loss, &child, path, count, None)?;
+                    super::add_shape(
+                        out,
+                        loss,
+                        &child,
+                        path,
+                        count,
+                        None,
+                        (&inner.address, count - shapes),
+                    )?;
                 },
                 ElementKind::Connector => inner.connector(out, &child, path, loss)?,
                 ElementKind::Group => {
@@ -170,12 +188,8 @@ impl Siblings {
             return Ok(false);
         }
         inner.attach(out, path, loss);
-        let mut props = out.props(
-            node,
-            ElementKind::Group,
-            Command::Add,
-            &["zorder", "link", "tooltip"],
-        )?;
+        let mut props = out.props(node, ElementKind::Group, Command::Add, &["zorder"])?;
+        loss.frame(node, &mut props, format_args!("{}", inner.address));
         props.push(Key::wire("shapes"), members);
         out.add(path, ElementKind::Group, props);
         self.groups += 1;
@@ -196,7 +210,7 @@ impl Omissions {
         self.record(node.kind(), reason, &node.positional_path().to_string());
     }
 
-    fn record(&mut self, kind: ElementKind, reason: &'static str, path: &str) {
+    pub(super) fn record(&mut self, kind: ElementKind, reason: &'static str, path: &str) {
         if let Some(loss) = self
             .losses
             .iter_mut()

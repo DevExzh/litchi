@@ -119,21 +119,25 @@ fn linked_shapes_retain_the_table_on_each_commit() {
     assert!(has_table(&make(100)));
     let above = make(140);
     assert!(!has_table(&above));
-    // At the same box count an eight-column grid of short labels still fits.
-    let compact = rewrite(&above, |xml| {
-        let start = xml.find("<a:tblGrid>").unwrap();
-        let end = xml.find("</a:tbl>").unwrap();
-        let cols = r#"<a:gridCol w="1028700"/>"#.repeat(8);
-        let cells =
+    // With deferred links every link edit retains all the text boxes.
+    // At 140 links the compact grid also exceeds the history limit.
+    let compact = |count| {
+        rewrite(&make(count), |xml| {
+            let start = xml.find("<a:tblGrid>").unwrap();
+            let end = xml.find("</a:tbl>").unwrap();
+            let cols = r#"<a:gridCol w="1028700"/>"#.repeat(8);
+            let cells =
             "<a:tc><a:txBody><a:p><a:r><a:t>Item 12</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>"
                 .repeat(8);
-        let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#).repeat(1000);
-        xml.replace(
-            &xml[start..end],
-            &format!("<a:tblGrid>{cols}</a:tblGrid>{rows}"),
-        )
-    });
-    assert!(has_table(&compact));
+            let rows = format!(r#"<a:tr h="370840">{cells}</a:tr>"#).repeat(1000);
+            xml.replace(
+                &xml[start..end],
+                &format!("<a:tblGrid>{cols}</a:tblGrid>{rows}"),
+            )
+        })
+    };
+    assert!(has_table(&compact(120)));
+    assert!(!has_table(&compact(140)));
     assert!(replay(&above).get("/slide[1]/shape[140]").is_ok());
 }
 

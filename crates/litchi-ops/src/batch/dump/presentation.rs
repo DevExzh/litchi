@@ -8,6 +8,8 @@ mod drawings;
 #[cfg(feature = "pptx")]
 mod history;
 #[cfg(feature = "pptx")]
+mod links;
+#[cfg(feature = "pptx")]
 mod tables;
 
 #[derive(Default)]
@@ -17,6 +19,8 @@ struct Omissions {
     geometry: bool,
     #[cfg(feature = "pptx")]
     losses: Vec<drawings::Loss>,
+    #[cfg(feature = "pptx")]
+    links: Vec<links::Link>,
     long_text: Option<(String, usize)>,
 }
 
@@ -187,6 +191,7 @@ fn slides_by_layout(
                 content,
                 timing,
                 effects: 0,
+                links: Vec::new(),
             });
         }
         out.add("/", ElementKind::Slide, props);
@@ -217,6 +222,8 @@ fn slides_by_layout(
         let mut preceding = 0;
         #[cfg(feature = "pptx")]
         let mut layer = drawings::Siblings::default();
+        #[cfg(feature = "pptx")]
+        let first_link = omitted.links.len();
         #[cfg(feature = "pptx")]
         let timed = child.as_pptx().is_some_and(|s| s.has_timing());
         #[cfg(feature = "pptx")]
@@ -312,6 +319,8 @@ fn slides_by_layout(
                             ),
                         ).with_property_wire("x"));
                     }
+                    #[cfg(feature = "pptx")]
+                    omitted.frame(&shape, &mut props, format_args!("{path}"));
                     let text = shape_text(&shape, &mut omitted.long_text)?;
                     #[cfg(feature = "pptx")]
                     if let Some(id) = shape.as_pptx().and_then(|s| s.shape()?.view().id()) {
@@ -385,6 +394,7 @@ fn slides_by_layout(
             #[cfg(feature = "pptx")]
             if matches!(shape.kind(), ElementKind::Group | ElementKind::Connector) {
                 let start = out.items.len();
+                let links = omitted.links.len();
                 let done = if shape.kind() == ElementKind::Group {
                     layer
                         .group(
@@ -404,6 +414,7 @@ fn slides_by_layout(
                     have_groups = true;
                 } else {
                     out.items.truncate(start);
+                    omitted.links.truncate(links);
                     skip(&mut skipped, &shape);
                 }
                 continue;
@@ -422,7 +433,7 @@ fn slides_by_layout(
                     && let Some(source) =
                         picture.and_then(|node| node.picture_source(&mut pictures, &address))
                 {
-                    pictures.frame(address, &mut props);
+                    omitted.frame(&shape, &mut props, format_args!("{address}"));
                     props.push(crate::Key::wire("src"), source);
                     out.add(&path, ElementKind::Picture, props);
                     drawings::place(out, order);
@@ -451,7 +462,15 @@ fn slides_by_layout(
             count += 1;
             #[cfg(not(feature = "pptx"))]
             let order = None;
-            let _paragraphs = add_shape(out, &mut omitted, &shape, &path, ordinal, order)?;
+            let _paragraphs = add_shape(
+                out,
+                &mut omitted,
+                &shape,
+                &path,
+                ordinal,
+                order,
+                (&path, ordinal),
+            )?;
             #[cfg(feature = "pptx")]
             layer.record(&shape, ordinal);
             #[cfg(feature = "pptx")]
@@ -470,6 +489,9 @@ fn slides_by_layout(
         }
         #[cfg(feature = "pptx")]
         {
+            for link in &mut omitted.links[first_link..] {
+                link.placeholders(&targets[..slots]);
+            }
             layer.placeholders(&targets[..slots]);
             layer.attach(out, &path, &mut omitted);
         }
@@ -544,6 +566,8 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
+    let link_count = omitted.resolve_links(&slide_numbers, &mut sizes, _extras);
+    #[cfg(feature = "pptx")]
     for loss in &omitted.losses {
         loss.warn(out);
     }
@@ -566,23 +590,15 @@ fn slides_by_layout(
             .push(Error::new(Code::UnsupportedElement, message));
     }
     #[cfg(feature = "pptx")]
-    if have_pictures {
-        pictures.jumps(&slide_numbers, &mut |path, props| out.set(path, props));
-        if pictures.omitted {
-            out.warnings.push(
-                Error::new(
-                    Code::UnsupportedProperty,
-                    "dump omitted picture descriptions, names or links that cannot be replayed",
-                )
-                .with_property_wire("picture"),
-            );
-        }
-    }
-    #[cfg(feature = "pptx")]
-    let more_drawings = have_pictures || have_groups;
+    let more_drawings = have_pictures || have_groups || link_count != 0;
     #[cfg(feature = "pptx")]
     if _selected.is_empty()
-        && let Some(selected) = tables.select(out, &mut sizes, animations.len(), !more_drawings)
+        && let Some(selected) = tables.select(
+            out,
+            &mut sizes,
+            animations.len() + link_count,
+            !more_drawings,
+        )
     {
         // Groups and connector targets can refer to later table ordinals.
         out.items.truncate(start.0);
@@ -591,7 +607,7 @@ fn slides_by_layout(
     }
     #[cfg(feature = "pptx")]
     if more_drawings
-        && (out.items.len() + animations.len()
+        && (out.items.len() + link_count + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes))
     {
@@ -618,13 +634,16 @@ fn slides_by_layout(
     // only the last effects could also break a chain of relative triggers.
     #[cfg(feature = "pptx")]
     if !animations.is_empty() {
-        let limit = if out.items.len() + animations.len()
+        let limit = if out.items.len() + link_count + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
         {
             "operation"
         } else if !history::fits(out, &sizes) {
             "history"
         } else {
+            for slide in sizes {
+                out.items.extend(slide.links);
+            }
             out.items.extend(animations);
             return Ok(());
         };
@@ -637,6 +656,10 @@ fn slides_by_layout(
             .with_property_wire("animation"),
         );
     }
+    #[cfg(feature = "pptx")]
+    for slide in sizes {
+        out.items.extend(slide.links);
+    }
     Ok(())
 }
 
@@ -647,6 +670,7 @@ fn add_shape(
     path: &str,
     count: usize,
     order: Option<i64>,
+    _final_path: (&str, usize),
 ) -> Result<usize> {
     let mut props = shape_props(
         out,
@@ -657,6 +681,12 @@ fn add_shape(
         // The outline names its color and width.
         &["text", "textOutline.color", "textOutline.width"],
     )?;
+    #[cfg(feature = "pptx")]
+    omitted.frame(
+        shape,
+        &mut props,
+        format_args!("{}/shape[{}]", _final_path.0, _final_path.1),
+    );
     if let Some(order) = order {
         props.push(crate::Key::wire("zorder"), order);
     }

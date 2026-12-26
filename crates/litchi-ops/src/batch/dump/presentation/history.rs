@@ -24,6 +24,7 @@ pub(super) struct Slide {
     pub(super) content: usize,
     pub(super) timing: usize,
     pub(super) effects: usize,
+    pub(super) links: Vec<BatchItem<'static>>,
 }
 
 /// The non-table replay is the baseline. At each grid remember the slide
@@ -155,6 +156,9 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
             cost.step(bytes, adding && join);
             adding = join;
         }
+        for item in &slide.links {
+            cost.step(growth(item), false);
+        }
         if slide.effects != 0 {
             cost.step(
                 slide.timing.max(slide.effects.saturating_mul(EFFECT)),
@@ -258,7 +262,7 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         let mut steps = 0usize;
         let mut adding = false;
         let mut cells = None;
-        for item in items {
+        for item in items.iter().chain(&slide.links) {
             let growth = growth(item);
             size = size.saturating_add(growth);
             table |= item.kind.as_deref() == Some("table");
@@ -292,7 +296,11 @@ pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
         }
         // Table selection already charged the markup of the retained
         // grids. The source may contain much larger grids we skipped.
-        let last = if table { size } else { size.max(slide.content) };
+        let last = if table || !slide.links.is_empty() {
+            size
+        } else {
+            size.max(slide.content)
+        };
         if drawing && size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
             return false;
         }
@@ -358,6 +366,7 @@ mod tests {
                 content: 1900,
                 timing: effects * 800,
                 effects,
+                links: Vec::new(),
             });
             out.add("/", ElementKind::Slide, props(&["layout"]));
             let path = format!("/slide[{i}]");

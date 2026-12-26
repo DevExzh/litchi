@@ -66,6 +66,7 @@ mod frame;
 pub(crate) use frame::fits_attribute;
 mod group;
 mod links;
+pub(crate) use links::parse_link;
 mod masters;
 mod media;
 mod metadata;
