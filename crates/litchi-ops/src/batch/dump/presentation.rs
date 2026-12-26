@@ -17,7 +17,7 @@ struct Omissions {
 }
 
 pub(super) fn presentation(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
-    slides_by_layout(out, root, format, cfg!(feature = "pptx"))
+    slides_by_layout(out, root, format, cfg!(feature = "pptx"), &[])
 }
 
 fn slides_by_layout(
@@ -25,6 +25,7 @@ fn slides_by_layout(
     root: &Node<'_>,
     format: FileFormat,
     by_type: bool,
+    _selected: &[bool],
 ) -> Result<()> {
     #[cfg(feature = "pptx")]
     let start = (out.items.len(), out.warnings.len());
@@ -48,7 +49,7 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let mut charts = false;
     #[cfg(feature = "pptx")]
-    let mut tables = false;
+    let mut tables = Vec::new();
     #[cfg(feature = "pptx")]
     let mut lost_table = false;
     #[cfg(feature = "pptx")]
@@ -436,12 +437,20 @@ fn slides_by_layout(
             }
             #[cfg(feature = "pptx")]
             if shape.kind() == ElementKind::Table {
-                tables = true;
+                if _selected.get(tables.len()) == Some(&false) {
+                    tables.push(usize::MAX);
+                    skip(&mut skipped, &shape);
+                    continue;
+                }
+                tables.push(usize::MAX);
                 let start = out.items.len();
                 let before = out.warnings.len();
                 if tables::write(out, &shape, &path, table_count + 1, &mut lost_table)
                     .unwrap_or(false)
                 {
+                    if let Some(index) = tables.last_mut() {
+                        *index = start;
+                    }
                     table_count += 1;
                     layer.record(&shape, table_count);
                 } else {
@@ -558,12 +567,27 @@ fn slides_by_layout(
         }
     }
     #[cfg(feature = "pptx")]
-    if tables || have_pictures || !groups.is_empty() || charts {
+    if !tables.is_empty() && _selected.is_empty() {
+        let keep = history::select(out, &sizes, animations.len());
+        if keep.contains(&false) {
+            // Recompute sibling numbers after removing a table. Groups,
+            // cell paths and connector ends may all refer to later siblings.
+            let selected: Vec<_> = tables
+                .iter()
+                .map(|&index| keep.get(index).copied().unwrap_or(true))
+                .collect();
+            out.items.truncate(start.0);
+            out.warnings.truncate(start.1);
+            return slides_by_layout(out, root, format, by_type, &selected);
+        }
+    }
+    #[cfg(feature = "pptx")]
+    if !tables.is_empty() || have_pictures || !groups.is_empty() || charts {
         if out.items.len() + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
             || !history::fits(out, &sizes)
         {
-            lost_table |= tables;
+            lost_table |= !tables.is_empty();
             if charts {
                 charts = false;
                 out.warnings.push(
@@ -634,7 +658,7 @@ fn slides_by_layout(
     {
         out.items.truncate(start.0);
         out.warnings.truncate(start.1);
-        return slides_by_layout(out, root, format, false);
+        return slides_by_layout(out, root, format, false, &[]);
     }
     // Prioritize the shapes, including those on later slides. Dropping
     // only the last effects could also break a chain of relative triggers.

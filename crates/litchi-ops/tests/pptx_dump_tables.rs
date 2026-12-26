@@ -84,3 +84,70 @@ fn skipped_drawings_report_the_first_path_and_the_remaining_count() {
             && warnings[0].message().contains("and 2 more")
     );
 }
+#[test]
+fn linked_shapes_retain_the_table_on_each_commit() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("shape")
+                .prop(Key::wire("width"), "3in")
+                .prop(Key::wire("height"), "1in")
+                .prop(Key::wire("link"), "https://example.org/")
+                .prop(Key::wire("text"), "Note"),
+        )
+        .unwrap()
+        .file;
+    let make = |copies| {
+        rewrite(&file, |xml| {
+            let start = xml.find("<p:sp ").unwrap();
+            let end = xml.find("</p:sp>").unwrap() + 7;
+            let shapes = (0..copies)
+                .map(|i| xml[start..end].replace(r#"id="3""#, &format!(r#"id="{}""#, i + 3)))
+                .collect::<String>();
+            xml.replace(&xml[start..end], &shapes)
+                .replace(">a<", &format!(">{}<", "x".repeat(1 << 20)))
+        })
+    };
+    let has_table = |file: &File| {
+        file.dump()
+            .unwrap()
+            .items()
+            .iter()
+            .any(|i| i.kind.as_deref() == Some("table"))
+    };
+    assert!(has_table(&make(100)));
+    let above = make(140);
+    assert!(!has_table(&above));
+    assert!(replay(&above).get("/slide[1]/shape[140]").is_ok());
+}
+
+#[test]
+fn an_oversized_table_does_not_discard_its_neighbour() {
+    let file = deck()
+        .add(
+            SLIDE,
+            NewNode::wire("table")
+                .prop(Key::wire("data"), "keep")
+                .prop(Key::wire("name"), "Small"),
+        )
+        .unwrap()
+        .file;
+    let file = rewrite(&file, |xml| {
+        ["a", "b", "c", "d"]
+            .into_iter()
+            .fold(xml.to_owned(), |xml, v| {
+                xml.replace(&format!(">{v}<"), &format!(">{}<", "x".repeat(5 << 18)))
+            })
+    });
+    let output = replay(&file);
+    assert_eq!(
+        output
+            .get("/slide[1]/table[1]/tr[1]/tc[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("keep")
+    );
+}
