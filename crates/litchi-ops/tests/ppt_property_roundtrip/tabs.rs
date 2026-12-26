@@ -138,3 +138,20 @@ fn a_new_group_of_paragraphs_owns_its_ruler_levels_together() {
     let error = source.add(RECT, item()).unwrap_err();
     assert_eq!(error.property_wire(), Some("tabs"));
 }
+
+#[test]
+fn new_paragraphs_reject_repeated_tab_keys_before_applying_text() {
+    use litchi_ops::{Key, NewNode};
+    let empty = set(&open(SHAPES), RECT, &["text="]);
+    for second in ["720:center", "720:left"] {
+        for (a, b) in [("tabs", "TaBs"), ("TaBs", "tabs")] {
+            let item = NewNode::wire("p")
+                .prop(Key::wire(a), "720:center")
+                .prop(Key::wire("text"), "One\nTwo")
+                .prop(Key::wire(b), second);
+            let error = empty.add(RECT, item).unwrap_err();
+            assert_eq!(error.code(), Code::InvalidArgument);
+            assert_eq!(error.property_wire(), Some(b));
+        }
+    }
+}

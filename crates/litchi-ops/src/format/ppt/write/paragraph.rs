@@ -33,11 +33,14 @@ pub(super) fn add(
     bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
     let props = node.props();
     authored_charge(props, 1, limits)?;
+    // Validate the whole request before the individual style and ruler
+    // parsers can combine equivalent values.
+    let mut seen = [false; spec::PARAGRAPH_CAPABILITY_PROPS.len()];
     for (key, _) in props.iter() {
-        if !spec::PARAGRAPH_CAPABILITY_PROPS
+        let Some(i) = spec::PARAGRAPH_CAPABILITY_PROPS
             .iter()
-            .any(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
-        {
+            .position(|p| p.access.add && key.eq_ignore_ascii_case(p.name))
+        else {
             return Err(super::text::property_error(
                 key.as_str(),
                 Error::new(
@@ -45,7 +48,14 @@ pub(super) fn add(
                     "this property cannot be set on a new PPT paragraph",
                 ),
             ));
+        };
+        if seen[i] {
+            return Err(
+                Error::new(Code::InvalidArgument, "duplicate paragraph property")
+                    .with_property_wire(key.as_str()),
+            );
         }
+        seen[i] = true;
     }
     let mut fonts = NewFonts::default();
     let (rest, ruler) =
