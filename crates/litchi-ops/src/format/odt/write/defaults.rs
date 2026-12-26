@@ -192,9 +192,18 @@ impl Odt {
                             *v = "";
                         }
                     }
-                    if visible[key].is_some()
-                        && slots == [slots[0]; 3]
-                        && (group == 0 || matches!(slots[0], "bold" | "italic" | "normal"))
+                    // The scalar point display rounds to two places. Collapse
+                    // only declarations that it can reproduce exactly.
+                    if slots == [slots[0]; 3]
+                        && match visible[key] {
+                            Some(Value::Length(n)) => {
+                                n.display(crate::value::LengthStyle::Points).to_string() == slots[0]
+                            },
+                            Some(Value::Bool(_)) => {
+                                matches!(slots[0], "bold" | "italic" | "normal")
+                            },
+                            _ => false,
+                        }
                     {
                         continue;
                     }

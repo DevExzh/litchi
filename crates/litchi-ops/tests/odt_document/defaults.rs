@@ -385,6 +385,7 @@ fn replay_preserves_partial_and_distinct_script_defaults() {
         r#"fo:font-weight="bold" style:font-weight-asian="normal" style:font-weight-complex="normal" fo:font-style="italic" style:font-style-asian="normal" style:font-style-complex="normal""#,
         r#"fo:font-size="12pt" fo:font-style="normal" fo:font-weight="normal""#,
         r#"style:font-size-asian="14pt" style:font-weight-complex="bold" style:font-style-asian="italic""#,
+        r#"fo:font-size="10.12530123pt" style:font-size-asian="10.12530123pt" style:font-size-complex="10.12530123pt""#,
     ];
     for attrs in sets {
         let file = packaged_styles("", attrs);
