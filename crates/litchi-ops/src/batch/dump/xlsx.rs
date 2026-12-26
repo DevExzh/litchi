@@ -2,6 +2,45 @@
 use super::{BatchItem, ElementKind, Node, Out, Props};
 use crate::{Key, transaction::SemanticLimits};
 
+mod blocks;
+pub(super) use blocks::compact;
+
+/// External links have no relationship in the new package. Keep their
+/// cached scalar, ignoring brackets in strings and structured references.
+pub(super) fn external(out: &mut Out, sheet: usize, text: &str) -> bool {
+    if !text.contains('[') || !text.contains('!') {
+        return false;
+    }
+    for part in text.split('"').step_by(2) {
+        let mut quoted = false;
+        let mut book = false;
+        for ch in part.chars() {
+            match ch {
+                '\'' => quoted = !quoted,
+                ']' => book = true,
+                '!' if book && !quoted => {
+                    if out.external_sheet != sheet {
+                        out.skip_sheet_format(
+                            sheet,
+                            "XLSX external formulas, retaining available cached values",
+                        );
+                        out.external_sheet = sheet;
+                    }
+                    return true;
+                },
+                ',' | ';' | '(' | ')' | '+' | '-' | '*' | '/' | '&' | '=' | ' ' | '<' | '>'
+                | '^'
+                    if !quoted =>
+                {
+                    book = false
+                },
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
 #[derive(Default)]
 pub(super) struct Sheets {
     items: Vec<(usize, &'static str, BatchItem<'static>)>,

@@ -475,6 +475,12 @@ the final workbook command with settings such as `calc.mode` or `firstSheet`
 after all tabs exist. The dump can also combine repeated font assignments
 into one range command to reduce snapshot size.
 
+Large XLSX dumps can use batch `import` items with `type` set to `cells`
+and a sheet path. Each property starts with a cell address, such as
+`A1.value`, `A1.font.bold` or `B1.formula`. Keep the assignments for each
+cell together. A block replays as one edit. Formulas that need an external
+workbook replay as their cached values when available, with a warning.
+
 Check `dump.warnings()` before replay. If adding settings would exceed
 the default 10,000-item limit or the estimated snapshot budget, the dump
 can omit some or all iteration and precision settings with a warning.

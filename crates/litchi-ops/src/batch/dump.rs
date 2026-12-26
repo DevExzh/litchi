@@ -403,6 +403,8 @@ fn meta() -> BatchItem<'static> {
 }
 
 struct Out {
+    #[cfg(feature = "xlsx")]
+    external_sheet: usize,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
     #[cfg(feature = "docx")]
@@ -479,6 +481,8 @@ impl Out {
     fn new(format: FileFormat) -> Self {
         Self {
             format,
+            #[cfg(feature = "xlsx")]
+            external_sheet: 0,
             #[cfg(feature = "docx")]
             docx_tables: docx::Tables::default(),
             #[cfg(feature = "docx")]
@@ -2237,6 +2241,7 @@ fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> 
             out.warnings.push(warning);
         }
         out.set("/", settings);
+        xlsx::compact(out);
         bars.emit(out);
         tables.emit(out);
         extras.finish(out, sheets);
@@ -2539,6 +2544,9 @@ fn cell_content(cell: &Node<'_>) -> Result<(Option<String>, Option<String>)> {
 fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Result<()> {
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
     let (kind, formula, mut props) = cell_properties(out, cell, &path)?;
+    #[cfg(feature = "xlsx")]
+    let formula =
+        formula.filter(|text| out.format != FileFormat::Xlsx || !xlsx::external(out, sheet, text));
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)

@@ -7,6 +7,7 @@ use litchi_sheet::Cell;
 use std::ops::Range;
 
 mod budget;
+mod cells;
 
 type Item = BatchItem<'static>;
 

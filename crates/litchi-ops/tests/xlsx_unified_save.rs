@@ -851,3 +851,6 @@ mod layout;
 
 #[path = "xlsx_unified_save/sheets.rs"]
 mod sheets;
+
+#[path = "xlsx_unified_save/rules.rs"]
+mod rules;

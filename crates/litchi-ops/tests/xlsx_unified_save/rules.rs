@@ -1,0 +1,150 @@
+use super::*;
+use litchi_ops::{BatchMode, batch};
+
+#[test]
+fn external_workbooks_need_their_cache_but_local_references_stay_formulas() {
+    let xml = format!(
+        r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1">
+        <c r="A1" t="str"><f>[1]Sheet1!A1</f><v>Andy</v></c>
+        <c r="B1"><f>'[book.xlsx]Sheet 2'!A2</f><v>42</v></c>
+        <c r="C1"><f>IF(A1="[1]Sheet!A1",1,0)</f><v>0</v></c>
+        <c r="D1"><f>SUM(Table1[Amount])+Sheet1!B1</f></c>
+        </row></sheetData></worksheet>"#
+    );
+    let file = open_bytes_owner(package_with(false, &xml), false);
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Xlsx)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    let sheet = String::from_utf8(member(
+        &replay.file().to_bytes().unwrap(),
+        "xl/worksheets/sheet1.xml",
+    ))
+    .unwrap();
+    assert!(
+        sheet.contains("Andy") && sheet.contains("<v>42</v>"),
+        "{sheet}"
+    );
+    assert!(sheet.contains("[1]Sheet!A1") && sheet.contains("Table1[Amount]"));
+    assert_eq!(
+        dump.warnings()
+            .iter()
+            .filter(|w| w.message().contains("external"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn cells_replay_past_the_default_command_limit() {
+    let mut xml = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for i in 1..=10001 {
+        xml.push_str(&format!(r#"<row r="{i}"><c r="A{i}"><v>{i}</v></c></row>"#));
+    }
+    xml.push_str("</sheetData></worksheet>");
+    let file = open_bytes_owner(package_with(false, &xml), false);
+    let dump = file.dump().unwrap();
+    let items = serde_json::to_vec(&dump).unwrap();
+    let commands = batch::from_bytes(&items, &Default::default()).unwrap();
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let replay = blank.batch(&commands, BatchMode::Atomic).unwrap();
+    let sheet = String::from_utf8(member(
+        &replay.file().to_bytes().unwrap(),
+        "xl/worksheets/sheet1.xml",
+    ))
+    .unwrap();
+    assert!(sheet.contains("<v>10001</v>"));
+}
+
+#[test]
+fn block_limits_warnings_and_undo_are_per_item() {
+    use litchi_ops::{BatchItem, EditOptions, Props, transaction::SemanticLimits};
+    let blank = create(FileFormat::Xlsx).unwrap();
+    let make = |pairs: Vec<(&'static str, &'static str)>| {
+        let mut item = BatchItem::new("import");
+        item.path = Some("/sheet[1]".into());
+        item.kind = Some("cells".into());
+        item.props = Some(Props::from_wire(pairs));
+        item
+    };
+    let a = make(vec![
+        ("A1.value", "first"),
+        ("A1.font.bold", "true"),
+        ("B1.formula", "LEN(A1)"),
+    ]);
+    let b = make(vec![("A1.value", "second"), ("A1.font.bold", "false")]);
+    let before = blank.apply(&a).unwrap().into_file();
+    assert_eq!(
+        before.apply(&a).unwrap().file().to_bytes().unwrap(),
+        before.to_bytes().unwrap()
+    );
+    let commit = before.batch([&b, &a], BatchMode::Atomic).unwrap();
+    assert_eq!(
+        commit
+            .file()
+            .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "first"
+    );
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        before.to_bytes().unwrap()
+    );
+    for bad in [
+        make(vec![("A1.value", "x"), ("A1.VALUE", "y")]),
+        make(vec![("A1.value", "x"), ("A1.formula", "1")]),
+        make(vec![("A1.value", "x"), ("B1.font.size", "garbage")]),
+        make(vec![("A1.value", "x"), ("A0.value", "y")]),
+    ] {
+        let err = blank.batch([&a, &bad], BatchMode::Atomic).unwrap_err();
+        assert_eq!(err.item(), Some(1));
+    }
+    let small = SemanticLimits::builder()
+        .max_expanded_targets(1)
+        .unwrap()
+        .build()
+        .unwrap();
+    let err = blank
+        .batch_with_options(
+            [&a],
+            BatchMode::Atomic,
+            EditOptions::new().semantic_limits(small),
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Code::LimitExceeded);
+    for pairs in [
+        vec![("A1.value", "x"), ("B1.UnknownKey", "y")],
+        vec![("B1.UnknownKey", "y"), ("A1.value", "x")],
+    ] {
+        let item = make(pairs);
+        let options = batch::Options::default().unsupported(batch::Unsupported::Warn);
+        let single = blank.apply_with(&item, &options).unwrap();
+        assert_eq!(
+            single.value().warnings[0].property_wire(),
+            Some("B1.UnknownKey")
+        );
+        assert!(single.value().changed);
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let commit = blank.batch_with([&item], &options.mode(mode)).unwrap();
+            let batch::ItemResult::Applied(result) = &commit.value()[0] else {
+                panic!("expected a partial import")
+            };
+            assert_eq!(result.warnings[0].property_wire(), Some("B1.UnknownKey"));
+            assert_eq!(
+                commit.file().to_bytes().unwrap(),
+                single.file().to_bytes().unwrap()
+            );
+        }
+    }
+}
