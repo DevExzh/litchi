@@ -705,3 +705,17 @@ fn a_partial_field_sort_has_no_table_wide_direction() {
         Some("Region:desc")
     );
 }
+
+#[test]
+fn a_partial_sort_is_not_an_equal_write() {
+    let file = fixture("ooxml/xlsx/Pivot1_Row.xlsx");
+    let path = "/Sheet2/pivottable[1]";
+    let e = file
+        .set(path, props! {Key::wire("SoRT")=>"locale-desc"})
+        .err()
+        .unwrap();
+    assert_eq!(
+        (e.code(), e.property_wire()),
+        (Code::UnsupportedProperty, Some("SoRT"))
+    );
+}

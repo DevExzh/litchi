@@ -65,19 +65,25 @@ impl Package {
         let book = self.workbook_ref();
         let before = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
-        let mut selection = report.selection.clone();
-        if let Some(order) = request.selection.order {
-            selection.order = (order != crate::pivot::Order::Manual).then_some(order);
-        }
-        if request.selection.top_n.is_some() || request.selection.clear_top {
-            selection.top_n = request.selection.top_n;
-        }
-        if let Some(filter) = &request.selection.label_filter
-            && selection.label_filter.as_ref() != Some(filter)
-        {
-            selection.saved = None;
-            selection.label_filter = (!filter.is_empty()).then(|| filter.clone());
-        }
+        // A field's sort direction describes the whole request only when
+        // every targeted field is ordered the same way.
+        let requested = &request.selection;
+        let current = &report.selection;
+        let same_order = requested.order.is_none_or(|order| {
+            report.uniform_sort() && order == current.order.unwrap_or_default()
+        });
+        let same_top = if requested.clear_top {
+            current.top_n.is_none()
+        } else {
+            requested.top_n.is_none() || requested.top_n == current.top_n
+        };
+        let same_filter = requested.label_filter.as_deref().is_none_or(|text| {
+            if text.is_empty() {
+                current.saved.is_none()
+            } else {
+                current.label_filter.as_deref() == Some(text)
+            }
+        });
         let labels_changed = request
             .settings
             .repeat_labels
@@ -92,7 +98,9 @@ impl Package {
                 .settings
                 .merge_labels
                 .is_none_or(|value| value == report.settings.merge_labels.unwrap_or(false))
-            && selection == report.selection
+            && same_order
+            && same_top
+            && same_filter
             && request.source.is_empty()
             && request.position.is_none_or(|at| at == before.start())
             && same(request, &report);
@@ -111,6 +119,23 @@ impl Package {
         // Named sources can be rebuilt directly, but the refresh-only
         // settings path requires an explicit worksheet range.
         let refresh = settings_only && report.table.source_name.is_none();
+        let mut selection = report.selection;
+        if !same_order {
+            selection.order = requested
+                .order
+                .filter(|o| *o != crate::pivot::Order::Manual);
+        }
+        if !same_top {
+            selection.top_n = requested.top_n;
+        }
+        if !same_filter {
+            selection.saved = None;
+            selection.label_filter = requested
+                .label_filter
+                .as_ref()
+                .filter(|v| !v.is_empty())
+                .cloned();
+        }
         apply(&mut stage, sheet, index, &settings, refresh)?;
         let pivot = Existing::read(&stage, book, sheet, index)?;
         let report = present(&stage)?;
