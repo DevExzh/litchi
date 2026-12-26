@@ -125,10 +125,11 @@ impl<'a> Node<'a> {
             .find_map(|(ns, local)| self.child_element_text(ns, local))
     }
 
-    /// Whether a comment is marked as resolved.
+    /// Whether a comment is marked as resolved. Prefer Writer's
+    /// `loext:resolved` if the two spellings disagree.
     #[must_use]
     pub fn resolved(self) -> bool {
-        [Ns::Office, Ns::Loext]
+        [Ns::Loext, Ns::Office]
             .into_iter()
             .find_map(|ns| self.raw_attribute(ns, "resolved"))
             .is_some_and(|v| matches!(v.as_ref(), "true" | "1"))
@@ -137,8 +138,8 @@ impl<'a> Node<'a> {
     /// The native name of the comment that this one answers.
     #[must_use]
     pub fn answered_comment(self) -> Option<std::borrow::Cow<'a, str>> {
-        self.raw_attribute(Ns::Office, "parent-name")
-            .or_else(|| self.raw_attribute(Ns::Loext, "parent-name"))
+        self.raw_attribute(Ns::Loext, "parent-name")
+            .or_else(|| self.raw_attribute(Ns::Office, "parent-name"))
     }
 
     /// Whether all native spellings agree with the new state and initials.
@@ -171,11 +172,7 @@ impl<'a> Node<'a> {
 }
 
 impl BodyEdits {
-    pub(super) fn render_comment(
-        &mut self,
-        body: Body<'_>,
-        new: &NewComment,
-    ) -> Result<(String, String)> {
+    fn render_comment(&mut self, body: Body<'_>, new: &NewComment) -> Result<(String, String)> {
         let prefixes = body.prefixes();
         xml::check_text(&new.text, "comment text")?;
         new.fields.validate()?;
@@ -440,7 +437,7 @@ pub(super) fn splices(
         return Ok(());
     }
     let base = target.content_range().start;
-    let mut changes = header(target, update, false)?;
+    let changes = header(target, update, false)?;
     if update.done.is_some() {
         // A field inserted right behind the start tag touches its splice.
         out.push(Splice {
@@ -449,12 +446,33 @@ pub(super) fn splices(
             start_tag: true,
         });
     }
-    for (range, bytes) in changes.drain(..) {
+    for (range, bytes) in changes {
         out.push(Splice {
             range: base + range.start..base + range.end,
             bytes,
             start_tag: false,
         });
     }
+    Ok(())
+}
+
+/// A plain unnamed point annotation for the original low-level insertion.
+pub(super) fn render(
+    out: &mut String,
+    prefixes: &Prefixes,
+    text: &str,
+    author: Option<&str>,
+) -> Result<()> {
+    xml::check_text(text, "comment text")?;
+    prefixes.tag(out, "<", Ns::Office, "annotation", ">");
+    if let Some(author) = author {
+        xml::check_text(author, "comment author")?;
+        super::require_bound(prefixes, Ns::Dc)?;
+        prefixes.tag(out, "<", Ns::Dc, "creator", ">");
+        xml::escape_into(out, author);
+        prefixes.tag(out, "</", Ns::Dc, "creator", ">");
+    }
+    render_paragraph(out, prefixes, None, text);
+    prefixes.tag(out, "</", Ns::Office, "annotation", ">");
     Ok(())
 }

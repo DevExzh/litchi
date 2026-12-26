@@ -824,6 +824,10 @@ fn writer_fields_and_named_end_survive_edits() {
         r#"<text:p>A<office:annotation xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" office:name="x" loext:resolved="true" office:resolved="false"><loext:sender-initials loext:keep="yes">A</loext:sender-initials><text:p>note</text:p></office:annotation>B</text:p><text:p><!-- <office:annotation-end office:name="x"/> -->C<office:annotation-end office:name="x"></office:annotation-end>D</text:p>"#,
     );
     let path = "/body/p[1]/comment[1]";
+    check(&file, path, &[("done", "true")]);
+    let synced = apply(&file, &[set(path, &[("resolved", "true")])]);
+    let xml = String::from_utf8(synced.to_bytes().unwrap()).unwrap();
+    assert!(xml.contains(r#"office:resolved="true""#));
     check(
         &file,
         path,
@@ -947,4 +951,28 @@ fn comment_range_follows_a_flattened_list() {
         &[("endParagraph", "3"), ("runEnd", "1")],
     );
     assert_eq!(text(&copy, "/body/p[3]"), "CD");
+}
+
+#[test]
+fn writer_names_keep_their_reply_ids_when_an_earlier_comment_is_removed() {
+    let file = document(
+        "",
+        r#"<text:p><office:annotation office:name="earlier"/><office:annotation office:name="Writer name"><text:p>note</text:p></office:annotation></text:p>"#,
+    );
+    let id = prop(&file, "/body/p[1]/comment[2]", "id").unwrap();
+    let file = file.remove("/body/p[1]/comment[1]").unwrap();
+    let file = apply(
+        &file,
+        &[add(
+            "/body/p[1]",
+            "comment",
+            &[("parentId", &id), ("text", "reply")],
+        )],
+    );
+    check(&file, "/body/p[1]/comment[2]", &[("parentId", &id)]);
+    assert!(
+        String::from_utf8(file.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"loext:parent-name="Writer name""#)
+    );
 }

@@ -7,11 +7,18 @@ use std::ops::Range;
 pub(in crate::body) struct Index {
     names: Vec<(Box<str>, u32)>,
     ends: Vec<(Box<str>, u32)>,
-    ids: Vec<(u32, u32)>,
+    ids: std::collections::HashMap<u32, u32>,
     nodes: Vec<(u32, u32)>,
     paragraphs: Vec<u32>,
     runs: Vec<(u32, u32)>,
     next: u32,
+}
+
+fn numeric(name: &str) -> Option<u32> {
+    if name.starts_with('+') || name.len() > 1 && name.starts_with('0') {
+        return None;
+    }
+    name.parse().ok()
 }
 
 fn find(pairs: &[(u32, u32)], key: u32) -> Option<u32> {
@@ -29,10 +36,8 @@ impl Index {
                     let name = node.raw_attribute(Ns::Office, "name").unwrap_or_default();
                     // Writer uses arbitrary names. Reserve numeric names first
                     // so inserting a reply never renumbers an existing thread.
-                    if let Ok(number) = name.parse::<u32>()
-                        && name == number.to_string()
-                    {
-                        index.ids.push((number, id));
+                    if let Some(number) = numeric(&name) {
+                        index.ids.entry(number).or_insert(id);
                     }
                     index.names.push((name.into_owned().into_boxed_str(), id));
                 },
@@ -50,27 +55,32 @@ impl Index {
             }
         }
         index.runs.sort_unstable();
-        index.ids.sort_unstable();
-        let numeric = index.ids.len();
         let mut next = 1;
         for (name, node) in &mut index.names {
-            let id = if let Ok(id) = name.parse()
-                && find(&index.ids[..numeric], id) == Some(*node)
-            {
-                id
-            } else {
-                while find(&index.ids[..numeric], next).is_some() {
-                    next += 1;
-                }
-                let number = next;
-                next += 1;
-                index.ids.push((number, *node));
-                number
+            // A non-numeric name should keep its ID across unrelated edits.
+            // Use the high half for named comments, with a free ID on
+            // collision. The original name remains the reply target in XML.
+            let candidate = numeric(name).or_else(|| {
+                (!name.is_empty()).then(|| {
+                    // FNV-1a on the UTF-8 bytes, independent of the host.
+                    name.bytes().fold(0x811c9dc5_u32, |h, b| {
+                        (h ^ u32::from(b)).wrapping_mul(0x01000193)
+                    }) | (1 << 31)
+                })
+            });
+            let id = match candidate {
+                Some(number) if *index.ids.entry(number).or_insert(*node) == *node => number,
+                _ => {
+                    while index.ids.contains_key(&next) {
+                        next += 1;
+                    }
+                    index.ids.insert(next, *node);
+                    next
+                },
             };
             index.nodes.push((*node, id));
             *node = id;
         }
-        index.ids.sort_unstable();
         index.next = index.free(next);
         sort_names(&mut index.names);
         for (i, (_, range)) in body.tree().comment_ends.iter().enumerate() {
@@ -86,7 +96,7 @@ impl Index {
     }
 
     pub(super) fn free(&self, mut next: u32) -> u32 {
-        while find(&self.ids, next).is_some() {
+        while self.ids.contains_key(&next) {
             next += 1;
         }
         next
@@ -106,7 +116,7 @@ impl<'a> Body<'a> {
     /// The source comment with this identifier.
     #[must_use]
     pub fn comment(self, id: u32) -> Option<Node<'a>> {
-        self.node(NodeId(find(&self.comments().ids, id)?))
+        self.node(NodeId(*self.comments().ids.get(&id)?))
     }
 
     pub(super) fn next_comment(self) -> u32 {

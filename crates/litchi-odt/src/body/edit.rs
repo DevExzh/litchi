@@ -1151,14 +1151,7 @@ impl BodyEdits {
                 self.render_note(&mut out, body, *endnote, text, Some(properties))?;
             },
             NewNode::Annotation { text, author } => {
-                let mut comment = comment::NewComment {
-                    text: text.clone(),
-                    ..Default::default()
-                };
-                comment.fields.author.clone_from(author);
-                return self
-                    .render_comment(body, &comment)
-                    .map(|(markup, _)| markup);
+                comment::render(&mut out, prefixes, text, author.as_deref())?;
             },
             NewNode::Comment(_) => {
                 return Err(invalid("an ODT comment is placed by its own insertion"));
