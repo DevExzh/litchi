@@ -44,7 +44,7 @@ pub mod worksheet;
 
 pub use drawing_transfer::DrawingTransferRefusal;
 pub use format::{BorderLine, Format, validate_number_format};
-pub(crate) use format::{column_number_format, rename_theme_fonts};
+pub(crate) use format::{ThemeFonts, column_number_format, rename_theme_fonts};
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Patch, Scalar};
 pub use worksheet::{
     CellError, CellFormula, Change, LimitKind, Limits, Number, Reference, Snapshot, StoredCell,

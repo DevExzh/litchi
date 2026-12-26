@@ -236,8 +236,27 @@ impl Format {
     }
 }
 
-/// The workbook package of a style edit, which has the theme, and its limits.
-type Base<'a> = (&'a litchi_opc::OpcPackage, crate::raw::Limits);
+/// The typefaces of the workbook theme, read when an edit first needs them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ThemeFonts(std::sync::OnceLock<[Option<String>; 4]>);
+
+impl ThemeFonts {
+    fn get(&self, package: &litchi_opc::OpcPackage) -> Result<&[Option<String>; 4]> {
+        if let Some(fonts) = self.0.get() {
+            return Ok(fonts);
+        }
+        let fonts = crate::theme::direct::fields(package)?.fonts;
+        Ok(self.0.get_or_init(|| fonts))
+    }
+}
+
+/// The workbook package of a style edit, which has the theme, its limits and
+/// the theme fonts that the edit has read.
+type Base<'a> = (
+    &'a litchi_opc::OpcPackage,
+    crate::raw::Limits,
+    &'a ThemeFonts,
+);
 
 /// `BrtXF` field offsets (MS-XLSB 2.4.812).
 const XF_LEN: usize = 16;
@@ -446,8 +465,8 @@ fn hidden_by_theme(name: &str, scheme: u8, base: Base<'_>) -> Result<bool> {
     if !name.is_ascii() {
         return Ok(false);
     }
-    let theme = crate::theme::direct::fields(base.0)?;
-    let [latin, east_asian] = [&theme.fonts[first], &theme.fonts[first + 1]];
+    let fonts = base.2.get(base.0)?;
+    let [latin, east_asian] = [&fonts[first], &fonts[first + 1]];
     Ok(latin.as_deref().is_some_and(|latin| latin != name) && east_asian.as_deref() != Some(name))
 }
 

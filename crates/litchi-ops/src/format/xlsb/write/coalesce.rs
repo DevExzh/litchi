@@ -59,7 +59,7 @@ impl Plan {
         match &self.action {
             Action::Set(value) => edit
                 .set_scalar(self.target.reference, value.clone())
-                .map_err(native_error),
+                .map_err(super::value_error),
             Action::Remove => edit.remove(self.target.reference).map_err(native_error),
             Action::Format { targets, format } => {
                 let mut changed = false;

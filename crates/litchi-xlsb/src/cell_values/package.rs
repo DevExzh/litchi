@@ -134,6 +134,7 @@ pub struct Edit {
     calculation_chain_present: Option<bool>,
     /// The styles part with the formats staged by [`Self::set_format`].
     styles: Option<StylesDraft>,
+    theme_fonts: super::ThemeFonts,
 }
 
 /// The working styles stream of an edit and the XF each staged format
@@ -189,7 +190,7 @@ impl StylesDraft {
         &mut self,
         old: u32,
         format: &super::Format,
-        base: (&OpcPackage, crate::raw::Limits),
+        base: (&OpcPackage, crate::raw::Limits, &super::ThemeFonts),
     ) -> Result<u32> {
         let slot = match self
             .restyled
@@ -241,6 +242,7 @@ impl Edit {
             shared_strings: None,
             calculation_chain_present: None,
             styles: None,
+            theme_fonts: super::ThemeFonts::default(),
         }
     }
 
@@ -531,7 +533,11 @@ impl Edit {
         let new = styles.restyle(
             old,
             format,
-            (self.base.opc_package(), self.base.raw_limits_value()),
+            (
+                self.base.opc_package(),
+                self.base.raw_limits_value(),
+                &self.theme_fonts,
+            ),
         )?;
         if new == old {
             return Ok(false);

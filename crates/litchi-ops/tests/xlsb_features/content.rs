@@ -346,3 +346,18 @@ fn a_date_takes_its_serial_number_as_text() {
     assert_eq!(prop(&file, A1, "type").as_deref(), Some("Number"));
     assert_eq!(text(&file, A1), "45000");
 }
+
+#[test]
+fn a_refused_text_change_names_the_phonetic_text() {
+    let bytes = include_bytes!("../../../../test-data/ooxml/xlsb/51519.xlsb");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let runs = || props! {Key::wire("runs") => r#"[{"text":"a"},{"text":"b","bold":true}]"#};
+    let path = "/sheet[1]/B2";
+    let error = file.set(path, runs()).unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.property_wire(), Some("runs"));
+    assert!(error.message().contains("phonetic text"), "{error}");
+    // A plain value removes the phonetic text.
+    let plain = file.set(path, props! {Key::wire("value") => "a"}).unwrap();
+    assert_eq!(text(&plain.set(path, runs()).unwrap(), path), "ab");
+}

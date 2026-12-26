@@ -113,7 +113,7 @@ impl Edit {
                 base,
                 font,
                 change,
-                (self.base.opc_package(), limits),
+                (self.base.opc_package(), limits, &self.theme_fonts),
             )?;
             same = same
                 && replaced.is_some_and(|(old, _)| old == text)
@@ -209,8 +209,12 @@ impl Edit {
             None => format::cell_font(&styles.bytes, style, limits)?,
         };
         let mut bytes = styles.bytes.clone();
-        let font_id =
-            format::restyle_font(&mut bytes, old, format, (self.base.opc_package(), limits))?;
+        let font_id = format::restyle_font(
+            &mut bytes,
+            old,
+            format,
+            (self.base.opc_package(), limits, &self.theme_fonts),
+        )?;
         if usize::from(font_id) == old {
             return Ok(false);
         }

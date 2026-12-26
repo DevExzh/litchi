@@ -1534,7 +1534,7 @@ fn apply_cell_assignments(
         format(edit)?;
     }
     if let Some(value) = value {
-        edit.set_scalar(reference, value).map_err(native_error)?;
+        edit.set_scalar(reference, value).map_err(value_error)?;
     }
     if let Some(formula) = assignments.formula.as_deref() {
         edit.set_formula_text(reference, formula)
@@ -2233,6 +2233,24 @@ fn allocation(resource: &'static str) -> Error {
 #[cold]
 pub(super) fn native_error(error: litchi_xlsb::package::PackageError) -> Error {
     Error::from(error).with_format(FileFormat::Xlsb)
+}
+
+/// The error of a cell value. Rich text names the reason of a refusal.
+pub(super) fn value_error(error: litchi_xlsb::package::PackageError) -> Error {
+    match &error {
+        litchi_xlsb::package::PackageError::Refused(refusal)
+            if refusal.operation() == "set_runs" =>
+        {
+            Error::new(
+                Code::UnsupportedCapability,
+                "the cell has phonetic text, which fits only its present text",
+            )
+            .with_format(FileFormat::Xlsb)
+            .with_property_wire("runs")
+            .with_suggestion("set `value` first, which removes the phonetic text")
+        },
+        _ => native_error(error),
+    }
 }
 
 fn rename_error(error: litchi_xlsb::package::PackageError) -> Error {
