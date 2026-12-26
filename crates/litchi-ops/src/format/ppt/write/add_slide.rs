@@ -156,7 +156,7 @@ impl Slide {
 }
 
 fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
-    use litchi_ppt::{TransitionDirection as Direction, TransitionSpeed as Speed};
+    use litchi_ppt::{TransitionDirection as Direction, TransitionSpeed as Speed, TransitionType};
     let refusal = || {
         if crate::format::slide_transition::recognised(value) {
             Error::new(
@@ -201,9 +201,16 @@ fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
             _ => return Err(refusal()),
         };
     }
-    if tokens.through_black {
-        // Binary fade already passes through black.
-        direction = Direction::None;
+    if tokens.number.is_none() && tokens.directions.is_empty() {
+        direction = match kind {
+            TransitionType::Wheel if name != "clock" => Direction::Spokes4,
+            TransitionType::Blinds => Direction::Horizontal,
+            TransitionType::Strips => Direction::RightDown,
+            TransitionType::Uncover => Direction::FromRight,
+            // PowerPoint saves binary Fade as p:fade with thruBlk set.
+            TransitionType::Fade if tokens.through_black => Direction::None,
+            _ => direction,
+        };
     }
     if name == "split" && !tokens.directions.is_empty() {
         let (mut vertical, mut outward) = (false, false);
@@ -224,10 +231,11 @@ fn transition(value: &str) -> Result<Option<edit::SlideTransitionVisual>> {
         };
     } else if let [dir] = tokens.directions.as_slice() {
         direction = match dir.to_ascii_lowercase().as_str() {
-            "left" | "l" => Direction::FromRight,
-            "right" | "r" => Direction::FromLeft,
-            "up" | "u" => Direction::FromBottom,
-            "down" | "d" => Direction::FromTop,
+            // MS-PPT SlideShowSlideInfoAtom names the direction of travel.
+            "left" | "l" => Direction::FromLeft,
+            "right" | "r" => Direction::FromRight,
+            "up" | "u" => Direction::FromTop,
+            "down" | "d" => Direction::FromBottom,
             "lu" | "leftup" | "upleft" => Direction::LeftUp,
             "ru" | "rightup" | "upright" => Direction::RightUp,
             "ld" | "leftdown" | "downleft" => Direction::LeftDown,
