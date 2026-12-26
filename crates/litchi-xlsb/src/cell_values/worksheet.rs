@@ -375,6 +375,21 @@ impl CellError {
         }
     }
 
+    /// The text Excel shows for the error.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Null => "#NULL!",
+            Self::DivisionByZero => "#DIV/0!",
+            Self::Value => "#VALUE!",
+            Self::Reference => "#REF!",
+            Self::Name => "#NAME?",
+            Self::Number => "#NUM!",
+            Self::NotAvailable => "#N/A",
+            Self::GettingData => "#GETTING_DATA",
+        }
+    }
+
     /// Encode the normative one-byte `BErr` value.
     #[must_use]
     pub const fn code(self) -> u8 {

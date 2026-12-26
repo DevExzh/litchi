@@ -204,6 +204,203 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "theme.color.accent1": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent2": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent3": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent4": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent5": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.accent6": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.hlink": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.folHlink": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme with direct RGB colours. Changing a slot affects all references to it, including cell styles, charts, drawings and &K header and footer colours. The references themselves stay unchanged.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk1": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.dk2": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt1": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.color.lt2": {
+          "type": "color",
+          "description": "Requires an existing, uniquely owned theme. Reads direct RGB or a system colour's stored RGB. Changing a system colour replaces it with fixed RGB for all references.",
+          "colorContext": "drawing",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.latin": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.major.eastAsia": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.latin": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.font.minor.eastAsia": {
+          "type": "string",
+          "constraint": {
+            "maxChars": 256
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "theme.name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.colorScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.fontScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "theme.formatScheme": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "workbook.filterPrivacy": {
+          "type": "bool",
+          "aliases": [
+            "filterprivacy"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.showObjects": {
+          "type": "enum",
+          "aliases": [
+            "showobjects"
+          ],
+          "values": [
+            "all",
+            "placeholders",
+            "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockStructure": {
+          "type": "bool",
+          "aliases": [
+            "lockstructure"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "workbook.lockWindows": {
+          "type": "bool",
+          "aliases": [
+            "lockwindows"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         }
       }
     },
@@ -553,6 +750,19 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "password": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "merge": {
+          "type": "scalar",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -601,8 +811,8 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "formula": {
@@ -974,8 +1184,9 @@
         },
         "merge": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "mergeAnchor": {
@@ -1242,6 +1453,12 @@
             "border.color"
           ],
           "colorContext": "spreadsheet",
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "runs": {
+          "type": "string",
           "add": true,
           "set": true,
           "get": false
@@ -1826,6 +2043,33 @@
           "set": true,
           "get": false
         },
+        "type": {
+          "type": "enum",
+          "values": [
+            "string",
+            "number",
+            "boolean",
+            "date",
+            "error",
+            "richtext"
+          ],
+          "valueAliases": {
+            "bool": "boolean",
+            "err": "error",
+            "num": "number",
+            "rich": "richtext",
+            "str": "string"
+          },
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "runs": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
         "merge": {
           "type": "bool",
           "clearable": true,
@@ -2173,26 +2417,39 @@
       "properties": {
         "name": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": true
         },
         "ref": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": true,
           "get": true
         },
         "scope": {
           "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
           "add": true,
           "set": false,
           "get": true
         },
         "comment": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "constraint": {
+            "maxChars": 255
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "hidden": {
@@ -2200,13 +2457,12 @@
           "add": false,
           "set": false,
           "get": true
-        }
-      },
-      "propertyGaps": {
+        },
         "volatile": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet"
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -4525,6 +4781,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "showDropDown": {
+          "type": "bool",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -4787,48 +5049,28 @@
         "negativeColor": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
-          "set": false,
-          "get": true,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLSB Office 2010 conditional-format extensions",
-            "reason": "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "axisColor": {
           "type": "color",
           "colorContext": "spreadsheet",
-          "add": false,
-          "set": false,
-          "get": true,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLSB Office 2010 conditional-format extensions",
-            "reason": "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "axisPosition": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": true,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLSB Office 2010 conditional-format extensions",
-            "reason": "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         },
         "direction": {
           "type": "string",
-          "add": false,
-          "set": false,
-          "get": true,
-          "writeGap": {
-            "code": "unsupported_property",
-            "followUp": "XLSB Office 2010 conditional-format extensions",
-            "reason": "the XLSB editor authors classic conditional-format records; data-bar negative and axis styling live in BrtBeginCFRule14 future records, which are not authored yet"
-          }
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

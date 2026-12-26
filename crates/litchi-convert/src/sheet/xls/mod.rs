@@ -4,7 +4,7 @@ pub(super) mod pivots;
 pub(crate) mod read;
 pub(crate) mod write;
 
-mod visual;
+pub(super) mod visual;
 
 pub(super) mod binary;
 pub(super) mod binary_styles;
