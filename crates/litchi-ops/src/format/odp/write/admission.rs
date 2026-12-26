@@ -774,7 +774,7 @@ fn check_inline(node: &Node<'_>, key: &str) -> Result<()> {
             .story(at)
             .and_then(|s| s.paragraphs().get(*p))
             .and_then(|p| p.runs().get(*r))
-        && item.kind() == litchi_odp::scene::RunKind::Link
+        && (item.kind() == litchi_odp::scene::RunKind::Link || key.eq_ignore_ascii_case("text"))
         && !item.accepts_link_edit()
     {
         return Err(super::protected_link(key));

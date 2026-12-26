@@ -194,6 +194,7 @@ impl<'a> Planner<'a> {
             writer.emit(
                 &mut out,
                 body,
+                text,
                 replacement.as_ref().map(|e| e.markup.as_str()),
             )?;
             if let Some(outer) = outer {
@@ -267,13 +268,28 @@ impl Pieces {
             styles: Default::default(),
         }
     }
-    fn text(&mut self, out: &mut String, text: &str) {
+    fn text(&mut self, out: &mut String, text: &str) -> Result<()> {
+        // Every control can require another copy of a long URL.
+        if out.len() + self.open.len() + text.len() + self.close.len()
+            > litchi_odf_common::package::MAX_CONTENT_REPLACEMENT_BYTES
+        {
+            return Err(super::invalid(
+                "linked text exceeds the ODP content size limit",
+            ));
+        }
         out.push_str(if self.first { &self.open } else { &self.more });
         self.first = false;
         out.push_str(text);
         out.push_str(&self.close);
+        Ok(())
     }
-    fn emit(&mut self, out: &mut String, body: &str, mut new_text: Option<&str>) -> Result<()> {
+    fn emit(
+        &mut self,
+        out: &mut String,
+        body: &str,
+        prefix: &str,
+        mut new_text: Option<&str>,
+    ) -> Result<()> {
         let replacing = new_text.is_some();
         let mut reader = Reader::from_str(body);
         let mut cursor = 0;
@@ -287,9 +303,18 @@ impl Pieces {
             }
             if start > cursor {
                 if let Some(value) = new_text.take() {
-                    self.emit(out, value, None)?;
+                    self.emit(out, value, prefix, None)?;
                 } else if !replacing {
-                    self.text(out, &body[cursor..start]);
+                    let chunk = &body[cursor..start];
+                    if chunk.trim().is_empty() {
+                        // Literal inter-element whitespace collapses to a
+                        // single space. Impress ignores an all-space link.
+                        if !self.first && start < body.len() {
+                            out.push_str(&format!("<{prefix}:s/>"));
+                        }
+                    } else {
+                        self.text(out, chunk)?;
+                    }
                 }
             }
             cursor = reader.buffer_position() as usize;
@@ -321,14 +346,14 @@ impl Pieces {
                         || (replacing && e.local_name().as_ref() != b"span") => {},
                 Event::CData(_) if replacing => {},
                 Event::Eof => break,
-                Event::CData(_) => self.text(out, &body[start..cursor]),
+                Event::CData(_) => self.text(out, &body[start..cursor])?,
                 _ => out.push_str(&body[start..cursor]),
             }
         }
         if let Some(value) = new_text {
-            self.emit(out, value, None)?;
+            self.emit(out, value, prefix, None)?;
         } else if self.first {
-            self.text(out, "");
+            self.text(out, "")?;
         }
         Ok(())
     }
@@ -339,5 +364,10 @@ pub(crate) fn linked_text(out: &mut String, text: &str, href: &str) -> Result<()
         r#"<text:a xlink:type="simple" xlink:href="{}">"#,
         escape_attribute(href)
     );
-    Pieces::new(&StartTag::parse(&raw)?, &[], true).emit(out, &encode("text", text)?.markup, None)
+    Pieces::new(&StartTag::parse(&raw)?, &[], true).emit(
+        out,
+        &encode("text", text)?.markup,
+        "text",
+        None,
+    )
 }

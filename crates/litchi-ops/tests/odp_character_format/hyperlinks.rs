@@ -342,3 +342,46 @@ fn a_foreign_style_on_a_promoted_span_keeps_its_binding() {
     assert!(xml.contains(r#"z:style-name="foreign""#));
     assert_eq!(prop(&changed, FIRST, "italic").as_deref(), Some("true"));
 }
+
+#[test]
+fn whitespace_between_spans_is_not_a_whitespace_only_link() {
+    for body in [
+        "<text:span>Read docs</text:span> ",
+        "<text:span>Read</text:span> <text:span>docs</text:span>",
+    ] {
+        let f = deck(&format!(r#"<text:a xlink:href="{URL}">{body}</text:a>"#));
+        visible(
+            &f.set(FIRST, props! {Key::wire("italic")=>true}).unwrap(),
+            "Read docs",
+            URL,
+        );
+        visible(
+            &f.set(LINK, props! {Key::wire("url")=>TARGET}).unwrap(),
+            "Read docs",
+            TARGET,
+        );
+        let unlinked = f.remove(LINK).unwrap();
+        assert_eq!(
+            unlinked
+                .get(FIRST)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("Read docs")
+        );
+    }
+}
+
+#[test]
+fn replacement_of_a_mixed_link_and_plain_text_names_the_property() {
+    let f = deck(
+        r#"<text:span>before<text:a xlink:href="https://example.org">Read docs</text:a>after</text:span>"#,
+    );
+    let error = f
+        .set(FIRST, props! {Key::wire("TeXt")=>"replacement"})
+        .unwrap_err();
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("TeXt"));
+}
