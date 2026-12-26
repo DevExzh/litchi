@@ -295,6 +295,17 @@ pub(crate) fn remove_sheet(
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
 ) -> Result<Option<WriteCommit>> {
+    if let Some(path) = target.path()
+        && path.path().steps().last().is_some_and(|step| {
+            step.name().eq_ignore_ascii_case("namedrange")
+                || step.name().eq_ignore_ascii_case("definedname")
+        })
+        && let super::node::Item::NamedRange(index) =
+            crate::path::resolve::get(&Nav::new(file), path)?.item()
+    {
+        admit(1, 64, limits)?;
+        return file.remove_name(*index, limits).map(Some);
+    }
     let Some(position) = sheet_removal_target(file, target)? else {
         return Ok(None);
     };

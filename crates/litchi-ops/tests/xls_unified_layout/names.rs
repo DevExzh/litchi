@@ -1,0 +1,129 @@
+use super::{fixture, open_owner, property};
+use litchi_ops::{Code, Key, NewNode, props};
+
+#[test]
+fn comments_follow_the_name_record() {
+    let bytes = fixture();
+    for eager in [false, true] {
+        let book = open_owner(&bytes, eager);
+        let name = NewNode::wire("namedrange")
+            .prop(Key::wire("name"), "Budget")
+            .prop(Key::wire("ref"), "Data!$A$1")
+            .prop(Key::wire("comment"), "first");
+        let added = book.add("/", name).unwrap();
+        let path = "/namedrange[1]";
+        let saved = added.file.to_bytes().unwrap();
+        assert_eq!(
+            property(&added.file, path, "comment").as_deref(),
+            Some("first")
+        );
+        let unchanged = added
+            .file
+            .set(
+                path,
+                props! {Key::wire("comment")=>"first", Key::wire("scope")=>"workbook"},
+            )
+            .unwrap();
+        assert_eq!(unchanged.to_bytes().unwrap(), saved);
+        let edited=added.file.edit(|tx|{
+            tx.set(path,props!{Key::wire("comment")=>"Café 計画",Key::wire("scope")=>"Data",Key::wire("name")=>"Costs"})?;
+            tx.set(path,props!{Key::wire("name")=>"Costs_Net"})?;
+            Ok::<_,litchi_ops::Error>(())
+        }).unwrap();
+        let reopened = litchi_ops::open_bytes(edited.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(property(&reopened, path, "scope").as_deref(), Some("Data"));
+        assert_eq!(
+            property(&reopened, "/namedrange[Costs_Net]", "comment").as_deref(),
+            Some("Café 計画")
+        );
+        assert_eq!(
+            edited
+                .patch()
+                .inverse()
+                .apply(edited.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            saved
+        );
+        let cleared = reopened
+            .set(
+                path,
+                props! {Key::wire("scope")=>"workbook",Key::wire("comment")=>""},
+            )
+            .unwrap();
+        assert_eq!(
+            property(&cleared, path, "scope").as_deref(),
+            Some("workbook")
+        );
+        assert_eq!(property(&cleared, path, "comment"), None);
+        let removed = reopened.remove(path).unwrap();
+        assert!(removed.get(path).is_err());
+        let invalid = "x".repeat(256);
+        assert_eq!(
+            reopened
+                .set(path, props! {Key::wire("comment")=>invalid})
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    }
+}
+
+#[test]
+fn existing_comment_record_renames_and_clears() {
+    let data = include_bytes!("../../../../test-data/poi/test-data/spreadsheet/53109.xls");
+    let book = open_owner(data, true);
+    let path = "/namedrange[Test2]";
+    let comment = property(&book, path, "comment");
+    assert_eq!(comment.as_deref(), Some("あいうえおかきくけこ"));
+    let changed = book
+        .set(path, props! {Key::wire("name")=>"Renamed"})
+        .unwrap();
+    let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        property(&reopened, "/namedrange[Renamed]", "comment"),
+        comment
+    );
+}
+
+#[test]
+fn moving_scope_checks_the_final_spelling_and_preserves_other_comments() {
+    let source = open_owner(&fixture(), true);
+    let item = NewNode::wire("namedrange")
+        .prop(Key::wire("name"), "TodayValue")
+        .prop(Key::wire("ref"), "TODAY()");
+    let global = source
+        .add("/", item.clone().prop(Key::wire("comment"), "global"))
+        .unwrap();
+    let both = global
+        .file
+        .add(
+            "/",
+            item.prop(Key::wire("scope"), "Data")
+                .prop(Key::wire("comment"), "local"),
+        )
+        .unwrap();
+    let path = "/namedrange[2]";
+    assert_eq!(
+        property(&both.file, path, "volatile").as_deref(),
+        Some("true")
+    );
+    assert!(
+        both.file
+            .set(path, props! {Key::wire("scope")=>"workbook"})
+            .is_err()
+    );
+    let updated = both
+        .file
+        .set(
+            path,
+            props! {Key::wire("scope")=>"workbook",Key::wire("name")=>"OtherValue"},
+        )
+        .unwrap();
+    let result = updated.remove("/namedrange[1]").unwrap();
+    assert_eq!(
+        property(&result, "/namedrange[1]", "comment").as_deref(),
+        Some("local")
+    );
+}

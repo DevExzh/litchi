@@ -260,9 +260,10 @@ pub(super) enum NameSetter {
     Name,
     Ref,
     Scope,
+    Comment,
 }
 
-pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
+pub(super) static NAME_TABLE: Table<NameSetter, 4, 0> = Table::new(
     [
         Entry {
             spec: NAMED_RANGE_PROPS[0],
@@ -278,9 +279,15 @@ pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
         },
         Entry {
             spec: NAMED_RANGE_PROPS[2],
-            access: Access::Add(NameSetter::Scope),
+            access: Access::SetAndAdd(NameSetter::Scope),
             constraint: Constraint::None,
             clear: false,
+        },
+        Entry {
+            spec: NAMED_RANGE_PROPS[3],
+            access: Access::SetAndAdd(NameSetter::Comment),
+            constraint: Constraint::None,
+            clear: true,
         },
     ],
     [],
@@ -535,6 +542,7 @@ pub(crate) const ADDABLE: &[&str] = &[
 ];
 /// Elements the unified XLS writer removes.
 pub(crate) const REMOVABLE: &[&str] = &[
+    "namedrange",
     "cell",
     "sheet",
     "row",

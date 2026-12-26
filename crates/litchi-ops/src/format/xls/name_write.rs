@@ -10,12 +10,17 @@ struct Assignments {
     name: Option<String>,
     reference: Option<String>,
     scope: Option<String>,
+    comment: Option<String>,
 }
 
 fn assignments(props: &Props<'_>, op: Operation, limits: &SemanticLimits) -> Result<Assignments> {
     let mut result = Assignments::default();
     let mut bytes = 0usize;
-    for (key, wire, arg) in admit(&NAME_TABLE, op, props)? {
+    for ((input, _), (key, wire, arg)) in props.iter().zip(admit(&NAME_TABLE, op, props)?) {
+        let arg = match (key, arg) {
+            (NameSetter::Comment, Arg::Null) => Arg::Text(String::new()),
+            (_, arg) => arg,
+        };
         let Arg::Text(text) = arg else {
             return Err(
                 error(Code::InvalidValue, "a defined-name property requires text")
@@ -33,12 +38,47 @@ fn assignments(props: &Props<'_>, op: Operation, limits: &SemanticLimits) -> Res
             NameSetter::Name => result.name = Some(text),
             NameSetter::Ref => result.reference = Some(text),
             NameSetter::Scope => result.scope = Some(text),
+            NameSetter::Comment => {
+                if text.encode_utf16().count() > 255 || text.contains('\0') {
+                    return Err(error(Code::InvalidValue, "invalid defined-name comment")
+                        .with_property_wire(input.as_str()));
+                }
+                result.comment = Some(text);
+            },
         }
     }
     Ok(result)
 }
 
 impl Xls {
+    fn name_scope(&self, scope: Option<&str>) -> Result<Option<usize>> {
+        scope
+            .filter(|s| !s.eq_ignore_ascii_case("workbook"))
+            .map(|s| {
+                self.owner()
+                    .sheet_catalog()?
+                    .iter()
+                    .position(|tab| litchi_xls::sheet_name::equivalent(tab.name(), s))
+                    .ok_or_else(|| {
+                        error(Code::InvalidValue, "invalid defined-name scope")
+                            .with_property_wire("scope")
+                    })
+            })
+            .transpose()
+    }
+
+    pub(in super::super) fn remove_name(
+        &self,
+        index: usize,
+        limits: &SemanticLimits,
+    ) -> Result<WriteCommit> {
+        let slot = super::super::node::defined_names(self)?[index].record_index;
+        let (commit, ()) = publish!(self, limits, |edit| edit
+            .remove_defined_name(slot)
+            .map_err(native)?);
+        Ok(commit)
+    }
+
     pub(in super::super) fn add_name(
         &self,
         node: &NewNode<'_>,
@@ -51,21 +91,10 @@ impl Xls {
         let formula = assignments
             .reference
             .ok_or_else(|| error(Code::MissingArgument, "a defined name needs a ref"))?;
-        let scope = assignments
-            .scope
-            .as_deref()
-            .filter(|s| !s.eq_ignore_ascii_case("workbook"))
-            .map(|s| {
-                self.owner()
-                    .sheet_catalog()?
-                    .iter()
-                    .position(|tab| litchi_xls::sheet_name::equivalent(tab.name(), s))
-                    .ok_or_else(|| error(Code::InvalidValue, "the scope names a missing tab"))
-            })
-            .transpose()?;
+        let scope = self.name_scope(assignments.scope.as_deref())?;
         let index = super::super::node::defined_names(self)?.len();
         let (commit, ()) = publish!(self, limits, |edit| edit
-            .add_defined_name(&name, &formula, scope)
+            .add_commented_name(&name, &formula, scope, assignments.comment.as_deref())
             .map_err(native)?);
         Ok((
             commit,
@@ -96,19 +125,57 @@ impl Xls {
         };
         let name = &super::super::node::defined_names(self)?[*index];
         let assignments = assignments(props, Operation::Set, limits)?;
-        if assignments.name.is_none() && assignments.reference.is_none() {
-            return Err(error(
-                Code::MissingArgument,
-                "a defined-name edit requires name or ref",
-            ));
-        }
-        let (commit, ()) = publish!(self, limits, |edit| edit
-            .set_defined_name(
-                name.record_index,
-                assignments.name.as_deref(),
-                assignments.reference.as_deref()
-            )
-            .map_err(native)?);
+        use litchi_xls::NameScope;
+        let scope = self.name_scope(assignments.scope.as_deref())?;
+        let scope = assignments
+            .scope
+            .map(|_| scope.map_or(NameScope::Workbook, NameScope::Worksheet));
+        let scope = scope.filter(|v| *v != name.scope);
+        let comment = assignments
+            .comment
+            .as_deref()
+            .filter(|text| *text != name.comment.as_deref().unwrap_or_default());
+        let reference = assignments.reference.as_deref().filter(|text| {
+            name.formula
+                .as_deref()
+                .map(|s| s.strip_prefix('=').unwrap_or(s))
+                != Some(text.strip_prefix('=').unwrap_or(text))
+        });
+        let rename = assignments
+            .name
+            .as_deref()
+            .filter(|text| *text != name.name);
+        let (commit, ()) = publish!(self, limits, |edit| {
+            if scope.is_some() || comment.is_some() || rename.is_some() || reference.is_some() {
+                edit.update_defined_name(name.record_index, rename, reference, scope, comment)
+                    .map_err(|e| {
+                        let e = native(e);
+                        if matches!(
+                            e.code(),
+                            Code::UnsupportedCapability
+                                | Code::DocumentProtected
+                                | Code::UnsupportedType
+                        ) {
+                            let key = if comment.is_some() {
+                                "comment"
+                            } else if scope.is_some() {
+                                "scope"
+                            } else if reference.is_some() {
+                                "ref"
+                            } else {
+                                "name"
+                            };
+                            let wire = props
+                                .iter()
+                                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                                .map_or(key, |(k, _)| k.as_str());
+                            return error(Code::UnsupportedProperty, e.message())
+                                .with_property_wire(wire);
+                        }
+                        e
+                    })?;
+            }
+        });
         Ok(Some(commit))
     }
 }

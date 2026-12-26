@@ -14,6 +14,8 @@ mod merges;
 mod format;
 #[path = "xls_unified_layout/insertion.rs"]
 mod insertion;
+#[path = "xls_unified_layout/names.rs"]
+mod names;
 #[path = "xls_unified_layout/item_limit.rs"]
 mod item_limit;
 #[path = "xls_unified_layout/replay.rs"]
