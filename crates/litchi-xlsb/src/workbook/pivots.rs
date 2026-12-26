@@ -232,7 +232,10 @@ impl Details {
                 s.show_col_stripes = Some(b & 8 != 0);
                 s.show_row_headers = Some(b & 16 != 0);
                 s.show_col_headers = Some(b & 32 != 0);
-                s.name = c.read_nullable_wide_string()?;
+                // Excel also uses a present, zero-length string for no style.
+                s.name = c
+                    .read_nullable_wide_string()?
+                    .filter(|name| !name.is_empty());
             },
             kind::BEGIN_SXVD => {
                 let b = c.read_bytes(20)?;
@@ -368,8 +371,12 @@ mod tests {
         measure[4] = 6;
         measure[20] = 14;
         out.write_record(kind::BEGIN_SXDI, &measure).unwrap();
+        out.write_record(kind::TABLE_STYLE_CLIENT, &[0x33, 0, 0, 0, 0, 0])
+            .unwrap();
         out.write_record(kind::END_SX_VIEW, &[]).unwrap();
         let report = read(&out.finish(), None, "Sales", Limits::DEFAULT).unwrap();
+        assert!(report.settings.style.name.is_none());
+        assert_eq!(report.settings.style.show_last_column, Some(true));
         assert_eq!(report.settings.layout, Some(Layout::Outline));
         assert_eq!(report.settings.grand_total_caption.as_deref(), Some("All"));
         assert_eq!(report.settings.subtotals, Some(true));
