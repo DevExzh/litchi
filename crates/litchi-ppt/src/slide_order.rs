@@ -687,6 +687,8 @@ mod drawing;
 mod duplicate;
 pub(crate) mod effective;
 mod elements;
+mod fonts;
+mod grids;
 mod insert;
 mod layout;
 mod notes;
@@ -704,6 +706,7 @@ pub use drawing::{
 };
 pub use elements::Preferences;
 pub(crate) mod records;
+pub(crate) use grids::holds_grid;
 
 // Snapshots memoize their artifact digest through interior mutability
 // (`OnceLock`). Keep every shareable slide-order value `Send + Sync`; this
@@ -728,6 +731,8 @@ pub struct Snapshot {
     #[cfg(feature = "vba-inspection")]
     vba_project_limits: crate::VbaProjectLimits,
     chain_repaired: bool,
+    /// Whether a slide holds a grid spacing atom.
+    has_slide_grid: bool,
     has_review_history: bool,
     has_signature: bool,
 }
@@ -877,6 +882,16 @@ impl Snapshot {
             },
             Err(error) => return Err(error.into()),
         };
+        let has_slide_grid = document.slides().iter().any(|slide| {
+            let offset = presentation
+                .inner
+                .persist_mapping
+                .get_offset(slide.persist_id())
+                .and_then(|offset| usize::try_from(offset).ok());
+            offset
+                .and_then(|offset| document_stream.get(offset..))
+                .is_some_and(holds_grid)
+        });
         let chain_repaired = presentation
             .tolerance_report()
             .defects()
@@ -893,6 +908,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: options.vba_project_limits_value(),
             chain_repaired,
+            has_slide_grid,
             has_review_history,
             has_signature,
         })
@@ -946,6 +962,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: self.vba_project_limits,
             chain_repaired: self.chain_repaired,
+            has_slide_grid: self.has_slide_grid,
             has_review_history: self.has_review_history,
             has_signature: self.has_signature,
         })
@@ -988,6 +1005,7 @@ impl Snapshot {
             #[cfg(feature = "vba-inspection")]
             vba_project_limits: self.vba_project_limits,
             chain_repaired: self.chain_repaired,
+            has_slide_grid: self.has_slide_grid,
             has_review_history: self.has_review_history,
             has_signature: self.has_signature,
         })
@@ -1072,6 +1090,7 @@ impl Snapshot {
                 #[cfg(feature = "vba-inspection")]
                 vba_project_limits: self.vba_project_limits,
                 chain_repaired: self.chain_repaired,
+                has_slide_grid: self.has_slide_grid,
                 has_review_history: self.has_review_history,
                 has_signature: self.has_signature,
             },
@@ -8383,6 +8402,7 @@ mod tests {
         assert_eq!(admitted.document, reparsed.document);
         assert_eq!(admitted.document_persist_id, reparsed.document_persist_id);
         assert_eq!(admitted.chain_repaired, reparsed.chain_repaired);
+        assert_eq!(admitted.has_slide_grid, reparsed.has_slide_grid);
         assert_eq!(admitted.has_review_history, reparsed.has_review_history);
         assert_eq!(admitted.has_signature, reparsed.has_signature);
         assert!(Arc::ptr_eq(admitted.artifact.shared(), &artifact));
@@ -10346,10 +10366,9 @@ mod tests {
         );
     }
 
-    /// The expected values were produced by the implementation that computed
-    /// both structural artifact digests eagerly at commit (base `009d515bef`),
-    /// over the same fixtures, edits and limits. Deferring the digests must
-    /// leave every durable byte unchanged.
+    /// The expected values were produced over the same fixtures, edits and
+    /// limits. Computing the structural artifact digests late must leave every
+    /// durable byte unchanged.
     #[test]
     fn durable_wire_bytes_match_the_eager_digest_implementation() {
         let deck = || Snapshot::from_bytes(fixture("45543.ppt")).unwrap();
@@ -10361,15 +10380,15 @@ mod tests {
             "45543 remove slide 1",
             &edit.commit().unwrap(),
             (
-                "545ed7e5ba7b8cc0687f8d21ac95aca68fa4d67fd89fd4277ed7cce047bdb859",
+                "922a82df137ee8b6c5830ab1440af61dfc81a7aa43ddd96e2bf6a45dab88021f",
                 390_144,
             ),
             (
-                "dba5682ef8d8f68fa1900c5791dfa88d1330d706df17d551ae749531287af87f",
+                "6aa5a697eaded653356aa6f8d1fb84ead17437afbf8097c5d63822b2c898b060",
                 8_351,
             ),
             (
-                "2f481aa5e19dbb60c3f80c0f77bdfe5da9677eb8e0ca5e1ae6c53f211334a8ba",
+                "8c286facd8c6571866eb135e73bca74e3094c7c1df71e25acdf2abfb0ba36049",
                 8_351,
             ),
         );
@@ -10382,15 +10401,15 @@ mod tests {
             "45543 move slide 0 to last",
             &edit.commit().unwrap(),
             (
-                "119e23514488f04f97c8c0b04a27b85a05553cf572efaa8ce0cfd8260c0df4ce",
+                "169ee11f0d11b5c626345b08f033c28b919b3da419f8b0bf14ad139e9863f778",
                 390_144,
             ),
             (
-                "649801102f8397b5537f8312c50f03d2ec8dfb0fe048f7246bf1f11cfb696305",
+                "834cfd6990e9e82dd8d72081e994d69db88a75c44c2b08f2fc4fc75cb9b0ae4a",
                 592,
             ),
             (
-                "6a5c47191214e68a2b493bf629359efd969b94cf9437ba04ff4d12891a56e3d8",
+                "83d28b9a0fe92ed68675f00b12fc6243f9687e0cad7dc5890aa4e0481e7ee63b",
                 592,
             ),
         );
@@ -10403,7 +10422,7 @@ mod tests {
             "45543 formatting-only hide",
             &edit.commit().unwrap(),
             (
-                "8209e62cf70be791091cca8593490bc0dbf49184234f7d28c29ce8cdbc79c9cc",
+                "34c5bbcd134e820a72836a32df7539f281c452b812d953f47a8f336c63ccb49a",
                 397_312,
             ),
             (
@@ -10424,15 +10443,15 @@ mod tests {
             "45543 hide then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "13b7b21048729ccb068e7ee7cd372060feb4ddedbd93a121d59a75f75841a5e2",
+                "0848052398682e51d5de29b41575de8938d1b2556d535563ee154c95e5dc13ea",
                 402_432,
             ),
             (
-                "650d815733819b44225ec159001b63bccd90fde5a815f2a361f85fb5d61a412c",
+                "602292e761cd142d293e7715152d0766c4bbb69ae716a91349785494dea1c46f",
                 8_581,
             ),
             (
-                "7c54b006f5e2d46bd2b288c14e08fd3e0345e63d1625f14eb1170f6fc9253e35",
+                "f35904c19dfd8570e928268cfbc159ac8ce59e21f470ef9770207c7f4f05b8fb",
                 8_581,
             ),
         );
@@ -10469,15 +10488,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "6e26b4e5b34a58542db738dd1bf36ca2e284fc42f43dba722263ecfbc3c6f7e6",
-                9_216,
+                "906ebfba3dc68b8363d09a4f1df8efd3316e2ee6d8d5dc7f2c7c066a39f8c861",
+                8_704,
             ),
             (
-                "0abe3faa0bb1b606bd4c4d1fc542f67c8f3bdc44d79f2a1e41b1bbddc2ad3538",
+                "c265e13a518630a87839d6660e7553fa2b05ab24af37b288fe7b02e6d0de8502",
                 989,
             ),
             (
-                "53f2a572a36c75fc218266a9899e87e8793b22624aa23269fd999a8205238b1c",
+                "63b801513f3744257de432bbcb7f684c281bd7a3c54be4e4dd865ff7af8c53d1",
                 989,
             ),
         );
@@ -10491,16 +10510,16 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "f74ca41d8bf48d9289a34afa7e7894f8e963d4c1218ec3ee769a61b0a4bf8904",
-                9_216,
+                "846739a50bec4976ebb866fc976d0785b341582dc633e121dbc58f61024885ff",
+                8_704,
             ),
             (
-                "e7c0d1392b435a10bfea41696f25940627205f2352323b2168a2445bec4fc898",
-                2_046,
+                "5f98c3d1c2d751f1599207a143814124fa7a416e9bab6b4efb5657a6b0067047",
+                1_962,
             ),
             (
-                "bba4b53bbb3c47fd14ae6b6afbf55965bf0d53a08fdc31a65e44b83e0c04b80a",
-                2_046,
+                "24fed62551ecd48fdd14f4054342c5ec42ad8875f7a93d03bfef0308153a94d1",
+                1_962,
             ),
         );
 
@@ -10517,16 +10536,16 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "c7eed0bf8bd3892be57f3ee6c06c9874a49a4710a324183579582219f31c832c",
+                "d99fad868446790ec193427ba8474ce3ccb947ad2b5ebfb3f0f8966994301013",
                 9_728,
             ),
             (
-                "d984caeaebe7e4c2c22d5430fb1c825926ec440514c7284c8e9c02e3c1d2465f",
-                1_543,
+                "27e94853fc035e4b08cf8f2f8067cb8f66005e22e96594e00e4e2bed2aa44cc2",
+                1_459,
             ),
             (
-                "63fed717376da3c101245f5e7875b079e08b5ca5f5094c7919109867bbdaeea4",
-                1_543,
+                "f663453e011f6d0a1c368db6e8d57a64567df30f76f08126590e56f8911487db",
+                1_459,
             ),
         );
     }

@@ -1158,7 +1158,7 @@ fn paragraph_formats_keep_neighbors_and_support_cells_and_runs() {
             "level=5",
             "spaceBefore=1.2pt",
             "list=numbered",
-            "font=Missing Typeface",
+            "font=A typeface name of more than thirty-one units",
         ] {
             assert!(
                 file.set(second, wire_entries(&["bold=true", assignment][..]))

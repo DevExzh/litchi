@@ -308,42 +308,42 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "ascii_text_boxes",
             ascii_text_boxes,
-            "3b660ce4766cda53f2ae94ec49454b8470666da3160d528d0fdc7e8949ad8973",
+            "a927996d30b7997a679a0847113ee324f9662183e8fd028a71738f2759efc8e2",
         ),
         (
             "unicode_text_boxes",
             unicode_text_boxes,
-            "51376ad870727d6ae8019487d4ab8ddce6194cb700f79d83c4b7728f05366b2b",
+            "39c3fca6d230e4c5be74be4d91a5f1e7f03a52c986c82a6a881a3625e1a54e0a",
         ),
         (
             "text_interactions",
             text_interactions,
-            "5397d868b95aef16850440de168aef584f41af8e99722687b25524a930ad29b7",
+            "6ef267e6efc3194c59c0f7c8dc900741e6862fcd1d499897dfe34833bbf9d2bc",
         ),
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "50a174dfbd72e10c75c2cd54f076abe461c204bd13eb6e853244ce0c5ef50dda",
+            "b56fdaf84a4417d83a849d41813e74d76e637124e63e253ddf22aa4e7a62efb0",
         ),
         (
             "saved_with_notes",
             saved_with_notes,
-            "e8e74e0874b64ff2da68ff9b6fa4b5df43a9598b8279b20653d251519158c321",
+            "932a3653115030346c63435072b4501a213a89c335adda8d786080f82dd4310e",
         ),
         (
             "harness_tiny",
             harness_tiny,
-            "67941848cbfc3ddc638d65231483e68db14cd8496827ed231723bc4039cee4e5",
+            "7f9837fe01110bec27469f5aae535401420e21dba3e967b85e3a04651909659c",
         ),
         (
             "harness_large",
             harness_large,
-            "3d5e86e49300f52d39f7dfc11ca139c496f31e625b0553bd27eaaf1df146e194",
+            "a8c8baac3e9cf025c12630c7c0da7ae34e27f58cbb54aa0435ade0a5a8e1f0ac",
         ),
         (
             "harness_payload_heavy",
             harness_payload_heavy,
-            "5ba816ed0a55fc3ba133e20dfcd406a4147751df024d7d91e5435fa802f7933e",
+            "39708c5f86d6c404c9c4db5da5e5c75e13455be6194eb37d66c40ff475c428c9",
         ),
         (
             "empty_presentation",

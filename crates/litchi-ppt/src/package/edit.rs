@@ -640,7 +640,8 @@ impl Edit {
 
     /// Insert a dependency-checked transfer plan at a projected position.
     pub fn insert_transfer(&mut self, position: Position, plan: &TransferPlan) -> Result<()> {
-        self.stage(1, |inner| inner.insert_transfer(position, plan))
+        let plan = plan.without_grid_spacing().map_err(Error::from)?;
+        self.stage(1, |inner| inner.insert_transfer(position, &plan))
     }
 
     /// Replace the single title of an existing slide.
@@ -918,6 +919,18 @@ impl Edit {
         style: &crate::text_edit::TextStyle,
     ) -> Result<()> {
         self.stage(1, |inner| inner.set_text_style(target, cell, range, style))
+    }
+
+    /// The positions of typefaces in the font list of the presentation, for
+    /// [`TextStyle::font`](crate::text_edit::TextStyle::font). The list gains
+    /// those that are absent.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a name that is empty or longer than 31 UTF-16 units, a full or
+    /// absent font list and changes to a signed presentation.
+    pub fn add_fonts(&mut self, names: &[&str]) -> Result<Vec<u16>> {
+        self.stage(1, |inner| inner.add_fonts(names))
     }
 
     /// Change the presentation numbering, direction or existing print and
@@ -1332,11 +1345,12 @@ impl Edit {
                 diagnostics: Diagnostics::new(false, 0),
             });
         }
-        let inner = self.inner.ok_or_else(|| {
+        let mut inner = self.inner.ok_or_else(|| {
             Error::Package(PackageError::Corrupted(
                 "PPT edit native state was not initialized".into(),
             ))
         })?;
+        inner.drop_slide_grids()?;
         let verified = inner.verified_shapes();
         let repairs = inner.edit_report.clone();
         let native_commit = native(inner);
