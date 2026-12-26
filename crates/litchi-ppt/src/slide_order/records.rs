@@ -50,38 +50,6 @@ pub(crate) struct ElementChange {
 }
 
 impl ElementChange {
-    /// Undoing an insertion retains its drawing clusters and can remove
-    /// an empty slide list left by an old writer. Reproduce that exact
-    /// intermediate document for the precondition of the next undo.
-    pub(super) fn durable_inverse(
-        &self,
-        structure: Option<&super::Patch>,
-    ) -> std::result::Result<Self, litchi_core::patch::PatchError> {
-        let mut inverse = self.inverse();
-        if let Some(patch) = structure
-            && let Some(doc) = inverse
-                .rewrites
-                .iter_mut()
-                .find(|r| r.owner == Owner::Document)
-        {
-            let mut edit = patch.after.document.edit();
-            let invalid = || litchi_core::patch::PatchError::InvalidText {
-                field: "slide-list restoration",
-            };
-            for change in patch.structural.iter().rev() {
-                super::replay_structural_changes(&mut edit, &[super::inverse_structural(change)])
-                    .map_err(|_| invalid())?;
-            }
-            doc.before = edit
-                .commit()
-                .map_err(|_| invalid())?
-                .snapshot()
-                .bytes()
-                .into();
-        }
-        Ok(inverse)
-    }
-
     /// The change that restores every record, in reverse order.
     pub(crate) fn inverse(&self) -> Self {
         Self {

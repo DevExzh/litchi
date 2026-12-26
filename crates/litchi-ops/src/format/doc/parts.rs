@@ -363,6 +363,88 @@ fn style_id(doc: &Doc, istd: u16) -> Option<Value<'_>> {
         .map(|id| Value::Text(Cow::Borrowed(id)))
 }
 
+pub(super) struct Defaults {
+    view: StyleView,
+    conflicts: Vec<&'static str>,
+}
+
+impl Doc {
+    fn document_defaults(&self) -> Option<&Defaults> {
+        let sheet = self.parsed().stylesheet()?;
+        let style = sheet.get(sheet.default_paragraph_style())?;
+        Some(self.0.defaults.get_or_init(|| {
+            Box::new(Defaults {
+                view: StyleView::of(sheet, style),
+                conflicts: sheet.conflicting_defaults(),
+            })
+        }))
+    }
+
+    /// The root assignment runs on the blank template before other styles
+    /// exist. A later style assignment can replay a rule but not its height.
+    pub(crate) fn loses_default_spacing(&self) -> bool {
+        let Some(defaults) = self.document_defaults() else {
+            return false;
+        };
+        if defaults.conflicts.contains(&"docDefaults.lineSpacing") {
+            return true;
+        }
+        defaults
+            .view
+            .paragraph
+            .as_ref()
+            .and_then(|p| p.line_spacing)
+            .is_some_and(|height| height.unsigned_abs() != 240)
+            && self.parsed().stylesheet().is_some_and(|sheet| {
+                sheet
+                    .styles()
+                    .iter()
+                    .skip(1)
+                    .flatten()
+                    .any(|s| s.kind == StyleKind::Paragraph && s.base_style.is_none())
+            })
+    }
+}
+
+/// Font defaults come from STSHI, independently of the faces in Normal.
+pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
+    let sheet = doc.parsed().stylesheet()?;
+    if i < 4 {
+        return font(doc, sheet.default_fonts()[i])
+            .filter(|v| !matches!(v, Value::Text(s) if s.trim().is_empty()));
+    }
+    let index = sheet.default_paragraph_style();
+    let style = sheet.get(index)?;
+    let defaults = doc.document_defaults()?;
+    let name = spec::DOCUMENT_PROPS
+        .get(if i < 13 { 25 + i } else { 46 + i })?
+        .name;
+    if defaults.conflicts.contains(&name) {
+        return None;
+    }
+    let view = &defaults.view;
+    let key = match i {
+        4..=7 => [S_SIZE, S_COLOR, S_BOLD, S_ITALIC][i - 4],
+        8 => {
+            let flag = litchi_doc::parts::pap::ParagraphFlag::RightToLeft;
+            return view
+                .flags
+                .get_or_init(|| {
+                    litchi_doc::parts::pap::ParagraphFlags::from_sprm(
+                        style.paragraph_sprms().unwrap_or_default(),
+                    )
+                })
+                .get(flag, view.paragraph.as_ref()?)
+                .map(Value::Bool);
+        },
+        9..=11 => [S_ALIGN, S_SPACE_BEFORE, S_SPACE_AFTER][i - 9],
+        12 => return paragraph_layout(view.paragraph.as_ref()?, 23),
+        13..=16 => S_WIDOW + [10, 11, 6, 8][i - 13],
+        _ => return None,
+    };
+    style_value(doc, index, view, key)
+}
+
 /// The value at `index` of the style table for style `istd`.
 pub(super) fn style_value<'a>(
     doc: &'a Doc,

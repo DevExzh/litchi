@@ -366,8 +366,9 @@ impl<'f> Children<'f> {
         if let Item::Paragraph(paragraph) = parent.item()
             && kinds.contains(Kind::LineBreak)
         {
-            match super::elements::paragraph_breaks(parent, paragraph) {
-                Ok(count) => {
+            match parent.text_member() {
+                Ok(text) => {
+                    let count = super::elements::line_breaks(&text.unwrap_or_default());
                     for index in 0..count {
                         extra.push(Node::element_node(
                             parent.file(),

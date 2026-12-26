@@ -182,6 +182,22 @@ fn listed_blocks(blocks: &litchi_docx::Blocks) -> usize {
 
 /// The node's `format` entries.
 pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
+    entries(node, true)
+}
+
+impl Node<'_> {
+    /// The entries a dump reads: the runs of a paragraph are written with
+    /// their own formatting, so what they have in common is not looked for.
+    pub(crate) fn dump_format(&self) -> Result<Format<'_>> {
+        let owner = self.document().owner();
+        owner.check_source()?;
+        owner.finish(entries(self, false))
+    }
+}
+
+/// The node's `format` entries, with what the runs of a paragraph have in
+/// common only when `runs` asks for it.
+fn entries<'n>(node: &'n Node<'_>, runs: bool) -> Result<Format<'n>> {
     let props = match &node.value {
         Value::Document => Props::Document(Box::new(DocumentProps {
             docx: node.docx,
@@ -194,6 +210,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
             props: Box::new(paragraph.direct_properties()?),
+            text: super::paragraph_text::Text::new(runs.then_some(paragraph)),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()
                 .map(|id| format!("{:08X}", id.get())),
@@ -301,6 +318,9 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
                     .section(*index)
                     .ok_or_else(|| super::element::refusal("section is missing"))?,
             ),
+            super::marks::MarkValue::Ole(object) => {
+                Props::Ole(Arc::clone(mark), super::ole::part(node, object)?)
+            },
             _ => Props::Mark(Arc::clone(mark)),
         },
         Value::Column(block, column) => Props::Column(super::column::width(block, *column)?),
@@ -334,7 +354,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
     // A part element's semantic identity (`type`) is an ordinary property;
     // its native identifiers (`id`, `ilvl`) are raw-only, as list ids are
     // for RTF.
-    if let Props::Mark(_) = &props {
+    if let Props::Mark(_) | Props::Ole(..) = &props {
         return Ok(Format::new(
             super::marks::table(node.kind),
             Source::Docx(props),
@@ -421,6 +441,8 @@ pub(crate) enum Props<'a> {
         /// styles and numbering parts through.
         docx: &'a super::Docx,
         props: Box<direct::Paragraph>,
+        /// What the runs have in common.
+        text: super::paragraph_text::Text<'a>,
         /// Validated native identifier, available only to raw query access.
         id: Option<String>,
     },
@@ -451,6 +473,11 @@ pub(crate) enum Props<'a> {
     /// A tab stop, break, bookmark, field, table of contents, watermark or
     /// text box.
     Mark(Arc<super::marks::MarkValue>),
+    /// An embedded object and its part.
+    Ole(
+        Arc<super::marks::MarkValue>,
+        Option<litchi_docx::object::EmbeddedPart>,
+    ),
     Section(&'a super::Docx, &'a litchi_docx::section::Descriptor),
     /// A table grid column's width in twips.
     Column(Option<u32>),
@@ -463,7 +490,13 @@ impl<'a> Props<'a> {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
             Self::Document(props) => props.value(index),
-            Self::Paragraph { docx, props, id } => match index {
+            Self::Paragraph {
+                docx,
+                props,
+                text,
+                id,
+            } => match index {
+                P_RUNS..P_MARK => text.value(docx, index - P_RUNS),
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
                 },
@@ -490,6 +523,7 @@ impl<'a> Props<'a> {
             Self::Part(part) => part.get(index),
             Self::Section(docx, section) => super::section::value(docx, section, index),
             Self::Mark(mark) => super::marks::value(mark, index),
+            Self::Ole(mark, part) => super::ole::value(mark, part.as_ref(), index),
             Self::Column(width) => super::column::column_value(*width, index),
         }
     }
@@ -516,6 +550,7 @@ impl std::fmt::Debug for Props<'_> {
             Self::DiagramNode(_) => "Props::DiagramNode",
             Self::Part(_) => "Props::Part",
             Self::Mark(_) => "Props::Mark",
+            Self::Ole(..) => "Props::Ole",
             Self::Section(..) => "Props::Section",
             Self::Column(_) => "Props::Column",
         })
@@ -824,6 +859,7 @@ const P_HANGING_CHARS: usize = index_of(PARAGRAPH_PROPS, "hangingChars");
 const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
 const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
+const P_RUNS: usize = index_of(PARAGRAPH_PROPS, "font.latin");
 const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
 const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");

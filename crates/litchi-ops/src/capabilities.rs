@@ -3293,6 +3293,7 @@ impl Element {
                             | "axis"
                             | "picture"
                             | "shape"
+                            | "ole"
                             | "textbox"
                             | "comment"
                             | "smartart"
@@ -3487,6 +3488,7 @@ impl Element {
                         | "shape"
                         | "textbox"
                         | "picture"
+                        | "ole"
                         | "chart"
                         | "equation"
                         | "smartart"
@@ -3513,7 +3515,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series"
+                    "sheet" | "namedrange" | "cell" | "table" | "chart" | "series" | "pivottable"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "doc")]
@@ -3592,6 +3594,7 @@ impl Element {
                         | "chart"
                         | "equation"
                         | "picture"
+                        | "ole"
                         | "smartart"
                         | "node"
                         | "tab"

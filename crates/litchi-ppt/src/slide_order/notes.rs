@@ -238,7 +238,11 @@ impl Transaction {
                 if reader.masters()?.notes().is_none() {
                     return Err(unsupported());
                 }
-                let persist = super::next_persist_id(&self.working, &self.inserted_records)?;
+                let persist = super::next_persist_id(
+                    &self.allocation_base,
+                    &self.working,
+                    &self.inserted_records,
+                )?;
                 (projected.slide_id(), persist)
             },
             (None, Some(page))

@@ -364,6 +364,270 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "docDefaults.font": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.eastAsia": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.hAnsi": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.font.complexScript": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.fontSize": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.bold": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.italic": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.rtl": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.alignment": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "distribute",
+            "mediumKashida",
+            "indented",
+            "highKashida",
+            "lowKashida",
+            "thaiDistribute"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceBefore": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.spaceAfter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "docDefaults.lineSpacing": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pageWidth": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "pageHeight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginTop": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginBottom": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginLeft": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginRight": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginHeader": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginFooter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "marginGutter": {
+          "type": "length",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "trackRevisions": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "gutterAtTop": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "bookFoldPrinting": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "embedFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "embedSystemFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "saveSubsetFonts": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "displayBackgroundShape": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "removePersonalInformation": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "removeDateAndTime": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printFormsData": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "charSpacingControl": {
+          "type": "enum",
+          "values": [
+            "doNotCompress",
+            "compressPunctuation",
+            "compressPunctuationAndJapaneseKana"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDE": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoSpaceDN": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "kinsoku": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "overflowPunct": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "compatibility.mode": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "recalcFields": {
+          "type": "enum",
+          "values": [
+            "seq"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       }
     },

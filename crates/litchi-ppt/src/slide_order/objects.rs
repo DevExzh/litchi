@@ -172,6 +172,7 @@ impl Transaction {
             }
         }
         let editor = super::records_of(&self.working)?;
+        let mut pages: Vec<_> = Vec::new();
         for page in self.inserted_records.values() {
             live.scan(page, depth)?;
         }
@@ -184,7 +185,7 @@ impl Transaction {
                     gone.scan(page, depth)?;
                 },
                 T::Slide | T::Notes | T::Handout | T::MainMaster => {
-                    live.scan(page, depth)?;
+                    pages.push((id, page));
                 },
                 _ => {},
             }
@@ -205,9 +206,20 @@ impl Transaction {
                 }
             }
         }
+        let mut touched = HashSet::new();
         for change in &self.formatting {
             if let FormattingChange::Element(elements) = change {
                 for rewrite in &elements.rewrites {
+                    match rewrite.owner {
+                        Owner::Slide(at) => {
+                            let slide = self.source.document.slides().get(at.get());
+                            touched.extend(slide.map(|slide| slide.persist_id()));
+                        },
+                        Owner::Persist(id) => {
+                            touched.insert(id);
+                        },
+                        _ => {},
+                    }
                     if matches!(rewrite.owner, Owner::Slide(_) | Owner::Persist(_))
                         && !rewrite.before.is_empty()
                     {
@@ -236,13 +248,26 @@ impl Transaction {
                 }
             }
         }
-        gone.objects
-            .retain(|id| *id != 0 && !live.objects.contains(id));
-        gone.links.retain(|id| *id != 0 && !live.links.contains(id));
+        for ids in [&mut gone.objects, &mut gone.links, &mut gone.sounds] {
+            ids.remove(&0);
+        }
+        // Most edits keep every reference on the page they change. Look
+        // there first and at the other pages only for those still missing.
+        pages.sort_by_key(|(id, _)| !touched.contains(id));
+        for (_, page) in pages {
+            if gone.objects.is_subset(&live.objects)
+                && gone.links.is_subset(&live.links)
+                && gone.sounds.is_subset(&live.sounds)
+            {
+                return Ok(());
+            }
+            live.scan(page, depth)?;
+        }
+        gone.objects.retain(|id| !live.objects.contains(id));
+        gone.links.retain(|id| !live.links.contains(id));
         // Actions, animations and transitions refer directly to the sound
         // collection. A media object can also keep the same sound alive.
         let mut sounds = gone.sounds;
-        sounds.remove(&0);
         if gone.objects.is_empty() && gone.links.is_empty() && sounds.is_empty() {
             return self.publish_cleanup(notes);
         }
@@ -481,37 +506,6 @@ pub(super) fn without_playback(page: &[u8], id: u32) -> Result<Option<Vec<u8>>> 
             })
         })
     })
-}
-
-/// A normal transfer has zero identifiers. A stored inverse of a deletion
-/// may reuse the exact slide still present in the directory. Verify its bytes
-/// before restoring its original list entry, without allocating a new drawing.
-pub(super) fn reattach(
-    transaction: &mut Transaction,
-    at: super::Position,
-    payload: &super::SlidePayload,
-) -> Result<bool> {
-    let id = read_payload_u32(&payload.group[0].data, 0)?;
-    if id == 0 {
-        return Ok(false);
-    }
-    super::require_master(&transaction.document, payload.master_id)?;
-    if !payload.pictures.is_empty()
-        || transaction
-            .document
-            .slides()?
-            .iter()
-            .any(|s| s.persist_id() == id)
-        || super::persisted_record(&transaction.working, id)? != payload.record
-    {
-        return Err(super::invalid_durable_patch(
-            "PPT removed slide changed before restoration",
-        ));
-    }
-    transaction
-        .document
-        .insert_slide_group(at.get(), payload.group.clone())?;
-    Ok(true)
 }
 
 #[cfg(test)]

@@ -1,13 +1,10 @@
-//! Production codec inventory and regression tests.
+//! Tests for the shared source scanner and schema checks.
 
-#[path = "production_codec_guard/source.rs"]
-pub(crate) mod source;
+mod source;
 
 #[cfg(test)]
 mod tests {
     use super::source::{has_forbidden_codec_marker, production_codec_source};
-
-    const FOCUSED_CODECS: &[(&str, &str)] = &[];
 
     #[test]
     fn ratchet_rejects_test_only_prost_oracle() {
@@ -380,16 +377,6 @@ mod oracle {
     }
 
     #[test]
-    fn focused_codecs_keep_owned_oracles_test_only() {
-        for (name, source) in FOCUSED_CODECS {
-            assert!(
-                !has_forbidden_codec_marker(source),
-                "focused codec {name} has a forbidden message operation"
-            );
-        }
-    }
-
-    #[test]
     fn workspace_and_fuzz_manifests_exclude_prost() {
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut manifests = vec![here.join("Cargo.toml")];
@@ -422,23 +409,14 @@ mod oracle {
     }
 
     #[test]
-    fn build_script_tracks_every_codec_source() {
-        let build_script = include_str!("../build.rs");
-        for (name, _) in FOCUSED_CODECS {
-            let source_path = format!("{name}_codec.rs");
-            let rerun_marker = format!("cargo:rerun-if-changed=src/{source_path}");
-            assert!(
-                build_script.contains(&rerun_marker),
-                "build.rs is missing rerun-if-changed for {source_path}"
-            );
-        }
-    }
-
-    #[test]
     fn build_script_pins_numbers_table_schema_provenance() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/proto.rs"),
+            include_str!("../build/provenance/cells.rs"),
+            include_str!("../build/projections/cells.rs"),
+        );
         for marker in [
-            "fn proto_message_block<'source>(source: &'source str, name: &str)",
+            "fn proto_message_block<'source>(\n    source: &'source str,\n    name: &str,\n)",
             "fn enforce_numbers_table_data_list_provenance(",
             "const TABLE_DATA_LIST_NATIVE_IDS: [u32; 2] = [6005, 6201];",
             "const TABLE_DATA_LIST_SEGMENT_NATIVE_ID: u32 = 6011;",
@@ -458,7 +436,7 @@ mod oracle {
 
     #[test]
     fn build_script_pins_pages_native_footnote_routes() {
-        let build_script = include_str!("../build.rs");
+        let build_script = include_str!("../build/provenance/pages_routes.rs");
         for marker in [
             "fn enforce_pages_native_message_provenance(",
             "const ROUTE_DECLARATIONS: [(&str, &str, &str, &str); 9]",
@@ -480,7 +458,10 @@ mod oracle {
 
     #[test]
     fn build_script_pins_pages_hidden_state_projection_boundary() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/hidden_state.rs"),
+            include_str!("../build/projections/pages.rs"),
+        );
         let projection = include_str!("buffa-projections/TSTPagesHiddenStateProjection.proto");
         let library = include_str!("lib.rs");
 
@@ -516,7 +497,12 @@ mod oracle {
 
     #[test]
     fn keynote_soundtrack_projection_keeps_canonical_scalar_provenance() {
-        let build_script = include_str!("../build.rs");
+        let build_script = concat!(
+            include_str!("../build/provenance/slides.rs"),
+            include_str!("../build/projections/slides.rs"),
+            include_str!("../build/projections/archive.rs"),
+            include_str!("../build/projections/budget.rs"),
+        );
         let canonical = include_str!("protos/KNArchives.proto");
         let projection = include_str!("buffa-projections/KNSoundtrackSettingsArchive.proto");
         let library = include_str!("lib.rs");

@@ -266,27 +266,6 @@ pub(crate) fn pieces(body: &litchi_ppt::text_edit::TextRuns, paragraph: usize) -
     out
 }
 
-/// Count breaks at the native paragraph edges even if the aggregate
-/// display string trimmed them. Interior paragraphs already have exact
-/// bounds in the display string.
-pub(super) fn paragraph_breaks(
-    parent: &Node<'_>,
-    paragraph: &super::node::ParagraphItem,
-) -> Result<usize> {
-    let first = paragraph.index == 0;
-    if (first
-        || parent
-            .shape()
-            .and_then(|s| s.paragraph_text())
-            .is_some_and(|text| paragraph.bytes.end == text.len()))
-        && let Some(body) = shape_runs(parent)?
-    {
-        let part = body.text().split('\r').nth(paragraph.index);
-        return Ok(line_breaks(part.unwrap_or_default()));
-    }
-    Ok(line_breaks(&parent.text_member()?.unwrap_or_default()))
-}
-
 /// The number of line breaks in an already selected paragraph.
 pub(crate) fn line_breaks(text: &str) -> usize {
     text.matches('\u{b}').count()

@@ -6153,7 +6153,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
     if !replaced {
         return Err(Error::InvalidFormat("the sheet metadata record was not"));
     }
-    // Parse every dependent XML part and stage all successful replacements
+    // Parse every dependent part and stage all successful replacements
     // before changing the candidate package.  A dependency refusal therefore
     // cannot leave a partially edited workbook image behind.
     let mut package = workbook.package.clone();
@@ -6164,6 +6164,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
             &package,
             &dependency_renames,
             &old_sheet_titles,
+            raw_limits,
         )?
     };
     let mut replacements = dependency_replacements;
@@ -6175,7 +6176,7 @@ fn apply_sheet_metadata(workbook: &mut Workbook, operations: &[Operation]) -> Re
     Ok((true, state_changed))
 }
 
-/// Stage rewrites for every package part whose declared content type is XML.
+/// Stage sheet-name rewrites in XML parts and binary pivot caches.
 ///
 /// XLSB workbooks commonly carry chart, custom-XML, and extended-property
 /// members beside their binary workbook part.  The content type is the only
@@ -6187,6 +6188,7 @@ fn collect_sheet_name_dependency_replacements(
     package: &litchi_opc::OpcPackage,
     dependency_renames: &[(String, String)],
     old_sheet_titles: &[String],
+    raw_limits: RawLimits,
 ) -> Result<Vec<(PackURI, Vec<u8>)>> {
     if dependency_renames.is_empty() {
         return Ok(Vec::new());
@@ -6199,15 +6201,16 @@ fn collect_sheet_name_dependency_replacements(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let mut xml_parts = Vec::new();
-    xml_parts
+    let mut parts = Vec::new();
+    parts
         .try_reserve(package.part_count())
         .map_err(|source| Error::Allocation {
-            resource: "XLSB sheet-name XML part inventory",
+            resource: "XLSB sheet-name part inventory",
             source,
         })?;
     for part in package.iter_parts() {
-        if (is_xml_content_type(part.content_type())
+        if (part.content_type() == crate::workbook::pivots::CACHE_TYPE
+            || is_xml_content_type(part.content_type())
             || part
                 .content_type()
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::OFC_VML_DRAWING))
@@ -6216,19 +6219,27 @@ fn collect_sheet_name_dependency_replacements(
                 .eq_ignore_ascii_case(litchi_opc::constants::content_type::SML_EXTERNAL_LINK)
             && !part.partname().as_str().starts_with("/xl/externalLinks/")
         {
-            xml_parts.push(part.partname().clone());
+            parts.push(part.partname().clone());
         }
     }
-    xml_parts.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    parts.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
     let mut replacements = Vec::new();
     replacements
-        .try_reserve(xml_parts.len().saturating_add(1))
+        .try_reserve(parts.len().saturating_add(1))
         .map_err(|source| Error::Allocation {
-            resource: "XLSB sheet-name XML replacements",
+            resource: "XLSB sheet-name replacements",
             source,
         })?;
-    for partname in xml_parts {
+    for partname in parts {
         let part = package.get_part(&partname)?;
+        if part.content_type() == crate::workbook::pivots::CACHE_TYPE {
+            if let Some(payload) =
+                crate::package::pivot::rename_source(part.blob(), &renames, raw_limits)?
+            {
+                replacements.push((partname, payload));
+            }
+            continue;
+        }
         let Some(payload) = litchi_ooxml_common::xml::sheet_name::rewrite(
             part.blob(),
             &renames,

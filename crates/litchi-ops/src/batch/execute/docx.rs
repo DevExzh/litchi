@@ -1,0 +1,98 @@
+//! The lists of a DOCX dump: added together, and apart from those that the
+//! document has already.
+use std::collections::HashMap;
+
+use super::{
+    Applied, BatchItem, BatchMode, Edit, FileFormat, ItemResult, Options, Result, Verb, apply_item,
+    fatal, fields,
+};
+use crate::format::docx::ListAdd;
+use crate::props::PropValue;
+
+/// The new identifiers of the lists whose own were in use.
+#[derive(Default)]
+pub(super) struct Lists(HashMap<i64, i64>);
+
+const DEFINITION: &str = "/numbering/abstractNum[@id=";
+
+/// An `add` under `/numbering`, in the form that a dump gives it.
+fn list_add<'a>(item: &'a BatchItem<'_>) -> Option<ListAdd<'a>> {
+    let parent = item.parent.as_deref()?;
+    if Verb::of(item) != Verb::Add || !parent.starts_with("/numbering") {
+        return None;
+    }
+    fields(item, &["parent", "type", "props"]).ok()?;
+    let props = item.props.as_ref()?;
+    if let Some(definition) = parent.strip_prefix(DEFINITION) {
+        let id = definition.strip_suffix(']')?.parse().ok()?;
+        return (item.kind.as_deref() == Some("level")).then_some(ListAdd::Level(id, props));
+    }
+    match (parent, item.kind.as_deref()?) {
+        ("/numbering", "abstractNum") => Some(ListAdd::Definition(props)),
+        ("/numbering", "num") => Some(ListAdd::Instance(props)),
+        _ => None,
+    }
+}
+
+pub(super) fn candidate(item: &BatchItem<'_>) -> bool {
+    list_add(item).is_some()
+}
+
+impl Lists {
+    /// Name the lists of this batch as they are named in the document.
+    pub(super) fn rename(&self, item: &mut BatchItem<'_>) {
+        let Some(props) = item.props.as_mut().filter(|_| !self.0.is_empty()) else {
+            return;
+        };
+        props.retain(&mut |key, value| {
+            if key == "numId" {
+                let id = match &*value {
+                    PropValue::Int(id) => Some(*id),
+                    text => text.as_text().and_then(|id| id.trim().parse().ok()),
+                };
+                if let Some(id) = id.and_then(|id| self.0.get(&id)) {
+                    *value = PropValue::Int(*id);
+                }
+            }
+            true
+        });
+    }
+
+    #[inline(never)]
+    pub(super) fn apply(
+        &mut self,
+        edit: &mut Edit,
+        items: &[BatchItem<'_>],
+        options: &Options,
+        results: &mut Vec<ItemResult>,
+    ) -> Result<()> {
+        let group: Vec<_> = items.iter().filter_map(list_add).collect();
+        if group.len() == items.len()
+            && let Some((paths, renamed)) = edit.docx_lists(&group)?
+        {
+            self.0.extend(renamed);
+            results.extend(paths.into_iter().map(|path| {
+                ItemResult::Applied(Applied {
+                    path: Some(Box::new(path)),
+                    changed: true,
+                    warnings: Box::default(),
+                    found: 0,
+                })
+            }));
+            return Ok(());
+        }
+        for item in items {
+            let index = results.len();
+            let format = Some(FileFormat::Docx);
+            let applied = apply_item(format, edit, Verb::Add, item, options.unsupported, index);
+            results.push(match applied.map_err(|error| error.with_item(index)) {
+                Ok(applied) => ItemResult::Applied(applied),
+                Err(error) if options.mode == BatchMode::Atomic || fatal(&error) => {
+                    return Err(error);
+                },
+                Err(error) => ItemResult::Failed(error),
+            });
+        }
+        Ok(())
+    }
+}
