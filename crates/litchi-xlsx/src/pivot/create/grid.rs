@@ -22,5 +22,11 @@ fn action((at, value, style): OutputCell) -> Result<(Address, Action)> {
 /// The worksheet edits of a report. The last result for a cell counts.
 #[inline(never)]
 pub(in crate::pivot) fn actions(output: Vec<OutputCell>) -> Result<BTreeMap<Address, Action>> {
-    output.into_iter().map(action).collect()
+    // Collecting would add another sort to the program, which is larger.
+    let mut cells = BTreeMap::new();
+    for cell in output {
+        let (at, action) = action(cell)?;
+        cells.insert(at, action);
+    }
+    Ok(cells)
 }
