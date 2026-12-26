@@ -136,26 +136,19 @@ pub(in crate::format::xls) fn visible_label(
             litchi_xls::worksheet::StoredCellView::Cell(cell),
         );
         let original = node.dump_cell()?;
-        let visible = original.get(CellKey::Display);
-        if visible
-            .as_ref()
-            .is_some_and(|value| value.to_string() == text)
-        {
+        let value = original.get(CellKey::Display);
+        let visible = value.as_ref().and_then(|v| v.as_str()).unwrap_or_default();
+        if visible == text {
             let link = original.get(CellKey::Link);
             if !props.iter().any(|(k, v)| {
                 LINK_TABLE.lookup(k.as_str()).is_some_and(|(i, _)| i == 0)
-                    && link
-                        .as_ref()
-                        .is_none_or(|old| v.as_text() != Some(old.to_string().as_str()))
+                    && link.as_ref().is_none_or(|old| v.as_text() != old.as_str())
             }) {
-                *props = std::mem::take(props)
-                    .into_iter()
-                    .filter(|(k, _)| !k.eq_ignore_ascii_case("display"))
-                    .collect();
+                props.retain(&mut |key, _| !key.eq_ignore_ascii_case("display"));
             }
             return Ok(None);
         }
-        if visible.is_some_and(|v| !v.to_string().is_empty())
+        if !visible.is_empty()
             && ws.hyperlinks().iter().any(|h| {
                 h.range().first_row() == at.row()
                     && h.range().first_column() == at.column()
