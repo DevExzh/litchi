@@ -145,6 +145,19 @@ pub(crate) fn try_set_dimensions(
             },
         }
         let native = edit.commit().map_err(|err| {
+            if matches!(
+                err,
+                xlsx::Error::RowEditBlocked {
+                    reason: xlsx::RowEditBlock::ProtectedSheet,
+                    ..
+                } | xlsx::Error::ColumnEditBlocked {
+                    reason: xlsx::ColumnEditBlock::ProtectedSheet,
+                    ..
+                }
+            ) && let Some((key, _)) = props.iter().next()
+            {
+                return property_error(Error::new(Code::UnsupportedProperty, err.to_string()), key);
+            }
             if matches!(err, xlsx::Error::ColumnEditBlocked { .. })
                 && let Some((key, _)) = props
                     .iter()

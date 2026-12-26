@@ -264,3 +264,23 @@ fn scrolled_panes_freeze_the_split_counts() {
         );
     }
 }
+#[test]
+fn protected_dimensions_name_the_callers_key() {
+    let file = source(r#"<sheetData/><sheetProtection sheet="1"/>"#);
+    for (target, key, value) in [
+        ("B:D", "WiDtH", "14"),
+        ("2:4", "HeiGHt", "24pt"),
+        ("row[2]", "HeiGHt", "24pt"),
+        ("col[B]", "WiDtH", "14"),
+    ] {
+        let path = format!("/sheet[1]/{target}");
+        let err = file
+            .set(
+                path.as_str(),
+                props! {Key::wire(key)=>value,Key::wire("HiDdEn")=>true},
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Code::UnsupportedProperty);
+        assert_eq!(err.property_wire(), Some(key));
+    }
+}

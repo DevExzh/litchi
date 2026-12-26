@@ -44,7 +44,7 @@ fn compare(source: &File, commands: &[BatchItem<'_>], options: &Options) {
 }
 
 #[test]
-fn protected_column_keeps_width_errors_and_warns_for_autofit() {
+fn protected_column_warns_for_width_and_autofit() {
     let book = create(FileFormat::Xlsx)
         .unwrap()
         .set("/Sheet1/A1", props! {Key::wire("value") => "heading"})
@@ -61,10 +61,9 @@ fn protected_column_keeps_width_errors_and_warns_for_autofit() {
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].property_wire(), Some("autoFit"));
     let width = set("/Sheet1/col[A]".into(), props! {Key::wire("width")=>20.0});
-    assert_eq!(
-        book.apply_with(&width, &options).unwrap_err().code(),
-        litchi_ops::Code::DocumentProtected
-    );
+    let result = book.apply_with(&width, &options).unwrap();
+    assert!(!result.value().changed);
+    assert_eq!(result.value().warnings[0].property_wire(), Some("width"));
     assert!(!commit.value().changed);
 }
 
@@ -329,4 +328,53 @@ fn an_invalid_height_does_not_pull_in_a_whole_cell_tail() {
         .unwrap_err();
     assert_eq!(failure.item(), Some(0));
     assert!(consumed < 100, "read ahead {consumed} cells");
+}
+
+#[test]
+fn protected_bands_do_not_rollback_unrelated_commands() {
+    let book = create(FileFormat::Xlsx)
+        .unwrap()
+        .add("/", litchi_ops::NewNode::wire("sheet"))
+        .unwrap()
+        .file
+        .set("/sheet[1]", props! {Key::wire("protect")=>true})
+        .unwrap();
+    for (step, key, val) in [("B:D", "WiDtH", "14"), ("2:4", "HeiGHt", "24pt")] {
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let items = [
+                set("/sheet[2]/A1".into(), props! {Key::wire("value")=>1}),
+                set(
+                    format!("/sheet[1]/{step}"),
+                    props! {Key::wire(key)=>val,Key::wire("HiDdEn")=>true},
+                ),
+                set("/sheet[2]/A2".into(), props! {Key::wire("value")=>2}),
+            ];
+            let options = Options::new().mode(mode).unsupported(Unsupported::Warn);
+            let result = book.batch_with(&items, &options).unwrap();
+            let ItemResult::Applied(item) = &result.value()[1] else {
+                panic!("band failed")
+            };
+            assert!(!item.changed);
+            assert_eq!(
+                item.warnings
+                    .iter()
+                    .map(|w| w.property_wire().unwrap())
+                    .collect::<Vec<_>>(),
+                [key, "HiDdEn"]
+            );
+            for ix in [0, 2] {
+                assert!(matches!(&result.value()[ix],ItemResult::Applied(v) if v.changed));
+            }
+            assert_eq!(
+                result
+                    .patch()
+                    .inverse()
+                    .apply(result.file())
+                    .unwrap()
+                    .to_bytes()
+                    .unwrap(),
+                book.to_bytes().unwrap()
+            );
+        }
+    }
 }
