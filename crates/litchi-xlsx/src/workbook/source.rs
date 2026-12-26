@@ -787,7 +787,7 @@ impl SourceBackedWorkbook {
         for position in 0..sheets.len() {
             sheet_name_order.push(position);
         }
-        litchi_core::sort::unstable_indices(&mut sheet_name_order, &mut |left, right| {
+        sheet_name_order.sort_unstable_by(|left, right| {
             sheets[*left]
                 .name_key()
                 .cmp(sheets[*right].name_key())
