@@ -477,7 +477,18 @@ pub(super) fn value<'f>(odt: &'f Odt, kind: Kind, part: Part, index: usize) -> O
         },
         (Kind::Level, Part::Level(list, level)) => {
             let style = view.list_styles().nth(list as usize)?;
-            level_value(style.levels().nth(level as usize)?, index)
+            let entry = style.levels().nth(level as usize)?;
+            if (8..=12).contains(&index)
+                && let Some(name) = entry.style_name()
+                && let Some(label) = body.common_style_in("text", &name)
+                && let Some(value) = super::props::character(
+                    label.resolved_properties().1,
+                    [6, 4, 5, 0, 1][index - 8],
+                )
+            {
+                return Some(value);
+            }
+            level_value(entry, index)
         },
         (Kind::Ruby, Part::Ruby(i)) => {
             let rubies = parts.rubies.get()?;
@@ -572,6 +583,8 @@ fn level_value<'a>(level: ListLevel<'a>, index: usize) -> Option<Value<'a>> {
         1 => number.then(|| Value::Int(i64::from(level.start_value().unwrap_or(1)))),
         2 => Some(Value::Text(if number {
             num_format(level.num_format().as_deref().unwrap_or(""))
+        } else if level.kind() == ListLevelKind::Image {
+            Cow::Borrowed("picture")
         } else {
             Cow::Borrowed("bullet")
         })),
@@ -636,7 +649,7 @@ fn level_text(level: ListLevel<'_>) -> Option<String> {
     }
     match level.kind() {
         ListLevelKind::Number => {
-            if level.num_format().as_deref() != Some("") {
+            if level.num_format().is_some_and(|fmt| !fmt.is_empty()) {
                 let own = level.level().max(1);
                 let shown = level.display_levels().unwrap_or(1).clamp(1, own);
                 for (position, number) in (own - shown + 1..=own).enumerate() {

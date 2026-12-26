@@ -460,6 +460,7 @@ enum Open {
     List,
     /// A level of that list style.
     Level,
+    LevelProperties,
     /// A table of contents (index into `tocs`).
     Toc(u32),
     /// `text:index-title-template` of the open table of contents.
@@ -545,9 +546,17 @@ fn scan_content(xml: &str, prefixes: &Prefixes, parts: &mut Parts) -> Result<()>
                     },
                     _ => Open::Plain,
                 },
-                Some((Ns::Style, local)) if parent == Open::Level => {
+                Some((Ns::Style, local))
+                    if parent == Open::Level
+                        || parent == Open::LevelProperties
+                            && local == b"list-level-label-alignment" =>
+                {
                     record_level_property(level.as_mut(), local, start, end);
-                    Open::Plain
+                    if local == b"list-level-properties" {
+                        Open::LevelProperties
+                    } else {
+                        Open::Plain
+                    }
                 },
                 _ if !in_body => Open::Plain,
                 Some((Ns::Text, b"tracked-changes")) => Open::Skipped,
@@ -757,6 +766,7 @@ fn close_content(
         | Open::NestedShape
         | Open::Table(_)
         | Open::ColumnGroup
+        | Open::LevelProperties
         | Open::Skipped => {},
     }
     Ok(())
