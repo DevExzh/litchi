@@ -199,8 +199,7 @@ impl Appends {
     /// uses the same run map, including after a line break.
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         self.stories.is_none()
-            && (self.plain.is_some() && numbered(parent, node)
-                || super::story::joins(parent, node)
+            && (super::story::joins(parent, node)
                 || self.sections.is_none() && super::sections::accepts(parent, node)
                 || self.replay
                     && self.objects.is_none()
@@ -265,6 +264,23 @@ impl Appends {
                 Err(e) => Err(e),
             };
         }
+        // Keep the cheap text-only buffer until a list item needs a
+        // formatted paragraph. Each unnumbered item ends continuation.
+        if self.plain.is_some() && numbered(parent, node) {
+            let text = self.plain.take().unwrap_or_default();
+            self.bytes = self.bytes.saturating_add(
+                self.ordinal
+                    .saturating_mul(size_of::<(String, litchi_rtf::edit::ParagraphAppearance)>()),
+            );
+            super::bound(
+                LimitKind::StagedBytes,
+                self.bytes,
+                limits.max_staged_bytes(),
+            )?;
+            for line in text.split('\n') {
+                self.numbered.push((line.to_owned(), Default::default()));
+            }
+        }
         let path = if let Some(body) = &mut self.plain {
             let Some(text) = plain(parent, node) else {
                 return Ok(None);
@@ -296,6 +312,16 @@ impl Appends {
             counts.push(n);
             self.bytes = self.bytes.saturating_add(32 + n * 64);
             structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
+        } else if !self.numbered.is_empty()
+            && let Some(text) = plain(parent, node)
+        {
+            let position = self.base.package().paragraph_count() + self.numbered.len();
+            self.bytes = self.bytes.saturating_add(
+                text.len() + size_of::<(String, litchi_rtf::edit::ParagraphAppearance)>(),
+            );
+            self.numbered.push((text.to_owned(), Default::default()));
+            self.previous.fill(None);
+            super::paragraph_path(position)
         } else if self.numbered.is_empty() && self.replay && grid(parent, node) {
             let index = self.grids.len();
             let Some(bytes) = structure::stage(
