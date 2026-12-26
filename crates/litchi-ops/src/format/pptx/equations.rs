@@ -99,6 +99,11 @@ impl EquationItem {
         )))
     }
 
+    /// Whether it sits in the text of a shape (and is listed under it).
+    pub(super) fn in_shape(&self) -> bool {
+        matches!(&self.content, Content::Omml(equation) if equation.shape_id().is_some())
+    }
+
     /// Its text: an Office Math equation's `m:t` text, an OLE object's
     /// LaTeX.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
@@ -263,45 +268,42 @@ impl Pptx {
     }
 }
 
-/// Read the raw slide once for a query, including equations in alternate
-/// content. Keep the slide ordinal for edits and number each shape locally.
-#[derive(Default)]
-pub(super) struct ByShape(std::collections::HashMap<u32, Vec<(u32, Arc<Equation>)>>);
+/// A shape can own several equations, including in an alternate branch
+/// absent from the drawing scene. Retain their slide ordinals for edits.
+/// A descendant predicate can start the search at any individual shape.
+pub(super) struct Index {
+    slide: u32,
+    math: Vec<Arc<Equation>>,
+    by_shape: std::collections::HashMap<u32, Vec<usize>>,
+}
 
-impl ByShape {
-    pub(super) fn read(file: &Pptx, slide: u32, other: &mut Vec<Item>) -> Result<Self> {
-        let mut index = Self::default();
-        for item in items(file, slide, None)? {
-            if let Item::Equation(eq) = &item
-                && let Content::Omml(math) = &eq.content
-                && let Some(id) = math.shape_id()
-            {
-                index
-                    .0
-                    .entry(id)
-                    .or_default()
-                    .push((eq.ordinal, math.clone()));
-            } else {
-                other.push(item);
+impl Pptx {
+    fn math_index(&self, slide: u32) -> Result<Arc<Index>> {
+        if let Ok(cache) = self.0.equations.lock()
+            && let Some(index) = cache.as_ref()
+            && index.slide == slide
+        {
+            return Ok(index.clone());
+        }
+        let mut index = Index {
+            slide,
+            math: self
+                .slide_equations(slide as usize)?
+                .into_iter()
+                .map(Arc::new)
+                .collect(),
+            by_shape: Default::default(),
+        };
+        for (ordinal, equation) in index.math.iter().enumerate() {
+            if let Some(id) = equation.shape_id() {
+                index.by_shape.entry(id).or_default().push(ordinal);
             }
         }
-        Ok(index)
-    }
-
-    pub(super) fn append(&self, slide: u32, tree: &TreeItem, out: &mut Vec<Item>) {
-        let Some(equations) = tree.handle.view().id().and_then(|id| self.0.get(&id)) else {
-            return;
-        };
-        for (index, (ordinal, equation)) in equations.iter().enumerate() {
-            out.push(Item::Equation(Box::new(EquationItem {
-                slide,
-                shape: Some(tree.clone()),
-                index: index as u32,
-                ordinal: *ordinal,
-                frame: Some(tree.handle.clone()),
-                content: Content::Omml(equation.clone()),
-            })));
+        let index = Arc::new(index);
+        if let Ok(mut cache) = self.0.equations.lock() {
+            *cache = Some(index.clone());
         }
+        Ok(index)
     }
 }
 
@@ -343,21 +345,19 @@ pub(super) fn items(file: &Pptx, slide: u32, shape: Option<&TreeItem>) -> Result
         rest: scene.as_ref().map(|scene| scene.iter()),
         last: shape.map(|tree| tree.handle.clone()),
     };
-    for (ordinal, equation) in file
-        .slide_equations(slide as usize)?
-        .into_iter()
-        .enumerate()
-    {
-        if shape.is_some() && equation.shape_id() != id {
-            continue;
-        }
+    let index = file.math_index(slide)?;
+    let ordinals = id.map(|id| index.by_shape.get(&id).map_or(&[][..], Vec::as_slice));
+    let count = ordinals.map_or(index.math.len(), <[usize]>::len);
+    for i in 0..count {
+        let ordinal = ordinals.map_or(i, |ordinals| ordinals[i]);
+        let equation = &index.math[ordinal];
         out.push(Item::Equation(Box::new(EquationItem {
             slide,
             shape: shape.cloned(),
             index: position(out.len()),
             ordinal: position(ordinal),
             frame: frames.find(equation.shape_id()),
-            content: Content::Omml(Arc::new(equation)),
+            content: Content::Omml(equation.clone()),
         })));
     }
     if let Some(scene) = &scene {

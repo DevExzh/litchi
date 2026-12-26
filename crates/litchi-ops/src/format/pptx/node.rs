@@ -394,13 +394,12 @@ pub(super) struct TreeItem {
     /// model, read on first use. One cell for both, since a
     /// frame is one kind or the other: every node of a query is moved
     /// several times, and a second cell made each move 24 bytes longer.
-    pub(super) frame: OnceLock<std::result::Result<Option<FramePart>, Error>>,
+    frame: OnceLock<std::result::Result<Option<FramePart>, Error>>,
 }
 
 /// What a chart or SmartArt frame's part reads as.
 #[derive(Clone)]
-pub(super) enum FramePart {
-    Equations(Arc<super::equations::ByShape>),
+enum FramePart {
     Chart(Arc<Summary>),
     Diagram(Arc<Outline>),
     Table(Arc<TableIndex>),

@@ -343,6 +343,8 @@ struct PptxState {
     revision: Option<pptx::source::Package>,
     /// Explicit signature removal never replaces the original source cache.
     unsigned_promotion: OnceLock<Mutex<Option<Arc<pptx::Package>>>>,
+    /// Office Math of the last slide selected on this immutable revision.
+    equations: Mutex<Option<Arc<equations::Index>>>,
     /// The last table a coalesced cell batch read on this handle: its slide,
     /// scene position and cells, so a batch's first plan and
     /// its run read the table once.
@@ -606,6 +608,7 @@ impl Pptx {
             promotion: OnceLock::new(),
             revision: None,
             unsigned_promotion: OnceLock::new(),
+            equations: Mutex::new(None),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
@@ -666,6 +669,7 @@ impl Pptx {
             promotion: OnceLock::new(),
             revision: None,
             unsigned_promotion: OnceLock::new(),
+            equations: Mutex::new(None),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }))
@@ -717,6 +721,7 @@ impl Pptx {
             promotion: OnceLock::new(),
             revision: Some(revision),
             unsigned_promotion: OnceLock::new(),
+            equations: Mutex::new(None),
             cells: Mutex::new(None),
             notes: Mutex::new(None),
         }));
