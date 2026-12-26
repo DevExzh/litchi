@@ -10,6 +10,7 @@ mod features;
 mod flags;
 mod model;
 mod package;
+mod pivots;
 mod source;
 
 #[cfg(test)]

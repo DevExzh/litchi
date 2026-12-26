@@ -17,6 +17,21 @@ impl Node<'_> {
         sheet.handle.has_tables()
     }
 
+    pub(crate) fn dump_omits_pivots(&self) -> bool {
+        use super::node::SheetHandle;
+        let Item::Sheet(sheet) = self.item() else {
+            return false;
+        };
+        match &sheet.handle {
+            SheetHandle::Source { sheet, .. } => sheet.has_pivot_tables(),
+            SheetHandle::Eager { .. } => sheet.handle.eager().is_ok_and(|book| {
+                book.pivot_views()
+                    .iter()
+                    .any(|v| v.sheet_index() == sheet.handle.position().get())
+            }),
+        }
+    }
+
     pub(crate) fn omit_dump_property(
         &self,
         prop: &Prop<'_>,
