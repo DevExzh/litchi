@@ -283,6 +283,38 @@ impl Paragraph {
         let _parser_admission = self.parser_admission()?;
         crate::properties::parse_paragraph(self.xml_bytes(), &self.xml_data.inherited_namespaces()?)
     }
+
+    /// Visit the properties of the runs that paragraph-wide formatting
+    /// changes, also those in hyperlinks. An empty paragraph has only those of
+    /// its mark. Equations and unsupported wrappers suppress all visits, so
+    /// that a part of the text cannot look uniform.
+    ///
+    /// Nothing is parsed when `wanted` declines the XML of the paragraph, for
+    /// example because it names none of the elements the caller looks for.
+    ///
+    /// # Errors
+    /// Returns XML, property and resource errors encountered while reading.
+    pub fn visit_text_properties(
+        &self,
+        wanted: &dyn Fn(&[u8]) -> bool,
+        run: &mut dyn FnMut(&crate::properties::Run),
+    ) -> crate::document::Result<()> {
+        let xml = self.xml_bytes();
+        if !wanted(xml) {
+            return Ok(());
+        }
+        let _parser_admission = self.parser_admission()?;
+        crate::properties::paragraph_runs(
+            xml,
+            &self.xml_data.inherited_namespaces()?,
+            crate::properties::CellText::Read {
+                paragraph: &mut |_| {},
+                run,
+            },
+        )
+        .map(|_| ())
+        .map_err(crate::properties::text_error)
+    }
 }
 
 fn parse_spacing(xml_bytes: &[u8]) -> Result<Option<ParagraphSpacing>> {

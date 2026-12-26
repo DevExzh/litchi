@@ -1266,8 +1266,27 @@ fn paragraph_excluded(out: &Out) -> &'static [&'static str] {
         ];
     }
     if has_id {
-        // `numId` and `numLevel` carry the list of a paragraph.
-        &["text", "style", "styleName", "listStyle", "start"]
+        // `numId` and `numLevel` carry the list of a paragraph, and its runs
+        // their own formatting.
+        &[
+            "text",
+            "style",
+            "styleName",
+            "listStyle",
+            "start",
+            "font.latin",
+            "font.ea",
+            "font.cs",
+            "font.asciiTheme",
+            "font.hAnsiTheme",
+            "font.eaTheme",
+            "font.csTheme",
+            "size.cs",
+            "bold.cs",
+            "italic.cs",
+            "underline.color",
+            "rStyle",
+        ]
     } else {
         &[
             "text",

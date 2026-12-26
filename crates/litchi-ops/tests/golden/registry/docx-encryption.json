@@ -1544,6 +1544,144 @@
           "set": true,
           "get": true
         },
+        "font.latin": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.ea": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.cs": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.asciiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.hAnsiTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.eaTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "font.csTheme": {
+          "type": "enum",
+          "values": [
+            "majorEastAsia",
+            "majorBidi",
+            "majorAscii",
+            "majorHAnsi",
+            "minorEastAsia",
+            "minorBidi",
+            "minorAscii",
+            "minorHAnsi"
+          ],
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "size.cs": {
+          "type": "font-size",
+          "unit": "pt",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "bold.cs": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "italic.cs": {
+          "type": "bool",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "underline.color": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "rStyle": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "markRPr.rtl": {
           "type": "bool",
           "clearable": true,
@@ -1913,16 +2051,6 @@
           "set": false,
           "get": false
         },
-        "font.latin": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
         "font.ascii": {
           "type": "string",
           "constraint": {
@@ -1938,84 +2066,6 @@
           "constraint": {
             "notEmpty": true
           },
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "font.ea": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "font.asciiTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "font.hAnsiTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "font.eaTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "font.csTheme": {
-          "type": "enum",
-          "values": [
-            "majorEastAsia",
-            "majorBidi",
-            "majorAscii",
-            "majorHAnsi",
-            "minorEastAsia",
-            "minorBidi",
-            "minorAscii",
-            "minorHAnsi"
-          ],
           "clearable": true,
           "add": true,
           "set": false,
@@ -2085,38 +2135,6 @@
           "set": true,
           "get": false
         },
-        "font.cs": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "size.cs": {
-          "type": "font-size",
-          "unit": "pt",
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "bold.cs": {
-          "type": "bool",
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
-        "italic.cs": {
-          "type": "bool",
-          "clearable": true,
-          "add": true,
-          "set": false,
-          "get": false
-        },
         "color": {
           "type": "color",
           "colorContext": "word",
@@ -2171,14 +2189,6 @@
           "clearable": true,
           "add": true,
           "set": true,
-          "get": false
-        },
-        "underline.color": {
-          "type": "color",
-          "colorContext": "word",
-          "clearable": true,
-          "add": true,
-          "set": false,
           "get": false
         },
         "strike": {
@@ -2355,16 +2365,6 @@
           "clearable": true,
           "add": true,
           "set": true,
-          "get": false
-        },
-        "rStyle": {
-          "type": "string",
-          "constraint": {
-            "notEmpty": true
-          },
-          "clearable": true,
-          "add": true,
-          "set": false,
           "get": false
         }
       },

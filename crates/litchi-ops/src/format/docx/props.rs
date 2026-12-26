@@ -194,6 +194,7 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Paragraph { paragraph, .. } => Props::Paragraph {
             docx: node.docx,
             props: Box::new(paragraph.direct_properties()?),
+            text: super::paragraph_text::Text::new(paragraph),
             id: litchi_docx::document::raw::paragraph_ids(paragraph)?
                 .para_id()
                 .map(|id| format!("{:08X}", id.get())),
@@ -421,6 +422,8 @@ pub(crate) enum Props<'a> {
         /// styles and numbering parts through.
         docx: &'a super::Docx,
         props: Box<direct::Paragraph>,
+        /// What the runs have in common.
+        text: super::paragraph_text::Text<'a>,
         /// Validated native identifier, available only to raw query access.
         id: Option<String>,
     },
@@ -463,7 +466,13 @@ impl<'a> Props<'a> {
             Self::None => None,
             Self::Equation(equation) => super::equation::value(equation, index),
             Self::Document(props) => props.value(index),
-            Self::Paragraph { docx, props, id } => match index {
+            Self::Paragraph {
+                docx,
+                props,
+                text,
+                id,
+            } => match index {
+                P_RUNS..P_MARK => text.value(docx, index - P_RUNS),
                 P_STYLE_NAME | P_NUM_FMT | P_LIST_STYLE | P_START => {
                     super::parts::paragraph_part_value(docx, props, index)
                 },
@@ -824,6 +833,7 @@ const P_HANGING_CHARS: usize = index_of(PARAGRAPH_PROPS, "hangingChars");
 const P_LEFT_CHARS: usize = index_of(PARAGRAPH_PROPS, "leftChars");
 const P_RIGHT_CHARS: usize = index_of(PARAGRAPH_PROPS, "rightChars");
 const P_TEXT: usize = index_of(PARAGRAPH_PROPS, "text");
+const P_RUNS: usize = index_of(PARAGRAPH_PROPS, "font.latin");
 const P_MARK: usize = index_of(PARAGRAPH_PROPS, "markRPr.rtl");
 const P_TABS: usize = index_of(PARAGRAPH_PROPS, "tabs");
 const P_KEEP_NEXT: usize = index_of(PARAGRAPH_PROPS, "keepNext");
