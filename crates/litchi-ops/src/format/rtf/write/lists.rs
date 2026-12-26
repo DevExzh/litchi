@@ -7,11 +7,12 @@ use super::{
 };
 use crate::{Code, Error, transaction::LimitKind, value::Scalar};
 use litchi_rtf::edit::ParagraphAppearance;
+use litchi_rtf::list::ListLevelType as Format;
 use litchi_rtf::text::ParagraphFormat;
 use std::collections::HashMap;
 
 pub(in super::super) type Binding = (i32, u8);
-type Level = (bool, i32, bool);
+type Level = (Format, i32, bool);
 
 pub(in super::super) fn binding(p: ParagraphFormat<'_>) -> Option<Binding> {
     Some((
@@ -53,7 +54,7 @@ impl Rtf {
                                 && level.follow == litchi_rtf::ListFollow::Tab
                                 && !level.include_previous
                                 && !level.no_restart;
-                            *slot = Some((level.is_bullet(), start, simple));
+                            *slot = Some((level.level_type, start, simple));
                         }
                     }
                 }
@@ -63,16 +64,27 @@ impl Rtf {
         })
     }
 
-    pub(crate) fn list_level(&self, p: ParagraphFormat<'_>) -> Option<(&'static str, i32, bool)> {
+    pub(in super::super) fn numbering(&self, p: ParagraphFormat<'_>) -> Option<Level> {
         let (id, level) = binding(p)?;
-        let (bullet, start, simple) = self
-            .catalog()
+        self.catalog()
             .0
             .get(&id)?
             .get(usize::from(level))
             .copied()
-            .flatten()?;
-        Some((if bullet { "bullet" } else { "ordered" }, start, simple))
+            .flatten()
+    }
+
+    pub(crate) fn list_level(&self, p: ParagraphFormat<'_>) -> Option<(&'static str, i32, bool)> {
+        let (format, start, simple) = self.numbering(p)?;
+        Some((
+            if format == Format::Bullet {
+                "bullet"
+            } else {
+                "ordered"
+            },
+            start,
+            simple,
+        ))
     }
 }
 
@@ -190,7 +202,8 @@ impl Planner {
         let at = |id: i32| lookup(&id)?.get(usize::from(level)).copied().flatten();
         let matches = |n| {
             at(n).is_some_and(|(b, s, _)| {
-                style.flatten().is_none_or(|v| v == b) && start.is_none_or(|v| v == s)
+                style.flatten().is_none_or(|v| v == (b == Format::Bullet))
+                    && start.is_none_or(|v| v == s)
             })
         };
         if let Some(n) = id {
@@ -218,7 +231,7 @@ impl Planner {
         }
         let bullet = style
             .flatten()
-            .or_else(|| current.and_then(|c| at(c.0)).map(|l| l.0))
+            .or_else(|| current.and_then(|c| at(c.0)).map(|l| l.0 == Format::Bullet))
             .unwrap_or(false);
         let n = if let Some(n) = id {
             n
@@ -237,8 +250,13 @@ impl Planner {
             .add_list(n, bullet, level, start)
             .map_err(|e| appearance::refusal(e, wire))?;
         self.next = self.next.max(n);
-        let mut levels = [Some((bullet, 1, true)); 9];
-        levels[usize::from(level)] = Some((bullet, start, true));
+        let format = if bullet {
+            Format::Bullet
+        } else {
+            Format::Decimal
+        };
+        let mut levels = [Some((format, 1, true)); 9];
+        levels[usize::from(level)] = Some((format, start, true));
         self.added.insert(n, levels);
         patch.numbering = Some(Some((n, level)));
         Ok(())

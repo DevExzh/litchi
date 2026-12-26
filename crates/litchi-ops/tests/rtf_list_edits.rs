@@ -41,6 +41,8 @@ fn ordered_bullet_existing_and_restart() {
     );
     for (n, key, value) in [
         (1, "start", "7"),
+        (1, "numFmt", "decimal"),
+        (3, "numFmt", "bullet"),
         (1, "listStyle", "ordered"),
         (2, "numId", "1"),
         (2, "numLevel", "1"),
@@ -71,7 +73,7 @@ fn ordered_bullet_existing_and_restart() {
         .batch(dump.items(), BatchMode::Atomic)
         .unwrap();
     for n in 1..=4 {
-        for key in ["listStyle", "start", "numId", "numLevel"] {
+        for key in ["listStyle", "start", "numId", "numLevel", "numFmt"] {
             assert_eq!(
                 prop(replay.file(), n, key),
                 prop(&file, n, key),
@@ -336,4 +338,26 @@ fn unresolved_list_keeps_the_only_label_on_the_next_paragraph() {
     let raw = String::from_utf8_lossy(&bytes);
     assert!(!raw.contains("3."));
     assert!(raw.contains(r"{\pntext 4.\tab}"));
+}
+
+#[test]
+fn initial_run_direction_is_independent_of_paragraph_direction() {
+    let blank = create(FileFormat::Rtf).unwrap();
+    let file = edit(
+        &blank,
+        r#"[{"command":"add","parent":"/body","type":"p","props":{"rtl":true,"text":"שלום","direction":"ltr"}}]"#,
+    );
+    let replay = blank
+        .batch(file.dump().unwrap().into_items(), BatchMode::Atomic)
+        .unwrap();
+    for doc in [&file, replay.file()] {
+        assert_eq!(prop(doc, 1, "direction").as_deref(), Some("ltr"));
+        let node = doc.get("/body/p[1]/r[1]").unwrap();
+        assert!(
+            node.view()
+                .format()
+                .unwrap()
+                .any(|p| p.key() == "rtl" && p.to_string() == "true")
+        );
+    }
 }

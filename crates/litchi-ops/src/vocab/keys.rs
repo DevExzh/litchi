@@ -7608,7 +7608,7 @@ pub mod paragraph {
     pub const NOPROOF: PropKey<bool> = PropKey::new("noproof");
 
     /// `numFmt` (string, read only), scoped to the `paragraph` element.
-    /// Declared by doc, docx, odm, odt, oth.
+    /// Declared by doc, docx, odm, odt, oth, rtf.
     pub const NUM_FMT: PropKey<Text> = PropKey::new("numFmt");
 
     /// `numId` (int | string), scoped to the `paragraph` element.
@@ -7656,7 +7656,7 @@ pub mod paragraph {
     pub const RIGHT_INDENT: PropKey<Length> = PropKey::new("rightIndent");
 
     /// `rtl` (bool), scoped to the `paragraph` element.
-    /// Declared by doc, docx.
+    /// Declared by doc, docx, rtf.
     pub const LAYOUT_RTL: PropKey<bool> = PropKey::new("rtl");
 
     /// `section` (int, read only), scoped to the `paragraph` element.

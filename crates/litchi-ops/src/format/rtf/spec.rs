@@ -471,7 +471,9 @@ pub(crate) static PARAGRAPH_PROPS: &[PropSpec] = with_scripts!(ADD_ONLY;
     paragraph_property("lineRule", ValueType::Token(&LINE_RULE)),
     prop("listStyle", ValueType::Text, READ_SET_ADD),
     prop("start", ValueType::Int, READ_SET_ADD),
+    prop("numFmt", ValueType::Text, Access::READ),
     // Character properties apply to the initial run of an added paragraph.
+    prop("rtl", ValueType::Bool, ADD_ONLY),
     prop("font", ValueType::Text, ADD_ONLY),
     prop("color", ValueType::Color(ColorContext::Word), ADD_ONLY),
     prop("highlight", ValueType::Color(ColorContext::Word), ADD_ONLY),

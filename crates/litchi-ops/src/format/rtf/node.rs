@@ -1014,6 +1014,9 @@ fn paragraph_value<'a>(
         19..=30 => super::paragraph::get(doc, format, index),
         31 => Some(Value::Token(doc.list_level(format)?.0)),
         32 => Some(Value::Int(i64::from(doc.list_level(format)?.1))),
+        33 => Some(Value::Text(Cow::Borrowed(number_format(
+            doc.numbering(format)?.0,
+        )))),
         _ => None,
     }
 }

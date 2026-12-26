@@ -402,7 +402,10 @@ pub(super) fn paragraph_fields<'a>(
     // Resolve each spelling once. Keep last-assignment semantics for
     // existing layout keys and preserve the order of color allocations.
     let mut values = [None; 19];
+    let mut layout = ParagraphLayoutPatch::new();
+    let mut has_layout = false;
     let mut pagination = None;
+    let mut rtl = None;
     let mut appearance = Vec::new();
     if initial.is_some() {
         super::scripts::validate(props, 0)?;
@@ -433,6 +436,16 @@ pub(super) fn paragraph_fields<'a>(
                     ));
                 }
                 pagination.get_or_insert(key.as_str());
+                let on = paragraph_bool(value, key.as_str())?;
+                layout = match index {
+                    7 => layout.with_keep_with_next(on),
+                    8 => layout.with_keep_together(on),
+                    9 => layout.with_page_break_before(on),
+                    _ => layout.with_widow_control(on),
+                };
+                has_layout = true;
+                seen |= bit;
+                continue;
             }
             seen |= bit;
             if spec.access.set {
@@ -448,6 +461,17 @@ pub(super) fn paragraph_fields<'a>(
             if let Some((file, run, tables)) = initial.as_mut()
                 && spec.access.add
             {
+                if spec.name == "rtl" {
+                    if duplicate {
+                        return Err(super::appearance::unsupported(
+                            key.as_str(),
+                            "the initial run direction was assigned twice",
+                        ));
+                    }
+                    rtl = Some(key.as_str());
+                    **run = run.with_rtl(paragraph_bool(value, key.as_str())?);
+                    continue;
+                }
                 let value = if TABLE_KEYS.contains(&spec.name) {
                     if duplicate {
                         continue;
@@ -494,6 +518,14 @@ pub(super) fn paragraph_fields<'a>(
         })
     });
     let text = text.transpose()?;
+    if let Some(key) = rtl
+        && text.is_none_or(str::is_empty)
+    {
+        return Err(super::appearance::unsupported(
+            key,
+            "rtl needs initial text in the new RTF paragraph",
+        ));
+    }
     if initial.is_some() && (props.is_empty() || (props.len() == 1 && text.is_some())) {
         return Ok(ParagraphProperties {
             text,
@@ -506,8 +538,6 @@ pub(super) fn paragraph_fields<'a>(
     let alignment = values[1].map(|value| paragraph_alignment(value));
     let alignment = alignment.transpose()?;
 
-    let mut layout = ParagraphLayoutPatch::new();
-    let mut has_layout = false;
     if let Some(value) = values[2] {
         layout = layout.with_space_before(paragraph_twips(value, "spaceBefore", true)?);
         has_layout = true;
@@ -556,10 +586,6 @@ pub(super) fn paragraph_fields<'a>(
         layout = layout.with_outline_level(level as u8);
         has_layout = true;
     }
-    if let Some(value) = values[14] {
-        layout = layout.with_widow_control(paragraph_bool(value, "widowControl")?);
-        has_layout = true;
-    }
     if let Some(value) = values[16] {
         layout = layout.with_automatic_before(paragraph_bool(value, "spaceBeforeAuto")?);
         has_layout = true;
@@ -570,18 +596,6 @@ pub(super) fn paragraph_fields<'a>(
     }
     if let Some(value) = values[18] {
         layout = layout.with_contextual_spacing(paragraph_bool(value, "contextualSpacing")?);
-        has_layout = true;
-    }
-    if let Some(value) = values[7] {
-        layout = layout.with_keep_with_next(paragraph_bool(value, "keepNext")?);
-        has_layout = true;
-    }
-    if let Some(value) = values[8] {
-        layout = layout.with_keep_together(paragraph_bool(value, "keepLines")?);
-        has_layout = true;
-    }
-    if let Some(value) = values[9] {
-        layout = layout.with_page_break_before(paragraph_bool(value, "pageBreakBefore")?);
         has_layout = true;
     }
 
@@ -644,7 +658,7 @@ fn length_twips(
         .map_err(|error| error.with_property_wire(key).with_format(FileFormat::Rtf))
 }
 
-fn paragraph_bool(value: &PropValue<'_>, key: &'static str) -> Result<bool> {
+fn paragraph_bool(value: &PropValue<'_>, key: &str) -> Result<bool> {
     value
         .with_coerced(ValueType::Bool, |value| {
             let Some(Scalar::Bool(value)) = value else {

@@ -113,7 +113,7 @@ pub(super) fn style(file: &Rtf, id: u16) -> Option<Cow<'_, str>> {
 // those or ask for absent appearance properties during read projection.
 pub(super) fn readable(p: ParagraphFormat<'_>) -> &'static [crate::node::spec::PropSpec] {
     let n = if p.list_override().is_some() {
-        33
+        34
     } else if p.spacing().line != 0
         || p.direction().is_some()
         || !p.tab_stops().is_empty()

@@ -512,6 +512,18 @@
           "set": true,
           "get": true
         },
+        "numFmt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rtl": {
+          "type": "bool",
+          "add": true,
+          "set": false,
+          "get": false
+        },
         "font": {
           "type": "string",
           "add": true,
