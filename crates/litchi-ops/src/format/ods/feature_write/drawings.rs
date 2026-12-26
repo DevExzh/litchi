@@ -12,6 +12,7 @@ use litchi_ods::{
     advanced::sheet_features::{DrawingChange, DrawingSpec},
     document::{Collision, Resource},
 };
+#[inline(never)]
 fn resource(file: &Ods, src: &str) -> Result<Resource> {
     use crate::format::odf_picture;
     let package = file.materialized()?;
@@ -41,6 +42,7 @@ fn resource(file: &Ods, src: &str) -> Result<Resource> {
     load().map_err(|e| e.with_property_wire("src"))
 }
 
+#[inline(never)]
 pub(super) fn add_drawing(
     file: &Ods,
     parent: &Parent,
@@ -234,6 +236,7 @@ pub(in crate::format::ods) fn drawing_plan(
     }))
 }
 
+#[inline(never)]
 pub(super) fn set_drawing(
     file: &Ods,
     sheet: u32,

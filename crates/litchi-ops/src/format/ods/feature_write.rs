@@ -164,6 +164,7 @@ impl Arg {
 }
 
 /// Admit `props` through `table` for `operation`: each property once.
+#[inline(never)]
 fn admit<S: Copy + PartialEq, const N: usize, const A: usize>(
     table: &Table<S, N, A>,
     operation: Operation,
@@ -251,6 +252,7 @@ pub(super) struct Parent {
     pub(super) reference: Option<Rect>,
 }
 
+#[inline(never)]
 pub(super) fn sheet_name(file: &Ods, sheet: u32) -> Result<String> {
     Ok(file
         .worksheets()?

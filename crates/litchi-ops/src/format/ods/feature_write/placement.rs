@@ -277,6 +277,8 @@ impl Position {
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn refusal(error: litchi_odf_common::Error, key: &'static str) -> Error {
     if let litchi_odf_common::Error::Core(litchi_core::Error::Unsupported(message)) = error {
         return Error::new(Code::UnsupportedProperty, message).with_property_wire(key);
@@ -284,6 +286,8 @@ pub(super) fn refusal(error: litchi_odf_common::Error, key: &'static str) -> Err
     super::native(error)
 }
 
+#[cold]
+#[inline(never)]
 pub(super) fn spelled(error: Error, props: &crate::Props<'_>) -> Error {
     if let Some(name) = error.property_wire() {
         let mut geometry = None;
