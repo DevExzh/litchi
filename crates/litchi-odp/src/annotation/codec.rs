@@ -1,5 +1,6 @@
 //! Bounded presentation annotation scanning and span-preserving XML edits.
 
+mod comment;
 use super::model::{Anchor, Info, Position};
 use super::package::rebuild;
 use super::validation::{
@@ -107,42 +108,6 @@ pub(crate) fn find(content: &str, name: &str, limits: &XmlStreamLimits) -> Resul
     Ok(annotations(content, limits)?
         .into_iter()
         .find(|item| item.annotation.name() == Some(name)))
-}
-
-/// Retain the complete element boundary when an edit also changes attributes.
-pub(crate) fn comment_splice(
-    xml: &str,
-    page: usize,
-    index: Option<usize>,
-    annotation: &Annotation,
-) -> Result<(std::ops::Range<usize>, String)> {
-    let limits = XmlStreamLimits::default();
-    let parsed = scan(xml, &limits)?;
-    let fragment = serialize_like(
-        annotation,
-        &limits,
-        index
-            .and_then(|i| parsed.records.get(i))
-            .or_else(|| parsed.records.first()),
-    )?;
-    if let Some(index) = index {
-        let record = parsed
-            .records
-            .get(index)
-            .ok_or_else(|| bounds(index, parsed.records.len()))?;
-        validate_new_name_except(&parsed, annotation.name(), index)?;
-        return Ok((record.span.start..record.span.end, fragment));
-    }
-    validate_new_name(&parsed, annotation.name())?;
-    let site = site_for(&parsed, &Position::Page { index: page })?;
-    if let Some(at) = site.span.close_start {
-        return Ok((at..at, fragment));
-    }
-    let range = site.span.start..site.span.end;
-    let open = xml[range.clone()]
-        .strip_suffix("/>")
-        .ok_or_else(|| invalid_error("invalid empty presentation anchor"))?;
-    Ok((range, format!("{open}>{fragment}</{}>", site.span.qname)))
 }
 
 /// Add an annotation at a validated page or shape anchor.
@@ -618,23 +583,21 @@ fn serialize_like(
     model: Option<&Record>,
 ) -> Result<String> {
     let mut xml = serialize(annotation, limits)?;
-    let ns = model.and_then(|r| {
-        let prefix = r.span.qname.split_once(':').map_or("", |(p, _)| p);
-        r.annotation.namespaces().get(prefix)
-    });
-    let (prefix, uri) = if ns.is_some_and(|uri| uri == OFFICEOOONS) {
-        xml.insert_str(xml.len() - ":annotation>".len(), "ooo");
-        xml.insert_str("<office".len(), "ooo");
-        ("officeooo", OFFICEOOONS)
+    let name = model.map_or("office:annotation", |r| r.span.qname.as_str());
+    let prefix = name.split_once(':').map_or("", |(p, _)| p);
+    let uri = model
+        .and_then(|r| r.annotation.namespaces().get(prefix))
+        .map_or(OFFICE, String::as_str);
+    let end = xml.len() - "office:annotation>".len();
+    xml.replace_range(end..xml.len() - 1, name);
+    xml.replace_range(1..1 + "office:annotation".len(), name);
+    let binding = if prefix.is_empty() {
+        " xmlns=".to_owned()
     } else {
-        ("office", OFFICE)
+        format!(" xmlns:{prefix}=")
     };
-    let binding = format!(" xmlns:{prefix}=");
     if !xml.split('>').next().unwrap_or_default().contains(&binding) {
-        xml.insert_str(
-            1 + prefix.len() + ":annotation".len(),
-            &format!(r#"{binding}"{uri}""#),
-        );
+        xml.insert_str(1 + name.len(), &format!(r#"{binding}"{uri}""#));
     }
     Ok(xml)
 }

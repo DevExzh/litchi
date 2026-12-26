@@ -36,7 +36,7 @@ fn local(name: &[u8]) -> &[u8] {
 
 /// The `(qualified name, raw value)` pairs of a start tag's content (the
 /// bytes after `<`), in source order: one linear pass, no map.
-fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(super) fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let name_end = tag
         .iter()
         .position(|byte| byte.is_ascii_whitespace() || *byte == b'/' || *byte == b'>')
@@ -60,7 +60,7 @@ fn raw_attributes(tag: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 }
 
 /// Decode the predefined entities and numeric references of a raw value.
-fn unescape(raw: &[u8]) -> String {
+pub(super) fn unescape(raw: &[u8]) -> String {
     let raw = String::from_utf8_lossy(raw);
     if !raw.contains('&') {
         return raw.into_owned();
@@ -488,7 +488,7 @@ pub fn link_title(xml: &str, run: &Run) -> Option<String> {
     let mut reader = reader(tag);
     match reader.read_event().ok()? {
         Event::Start(tag) | Event::Empty(tag) => {
-            qualified_attribute(&tag, b"office:title").or_else(|| attribute(&tag, b"title"))
+            qualified_attribute(&tag, run.link_keys.as_ref()?[2].as_ref()?.as_bytes())
         },
         _ => None,
     }

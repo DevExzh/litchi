@@ -559,7 +559,7 @@ fn link_click_and_line_break_changes_splice_their_markup() {
         }],
     );
     assert!(linked.contains(
-        r#"<text:p><text:a xlink:type="simple" xlink:href="https://e.example/">See </text:a>"#
+        r#"<text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="https://e.example/">See </text:a>"#
     ));
     // Line breaks.
     let added = apply(

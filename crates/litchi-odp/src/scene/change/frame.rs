@@ -44,7 +44,14 @@ impl Planner<'_> {
     ) -> Result<()> {
         let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
 
-        let paragraphs = self.plain_paragraphs(&text_box.text, paragraph)?;
+        let story = Story {
+            range: 0..0,
+            paragraphs: Vec::new(),
+            replaceable: true,
+            insertion: 0,
+            empty: None,
+        };
+        let paragraphs = self.story_markup(&story, &text_box.text, paragraph)?;
         let (mut markup, _) =
             self.frame(text_box.name.as_deref(), &text_box.geometry, transform)?;
         if let Some(name) = graphic {
@@ -57,76 +64,6 @@ impl Planner<'_> {
             "><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"
         ));
         self.append_frame(index, markup)
-    }
-
-    fn plain_paragraphs(&self, text: &str, style: Option<&str>) -> Result<String> {
-        let story = Story {
-            range: 0..0,
-            paragraphs: Vec::new(),
-            replaceable: true,
-            insertion: 0,
-            empty: None,
-        };
-        self.story_markup(&story, text, style)
-    }
-
-    pub(super) fn presentation_prefix(&self) -> &str {
-        self.scene
-            .prefixes
-            .presentation
-            .as_deref()
-            .unwrap_or("presentation")
-    }
-
-    pub(super) fn bind_presentation(&self, tag: &mut String) -> &str {
-        let prefix = self.presentation_prefix();
-        if self.scene.prefixes.presentation.is_none() {
-            tag.push_str(&format!(
-                r#" xmlns:{prefix}="{}""#,
-                litchi_odf_common::namespace::PRESENTATIONNS
-            ));
-        }
-        prefix
-    }
-
-    pub(super) fn insert_notes(&mut self, page: usize, text: &str) -> Result<()> {
-        let owner = self.page(page)?;
-        self.prepare_roles(
-            owner.master_page.as_deref().unwrap_or("Default"),
-            None,
-            [false, false, true],
-        )?;
-        let markup = self.placeholder("notes", text, ["1cm", "12cm", "16cm", "10cm"])?;
-        if let Some(notes) = self.page(page)?.notes() {
-            if notes.text_object().is_some() {
-                return Err(unsupported("the slide already has a notes frame"));
-            }
-            let range = notes.range();
-            if let Some(end) = self.xml[range.clone()].rfind("</") {
-                let at = range.start + end;
-                self.push(at..at, Fragment::Markup(markup));
-                return Ok(());
-            }
-            return self.expand(range, &markup);
-        }
-        let mut binding = String::new();
-        let p = self.bind_presentation(&mut binding);
-        self.append_frame(page, format!("<{p}:notes{binding}>{markup}</{p}:notes>"))
-    }
-
-    pub(super) fn placeholder(&self, class: &str, text: &str, rect: [&str; 4]) -> Result<String> {
-        let draw = self.prefix(self.scene.prefixes.draw.as_ref(), "drawing")?;
-        let (name, geometry) = self
-            .roles
-            .as_ref()
-            .expect("prepared presentation styles")
-            .frame(class);
-        let (mut markup, _) =
-            self.frame(None, geometry.unwrap_or(&rect.map(str::to_owned)), None)?;
-        let p = self.bind_presentation(&mut markup);
-        let paragraphs = self.plain_paragraphs(text, None)?;
-        markup.push_str(&format!(r#" {p}:style-name="{}" {p}:class="{class}" {p}:placeholder="false"><{draw}:text-box>{paragraphs}</{draw}:text-box></{draw}:frame>"#,escape_attribute(name)));
-        Ok(markup)
     }
 
     fn frame(

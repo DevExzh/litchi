@@ -16,8 +16,6 @@ use serde_json::{Value, json};
 mod docx_shapes;
 #[path = "cli/merge_onto_template.rs"]
 mod merge_onto_template;
-#[path = "cli/odp.rs"]
-mod odp;
 #[path = "cli/ppt_chart.rs"]
 mod ppt_chart;
 #[path = "cli/xls_cell_runs.rs"]

@@ -1,5 +1,5 @@
 //! Admit and coerce properties against the target's original styles.
-use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, Setter};
+use super::super::registry::{FRAME_WRITE_TABLE, GROUP_WRITE_TABLE, NOTES_WRITE_TABLE, Setter};
 use super::{Kind, Node, Values, bound, rgb, unsupported_target};
 use crate::{
     Code, Error, PropValue, Result,
@@ -53,8 +53,6 @@ pub(super) fn admit(
             | Kind::Shape
             | Kind::Placeholder
             | Kind::Paragraph
-            | Kind::Notes
-            | Kind::Comment
             | Kind::Run
             | Kind::Table
             | Kind::Connector
@@ -70,6 +68,7 @@ pub(super) fn admit(
                 Err(error) => Err(error),
             },
             Kind::Group => GROUP_WRITE_TABLE.resolve(key),
+            Kind::Notes => NOTES_WRITE_TABLE.resolve(key),
 
             _ => {
                 return Err(unsupported_target(
@@ -159,6 +158,9 @@ pub(super) fn admit(
                     // from the current paragraph and run styles.
                     values.reads_style |= kind != Kind::Run;
                     let equal = agrees(&mut current, node, index, value)?;
+                    if !equal && kind==Kind::Run {
+                        check_inline(node,key)?;
+                    }
                     same_style &= equal;
                     same_position =
                         equal && matches!(setter, Setter::Style(TextAttribute::Position));
@@ -244,40 +246,6 @@ pub(super) fn admit(
                             entry.spec.name,
                             value.expect("style properties cannot be cleared"),
                         )?;
-                    },
-                    Setter::Slide(i) => {
-                        let Some(Scalar::Text(text)) = value else {
-                            unreachable!("slide content")
-                        };
-                        bound(
-                            LimitKind::StagedBytes,
-                            text.len(),
-                            limits.max_staged_bytes(),
-                        )?;
-                        let slide = values.slide.get_or_insert_default();
-                        match i {
-                            2 => slide.title = Some(text.to_owned()),
-                            3 => slide.layout = Some(super::super::slide::layout(file, text)?),
-                            5 => slide.text = Some(text.to_owned()),
-                            _ => slide.notes = Some(text.to_owned()),
-                        }
-                    },
-                    Setter::Comment(i) => {
-                        let Some(Scalar::Text(text)) = value else {
-                            unreachable!("comment property")
-                        };
-                        bound(
-                            LimitKind::StagedBytes,
-                            text.len(),
-                            limits.max_staged_bytes(),
-                        )?;
-                        if i == 2 && litchi_core::metadata::Timestamp::parse_exact(text).is_none() {
-                            return Err(Error::new(
-                                Code::InvalidValue,
-                                "a comment date is an XML dateTime such as 2026-10-17T09:30:00Z",
-                            ));
-                        }
-                        values.comment[i] = Some(text.to_owned());
                     },
                     Setter::Span(i) => {
                         let Some(Scalar::Int(n)) = value else {
@@ -533,6 +501,9 @@ pub(super) fn admit(
                         {
                             return Err(Error::new(Code::UnsupportedProperty,"ODP field runs (page numbers, dates) are computed and cannot be set"));
                         }
+                        if kind==Kind::Run && let Some(node)=target && node.text_member()?.as_deref()!=Some(text){
+                            check_inline(node,key)?;
+                        }
                         values.text = Some(text.to_owned());
                     },
                     Setter::Page(setting) => {
@@ -676,7 +647,7 @@ pub(super) fn admit(
         && (target.is_some()
             || !matches!(
                 kind,
-                Kind::Paragraph | Kind::Run | Kind::Notes | Kind::Slide | Kind::Connector
+                Kind::Paragraph | Kind::Run | Kind::Slide | Kind::Connector
             ))
     {
         return Err(Error::new(
@@ -816,4 +787,19 @@ fn clears_timer(value: &PropValue<'_>) -> bool {
             let s = s.trim();
             s.is_empty() || s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("false")
         })
+}
+
+fn check_inline(node: &Node<'_>, key: &str) -> Result<()> {
+    if let super::Item::Run(at, p, r) = node.item()
+        && let Some(item) = node
+            .scene()
+            .story(at)
+            .and_then(|s| s.paragraphs().get(*p))
+            .and_then(|p| p.runs().get(*r))
+        && (item.kind() == litchi_odp::scene::RunKind::Link || key.eq_ignore_ascii_case("text"))
+        && !item.accepts_link_edit()
+    {
+        return Err(super::protected_link(key));
+    }
+    Ok(())
 }

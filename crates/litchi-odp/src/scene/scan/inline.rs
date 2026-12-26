@@ -35,6 +35,25 @@ impl Projection {
 }
 
 impl Scanner<'_> {
+    // Remember the actual qualified names while the reader still has all
+    // inherited bindings. A producer may also use extension attributes
+    // with the same local names.
+    fn link_keys(&self, element: &BytesStart<'_>) -> Result<Box<[Option<String>; 3]>> {
+        let mut keys = Box::new([None, None, None]);
+        for attr in element.attributes() {
+            let attr = attr.map_err(|e| invalid(e.to_string()))?;
+            let (uri, local) = self.reader.resolver().resolve_attribute(attr.key);
+            let i = match (super::namespace(&uri), local.as_ref()) {
+                (Some(XLINK_NS), b"href") => 0,
+                (Some(TEXT_NS), b"style-name") => 1,
+                (Some(super::OFFICE_NS), b"title") => 2,
+                _ => continue,
+            };
+            keys[i] = Some(String::from_utf8_lossy(attr.key.as_ref()).into_owned());
+        }
+        Ok(keys)
+    }
+
     pub(super) fn open_run_child(
         &mut self,
         ns: Option<&[u8]>,
@@ -43,17 +62,53 @@ impl Scanner<'_> {
         start: usize,
         end: usize,
     ) -> Result<Frame> {
-        if ns == Some(TEXT_NS)
-            && matches!(local, b"span" | b"a")
-            && let Some(name) = self.attribute(element, TEXT_NS, b"style-name")?
-            && let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut())
-        {
-            run.inline_styles.push(name);
+        let link = ns == Some(TEXT_NS) && local == b"a";
+        let span = ns == Some(TEXT_NS) && local == b"span";
+        let control = self.is_control(ns, local);
+        let keys = if link {
+            Some(self.link_keys(element)?)
+        } else {
+            None
+        };
+        let href = if link {
+            self.attribute(element, XLINK_NS, b"href")?
+        } else {
+            None
+        };
+        let style = if span || link {
+            self.attribute(element, TEXT_NS, b"style-name")?
+        } else {
+            None
+        };
+        if let Some(run) = self.paragraph.as_mut().and_then(|p| p.run.as_mut()) {
+            run.protected |= !(link || span || control);
+            if link {
+                if run.kind != RunKind::Span
+                    || run.link_depth != 0
+                    || href.is_none()
+                    || (run.href.is_some() && run.href != href)
+                {
+                    run.protected = true;
+                    run.outside = true;
+                } else {
+                    run.link_depth = self.frames.len() + 1;
+                    run.href = href;
+                    run.link_keys = keys;
+                    run.first_link.get_or_insert(WrappedInline {
+                        range: start..0,
+                        start_tag: start..end,
+                        content: end..end,
+                    });
+                }
+            }
+            if let Some(name) = style {
+                run.inline_styles.push(name);
+            }
         }
         if self.parent() == Some(Frame::Run) {
             self.note_run_child(ns, local, element, start, end)?;
         }
-        if self.is_control(ns, local) {
+        if control {
             self.push_control(element, start, end, false)?;
             return Ok(Frame::InRun);
         }
@@ -75,13 +130,8 @@ impl Scanner<'_> {
     ) -> Result<()> {
         let span = ns == Some(TEXT_NS) && local == b"span";
         let link = ns == Some(TEXT_NS) && local == b"a";
-        let href = if link {
-            self.attribute(element, XLINK_NS, b"href")?
-        } else {
-            None
-        };
         let field = !(span || link || self.is_control(ns, local) || is_opaque(ns, local));
-        let style_name = if span {
+        let style_name = if span || link {
             self.attribute(element, TEXT_NS, b"style-name")?
         } else {
             None
@@ -92,9 +142,6 @@ impl Scanner<'_> {
             .and_then(|paragraph| paragraph.run.as_mut())
         {
             if run.children == 0 {
-                if run.kind == RunKind::Span {
-                    run.href = href;
-                }
                 run.child = Some(Child {
                     field,
                     span,
@@ -204,9 +251,15 @@ impl Scanner<'_> {
         } else {
             (RunKind::Field, None, None)
         };
+        let keys = if kind == RunKind::Link {
+            Some(self.link_keys(element)?)
+        } else {
+            None
+        };
         if let Some(paragraph) = &mut self.paragraph {
             let mut run = RunBuilder::new(kind, start, end, end);
             run.style_name = style_name;
+            run.link_keys = keys;
             run.href = href;
             paragraph.run = Some(run);
         }
@@ -222,6 +275,8 @@ impl Scanner<'_> {
                 &mut paragraph.runs,
                 Run {
                     kind: RunKind::Text,
+                    protected: false,
+                    link_keys: None,
                     range: plain.start..plain.content_end,
                     content: plain.content_start..plain.content_end,
                     start_tag: plain.start..plain.start,
@@ -257,16 +312,15 @@ impl Scanner<'_> {
             let mut wrapped = None;
             let mut inner_span = None;
             match sole {
-                // Impress stores a formatted hyperlink inside one span.
-                Some((_, _, tag, content, range, _))
-                    if kind == RunKind::Span && run.href.is_some() =>
-                {
+                _ if kind == RunKind::Span && run.href.is_some() && !run.outside => {
                     kind = RunKind::Link;
-                    wrapped = Some(WrappedInline {
-                        range,
-                        start_tag: tag,
-                        content,
-                    });
+                    wrapped = run.first_link;
+                    // A directly styled link inside the wrapping span has the
+                    // same precedence as the span inside an older link.
+                    if let Some((false, false, tag, _, _, Some(name))) = sole {
+                        run.inline_styles.remove(0);
+                        inner_span = Some((tag, Some(name)));
+                    }
                 },
                 // A span holding one field is that field, formatted.
                 Some((true, _, tag, content, range, _))
@@ -300,6 +354,8 @@ impl Scanner<'_> {
                     &mut paragraph.runs,
                     Run {
                         kind,
+                        link_keys: run.link_keys,
+                        protected: run.protected || (kind != RunKind::Link && run.href.is_some()),
                         range: run.start..end,
                         content: run.content_start..run.content_end.max(run.content_start),
                         start_tag: run.start..tag_end,

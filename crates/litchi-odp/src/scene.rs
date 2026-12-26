@@ -40,6 +40,7 @@
 
 mod change;
 mod markup;
+pub(crate) use change::links::linked_text;
 pub mod parts;
 mod scan;
 mod styles;
@@ -54,7 +55,7 @@ use change::Fragment;
 pub(crate) use change::frame::audited_parts;
 pub use change::{
     Attribute, Change, Connector, NewPage, NewTextBox, ObjectRef, PageSettings, PictureSource,
-    Scope, ShapeAction, SlideContent, StoryRef,
+    Scope, ShapeAction, StoryRef,
 };
 pub use styles::{
     AutomaticStyle, AutomaticStyles, CommonStyles, Strike, TextAttribute, TextProperties,
@@ -75,7 +76,7 @@ pub(crate) fn apply_changes(
         litchi_core::Error::InvalidFormat(format!("ODP content.xml is not UTF-8: {error}"))
     })?;
     let scene = Scene::parse(content)?;
-    let plan = change::plan_in(content, &scene, changes, Some(source))?;
+    let plan = change::plan(content, &scene, changes)?;
     if plan.is_empty() {
         return Ok(None);
     }
@@ -801,6 +802,8 @@ pub enum RunKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub(crate) kind: RunKind,
+    pub(crate) protected: bool,
+    pub(crate) link_keys: Option<Box<[Option<String>; 3]>>,
     pub(crate) range: Range<usize>,
     pub(crate) content: Range<usize>,
     /// The start tag of the run's element; empty for a plain-text run.

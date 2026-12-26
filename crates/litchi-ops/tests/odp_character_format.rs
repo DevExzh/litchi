@@ -961,3 +961,6 @@ mod runs;
 
 #[path = "odp_character_format/cells.rs"]
 mod cells;
+
+#[path = "odp_character_format/hyperlinks.rs"]
+mod hyperlinks;

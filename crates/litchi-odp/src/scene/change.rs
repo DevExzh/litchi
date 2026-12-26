@@ -6,10 +6,10 @@ pub use connector::Connector;
 mod formatting;
 pub(super) mod frame;
 pub use frame::PictureSource;
+pub(super) mod links;
 mod merge;
 mod page;
-mod placeholders;
-pub use page::{PageSettings, SlideContent};
+pub use page::PageSettings;
 mod table;
 use formatting::{Formats, fresh_style_name};
 
@@ -206,22 +206,6 @@ pub enum Change {
         /// The new text; `\n` is a line break, `\t` a tab.
         text: String,
     },
-    /// Write a slide annotation as a checked element splice.
-    WriteComment {
-        /// Slide for a new comment.
-        page: usize,
-        /// Existing annotation in document order, or append when absent.
-        index: Option<usize>,
-        /// Comment body and metadata.
-        annotation: Box<crate::annotation::Annotation>,
-    },
-    /// Add the missing speaker notes frame of a slide.
-    InsertNotes {
-        /// Zero-based slide index.
-        page: usize,
-        /// Speaker text, one paragraph per line.
-        text: String,
-    },
     /// Insert an independent text span in a paragraph.
     InsertRun {
         /// The story.
@@ -397,15 +381,6 @@ pub enum Change {
         first: ObjectRef,
         /// The other object, on the same page.
         second: ObjectRef,
-    },
-    /// Insert a slide with optional placeholders and speaker notes.
-    InsertSlide {
-        /// Zero-based insertion position.
-        index: usize,
-        /// Name and model page.
-        page: NewPage,
-        /// Initial layout and text.
-        content: Box<SlideContent>,
     },
     /// Insert a blank page at a final position.
     InsertPage {
@@ -600,8 +575,6 @@ fn zero_coordinate(raw: &str) -> bool {
 }
 
 struct Planner<'a> {
-    source: Option<&'a crate::core::OwnedPackage>,
-    roles: Option<Box<placeholders::Roles>>,
     xml: &'a str,
     scene: &'a Scene,
     edits: Vec<(Range<usize>, Fragment)>,
@@ -613,27 +586,17 @@ struct Planner<'a> {
     names: Vec<String>,
     /// Character formatting staged per formatted node.
     formats: Formats,
+    links: std::collections::HashMap<usize, links::Edit<'a>>,
     drawings: Vec<&'a Change>,
     tables: Vec<&'a Change>,
 }
 
 /// Plan `changes` against `scene`, the index of `xml`.
-#[cfg(test)]
 pub(crate) fn plan(xml: &str, scene: &Scene, changes: &[Change]) -> Result<Plan> {
-    plan_in(xml, scene, changes, None)
-}
-pub(super) fn plan_in(
-    xml: &str,
-    scene: &Scene,
-    changes: &[Change],
-    source: Option<&crate::core::OwnedPackage>,
-) -> Result<Plan> {
     if scene.len != xml.len() {
         return Err(invalid("the ODP scene does not index this content"));
     }
     let mut planner = Planner {
-        source,
-        roles: None,
         xml,
         scene,
         edits: Vec::new(),
@@ -642,6 +605,7 @@ pub(super) fn plan_in(
         connector_ids: None,
         names: Vec::new(),
         formats: Formats::default(),
+        links: Default::default(),
         drawings: Vec::new(),
         tables: Vec::new(),
     };
@@ -649,6 +613,7 @@ pub(super) fn plan_in(
         planner.change(change)?;
     }
     planner.finish_formats(changes)?;
+    planner.finish_links()?;
     let mut edits = planner.edits;
     for (_, (range, attributes)) in planner.tags {
         let raw = planner
@@ -759,17 +724,6 @@ impl<'a> Planner<'a> {
                 paragraph,
                 text,
             } => self.set_paragraph_text(story, *paragraph, text),
-            Change::WriteComment {
-                page,
-                index,
-                annotation,
-            } => {
-                let (range, markup) =
-                    crate::annotation::comment_splice(self.xml, *page, *index, annotation)?;
-                self.push(range, Fragment::Markup(markup));
-                Ok(())
-            },
-            Change::InsertNotes { page, text } => self.insert_notes(*page, text),
             Change::MergeCells { target, span } => self.merge_cells(target, *span),
             Change::InsertRun {
                 story,
@@ -883,12 +837,7 @@ impl<'a> Planner<'a> {
             Change::RemoveObject { object } => self.remove_object(object),
             Change::MoveObject { object, to } => self.move_object(object, *to),
             Change::SwapObjects { first, second } => self.swap_objects(first, second),
-            Change::InsertPage { index, page } => self.insert_page(*index, page, None),
-            Change::InsertSlide {
-                index,
-                page,
-                content,
-            } => self.insert_page(*index, page, Some(content)),
+            Change::InsertPage { index, page } => self.insert_page(*index, page),
             Change::RemovePage { page } => self.remove_page(*page),
             Change::MovePage { page, to } => self.move_page(*page, *to),
             Change::SwapPages { first, second } => self.swap_pages(*first, *second),
@@ -898,7 +847,14 @@ impl<'a> Planner<'a> {
                 run,
                 href,
                 title,
-            } => self.set_run_link(story, *paragraph, *run, href.as_deref(), title.as_ref()),
+            } => self.link_run(
+                story,
+                *paragraph,
+                *run,
+                href.as_deref(),
+                title.as_ref().map(|s| s.as_deref()),
+                false,
+            ),
             Change::SetShapeClick { object, click } => self.set_shape_click(object, click.as_ref()),
             Change::LinkRun {
                 story,
@@ -906,7 +862,14 @@ impl<'a> Planner<'a> {
                 run,
                 href,
                 title,
-            } => self.link_run(story, *paragraph, *run, href, title.as_deref()),
+            } => self.link_run(
+                story,
+                *paragraph,
+                *run,
+                Some(href),
+                Some(title.as_deref()),
+                true,
+            ),
             Change::InsertLineBreak { story, paragraph } => {
                 self.insert_line_break(story, *paragraph)
             },
@@ -947,116 +910,6 @@ impl<'a> Planner<'a> {
             .find('>')
             .ok_or_else(|| invalid("ODP content root is malformed"))?;
         StartTag::parse(&self.xml[cursor..=cursor + end])
-    }
-
-    /// The prefix the content root binds to `uri`.
-    fn root_prefix(&self, uri: &str, _namespace: &str) -> Result<String> {
-        self.root_tag()?
-            .prefix_of(uri)
-            .map(str::to_owned)
-            .ok_or_else(|| unsupported("the ODP content root does not bind the namespace"))
-    }
-
-    fn set_run_link(
-        &mut self,
-        story: &StoryRef,
-        paragraph: usize,
-        run: usize,
-        href: Option<&str>,
-        title: Option<&Option<String>>,
-    ) -> Result<()> {
-        let paragraph = self.paragraph(story, paragraph)?;
-        let run = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-        if run.kind != RunKind::Link {
-            return Err(unsupported("the ODP run is not a hyperlink"));
-        }
-        let (tag_range, content, range) = match &run.wrapped {
-            None => (&run.start_tag, &run.content, &run.range),
-            Some(link) => (&link.start_tag, &link.content, &link.range),
-        };
-        let Some(href) = href else {
-            if run.wrapped.is_none()
-                && let Some(style) = run.style_name()
-            {
-                let prefix = self.text_prefix()?;
-                let markup = format!(
-                    r#"<{prefix}:span {prefix}:style-name="{}">{}</{prefix}:span>"#,
-                    escape_attribute(style),
-                    &self.xml[run.content.clone()]
-                );
-                self.push(run.range.clone(), Fragment::Markup(markup));
-                return Ok(());
-            }
-            // Unwrap: delete the start and end tags, keep the content.
-            if content.is_empty() && tag_range.end == range.end {
-                self.push(range.clone(), Fragment::Delete);
-                return Ok(());
-            }
-            self.push(tag_range.clone(), Fragment::Delete);
-            self.push(content.end..range.end, Fragment::Delete);
-            return Ok(());
-        };
-        let raw = &self.xml[tag_range.clone()];
-        let tag = StartTag::parse(raw)?;
-        let href_key = match tag.key_of_local("href") {
-            Some(key) => key.to_owned(),
-            None => format!(
-                "{}:href",
-                self.root_prefix("http://www.w3.org/1999/xlink", "XLink")?
-            ),
-        };
-        if run.href.as_deref() != Some(href) {
-            self.tag(&tag_range.clone(), href_key, Some(href.to_owned()));
-        }
-        if let Some(title) = title {
-            let current = super::parts::link_title(self.xml, run);
-            if current.as_ref() != title.as_ref() {
-                let key = match tag.key_of_local("title") {
-                    Some(key) => key.to_owned(),
-                    None => format!(
-                        "{}:title",
-                        self.prefix(self.scene.prefixes.office.as_ref(), "office")?
-                    ),
-                };
-                self.tag(&tag_range.clone(), key, title.clone());
-            }
-        }
-        Ok(())
-    }
-
-    fn link_run(
-        &mut self,
-        story: &StoryRef,
-        paragraph: usize,
-        run: usize,
-        href: &str,
-        title: Option<&str>,
-    ) -> Result<()> {
-        let paragraph = self.paragraph(story, paragraph)?;
-        let run = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
-        if !matches!(run.kind, RunKind::Text | RunKind::Span) {
-            return Err(unsupported(
-                "only a plain-text or span ODP run can become a hyperlink",
-            ));
-        }
-        let text = self.text_prefix()?;
-        let xlink = self.root_prefix("http://www.w3.org/1999/xlink", "XLink")?;
-        let mut open = format!(
-            "<{text}:a {xlink}:type=\"simple\" {xlink}:href=\"{}\"",
-            escape_attribute(href)
-        );
-        if let Some(title) = title {
-            let office = self.prefix(self.scene.prefixes.office.as_ref(), "office")?;
-            open.push_str(&format!(" {office}:title=\"{}\"", escape_attribute(title)));
-        }
-        open.push('>');
-        let range = run.content.clone();
-        let markup = format!("{open}{}</{text}:a>", &self.xml[range.clone()]);
-        if run.kind == RunKind::Span && run.start_tag.end == run.range.end {
-            return self.expand(run.range.clone(), &markup);
-        }
-        self.push(range, Fragment::Markup(markup));
-        Ok(())
     }
 
     fn insert_line_break(&mut self, story: &StoryRef, paragraph: usize) -> Result<()> {
@@ -1139,9 +992,6 @@ impl<'a> Planner<'a> {
         let story = self.story(reference)?;
         if story.text() == text {
             return Ok(());
-        }
-        if !text.is_empty() && reference.cell.is_none() {
-            self.activate_placeholder(reference)?;
         }
         if let Some(paragraph) = story.paragraphs.iter().find(|p| !p.objects.is_empty()) {
             return Err(dropped(&paragraph.objects[0].1));
@@ -1228,17 +1078,18 @@ impl<'a> Planner<'a> {
         story: &StoryRef,
         index: usize,
         run: usize,
-        text: &str,
+        text: &'a str,
     ) -> Result<()> {
         let paragraph = self.paragraph(story, index)?;
         let selected = paragraph.runs.get(run).ok_or_else(|| missing("run"))?;
         if selected.text == text {
             return Ok(());
         }
-        let content = selected
-            .wrapped
-            .as_ref()
-            .map_or(&selected.content, |el| &el.content);
+        if selected.kind == RunKind::Link {
+            self.link_edit(selected)?.replacement = Some(text);
+            return Ok(());
+        }
+        let content = &selected.content;
         if let Some((_, name)) = paragraph
             .objects
             .iter()
@@ -1249,15 +1100,7 @@ impl<'a> Planner<'a> {
         let prefix = self.text_prefix()?;
         let encoded = encode(prefix, text)?;
         match selected.kind {
-            RunKind::Link => {
-                let (range, tag) = selected
-                    .wrapped
-                    .as_ref()
-                    .map_or((&selected.range, &selected.start_tag), |link| {
-                        (&link.range, &link.start_tag)
-                    });
-                self.replace_element(range.clone(), tag.clone(), &encoded)
-            },
+            RunKind::Link => unreachable!(),
             RunKind::Span => {
                 let tag_end = if selected.content.start > selected.range.start {
                     selected.content.start
@@ -1676,12 +1519,7 @@ impl<'a> Planner<'a> {
         }
     }
 
-    fn insert_page(
-        &mut self,
-        index: usize,
-        page: &NewPage,
-        content: Option<&SlideContent>,
-    ) -> Result<()> {
+    fn insert_page(&mut self, index: usize, page: &NewPage) -> Result<()> {
         let count = self.scene.pages.len();
         if index > count {
             return Err(invalid("the ODP page position is outside the presentation"));
@@ -1729,33 +1567,16 @@ impl<'a> Planner<'a> {
             " {draw}:master-page-name=\"{}\"",
             escape_attribute(master)
         ));
-        let layout = content
-            .and_then(|c| c.layout.as_deref())
-            .or_else(|| model.and_then(Page::layout))
-            .filter(|s| !s.is_empty());
-        if content.is_some() || layout.is_some() {
-            let presentation = self.bind_presentation(&mut markup);
-            if let Some(layout) = layout {
-                markup.push_str(&format!(
-                    r#" {presentation}:presentation-page-layout-name="{}""#,
-                    escape_attribute(layout)
-                ));
-            }
+        if let (Some(layout), Some(presentation)) = (
+            model.and_then(|model| model.layout.as_ref()),
+            self.scene.prefixes.presentation.as_ref(),
+        ) {
+            markup.push_str(&format!(
+                " {presentation}:presentation-page-layout-name=\"{}\"",
+                escape_attribute(layout)
+            ));
         }
-        if let Some(content) = content {
-            self.prepare_roles(
-                master,
-                layout,
-                [
-                    content.title.is_some(),
-                    content.text.is_some(),
-                    content.notes.is_some(),
-                ],
-            )?;
-            self.slide_body(&mut markup, content, draw)?;
-        } else {
-            markup.push_str("/>");
-        }
+        markup.push_str("/>");
         self.names.push(name);
         let at = match self.scene.pages.get(index) {
             Some(next) => next.range.start,

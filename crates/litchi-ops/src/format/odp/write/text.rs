@@ -88,10 +88,13 @@ pub(super) fn format_story(
             continue;
         }
         for (run, item) in paragraph.runs().iter().enumerate() {
-            if styles.nested_override(common, item, &character) {
+            let link = item.kind() == litchi_odp::scene::RunKind::Link;
+            if (link && !item.accepts_link_edit())
+                || (!link && styles.nested_override(common, item, &character))
+            {
                 return Err(nested_error(node, item, props, limits)?);
             }
-            if overrides(&styles.resolve_run(common, item), &character) {
+            if link || overrides(&styles.resolve_run(common, item), &character) {
                 plan.changes.push(Change::SetTextProperties {
                     story: story.clone(),
                     paragraph: index,
@@ -196,60 +199,6 @@ pub(super) fn add_run(
     Ok((commit, super::owned_path(&steps)))
 }
 
-pub(super) fn add_notes(
-    parent: &Node<'_>,
-    page: usize,
-    node: &crate::NewNode<'_>,
-    limits: &super::SemanticLimits,
-) -> Result<(super::WriteCommit, crate::path::Path<'static>)> {
-    use super::{Item, Kind, Placement};
-    use litchi_odp::scene::{ObjectRef, Scope};
-    if !matches!(node.placement(), None | Some(Placement::End)) {
-        return Err(unsupported_target("notes take no placement"));
-    }
-    let child = parent.child(Item::Notes(page), "notes", None);
-    let file = parent.file();
-    let commit = if child.own_story().is_some() {
-        let plan = super::plan_set(std::slice::from_ref(&child), node.props(), limits)?;
-        super::commit_scene(file, &plan.cell_text, &plan.changes, limits)?
-    } else {
-        let values = super::admit(file, None, Kind::Notes, node.props(), limits)?;
-        let text = values.text.filter(|t| !t.is_empty()).ok_or_else(|| {
-            crate::Error::new(
-                crate::Code::PathNotFound,
-                "the slide has no notes, and empty ones are not added; give their `text`",
-            )
-            .with_format(litchi_core::FileFormat::Odp)
-        })?;
-        let mut format = Vec::new();
-        if !values.format.is_empty() {
-            let position = parent
-                .scene()
-                .page(page)
-                .and_then(|p| p.notes())
-                .map_or(0, |n| n.objects().len());
-            let mut object = ObjectRef::new(page, position);
-            object.scope = Scope::Notes;
-            let count = text.split('\n').count();
-            super::bound(
-                super::LimitKind::ExpandedTargets,
-                count,
-                limits.max_expanded_targets(),
-            )?;
-            for paragraph in 0..count {
-                format.push(Change::SetTextProperties {
-                    story: StoryRef::object(object.clone()),
-                    paragraph,
-                    run: None,
-                    properties: values.format.clone(),
-                });
-            }
-        }
-        super::commit_scene(file, &[Change::InsertNotes { page, text }], &format, limits)?
-    };
-    Ok((commit, super::owned_path(child.steps())))
-}
-
 // Only on a conflict, isolate the original assignment against the same
 // nested run. Whole-story setters can reach the same conflict as run sets.
 #[cold]
@@ -269,7 +218,14 @@ pub(super) fn nested_error(
         let mut single = crate::Props::new();
         single.push(key.reborrow(), value.reborrow());
         let one = super::admit(file, Some(node), node.element(), &single, limits)?;
-        if styles.nested_override(common, run, &one.format) {
+        if run.kind() == litchi_odp::scene::RunKind::Link && !run.accepts_link_edit() {
+            let mut format = one.format;
+            format.align = None;
+            format.attributes.retain(|(key, _)| !key.paragraph());
+            if !format.is_empty() {
+                return Ok(super::protected_link(key.as_str()));
+            }
+        } else if styles.nested_override(common, run, &one.format) {
             return Ok(crate::Error::new(
                 crate::Code::UnsupportedProperty,
                 "the ODP run contains a conflicting nested text style",
