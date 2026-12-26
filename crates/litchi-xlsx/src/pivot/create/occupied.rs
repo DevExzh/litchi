@@ -46,6 +46,12 @@ pub(in crate::pivot) fn ensure_empty(
         if index == Some(i) {
             continue;
         }
+        if report.settings.layout.is_none() {
+            return Err(unsupported(
+                "position",
+                "cannot determine pivot filter area",
+            ));
+        }
         let rect = Rect::from_a1(&report.table.location_ref)?;
         let filters = report.table.filter_fields.len() as u32;
         let first =

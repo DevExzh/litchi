@@ -60,3 +60,45 @@ impl Clone for LabelBudget {
         Self(OnceLock::from(Arc::clone(self.counter())))
     }
 }
+
+/// Select positions before opening parts, including for a direct lookup
+/// of the last view. A mapped iterator can run the decoder on skipped items.
+pub struct Reports<'a, E, T = super::Report> {
+    positions: std::ops::Range<usize>,
+    load: Box<dyn Fn(usize) -> Result<T, E> + Send + Sync + 'a>,
+}
+
+impl<'a, E, T> Reports<'a, E, T> {
+    pub fn new(count: usize, load: impl Fn(usize) -> Result<T, E> + Send + Sync + 'a) -> Self {
+        Self {
+            positions: 0..count,
+            load: Box::new(load),
+        }
+    }
+
+    pub fn project<U: 'a, F: From<E>>(self, project: fn(usize, T) -> U) -> Reports<'a, F, U>
+    where
+        E: 'a,
+        T: 'a,
+    {
+        Reports {
+            positions: self.positions,
+            load: Box::new(move |i| Ok(project(i, (self.load)(i)?))),
+        }
+    }
+}
+
+impl<E, T> Iterator for Reports<'_, E, T> {
+    type Item = Result<T, E>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.nth(0)
+    }
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.positions.nth(n).map(|i| (self.load)(i))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.positions.size_hint()
+    }
+}
+
+impl<E, T> ExactSizeIterator for Reports<'_, E, T> {}

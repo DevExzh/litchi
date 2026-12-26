@@ -144,6 +144,28 @@ fn expanded_views(ext: &str, count: usize, more_sheets: bool, width: usize) -> V
     })
 }
 
+// Each view requests over 11 MiB of repeated row labels.
+fn check_reports(file: &litchi_ops::File) {
+    for _ in 0..2 {
+        let mut projected = Vec::new();
+        for node in file.query("pivot").unwrap() {
+            let node = node.unwrap();
+            let mut props = node.view().format().unwrap();
+            assert!(props.any(|p| p.key() == "name"));
+            projected.push(props.any(|p| p.key() == "rows"));
+        }
+        assert_eq!(projected, [true, true, false, false]);
+    }
+}
+
+#[test]
+fn label_budget_spans_views_of_a_worksheet() {
+    for ext in ["xlsx", "xlsb"] {
+        let file = litchi_ops::open_bytes(expanded_views(ext, 4, false, 2048)).unwrap();
+        check_reports(&file);
+    }
+}
+
 #[test]
 fn definition_reads_share_the_worksheet_label_budget() {
     let bytes = expanded_views("xlsx", 4, false, 2048);

@@ -369,6 +369,24 @@ pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<
     Ok(targets.into_iter().map(|(_, uri)| uri).collect())
 }
 
+impl Worksheet {
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(
+        &self,
+        labels: litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<litchi_sheet::pivot::read::Reports<'static, crate::Error>> {
+        use crate::pivot::reader::reports;
+        let part = self.owner.package.get_part(self.part_uri())?;
+        let names = reports::table_names(part.rels())?;
+        let sheet = self.clone();
+        Ok(litchi_sheet::pivot::read::Reports::new(
+            names.len(),
+            move |index| reports::eager(&sheet.owner.package, &names[index], sheet.name(), &labels),
+        ))
+    }
+}
+
 pub(crate) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
     parse_pivot_with(xml, &Default::default())
 }

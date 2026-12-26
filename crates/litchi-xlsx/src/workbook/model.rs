@@ -1667,7 +1667,7 @@ impl Worksheet {
     ///
     /// Returns a package, XML or limit error if a report cannot be read.
     pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
-        crate::pivot::reader::reports::eager(&self.owner.package, &self.data.part_uri, self.name())
+        self.iter_pivot_reports(Default::default())?.collect()
     }
 
     /// PivotTable definitions belonging to this worksheet, in relationship order.

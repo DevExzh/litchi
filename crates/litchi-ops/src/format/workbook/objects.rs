@@ -76,10 +76,6 @@ impl Object {
                 if matches!(index, 15 | 16) && report.table.location_ref.is_empty() {
                     return None;
                 }
-                // Keep the view binding when only the optional details were damaged.
-                if !(14..=16).contains(&index) && report.settings.layout.is_none() {
-                    return None;
-                }
                 return pivot::value(report, index);
             },
             (Self::Slicer { cache, .. }, 1) => Value::Text(Cow::Borrowed(cache)),

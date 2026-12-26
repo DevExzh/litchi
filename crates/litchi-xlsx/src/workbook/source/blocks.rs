@@ -451,11 +451,33 @@ impl SourceWorksheet {
     ///
     /// Returns a package, XML or limit error if a report cannot be read.
     pub fn pivot_reports(&self) -> Result<Vec<crate::pivot::Report>> {
+        self.iter_pivot_reports(Default::default())?.collect()
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(
+        &self,
+        labels: litchi_sheet::pivot::read::LabelBudget,
+    ) -> Result<litchi_sheet::pivot::read::Reports<'static, Error>> {
+        use crate::pivot::reader::reports;
         self.owner.execution_check()?;
-        self.finish_result(crate::pivot::reader::reports::source(
-            &self.owner.package,
-            &self.data.part_uri,
-            self.name(),
+        let names = self.finish_result((|| {
+            let part = self.owner.package.part(&self.data.part_uri)?;
+            reports::table_names(part.rels())
+        })())?;
+        let sheet = self.clone();
+        Ok(litchi_sheet::pivot::read::Reports::new(
+            names.len(),
+            move |index| {
+                sheet.owner.execution_check()?;
+                sheet.finish_result(reports::source(
+                    &sheet.owner.package,
+                    &names[index],
+                    sheet.name(),
+                    &labels,
+                ))
+            },
         ))
     }
 

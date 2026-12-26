@@ -12,6 +12,7 @@ use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_ooxml_common::xml::unqualified_attribute_value;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 use litchi_opc::{OpcPackage, PackURI, Relationships, SourceBackedPackage, SourceLimits};
+use litchi_sheet::pivot::read::LabelBudget;
 use quick_xml::{NsReader, events::Event, name::ResolveResult};
 
 mod edit;
@@ -19,7 +20,7 @@ pub(crate) use edit::apply;
 
 pub use litchi_sheet::pivot::{Layout, Report, Settings};
 
-fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
+pub(crate) fn table_names(rels: &Relationships) -> Result<Vec<PackURI>> {
     related_names(rels, &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE])
 }
 
@@ -37,50 +38,46 @@ fn cache_name(rels: &Relationships) -> Option<PackURI> {
     link.target_partname().ok()
 }
 
-pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
-    let limits = package.read_limits();
-    let names = table_names(package.get_part(sheet)?.rels())?;
-    let mut reports = Vec::with_capacity(names.len());
-    for uri in &names {
-        let part = package.get_part(uri)?;
-        let cache = cache_name(part.rels())
-            .and_then(|uri| package.get_part(&uri).ok())
-            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
-        reports.push(read(
-            name,
-            part.content_type(),
-            part.blob(),
-            cache.map(|c| c.blob()),
-            limits,
-        )?);
-    }
-    Ok(reports)
+pub(crate) fn eager(
+    package: &OpcPackage,
+    uri: &PackURI,
+    name: &str,
+    labels: &LabelBudget,
+) -> Result<Report> {
+    let part = package.get_part(uri)?;
+    let cache = cache_name(part.rels())
+        .and_then(|uri| package.get_part(&uri).ok())
+        .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION);
+    read(
+        name,
+        part.content_type(),
+        part.blob(),
+        cache.map(|c| c.blob()),
+        package.read_limits(),
+        labels,
+    )
 }
 
 pub(crate) fn source(
     package: &SourceBackedPackage,
-    sheet: &PackURI,
+    uri: &PackURI,
     name: &str,
-) -> Result<Vec<Report>> {
-    let limits = package.read_limits();
-    let names = table_names(package.part(sheet)?.rels())?;
-    let mut reports = Vec::with_capacity(names.len());
-    for uri in &names {
-        let part = package.part(uri)?;
-        let cache = cache_name(part.rels())
-            .and_then(|uri| package.part(&uri).ok())
-            .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
-            .map(|c| c.data())
-            .transpose()?;
-        reports.push(read(
-            name,
-            part.content_type(),
-            part.data()?.as_bytes(),
-            cache.as_ref().map(|c| c.as_bytes()),
-            limits,
-        )?);
-    }
-    Ok(reports)
+    labels: &LabelBudget,
+) -> Result<Report> {
+    let part = package.part(uri)?;
+    let cache = cache_name(part.rels())
+        .and_then(|uri| package.part(&uri).ok())
+        .filter(|p| p.content_type() == ct::SML_PIVOT_CACHE_DEFINITION)
+        .map(|c| c.data())
+        .transpose()?;
+    read(
+        name,
+        part.content_type(),
+        part.data()?.as_bytes(),
+        cache.as_ref().map(|c| c.as_bytes()),
+        package.read_limits(),
+        labels,
+    )
 }
 
 fn read(
@@ -89,6 +86,7 @@ fn read(
     xml: &[u8],
     cache: Option<&[u8]>,
     limits: SourceLimits,
+    labels: &LabelBudget,
 ) -> Result<Report> {
     if content_type != ct::SML_PIVOT_TABLE {
         return Err(invalid("unexpected pivot table content type"));
@@ -109,6 +107,12 @@ fn read(
         && parser.field_names.len() == c.fields.len()
     {
         parser.field_names = std::mem::take(&mut c.fields);
+    }
+    if !parser.admit(labels) {
+        return Ok(Report {
+            table: parser.binding(),
+            ..Report::default()
+        });
     }
     let mut table = parser.build()?;
     let refresh_on_load = cache.map(|c| {

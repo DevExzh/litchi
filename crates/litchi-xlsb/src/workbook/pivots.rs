@@ -7,6 +7,7 @@ use crate::package::formula::View;
 use crate::package::pivot::PivotCacheWorksheetSource;
 use crate::raw::{Cursor, Limits, Record, kind};
 use litchi_opc::{PackURI, Relationships, constants::relationship_type as rt};
+use litchi_sheet::pivot::read::{LabelBudget, Reports};
 use litchi_sheet::pivot::{
     Layout, PivotAxis, PivotDataField, PivotFieldRole, PivotValueFunction as Function, Report,
     SortType,
@@ -35,22 +36,33 @@ pub(super) fn cache(rels: &Relationships) -> Option<PackURI> {
 impl Workbook {
     /// Reports on one worksheet, in worksheet relationship order.
     pub fn pivot_reports(&self, sheet: usize) -> Result<Vec<Report>> {
+        self.iter_pivot_reports(sheet, LabelBudget::new())?
+            .collect()
+    }
+
+    /// Iterate in worksheet relationship order, loading each view on demand.
+    #[doc(hidden)]
+    pub fn iter_pivot_reports(
+        &self,
+        sheet: usize,
+        labels: LabelBudget,
+    ) -> Result<Reports<'_, Error>> {
         let uri = crate::part_edit::worksheet_uri(self, sheet)?;
         let name = self.sheet_tabs[sheet].name();
-        let mut reports = Vec::new();
-        for uri in tables(self.package.get_part(&uri)?.rels())? {
-            let part = self.package.get_part(&uri)?;
+        let names = tables(self.package.get_part(&uri)?.rels())?;
+        Ok(Reports::new(names.len(), move |index| {
+            let part = self.package.get_part(&names[index])?;
             let definition = cache(part.rels())
                 .and_then(|uri| self.package.get_part(&uri).ok())
                 .filter(|p| p.content_type() == CACHE_TYPE);
-            reports.push(read(
+            read(
                 part.blob(),
                 definition.map(|p| p.blob()),
                 name,
                 self.raw_limits,
-            )?);
-        }
-        Ok(reports)
+                &labels,
+            )
+        }))
     }
 }
 
@@ -95,6 +107,7 @@ pub(super) fn read(
     cache: Option<&[u8]>,
     sheet: &str,
     limits: Limits,
+    labels: &LabelBudget,
 ) -> Result<Report> {
     let mut details = Details::default();
     let view = Workbook::parse_pivot_view(bytes, 0, limits, Some(&mut details))?;
@@ -136,19 +149,33 @@ pub(super) fn read(
         }
     }
     // Check the whole report before copying a heading for each reference.
-    let mut indexes = details
-        .rows
-        .iter()
-        .chain(&details.columns)
-        .chain(&details.pages)
-        .chain(details.data.iter().map(|d| &d.0));
-    let mut remaining = 32 * 1024 * 1024usize;
-    for &index in &mut indexes {
-        let len = t.field_names.get(index as usize).map_or(15, String::len);
-        let Some(left) = remaining.checked_sub(len) else {
+    {
+        let mut indexes = details
+            .rows
+            .iter()
+            .chain(&details.columns)
+            .chain(&details.pages)
+            .chain(details.data.iter().map(|d| &d.0))
+            .copied();
+        let mut captions = details
+            .data
+            .iter()
+            .map(|d| d.2.as_ref().map_or(0, String::len))
+            .chain(
+                [
+                    s.style.name.as_ref(),
+                    s.grand_total_caption.as_ref(),
+                    t.source_name.as_ref(),
+                    t.source_sheet.as_ref(),
+                    Some(&r.data_caption),
+                ]
+                .into_iter()
+                .flatten()
+                .map(String::len),
+            );
+        if !labels.admit(&t.field_names, &mut indexes, &mut captions) {
             return Ok(binding(&view, sheet));
-        };
-        remaining = left;
+        }
     }
     let row = details.rows.first();
     let outer = row.or_else(|| details.columns.first());
@@ -378,6 +405,7 @@ mod tests {
             Some(&cache.finish()),
             "Report",
             Limits::DEFAULT,
+            &LabelBudget::new(),
         )
         .unwrap();
         assert_eq!(report.settings.style.name.as_deref(), Some("A"));
@@ -397,7 +425,14 @@ mod tests {
         out.write_record(kind::BEGIN_SX_VIEW, &view).unwrap();
         out.write_record(kind::BEGIN_SXVD, &[]).unwrap();
         out.write_record(kind::END_SX_VIEW, &[]).unwrap();
-        let report = read(&out.finish(), None, "Report", Limits::DEFAULT).unwrap();
+        let report = read(
+            &out.finish(),
+            None,
+            "Report",
+            Limits::DEFAULT,
+            &LabelBudget::new(),
+        )
+        .unwrap();
         assert_eq!(report.table.name, "Sales");
         assert_eq!(report.table.cache_id, 17);
         assert!(report.table.location_ref.is_empty());
@@ -441,7 +476,14 @@ mod tests {
         out.write_record(kind::TABLE_STYLE_CLIENT, &[0x33, 0, 0, 0, 0, 0])
             .unwrap();
         out.write_record(kind::END_SX_VIEW, &[]).unwrap();
-        let report = read(&out.finish(), None, "Sales", Limits::DEFAULT).unwrap();
+        let report = read(
+            &out.finish(),
+            None,
+            "Sales",
+            Limits::DEFAULT,
+            &LabelBudget::new(),
+        )
+        .unwrap();
         assert!(report.settings.style.name.is_none());
         assert_eq!(report.settings.style.show_last_column, Some(true));
         assert_eq!(report.settings.layout, Some(Layout::Outline));
