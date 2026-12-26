@@ -188,7 +188,15 @@ pub(super) const fn properties<const N: usize>(kind: Kind, props: &[PropSpec]) -
 // double-quoted attribute spelling, even for single-quoted source XML.
 pub(crate) fn fits_attribute(value: &str) -> bool {
     let limit = litchi_opc::SourceLimits::default().max_xml_attribute_bytes();
-    value.len() <= limit / 6 || litchi_drawingml::lexical::escape_attribute(value).len() <= limit
+    value.len() <= limit / 6 || attribute_bytes(value) <= limit
+}
+
+pub(crate) fn attribute_bytes(value: &str) -> usize {
+    litchi_core::xml::AttributeEscapes::ALL
+        .decimal()
+        .pieces(value)
+        .map(str::len)
+        .sum()
 }
 
 pub(super) fn identity(value: &str, limits: &SemanticLimits) -> Result<String> {

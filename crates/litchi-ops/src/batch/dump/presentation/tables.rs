@@ -57,13 +57,13 @@ impl Tables {
         &mut self,
         out: &mut Out,
         slides: &mut [history::Slide],
-        effects: usize,
+        keep: Vec<bool>,
         independent: bool,
     ) -> Option<Vec<bool>> {
         if self.is_empty() {
             return None;
         }
-        let keep = history::select(out, slides, effects);
+
         let first = keep.iter().position(|&k| !k)?;
         // Removing a suffix of the grids cannot change any surviving
         // table paths. Keep their assignments without another projection.

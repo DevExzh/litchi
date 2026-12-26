@@ -6,6 +6,7 @@
 
 use super::{Out, Props};
 use crate::batch::BatchItem;
+use crate::format::pptx::attribute_bytes;
 use crate::transaction::SemanticLimits;
 
 /// A blank slide with its placeholders.
@@ -59,22 +60,22 @@ struct Grid {
 
 /// Charge the table and its edits together. The completed XML occurs
 /// in both images of every later slide patch.
-pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
+pub(super) fn plan(out: &Out, slides: &[Slide], effects: usize) -> (Vec<bool>, bool) {
     let mut charges = Vec::with_capacity(slides.len());
     let mut grids = Vec::new();
     let mut history = 0usize;
     let mut operations = out.items.len() + effects;
+    let mut fits = true;
     for (i, slide) in slides.iter().enumerate() {
         let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
         let mut cost = Charge {
             bytes: SLIDE,
             ..Charge::default()
         };
-        let mut previous_link = None;
+
         let mut grid_end = 0;
         let mut adding = false;
-        let mut run_end = 0;
-        let mut separate = false;
+
         for (index, item) in out.items.iter().enumerate().take(end).skip(slide.first + 1) {
             if index < grid_end {
                 continue;
@@ -83,14 +84,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                 // The grid, its description, row and text edits, and merges
                 // form one replay unit. Never keep a set without its add.
                 let mut edits = Charge::default();
-                edits.step(grid_bytes(item), false);
-                if item
-                    .props
-                    .as_ref()
-                    .is_some_and(|p| p.get(crate::Key::wire("zorder")).is_some())
-                {
-                    edits.step(0, false);
-                }
+                edits.item(item, false);
                 let mut previous_cell = None;
                 grid_end = index + 1;
                 while grid_end < end {
@@ -104,15 +98,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                         break;
                     }
                     let cell = cell_edit(next);
-                    let scale = if property(next, "alt").is_some() {
-                        6
-                    } else {
-                        1
-                    };
-                    edits.step(
-                        growth(next) * scale,
-                        cell.is_some() && cell == previous_cell,
-                    );
+                    edits.item(next, cell.is_some() && cell == previous_cell);
                     previous_cell = cell;
                     grid_end += 1;
                 }
@@ -128,38 +114,17 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
                 adding = false;
                 continue;
             }
-            let link = property(item, "link");
-            let shape = item.kind.as_deref() == Some("shape");
-            // A click action declines the direct splice, including any
-            // plain boxes buffered before it in the same run.
-            if shape && index >= run_end {
-                run_end = index;
-                separate = false;
-                while run_end < end && out.items[run_end].kind.as_deref() == Some("shape") {
-                    separate |= property(&out.items[run_end], "link").is_some();
-                    run_end += 1;
-                }
-            }
-            let join = shape && !separate;
-            let mut bytes = growth(item);
-            if shape {
-                // A new drawing, text body, and (for links) two click actions.
-                bytes += 160;
-            }
-            if let Some(url) = link {
-                bytes += 220;
-                if previous_link != link {
-                    bytes += 192 + url.len() * 5;
-                    previous_link = link;
-                }
-            }
-            cost.step(bytes, adding && join);
+            let join = item.kind.as_deref() == Some("shape") && !ordered(item);
+            cost.item(item, adding && join);
             adding = join;
         }
         for item in &slide.links {
-            cost.step(growth(item), false);
+            cost.item(item, false);
         }
+        fits &= cost.bytes <= litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes;
         if slide.effects != 0 {
+            // The animation edit retains the final slide on both sides.
+            cost.bytes = cost.bytes.max(slide.content);
             cost.step(
                 slide.timing.max(slide.effects.saturating_mul(EFFECT)),
                 false,
@@ -203,7 +168,7 @@ pub(super) fn select(out: &Out, slides: &[Slide], effects: usize) -> Vec<bool> {
         operations += grid.items;
         cost.bytes = size;
     }
-    keep
+    (keep, fits && history <= limits.max_snapshot_bytes())
 }
 
 fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a str> {
@@ -214,7 +179,7 @@ fn property<'a>(item: &'a BatchItem<'_>, name: &'static str) -> Option<&'a str> 
 /// Empty texts also get a paragraph mark.
 fn grid_bytes(item: &BatchItem<'_>) -> usize {
     let data = property(item, "data").unwrap_or_default();
-    let mut size = 1024 + property(item, "name").map_or(0, |name| 6 * name.len());
+    let mut size = 1024 + property(item, "name").map_or(0, attribute_bytes);
     // The writer bounds the total height. A large grid cannot have
     // the maximum number of height digits on every uniform row.
     let rows = data.split(';').count() as i64;
@@ -249,100 +214,49 @@ fn cell_edit(item: &BatchItem<'_>) -> Option<bool> {
         .then(|| props.get(crate::Key::wire("text")).is_some())
 }
 
-/// Whether the replay retains both the items and the animations.
-pub(super) fn fits(out: &Out, slides: &[Slide]) -> bool {
-    let mut bytes = 0usize;
-    for (i, slide) in slides.iter().enumerate() {
-        let end = slides.get(i + 1).map_or(out.items.len(), |s| s.first);
-        // The first item adds the slide.
-        let items = &out.items[slide.first + 1..end];
-        let mut drawing = false;
-        let mut table = false;
-        let mut size = SLIDE;
-        let mut steps = 0usize;
-        let mut adding = false;
-        let mut cells = None;
-        for item in items.iter().chain(&slide.links) {
-            let growth = growth(item);
-            size = size.saturating_add(growth);
-            table |= item.kind.as_deref() == Some("table");
-            drawing |= matches!(
-                item.kind.as_deref(),
-                Some("table" | "picture" | "connector" | "group")
-            );
-            if item.kind.as_deref() == Some("picture") {
-                // Media parts enter history once and do not grow the slide.
-                if let Some(src) = item
-                    .props
-                    .as_ref()
-                    .and_then(|p| p.get(crate::Key::wire("src")))
-                    .and_then(|v| v.as_text())
-                {
-                    bytes = bytes.saturating_add(src.len() + 1024);
-                }
-            }
-            let add = item.kind.as_deref() == Some("shape") && property(item, "link").is_none();
-            let cell = cell_edit(item);
-            steps = steps.saturating_add(if add && adding || cell.is_some() && cell == cells {
-                growth
-            } else if table {
-                // The newly inserted markup occurs only in the postimage.
-                size.saturating_mul(2).saturating_sub(growth)
-            } else {
-                size.saturating_mul(2)
-            });
-            adding = add;
-            cells = cell;
-        }
-        // Table selection already charged the markup of the retained
-        // grids. The source may contain much larger grids we skipped.
-        let last = if table || !slide.links.is_empty() {
-            size
-        } else {
-            size.max(slide.content)
-        };
-        if drawing && size > litchi_pptx::media_parts::Limits::DEFAULT.max_string_bytes {
-            return false;
-        }
-        // Spread what the source has beyond the properties over the items.
-        let steps = (steps as u64).saturating_mul(last as u64) / size as u64;
-        bytes = bytes
-            .saturating_add(PRESENTATION + LISTED * (i + 1))
-            .saturating_add(usize::try_from(steps).unwrap_or(usize::MAX));
-        if slide.effects != 0 {
-            bytes = bytes
-                .saturating_add(last.saturating_mul(2))
-                .saturating_add(slide.timing.max(slide.effects.saturating_mul(EFFECT)));
-        }
-    }
-    bytes <= SemanticLimits::default().max_snapshot_bytes()
+fn ordered(item: &BatchItem<'_>) -> bool {
+    item.props
+        .as_ref()
+        .is_some_and(|p| p.get(crate::Key::wire("zorder")).is_some())
 }
 
-/// The markup an item adds to its slide.
-fn growth(item: &BatchItem<'_>) -> usize {
-    if item.kind.as_deref() == Some("table") {
-        return grid_bytes(item);
-    }
-    let props = item.props.as_ref().map_or(&[][..], Props::as_slice);
-    let mut bytes = if item.kind.is_some() { 180 } else { 0 };
-    for (key, value) in props {
-        if key.as_str() == "src" {
-            bytes += 600;
-            continue;
-        }
-        let text = value.as_text().unwrap_or_default();
-        bytes += 33 + text.len();
-        if key.as_str() == "text" {
-            for b in text.bytes() {
-                bytes += match b {
-                    b'\n' => 45,
-                    b'&' | b'<' | b'>' | b'"' => 5,
-                    _ => 0,
-                };
+impl Charge {
+    // Every retained frame, cell edit and deferred link passes through the
+    // same ledger. A media part is retained once, outside the slide XML.
+    fn item(&mut self, item: &BatchItem<'_>, joined: bool) {
+        let kind = item.kind.as_deref();
+        let mut added = if kind == Some("table") {
+            grid_bytes(item)
+        } else if kind.is_some() {
+            340
+        } else {
+            0
+        };
+        if kind != Some("table") {
+            for (key, value) in item.props.as_ref().map_or(&[][..], Props::as_slice) {
+                let text = value.as_text().unwrap_or_default();
+                if key.as_str() == "src" {
+                    self.history = self.history.saturating_add(text.len() + 1024);
+                    added += 640;
+                    continue;
+                }
+                let bytes = attribute_bytes(text);
+                added += 33 + bytes;
+                match key.as_str() {
+                    "text" => {
+                        added += text.bytes().filter(|&b| matches!(b, b'\n' | 11)).count() * 45
+                    },
+                    "link" => added += 400,
+                    "tooltip" => added += bytes,
+                    _ => {},
+                }
             }
         }
+        self.step(added, joined);
+        if ordered(item) || kind == Some("group") {
+            self.step(0, false);
+        }
     }
-    bytes
 }
 
 #[cfg(test)]
@@ -376,7 +290,7 @@ mod tests {
                 out.set(&format!("{path}/shape[{shape}]"), props(&["text"]));
             }
         }
-        fits(&out, &slides)
+        plan(&out, &slides, 0).1
     }
 
     #[test]

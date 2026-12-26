@@ -592,13 +592,15 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     let more_drawings = have_pictures || have_groups || link_count != 0;
     #[cfg(feature = "pptx")]
+    let (keep, fits) =
+        if !tables.is_empty() || more_drawings || matched_type || !animations.is_empty() {
+            history::plan(out, &sizes, animations.len() + link_count)
+        } else {
+            (Vec::new(), true)
+        };
+    #[cfg(feature = "pptx")]
     if _selected.is_empty()
-        && let Some(selected) = tables.select(
-            out,
-            &mut sizes,
-            animations.len() + link_count,
-            !more_drawings,
-        )
+        && let Some(selected) = tables.select(out, &mut sizes, keep, !more_drawings)
     {
         // Groups and connector targets can refer to later table ordinals.
         out.items.truncate(start.0);
@@ -609,7 +611,7 @@ fn slides_by_layout(
     if more_drawings
         && (out.items.len() + link_count + animations.len()
             > crate::transaction::SemanticLimits::default().max_operations()
-            || !history::fits(out, &sizes))
+            || !fits)
     {
         // The omitted drawings may have changed both z-order and the
         // ordinals of later targets. Rebuild from the same source paths.
@@ -624,7 +626,7 @@ fn slides_by_layout(
     #[cfg(feature = "pptx")]
     if matched_type
         && (out.items.len() > crate::transaction::SemanticLimits::default().max_operations()
-            || !history::fits(out, &sizes))
+            || !fits)
     {
         out.items.truncate(start.0);
         out.warnings.truncate(start.1);
@@ -638,7 +640,7 @@ fn slides_by_layout(
             > crate::transaction::SemanticLimits::default().max_operations()
         {
             "operation"
-        } else if !history::fits(out, &sizes) {
+        } else if !fits {
             "history"
         } else {
             for slide in sizes {

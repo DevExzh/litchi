@@ -259,3 +259,29 @@ fn escaped_frame_attributes_do_not_discard_the_drawing() {
             .any(|e| e.message().contains("attribute"))
     );
 }
+
+#[test]
+fn shared_picture_history_charges_the_escaped_description() {
+    let file = add(
+        deck("Blank"),
+        "picture",
+        &[("src", IMAGE), ("alt", "short")],
+    );
+    let file = edit_xml(&file, |xml| {
+        let start = xml.find("<p:pic").unwrap();
+        let end = xml.find("</p:pic>").unwrap() + 8;
+        let photo = xml[start..end].replace("short", &"'".repeat(1400));
+        let photos = (2..217)
+            .map(|n| photo.replace("id=\"2\"", &format!("id=\"{n}\"")))
+            .collect::<String>();
+        xml.replace(&xml[start..end], &photos)
+    });
+    let dump = file.dump().unwrap();
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("215 pictures")
+                && w.message().contains("/slide[1]/picture[1]"))
+    );
+    assert!(replay(&file).get(SLIDE).is_ok());
+}
