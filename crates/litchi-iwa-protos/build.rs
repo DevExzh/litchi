@@ -13,18 +13,17 @@ mod lexed_source;
 mod native;
 #[path = "build/prebuilt.rs"]
 mod prebuilt;
-
 #[path = "build/projections/mod.rs"]
 mod projections;
 #[path = "build/provenance/mod.rs"]
 pub(crate) mod provenance;
 
-#[path = "src/production_codec_guard.rs"]
-mod production_codec_guard;
+#[path = "src/production_codec_guard/source.rs"]
+mod source;
 
-use production_codec_guard::source::production_codec_source;
 use projections::generate;
 use provenance::enforce_source_rules;
+use source::production_codec_source;
 
 const PROTO_DIRECTORY: &str = "src/protos";
 const BUFFA_PROJECTION_DIRECTORY: &str = "src/buffa-projections";
@@ -38,10 +37,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!("cargo:rerun-if-changed={PROTO_DIRECTORY}");
     println!("cargo:rerun-if-changed={BUFFA_PROJECTION_DIRECTORY}");
-    println!("cargo:rerun-if-changed=src/production_codec_guard.rs");
     println!("cargo:rerun-if-changed=src/lib.rs");
-    // `enforce_source_rules` also reads consumers of these codecs in the Pages
-    // and Numbers crates. They are not listed, because an edit there would
+    // The source checks also read native routes in Pages and Numbers.
+    // Those sources are not listed because an edit there would
     // then rebuild this crate and everything that depends on it. The
     // `source_rules` test applies the rules after such an edit.
     println!(

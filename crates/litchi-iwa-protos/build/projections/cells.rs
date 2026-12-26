@@ -641,9 +641,7 @@ fn enforce_table_physical_sort_projection_budget(directory: &Path) -> Result<(),
     }
     let lazy = fs::read_to_string(directory.join("TSTTablePhysicalSortArchive.__lazy_view.rs"))?;
     if lazy.contains("RepeatedView") {
-        return Err(
-            "physical table-sort Buffa lazy projection exposed repeated storage or Prost".into(),
-        );
+        return Err("physical table-sort Buffa lazy projection exposed repeated storage".into());
     }
     if bytes > 256_000 {
         return Err(format!(

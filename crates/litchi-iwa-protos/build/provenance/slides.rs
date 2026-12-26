@@ -195,7 +195,7 @@ pub(super) fn enforce_theme_projection_provenance(
             .any(|line| line.trim_start().starts_with("repeated "))
     {
         return Err(
-            "derived shared theme projection/codec drifted from TSS.ThemeArchive/TSP scalar schemas, introduced generated repeated storage, or added generated production encoding"
+            "derived shared theme projection drifted from TSS.ThemeArchive/TSP scalar schemas or introduced generated repeated storage"
                 .into(),
         );
     }

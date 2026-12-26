@@ -35,7 +35,7 @@ pub(super) fn enforce_drawable_parent_projection_provenance(
         || !lib.contains("mod buffa_drawable_parent_generated {")
         || !lib.contains("/buffa-drawable-parent/iwa_drawable_parent_buffa_protos.rs")
     {
-        return Err("derived TSD drawable-parent projection/codec drifted from TSD.DrawableArchive.parent or TSP.Reference, exceeded its source budget, exposed repeated storage, or added production encoding".into());
+        return Err("derived TSD drawable-parent projection drifted from TSD.DrawableArchive.parent or TSP.Reference, exceeded its source budget or exposed repeated storage".into());
     }
     Ok(())
 }
@@ -86,7 +86,7 @@ pub(super) fn enforce_drawable_container_projection_provenance(
         || !lib.contains("mod buffa_drawable_container_generated {")
         || !lib.contains("/buffa-drawable-container/iwa_drawable_container_buffa_protos.rs")
     {
-        return Err("derived TSD drawable-container projection/codec drifted from TSD.ContainerArchive/TSD.GroupArchive or TSP.Reference, exceeded its source budget, lost strict preflight before lazy Buffa views, exposed generated storage, or added production encoding".into());
+        return Err("derived TSD drawable-container projection drifted from TSD.ContainerArchive/TSD.GroupArchive or TSP.Reference, exceeded its source budget or lost its shared module".into());
     }
     Ok(())
 }

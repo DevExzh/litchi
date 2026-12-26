@@ -224,7 +224,7 @@ optional bool pivot_hidden = 4;\n\
         ),
     ];
     const SHARED_MODULE_DECLARATION: &str = "pub mod buffa_pages_hidden_state_generated {";
-    const PRIVATE_INCLUDE_PATH: &str =
+    const SHARED_INCLUDE_PATH: &str =
         "\"/buffa-pages-hidden-state/iwa_pages_hidden_state_buffa_protos.rs\"";
     let tsp = fs::read_to_string(proto_directory.join("TSPMessages.proto"))?;
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
@@ -362,10 +362,10 @@ optional bool pivot_hidden = 4;\n\
         || projection_schema.contains("repeated ")
         || !lib.contains("#[doc(hidden)]\npub mod buffa_pages_hidden_state_generated {")
         || rust_code_marker_count(&lib, SHARED_MODULE_DECLARATION) != 1
-        || rust_string_literal_count(&lib, PRIVATE_INCLUDE_PATH) != 1
+        || rust_string_literal_count(&lib, SHARED_INCLUDE_PATH) != 1
     {
         return Err(
-            "Pages hidden-state projection/codec drifted from canonical TSP/TST message digests/contracts, lost handwritten preflight before private lazy Buffa views, exposed generated repeated storage, or introduced Prost/owned-view production ingress"
+            "Pages hidden-state projection drifted from canonical TSP/TST message digests/contracts, lost its shared module or exposed generated repeated storage"
                 .into(),
         );
     }

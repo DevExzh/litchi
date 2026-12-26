@@ -57,7 +57,7 @@ pub(super) fn storage(
     // Annotation authors and the package-owned author storage list share a
     // deliberately small lazy projection. Repeated source fields remain
     // bounded by the handwritten codec; Buffa supplies borrowed nested views
-    // and the canonical writer's private ViewEncode surface.
+    // and the writer's bounded encoding methods.
     let buffa_annotation_author_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-annotation-author");
     buffa_build::Config::new()

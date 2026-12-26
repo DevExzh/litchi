@@ -2,10 +2,6 @@ use std::{error::Error, fs, path::Path};
 
 use sha2::{Digest, Sha256};
 
-use super::super::production_codec_guard::source::{
-    FORBIDDEN_BUFFA_OWNERSHIP_MARKERS, FORBIDDEN_MESSAGE_MARKERS, production_codec_source,
-};
-
 pub(super) fn enforce_projection_schema_ratchets(
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
@@ -407,113 +403,19 @@ pub(super) fn enforce_projection_schema_ratchets(
     Ok(())
 }
 
-pub(super) fn enforce_production_ingress_ratchets() -> Result<(), Box<dyn Error>> {
-    // Keep every production Buffa ingress tied to one private generated
-    // module. Production codecs must not decode untrusted bytes through
-    // owned messages or expose the generated views downstream.
-    const CODECS: &[(&str, &str, &str)] = &[];
-    // Not every focused codec needs a generated view.  Keep those raw-only
-    // paths explicit as well, so adding a new `*_codec.rs` cannot silently
-    // bypass the production ingress review.  Raw entries are checked below
-    // for the same forbidden Prost/owned-view markers and for accidental
-    // Buffa usage.
-    const RAW_CODECS: &[&str] = &[];
-
-    let mut expected_paths = CODECS
-        .iter()
-        .map(|(path, _generated_marker, _private_module_marker)| *path)
-        .chain(RAW_CODECS.iter().copied())
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    expected_paths.sort_unstable();
-    expected_paths.dedup();
-    let mut actual_paths = fs::read_dir("src")?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .filter(|path| {
-            path.is_file()
-                && path.extension().is_some_and(|extension| extension == "rs")
-                && path
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .is_some_and(|stem| stem.ends_with("_codec"))
-        })
-        .map(|path| path.to_string_lossy().replace('\\', "/"))
-        .collect::<Vec<_>>();
-    actual_paths.sort_unstable();
-    if actual_paths != expected_paths {
-        return Err(format!(
-            "production codec inventory drifted: found {actual_paths:?}, expected {expected_paths:?}"
-        )
-        .into());
-    }
-
-    let lib = fs::read_to_string("src/lib.rs")?;
-    for (path, generated_marker, private_module_marker) in CODECS {
-        let source = fs::read_to_string(path)?;
-        // Some codecs have cfg(test) allocation probes near their imports;
-        // the shared source slicer removes every test-only item without
-        // truncating production at the first such probe.
-        let production = production_codec_source(&source);
-        if !production.contains("decode_lazy_view")
-            || !production.contains(generated_marker)
-            || !has_expected_module_declaration(&lib, private_module_marker)
-            || FORBIDDEN_MESSAGE_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
-            || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
+/// Handwritten codecs belong in `litchi-iwa-codecs`, where their source roles are checked.
+pub(super) fn check_schema_sources() -> Result<(), Box<dyn Error>> {
+    for entry in fs::read_dir("src")? {
+        let path = entry?.path();
+        if path.is_file()
+            && path.extension().is_some_and(|extension| extension == "rs")
+            && path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .is_some_and(|stem| stem.ends_with("_codec"))
         {
-            return Err(format!(
-                "production Buffa ingress ratchet failed for {path}: expected private {generated_marker} lazy view decode and no Prost decode"
-            )
-            .into());
-        }
-    }
-
-    for path in RAW_CODECS {
-        let source = fs::read_to_string(path)?;
-        let production = production_codec_source(&source);
-        if production.contains("decode_lazy_view")
-            || production.contains("buffa::")
-            || production.contains("buffa_generated")
-            || FORBIDDEN_MESSAGE_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
-            || FORBIDDEN_BUFFA_OWNERSHIP_MARKERS
-                .iter()
-                .any(|fragment| production.contains(fragment))
-        {
-            return Err(format!(
-                "raw production codec {path} unexpectedly uses Buffa or a forbidden generated ingress marker"
-            )
-            .into());
+            return Err(format!("{} belongs in litchi-iwa-codecs", path.display()).into());
         }
     }
     Ok(())
-}
-
-/// Check the visibility of each generated projection used by a schema codec.
-///
-/// A plain substring search is insufficient here: `pub mod foo {` contains
-/// `mod foo {` and would otherwise satisfy the generated-boundary ratchet.
-fn has_expected_module_declaration(source: &str, declaration: &str) -> bool {
-    if let Some(module) = declaration.strip_prefix("pub ") {
-        return source.matches(module).count() == 1
-            && source.contains(&format!("#[doc(hidden)]\n{declaration}"));
-    }
-    let private_count = source
-        .lines()
-        .filter(|line| line.trim() == declaration)
-        .count();
-    let published_count = source
-        .lines()
-        .filter(|line| {
-            let line = line.trim();
-            (line.starts_with("pub ") || line.starts_with("pub(")) && line.ends_with(declaration)
-        })
-        .count();
-    private_count == 1 && published_count == 0
 }

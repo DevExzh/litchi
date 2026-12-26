@@ -125,7 +125,7 @@ pub(super) fn generate(
     enforce_pages_media_projection_budget(&buffa_pages_media_out_directory)?;
 
     // Pages movie captions need only the bounded caption-info inheritance
-    // chain, its private graph references, and the native kind/text-box
+    // chain, its graph references, and the native kind/text-box
     // scalars. Strict raw routing remains the source-preservation authority.
     let buffa_pages_movie_caption_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-pages-movie-caption");
@@ -147,7 +147,7 @@ pub(super) fn generate(
 
     // Pages footnote references need only the textual-attachment envelope,
     // contained-storage reference, and custom marker. The strict handwritten
-    // codec validates these selected fields before forcing this private lazy
+    // codec validates these selected fields before forcing the lazy
     // view; unknown source bytes remain outside generated code.
     let buffa_pages_footnote_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-pages-footnote");
@@ -474,7 +474,7 @@ fn enforce_pages_footnote_projection_budget(directory: &Path) -> Result<(), Box<
     const EXPECTED_FILES: usize = 5;
     // The attachment envelope plus one Reference closure is intentionally
     // kept below this ceiling; a repeated native table must not enter this
-    // private projection by accident.
+    // projection by accident.
     const MAX_GENERATED_BYTES: u64 = 128 * 1024;
 
     let mut files = 0usize;

@@ -13,7 +13,7 @@ pub(super) fn generate(
 ) -> Result<(), Box<dyn Error>> {
     // Object-index reference extraction needs only the optional parent edge
     // from a native drawable. Keep geometry, wrapping, accessibility, and
-    // annotation fields outside this private lazy closure.
+    // annotation fields outside the generated view.
     let buffa_drawable_parent_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-drawable-parent");
     buffa_build::Config::new()
@@ -34,7 +34,7 @@ pub(super) fn generate(
 
     // Object-index reference extraction needs only the parent and child
     // edges from native containers/groups. Keep the complete drawable and
-    // extension graphs outside this private lazy closure.
+    // extension graphs outside the generated view.
     let buffa_drawable_container_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-drawable-container");
     buffa_build::Config::new()

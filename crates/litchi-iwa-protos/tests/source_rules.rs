@@ -1,5 +1,5 @@
-//! The build script checks that handwritten sources still match the schemas,
-//! also in the Pages and Numbers crates that consume these codecs. Cargo does
+//! The build script checks native message routes against the schemas,
+//! in the Pages and Numbers crates. Cargo does
 //! not run it again when only a consumer changes, so apply its rules here too.
 
 #[allow(dead_code)]

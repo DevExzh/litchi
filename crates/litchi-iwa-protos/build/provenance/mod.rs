@@ -18,13 +18,12 @@ use std::{error::Error, path::Path};
 
 use super::{BUFFA_PROJECTION_DIRECTORY, PROTO_DIRECTORY};
 
-/// Check that the schemas, their projections and the handwritten codecs and
-/// consumers still belong together. Needs no generated output.
+/// Check projection schemas and native message routes before generation.
 pub(crate) fn enforce_source_rules() -> Result<(), Box<dyn Error>> {
     let proto_directory = Path::new(PROTO_DIRECTORY);
     let buffa_projection_directory = Path::new(BUFFA_PROJECTION_DIRECTORY);
     inventory::enforce_projection_schema_ratchets(buffa_projection_directory)?;
-    inventory::enforce_production_ingress_ratchets()?;
+    inventory::check_schema_sources()?;
     text::enforce_text_projection_provenance(proto_directory, buffa_projection_directory)?;
     tables::enforce_group_node_category_projection_provenance(
         proto_directory,
@@ -159,20 +158,20 @@ pub(crate) fn enforce_source_rules() -> Result<(), Box<dyn Error>> {
         proto_directory,
         buffa_projection_directory,
     )?;
-    formats::enforce_numbers_table_cell_control_codec_provenance(proto_directory)?;
-    formats::enforce_numbers_table_cell_text_format_codec_provenance(
+    formats::enforce_numbers_table_cell_control_provenance(proto_directory)?;
+    formats::enforce_numbers_table_cell_text_format_projection_provenance(
         proto_directory,
         buffa_projection_directory,
     )?;
-    formats::enforce_numbers_table_cell_date_time_format_codec_provenance(
+    formats::enforce_numbers_table_cell_date_time_format_projection_provenance(
         proto_directory,
         buffa_projection_directory,
     )?;
-    formats::enforce_numbers_table_cell_custom_format_codec_provenance(
+    formats::enforce_numbers_table_cell_custom_format_projection_provenance(
         proto_directory,
         buffa_projection_directory,
     )?;
-    formats::enforce_numbers_table_cell_duration_format_codec_provenance(
+    formats::enforce_numbers_table_cell_duration_format_projection_provenance(
         proto_directory,
         buffa_projection_directory,
     )?;

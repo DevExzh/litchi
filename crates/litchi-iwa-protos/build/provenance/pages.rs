@@ -41,7 +41,7 @@ optional bool deprecated_is_external = 3;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Pages drawable-order projection/codec drifted from TP/TSP references, exposed repeated owned storage, or added Prost/production encoding"
+            "derived Pages drawable-order projection drifted from TP/TSP references or exposed repeated owned storage"
                 .into(),
         );
     }
@@ -82,7 +82,7 @@ pub(super) fn enforce_pages_section_projection_provenance(
         || projection.contains("repeated ")
     {
         return Err(
-            "derived Pages section projections drifted from TP.SectionArchive fields 17--29 (excluding 27), exceeded their 2 KiB source budget, introduced generated repeated storage, or added Prost/generated production encoding"
+            "derived Pages section projections drifted from TP.SectionArchive fields 17--29 (excluding 27), exceeded their 2 KiB source budget or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -128,7 +128,7 @@ pub(super) fn enforce_pages_section_background_projection_provenance(
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
     {
-        return Err("Pages section-background projection/codec drifted from TP field 30, TSD Fill fields 1--3, or TSP Color fields 1/3--6/12; exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
+        return Err("Pages section-background projection drifted from TP field 30, TSD Fill fields 1--3, or TSP Color fields 1/3--6/12, exceeded its source budget or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -193,7 +193,7 @@ pub(super) fn enforce_pages_body_projection_provenance(
         || projection.contains("repeated ")
     {
         return Err(
-            "derived Pages body/layout/settings projection or codec drifted from canonical TP/TSWP/TSP fields, exceeded its 3 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Pages body/layout/settings projection drifted from canonical TP/TSWP/TSP fields, exceeded its 3 KiB source budget or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -223,7 +223,7 @@ pub(super) fn enforce_pages_media_projection_provenance(
         || projection.len() > 1024
         || projection.contains("repeated ")
     {
-        return Err("Pages media projection/codec drifted from TSD.MovieArchive audioOnly/is_live_video flags, exceeded its source budget, introduced repeated storage, or added production Prost/encoding".into());
+        return Err("Pages media projection drifted from TSD.MovieArchive audioOnly/is_live_video flags, exceeded its source budget or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -303,7 +303,7 @@ pub(super) fn enforce_pages_movie_caption_projection_provenance(
         || projection.contains("repeated ")
         || projection_digest != "c1c8f7131f4362794811e0ce396769a37c61175d10befb63886b4a76109c6e7c"
     {
-        return Err("Pages movie-caption projection/codec drifted from TSA/TSWP/TSD/TSP fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
+        return Err("Pages movie-caption projection drifted from TSA/TSWP/TSD/TSP fields, exceeded its source budget or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -351,7 +351,7 @@ pub(super) fn enforce_pages_footnote_projection_provenance(
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
     {
-        return Err("Pages footnote projection/codec drifted from TSWP textual-attachment/reference fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
+        return Err("Pages footnote projection drifted from TSWP textual-attachment/reference fields, exceeded its source budget or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -378,7 +378,7 @@ pub(super) fn enforce_pages_footnote_marker_projection_provenance(
         || projection.contains("repeated ")
         || projection_digest != EXPECTED_PROJECTION_DIGEST
     {
-        return Err("Pages footnote-marker projection/codec drifted from TSWP TextualAttachmentArchive fields, exceeded its source budget, introduced repeated storage, Prost, or generated production encoding".into());
+        return Err("Pages footnote-marker projection drifted from TSWP TextualAttachmentArchive fields, exceeded its source budget or introduced repeated storage".into());
     }
     Ok(())
 }

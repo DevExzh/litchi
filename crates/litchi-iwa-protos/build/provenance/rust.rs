@@ -1,6 +1,6 @@
 use super::super::{
     lexed_source::{rust_block_comment_end, rust_code_marker_count, rust_route_literal_end},
-    production_codec_guard::source::production_codec_source,
+    source::production_codec_source,
 };
 
 /// Count an exact private or crate-visible route declaration.

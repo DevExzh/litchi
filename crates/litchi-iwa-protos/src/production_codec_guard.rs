@@ -1,13 +1,10 @@
-//! Production codec inventory and regression tests.
+//! Tests for the shared source scanner and schema checks.
 
-#[path = "production_codec_guard/source.rs"]
-pub(crate) mod source;
+mod source;
 
 #[cfg(test)]
 mod tests {
     use super::source::{has_forbidden_codec_marker, production_codec_source};
-
-    const FOCUSED_CODECS: &[(&str, &str)] = &[];
 
     #[test]
     fn ratchet_rejects_test_only_prost_oracle() {
@@ -380,16 +377,6 @@ mod oracle {
     }
 
     #[test]
-    fn focused_codecs_keep_owned_oracles_test_only() {
-        for (name, source) in FOCUSED_CODECS {
-            assert!(
-                !has_forbidden_codec_marker(source),
-                "focused codec {name} has a forbidden message operation"
-            );
-        }
-    }
-
-    #[test]
     fn workspace_and_fuzz_manifests_exclude_prost() {
         let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut manifests = vec![here.join("Cargo.toml")];
@@ -418,19 +405,6 @@ mod oracle {
                     path.display()
                 );
             }
-        }
-    }
-
-    #[test]
-    fn build_script_tracks_every_codec_source() {
-        let build_script = include_str!("../build.rs");
-        for (name, _) in FOCUSED_CODECS {
-            let source_path = format!("{name}_codec.rs");
-            let rerun_marker = format!("cargo:rerun-if-changed=src/{source_path}");
-            assert!(
-                build_script.contains(&rerun_marker),
-                "build.rs is missing rerun-if-changed for {source_path}"
-            );
         }
     }
 

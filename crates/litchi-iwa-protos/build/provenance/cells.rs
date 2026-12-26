@@ -221,7 +221,7 @@ pub(super) fn enforce_table_cell_projection_provenance(
         || !lib.contains("pub mod buffa_numbers_table_cell_storage_generated {")
         || !lib.contains("pub mod buffa_numbers_table_cell_dependency_generated {")
     {
-        return Err("Numbers table-cell projections/codecs drifted from canonical TST/TSCE envelopes, exceeded source budgets, exposed repeated generated storage, or introduced production encoding".into());
+        return Err("Numbers table-cell projections drifted from canonical TST/TSCE envelopes, exceeded source budgets, or exposed repeated generated storage".into());
     }
     Ok(())
 }
@@ -606,7 +606,7 @@ optional uint32 end = 2;
         || lib.matches("pub mod buffa_formula_generated {").count() != 1
         || !lib.contains("#[doc(hidden)]\npub mod buffa_formula_generated {")
     {
-        return Err("FormulaArchive projection/codec drifted from canonical TSCE fields, exposed generated repeated storage, or introduced owned/generated decoding".into());
+        return Err("FormulaArchive projection drifted from canonical TSCE fields or exposed generated repeated storage".into());
     }
     Ok(())
 }

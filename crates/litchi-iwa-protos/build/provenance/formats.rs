@@ -6,7 +6,7 @@ pub(super) fn enforce_numbers_table_cell_pop_up_menu_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    const PRIVATE_MODULE_MARKERS: [&str; 2] = [
+    const SHARED_MODULE_MARKERS: [&str; 2] = [
         "pub mod buffa_numbers_table_cell_pop_up_menu_generated {",
         "/buffa-numbers-table-cell-pop-up-menu/iwa_numbers_table_cell_pop_up_menu_buffa_protos.rs",
     ];
@@ -66,18 +66,18 @@ pub(super) fn enforce_numbers_table_cell_pop_up_menu_projection_provenance(
         .any(|field| tsk.matches(field).count() != 1)
         || projection.len() > 2 * 1024
         || projection.contains("repeated ")
-        || !PRIVATE_MODULE_MARKERS
+        || !SHARED_MODULE_MARKERS
             .iter()
             .all(|marker| lib.matches(marker).count() == 1)
     {
         return Err(
-            "Numbers table-cell popup projection/codec drifted from the strict TST/TSCE route, exposed repeated generated storage, or introduced production encoding".into(),
+            "Numbers table-cell popup projection drifted from the strict TST/TSCE route or exposed repeated generated storage".into(),
         );
     }
     Ok(())
 }
 
-pub(super) fn enforce_numbers_table_cell_custom_format_codec_provenance(
+pub(super) fn enforce_numbers_table_cell_custom_format_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
@@ -125,13 +125,13 @@ pub(super) fn enforce_numbers_table_cell_custom_format_codec_provenance(
             != 1
     {
         return Err(
-            "Numbers table-cell Custom projection/codec drifted from TSK custom archives, exposed generated storage, or introduced production encoding".into(),
+            "Numbers table-cell Custom projection drifted from TSK custom archives or lost its shared module".into(),
         );
     }
     Ok(())
 }
 
-pub(super) fn enforce_numbers_table_cell_text_format_codec_provenance(
+pub(super) fn enforce_numbers_table_cell_text_format_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
@@ -160,13 +160,13 @@ pub(super) fn enforce_numbers_table_cell_text_format_codec_provenance(
             != 1
     {
         return Err(
-            "Numbers table-cell Text projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
+            "Numbers table-cell Text projection drifted from TSK.FormatStructArchive or lost its shared module".into(),
         );
     }
     Ok(())
 }
 
-pub(super) fn enforce_numbers_table_cell_date_time_format_codec_provenance(
+pub(super) fn enforce_numbers_table_cell_date_time_format_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
@@ -200,21 +200,16 @@ pub(super) fn enforce_numbers_table_cell_date_time_format_codec_provenance(
             != 1
     {
         return Err(
-            "Numbers table-cell DateTime projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
+            "Numbers table-cell DateTime projection drifted from TSK.FormatStructArchive or lost its shared module".into(),
         );
     }
     Ok(())
 }
 
-pub(super) fn enforce_numbers_table_cell_duration_format_codec_provenance(
+pub(super) fn enforce_numbers_table_cell_duration_format_projection_provenance(
     proto_directory: &Path,
     projection_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    // Keep the public Duration seam tied to the shared popup-menu wire core.
-    // These markers intentionally cover declarations rather than line order:
-    // moving helpers or adding comments must not weaken the provenance check,
-    // while renaming or replacing one of the family-specific invariants must
-    // fail the build before a generated view is forced.
     const PROJECTION_MARKERS: [&str; 9] = [
         "syntax = \"proto2\";",
         "package LitchiIwaNumbersTableCellDurationFormatProjection;",
@@ -257,13 +252,13 @@ pub(super) fn enforce_numbers_table_cell_duration_format_codec_provenance(
             != 1
     {
         return Err(
-            "Numbers table-cell Duration projection/codec drifted from TSK.FormatStructArchive, exposed generated storage, or introduced production encoding".into(),
+            "Numbers table-cell Duration projection drifted from TSK.FormatStructArchive or lost its shared module".into(),
         );
     }
     Ok(())
 }
 
-pub(super) fn enforce_numbers_table_cell_control_codec_provenance(
+pub(super) fn enforce_numbers_table_cell_control_provenance(
     proto_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     let tst = fs::read_to_string(proto_directory.join("TSTArchives.proto"))?;
@@ -289,7 +284,7 @@ pub(super) fn enforce_numbers_table_cell_control_codec_provenance(
             .all(|field| tsk.matches(field).count() == 1)
     {
         return Err(
-            "Numbers control-cell codec drifted from the strict CellSpec/FormatStruct route or introduced generated/encoding ownership".into(),
+            "Numbers control fields drifted from CellSpecArchive or FormatStructArchive".into(),
         );
     }
     Ok(())

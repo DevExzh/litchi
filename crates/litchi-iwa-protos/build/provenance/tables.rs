@@ -97,7 +97,7 @@ required .LitchiIwaProjection.TableModelReference table_model = 2;\n\
         || projection.contains("repeated ")
     {
         return Err(
-            "derived Numbers TableInfo projection drifted from TST.TableInfoArchive.super/tableModel, TSD.DrawableArchive.locked, or TSP.Reference.identifier; it may have exceeded its 1 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Numbers TableInfo projection drifted from TST.TableInfoArchive.super/tableModel, TSD.DrawableArchive.locked, or TSP.Reference.identifier, exceeded its 1 KiB source budget or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -154,7 +154,7 @@ required string table_name = 8;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Numbers names/table-model discovery projection or codec drifted from TN sheet/form or TST table-model fields, exposed an eager/generated owner, exceeded its 1 KiB source budget, introduced generated repeated storage, or added production encoding"
+            "derived Numbers names/table-model discovery projection drifted from TN sheet/form or TST table-model fields, exceeded its 1 KiB source budget or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -204,7 +204,7 @@ optional bool deprecated_is_external = 3;\n\
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
-        return Err("Numbers sheet-order projection/codec drifted from the exact TN/TSK/TSP reference routes, exposed generated code, introduced repeated storage, or added Prost/production encoding".into());
+        return Err("Numbers sheet-order projection drifted from the exact TN/TSK/TSP reference routes, lost its shared module or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -263,7 +263,7 @@ optional bool repeating_header_columns_enabled = 32;\n\
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
         return Err(
-            "derived Numbers table-header settings projection/codec drifted from TST.TableModelArchive scalar fields, exceeded its 1 KiB source budget, exposed generated code, introduced generated repeated storage, or added production encoding"
+            "derived Numbers table-header settings projection drifted from TST.TableModelArchive scalar fields, exceeded its 1 KiB source budget, lost its shared module or introduced generated repeated storage"
                 .into(),
         );
     }
@@ -316,7 +316,7 @@ optional bool table_name_border_enabled = 37;\n\
             .iter()
             .all(|declaration| lib.matches(declaration).count() == 1)
     {
-        return Err("Numbers table-title projection/codec drifted from the exact TST/TSP scalar routes, lost its private generated boundary or shared reference lazy view, introduced generated repeated storage, or added Prost/production encoding".into());
+        return Err("Numbers table-title projection drifted from the exact TST/TSP scalar routes, lost a shared module, or introduced repeated storage".into());
     }
     Ok(())
 }
@@ -355,7 +355,7 @@ pub(super) fn enforce_numbers_table_sort_order_projection_provenance(
         || !SHARED_MARKERS.iter().all(|marker| lib.contains(marker))
     {
         return Err(
-            "Numbers table-sort-order projection/codec drifted from TST field 44 or exposed generated repeated storage"
+            "Numbers table-sort-order projection drifted from TST field 44 or exposed repeated storage"
                 .into(),
         );
     }
@@ -403,14 +403,11 @@ pub(super) fn enforce_table_physical_sort_projection_provenance(
         "/buffa-table-physical-sort/iwa_table_physical_sort_buffa_protos.rs",
     ] {
         if !lib.contains(marker) {
-            return Err(format!("physical table-sort codec marker {marker:?} drifted").into());
+            return Err(format!("physical table-sort module marker {marker:?} drifted").into());
         }
     }
     if normalized != expected || projection.contains("repeated ") || projection.len() > 4 * 1024 {
-        return Err(
-            "physical table-sort projection/codec drifted, widened generated storage, or introduced Prost encoding"
-                .into(),
-        );
+        return Err("physical table-sort projection drifted or widened generated storage".into());
     }
     Ok(())
 }

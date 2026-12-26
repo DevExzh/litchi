@@ -84,7 +84,7 @@ required uint64 upper = 2;
             .count()
             != 1
     {
-        return Err("PackageMetadata projection/codec drifted from canonical TSP registry fields, exceeded its source budget, exposed generated repeated storage, or introduced generated/Prost encoding".into());
+        return Err("PackageMetadata projection drifted from canonical TSP registry fields, exceeded its source budget or exposed generated repeated storage".into());
     }
     Ok(())
 }

@@ -239,7 +239,7 @@ pub(super) fn presentation(
     )?;
 
     // Keynote slide backgrounds retain the complete FillArchive source.  The
-    // private projection only forces the singular RGB color branch; gradient
+    // projection only forces the singular RGB color branch; gradient
     // and image payloads remain borrowed opaque bytes and are checked by the
     // handwritten schema validator.
     let buffa_keynote_slide_background_out_directory =

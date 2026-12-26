@@ -171,7 +171,7 @@ pub(super) fn settings(
     // Keynote chart value-axis settings need only the adjacent decades field,
     // major/minor step counts, scale enum, and the two nested user-bound
     // numbers.  The handwritten codec performs strict raw preflight before
-    // touching this private borrowed view and preserves every source span.
+    // touching the borrowed view and preserves every source span.
     let buffa_keynote_chart_axis_value_settings_out_directory =
         PathBuf::from(env::var("OUT_DIR")?).join("buffa-keynote-chart-axis-value-settings");
     buffa_build::Config::new()
