@@ -1,7 +1,7 @@
 //! Estimate replay in command order. Each edit keeps its two workbook
 //! endpoints and the patch images of the parts that changed.
 use super::super::budget::{Budget, Cost, Xml};
-use super::{BatchItem, Key, Props};
+use super::{Key, Props};
 use litchi_xlsx::workbook::{Change, Patch};
 
 /// A tab's insertion point for layout, before rows and cell values.
@@ -13,6 +13,7 @@ struct Sheet {
     part: usize,
     xml: Xml,
     widths: usize,
+    full: bool,
 }
 
 pub(in crate::batch::dump) struct Plan {
@@ -56,7 +57,7 @@ pub(super) fn rows(path: &str) -> usize {
 }
 
 impl Plan {
-    pub(super) fn new(items: &[BatchItem<'_>], count: usize, grid: &[Xml]) -> Self {
+    pub(super) fn new(out: &mut super::Out, count: usize, grid: &[Xml]) -> Self {
         let mut b = Self {
             budget: Budget::new(part_limit()),
             book: 8192,
@@ -65,17 +66,25 @@ impl Plan {
             sheets: vec![Sheet::default(); count + 1],
         };
         b.budget.reserve(Cost {
-            commands: items.len(),
+            commands: out.items.len(),
             ..Cost::default()
         });
         for (i, s) in b.sheets.iter_mut().enumerate() {
             s.xml = grid.get(i).copied().unwrap_or(Xml::new(224, 2, 8));
         }
+        // A default-name assignment can be reclaimed at the operation
+        // limit. The first sheet then exists as soon as replay starts.
+        if let Some(sheet) = b.sheets.get_mut(1) {
+            sheet.slot = 1;
+            sheet.before = b.book;
+        }
         let mut tab = 1;
         let mut run = 0;
-        for (i, item) in items.iter().enumerate() {
+        let mut slot = 0;
+        out.items.retain(|item| {
             let Some(p) = item.props.as_ref() else {
-                continue;
+                slot += 1;
+                return true;
             };
             let path = item.path.as_deref().unwrap_or_default();
             let sheet = item.kind.as_deref() == Some("sheet");
@@ -114,32 +123,44 @@ impl Plan {
                 0
             };
             let s = &mut b.sheets[tab];
-            if run != kind || kind == 0 {
-                b.edits += 1;
-                b.budget.reserve(Cost {
-                    history: 2 * b.book,
-                    patch: 2 * s.part + 2048,
-                    ..Cost::default()
-                });
-            }
-            run = kind;
-            b.budget.reserve(Cost {
-                history: size,
-                patch: size + n * size_of::<Change>(),
+            let start = run != kind || kind == 0;
+            let cost = Cost {
+                history: size + if start { 2 * b.book } else { 0 },
+                patch: size + n * size_of::<Change>() + if start { 2 * s.part + 2048 } else { 0 },
                 ..Cost::default()
-            });
+            };
+            // The slots of the original commands were reserved above.
+            // A new block must also fit the remaining shared history.
+            if block && (s.full || !b.budget.admits(Xml::default(), cost)) {
+                if !s.full {
+                    out.warnings.push(crate::Error::new(
+                        crate::Code::UnsupportedProperty,
+                        format!(
+                            "dump skipped XLSX cell blocks at the history limit on /sheet[{tab}]"
+                        ),
+                    ));
+                    s.full = true;
+                }
+                b.budget.slots += 1;
+                return false;
+            }
+            slot += 1;
+            b.edits += usize::from(start);
+            b.budget.reserve(cost);
+            run = kind;
             if grid.is_empty() && !sheet {
                 s.xml = s.xml + Xml::new(size, (2 + 2 * p.len()) * n, 10 * n);
             }
             b.book += size;
             if sheet || (path == "/sheet[1]" && p.get(Key::wire("name")).is_some()) {
-                s.slot = i + 1;
+                s.slot = slot;
                 s.before = b.book;
                 s.edits = b.edits;
             } else {
                 s.part += size;
             }
-        }
+            true
+        });
         b
     }
 
@@ -229,4 +250,45 @@ impl Plan {
         self.edits += edits;
         true
     }
+}
+
+#[cfg(test)]
+#[test]
+fn blocks_on_other_tabs_share_the_same_history() {
+    use super::super::{BatchItem, ElementKind, FileFormat, Out};
+    let mut out = Out::new(FileFormat::Xlsx);
+    for i in 1..=3 {
+        if i > 1 {
+            out.add(
+                "/",
+                ElementKind::Sheet,
+                Props::new().with(Key::wire("name"), format!("Tab{i}")),
+            );
+        }
+        for first in [1, 201] {
+            let mut block = BatchItem::new("import");
+            block.path = Some(format!("/sheet[{i}]").into());
+            block.kind = Some("cells".into());
+            let mut fields = Props::new();
+            for row in first..first + 200 {
+                fields.push(Key::wire(format!("A{row}.value")), "x".repeat(30_000));
+            }
+            block.props = Some(fields);
+            out.items.push(block);
+        }
+    }
+    super::Sheets::default().finish(&mut out, 3, Default::default(), Default::default());
+    let blocks = out
+        .items
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("cells"))
+        .count();
+    assert!((2..6).contains(&blocks), "{blocks}");
+    assert_eq!(
+        out.warnings
+            .iter()
+            .filter(|w| w.message().contains("history limit"))
+            .count(),
+        1
+    );
 }

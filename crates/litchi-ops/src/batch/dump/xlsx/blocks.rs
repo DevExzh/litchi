@@ -13,15 +13,14 @@ fn cell(path: Option<&str>) -> Option<(&str, &str)> {
 pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usize) -> Vec<Xml> {
     let limits = SemanticLimits::default();
     if out.items.len() + reserve <= limits.max_operations() {
-        if out.items.len() < 16 {
-            return Vec::new();
-        }
-
         let mut edits = 0usize;
         let mut rows = 0usize;
         let mut bytes = 0usize;
         for item in &out.items {
-            rows += super::history::rows(item.path.as_deref().unwrap_or_default());
+            let path = item.path.as_deref().unwrap_or_default();
+            if path.contains(':') {
+                rows += super::history::rows(path);
+            }
             if let Some(p) = &item.props
                 && cell(item.path.as_deref()).is_some()
             {
@@ -39,6 +38,7 @@ pub(in crate::batch::dump) fn compact(out: &mut Out, sheets: usize, reserve: usi
         let limit = super::history::part_limit();
         if edits.saturating_mul(bytes).saturating_mul(4) < limits.max_snapshot_bytes()
             && bytes.saturating_mul(7) < limit.bytes
+            && bytes < limit.events
             && rows.saturating_mul(8) < limit.attributes
         {
             return Vec::new();
@@ -109,69 +109,151 @@ fn pack(out: &mut Out) {
 #[cold]
 fn fit_grid(out: &mut Out, sheets: usize) -> Vec<Xml> {
     let limit = super::history::part_limit();
-    let mut parts = vec![Xml::new(224, 2, 8); sheets + 1];
+    let mut parts = vec![Xml::new(224, 2, 7); sheets + 1];
     let mut index = 1;
     let mut last = None;
     let mut full = false;
-    out.items.retain(|item|{
-        if item.kind.as_deref()==Some("sheet"){
-            index+=1;
-            last=None;
-            full=false;
+    out.items.retain(|item| {
+        if item.kind.as_deref() == Some("sheet") {
+            index += 1;
+            last = None;
+            full = false;
         }
-        let Some((_,at))=cell(item.path.as_deref()) else {return true;};
-        if full {return false;}
-        let Some(p)=item.props.as_ref() else {return true;};
-        let row=Cell::from_a1(at).ok().map(|c| c.row());
-        let value=p.get(Key::wire("value"));
-        let text=value.and_then(crate::PropValue::as_text);
-        let formula=p.get(Key::wire("formula")).and_then(crate::PropValue::as_text);
-        let inline=text.is_some() && p.get(Key::wire("type")).is_none();
-        let payload=text.or(formula).map_or(24,litchi_xlsx::workbook::Patch::inline_string_xml_len);
-        let mut xml=if inline {
-            Xml::new(r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len(),3,7)
-        } else {
-            Xml::new(32,1+usize::from(text.is_some() || matches!(value,Some(crate::PropValue::Bool(_)))),5)
+        // A non-default tab color or filter adds markup to the grid.
+        let Some((_, at)) = cell(item.path.as_deref()) else {
+            if let Some(p) = &item.props
+                && (item.kind.as_deref() == Some("sheet")
+                    || item.path.as_deref() == Some("/sheet[1]"))
+            {
+                let extra = p.len() - usize::from(p.get(Key::wire("name")).is_some());
+                parts[index] = parts[index] + Xml::new(128 * extra, 4 * extra, 8 * extra);
+            }
+            return true;
         };
-        xml.bytes+=at.len()+payload;
-        if row!=last {
-            xml=xml+Xml::new(16+at.trim_start_matches(|c:char|c.is_ascii_alphabetic()).len(),1,2);
-            last=row;
-        }
-        let next=parts[index]+xml;
-        if !next.fits(limit) {
-            full=true;
-            out.warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
-                format!("dump skipped XLSX cells at the worksheet XML limit starting at /sheet[{index}]/{at}")));
+        if full {
             return false;
         }
-        parts[index]=next;
+        let Some(p) = item.props.as_ref() else {
+            return true;
+        };
+        let row = Cell::from_a1(at).ok().map(|c| c.row());
+        let value = p.get(Key::wire("value"));
+        let text = value.and_then(crate::PropValue::as_text);
+        let formula = p
+            .get(Key::wire("formula"))
+            .and_then(crate::PropValue::as_text);
+        let inline = text.is_some() && p.get(Key::wire("type")).is_none();
+        let payload = text
+            .or(formula)
+            .map_or(24, litchi_xlsx::workbook::Patch::inline_string_xml_len);
+        let mut xml = if inline {
+            Xml::new(
+                r#"<c r="" t="inlineStr"><is><t xml:space="preserve"></t></is></c>"#.len(),
+                3,
+                7,
+            )
+        } else {
+            Xml::new(
+                32,
+                1 + usize::from(text.is_some() || matches!(value, Some(crate::PropValue::Bool(_)))),
+                5,
+            )
+        };
+        // Entity references are separate reader events. Count both
+        // references and intervening runs of ordinary text.
+        if let Some(value) = text.or(formula).filter(|s| s.len() < payload) {
+            let mut plain = false;
+            let mut events = 0usize;
+            for byte in value.bytes() {
+                let escaped = matches!(byte, b'&' | b'<' | b'>' | b'"' | b'\'');
+                events += usize::from(escaped || !plain);
+                plain = !escaped;
+            }
+            xml.events += events.saturating_sub(1);
+        }
+        xml.bytes += at.len() + payload;
+        if row != last {
+            xml = xml
+                + Xml::new(
+                    16 + at
+                        .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                        .len(),
+                    1,
+                    2,
+                );
+            last = row;
+        }
+        let next = parts[index] + xml;
+        if !next.fits(limit) {
+            full = true;
+            let path = format!("/sheet[{index}]/{at}");
+            let msg =
+                format!("dump skipped XLSX cells at the worksheet XML limit starting at {path}");
+            out.warnings
+                .push(crate::Error::new(crate::Code::UnsupportedProperty, msg));
+            return false;
+        }
+        parts[index] = next;
         true
     });
     let mut index = 1;
     let mut skipped = false;
-    out.items.retain_mut(|item|{
-        if item.kind.as_deref()==Some("sheet") { index+=1; skipped=false; }
-        let Some(p)=&mut item.props else {return true;};
-        let rows=super::history::rows(item.path.as_deref().unwrap_or_default());
-        let xml=if rows>0 {
-            Xml::new(rows*(24+24*p.len()),rows*(1+2*p.len()),2*rows)
-        } else if cell(item.path.as_deref()).is_some() && p.iter().any(|(k,_)|!matches!(k.as_str(),"value"|"formula"|"type")) {
-            Xml::new(10,1,0)
-        } else {return true;};
-        let next=parts[index]+xml;
+    out.items.retain_mut(|item| {
+        if item.kind.as_deref() == Some("sheet") {
+            index += 1;
+            skipped = false;
+        }
+        let Some(p) = &mut item.props else {
+            return true;
+        };
+        let rows = super::history::rows(item.path.as_deref().unwrap_or_default());
+        let xml = if rows > 0 {
+            Xml::new(
+                rows * (24 + 24 * p.len()),
+                rows * (1 + 2 * p.len()),
+                2 * rows,
+            )
+        } else if cell(item.path.as_deref()).is_some()
+            && p.iter()
+                .any(|(k, _)| !matches!(k.as_str(), "value" | "formula" | "type"))
+        {
+            Xml::new(10, 1, 0)
+        } else {
+            return true;
+        };
+        let next = parts[index] + xml;
         if next.fits(limit) {
-            parts[index]=next;
+            parts[index] = next;
             return true;
         }
         if !skipped {
-            out.warnings.push(crate::Error::new(crate::Code::UnsupportedProperty,
-                format!("dump skipped XLSX row or cell formatting at the worksheet XML limit on /sheet[{index}]")));
-            skipped=true;
+            let msg = format!(
+                "dump skipped XLSX formatting at the worksheet XML limit on /sheet[{index}]"
+            );
+            out.warnings
+                .push(crate::Error::new(crate::Code::UnsupportedProperty, msg));
+            skipped = true;
         }
-        if rows>0 {return false;}
-        p.retain(&mut |k,_|matches!(k,"value"|"formula"|"type"));
+        if rows > 0 {
+            return false;
+        }
+        p.retain(&mut |k, _| matches!(k, "value" | "formula" | "type"));
         !p.is_empty()
     });
     parts
+}
+
+#[cfg(test)]
+#[test]
+fn references_in_a_shared_string_each_consume_an_xml_event() {
+    let mut out = Out::new(litchi_core::FileFormat::Xlsx);
+    for row in 1..=32 {
+        out.set(
+            &format!("/sheet[1]/A{row}"),
+            Props::new().with(Key::wire("value"), "&".repeat(32_000)),
+        );
+    }
+    compact(&mut out, 1, 0);
+    assert_eq!(out.warnings.len(), 1);
+    assert_eq!(out.items.last().unwrap().props.as_ref().unwrap().len(), 31);
 }

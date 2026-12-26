@@ -35,7 +35,12 @@ const MAX_DEPTH: usize = 128;
 #[must_use]
 pub fn worksheet_limits() -> xml_minifier::audit::Limits {
     use xml_minifier::audit::{Limits, Resource};
-    Limits::default().narrow(Resource::Bytes, MAX_XML_BYTES)
+    Limits::default()
+        .narrow(Resource::Bytes, MAX_XML_BYTES)
+        .narrow(
+            Resource::Events,
+            litchi_ooxml_common::mce::StreamLimits::default().max_events,
+        )
 }
 
 /// Read the checked worksheet binding collection embedded in `extLst`.

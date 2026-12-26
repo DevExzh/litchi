@@ -535,6 +535,7 @@ impl Sheets {
             }
         }
         if required != 0
+            || !grid.is_empty()
             || bars.present()
             || !self.items.is_empty()
             || !self.columns.is_empty()
@@ -553,7 +554,7 @@ impl Sheets {
                                     && s.split('"').step_by(2).any(|part| part.contains('!'))
                             })
                 });
-            let mut budget = history::Plan::new(&out.items, sheets, &grid);
+            let mut budget = history::Plan::new(out, sheets, &grid);
             tables.emit(out, &mut budget);
             let mut names_full = false;
             for Pending {
