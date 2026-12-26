@@ -12,7 +12,7 @@ use std::io::Cursor;
 
 use litchi_core::{FileFormat, Position};
 use litchi_doc::body_text::Story as DocStory;
-use litchi_doc::parts::pap::ParagraphProperties;
+use litchi_doc::parts::pap::{ParagraphFlags, ParagraphProperties};
 
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
@@ -342,13 +342,16 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     /// The base paragraph formatting of paragraph style `style`.
     fn para_base(&mut self, style: u16) -> &(ParaProps, ParagraphProperties) {
         self.para_bases.entry(style).or_insert_with(|| {
-            let pap = self
+            let (pap, stated) = self
                 .document
                 .stylesheet()
                 .and_then(|stylesheet| stylesheet.resolve_paragraph_style_sprms(style).ok())
-                .and_then(|(_, papx, _)| ParagraphProperties::from_sprm(&papx).ok())
+                .and_then(|(_, papx, _)| {
+                    let pap = ParagraphProperties::from_sprm(&papx).ok()?;
+                    Some((pap, ParagraphFlags::from_sprm(&papx)))
+                })
                 .unwrap_or_default();
-            (props::para_props(&pap), pap)
+            (props::para_props(&pap, stated), pap)
         })
     }
 

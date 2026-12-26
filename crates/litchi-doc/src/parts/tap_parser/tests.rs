@@ -153,13 +153,52 @@ fn decodes_tc80_layout_bits_and_width_type() {
     assert!(cell.hide_mark);
     assert!(cell.direct_style.vertical_alignment);
     assert!(cell.direct_style.no_wrap);
-    assert!(cell.direct_style.border_top);
-    assert!(cell.direct_style.border_left);
-    assert!(cell.direct_style.border_bottom);
-    assert!(cell.direct_style.border_right);
     let width = cell.preferred_width.unwrap();
     assert_eq!(width.value, 1440);
     assert_eq!(width.width_type, WidthType::Twips);
+}
+
+#[test]
+fn a_cell_switches_off_only_the_lines_that_are_all_ones() {
+    let arena = Bump::new();
+    let mut grpprl = single_cell_definition_grpprl(0, 1440);
+    let borders = grpprl.len() - 16;
+    grpprl[borders..borders + 4].fill(0xFF);
+    let tap = TapParser::new(&arena).parse_tap(&grpprl).unwrap();
+    let cell = &tap.cell_properties[0];
+    assert!(cell.borders.top.is_none() && cell.direct_style.border_top);
+    assert!(cell.borders.left.is_none() && !cell.direct_style.border_left);
+
+    // The colors of cells without own lines say nothing.
+    append_variable_sprm(&mut grpprl, 0xD61B, &[0, 0, 0, 0xFF]);
+    append_variable_sprm(&mut grpprl, 0xD61C, &[0xFF; 4]);
+    let tap = TapParser::new(&arena).parse_tap(&grpprl).unwrap();
+    let cell = &tap.cell_properties[0];
+    assert!(!cell.direct_style.border_left);
+    assert!(cell.direct_style.border_bottom);
+}
+
+/// Word writes 1 for the first cell of a merge, MS-DOC says 2.
+#[test]
+fn merged_cells_read_alike_in_either_order_of_the_marks() {
+    let arena = Bump::new();
+    let parser = TapParser::new(&arena);
+    for marks in [[1u16, 2, 1, 2, 2, 0], [2, 1, 2, 1, 1, 0]] {
+        let mut operand = vec![6];
+        for boundary in 0..=6i16 {
+            operand.extend_from_slice(&(boundary * 100).to_le_bytes());
+        }
+        for mark in marks {
+            operand.extend_from_slice(&mark.to_le_bytes());
+            operand.extend_from_slice(&[0; 18]);
+        }
+        let tap = parser
+            .parse_tap(&table_definition_grpprl(&operand))
+            .unwrap();
+        let read = tap.cell_properties.iter().map(|cell| cell.merge_status);
+        use CellMergeStatus::{First, Merged, None};
+        assert!(read.eq([First, Merged, First, Merged, Merged, None]));
+    }
 }
 
 /// MS-DOC 2.9.313 places no reader-side rejection on the unused TC80
@@ -210,7 +249,7 @@ fn repairs_unused_tc80_layout_values() {
 
     // The other fields of a repaired descriptor still decode.
     let (cell, _) = parse((2 << 2) | 0x2000 | 1, 1440);
-    assert_eq!(cell.merge_status, CellMergeStatus::Merged);
+    assert_eq!(cell.merge_status, CellMergeStatus::First);
     assert!(cell.no_wrap);
 
     // Defined encodings record nothing.

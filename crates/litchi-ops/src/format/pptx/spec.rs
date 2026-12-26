@@ -16,6 +16,7 @@ mod keys;
 mod shape;
 
 use super::super::outline::{LINE_DASH, LINE_END};
+pub(crate) use super::super::presentation_values::UNDERLINE;
 use super::properties::Properties;
 use super::write::text::glyph::Part as OutlinePart;
 use super::write::text::picture_fill::Part as PicturePart;
@@ -318,34 +319,6 @@ pub(crate) static PLACEHOLDER_TYPE: Tokens = Tokens::new(
         ("subtitlepres", 3),
         ("tbl", 10),
     ],
-);
-
-/// Run underline styles: OfficeCLI prints `single` and `double` for `sng`
-/// and `dbl`, and every other `ST_TextUnderlineType` token as written.
-pub(crate) static UNDERLINE: Tokens = Tokens::new(
-    "underline",
-    &[
-        "single",
-        "double",
-        "words",
-        "heavy",
-        "dotted",
-        "dottedHeavy",
-        "dash",
-        "dashHeavy",
-        "dashLong",
-        "dashLongHeavy",
-        "dotDash",
-        "dotDashHeavy",
-        "dotDotDash",
-        "dotDotDashHeavy",
-        "wavy",
-        "wavyHeavy",
-        "wavyDbl",
-        "none",
-    ],
-    // OfficeCLI also takes `true` for single and `false` for none.
-    &[("dbl", 1), ("false", 17), ("sng", 0), ("true", 0)],
 );
 
 /// A table cell's vertical anchor, as OfficeCLI prints it (`top`, `center`,

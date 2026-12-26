@@ -134,3 +134,32 @@ fn parse_uses_the_required_payload_and_string_limits() {
     let parsed = Definition::parse(&record, Limits::new(record.len(), 64)).unwrap();
     assert_eq!(parsed.name, "BoundedName");
 }
+
+#[test]
+fn excel_vba_procedure_can_end_after_the_comment() {
+    let mut record = name_record(0x38c, 0, "CollapseDateFields");
+    // Excel stores an empty formula for this VBA procedure.
+    record.truncate(record.len() - 15);
+    record.extend_from_slice(&[0; 8]);
+    record.extend_from_slice(&u32::MAX.to_le_bytes());
+    let (name, comment, _) = super::codec::details(
+        &record,
+        0,
+        crate::leniency::Tolerance::recording(&mut crate::leniency::ToleranceReport::default()),
+        Limits::DEFAULT,
+    )
+    .unwrap();
+    assert!(name.function);
+    assert_eq!(name.name, "CollapseDateFields");
+    assert!(comment.is_none());
+    record.push(0);
+    assert!(
+        super::codec::details(
+            &record,
+            0,
+            crate::leniency::Tolerance::recording(&mut crate::leniency::ToleranceReport::default()),
+            Limits::DEFAULT
+        )
+        .is_err()
+    );
+}

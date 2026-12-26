@@ -583,10 +583,8 @@ fn round_trips_table_sizing_and_fit_properties() {
         .map(|sprm| sprm.opcode)
         .collect::<Vec<_>>();
     assert_eq!(opcodes[0], 0x563A);
-    assert!(
-        opcodes.iter().position(|opcode| *opcode == 0x560B)
-            < opcodes.iter().position(|opcode| *opcode == 0x5664)
-    );
+    assert!(opcodes.contains(&0x560B));
+    assert!(!opcodes.contains(&0x5664), "Word cannot save such a table");
     let tap = crate::parts::tap::TableProperties::from_sprm(&sprms).unwrap();
     assert_eq!(tap.preferred_width, builder.rows()[0].preferred_width);
     assert!(tap.auto_fit);
@@ -635,6 +633,28 @@ fn test_create_simple_table_large() {
 fn test_table_row_count() {
     let table = create_simple_table(5, 3, 1000);
     assert_eq!(table.row_count(), 5);
+}
+
+/// Word loses the text of a merged cell whose first part has the mark 2.
+#[test]
+fn a_merge_begins_with_the_mark_that_word_reads() {
+    let mut builder = TapBuilder::new();
+    let cell = |merged| TableCell {
+        width: 1000,
+        merged,
+        ..TableCell::default()
+    };
+    builder.add_row(TableRow {
+        cells: vec![cell(false), cell(true), cell(true), cell(false)],
+        ..TableRow::default()
+    });
+    let sprms = builder.try_generate_row_sprms(0).unwrap();
+    let parsed = crate::sprm::parse_sprms(&sprms).unwrap();
+    let definition = parsed.iter().find(|sprm| sprm.opcode == 0xD608).unwrap();
+    let marks = definition.operand_bytes()[1 + 5 * 2..]
+        .chunks(20)
+        .map(|cell| cell[0] & 3);
+    assert!(marks.eq([1, 2, 2, 0]));
 }
 
 #[test]

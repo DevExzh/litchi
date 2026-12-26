@@ -15,7 +15,13 @@ fn expand(tag: String, child: Option<String>) -> String {
     }
 }
 
-fn replace(source: &str, edits: &mut Vec<Splice>, old: &str, tag: String, child: Option<String>) {
+pub(super) fn replace(
+    source: &str,
+    edits: &mut Vec<Splice>,
+    old: &str,
+    tag: String,
+    child: Option<String>,
+) {
     let start = old.as_ptr() as usize - source.as_ptr() as usize;
     let end = start + old.len();
     let empty = old.ends_with("/>");

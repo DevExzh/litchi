@@ -89,7 +89,10 @@ fn without_grid(records: &[u8], path: &[RecordType]) -> Option<Vec<u8>> {
         let start = records.len() - rest.len();
         let (record, payload, after) = split(rest)?;
         rest = after;
-        let changed = if record[2..4] != wanted.as_u16().to_le_bytes() {
+        let changed = if record[2..4] != wanted.as_u16().to_le_bytes()
+            || (*wanted == RecordType::ProgBinaryTag
+                && super::objects::tag_version(payload) != Some(10))
+        {
             None
         } else if path.is_empty() {
             Some(Vec::new())

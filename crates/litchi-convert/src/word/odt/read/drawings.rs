@@ -303,7 +303,7 @@ impl<'a> Reader<'a, '_, '_> {
                     && v.raw.attribute("encoding") == Some("application/x-tex")
             })
             .and_then(|a| {
-                a.attribute("encoding");
+                a.attribute(("", "encoding"));
                 a.text()
             });
         if let Some(tex) = annotation

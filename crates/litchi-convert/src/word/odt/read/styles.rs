@@ -1,8 +1,10 @@
 //! Named and automatic styles. Automatic styles are local to their XML part.
 
+use super::paragraph::paragraph_props;
 use super::*;
+use crate::word::cascade::{overlay_paragraph, overlay_run};
 use crate::word::direction;
-use crate::word::to_doc::{overlay_paragraph, overlay_run};
+use crate::word::highlight;
 use litchi_core::RGBColor;
 
 #[derive(Default)]
@@ -42,7 +44,7 @@ fn scope(n: Element<'_>) -> Part {
 
 const FONT_SIZES: [(&str, &str); 2] = [(FONS, "font-size"), (STYLENS, "font-size-complex")];
 
-fn rounded_u16(value: f64) -> Option<(u16, bool)> {
+pub(super) fn rounded_u16(value: f64) -> Option<(u16, bool)> {
     let rounded = value.round();
     (1.0..=f64::from(u16::MAX)).contains(&rounded).then(|| {
         (
@@ -91,6 +93,12 @@ pub(super) fn border(value: &str) -> Option<Border> {
         "outset" => BorderStyle::Outset,
         _ => return None,
     };
+    // ODF gives the width of the whole border, Word that of one line of it.
+    let width = if style == BorderStyle::Double {
+        width / 3
+    } else {
+        width
+    };
     Some(Border {
         style,
         width: u8::try_from((width.saturating_mul(8).saturating_add(6350)) / 12700).ok()?,
@@ -98,6 +106,29 @@ pub(super) fn border(value: &str) -> Option<Border> {
         color: parts.next().and_then(rgb),
         shadow: false,
     })
+}
+
+/// The distance of a border from the text, in points.
+pub(super) fn padding(n: Element<'_>, side: &str) -> u8 {
+    n.attribute((FONS, format!("padding{side}").as_str()))
+        .or_else(|| n.attribute((FONS, "padding")))
+        .or_else(|| n.attribute((LOEXTNS, "padding")))
+        .and_then(twips)
+        .map_or(0, |v| ((v + 10) / 20).clamp(0, 31) as u8)
+}
+
+/// The offset in half-points of a `style:text-position` that moves text but
+/// keeps its size, where the style itself gives the font size.
+fn raised(position: &str, style: Element<'_>) -> Option<i16> {
+    let (offset, scale) = position.trim().split_once(char::is_whitespace)?;
+    let percent: i64 = offset.strip_suffix('%')?.parse().ok()?;
+    if scale.trim() != "100%" || percent == 0 || percent.abs() > 100 {
+        return None;
+    }
+    let size = parse_length(style.attribute((FONS, "font-size"))?)?
+        .half_points()?
+        .value;
+    i16::try_from((percent * size + 50 * percent.signum()) / 100).ok()
 }
 
 fn alignment_name(n: Element<'_>) -> Option<&str> {
@@ -529,7 +560,12 @@ impl<'a> Catalog<'a> {
         Ok(true)
     }
 
-    fn run_props(&self, n: Element<'_>, p: &mut RunProps, rec: &mut Recorder<'_>) -> Result<()> {
+    pub(super) fn run_props(
+        &self,
+        n: Element<'_>,
+        p: &mut RunProps,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
         let style = n.attribute((STYLENS, "text-underline-style"));
         let kind = n.attribute((STYLENS, "text-underline-type"));
         if style.is_some() || kind.is_some() {
@@ -558,6 +594,30 @@ impl<'a> Catalog<'a> {
                     }
                 },
             });
+        }
+        let words = n.attribute((STYLENS, "text-underline-mode")) == Some("skip-white-space");
+        let bold = n.attribute((STYLENS, "text-underline-width")) == Some("bold");
+        if (words || bold)
+            && let Some(plain) = p.underline
+        {
+            p.underline = Some(match (plain, bold) {
+                (Underline::Single, _) if words => Underline::Words,
+                (Underline::Single, true) => Underline::Thick,
+                (Underline::Dotted, true) => Underline::DottedHeavy,
+                (Underline::Dash, true) => Underline::DashedHeavy,
+                (Underline::DotDash, true) => Underline::DashDotHeavy,
+                (Underline::DotDotDash, true) => Underline::DashDotDotHeavy,
+                (Underline::Wave, true) => Underline::WavyHeavy,
+                (Underline::DashLong, true) => Underline::DashLongHeavy,
+                _ => plain,
+            });
+            if bold && words || p.underline == Some(plain) && plain != Underline::None {
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?;
+            }
         }
         for a in n.properties() {
             let v = a.value();
@@ -646,8 +706,46 @@ impl<'a> Catalog<'a> {
                 (STYLENS, "use-window-font-color") if v == "true" && p.color.is_none() => {
                     p.color = Some(None)
                 },
-                (FONS, "background-color") => p.shading = shade(v),
+                (FONS, "background-color") => match rgb(v) {
+                    Some(color) => {
+                        p.highlight = highlight::named(color);
+                        if p.highlight.is_none() {
+                            p.shading = shade(v);
+                        }
+                    },
+                    None if v == "transparent" => p.highlight = Some(Highlight::None),
+                    None => {},
+                },
+                (STYLENS, "font-relief") => {
+                    p.emboss = Some(v == "embossed");
+                    p.imprint = Some(v == "engraved");
+                },
                 (STYLENS, "text-underline-style" | "text-underline-type") => {},
+                (STYLENS, "text-underline-width") if matches!(v, "auto" | "bold") => {},
+                (STYLENS, "text-underline-mode")
+                    if matches!(v, "continuous" | "skip-white-space") => {},
+                (STYLENS, "text-emphasize")
+                    if matches!(
+                        v,
+                        "none" | "dot above" | "accent above" | "circle above" | "dot below"
+                    ) =>
+                {
+                    p.emphasis = Some(match v {
+                        "dot above" => Emphasis::Dot,
+                        "accent above" => Emphasis::Comma,
+                        "circle above" => Emphasis::Circle,
+                        "dot below" => Emphasis::UnderDot,
+                        _ => Emphasis::None,
+                    })
+                },
+                (FONS | LOEXTNS, "border") => {
+                    p.border = border(v).map(|line| Border {
+                        space: padding(n, ""),
+                        ..line
+                    })
+                },
+                (FONS | LOEXTNS, "padding") => {},
+                (LOEXTNS, "shadow") if v == "none" => {},
                 (STYLENS, "text-underline-color") => p.underline_color = rgb(v),
                 (STYLENS, "text-line-through-style") => p.strike = Some(v != "none"),
                 (STYLENS, "text-line-through-type") => p.double_strike = Some(v == "double"),
@@ -687,6 +785,7 @@ impl<'a> Catalog<'a> {
                         )?;
                     }
                 },
+                (STYLENS, "text-position") if raised(v, n).is_some() => p.position = raised(v, n),
                 (STYLENS, "text-position") => {
                     p.vertical = Some(match v.split_whitespace().next() {
                         Some("super") => VerticalAlign::Superscript,
@@ -754,165 +853,4 @@ impl<'a> Catalog<'a> {
         }
         Ok(())
     }
-}
-
-fn paragraph_props(
-    n: Element<'_>,
-    p: &mut ParaProps,
-    rec: &mut Recorder<'_>,
-    budget: &mut Budget,
-    mut default_tab: Option<&mut Option<u16>>,
-) -> Result<()> {
-    // Word has a single on/off switch for both margins of a page.
-    let widows = n.attribute((FONS, "widows"));
-    let orphans = n.attribute((FONS, "orphans"));
-    if let Some(lines) = widows.or(orphans) {
-        if widows.zip(orphans).is_some_and(|(w, o)| w != o) || !matches!(lines, "1" | "2") {
-            rec.degraded(
-                Category::ParagraphFormatting,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-        }
-        p.widow_control = Some(!matches!(lines, "0" | "1"));
-    }
-    // Explicit edges override the shorthand in either XML order.
-    if let Some(value) = n.attribute((FONS, "border")) {
-        let common = border(value);
-        p.borders.top = common;
-        p.borders.bottom = common;
-        p.borders.left = common;
-        p.borders.right = common;
-    }
-    for a in n.properties() {
-        let v = a.value();
-        let unsigned = || twips(v)?.try_into().ok();
-        let key = (a.namespace().unwrap_or(""), a.name());
-        let unmapped_length = match key {
-            (FONS, "margin-left" | "margin-right" | "text-indent") => twips(v).is_none(),
-            (FONS, "margin-top" | "margin-bottom") | (STYLENS, "line-height-at-least") => {
-                unsigned().is_none()
-            },
-            _ => false,
-        };
-        if unmapped_length {
-            rec.degraded(
-                Category::ParagraphFormatting,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
-        }
-        match key {
-            (STYLENS, "tab-stop-distance") => {
-                if let Some(slot) = default_tab.as_deref_mut()
-                    && let Some(value) = unsigned().filter(|v| *v > 0)
-                {
-                    *slot = Some(value);
-                } else {
-                    rec.degraded(
-                        Category::ParagraphFormatting,
-                        Location::Document,
-                        Reason::NotRepresentable,
-                    )?;
-                }
-            },
-            (FONS, "text-align") => {
-                p.alignment = Some(match v {
-                    "right" | "end" => Alignment::Right,
-                    "center" => Alignment::Center,
-                    "justify" => Alignment::Justify,
-                    _ => Alignment::Left,
-                })
-            },
-            (FONS, "margin-left") => p.indent_left = twips(v),
-            (FONS, "margin-right") => p.indent_right = twips(v),
-            (FONS, "text-indent") => p.indent_first_line = twips(v),
-            (FONS, "margin-top") => p.space_before = unsigned(),
-            (FONS, "margin-bottom") => p.space_after = unsigned(),
-            (FONS, "line-height") => {
-                p.line_spacing = if v == "normal" {
-                    Some(LineSpacing::Auto(240))
-                } else if let Some(percent) = v.trim().strip_suffix('%') {
-                    let value = percent
-                        .parse::<f64>()
-                        .ok()
-                        .and_then(|n| rounded_u16(n * 2.4));
-                    if value.is_some_and(|(_, rounded)| rounded) {
-                        rec.degraded(
-                            Category::ParagraphFormatting,
-                            Location::Document,
-                            Reason::Rounded,
-                        )?;
-                    }
-                    value.map(|(scaled, _)| LineSpacing::Auto(scaled))
-                } else {
-                    unsigned().map(LineSpacing::Exact)
-                };
-                if p.line_spacing.is_none() {
-                    rec.degraded(
-                        Category::ParagraphFormatting,
-                        Location::Document,
-                        Reason::NotYetSupported,
-                    )?;
-                }
-            },
-            (STYLENS, "line-height-at-least") => {
-                p.line_spacing = unsigned().map(LineSpacing::AtLeast)
-            },
-            (FONS, "keep-with-next") => p.keep_next = Some(v == "always"),
-            (FONS, "keep-together") => p.keep_lines = Some(v == "always"),
-            (FONS, "break-before") if matches!(v, "page" | "auto") => {
-                p.page_break_before = Some(v == "page")
-            },
-            (FONS, "orphans" | "widows") => {},
-            (FONS, "background-color") => p.shading = shade(v),
-            (STYLENS, "writing-mode") => p.bidi = Some(v == "rl-tb"),
-            (TEXTNS, "number-lines") => p.suppress_line_numbers = Some(v == "false"),
-            (FONS, "border") => {},
-            (FONS, "border-left") => p.borders.left = border(v),
-            (FONS, "border-right") => p.borders.right = border(v),
-            (FONS, "border-top") => p.borders.top = border(v),
-            (FONS, "border-bottom") => p.borders.bottom = border(v),
-            _ => rec.degraded(
-                Category::ParagraphFormatting,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?,
-        }
-    }
-    for c in n.children().filter(Element::is_element) {
-        if !c.has_tag_name((STYLENS, "tab-stops")) {
-            rec.degraded(
-                Category::ParagraphFormatting,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
-            continue;
-        }
-        c.consume();
-        for t in c.children().filter(Element::is_element) {
-            if t.has_tag_name((STYLENS, "tab-stop")) {
-                t.consume();
-            }
-            if let Some(position) = t.attribute((STYLENS, "position")).and_then(twips) {
-                budget.reserve(&mut p.tabs, 1)?;
-                p.tabs.push(TabStop {
-                    position,
-                    alignment: match t.attribute((STYLENS, "type")) {
-                        Some("right") => TabAlignment::Right,
-                        Some("center") => TabAlignment::Center,
-                        Some("char") => TabAlignment::Decimal,
-                        _ => TabAlignment::Left,
-                    },
-                    leader: match t.attribute((STYLENS, "leader-style")) {
-                        Some("dotted") => TabLeader::Dot,
-                        Some("dash") => TabLeader::Hyphen,
-                        Some("solid") => TabLeader::Underscore,
-                        _ => TabLeader::None,
-                    },
-                });
-            }
-        }
-    }
-    Ok(())
 }

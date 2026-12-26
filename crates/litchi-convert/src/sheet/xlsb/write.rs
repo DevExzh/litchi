@@ -1039,12 +1039,17 @@ fn write_workbook(
             }
         }
         for comment in &sheet.comments {
-            target.add_comment(litchi_xlsb::comments::Record::new(
+            let mut note = litchi_xlsb::comments::Record::new(
                 comment.row,
                 comment.column,
                 comment.author.clone(),
                 comment.text.clone(),
-            ));
+            );
+            note.set_visible(comment.visible);
+            target.add_comment(note);
+        }
+        if let Some(boxes) = objects.note_boxes(sheet_index) {
+            target.set_note_boxes(boxes.clone());
         }
         recorder.converted(Category::Comments, sheet.comments.len() as u64);
         builder.add_worksheet(target);
