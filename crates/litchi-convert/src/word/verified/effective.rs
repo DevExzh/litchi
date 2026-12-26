@@ -1,8 +1,8 @@
 //! Effective properties for the paired rendering cases. Each layer must
 //! round-trip through the supported fields. A property added to the model
 //! is consequently outside the contract until it is explicitly admitted.
+use super::super::cascade::{overlay_paragraph, overlay_run};
 use super::super::model::*;
-use super::super::to_doc::{overlay_paragraph, overlay_run};
 use super::Rendering;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -279,7 +279,10 @@ impl Rendering {
             !self.binary && t.grid == [0, 0] && t.rows.len() == 1
         };
         let mut plain = super::super::cells::table().props;
-        if !self.is_rtf() {
+        if self.is_rtf() {
+            // The short cell texts fit either column layout.
+            plain.fixed_layout = t.props.fixed_layout;
+        } else {
             // Columns without widths share the text area equally.
             plain.width = Some(Width::Percent(5000));
             plain.fixed_layout = true;

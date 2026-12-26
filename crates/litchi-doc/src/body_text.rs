@@ -29,6 +29,7 @@ mod index;
 mod lists;
 mod notes;
 use character::append_fill;
+pub(crate) use character::plain_fragment;
 pub use character::{CharacterValue, CharacterValueProperty, ScriptFont};
 pub use contents::{CONTENTS_INDENT, CONTENTS_TITLE, Contents, ContentsEntry};
 pub use effects::CharacterEffect;

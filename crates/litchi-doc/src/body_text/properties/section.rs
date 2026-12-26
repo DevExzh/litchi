@@ -73,6 +73,8 @@ pub enum SectionValue {
     LineInterval(u16),
     /// Distance from text in twips. Zero selects automatic placement.
     LineDistance(u16),
+    /// The first printed line number (`sprmSLnnMin`), at least one.
+    LineStart(u16),
     /// Printer paper source for the first page.
     FirstTray(u16),
     /// Printer paper source for subsequent pages.
@@ -212,6 +214,7 @@ impl SectionValue {
             Self::LineRestart(mode) => (0x3013, mode as u16),
             Self::LineInterval(n) if n <= 100 => (0x5015, n),
             Self::LineDistance(n) if n <= 31680 => (0x9016, n),
+            Self::LineStart(n @ 1..=32_767) => (0x501b, n - 1),
             Self::TextFlow(flow) => (0x5033, flow as u16),
             Self::FootnoteFormat(fmt) => (0x5040, fmt as u16),
             Self::EndnoteFormat(fmt) => (0x5042, fmt as u16),
@@ -273,6 +276,7 @@ impl SectionValue {
             | Self::EndnoteStart(_)
             | Self::LineInterval(_)
             | Self::LineDistance(_)
+            | Self::LineStart(_)
             | Self::PageBorder(..)
             | Self::EndnoteRestart(_) => return Err(Error::Refused(Refusal::InvalidProperty)),
             Self::TitlePage(value) => (SPRM_S_F_TITLE_PAGE, u16::from(value)),

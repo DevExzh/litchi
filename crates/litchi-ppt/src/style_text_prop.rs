@@ -393,6 +393,7 @@ impl StyleTextPropAtom {
         text_length: usize,
         start: usize,
         end: usize,
+        insert: bool,
         apply: impl Fn(&TextCFException, std::ops::Range<usize>) -> TextCFException,
     ) -> crate::text_edit::Result<Option<Vec<u8>>> {
         let coverage = text_length
@@ -436,7 +437,8 @@ impl StyleTextPropAtom {
         };
         let mut split = Vec::with_capacity(runs.len() + 2);
         let mut offset = 0u32;
-        let mut changed = false;
+        // Even an unformatted insertion has a new, addressable run.
+        let mut changed = insert;
         for run in runs {
             let run_end = offset + run.count;
             let mut cuts = vec![offset];
@@ -527,6 +529,7 @@ mod tests {
                 &[&text, &atom],
                 0..5,
                 &style,
+                false,
                 Default::default(),
                 &Default::default(),
             )

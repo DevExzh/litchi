@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::shared::odf::units::{half_points_to_pt, twips_to_pt};
+use crate::word::highlight;
 use litchi_core::RGBColor;
 
 pub(super) fn color(c: RGBColor) -> String {
@@ -18,19 +19,55 @@ fn toggle(attrs: &mut String, key: &str, value: Option<bool>, on: &str, off: &st
     }
 }
 
+#[inline(never)]
+fn toggle_all(attrs: &mut String, values: &[Option<bool>], names: &[(&str, &str, &str)]) {
+    for (value, (key, on, off)) in values.iter().zip(names) {
+        toggle(attrs, key, *value, on, off);
+    }
+}
+
+/// Attributes of a run that are on or off, with both values.
+static RUN_TOGGLES: [(&str, &str, &str); 11] = [
+    ("fo:font-weight", "bold", "normal"),
+    ("style:font-weight-asian", "bold", "normal"),
+    ("style:font-weight-complex", "bold", "normal"),
+    ("fo:font-style", "italic", "normal"),
+    ("style:font-style-asian", "italic", "normal"),
+    ("style:font-style-complex", "italic", "normal"),
+    ("fo:text-transform", "uppercase", "none"),
+    ("fo:font-variant", "small-caps", "normal"),
+    ("text:display", "none", "true"),
+    ("style:text-outline", "true", "false"),
+    ("fo:text-shadow", "1pt 1pt", "none"),
+];
+
+/// Attributes of a paragraph that are on or off, with both values.
+static PARAGRAPH_TOGGLES: [(&str, &str, &str); 11] = [
+    ("fo:keep-with-next", "always", "auto"),
+    ("fo:keep-together", "always", "auto"),
+    ("fo:break-before", "page", "auto"),
+    ("fo:widows", "2", "0"),
+    ("fo:orphans", "2", "0"),
+    ("style:contextual-spacing", "true", "false"),
+    ("text:number-lines", "false", "true"),
+    ("style:writing-mode", "rl-tb", "lr-tb"),
+    ("style:line-break", "strict", "normal"),
+    ("style:punctuation-wrap", "hanging", "simple"),
+    ("style:text-autospace", "ideograph-alpha", "none"),
+];
+
 impl Writer<'_, '_, '_> {
-    pub(super) fn shading(
-        &mut self,
-        attrs: &mut String,
-        s: Shading,
-        loc: Location,
-        cat: Category,
-    ) -> Result<()> {
+    pub(super) fn shading(&mut self, attrs: &mut String, s: Shading, cat: Category) {
         let fill = match s.pattern.0 {
             0 => s.fill,
             1 => s.color,
             _ => {
-                self.loss(cat, loc)?;
+                let name = match cat {
+                    Category::CharacterFormatting => "text shading pattern",
+                    Category::ParagraphFormatting => "paragraph shading pattern",
+                    _ => "cell shading pattern",
+                };
+                self.lost.note(cat, name);
                 s.fill.or(s.color)
             },
         };
@@ -39,18 +76,15 @@ impl Writer<'_, '_, '_> {
             "fo:background-color",
             &fill.map_or_else(|| "transparent".into(), color),
         );
-        Ok(())
     }
 
-    pub(super) fn border(
-        &mut self,
-        attrs: &mut String,
-        side: &str,
-        b: Border,
-        loc: Location,
-        cat: Category,
-    ) -> Result<()> {
+    pub(super) fn border(&mut self, attrs: &mut String, side: &str, b: Border, cat: Category) {
         use BorderStyle as B;
+        let name = match cat {
+            Category::CharacterFormatting => "text border",
+            Category::ParagraphFormatting => "paragraph borders",
+            _ => "cell borders",
+        };
         let line = match b.style {
             B::None => "none",
             B::Single | B::Thick | B::Hairline => "solid",
@@ -62,7 +96,7 @@ impl Writer<'_, '_, '_> {
             B::ThreeDEmboss => "ridge",
             B::ThreeDEngrave => "groove",
             other => {
-                self.loss(cat, loc)?;
+                self.lost.note(cat, name);
                 match other {
                     B::DotDash | B::DotDotDash | B::DashSmallGap | B::DashDotStroked => "dashed",
                     B::Wave => "solid",
@@ -75,22 +109,25 @@ impl Writer<'_, '_, '_> {
         } else {
             format!(
                 "{}pt {line} {}",
-                f32::from(b.width.max(1)) / 8.0,
+                // ODF gives the width of the whole border: two lines and
+                // the gap between them.
+                f32::from(b.width.max(1)) / 8.0 * if line == "double" { 3.0 } else { 1.0 },
                 b.color.map_or_else(|| "#000000".into(), color)
             )
         };
         attr(attrs, &format!("fo:border{side}"), &value);
-        if b.space > 0 {
-            attr(
+        // Word keeps the line of the style as long as its padding stands.
+        let off = line == "none" && cat == Category::ParagraphFormatting;
+        if b.space > 0 || off {
+            attr_format(
                 attrs,
                 &format!("fo:padding{side}"),
-                &format!("{}pt", b.space),
+                format_args!("{}pt", b.space),
             );
         }
         if b.shadow {
-            self.loss(cat, loc)?;
+            self.lost.note(cat, name);
         }
-        Ok(())
     }
 
     fn underline(attrs: &mut String, u: Underline) {
@@ -144,49 +181,28 @@ impl Writer<'_, '_, '_> {
         );
     }
 
-    pub(super) fn run_properties(&mut self, p: &RunProps, loc: Location) -> Result<String> {
+    pub(super) fn run_properties(&mut self, p: &RunProps) -> String {
         let mut a = String::new();
         let cat = Category::CharacterFormatting;
-        toggle(&mut a, "fo:font-weight", p.bold, "bold", "normal");
-        toggle(&mut a, "style:font-weight-asian", p.bold, "bold", "normal");
-        toggle(
-            &mut a,
-            "style:font-weight-complex",
+        let toggles = [
+            p.bold,
+            p.bold,
             p.bold_cs,
-            "bold",
-            "normal",
-        );
-        toggle(&mut a, "fo:font-style", p.italic, "italic", "normal");
-        toggle(
-            &mut a,
-            "style:font-style-asian",
             p.italic,
-            "italic",
-            "normal",
-        );
-        toggle(
-            &mut a,
-            "style:font-style-complex",
+            p.italic,
             p.italic_cs,
-            "italic",
-            "normal",
-        );
-        toggle(&mut a, "fo:text-transform", p.caps, "uppercase", "none");
-        toggle(
-            &mut a,
-            "fo:font-variant",
+            p.caps,
             p.small_caps,
-            "small-caps",
-            "normal",
-        );
-        toggle(&mut a, "text:display", p.hidden, "none", "true");
-        toggle(&mut a, "style:text-outline", p.outline, "true", "false");
-        toggle(&mut a, "fo:text-shadow", p.shadow, "1pt 1pt", "none");
+            p.hidden,
+            p.outline,
+            p.shadow,
+        ];
+        toggle_all(&mut a, &toggles, &RUN_TOGGLES);
         if let Some(u) = p.underline {
             Self::underline(&mut a, u);
         }
         if let Some(c) = p.underline_color {
-            attr(&mut a, "style:text-underline-color", &color(c));
+            attr_string(&mut a, "style:text-underline-color", color(c));
         }
         if p.strike.is_some() || p.double_strike.is_some() {
             let (line, ty) = if p.double_strike == Some(true) {
@@ -214,7 +230,7 @@ impl Writer<'_, '_, '_> {
         }
         if let Some(c) = p.color {
             if let Some(c) = c {
-                attr(&mut a, "fo:color", &color(c));
+                attr_string(&mut a, "fo:color", color(c));
             } else {
                 attr(&mut a, "style:use-window-font-color", "true");
             }
@@ -223,38 +239,26 @@ impl Writer<'_, '_, '_> {
             .highlight
             .filter(|v| *v != Highlight::None || p.shading.is_none())
         {
-            use Highlight as H;
-            let c = match highlight {
-                H::None => "transparent",
-                H::Black => "#000000",
-                H::Blue => "#0000FF",
-                H::Cyan => "#00FFFF",
-                H::Green => "#00FF00",
-                H::Magenta => "#FF00FF",
-                H::Red => "#FF0000",
-                H::Yellow => "#FFFF00",
-                H::White => "#FFFFFF",
-                H::DarkBlue => "#000080",
-                H::DarkCyan => "#008080",
-                H::DarkGreen => "#008000",
-                H::DarkMagenta => "#800080",
-                H::DarkRed => "#800000",
-                H::DarkYellow => "#808000",
-                H::DarkGray => "#808080",
-                H::LightGray => "#C0C0C0",
-            };
-            attr(&mut a, "fo:background-color", c);
+            let c = highlight::color(highlight).map_or_else(|| "transparent".into(), color);
+            attr(&mut a, "fo:background-color", &c);
             if p.shading.is_some() {
-                self.loss(cat, loc)?;
+                self.lost.note(cat, "text shading");
             }
         } else if let Some(s) = p.shading {
-            self.shading(&mut a, s, loc, cat)?;
+            self.shading(&mut a, s, cat);
         }
-        if p.border.is_some() {
-            self.loss(cat, loc)?;
+        if let Some(b) = p.border {
+            // Only LibreOffice's extension of ODF has borders around text.
+            let mut line = String::new();
+            self.border(&mut line, "", b, cat);
+            attr(&mut a, "xmlns:loext", litchi_odf_common::namespace::LOEXTNS);
+            a.push_str(&line.replace(" fo:", " loext:"));
+            if b.style != BorderStyle::None {
+                self.lost.note(cat, "text border");
+            }
         }
         if p.size == Some(0) || p.size_cs == Some(0) {
-            self.loss(cat, loc)?;
+            self.lost.note(cat, "font size");
         }
         if let Some(size) = p.size.filter(|v| *v > 0) {
             let size = half_points_to_pt(i64::from(size));
@@ -262,10 +266,10 @@ impl Writer<'_, '_, '_> {
             attr(&mut a, "style:font-size-asian", &size);
         }
         if let Some(size) = p.size_cs.filter(|v| *v > 0) {
-            attr(
+            attr_string(
                 &mut a,
                 "style:font-size-complex",
-                &half_points_to_pt(i64::from(size)),
+                half_points_to_pt(i64::from(size)),
             );
         }
         for (key, font) in [
@@ -287,12 +291,12 @@ impl Writer<'_, '_, '_> {
                 .or(self.doc.defaults.run.size)
                 .unwrap_or(WORD_DEFAULT_SIZE)
                 .max(1);
-            attr(
+            attr_format(
                 &mut a,
                 "style:text-position",
-                &format!("{}% 100%", i32::from(v) * 100 / i32::from(size)),
+                format_args!("{}% 100%", i32::from(v) * 100 / i32::from(size)),
             );
-            self.loss(cat, loc)?;
+            self.lost.note(cat, "baseline offset");
         } else if let Some(v) = p.vertical {
             attr(
                 &mut a,
@@ -307,10 +311,10 @@ impl Writer<'_, '_, '_> {
             attr(&mut a, "style:text-position", "0% 100%");
         }
         if let Some(v) = p.spacing {
-            attr(&mut a, "fo:letter-spacing", &twips_to_pt(v.into()));
+            attr_string(&mut a, "fo:letter-spacing", twips_to_pt(v.into()));
         }
         if let Some(v) = p.scale {
-            attr(&mut a, "style:text-scale", &format!("{v}%"));
+            attr_format(&mut a, "style:text-scale", format_args!("{v}%"));
         }
         if let Some(v) = p.kerning {
             attr(
@@ -319,7 +323,7 @@ impl Writer<'_, '_, '_> {
                 if v == 0 { "false" } else { "true" },
             );
             if v > 0 {
-                self.loss(cat, loc)?;
+                self.lost.note(cat, "kerning");
             }
         }
         if let Some(e) = p.emphasis {
@@ -356,34 +360,35 @@ impl Writer<'_, '_, '_> {
                         if region.len() == 2 {
                             attr(&mut a, country, region);
                         } else {
-                            self.loss(cat, loc)?;
+                            self.lost.note(cat, "language");
                         }
                     }
                 } else {
-                    self.loss(cat, loc)?;
+                    self.lost.note(cat, "language");
                 }
             }
         }
-        if p.fonts.ascii.is_some()
+        let two_fonts = p.fonts.ascii.is_some()
             && p.fonts.high_ansi.is_some()
-            && p.fonts.ascii != p.fonts.high_ansi
-            || p.fonts.hint.is_some_and(|h| h != FontHint::Default)
-            || p.no_proof == Some(true)
-            || p.special_vanish == Some(true)
-            || p.right_to_left.is_some()
-            || p.complex_script == Some(true)
-        {
-            self.loss(cat, loc)?;
-        }
-        Ok(properties("style:text-properties", &a, ""))
+            && p.fonts.ascii != p.fonts.high_ansi;
+        self.lost.note_all(
+            cat,
+            &[
+                (two_fonts, "high ANSI font"),
+                (
+                    p.fonts.hint.is_some_and(|h| h != FontHint::Default),
+                    "font hint",
+                ),
+                (p.no_proof == Some(true), "no proofing"),
+                (p.special_vanish == Some(true), "special hidden text"),
+                (p.right_to_left == Some(true), "right-to-left text"),
+                (p.complex_script == Some(true), "complex script text"),
+            ],
+        );
+        properties("style:text-properties", &a, "")
     }
 
-    pub(super) fn para_properties(
-        &mut self,
-        p: &ParaProps,
-        mut a: String,
-        loc: Location,
-    ) -> Result<String> {
+    pub(super) fn para_properties(&mut self, p: &ParaProps, mut a: String) -> String {
         let cat = Category::ParagraphFormatting;
         if let Some(v) = p.alignment {
             attr(
@@ -400,7 +405,7 @@ impl Writer<'_, '_, '_> {
                 v,
                 Alignment::Left | Alignment::Right | Alignment::Center | Alignment::Justify
             ) {
-                self.loss(cat, loc)?;
+                self.lost.note(cat, "alignment");
             }
         }
         for (key, value) in [
@@ -411,60 +416,43 @@ impl Writer<'_, '_, '_> {
             ("fo:margin-bottom", p.space_after.map(i32::from)),
         ] {
             if let Some(v) = value {
-                attr(&mut a, key, &twips_to_pt(v.into()));
+                attr_string(&mut a, key, twips_to_pt(v.into()));
             }
         }
         if let Some(v) = p.line_spacing {
             match v {
-                LineSpacing::Auto(v) => attr(
+                LineSpacing::Auto(v) => attr_format(
                     &mut a,
                     "fo:line-height",
-                    &format!("{}%", f64::from(v) * 100.0 / 240.0),
+                    format_args!("{}%", f64::from(v) * 100.0 / 240.0),
                 ),
                 LineSpacing::AtLeast(v) => {
-                    attr(&mut a, "style:line-height-at-least", &twips_to_pt(v.into()))
+                    attr_string(&mut a, "style:line-height-at-least", twips_to_pt(v.into()))
                 },
-                LineSpacing::Exact(v) => attr(&mut a, "fo:line-height", &twips_to_pt(v.into())),
+                LineSpacing::Exact(v) => {
+                    attr_string(&mut a, "fo:line-height", twips_to_pt(v.into()))
+                },
             }
         }
-        toggle(&mut a, "fo:keep-with-next", p.keep_next, "always", "auto");
-        toggle(&mut a, "fo:keep-together", p.keep_lines, "always", "auto");
-        if !a.contains(" fo:break-before=") {
-            toggle(
-                &mut a,
-                "fo:break-before",
-                p.page_break_before,
-                "page",
-                "auto",
-            );
-        }
-        toggle(&mut a, "fo:widows", p.widow_control, "2", "0");
-        toggle(&mut a, "fo:orphans", p.widow_control, "2", "0");
-        toggle(
-            &mut a,
-            "style:contextual-spacing",
+        let page_break = p
+            .page_break_before
+            .filter(|_| !a.contains(" fo:break-before="));
+        let toggles = [
+            p.keep_next,
+            p.keep_lines,
+            page_break,
+            p.widow_control,
+            p.widow_control,
             p.contextual_spacing,
-            "true",
-            "false",
-        );
-        toggle(
-            &mut a,
-            "text:number-lines",
             p.suppress_line_numbers,
-            "false",
-            "true",
-        );
-        toggle(&mut a, "style:writing-mode", p.bidi, "rl-tb", "lr-tb");
-        toggle(&mut a, "style:line-break", p.kinsoku, "strict", "normal");
-        toggle(
-            &mut a,
-            "style:punctuation-wrap",
+            p.bidi,
+            p.kinsoku,
             p.overflow_punctuation,
-            "hanging",
-            "simple",
-        );
+            p.auto_space_east_asian_latin,
+        ];
+        toggle_all(&mut a, &toggles, &PARAGRAPH_TOGGLES);
         if let Some(s) = p.shading {
-            self.shading(&mut a, s, loc, cat)?;
+            self.shading(&mut a, s, cat);
         }
         for (side, b) in [
             ("-top", p.borders.top),
@@ -473,27 +461,40 @@ impl Writer<'_, '_, '_> {
             ("-right", p.borders.right),
         ] {
             if let Some(b) = b {
-                self.border(&mut a, side, b, loc, cat)?;
+                self.border(&mut a, side, b, cat);
             }
         }
-        if p.indent_left_chars.is_some()
-            || p.indent_right_chars.is_some()
-            || p.indent_first_line_chars.is_some()
-            || p.space_before_lines.is_some()
-            || p.space_after_lines.is_some()
-            || p.space_before_auto == Some(true)
-            || p.space_after_auto == Some(true)
-            || p.mirror_indents == Some(true)
-            || p.suppress_auto_hyphens.is_some()
-            || p.word_wrap.is_some()
-            || p.top_line_punctuation.is_some()
-            || p.auto_space_east_asian_latin.is_some()
-            || p.auto_space_east_asian_numbers.is_some()
-            || p.borders.between.is_some()
-            || p.borders.bar.is_some()
-        {
-            self.loss(cat, loc)?;
-        }
+        // ODF has one switch for the space beside Latin text and numbers.
+        let numbers = p.auto_space_east_asian_numbers;
+        self.lost.note_all(
+            cat,
+            &[
+                (p.indent_left_chars.is_some(), "left indent in characters"),
+                (p.indent_right_chars.is_some(), "right indent in characters"),
+                (
+                    p.indent_first_line_chars.is_some(),
+                    "first line indent in characters",
+                ),
+                (p.space_before_lines.is_some(), "space before in lines"),
+                (p.space_after_lines.is_some(), "space after in lines"),
+                (p.space_before_auto == Some(true), "automatic space before"),
+                (p.space_after_auto == Some(true), "automatic space after"),
+                (p.mirror_indents == Some(true), "mirrored indents"),
+                (p.suppress_auto_hyphens == Some(true), "no hyphenation"),
+                (p.word_wrap == Some(false), "word wrap"),
+                (
+                    p.top_line_punctuation == Some(true),
+                    "compressed punctuation",
+                ),
+                (
+                    numbers.is_some()
+                        && numbers != Some(p.auto_space_east_asian_latin.unwrap_or(true)),
+                    "space between Asian text and numbers",
+                ),
+                (p.borders.between.is_some(), "paragraph border between"),
+                (p.borders.bar.is_some(), "paragraph border bar"),
+            ],
+        );
         let mut tabs = String::new();
         for tab in &p.tabs {
             let ty = match tab.alignment {
@@ -502,16 +503,16 @@ impl Writer<'_, '_, '_> {
                 TabAlignment::Center => "center",
                 TabAlignment::Decimal => "char",
                 TabAlignment::Bar | TabAlignment::Clear => {
-                    self.loss(cat, loc)?;
+                    self.lost.note(cat, "tab stops");
                     continue;
                 },
             };
             let mut attrs = String::new();
             attr(&mut attrs, "style:type", ty);
-            attr(
+            attr_string(
                 &mut attrs,
                 "style:position",
-                &twips_to_pt(tab.position.into()),
+                twips_to_pt(tab.position.into()),
             );
             if ty == "char" {
                 attr(&mut attrs, "style:char", ".");
@@ -543,24 +544,20 @@ impl Writer<'_, '_, '_> {
             tabs.push_str(&element("style:tab-stop", &attrs, ""));
         }
         let children = properties("style:tab-stops", "", &tabs);
-        Ok(properties("style:paragraph-properties", &a, &children))
+        properties("style:paragraph-properties", &a, &children)
     }
 
     pub(super) fn named_styles(&mut self, out: &mut String) -> Result<()> {
         let loc = Location::Document;
         let mut attrs = String::new();
         if let Some(v) = self.doc.settings.default_tab_stop {
-            attr(
-                &mut attrs,
-                "style:tab-stop-distance",
-                &twips_to_pt(v.into()),
-            );
+            attr_string(&mut attrs, "style:tab-stop-distance", twips_to_pt(v.into()));
         }
-        let default_para = self.para_properties(&self.doc.defaults.paragraph, attrs, loc)?;
+        let default_para = self.para_properties(&self.doc.defaults.paragraph, attrs);
         let mut run = self.doc.defaults.run.clone();
         run.size = run.size.or(Some(WORD_DEFAULT_SIZE));
         run.size_cs = run.size_cs.or(Some(WORD_DEFAULT_SIZE));
-        let default_run = self.run_properties(&run, loc)?;
+        let default_run = self.run_properties(&run);
         let _ = write!(
             out,
             "<style:default-style style:family=\"paragraph\">{default_para}{default_run}</style:default-style>"
@@ -618,17 +615,13 @@ impl Writer<'_, '_, '_> {
                     {
                         attr(&mut a, "style:list-style-name", n);
                     }
-                    children.push_str(&self.para_properties(
-                        &style.paragraph,
-                        String::new(),
-                        loc,
-                    )?);
-                    children.push_str(&self.run_properties(&style.run, loc)?);
+                    children.push_str(&self.para_properties(&style.paragraph, String::new()));
+                    children.push_str(&self.run_properties(&style.run));
                 },
-                StyleKind::Character => children.push_str(&self.run_properties(&style.run, loc)?),
+                StyleKind::Character => children.push_str(&self.run_properties(&style.run)),
                 StyleKind::Table => {
                     if let Some(t) = &style.table {
-                        children.push_str(&self.table_properties(t, String::new(), loc)?);
+                        children.push_str(&self.table_properties(t, String::new()));
                     }
                     if style.run != RunProps::default() || style.paragraph != ParaProps::default() {
                         self.loss(Category::Styles, loc)?;

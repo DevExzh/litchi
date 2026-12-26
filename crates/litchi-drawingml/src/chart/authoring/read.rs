@@ -14,6 +14,7 @@ use crate::chart::axis::Axis;
 use crate::chart::data::TitleText;
 use crate::chart::model::{Chart, ShapeProperties};
 use crate::chart::plot_area::TypeGroup;
+use crate::chart::reader::Header;
 use crate::chart::types::{RadarStyle, ScatterStyle};
 use crate::color::{Argb, Rgb};
 use crate::{Error, Result};
@@ -120,13 +121,13 @@ pub fn read(xml: &[u8], limits: &Limits) -> Result<Parsed> {
     if crate::chart::chartex::is_chartex(xml) {
         return crate::chart::chartex::read(xml, limits);
     }
-    let chart = crate::chart::reader::read(xml, limits)?;
+    let (chart, header) = crate::chart::reader::read_with_header(xml, limits)?;
     let external_data = chart
         .external_data
         .as_ref()
         .and_then(|data| data.relationship_id.clone());
     let parsed = Parsed {
-        spec: of_chart(&chart)?,
+        spec: Spec::of_source(&chart, &header)?,
         external_data,
     };
     limits.validate_spec_for_chart(&parsed.spec)?;
@@ -201,14 +202,27 @@ impl Spec {
     ///
     /// Returns [`Error::Invalid`] for a chart with no authoring form.
     pub fn of(chart: &Chart) -> Result<Self> {
-        of_chart(chart)
+        of_chart(chart, &Header::default())
+    }
+
+    /// [`Self::of`] for a chart read with
+    /// [`read_with_header`](crate::chart::reader::read_with_header): a series
+    /// whose name refers to a cell has the stored text as its name and keeps
+    /// the reference.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::of`].
+    pub fn of_source(chart: &Chart, header: &Header) -> Result<Self> {
+        of_chart(chart, header)
     }
 }
 
 /// The authoring spec of a typed chart.
-fn of_chart(chart: &Chart) -> Result<Spec> {
+fn of_chart(chart: &Chart, header: &Header) -> Result<Spec> {
     let variant = Variant::of(chart)
         .ok_or_else(|| Error::Invalid("the chart family has no authoring form".into()))?;
+    let mut named = Vec::new();
     let mut spec = Spec::new(variant).with_legend(chart.legend.as_ref().map(|l| l.position));
     if let Some(title) = title_text(chart.title.as_ref()) {
         spec = spec.with_title(title);
@@ -304,7 +318,19 @@ fn of_chart(chart: &Chart) -> Result<Spec> {
             spec.sizes
                 .push((spec.series.len(), sizes.values.clone(), None));
         }
+        if let Some(TitleText::Reference(reference)) = &series.title
+            && let Some((_, text)) = header
+                .series_names
+                .iter()
+                .find(|(index, _)| *index == series.index)
+        {
+            built.name.clone_from(text);
+            named.push((spec.series.len(), reference.formula.clone()));
+        }
         spec.series.push(built);
+    }
+    if !named.is_empty() {
+        spec = spec.with_series_name_references(named);
     }
     if variant.kind == Kind::Combo {
         spec.series_kinds = series_list.iter().map(|(_, family)| *family).collect();

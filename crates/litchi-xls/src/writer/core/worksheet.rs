@@ -9,7 +9,7 @@ use super::{
     DataValidationOptions, DataValidationRange, DataValidationTableOptions, PageSetupOptions,
 };
 use crate::writer::biff::AutoFilterConditionWrite;
-use crate::writer::formula::{FormulaTokenizer, compile_array_formula, encode_ptg_tokens};
+use crate::writer::formula::{FormulaTokenizer, compile_array_formula};
 use crate::{Error, Result};
 
 use super::model::Builder;
@@ -593,8 +593,8 @@ impl Builder {
         participant_cells.sort_unstable();
 
         let expression = formula.strip_prefix('=').unwrap_or(formula);
-        let tokens = FormulaTokenizer::new().tokenize(expression)?;
-        let encoded = encode_ptg_tokens(&tokens)?;
+        let encoded = FormulaTokenizer::new()
+            .compile_shared(expression, (anchor.row().into(), anchor.col().into()))?;
         let mut owner = Owner::new(range, anchor, &encoded)?;
         if !participants.is_empty() {
             owner = owner.with_participants(&participant_cells)?;

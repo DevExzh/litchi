@@ -340,7 +340,6 @@ impl Editor {
     ///
     /// Returns an error when `persist_id` names neither a live nor a staged
     /// record, or names the live document.
-    #[cfg(feature = "equation")]
     pub(crate) fn remove_persisted_record(&mut self, persist_id: u32) -> Result<()> {
         mutation::remove_persisted_record(self, persist_id)
     }
