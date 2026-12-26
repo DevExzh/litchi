@@ -7,7 +7,7 @@ use super::{
 use crate::error::Error;
 use crate::format::workbook::pivot;
 use litchi_sheet::pivot::{
-    Report,
+    PivotValueFunction, Report,
     read::{LabelBudget, Reports},
 };
 use std::sync::Arc;
@@ -36,7 +36,7 @@ impl View {
                 ),
             ));
         }
-        if self.report.settings.layout.is_none() || self.report.table.location_ref.is_empty() {
+        if self.report.settings.name.is_none() || self.report.table.location_ref.is_empty() {
             return Err(Error::new(
                 crate::Code::UnsupportedCapability,
                 format!(
@@ -67,12 +67,22 @@ impl View {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
         let table = &self.report.table;
         Some(match index {
-            0 if table.name.is_empty() && self.report.settings.layout.is_none() => return None,
+            0 if table.name.is_empty() && self.report.settings.name.is_none() => return None,
+            // A readable BIFF style always supplies every flag. Custom is
+            // the report model's fallback for an unknown SXDI code.
+            1..=6 if self.report.settings.style.show_last_column.is_none() => return None,
             15 | 16 if table.location_ref.is_empty() => return None,
+            21 if table
+                .data_fields
+                .iter()
+                .any(|d| d.function == PivotValueFunction::Custom) =>
+            {
+                return None;
+            },
             32 => int(table.cache_id - 1),
             33 => int(self.cache?.0),
             34 => Value::Bool(self.cache?.1),
-            35 if self.report.settings.layout.is_some() => {
+            35 if self.report.settings.name.is_some() => {
                 Value::List((&table.field_names[..]).into())
             },
             36 => text(table.source_sheet.as_deref()?),

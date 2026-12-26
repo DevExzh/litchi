@@ -170,13 +170,14 @@ impl PivotTable {
             .filter(|n| !n.is_empty())
             .cloned();
         s.layout = Some(Layout::Classic);
-        // In the absence of an SXDTblStyle record Excel enables the last column.
-        s.style.show_last_column = Some(true);
+        // Only an absent record gets Excel's legacy defaults. Do not
+        // guess the flags of a style or a layout that failed to decode.
+        let mut style = None;
         for e in &self.additional_extensions {
             match (e.class, e.kind) {
                 (0, 0x19) => {
-                    if let Some(&flags) = e.payload.first() {
-                        s.layout = Some(if flags & 16 == 0 {
+                    s.layout = e.payload.first_chunk::<4>().map(|&[flags, ..]| {
+                        if flags & 16 == 0 {
                             Layout::Classic
                         } else if flags & 1 != 0 {
                             Layout::Compact
@@ -184,14 +185,19 @@ impl PivotTable {
                             Layout::Outline
                         } else {
                             Layout::Tabular
-                        });
-                    }
+                        }
+                    });
                 },
-                (0, 0x1e) => {
-                    s.style = PivotAdditionalExtension::table_style(&e.payload).unwrap_or_default()
-                },
+                (0, 0x1e) => style = Some(&e.payload),
                 _ => {},
             }
+        }
+        if let Some(payload) = style {
+            if let Some(style) = PivotAdditionalExtension::table_style(payload) {
+                s.style = style;
+            }
+        } else {
+            s.style.show_last_column = Some(true);
         }
         r.refresh_on_load = Some(cache.flags() & 4 != 0);
         r.data_caption.clone_from(&v.data_field_name);

@@ -166,7 +166,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
     let t = &r.table;
     let s = &r.settings;
     // A binding without details must not imply default settings or empty axes.
-    if s.layout.is_none() && !matches!(index, 0 | 14..=16) {
+    if s.layout.is_none() && s.name.is_none() && !matches!(index, 0 | 14..=16) {
         return None;
     }
     let style = &s.style;

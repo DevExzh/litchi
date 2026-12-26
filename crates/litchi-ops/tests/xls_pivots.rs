@@ -238,3 +238,6 @@ fn pivot_filter_and_measure_order_uses_the_cache_of_the_external_report() {
     );
     assert!(matched.next().is_none());
 }
+
+#[path = "xls_pivots/damage.rs"]
+mod damage;
