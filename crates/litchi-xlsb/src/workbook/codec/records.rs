@@ -471,8 +471,18 @@ impl Workbook {
         mut details: Option<&mut crate::workbook::pivots::Details>,
     ) -> Result<View> {
         let mut view: Option<View> = None;
+        let mut extension_depth = 0usize;
         for record in Records::new(data, raw_limits) {
             let record = record?;
+            // Only known extension records contribute inside future-record
+            // and alternate-content groups. This also protects the binding.
+            match record.kind() {
+                kind::FRT_BEGIN | kind::AC_BEGIN => extension_depth += 1,
+                kind::FRT_END | kind::AC_END => extension_depth = extension_depth.saturating_sub(1),
+                kind::SXVD14 => {},
+                _ if extension_depth != 0 => continue,
+                _ => {},
+            }
             if let Some(report) = details.as_deref_mut() {
                 report.observe(record, raw_limits);
             }

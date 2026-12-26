@@ -66,6 +66,7 @@ struct Field {
 pub(super) struct Details {
     report: Report,
     incomplete: bool,
+    in_field: bool,
     fields: Vec<Field>,
     rows: Vec<u32>,
     columns: Vec<u32>,
@@ -237,7 +238,9 @@ impl Details {
                     .read_nullable_wide_string()?
                     .filter(|name| !name.is_empty());
             },
+            kind::END_SXVD => self.in_field = false,
             kind::BEGIN_SXVD => {
+                self.in_field = true;
                 let b = c.read_bytes(20)?;
                 let axis = b[0] & 3 != 0;
                 r.axis_as_data_field |= axis && b[0] & 8 != 0;
@@ -261,12 +264,12 @@ impl Details {
                     sort,
                 });
             },
-            kind::BEGIN_SXVI => {
+            kind::BEGIN_SXVI if self.in_field => {
                 if let Some(field) = self.fields.last_mut() {
                     field.collapsed |= c.read_bytes(2)?[1] & 2 != 0;
                 }
             },
-            kind::SXVD14 => {
+            kind::SXVD14 if self.in_field => {
                 if self.fields.last().is_some_and(|f| f.axis) {
                     c.skip(4)?;
                     r.repeat_labels |= c.read_bool32()?;
@@ -318,6 +321,56 @@ impl Details {
 mod tests {
     use super::*;
     use crate::raw::Encoder;
+
+    #[test]
+    fn extensions_cannot_override_the_view_or_cache() {
+        let mut out = Encoder::new(Vec::new(), Limits::DEFAULT);
+        let mut view = vec![0; 32];
+        Encoder::new(&mut view, Limits::DEFAULT)
+            .write_wide_string("Sales")
+            .unwrap();
+        out.write_record(kind::BEGIN_SX_VIEW, &view).unwrap();
+        let mut field = [0; 20];
+        field[0] = 1;
+        out.write_record(kind::BEGIN_SXVD, &field).unwrap();
+        out.write_record(kind::TABLE_STYLE_CLIENT, &[0x30, 0, 1, 0, 0, 0, b'A', 0])
+            .unwrap();
+        out.write_record(kind::FRT_BEGIN, &[0; 4]).unwrap();
+        out.write_record(kind::SXVD14, &[0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+            .unwrap();
+        out.write_record(kind::AC_BEGIN, &[0; 6]).unwrap();
+        out.write_record(kind::TABLE_STYLE_CLIENT, &[0, 0, 1, 0, 0, 0, b'B', 0])
+            .unwrap();
+        out.write_record(kind::AC_END, &[]).unwrap();
+        out.write_record(kind::BEGIN_SX_LOCATION, &[0; 36]).unwrap();
+        out.write_record(kind::FRT_END, &[]).unwrap();
+        out.write_record(kind::END_SXVD, &[]).unwrap();
+        out.write_record(kind::END_SX_VIEW, &[]).unwrap();
+
+        let mut cache = Encoder::new(Vec::new(), Limits::DEFAULT);
+        cache
+            .write_record(kind::BEGIN_PIVOT_CACHE_DEF, &[0; 4])
+            .unwrap();
+        cache.write_record(kind::AC_BEGIN, &[0; 6]).unwrap();
+        cache.write_record(kind::BEGIN_PCD_FIELD, &[0; 24]).unwrap();
+        cache.write_record(kind::AC_END, &[]).unwrap();
+        let mut heading = vec![0; 20];
+        Encoder::new(&mut heading, Limits::DEFAULT)
+            .write_wide_string("Date")
+            .unwrap();
+        cache.write_record(kind::BEGIN_PCD_FIELD, &heading).unwrap();
+        let report = read(
+            &out.finish(),
+            Some(&cache.finish()),
+            "Report",
+            Limits::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(report.settings.style.name.as_deref(), Some("A"));
+        assert!(report.repeat_labels);
+        assert!(report.table.location_ref.is_empty());
+        assert_eq!(report.table.field_names, ["Date"]);
+    }
 
     #[test]
     fn malformed_field_keeps_the_original_binding() {

@@ -329,6 +329,9 @@ pub(crate) fn headings(
     while let Some(record) = walker.next()? {
         let mut c = Cursor::new(record.payload(), "PivotCache headings", limits);
         match record.kind() {
+            rt::AC_BEGIN | rt::FRT_BEGIN => {
+                walker.skip_unhandled(record.kind(), "PivotCache headings")?;
+            },
             rt::BEGIN_PIVOT_CACHE_DEF => {
                 refresh = Some(c.read_bytes(4)?[3] & DEF_REFRESH_ON_LOAD != 0)
             },
