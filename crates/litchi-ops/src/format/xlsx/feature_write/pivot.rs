@@ -242,7 +242,7 @@ pub(crate) fn value(r: &Report, index: usize) -> Option<Value<'_>> {
                 }
             })
         },
-        36 => Value::Text(
+        36 if r.uniform_sort() => Value::Text(
             ORDERS
                 .iter()
                 .find(|(_, o)| *o == r.selection.order.unwrap_or_default())?

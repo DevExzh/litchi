@@ -116,9 +116,11 @@ fn candidate(xml: &[u8]) -> bool {
         b"mergeItem='1",
         b"mergeItem='true",
     ];
-    MARKERS
-        .iter()
-        .any(|needle| memchr::memmem::find(xml, needle).is_some())
+    xml.len() <= 1024 * 1024
+        && MARKERS
+            .iter()
+            .any(|needle| memchr::memmem::find(xml, needle).is_some())
+        && crate::pivot::edit::replayable(xml)
 }
 
 pub(crate) fn eager(package: &OpcPackage, sheet: &PackURI, name: &str) -> Result<Vec<Report>> {
@@ -442,6 +444,24 @@ fn cache_metadata(xml: &[u8]) -> Result<Cache> {
 }
 
 impl Report {
+    /// Whether one sort direction and scope describe the entire report.
+    pub fn uniform_sort(&self) -> bool {
+        let Some((name, direction)) = self.sorted_fields.first() else {
+            return true;
+        };
+        if self.selection.order.is_some_and(Order::by_value) {
+            self.sorted_fields.len() == 1
+                && self
+                    .table
+                    .row_fields
+                    .first()
+                    .is_some_and(|row| row.field_name == *name)
+        } else {
+            self.sorted_fields.len() == self.table.row_fields.len() + self.table.column_fields.len()
+                && self.sorted_fields.iter().all(|(_, sort)| sort == direction)
+        }
+    }
+
     fn inspect(&mut self, xml: &[u8], row: Option<u32>, outer: Option<u32>) -> Result<()> {
         use super::super::SortType;
         let s = &mut self.settings;

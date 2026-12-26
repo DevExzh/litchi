@@ -361,3 +361,45 @@ fn dump_counts_report_sheets_before_opening_candidates() {
             .any(|item| item.kind.as_deref() == Some("pivottable"))
     );
 }
+
+#[test]
+fn a_stale_or_styled_report_keeps_its_saved_cells() {
+    let file = add(r#""topN":"3""#);
+    for edited in [
+        file.set("/Sheet1/D3", props! {Key::wire("value")=>400})
+            .unwrap(),
+        file.set("/Report/E6", props! {Key::wire("bold")=>true})
+            .unwrap(),
+        set(&set(&file, r#""sort":"desc""#), r#""sort":"none""#),
+    ] {
+        let dump = edited.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.message().contains("pivot tables"))
+        );
+        let replay = litchi_ops::create(FileFormat::Xlsx)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap()
+            .into_file();
+        assert_eq!(cells(&edited, "B4:E9"), cells(&replay, "B4:E9"));
+    }
+}
+
+#[test]
+fn a_partial_sort_in_an_excel_report_keeps_the_cells() {
+    let file = fixture("ooxml/xlsx/Pivot1_Row.xlsx");
+    let dump = file.dump().unwrap();
+    assert!(
+        !dump
+            .items()
+            .iter()
+            .any(|item| item.kind.as_deref() == Some("pivottable"))
+    );
+    assert!(
+        dump.warnings()
+            .iter()
+            .any(|w| w.message().contains("pivot tables"))
+    );
+}

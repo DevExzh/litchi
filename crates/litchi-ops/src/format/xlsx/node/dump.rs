@@ -19,6 +19,7 @@ impl super::Node<'_> {
         litchi_xlsx::Rect,
         Option<litchi_xlsx::Rect>,
         crate::Props<'static>,
+        Vec<litchi_xlsx::pivot::PivotDataField>,
     )> {
         use super::super::feature_write::pivot;
         use super::{Item, SheetHandle};
@@ -32,10 +33,11 @@ impl super::Node<'_> {
             SheetHandle::Source { sheet } => sheet.replay_pivot(),
             SheetHandle::Eager { sheet, .. } => sheet.replay_pivot(),
         }
-        .ok()?;
-        let r = report.as_ref()?;
+        .ok()??;
+        let r = &report;
         let t = &r.table;
-        if r.custom_items
+        if !r.uniform_sort()
+            || r.custom_items
             || r.data_on_rows
             || !r.collapsed_fields.is_empty()
             || !r.displays_known
@@ -87,7 +89,64 @@ impl super::Node<'_> {
                 .ok()?,
             )
         };
-        Some((area, pages, props))
+        Some((area, pages, props, report.table.data_fields))
+    }
+
+    /// Compare the complete sparse result, including absent intersections.
+    /// Treat an explicit cell format as a reason to keep the saved grid.
+    pub(crate) fn same_pivot_output(
+        &self,
+        other: &Self,
+        area: litchi_xlsx::Rect,
+        pages: Option<litchi_xlsx::Rect>,
+        fields: &[litchi_xlsx::pivot::PivotDataField],
+    ) -> Option<()> {
+        use super::{Item, SheetHandle};
+        let (Item::Sheet(a), Item::Sheet(b)) = (self.item(), other.item()) else {
+            return None;
+        };
+        let table = match &b.handle {
+            SheetHandle::Source { sheet } => sheet.pivot_reports(),
+            SheetHandle::Eager { sheet, .. } => sheet.pivot_reports(),
+        }
+        .ok()?
+        .pop()?
+        .table;
+        if table.location_ref != area.a1()
+            || !table
+                .data_fields
+                .iter()
+                .map(|f| &f.display_name)
+                .eq(fields.iter().map(|f| &f.display_name))
+        {
+            return None;
+        }
+        let a = a.grid().ok()?;
+        let b = b.grid().ok()?;
+        for range in [Some(area), pages].into_iter().flatten() {
+            let mut actual = b.cells(range).ok()?;
+            for (at, cell) in a.cells(range).ok()? {
+                if actual.next() != Some((at, cell))
+                    || a.format(at).ok()?.is_some()
+                    || b.format(at).ok()?.is_some()
+                {
+                    return None;
+                }
+            }
+            if actual.next().is_some() {
+                return None;
+            }
+        }
+        let inside = |m: &litchi_xlsx::Rect| area.contains(m.start());
+        if !a
+            .merges()
+            .ok()?
+            .filter(inside)
+            .eq(b.merges().ok()?.filter(inside))
+        {
+            return None;
+        }
+        Some(())
     }
 
     pub(crate) fn dump_omissions(&self) -> (bool, bool) {

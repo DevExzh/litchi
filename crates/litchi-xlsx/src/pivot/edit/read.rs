@@ -80,6 +80,33 @@ static KNOWN: &[(&str, &str)] = &[
     ),
 ];
 
+// A fresh report does not inherit workbook-specific captions and formats.
+// Use the same element and item checks as a structural edit.
+pub(in crate::pivot) fn replayable(xml: &[u8]) -> bool {
+    let Ok(root) = Element::parse(xml) else {
+        return false;
+    };
+    lost(&root).is_none()
+        && !root.flag("fieldPrintTitles", false)
+        && root.attr("indent").is_none_or(|n| n == "0")
+        && ![
+            "rowHeaderCaption",
+            "colHeaderCaption",
+            "missingCaption",
+            "errorCaption",
+        ]
+        .iter()
+        .any(|name| root.attr(name).is_some())
+        && root
+            .list("pivotFields")
+            .iter()
+            .all(|f| f.attr("name").is_none() && !f.flag("showAll", true))
+        && root
+            .list("dataFields")
+            .iter()
+            .all(|f| f.attr("numFmtId").is_none())
+}
+
 /// The first thing in an element that a rewritten report would lose.
 fn lost(element: &Element) -> Option<String> {
     let (_, known) = KNOWN.iter().find(|(name, _)| **name == *element.name)?;
@@ -329,11 +356,6 @@ impl Existing {
             }
         }
         let by_value = report.selection.order.is_some_and(|order| order.by_value());
-        let expected = if by_value {
-            1
-        } else {
-            table.row_fields.len() + table.column_fields.len()
-        };
         let first = table.row_fields.first().map(|row| &row.field_name);
         for (name, field) in table.field_names.iter().zip(fields) {
             if field.flag("measureFilter", false)
@@ -352,13 +374,7 @@ impl Existing {
                 return Err(unavailable("sortType"));
             }
         }
-        if report.selection.order.is_some()
-            && (report.sorted_fields.len() != expected
-                || report
-                    .sorted_fields
-                    .iter()
-                    .any(|(_, direction)| *direction != report.sorted_fields[0].1))
-        {
+        if !report.uniform_sort() {
             return Err(unavailable("mixed sortType settings"));
         }
         let layout = layout_of(root, report.settings.layout);

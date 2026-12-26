@@ -50,9 +50,10 @@ impl Pivots {
         let mut plans = Vec::new();
         for index in self.sheets {
             if let Ok(sheet) = file.get(&format!("/sheet[{index}]"))
-                && let Some((area, pages, props)) = sheet.as_xlsx().and_then(|n| n.dump_pivot())
+                && let Some((area, pages, props, fields)) =
+                    sheet.as_xlsx().and_then(|n| n.dump_pivot())
             {
-                plans.push((index, area, pages, props));
+                plans.push((index, area, pages, props, fields));
             } else {
                 skipped(out, index);
             }
@@ -68,7 +69,8 @@ impl Pivots {
                     .and_then(|p| p.strip_prefix("/sheet["))
                     .and_then(|p| p.split_once("]/"))
                     && let Ok(index) = sheet.parse::<usize>()
-                    && let Some((_, area, pages, _)) = plans.iter().find(|(i, _, _, _)| *i == index)
+                    && let Some((_, area, pages, _, _)) =
+                        plans.iter().find(|(i, _, _, _, _)| *i == index)
                     && Address::from_a1(cell)
                         .is_ok_and(|at| area.contains(at) || pages.is_some_and(|p| p.contains(at)))
                 {
@@ -76,22 +78,31 @@ impl Pivots {
                 }
                 out.items.push(item.clone());
             }
-            for (index, _, _, props) in &plans {
+            for (index, _, _, props, _) in &plans {
                 out.add(
                     &format!("/sheet[{index}]"),
                     ElementKind::PivotTable,
                     props.clone(),
                 );
             }
-            if crate::create(FileFormat::Xlsx)
-                .and_then(|f| f.batch(&out.items, BatchMode::Atomic))
-                .is_ok()
+            if let Ok(replay) =
+                crate::create(FileFormat::Xlsx).and_then(|f| f.batch(&out.items, BatchMode::Atomic))
+                && plans
+                    .iter()
+                    .try_for_each(|(index, area, pages, _, fields)| {
+                        let path = format!("/sheet[{index}]");
+                        let a = file.get(&path).ok()?;
+                        let b = replay.file().get(&path).ok()?;
+                        a.as_xlsx()?
+                            .same_pivot_output(b.as_xlsx()?, *area, *pages, fields)
+                    })
+                    .is_some()
             {
                 return;
             }
             out.items = original;
         }
-        for (index, _, _, _) in plans {
+        for (index, _, _, _, _) in plans {
             skipped(out, index);
         }
     }

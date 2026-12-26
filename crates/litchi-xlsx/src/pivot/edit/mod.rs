@@ -1,6 +1,7 @@
 //! Change and remove the PivotTables of a worksheet with their saved results.
 
 mod read;
+pub(super) use read::replayable;
 mod rebuild;
 mod remove;
 mod tree;

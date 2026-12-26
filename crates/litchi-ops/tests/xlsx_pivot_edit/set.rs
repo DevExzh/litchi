@@ -690,3 +690,18 @@ fn caption_delimiters_in_field_names_are_unsupported() {
         (Code::UnsupportedProperty, Some("LABELFilter"))
     );
 }
+
+#[test]
+fn a_partial_field_sort_has_no_table_wide_direction() {
+    let file = changed(
+        &pivot(),
+        "/xl/pivotTables/pivotTable1.xml",
+        r#"axis="axisRow""#,
+        r#"axis="axisRow" sortType="descending""#,
+    );
+    assert_eq!(prop(&file, PATH, "sort"), None);
+    assert_eq!(
+        prop(&file, PATH, "sortByField").as_deref(),
+        Some("Region:desc")
+    );
+}
