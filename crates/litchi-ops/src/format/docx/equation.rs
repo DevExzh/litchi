@@ -685,6 +685,12 @@ impl Target {
     }
 }
 
+/// Order `targets` from the end, each once.
+fn last_first(targets: &mut Vec<Target>) {
+    targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
+    targets.dedup_by(|left, right| left.key() == right.key());
+}
+
 impl Docx {
     /// `add` of an equation under a paragraph (inline) or a block container
     /// (display).
@@ -1019,8 +1025,7 @@ impl Docx {
         }
         if let Some(mode) = request.mode {
             // From the end, so that no change moves another place.
-            targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
-            targets.dedup_by(|left, right| left.key() == right.key());
+            last_first(&mut targets);
             for target in &targets {
                 let index = match (mode, target.which) {
                     (Mode::Display, Which::Inline(index))
@@ -1046,8 +1051,7 @@ impl Docx {
             targets.push(Target::of(self, node)?);
         }
         // Later equations first, so no removal shifts another.
-        targets.sort_by_key(|target| std::cmp::Reverse(target.key()));
-        targets.dedup_by(|left, right| left.key() == right.key());
+        last_first(&mut targets);
         let objects = targets
             .iter()
             .any(|target| matches!(target.which, Which::Object(_)));

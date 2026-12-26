@@ -1,0 +1,424 @@
+#![cfg(feature = "docx")]
+//! Embedded objects of DOCX paragraphs: a file added, changed and removed
+//! with the parts that hold it.
+
+use std::io::{Cursor, Read as _};
+
+use base64::Engine as _;
+use litchi_ops::{Code, File, Key, NewNode, Props};
+
+const SHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const OBJECT: &str = "application/vnd.openxmlformats-officedocument.oleObject";
+/// What stands for a workbook: a package is stored as it is.
+const WORKBOOK: &[u8] = b"PK\x03\x04 the bytes of a workbook";
+const COMPOUND: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1 the bytes of a compound file";
+
+/// A document whose edits replace it.
+struct Document(File);
+
+impl Document {
+    fn add(&mut self, parent: &str, node: NewNode<'_>) -> litchi_ops::Result<String> {
+        let added = self.0.add(parent, node)?;
+        let path = added.path.to_string();
+        self.0 = added.into_file();
+        Ok(path)
+    }
+
+    fn set(&mut self, path: &str, pairs: &[(&'static str, &str)]) -> litchi_ops::Result<()> {
+        self.0 = self.0.set(path, props(pairs))?;
+        Ok(())
+    }
+
+    fn remove(&mut self, path: &str) {
+        self.0 = self.0.remove(path).unwrap();
+    }
+
+    fn reopen(&self) -> Self {
+        Self(litchi_ops::open_bytes(self.0.to_bytes().unwrap()).unwrap())
+    }
+
+    fn objects(&self) -> usize {
+        self.0.query("ole").unwrap().count()
+    }
+}
+
+fn blank() -> Document {
+    let mut file = Document(litchi_ops::create(litchi_core::FileFormat::Docx).unwrap());
+    file.add("/body", element("p", &[("text", "Before ")]))
+        .unwrap();
+    file
+}
+
+fn data(media_type: &str, bytes: &[u8]) -> String {
+    let text = base64::engine::general_purpose::STANDARD.encode(bytes);
+    format!("data:{media_type};base64,{text}")
+}
+
+fn props(pairs: &[(&'static str, &str)]) -> Props<'static> {
+    pairs.iter().fold(Props::new(), |props, (key, value)| {
+        props.with(Key::wire(*key), (*value).to_owned())
+    })
+}
+
+fn element(kind: &'static str, pairs: &[(&'static str, &str)]) -> NewNode<'static> {
+    NewNode::wire(kind).with_props(props(pairs)).unwrap()
+}
+
+fn object(pairs: &[(&'static str, &str)]) -> NewNode<'static> {
+    element("ole", pairs)
+}
+
+fn property(file: &Document, path: &str, key: &str) -> Option<String> {
+    let node = file.0.get(path).unwrap();
+    let view = node.view();
+    let mut format = view.format().unwrap();
+    format
+        .find(|property| property.key() == key)
+        .map(|property| property.to_string())
+}
+
+fn parts(file: &Document) -> Vec<(String, Vec<u8>)> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(file.0.to_bytes().unwrap())).unwrap();
+    (0..archive.len())
+        .map(|index| {
+            let mut entry = archive.by_index(index).unwrap();
+            let name = entry.name().unwrap().into_owned();
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            (name, bytes)
+        })
+        .collect()
+}
+
+fn part(file: &Document, name: &str) -> String {
+    let found = parts(file).into_iter().find(|(part, _)| part == name);
+    String::from_utf8(found.unwrap().1).unwrap()
+}
+
+fn embedded(file: &Document) -> Vec<String> {
+    let mut names: Vec<String> = parts(file)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| name.contains("/embeddings/") || name.contains("/media/"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_workbook_is_added_to_the_body_and_reads_back() {
+    let mut file = blank();
+    let source = data(SHEET, WORKBOOK);
+    let path = file
+        .add(
+            "/body",
+            object(&[("src", &source), ("width", "5cm"), ("height", "2cm")]),
+        )
+        .unwrap();
+    assert_eq!(path, "/body/p[2]/ole[1]");
+    let expected = [
+        ("objectType", "ole"),
+        ("display", "icon"),
+        ("progId", "Excel.Sheet.12"),
+        ("contentType", SHEET),
+        ("fileSize", "28"),
+        ("width", "5cm"),
+        ("height", "2cm"),
+    ];
+    for file in [&file, &file.reopen()] {
+        for (key, value) in expected {
+            assert_eq!(property(file, &path, key).as_deref(), Some(value), "{key}");
+        }
+        assert!(property(file, &path, "relId").is_some());
+        assert_eq!(property(file, &path, "src"), None);
+        assert_eq!(file.objects(), 1);
+    }
+    assert_eq!(
+        embedded(&file),
+        [
+            "word/embeddings/Microsoft_Excel_Worksheet.xlsx",
+            "word/media/image1.png"
+        ]
+    );
+    let stored = parts(&file)
+        .into_iter()
+        .find(|(name, _)| name.ends_with("Worksheet.xlsx"))
+        .unwrap();
+    assert_eq!(stored.1, WORKBOOK);
+}
+
+#[test]
+fn an_object_goes_beside_the_runs_of_a_paragraph() {
+    let mut file = blank();
+    file.add(
+        "/body/p[1]",
+        object(&[("src", &data("application/msword", COMPOUND))]).at(litchi_ops::Placement::Start),
+    )
+    .unwrap();
+    let path = "/body/p[1]/ole[1]";
+    assert_eq!(
+        property(&file, path, "progId").as_deref(),
+        Some("Word.Document.8")
+    );
+    let xml = part(&file, "word/document.xml");
+    assert!(xml.find("OLEObject").unwrap() < xml.find("Before").unwrap());
+    let relationships = part(&file, "word/_rels/document.xml.rels");
+    assert!(relationships.contains("relationships/oleObject\""));
+    assert!(relationships.contains("Microsoft_Word_97-2003_Document.doc\""));
+}
+
+/// Word opens a file of another kind from a compound file with its name.
+#[test]
+fn another_file_is_packaged_with_its_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let source = folder.path().join("Zahlen für März.txt");
+    std::fs::write(&source, "one\ntwo\n").unwrap();
+    let mut file = blank();
+    let path = file
+        .add("/body", object(&[("path", source.to_str().unwrap())]))
+        .unwrap();
+    assert_eq!(property(&file, &path, "progId").as_deref(), Some("Package"));
+    assert_eq!(
+        property(&file, &path, "contentType").as_deref(),
+        Some(OBJECT)
+    );
+    let bytes = parts(&file)
+        .into_iter()
+        .find(|(name, _)| name == "word/embeddings/oleObject1.bin")
+        .unwrap()
+        .1;
+    let mut compound =
+        litchi_cfb::OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
+            .unwrap();
+    let stream = compound.open_stream(&["\u{1}Ole10Native"]).unwrap();
+    assert_eq!(
+        u32::from_le_bytes(stream[..4].try_into().unwrap()) as usize,
+        stream.len() - 4
+    );
+    assert!(stream[6..].starts_with(b"Zahlen f_r M_rz.txt\0"));
+    assert!(
+        stream
+            .windows(12)
+            .any(|window| window == b"\x08\0\0\0one\ntwo\n")
+    );
+    let wide: Vec<u8> = "Zahlen für März.txt"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert!(stream.ends_with(&wide));
+}
+
+#[test]
+fn the_size_the_program_and_the_file_change() {
+    let mut file = blank();
+    let source = data(SHEET, WORKBOOK);
+    let path = file.add("/body", object(&[("src", &source)])).unwrap();
+    let before = file.0.to_bytes().unwrap();
+    // What `get` reports changes nothing, and neither does the same file.
+    let shown = [
+        ("width", property(&file, &path, "width").unwrap()),
+        ("height", property(&file, &path, "height").unwrap()),
+        ("progId", property(&file, &path, "progId").unwrap()),
+        ("src", source),
+    ];
+    for (key, value) in &shown {
+        file.set(&path, &[(key, value)]).unwrap();
+        assert_eq!(file.0.to_bytes().unwrap(), before, "{key}");
+    }
+    file.set(&path, &[("width", "4cm")]).unwrap();
+    assert_eq!(property(&file, &path, "width").as_deref(), Some("4cm"));
+    assert_eq!(property(&file, &path, "height"), Some(shown[1].1.clone()));
+    file.set(&path, &[("progId", "Excel.Sheet.8")]).unwrap();
+    assert_eq!(
+        property(&file, &path, "progId").as_deref(),
+        Some("Excel.Sheet.8")
+    );
+    // A new file brings its program, its type and its name, and the old one
+    // goes.
+    let document = data(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        b"PK\x03\x04 a document",
+    );
+    file.set(&path, &[("src", &document)]).unwrap();
+    assert_eq!(
+        property(&file, &path, "progId").as_deref(),
+        Some("Word.Document.12")
+    );
+    assert_eq!(
+        embedded(&file),
+        [
+            "word/embeddings/Microsoft_Word_Document.docx",
+            "word/media/image1.png"
+        ]
+    );
+    assert!(!part(&file, "word/_rels/document.xml.rels").contains("Worksheet"));
+    // The embedded document is no part of this one's text.
+    file.add("/body", object(&[("src", &document)])).unwrap();
+    assert_eq!(file.objects(), 2);
+    let _ = file.reopen();
+}
+
+#[test]
+fn a_removed_object_leaves_no_part() {
+    let mut file = blank();
+    let empty = parts(&file);
+    let source = data(SHEET, WORKBOOK);
+    for _ in 0..3 {
+        file.add("/body/p[1]", object(&[("src", &source)])).unwrap();
+    }
+    assert_eq!(embedded(&file).len(), 6);
+    file.remove("/body/p[1]/ole[2]");
+    assert_eq!(embedded(&file).len(), 4);
+    assert_eq!(file.objects(), 2);
+    let saved = file.reopen();
+    for mut file in [file, saved] {
+        file.remove("/body/p[1]/ole[2]");
+        file.remove("/body/p[1]/ole[1]");
+        assert!(embedded(&file).is_empty());
+        let text = |parts: &[(String, Vec<u8>)], name: &str| {
+            parts
+                .iter()
+                .find(|(part, _)| part == name)
+                .unwrap()
+                .1
+                .clone()
+        };
+        let left = parts(&file);
+        for name in ["word/document.xml", "word/_rels/document.xml.rels"] {
+            assert_eq!(text(&left, name), text(&empty, name), "{name}");
+        }
+    }
+}
+
+/// An object of a header is related from the header's part.
+#[test]
+fn an_object_of_a_header_has_the_parts_of_the_header() {
+    let mut file = blank();
+    file.add("/", element("header", &[("text", "Top")]))
+        .unwrap();
+    let source = data(SHEET, WORKBOOK);
+    let path = file
+        .add("/header[1]/p[1]", object(&[("src", &source)]))
+        .unwrap();
+    assert_eq!(path, "/header[1]/p[1]/ole[1]");
+    assert_eq!(
+        property(&file, &path, "contentType").as_deref(),
+        Some(SHEET)
+    );
+    let relationships = |file: &Document| {
+        parts(file)
+            .into_iter()
+            .find(|(name, _)| name.starts_with("word/_rels/header"))
+            .map(|(_, bytes)| String::from_utf8(bytes).unwrap())
+    };
+    assert!(relationships(&file).unwrap().contains("Worksheet.xlsx"));
+    assert!(!part(&file, "word/_rels/document.xml.rels").contains("Worksheet"));
+    file.set(&path, &[("height", "3cm")]).unwrap();
+    assert_eq!(property(&file, &path, "height").as_deref(), Some("3cm"));
+    file.remove(&path);
+    assert!(embedded(&file).is_empty());
+}
+
+#[test]
+fn the_caller_can_say_what_the_file_is() {
+    let mut file = blank();
+    let source = data("application/octet-stream", COMPOUND);
+    let path = file
+        .add(
+            "/body",
+            object(&[
+                ("src", &source),
+                ("oleKind", "object"),
+                ("contentType", "application/vnd.ms-excel"),
+                ("embedExt", "xls"),
+                ("progId", "Excel.Sheet.8"),
+            ]),
+        )
+        .unwrap();
+    assert_eq!(
+        property(&file, &path, "contentType").as_deref(),
+        Some("application/vnd.ms-excel")
+    );
+    assert!(embedded(&file)[0].ends_with(".xls"));
+    let stored = parts(&file)
+        .into_iter()
+        .find(|(name, _)| name.ends_with(".xls"))
+        .unwrap();
+    assert_eq!(stored.1, COMPOUND);
+}
+
+#[test]
+fn values_that_make_no_object_are_refused_by_name() {
+    let source = data(SHEET, WORKBOOK);
+    let text = data(SHEET, b"not a workbook");
+    let cases: [(&[(&str, &str)], Code, &str); 10] = [
+        (
+            &[("progId", "Excel.Sheet.12")],
+            Code::MissingProperty,
+            "src",
+        ),
+        (&[("src", &text)], Code::InvalidValue, "src"),
+        (&[("src", "data:;base64,")], Code::InvalidValue, "src"),
+        (
+            &[("src", &source), ("progId", "1 2")],
+            Code::InvalidValue,
+            "progId",
+        ),
+        (
+            &[("src", &source), ("embedExt", "../x")],
+            Code::InvalidValue,
+            "embedExt",
+        ),
+        (
+            &[("src", &source), ("contentType", "sheet")],
+            Code::InvalidValue,
+            "contentType",
+        ),
+        (
+            &[("src", &source), ("oleKind", "link")],
+            Code::InvalidValue,
+            "oleKind",
+        ),
+        (
+            &[("src", &source), ("preview", &text)],
+            Code::InvalidValue,
+            "preview",
+        ),
+        (
+            &[("src", &source), ("width", "0")],
+            Code::InvalidValue,
+            "width",
+        ),
+        (
+            &[("src", &source), ("display", "content")],
+            Code::UnsupportedProperty,
+            "display",
+        ),
+    ];
+    let mut file = blank();
+    let before = file.0.to_bytes().unwrap();
+    for (pairs, code, key) in cases {
+        let error = file.add("/body", object(pairs)).unwrap_err();
+        assert_eq!(error.code(), code, "{key}: {error}");
+        assert_eq!(
+            error.property().map(|name| name.to_string()).as_deref(),
+            Some(key)
+        );
+        assert_eq!(file.0.to_bytes().unwrap(), before);
+    }
+    for (first, second) in [("src", "path"), ("path", "src")] {
+        let error = file
+            .add("/body", object(&[(first, &source), (second, &text)]))
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(
+            error.property().map(|name| name.to_string()).as_deref(),
+            Some(second)
+        );
+    }
+    let path = file.add("/body", object(&[("src", &source)])).unwrap();
+    for key in ["preview", "contentType", "embedExt", "oleKind"] {
+        let error = file.set(&path, &[(key, "object")]).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedProperty, "{key}");
+    }
+}

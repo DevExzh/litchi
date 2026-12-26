@@ -11791,11 +11791,11 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -11817,8 +11817,8 @@
         },
         "progId": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "relId": {
@@ -11826,6 +11826,69 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "contentType": {
+          "type": "string",
+          "add": true,
+          "set": false,
+          "get": true
+        },
+        "fileSize": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": true,
+          "get": false
+        },
+        "preview": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "embedExt": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "add": true,
+          "set": false,
+          "get": false
+        },
+        "oleKind": {
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ],
+          "add": true,
+          "set": false,
+          "get": false
         }
       },
       "predicates": {

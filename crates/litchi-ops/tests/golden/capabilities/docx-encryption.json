@@ -1710,8 +1710,8 @@
         "font.latin": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.ascii": {
           "type": "string",
@@ -1728,8 +1728,8 @@
         "font.ea": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.asciiTheme": {
           "type": "enum",
@@ -1744,8 +1744,8 @@
             "minorHAnsi"
           ],
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.hAnsiTheme": {
           "type": "enum",
@@ -1760,8 +1760,8 @@
             "minorHAnsi"
           ],
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.eaTheme": {
           "type": "enum",
@@ -1776,8 +1776,8 @@
             "minorHAnsi"
           ],
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.csTheme": {
           "type": "enum",
@@ -1792,8 +1792,8 @@
             "minorHAnsi"
           ],
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "font.hint": {
           "type": "enum",
@@ -1845,26 +1845,26 @@
         "font.cs": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "size.cs": {
           "type": "font-size",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "bold.cs": {
           "type": "bool",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "italic.cs": {
           "type": "bool",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "color": {
           "type": "color",
@@ -1901,8 +1901,8 @@
         "underline.color": {
           "type": "color",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         },
         "strike": {
           "type": "bool",
@@ -2046,8 +2046,8 @@
         "rStyle": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -3644,7 +3644,7 @@
             "inline"
           ],
           "add": true,
-          "set": false,
+          "set": true,
           "get": true
         },
         "latex": {
@@ -3676,6 +3676,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "formula": {
+          "get": false,
+          "set": true,
+          "add": true,
+          "type": "string"
         }
       },
       "predicates": {
@@ -9655,11 +9661,11 @@
         "oleobject"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "positional": [
@@ -9681,8 +9687,8 @@
         },
         "progId": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "relId": {
@@ -9690,6 +9696,58 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "width": {
+          "get": true,
+          "set": true,
+          "add": true,
+          "type": "length"
+        },
+        "height": {
+          "get": true,
+          "set": true,
+          "add": true,
+          "type": "length"
+        },
+        "src": {
+          "get": false,
+          "set": true,
+          "add": true,
+          "type": "string"
+        },
+        "contentType": {
+          "get": true,
+          "set": false,
+          "add": true,
+          "type": "string"
+        },
+        "embedExt": {
+          "get": false,
+          "set": false,
+          "add": true,
+          "type": "string"
+        },
+        "fileSize": {
+          "get": true,
+          "set": false,
+          "add": false,
+          "type": "int"
+        },
+        "oleKind": {
+          "get": false,
+          "set": false,
+          "add": true,
+          "type": "enum",
+          "values": [
+            "package",
+            "object"
+          ]
+        },
+        "preview": {
+          "get": false,
+          "set": false,
+          "add": true,
+          "type": "string"
         }
       },
       "predicates": {
@@ -9741,8 +9799,8 @@
         "title": {
           "type": "string",
           "add": true,
-          "set": false,
-          "get": false
+          "set": true,
+          "get": true
         }
       },
       "predicates": {

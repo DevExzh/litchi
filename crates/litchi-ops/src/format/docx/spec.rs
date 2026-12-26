@@ -1918,7 +1918,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &[K::Paragraph],
                 &[],
                 &["/body/p[N]/ole[M]"],
-                super::objects::OLE_PROPS,
+                super::ole::PROPS,
             ),
             element(
                 K::Toc,

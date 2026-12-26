@@ -139,6 +139,7 @@ mod nav;
 mod nested;
 mod node;
 mod objects;
+mod ole;
 mod paragraph;
 mod paragraph_text;
 mod parts;
