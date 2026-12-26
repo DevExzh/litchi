@@ -17,6 +17,7 @@ pub(crate) struct Appends {
     grids: litchi_rtf::edit::BodyTables,
     lists: super::lists::Planner,
     previous: [Option<super::lists::Binding>; 9],
+    numbered: Vec<(String, litchi_rtf::edit::ParagraphAppearance)>,
     paragraphs: Vec<(Option<litchi_rtf::Alignment>, ParagraphLayoutPatch)>,
     overrides: Vec<(usize, litchi_rtf::edit::ParagraphAppearance)>,
     runs: Vec<RunTextInsertion>,
@@ -93,7 +94,7 @@ fn numbered(parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
     !parent.raw
         && parent.is_absolute()
         && matches!(parent.path().steps(), [s] if coalesce::body_step(s))
-        && node.kind() == Some(ElementKind::Paragraph)
+        && (node.kind() == Some(ElementKind::Paragraph) || super::name_eq(node.kind_name(), "p"))
         && matches!(node.placement(), None | Some(super::Placement::End))
         && node.props().iter().any(|(k, _)| {
             matches!(
@@ -145,8 +146,9 @@ impl Appends {
         if objects.is_none()
             && !text
             && rows.is_none()
-            && (!(numbered(parent, node)
-                || replay && (paragraph(parent, node) || grid(parent, node)))
+            && !numbered(parent, node)
+            && (!replay
+                || !(paragraph(parent, node) || grid(parent, node))
                 || base.0.package.paragraph_count() != 0
                 || !base.0.package.tables().is_empty())
         {
@@ -173,6 +175,7 @@ impl Appends {
             grids: Default::default(),
             lists: Default::default(),
             previous: [None; 9],
+            numbered: Vec::new(),
             paragraphs: Vec::new(),
             overrides: Vec::new(),
             runs: Vec::new(),
@@ -196,7 +199,8 @@ impl Appends {
     /// uses the same run map, including after a line break.
     pub(crate) fn yields(&self, parent: &PathArg<'_>, node: &NewNode<'_>) -> bool {
         self.stories.is_none()
-            && (super::story::joins(parent, node)
+            && (self.plain.is_some() && numbered(parent, node)
+                || super::story::joins(parent, node)
                 || self.sections.is_none() && super::sections::accepts(parent, node)
                 || self.replay
                     && self.objects.is_none()
@@ -292,7 +296,7 @@ impl Appends {
             counts.push(n);
             self.bytes = self.bytes.saturating_add(32 + n * 64);
             structure::path(litchi_rtf::edit::TableTarget::Row(*t, at))
-        } else if self.replay && grid(parent, node) {
+        } else if self.numbered.is_empty() && self.replay && grid(parent, node) {
             let index = self.grids.len();
             let Some(bytes) = structure::stage(
                 &self.base,
@@ -307,9 +311,26 @@ impl Appends {
             };
             self.bytes = self.bytes.saturating_add(bytes);
             structure::path(litchi_rtf::edit::TableTarget::Table(index))
-        } else if self.replay && paragraph(parent, node) || numbered(parent, node) {
+        } else if self.numbered.is_empty() && self.replay && paragraph(parent, node)
+            || self.paragraphs.is_empty() && self.grids.is_empty() && numbered(parent, node)
+        {
             let fields = super::paragraph_properties(node.props())?;
-            let position = self.paragraphs.len();
+            let direct = !self.replay
+                || fields.text.is_some()
+                || !self.numbered.is_empty()
+                || self.base.package().paragraph_count() != 0;
+            if direct && self.numbered.is_empty() {
+                for p in self.base.package().body().paragraphs() {
+                    let binding = super::lists::binding(p.format());
+                    let from = binding.map_or(0, |(_, level)| usize::from(level).min(9));
+                    self.previous[from..].fill(binding);
+                }
+            }
+            let position = if direct {
+                self.base.package().paragraph_count() + self.numbered.len()
+            } else {
+                self.paragraphs.len()
+            };
             let mut binding = None;
             if !fields.appearance.is_empty() {
                 let mut patch = super::appearance::parse(&self.base, &fields, &mut self.tables)?;
@@ -329,26 +350,23 @@ impl Appends {
                 self.bytes = self
                     .bytes
                     .saturating_add(super::appearance::staged_bytes(&patch));
-                self.overrides.push((position, patch));
+                if direct {
+                    let text = fields.text.unwrap_or_default();
+                    self.bytes = self.bytes.saturating_add(text.len() + size_of::<String>());
+                    self.numbered.push((text.to_owned(), patch));
+                } else {
+                    self.overrides.push((position, patch));
+                }
             }
             // An item at a shallower level replaces all deeper predecessors.
             let from = binding.map_or(0, |(_, n)| usize::from(n));
             self.previous[from..].fill(binding);
-            if let Some(text) = fields.text.filter(|s| !s.is_empty()) {
-                self.bytes = self
-                    .bytes
-                    .saturating_add(text.len())
-                    .saturating_add(size_of::<RunTextInsertion>());
-                self.runs.push(RunTextInsertion::new(
-                    Position::new(position),
-                    Position::new(0),
-                    text,
-                ));
+            if !direct {
+                self.paragraphs
+                    .push((fields.alignment, fields.layout.unwrap_or_default()));
+                self.ordinal = 0;
+                self.bytes = self.bytes.saturating_add(size_of::<ParagraphLayoutPatch>());
             }
-            self.paragraphs
-                .push((fields.alignment, fields.layout.unwrap_or_default()));
-            self.ordinal = 0;
-            self.bytes = self.bytes.saturating_add(size_of::<ParagraphLayoutPatch>());
             super::paragraph_path(position)
         } else if self.replay
             && node.kind() == Some(ElementKind::Run)
@@ -408,6 +426,22 @@ impl Appends {
             let native = package
                 .edit_with_options(options)
                 .commit_table_change(change)?;
+            let commit = super::publish_format(&self.base, native, limits)?;
+            return Ok((self.base, commit));
+        }
+        if !self.numbered.is_empty() {
+            let native = self
+                .tables
+                .commit(self.base.package().edit_with_options(options), |edit| {
+                    edit.append_numbered_paragraphs(&self.numbered)
+                })
+                .map_err(|e| {
+                    if let litchi_rtf::edit::Error::Update { index, source } = e {
+                        crate::Error::from(*source).with_item(self.first + index)
+                    } else {
+                        crate::Error::from(e)
+                    }
+                })?;
             let commit = super::publish_format(&self.base, native, limits)?;
             return Ok((self.base, commit));
         }

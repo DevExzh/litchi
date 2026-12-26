@@ -283,3 +283,41 @@ fn replay_warns_when_it_normalizes_list_formats() {
             .unwrap();
     }
 }
+
+#[test]
+fn numbered_aliases_and_existing_documents_use_one_operation_per_paragraph() {
+    for (kind, preexisting, n) in [
+        ("p", false, 8),
+        ("paragraph", true, 8),
+        ("paragraph", false, 5001),
+    ] {
+        let mut file = create(FileFormat::Rtf).unwrap();
+        if preexisting {
+            file = edit(
+                &file,
+                r#"[{"command":"add","parent":"/body","type":"p","props":{"text":"Start","listStyle":"ordered","start":8}}]"#,
+            );
+        }
+        let command = format!(
+            r#"{{"command":"add","parent":"/body","type":"{kind}","props":{{"text":"Item","listStyle":"ordered"}}}}"#
+        );
+        let json = format!("[{}]", vec![command; n].join(","));
+        let items = batch::from_bytes(json.as_bytes(), &batch::SourceLimits::default()).unwrap();
+        let result = file.batch(&items, BatchMode::Atomic).unwrap();
+        assert_eq!(result.diagnostics().commits(), 1);
+        assert_eq!(
+            prop(result.file(), n + usize::from(preexisting), "start"),
+            prop(result.file(), 1, "start")
+        );
+        assert_eq!(
+            result
+                .patch()
+                .inverse()
+                .apply(result.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
