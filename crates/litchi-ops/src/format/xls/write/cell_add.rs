@@ -96,10 +96,28 @@ pub(crate) fn add_cell(
     let sheet = parent.sheet_position();
     let mut address = None;
     let mut payload = Props::new();
+    let mut kind = None;
+    let mut links = Props::new();
     let mut format = Props::new();
     let mut fill = None;
     let mut merges = None;
     for (key, value) in node.props().iter() {
+        if key.eq_ignore_ascii_case("type") {
+            let raw = value.as_text().ok_or_else(|| {
+                invalid(Code::InvalidValue, "invalid cell type").with_property_wire(key.as_str())
+            })?;
+            if kind.replace((key.as_str(), raw)).is_some() {
+                return Err(duplicate_cell_property("type"));
+            }
+            continue;
+        }
+        if super::super::spec::LINK_TABLE
+            .lookup(key.as_str())
+            .is_some()
+        {
+            links.push(key.reborrow(), value.reborrow());
+            continue;
+        }
         let (_, entry) = CELL_WRITE_TABLE
             .resolve(key.as_str())
             .map_err(|e| e.with_format(FileFormat::Xls))?;
@@ -149,13 +167,21 @@ pub(crate) fn add_cell(
     if let Some((key, value)) = fill {
         format.push(key.reborrow(), value.reborrow());
     }
-    if payload.is_empty() && format.is_empty() && merges.is_none() {
+    if payload.is_empty()
+        && format.is_empty()
+        && merges.is_none()
+        && links.is_empty()
+        && kind.is_none()
+    {
         return Err(invalid(
             Code::MissingProperty,
             "add a value, formula or formatting to the cell",
         ));
     }
-    let payload = admit_cell_property(&payload, limits)?;
+    let mut payload = admit_cell_property(&payload, limits)?;
+    if let Some((key, kind)) = kind {
+        super::typed::convert(file, key, kind, &mut payload, &mut format)?;
+    }
     let format = admit_cell_property(&format, limits)?;
     let staged = payload
         .staged_bytes
@@ -225,6 +251,11 @@ pub(crate) fn add_cell(
         )?
     } else {
         commit
+    };
+    let commit = if links.is_empty() {
+        commit
+    } else {
+        file.apply_cell_link(sheet, at, &links, Some(commit), limits)?
     };
     let path = Path::from_steps([
         Step::new("sheet").with(Predicate::Index(Position::new(sheet))),

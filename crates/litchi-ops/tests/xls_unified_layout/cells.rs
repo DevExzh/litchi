@@ -1,0 +1,92 @@
+use super::{fixture, open_owner, property};
+use litchi_ops::{Code, Key, NewNode, props};
+
+#[test]
+fn typed_cells_with_hyperlinks() {
+    let bytes = fixture();
+    let source = open_owner(&bytes, true);
+    let edit = source
+        .edit(|tx| {
+            tx.add(
+                "/Data",
+                NewNode::wire("cell")
+                    .prop(Key::wire("link"), "https://example.org/")
+                    .prop(Key::wire("ref"), "C1")
+                    .prop(Key::wire("value"), "001")
+                    .prop(Key::wire("type"), "str")
+                    .prop(Key::wire("tooltip"), "Info")
+                    .prop(Key::wire("display"), "Visit"),
+            )?;
+            for (at, kind, value) in [
+                ("D1", "bool", "yes"),
+                ("E1", "err", "#N/A"),
+                ("F1", "date", "2024-02-29"),
+                ("G1", "num", "2.5"),
+            ] {
+                tx.add(
+                    "/Data",
+                    NewNode::wire("cell")
+                        .prop(Key::wire("ref"), at)
+                        .prop(Key::wire("type"), kind)
+                        .prop(Key::wire("value"), value),
+                )?;
+            }
+            Ok::<_, litchi_ops::Error>(())
+        })
+        .unwrap();
+    let saved = edit.file().to_bytes().unwrap();
+    let file = open_owner(&saved, false);
+    for (at, kind) in [
+        ("C1", "SharedString"),
+        ("D1", "Boolean"),
+        ("E1", "Error"),
+        ("F1", "Date"),
+        ("G1", "Number"),
+    ] {
+        assert_eq!(
+            property(&file, &format!("/Data/{at}"), "type").as_deref(),
+            Some(kind)
+        );
+    }
+    assert_eq!(
+        property(&file, "/Data/C1", "tooltip").as_deref(),
+        Some("Info")
+    );
+    assert_eq!(
+        property(&file, "/Data/hyperlink[1]", "display").as_deref(),
+        Some("Visit")
+    );
+    let same = file
+        .set(
+            "/Data/C1",
+            props! {Key::wire("display")=>"Visit",Key::wire("tooltip")=>"Info"},
+        )
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), saved);
+    let changed = file
+        .set("/Data/C1", props! {Key::wire("display")=>"Next"})
+        .unwrap();
+    assert_eq!(
+        property(&changed, "/Data/hyperlink[1]", "display").as_deref(),
+        Some("Next")
+    );
+    assert_eq!(
+        edit.patch()
+            .inverse()
+            .apply(edit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        bytes
+    );
+    let e = file
+        .add(
+            "/Data",
+            NewNode::wire("cell")
+                .prop(Key::wire("value"), "x")
+                .prop(Key::wire("TooLTip"), "none"),
+        )
+        .unwrap_err();
+    assert_eq!(e.code(), Code::UnsupportedProperty);
+    assert_eq!(e.property_wire(), Some("TooLTip"));
+}

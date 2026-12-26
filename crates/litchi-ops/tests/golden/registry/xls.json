@@ -498,7 +498,7 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -917,21 +917,22 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
           "clearable": true,
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

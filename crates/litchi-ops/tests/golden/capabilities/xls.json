@@ -573,7 +573,7 @@
             "Date",
             "Unknown"
           ],
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -930,19 +930,19 @@
         },
         "display": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "link": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },
         "tooltip": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": true,
           "get": true
         },

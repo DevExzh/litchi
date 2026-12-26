@@ -25,6 +25,7 @@ use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::Scalar;
 
 mod cell_add;
+mod typed;
 pub(super) use cell_add::add_cell;
 mod cell_format;
 mod cells;

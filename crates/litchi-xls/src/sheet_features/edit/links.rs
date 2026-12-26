@@ -11,6 +11,14 @@ fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
 }
 
+fn missing_link(field: &'static str) -> Error {
+    Error::Refused(litchi_core::edit::Refusal::new(
+        RefusalKind::UnsupportedProperty,
+        field,
+        "a tooltip or display text needs a link on the cell",
+    ))
+}
+
 fn validate_link_text(value: &str) -> Result<()> {
     if value.chars().any(char::is_control)
         || value.trim() != value
@@ -140,6 +148,22 @@ impl Edit {
         target: Option<&str>,
         tooltip: Option<&str>,
     ) -> Result<()> {
+        self.set_cell_hyperlink(sheet, cell, target, tooltip, None)
+    }
+
+    /// Set a cell link, including its optional display label. An empty label clears it.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::set_cell_link`]. A label requires a link.
+    pub fn set_cell_hyperlink(
+        &mut self,
+        sheet: usize,
+        cell: Reference,
+        target: Option<&str>,
+        tooltip: Option<&str>,
+        display: Option<&str>,
+    ) -> Result<()> {
         self.ensure_ready()?;
         let (_, layout) = self.sheet(sheet)?;
         let area = Area::cell(cell.row(), cell.column().into());
@@ -157,7 +181,12 @@ impl Edit {
         if (removal || (target.is_none() && current.is_none()))
             && tooltip.is_some_and(|v| !v.is_empty())
         {
-            return Err(invalid("a tooltip needs a hyperlink"));
+            return Err(missing_link("tooltip"));
+        }
+        if (removal || (target.is_none() && current.is_none()))
+            && display.is_some_and(|s| !s.is_empty())
+        {
+            return Err(missing_link("display"));
         }
         let mut spec = HyperlinkSpec {
             area,
@@ -176,30 +205,13 @@ impl Edit {
             },
             _ => None,
         };
+        let label = display.filter(|s| !s.is_empty());
+        let change_display = display.is_some() && label != spec.display.as_deref();
         if removal {
             if let Some(slot) = slot {
                 self.replace(&layout, slot.start, slot.end, &[])?;
             }
-        } else if let Some(value) = target.filter(|s| Some(*s) != address.as_deref()) {
-            validate_link_text(value)?;
-            let (url, location) =
-                if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
-                    (None, Some(place))
-                } else {
-                    let (scheme, rest) = value.split_once(':').ok_or_else(|| {
-                        invalid("use #Sheet!A1, HTTP, HTTPS or mailto for a cell link")
-                    })?;
-                    if !match scheme.to_ascii_lowercase().as_str() {
-                        "https" | "http" => rest
-                            .strip_prefix("//")
-                            .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
-                        "mailto" => !rest.is_empty(),
-                        _ => false,
-                    } {
-                        return Err(invalid("the cell link does not have an allowed target"));
-                    }
-                    (Some(value), None)
-                };
+        } else if change_display || target.is_some_and(|s| Some(s) != address.as_deref()) {
             if let Some(old) = &slot {
                 let before = encode::hyperlink(&spec).map_err(|_| ambiguous())?;
                 if before != layout.records[old.start].bytes(&self.stream) {
@@ -209,8 +221,32 @@ impl Edit {
                     ));
                 }
             }
-            spec.url = url.map(str::to_owned);
-            spec.location = location.map(str::to_owned);
+            if let Some(value) = target.filter(|s| Some(*s) != address.as_deref()) {
+                validate_link_text(value)?;
+                let (url, location) =
+                    if let Some(place) = value.strip_prefix('#').filter(|p| !p.is_empty()) {
+                        (None, Some(place))
+                    } else {
+                        let (scheme, rest) = value.split_once(':').ok_or_else(|| {
+                            invalid("use #Sheet!A1, HTTP, HTTPS or mailto for a cell link")
+                        })?;
+                        if !match scheme.to_ascii_lowercase().as_str() {
+                            "https" | "http" => rest
+                                .strip_prefix("//")
+                                .is_some_and(|s| !s.is_empty() && !s.starts_with('/')),
+                            "mailto" => !rest.is_empty(),
+                            _ => false,
+                        } {
+                            return Err(invalid("the cell link does not have an allowed target"));
+                        }
+                        (Some(value), None)
+                    };
+                spec.url = url.map(str::to_owned);
+                spec.location = location.map(str::to_owned);
+            }
+            if change_display {
+                spec.display = label.map(str::to_owned);
+            }
             spec.tooltip = tip.map(str::to_owned);
             let bytes =
                 encode::hyperlink(&spec).map_err(|_| invalid("the hyperlink cannot be encoded"))?;

@@ -49,7 +49,22 @@ pub(super) fn set_cells_with_limits(
                     .with_format(FileFormat::Xls),
             );
         };
-        return file.set_cell_link(cell.sheet, cell.reference, props, limits);
+        let mut links = Props::new();
+        let mut rest = Props::new();
+        for (key, value) in props.iter() {
+            let group = if spec::LINK_TABLE.lookup(key.as_str()).is_some() {
+                &mut links
+            } else {
+                &mut rest
+            };
+            group.push(key.reborrow(), value.reborrow());
+        }
+        let prior = if rest.is_empty() {
+            None
+        } else {
+            Some(set_cells_with_limits(file, target, &rest, limits)?)
+        };
+        return file.apply_cell_link(cell.sheet, cell.reference, &links, prior, limits);
     }
     let range_path = target
         .path()

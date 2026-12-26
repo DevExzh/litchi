@@ -137,17 +137,23 @@ const fn workbook_cell_prop(name: &str) -> PropSpec {
     panic!("XLS cell key is not a shared workbook cell property")
 }
 
-pub(in crate::format::xls) const LINK_TABLE: Table<CellKey, 2, 0> = Table::new(
+pub(in crate::format::xls) const LINK_TABLE: Table<CellKey, 3, 0> = Table::new(
     [
         Entry {
             spec: PropSpec::new("link", ValueType::Text),
-            access: Access::Set(CellKey::Link),
+            access: Access::SetAndAdd(CellKey::Link),
             constraint: Constraint::None,
             clear: true,
         },
         Entry {
             spec: PropSpec::new("tooltip", ValueType::Text),
-            access: Access::Set(CellKey::Tooltip),
+            access: Access::SetAndAdd(CellKey::Tooltip),
+            constraint: Constraint::None,
+            clear: true,
+        },
+        Entry {
+            spec: PropSpec::new("display", ValueType::Text),
+            access: Access::SetAndAdd(CellKey::Display),
             constraint: Constraint::None,
             clear: true,
         },
@@ -169,6 +175,7 @@ const fn cell_props() -> [PropSpec; CELL_KEYS.len()] {
             CellKey::Runs => PropSpec::new("runs", ValueType::Text),
             CellKey::Link => LINK_TABLE.readable()[0],
             CellKey::Tooltip => LINK_TABLE.readable()[1],
+            CellKey::Display => LINK_TABLE.readable()[2],
             _ => shared_cell_prop(CELL_KEYS[index].1),
         };
         index += 1;
@@ -413,6 +420,9 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 8] {
                 prop.admission = write.admission;
             }
             write_index += 1;
+        }
+        if matches!(CELL_KEYS[index].0, CellKey::Type) {
+            prop.access.add = true;
         }
         props[index] = prop;
         index += 1;

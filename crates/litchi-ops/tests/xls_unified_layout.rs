@@ -12,6 +12,8 @@ mod merges;
 
 #[path = "xls_unified_layout/format.rs"]
 mod format;
+#[path = "xls_unified_layout/cells.rs"]
+mod cells;
 #[path = "xls_unified_layout/insertion.rs"]
 mod insertion;
 #[path = "xls_unified_layout/names.rs"]
