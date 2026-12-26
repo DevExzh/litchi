@@ -57,8 +57,8 @@ impl Sections {
             section::section_values(node.props(), package, ordinal)?
         };
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
-        self.bytes +=
-            size_of::<(usize, Vec<SectionValue>)>() + values.len() * size_of::<SectionValue>();
+        self.bytes += size_of::<(usize, Vec<SectionValue>)>()
+            + values.len() * (size_of::<SectionValue>() + 32);
         bound(
             LimitKind::StagedBytes,
             self.bytes,

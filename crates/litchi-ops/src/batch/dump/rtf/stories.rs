@@ -11,7 +11,14 @@ use crate::{
 pub(in crate::batch::dump) fn append(out: &mut Out, file: &Rtf, doc: &Doc) -> Result<()> {
     let sections = file.package().sections();
     let mut exact = true;
-    let retained = definitions(out, file, &mut exact);
+    let start = out.items.len();
+    let mut retained = definitions(out, file, &mut exact);
+    if retained > 0 && retained != sections.len() {
+        // A prefix would apply its last section's settings to every
+        // remaining paragraph. Retain only the original first story.
+        out.items.truncate(start);
+        retained = 0;
+    }
     let mut counts = [0usize; 2];
     for (section, part) in sections.iter().take(retained.max(1)).enumerate() {
         let mut types = Vec::new();

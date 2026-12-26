@@ -524,16 +524,10 @@ impl Edit {
                 e => e.into(),
             })?;
         if (alignment.is_some() || indent.is_some())
-            && candidate.tables().last().is_none_or(|t| {
-                t.rows().iter().any(|r| {
-                    alignment.is_some_and(|a| r.layout().alignment != Some(a))
-                        || indent.is_some_and(|n| {
-                            r.geometry().indent().is_none_or(|i| {
-                                i.value() != n || i.unit() != crate::TableIndentUnit::Twips
-                            })
-                        })
-                })
-            })
+            && candidate
+                .tables()
+                .last()
+                .is_none_or(|table| !super::replay::position_matches(table, alignment, indent))
         {
             return Err(unsafe_row());
         }
