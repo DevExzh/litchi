@@ -191,3 +191,33 @@ fn punctuation_in_a_string_does_not_reorder_sheets() {
         assert_eq!(add < cell, first);
     }
 }
+#[test]
+fn names_are_declared_in_binding_order_and_cycles_are_diagnosed() {
+    let xml = create(FileFormat::Xlsx).unwrap().to_bytes().unwrap();
+    let xml = settings::modify(&xml, |parts| {
+        parts.insert("xl/worksheets/sheet1.xml".into(),format!(r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1"><c r="B1"><f>SUM(AliasRange)</f></c><c r="C1"><f>SUM(LoopA)</f></c></row></sheetData></worksheet>"#));
+        let book = parts.get_mut("xl/workbook.xml").unwrap();
+        *book=book.replace("</sheets>",r#"</sheets><definedNames><definedName name="AliasRange">Entries</definedName><definedName name="Entries">Sheet1!$A$1:$A$2</definedName><definedName name="LoopA">LoopB</definedName><definedName name="LoopB">LoopA</definedName></definedNames>"#);
+    });
+    let file = open_bytes_owner(xml, false);
+    let dump = file.dump().unwrap();
+    let names: Vec<_> = dump
+        .items()
+        .iter()
+        .filter(|i| i.kind.as_deref() == Some("namedrange"))
+        .map(|i| {
+            i.props
+                .as_ref()
+                .unwrap()
+                .get(Key::wire("name"))
+                .unwrap()
+                .as_text()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["Entries", "AliasRange"]);
+    for what in ["LoopA", "C1"] {
+        assert!(dump.warnings().iter().any(|w| w.message().contains(what)));
+    }
+    assert!(replay(&file).contains("SUM(AliasRange)"));
+}

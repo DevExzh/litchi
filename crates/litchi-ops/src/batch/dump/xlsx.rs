@@ -234,12 +234,8 @@ impl Sheets {
         self.push(index, what, item, props);
     }
 
-    pub(super) fn names(&mut self, node: &crate::format::xlsx::Node<'_>) {
-        node.dump_names(&mut |index, props| {
-            let Some(props) = props else {
-                self.skipped.insert((index, "named ranges"));
-                return;
-            };
+    pub(super) fn names(&mut self, out: &mut Out, node: &crate::format::xlsx::Node<'_>) {
+        node.dump_names(&out.items, &mut out.warnings, &mut |index, props| {
             let mut item = BatchItem::new("add");
             item.kind = Some(ElementKind::NamedRange.as_str().into());
             item.parent = Some("/".into());
@@ -377,8 +373,11 @@ impl Sheets {
                 out.items[slot + offset] = band.command();
                 end = slot;
             }
+            let mut names_full = false;
             for (index, what, item) in self.items {
-                if budget.admit(index, item.props.as_ref(), 0).is_none() {
+                let name = item.kind.as_deref() == Some("namedrange");
+                if (name && names_full) || budget.admit(index, item.props.as_ref(), 0).is_none() {
+                    names_full |= name;
                     // A populated anchor already has a command. Preserve its
                     // merge even when a separate list would exceed the budget.
                     if let Some(list) = item
@@ -400,7 +399,7 @@ impl Sheets {
                     }
                     continue;
                 }
-                if item.kind.as_deref() == Some("namedrange") {
+                if name {
                     names.push(item);
                 } else {
                     out.items.push(item);
