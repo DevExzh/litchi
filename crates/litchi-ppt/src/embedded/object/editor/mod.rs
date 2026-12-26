@@ -32,7 +32,8 @@ type Result<T> = std::result::Result<T, Error>;
 ///
 /// - `Unchanged`: nothing was staged; `finish` returns the source bytes.
 /// - `Changed`: a record or a stream was staged; `finish` appends the staged
-///   records, a persist directory and a `UserEdit` atom.
+///   records, a complete persist directory and a `UserEdit` atom that starts
+///   a new chain.
 /// - `ObjectListChanged`: the external-object list was changed as well;
 ///   `finish` also appends a rewritten document record after the staged
 ///   records.
@@ -86,7 +87,6 @@ pub(crate) struct Editor {
     pub(super) document: Vec<u8>,
     pub(super) current_user: Vec<u8>,
     pub(super) mappings: BTreeMap<u32, u32>,
-    pub(super) current_edit_offset: u32,
     pub(super) document_persist_id: u32,
     pub(super) collection: Collection,
     pub(super) staged_storage: BTreeMap<u32, Vec<u8>>,

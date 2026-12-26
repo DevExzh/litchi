@@ -50,6 +50,8 @@ pub struct SeriesDetails {
     pub smooth: Option<bool>,
     /// The series belongs to the secondary axis group.
     pub secondary: bool,
+    /// The series draws a trendline or the error bars of another series.
+    pub auxiliary: bool,
     /// Equation and R-squared display flags of the first attached trendline.
     pub trend: Option<(bool, bool)>,
     /// Extended series and marker formatting, respectively.
@@ -201,6 +203,9 @@ fn project(input: &[u8], records: &[Range]) -> Vec<SeriesDetails> {
             },
             _ if level != Some(depth) => (),
             SERIES_PARENT => {
+                if let Some(d) = out.last_mut() {
+                    d.auxiliary = true;
+                }
                 let index = usize::from(data[0]).wrapping_sub(1);
                 if let Some(p) = out.get_mut(index)
                     && let Some(t) = records.get(i + 1)

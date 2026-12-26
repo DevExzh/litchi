@@ -1,21 +1,28 @@
 //! Plot options stored in the chart group, frames and sheet properties.
+pub(in crate::chart) mod axis;
 pub(in crate::chart) mod blanks;
+mod draft;
 mod fill;
 mod legend;
+mod line;
+mod read;
 
 use super::{Limits, Location, Range, ranges_with, selected_chart};
-use crate::chart::wire::{BEGIN, CHART_FORMAT, PIE, PIE_FORMAT, SCATTER};
+use crate::chart::wire::{BEGIN, CHART_FORMAT, PIE, PIE_FORMAT, SCATTER, SHT_PROPS};
 use crate::chart::{ChartDetails, Format, GroupKind, Kind};
 use crate::chart_3d::CHART_3D_RECORD_TYPE;
 use crate::{Color, Error, Package, Result};
 use litchi_core::edit::RefusalKind;
 
+pub use axis::{AxisChange, AxisCrossing, AxisSettings};
+use draft::Draft;
 pub use fill::FrameFill;
 pub(in crate::chart) use fill::frame;
 pub(in crate::chart) use legend::overlay;
+pub use line::{LineChange, LineDash, LineStyle, LineTarget};
 
 /// A setting of an existing Excel chart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum PlotChange {
     /// Legend position in BIFF order (bottom, top right, top, right, left).
@@ -38,18 +45,29 @@ pub enum PlotChange {
     BubbleScale(u16),
     /// Empty cells displayed as gaps (0), zero (1) or interpolated values (2).
     Blanks(u8),
+    /// A setting of the axis at this index in [`crate::builder::Chart::axes`].
+    Axis(usize, AxisChange),
+    /// The appearance of an axis line, gridlines or a frame border.
+    Line(LineTarget, LineChange),
+    /// Whether cells in hidden rows and columns are left out.
+    VisibleOnly(bool),
 }
 
 type Patch = (std::ops::Range<usize>, Vec<u8>);
 
+#[cold]
+#[inline(never)]
 fn refusal(reason: &'static str) -> Error {
     Error::refused(RefusalKind::UnsupportedTarget, "set chart plot", reason)
 }
 
+#[cold]
+#[inline(never)]
 fn unsupported() -> Error {
     refusal("the chart is missing a required BIFF record or contains conflicting records")
 }
 
+#[inline(never)]
 fn unique(records: &[Range], kind: u16) -> Result<&Range> {
     let mut found = records.iter().filter(|r| r.kind == kind);
     let r = found.next().ok_or_else(unsupported)?;
@@ -93,6 +111,11 @@ pub(super) fn explosion(chart: &super::Chart) -> Option<(u32, bool)> {
     Some((default?, uniform))
 }
 
+pub(crate) fn staged(stream: &[u8], location: &Location) -> Result<(super::Chart, ChartDetails)> {
+    let stored = selected_chart(stream, location, Limits::default())?;
+    Ok((stored.entry.chart, stored.details))
+}
+
 pub(crate) fn plot_replacement(
     package: &Package,
     stream: &[u8],
@@ -106,36 +129,41 @@ pub(crate) fn plot_replacement(
     let input = &stream[stored.start..stored.end];
     let records = ranges_with(input, limits.max_records_per_chart)?;
     let reader = package.reader_ref().map_err(|_| unsupported())?;
-    let word = |at, n: u16| (at..at + 2, n.to_le_bytes().to_vec());
-    let (range, bytes) = match change {
-        Legend(_) | LegendOverlay(_) => legend::patch(input, &records, c, &stored.details, change)?,
-        ChartFill(v) | PlotFill(v) => fill::patch(
-            input,
-            &records,
-            reader.palette(),
-            matches!(change, PlotFill(_)),
-            v,
-        )?,
-        Blanks(n @ 0..=2) => blanks::patch(input, &records, c, n)?,
+    let mut draft = Draft::new(input);
+    match change {
+        Legend(_) | LegendOverlay(_) => {
+            legend::patch(&mut draft, &records, c, &stored.details, change)?;
+        },
+        ChartFill(v) | PlotFill(v) => {
+            let plot = matches!(change, PlotFill(_));
+            fill::patch(&mut draft, &records, reader.palette(), plot, v)?;
+        },
+        Axis(index, change) => {
+            axis::patch(&mut draft, &records, reader.palette(), index, change)?;
+        },
+        Line(target, change) => {
+            line::patch(&mut draft, &records, reader.palette(), target, change)?;
+        },
+        VisibleOnly(on) => {
+            draft.flag(unique(&records, SHT_PROPS)?.body_start, 2, on);
+        },
+        Blanks(n @ 0..=2) => {
+            let (range, bytes) = blanks::patch(input, &records, c, n)?;
+            draft.replace(range.start, range.end, &bytes);
+        },
         _ if c.groups.len() != 1 => return Err(refusal("select a chart with one plot group")),
         GapDepth(n @ 0..=500)
             if c.is_3d() && matches!(c.kind(), Kind::Bar | Kind::Line | Kind::Area) =>
         {
             let r = unique(&records, CHART_3D_RECORD_TYPE)?;
             crate::Chart3d::parse(&input[r.body_start..r.end]).map_err(|_| unsupported())?;
-            word(r.body_start + 10, n)
+            draft.put(r.body_start + 10, &n.to_le_bytes());
         },
         Explosion(n @ 0..=400) if explosion(c).is_some() => {
             // Excel writes both the series default and point overrides.
-            let mut pies = records.iter().filter(|r| r.kind == PIE_FORMAT);
-            let first = pies.next().ok_or_else(unsupported)?.body_start;
-            let last = pies.next_back().map_or(first, |r| r.body_start);
-            let mut bytes = input[first..last + 2].to_vec();
             for r in records.iter().filter(|r| r.kind == PIE_FORMAT) {
-                let at = r.body_start - first;
-                bytes[at..at + 2].copy_from_slice(&n.to_le_bytes());
+                draft.put(r.body_start, &n.to_le_bytes());
             }
-            (first..last + 2, bytes)
         },
         GapDepth(_) => {
             return Err(refusal(
@@ -175,9 +203,32 @@ pub(crate) fn plot_replacement(
             if begin.kind != BEGIN || family.kind != kind || family.end - family.body_start != 6 {
                 return Err(unsupported());
             }
-            word(family.body_start + offset, n)
+            draft.put(family.body_start + offset, &n.to_le_bytes());
         },
-    };
+    }
+    finish(
+        package,
+        stream,
+        location,
+        &stored,
+        &records,
+        draft.finish()?,
+    )
+}
+
+/// Check the workbook around a changed chart, and make its range absolute.
+#[inline(never)]
+fn finish(
+    package: &Package,
+    stream: &[u8],
+    location: &Location,
+    stored: &super::StoredChart,
+    records: &[Range],
+    (range, bytes): Patch,
+) -> Result<Option<Patch>> {
+    let limits = Limits::default();
+    let input = &stream[stored.start..stored.end];
+    let reader = package.reader_ref().map_err(|_| unsupported())?;
     if input[range.clone()] == bytes {
         return Ok(None);
     }

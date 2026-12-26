@@ -404,33 +404,14 @@ impl Pptx {
         } else {
             self.editable_owner()?
         };
-        let base = eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         let parts = native.smartart(slide as usize, position)?;
         let mut inserted = None;
         let next = apply(&parts, change, extents(tree), &mut inserted)?;
         if next != parts {
             native.set_smartart(slide as usize, position, next)?;
         }
-        let (target, patch) = native.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = if patch.is_noop() {
-            self.clone()
-        } else {
-            self.adopt_eager(Arc::clone(&target))
-        };
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            inserted,
-        ))
+        Ok((self.commit_native(source, native)?, inserted))
     }
 
     /// `add(/slide[N], smartart, ...)`.
@@ -524,31 +505,19 @@ impl Pptx {
             .count();
         let name = name.unwrap_or_else(|| format!("Diagram {}", ordinal + 1));
         let source = self.editable_owner()?;
-        let base = eager(&source, self.0.ooxml_limits)?;
-        let mut edit = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut edit = self.native_edit(&source, limits)?;
         let id = edit.add_smartart(slide, &spec, &name, bounds)?;
         let (_, ordinal) =
             edit.inserted_shape_location(slide, id, litchi_pptx::opened::InsertedKind::Diagram)?;
-        let (target, patch) = edit.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = self.adopt_eager(Arc::clone(&target));
+        let commit = self.commit_native(source, edit)?;
         let path = Path::from_steps([
             Step::new("slide").with(Predicate::Index(Position::new(slide))),
             Step::new("smartart").with(Predicate::Index(ordinal)),
         ]);
-        after.verify_inserted_drawing(&path, Kind::SmartArt, id, spec.nodes().len())?;
-        Ok((
-            Commit::new(
-                after,
-                source,
-                Editable::Eager(target),
-                Proof::Eager(patch),
-                1,
-            ),
-            path,
-        ))
+        commit
+            .after
+            .verify_inserted_drawing(&path, Kind::SmartArt, id, spec.nodes().len())?;
+        Ok((commit, path))
     }
 
     /// `add(.../smartart[M] or .../node[K], node, {text})`.

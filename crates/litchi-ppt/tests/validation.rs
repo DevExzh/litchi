@@ -501,10 +501,35 @@ fn current_user_length_and_trailing_layout_are_fail_closed() {
     truncated.pop();
     assert_current_user_rejected_without_document_read(&truncated);
 
-    let mut unexpected_trailing = base;
-    unexpected_trailing[4..8].copy_from_slice(&25_u32.to_le_bytes());
-    unexpected_trailing.push(0xA5);
-    assert_current_user_rejected_without_document_read(&unexpected_trailing);
+    let mut far_too_long = base;
+    far_too_long[4..8].copy_from_slice(&29_u32.to_le_bytes());
+    assert_current_user_rejected_without_document_read(&far_too_long);
+}
+
+/// The record length and the bytes after the record as `PowerPoint` writes
+/// them.
+#[test]
+fn current_user_layouts_of_powerpoint_are_valid() {
+    let document = valid_stream(false, &[]);
+    let edit_offset = u32::try_from(document.len() - USER_EDIT_RECORD_SIZE).unwrap();
+    let no_name = {
+        let mut current = current_user(edit_offset, false);
+        current[4..8].copy_from_slice(&28_u32.to_le_bytes());
+        current
+    };
+    let uncounted_unicode_name = {
+        let mut current = current_user_with_names(edit_offset, false, b"Ann", &[65, 110, 110]);
+        current[4..8].copy_from_slice(&27_u32.to_le_bytes());
+        current
+    };
+    let mut padded = uncounted_unicode_name.clone();
+    padded.resize(4096, 0);
+    let code_page_name = current_user_with_names(edit_offset, false, &[0x83, 0x65], &[]);
+    for current in [no_name, uncounted_unicode_name, padded, code_page_name] {
+        let bytes = package_with_streams(false, &document, &current, &[]);
+        let report = validate_source(Arc::new(OwnedSource::new(bytes)), Limits::default()).unwrap();
+        assert!(report.issues().is_empty(), "{:?}", report.issues());
+    }
 }
 
 #[test]
