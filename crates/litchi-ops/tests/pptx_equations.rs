@@ -745,3 +745,45 @@ fn explicit_extents_override_resizing_when_the_equation_changes() {
         }
     }
 }
+
+#[cfg(feature = "pptx-math")]
+#[test]
+fn unspecified_axes_keep_the_replacement_geometry() {
+    let path = "/slide[1]/equation[1]";
+    let original = owners(HANDOUT)[0]
+        .add(
+            "/slide[1]",
+            NewNode::wire("equation")
+                .prop(litchi_ops::Key::wire("latex"), "x")
+                .prop(litchi_ops::Key::wire("size"), "26pt"),
+        )
+        .unwrap()
+        .file;
+    for source in [
+        ("latex", r"\frac{a+b+c+d}{n}"),
+        ("formula", r"\frac{a+b+c+d}{n}"),
+        ("omml", "<m:oMath><m:r><m:t>abcd</m:t></m:r></m:oMath>"),
+    ] {
+        let resized = original
+            .set(path, litchi_ops::Props::from_wire([source]))
+            .unwrap();
+        for key in ["width", "height", "x", "y"] {
+            let axis = (key, "6cm");
+            let expected = resized
+                .set(path, litchi_ops::Props::from_wire([axis]))
+                .unwrap();
+            for fields in [[source, axis], [axis, source]] {
+                let together = original
+                    .set(path, litchi_ops::Props::from_wire(fields))
+                    .unwrap();
+                for name in ["width", "height", "x", "y"] {
+                    assert_eq!(
+                        prop(&together, path, name),
+                        prop(&expected, path, name),
+                        "{fields:?} {name}"
+                    );
+                }
+            }
+        }
+    }
+}

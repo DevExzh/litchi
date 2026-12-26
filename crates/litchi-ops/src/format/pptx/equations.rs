@@ -745,7 +745,8 @@ impl Pptx {
                 error(Code::UnsupportedCapability, "the equation has no frame ID")
             })?;
             let (x, y, width, height) = super::node::local_geometry(handle, bounds, &input.axes)?;
-            Some((id, [x, y, width, height].map(Some)))
+            let local = [x, y, width, height];
+            Some((id, std::array::from_fn(|i| input.axes[i].map(|_| local[i]))))
         };
         if input.content.is_none() && place.is_none() {
             return Err(error(
