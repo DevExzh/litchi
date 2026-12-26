@@ -145,3 +145,53 @@ fn broken_member_cannot_be_reused_or_dumped() {
             .any(|e| e.to_string().contains("pictures"))
     );
 }
+use super::prop;
+const SHAPE: &str = "/Sheet1/shape[1]";
+
+#[test]
+fn splitting_repeats_keeps_anchored_content_once() {
+    for (rows, cols) in [(1, 3), (3, 1), (3, 3)] {
+        let file = modify(&anchored(), |xml| {
+            xml.replace("<table:table-row><table:table-cell table:number-columns-repeated=\"2\"",&format!("<table:table-row table:number-rows-repeated=\"{rows}\"><table:table-cell table:number-columns-repeated=\"2\""))
+        .replace("<table:table-cell><draw:frame ",&format!(r#"<table:table-cell table:number-columns-repeated="{cols}" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:annotation/><draw:rect draw:name="Stamp"/><draw:frame draw:name="Sales"><draw:object xlink:href="./Sales"/></draw:frame><draw:frame "#))
+        });
+        let target = if rows == 1 {
+            "D3:E5"
+        } else if cols == 1 {
+            "H4:I6"
+        } else {
+            "D4:E6"
+        };
+        let check = |book: &File| {
+            let xml = part(book, "content.xml");
+            for mark in [
+                "<office:annotation",
+                "draw:name=\"Stamp\"",
+                "draw:name=\"Sales\"",
+                "draw:name=\"Picture 1\"",
+            ] {
+                assert_eq!(xml.matches(mark).count(), 1, "{rows}x{cols} {mark} {xml}");
+            }
+            assert_eq!(prop(book, SHAPE, "x").as_deref(), Some("2"));
+            assert_eq!(prop(book, SHAPE, "y").as_deref(), Some("2"));
+        };
+        check(&file);
+        let added = file
+            .add(
+                "/Sheet1",
+                picture()
+                    .prop(Key::wire("anchor"), target)
+                    .prop(Key::wire("name"), "Added"),
+            )
+            .must();
+        check(&added.file);
+        assert_eq!(added.file.query("picture").must().count(), 2);
+        assert_eq!(
+            prop(&added.file, &added.path.to_string(), "name").as_deref(),
+            Some("Added")
+        );
+        let moved = file.set(PIC, props! {Key::wire("X")=>3}).must();
+        check(&moved);
+        assert_eq!(prop(&moved, PIC, "x").as_deref(), Some("3"));
+    }
+}
