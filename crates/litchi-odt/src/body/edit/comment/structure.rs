@@ -1,8 +1,9 @@
 //! A structural edit can separate the two markers of a comment. Locate
 //! them in the finished order while the source ranges of copies are known.
 
-use super::super::{NodeEdit, Replacement, layout};
+use super::super::{NodeEdit, Replacement, layout, normalize_tag, start_tag_range};
 use super::{Body, Kind, Node, Range, Result, Splice, invalid};
+use super::{Ns, xml};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -50,13 +51,63 @@ impl Moves {
                 .is_none_or(|(_, r)| self.position(r.start, out).is_none()))
     }
 
+    /// Follow only deleted ancestors. Missing links and cycles end a thread.
+    fn reparent(
+        &self,
+        note: Node<'_>,
+        out: &[Splice],
+        edits: &BTreeMap<u32, NodeEdit>,
+    ) -> Option<Splice> {
+        let body = note.body();
+        let mut parent = body.comment(note.parent_comment_id()?)?;
+        if !self.deleted(parent, out, edits) {
+            return None;
+        }
+        let mut name = None;
+        let mut seen = std::collections::HashSet::new();
+        while seen.insert(parent.id().0) {
+            let Some(next) = parent.parent_comment_id().and_then(|id| body.comment(id)) else {
+                break;
+            };
+            if next.id() == note.id() {
+                break;
+            }
+            if !self.deleted(next, out, edits) {
+                name = next.raw_attribute(Ns::Office, "name");
+                break;
+            }
+            parent = next;
+        }
+        let mut bytes = normalize_tag(note.start_tag());
+        for ns in [Ns::Office, Ns::Loext] {
+            if let Some((key, _)) = note.field(ns, "parent-name")
+                && let Some((all, value)) = xml::attribute_span(&bytes, key)
+            {
+                if let Some(name) = &name {
+                    let mut escaped = String::new();
+                    xml::escape_into(&mut escaped, name);
+                    bytes.replace_range(value, &escaped);
+                } else {
+                    bytes.replace_range(all.start - 1..all.end, "");
+                }
+            }
+        }
+        Some(Splice {
+            range: start_tag_range(note),
+            bytes,
+            start_tag: !note.is_empty_element(),
+        })
+    }
+
     pub(in crate::body::edit) fn repair(
         mut self,
         body: Body<'_>,
         edits: &BTreeMap<u32, NodeEdit>,
         out: &mut Vec<Splice>,
     ) -> Result<()> {
-        if self.blocks.is_empty() || body.tree().comment_ends.is_empty() {
+        if self.blocks.is_empty()
+            || (body.tree().comment_ends.is_empty() && !body.content().contains(":parent-name"))
+        {
             return Ok(());
         }
         self.blocks.sort_unstable();
@@ -65,7 +116,9 @@ impl Moves {
             if self.deleted(note, out, edits) {
                 continue;
             }
+            let updated = self.reparent(note, out, edits);
             let Some((_, end)) = note.comment_end() else {
+                changes.extend(updated);
                 continue;
             };
             let start = note.range();
@@ -79,12 +132,16 @@ impl Moves {
                 && a < b
                 && !moved_point
             {
+                changes.extend(updated);
                 continue;
             }
             // Keep the marker in the untouched block. If both moved,
             // keep the annotation itself. Its metadata travels with it.
             let keep_end = a.is_none() || !moved_point && b.is_some_and(|p| p.1 == usize::MAX);
             let mut pair = note.xml().to_owned();
+            if let Some(change) = updated {
+                pair.replace_range(..change.range.len(), &change.bytes);
+            }
             pair.push_str(&body.content()[end.clone()]);
             if a.is_some() {
                 changes.push(Splice {

@@ -72,3 +72,38 @@ fn a_moved_point_stays_a_point_and_undo_is_exact() {
             .unwrap()
     );
 }
+
+#[test]
+fn deleting_a_parent_relinks_only_its_surviving_replies() {
+    let file = document("", "<text:p>body</text:p>");
+    let file = apply(
+        &file,
+        &[
+            add(P, "comment", &[("text", "a")]),
+            add(P, "comment", &[("text", "b"), ("parentId", "1")]),
+            add(P, "comment", &[("text", "c"), ("parentId", "2")]),
+        ],
+    );
+    let middle = file.remove("/body/p[1]/comment[2]").unwrap();
+    check(
+        &middle,
+        "/body/p[1]/comment[2]",
+        &[("text", "c"), ("parentId", "1")],
+    );
+    let detached = apply(
+        &middle.remove(C).unwrap(),
+        &[add(P, "comment", &[("text", "unrelated")])],
+    );
+    assert!(prop(&detached, C, "parentId").is_none());
+    assert!(!xml(&detached).contains("parent-name"));
+}
+#[test]
+fn removing_a_subtree_detaches_its_outside_reply() {
+    let file = document(
+        "",
+        r#"<text:p><office:annotation office:name="parent"><text:p>old</text:p></office:annotation></text:p><text:p><office:annotation xmlns:e="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" e:parent-name="parent" office:name="reply"><text:p>kept</text:p></office:annotation></text:p>"#,
+    );
+    let remaining = file.remove(P).unwrap();
+    check(&remaining, C, &[("text", "kept")]);
+    assert!(!xml(&remaining).contains("parent-name"));
+}
