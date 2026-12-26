@@ -767,7 +767,8 @@ pub(crate) fn replay_section(doc: &super::Doc, index: usize) -> (Props<'static>,
                 skipped |= matches!(read(s, doc, lines, i), Some(Value::Token("docEnd")));
                 continue;
             },
-            1..=10 if s.page != Default::default() => {
+            6 | 7 if multiple && !reader.explicit_side_margins(index)[i - 6] => continue,
+            1..=10 if s.page != Default::default() || multiple && matches!(i, 6 | 7) => {
                 // Gutter is a full unsigned word, even in files whose
                 // other page dimensions have been range checked.
                 if i == 10 && s.page.margins.gutter_twips > 31_680 {

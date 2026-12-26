@@ -194,3 +194,39 @@ fn page_and_column_break_types_replay_beside_a_section() {
     }
     assert!(copy.get("/body/p[2]/pagebreak[1]").is_err());
 }
+
+#[test]
+fn replay_keeps_implicit_side_margins_implicit() {
+    let doc = sections();
+    let dump = doc.dump().unwrap();
+    let wire = serde_json::to_value(dump.items()).unwrap();
+    let first = wire
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "section")
+        .unwrap();
+    assert_eq!(first["props"]["marginLeft"], "40pt");
+    assert!(first["props"].get("marginRight").is_none());
+}
+
+#[test]
+fn formatted_text_after_a_section_break_uses_the_following_paragraph_style() {
+    let doc = crate::open_bytes(
+        include_bytes!("../../../../../test-data/poi/test-data/document/Bug53453Section.doc")
+            .to_vec(),
+    )
+    .unwrap();
+    let dump = doc.dump().unwrap();
+    let result = create(litchi_core::FileFormat::Doc)
+        .unwrap()
+        .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+        .unwrap();
+    let back = reopen(result.file());
+    assert_eq!(body_texts(&doc), body_texts(&back));
+    assert_eq!(prop(&back, "/section[2]", "columns").as_deref(), Some("3"));
+    assert_eq!(
+        prop(&back, "/body/p[2]/r[1]", "size.cs"),
+        prop(&doc, "/body/p[2]/r[1]", "size.cs")
+    );
+}
