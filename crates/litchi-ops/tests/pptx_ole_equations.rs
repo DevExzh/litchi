@@ -415,11 +415,7 @@ fn ole_equation_writes_need_the_equation_feature() {
         let error = file
             .set(path, props! { litchi_ops::Key::wire("latex") => "x" })
             .unwrap_err();
-        let expected = if cfg!(feature = "pptx-math") {
-            Code::UnsupportedProperty
-        } else {
-            Code::UnsupportedCapability
-        };
+        let expected = Code::UnsupportedProperty;
         assert_eq!(error.code(), expected);
         let error = file.remove(path).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
@@ -445,8 +441,8 @@ fn capabilities_report_ole_equation_properties() {
     let mtef = equation
         .property(litchi_ops::Key::wire("mtef"))
         .expect("mtef");
-    let writable = !cfg!(feature = "pptx-math") || cfg!(feature = "equation");
-    assert!(mtef.get());
+    let writable = cfg!(feature = "equation");
+    assert_eq!(mtef.get(), writable);
     assert_eq!((mtef.set(), mtef.add()), (writable, writable));
     let prog_id = equation
         .property(litchi_ops::Key::wire("progId"))
@@ -456,5 +452,8 @@ fn capabilities_report_ole_equation_properties() {
     let error = equation
         .property(litchi_ops::Key::wire("error"))
         .expect("error");
-    assert!(error.get() && !error.set() && !error.add());
+    assert_eq!(
+        (error.get(), error.set(), error.add()),
+        (writable, false, false)
+    );
 }

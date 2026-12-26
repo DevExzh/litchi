@@ -50,7 +50,10 @@ impl Input {
 }
 
 fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Input> {
-    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+    if !cfg!(feature = "equation") {
+        return Err(crate::format::equation::disabled(props));
+    }
+    let props = crate::format::equation::inputs(props, litchi_core::FileFormat::Xlsx)?;
     let mut input = Input::default();
     for (key, name, arg) in admit(&features::EQUATION_TABLE, operation, &props)? {
         match key {

@@ -172,17 +172,15 @@ impl Schema {
 pub(crate) fn prop_aliases(adapter: Adapter, canonical: &str) -> &'static [PropAlias] {
     // These adapters share equation input normalization. The spelling
     // applies to writes only and does not alias spreadsheet cell formulas.
-    if canonical == "equation"
-        && matches!(
-            adapter.format(),
-            FileFormat::Doc
-                | FileFormat::Docx
-                | FileFormat::Ppt
-                | FileFormat::Pptx
-                | FileFormat::Xls
-                | FileFormat::Xlsx
-        )
-    {
+    #[cfg(any(
+        feature = "doc",
+        feature = "docx",
+        feature = "ppt",
+        feature = "pptx",
+        feature = "xls",
+        feature = "xlsx"
+    ))]
+    if canonical == "equation" && crate::format::equation::writes_latex(adapter.format()) {
         return &[PropAlias {
             name: "latex",
             alias: "formula",

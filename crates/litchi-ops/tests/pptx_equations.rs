@@ -69,7 +69,8 @@ fn writes_need_the_equation_feature() {
                 props! { litchi_ops::Key::wire("latex") => "x" },
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
         let error = file.remove("/slide[2]/equation[1]").unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedCapability);
         let error = file
@@ -78,7 +79,8 @@ fn writes_need_the_equation_feature() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
     }
 }
 
@@ -349,15 +351,23 @@ fn capabilities_report_equation_writes() {
     let latex = equation
         .property(litchi_ops::Key::wire("latex"))
         .expect("latex");
-    assert!(latex.get() && latex.set() && latex.add());
+    let native = cfg!(feature = "pptx-math");
+    assert_eq!(
+        (latex.get(), latex.set(), latex.add()),
+        (native, native, native)
+    );
     for key in ["x", "y", "width", "height"] {
         let property = equation.property(litchi_ops::Key::wire(key)).expect(key);
-        assert!(property.add() && property.set() && property.get(), "{key}");
+        assert_eq!(
+            (property.add(), property.set(), property.get()),
+            (native, true, true),
+            "{key}"
+        );
     }
     let size = equation
         .property(litchi_ops::Key::wire("size"))
         .expect("size");
-    assert!(size.add() && !size.set() && !size.get());
+    assert_eq!((size.add(), size.set(), size.get()), (native, false, false));
     let id = equation.property(litchi_ops::Key::wire("id")).expect("id");
     assert!(!id.add() && !id.set() && id.get());
 }

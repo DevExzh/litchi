@@ -346,7 +346,10 @@ impl Doc {
             return Ok(None);
         };
         limit(LimitKind::Operations, 1, limits.max_operations())?;
-        let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+        if !cfg!(feature = "equation") {
+            return Err(crate::format::equation::disabled(props));
+        }
+        let props = crate::format::equation::inputs(props, FileFormat::Doc)?;
         let source = source(&props, limits)?;
         let start = start_cp(&node)?;
         #[cfg(feature = "equation")]
@@ -432,7 +435,10 @@ impl Doc {
                 "DOC equations are added to ordinary main-story paragraphs",
             ));
         };
-        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "equation"))?;
+        if !cfg!(feature = "equation") {
+            return Err(crate::format::equation::disabled(node.props()));
+        }
+        let props = crate::format::equation::inputs(node.props(), FileFormat::Doc)?;
         let source = source(&props, limits)?;
         let paragraph = parent
             .native_paragraph()?

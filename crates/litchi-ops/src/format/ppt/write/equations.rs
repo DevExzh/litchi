@@ -65,7 +65,10 @@ fn error(code: Code, message: &'static str) -> Error {
 }
 
 fn input(props: &Props<'_>, operation: Operation, limits: &SemanticLimits) -> Result<Input> {
-    let props = crate::format::equation::inputs(props, cfg!(feature = "equation"))?;
+    if !cfg!(feature = "equation") {
+        return Err(crate::format::equation::disabled(props));
+    }
+    let props = crate::format::equation::inputs(props, FileFormat::Ppt)?;
     let mut input = Input::default();
     let mut assigned = 0_u32;
     for (key, value) in props.iter() {

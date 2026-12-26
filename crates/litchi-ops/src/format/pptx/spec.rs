@@ -3367,22 +3367,14 @@ const fn equation_write_entries() -> [crate::registry::Entry<EquationSetter>; EQ
             EQUATION_PROPS[EquationKey::Omml as usize],
             EquationSetter::Omml,
         ),
-        if cfg!(all(feature = "pptx-math", not(feature = "equation"))) {
-            Entry::read(EQUATION_PROPS[EquationKey::Mtef as usize])
-        } else {
-            content(
-                EQUATION_PROPS[EquationKey::Mtef as usize],
-                EquationSetter::Mtef,
-            )
-        },
-        if cfg!(all(feature = "pptx-math", not(feature = "equation"))) {
-            Entry::read(EQUATION_PROPS[EquationKey::ProgId as usize])
-        } else {
-            creation(
-                EQUATION_PROPS[EquationKey::ProgId as usize],
-                EquationSetter::ProgId,
-            )
-        },
+        content(
+            EQUATION_PROPS[EquationKey::Mtef as usize],
+            EquationSetter::Mtef,
+        ),
+        creation(
+            EQUATION_PROPS[EquationKey::ProgId as usize],
+            EquationSetter::ProgId,
+        ),
         Entry::read(EQUATION_PROPS[EquationKey::Error as usize]),
         Entry::read(EQUATION_PROPS[EquationKey::Id as usize]),
         axis(EquationKey::X, 0),
@@ -3397,7 +3389,11 @@ pub(super) const EQUATION_WRITE_TABLE: crate::registry::Table<
     EQUATION_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(equation_write_entries(), []);
-pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] = &EQUATION_WRITE_TABLE.readable();
+pub(crate) const EQUATION_CAPABILITY_PROPS: &[PropSpec] =
+    &crate::format::equation::projection::<EQUATION_WRITE_COUNT>(
+        litchi_core::FileFormat::Pptx,
+        &EQUATION_WRITE_TABLE.readable(),
+    );
 
 /// Group assignments: its click action.
 const fn group_write_entries() -> [crate::registry::Entry<ClickKey>; LINKED_FRAME_PROPS.len()] {

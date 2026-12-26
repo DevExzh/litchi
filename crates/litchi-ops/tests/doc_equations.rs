@@ -68,7 +68,8 @@ fn equations_need_the_equation_feature() {
                 NewNode::wire("equation").prop(litchi_ops::Key::wire("latex"), "x"),
             )
             .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
+        assert_eq!(error.code(), Code::UnsupportedProperty);
+        assert_eq!(error.property_wire(), Some("latex"));
     }
 }
 

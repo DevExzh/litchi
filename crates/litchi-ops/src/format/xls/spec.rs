@@ -438,7 +438,10 @@ static ELEMENTS: [ElementSpec<Kind>; 28] = [
     with_props(&workbook::SPEC.elements[25], super::runs::PROPS),
     with_props(
         &workbook::SPEC.elements[26],
-        super::features::EQUATION_PROPS,
+        &crate::format::equation::projection::<{ super::features::EQUATION_PROPS.len() }>(
+            litchi_core::FileFormat::Xls,
+            super::features::EQUATION_PROPS,
+        ),
     ),
     ElementSpec {
         ..workbook::SPEC.elements[27]

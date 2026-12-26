@@ -382,7 +382,7 @@ impl Pptx {
         // the reapplication check can filter out an unchanged source.
         let props = if kind == Kind::Equation
             && let std::borrow::Cow::Owned(normalized) =
-                crate::format::equation::inputs(&props, cfg!(feature = "pptx-math"))?
+                crate::format::equation::inputs(&props, FileFormat::Pptx)?
         {
             normalized
         } else {

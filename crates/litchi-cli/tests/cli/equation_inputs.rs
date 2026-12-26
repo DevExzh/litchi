@@ -288,3 +288,83 @@ fn whitespace_is_not_an_equation_source() {
         ["set", arg(&path), EQUATION, "--prop", r"latex=\text{a b}"],
     );
 }
+
+#[cfg(not(feature = "equation"))]
+#[test]
+fn disabled_equation_properties_are_not_advertised() {
+    for format in ["doc", "ppt", "xls", "xlsx", "pptx", "docx"] {
+        for args in [
+            vec!["schema", format, "--json"],
+            vec!["capabilities", "--format", format, "--json"],
+        ] {
+            let report = expect(0, args).json();
+            let eq = report["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["element"] == "equation")
+                .unwrap();
+            let native = matches!(format, "pptx" | "docx");
+            assert_eq!(eq["operations"]["add"], native, "{format} {eq}");
+            assert_eq!(eq["operations"]["set"], native, "{format} {eq}");
+            let latex = &eq["properties"]["latex"];
+            assert_eq!(latex["set"], native);
+            if !native {
+                assert!(latex.get("aliases").is_none());
+            }
+            assert_eq!(
+                eq["properties"]["mtef"]["get"],
+                matches!(format, "ppt" | "xls"),
+                "{format}"
+            );
+            assert_eq!(
+                eq["operations"]["remove"],
+                !matches!(format, "ppt" | "xlsx"),
+                "{format}"
+            );
+            assert_eq!(latex["get"], matches!(format, "doc" | "pptx"), "{format}");
+        }
+    }
+}
+
+#[cfg(not(feature = "equation"))]
+#[test]
+fn unavailable_writers_name_the_source_and_build_option() {
+    let dir = tempfile::tempdir().unwrap();
+    for (ext, parent) in [
+        ("doc", "/body/p[1]"),
+        ("ppt", SLIDE),
+        ("xls", "/Sheet1"),
+        ("xlsx", "/Sheet1"),
+    ] {
+        let path = scratch(dir.path(), &format!("test.{ext}"), None);
+        let file = arg(&path);
+        if ext == "ppt" {
+            expect(0, ["add", file, "/", "--type", "slide"]);
+        }
+        if ext == "doc" {
+            expect(
+                0,
+                ["add", file, "/body", "--type", "p", "--prop", "text=Prefix"],
+            );
+        }
+        for key in ["LaTeX", "FoRmUlA", "OMmL"] {
+            let source = format!("{key}=x");
+            let run = expect(
+                4,
+                [
+                    "add", file, parent, "--type", "equation", "--prop", &source, "--json",
+                ],
+            );
+            let err: serde_json::Value = serde_json::from_str(&run.stderr).unwrap();
+            assert_eq!(err["code"], "unsupported_property");
+            assert_eq!(err["property"], key);
+            assert!(
+                err["suggestion"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--features equation")
+            );
+        }
+    }
+}

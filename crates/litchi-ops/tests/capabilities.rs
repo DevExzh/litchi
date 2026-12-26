@@ -3,9 +3,9 @@
 #[path = "capabilities/docx.rs"]
 mod docx;
 
-#[cfg(all(feature = "pptx-math", not(feature = "equation")))]
-#[path = "support/pptx_equations.rs"]
-mod pptx_equations;
+#[cfg(not(feature = "equation"))]
+#[path = "support/equations.rs"]
+mod equations;
 
 use litchi_core::FileFormat;
 #[cfg(any(feature = "docx", feature = "ppt", feature = "pptx"))]
@@ -102,10 +102,8 @@ fn capability_goldens_follow_enabled_formats() {
                 .unwrap()
                 .remove("export");
         }
-        #[cfg(all(feature = "pptx-math", not(feature = "equation")))]
-        if format == FileFormat::Pptx {
-            pptx_equations::native_only(&mut expected_value);
-        }
+        #[cfg(not(feature = "equation"))]
+        equations::project(&mut expected_value, format);
         assert_eq!(actual_value, expected_value, "{golden_name}");
     }
 }
@@ -537,18 +535,18 @@ fn ordinary_reports_hide_native_selection_fields() {
                     property.name()
                 );
             } else if element.name() == "equation" {
-                // An equation's content is read, set and seeded as
-                // LaTeX, OMML or (for an equation object) MTEF; its mode
-                // and an object's ProgID are read and choose what a new
-                // one is; why an object cannot be read is read only.
-                let name = property.name();
-                assert!(property.get(), "equation {name}");
-                assert_eq!(property.add(), name != "error", "equation {name}");
-                assert_eq!(
-                    property.set(),
-                    !matches!(name, "mode" | "progId" | "error"),
-                    "equation {name}"
-                );
+                let object = cfg!(feature = "equation");
+                let latex = cfg!(feature = "markdown-equations");
+                let expected = match property.name() {
+                    "mode" => (true, true, false),
+                    "omml" => (true, true, true),
+                    "latex" => (object, latex, latex),
+                    "mtef" => (object, object, object),
+                    "progId" => (true, object, false),
+                    "error" => (object, false, false),
+                    other => panic!("unexpected equation key {other}"),
+                };
+                assert_eq!((property.get(), property.add(), property.set()), expected);
             } else if element.name() == "document" {
                 let name = property.name();
                 let (get, set) = match name {
@@ -2266,8 +2264,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
-                    | "equation"
-            ),
+            ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
         );
@@ -2326,8 +2323,7 @@ fn pptx_structural_capabilities_follow_owner_and_retention_policy() {
                     | "modernComment"
                     | "reply"
                     | "animation"
-                    | "equation"
-            ),
+            ) || (element.name() == "equation" && cfg!(feature = "pptx-math")),
             "{}",
             element.name()
         );

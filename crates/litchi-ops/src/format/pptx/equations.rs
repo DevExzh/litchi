@@ -609,7 +609,7 @@ impl Pptx {
         };
         bound(LimitKind::StagedBytes, geometry, limits.max_staged_bytes())?;
         let available = limits.with_staged_budget(limits.max_staged_bytes() - geometry);
-        let props = crate::format::equation::inputs(node.props(), cfg!(feature = "pptx-math"))?;
+        let props = crate::format::equation::inputs(node.props(), litchi_core::FileFormat::Pptx)?;
         let request = Request::for_add(super::spec::Kind::Equation, &props, &available)?;
         let input = input(
             &props,

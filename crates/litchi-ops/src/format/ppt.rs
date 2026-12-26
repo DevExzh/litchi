@@ -90,6 +90,7 @@ pub(crate) const SETTABLE: &[&str] = &[
     "hyperlink",
     "run",
     // Equation content, with its preview picture.
+    #[cfg(feature = "equation")]
     "equation",
 ];
 
@@ -100,6 +101,7 @@ pub(crate) const ADDABLE: &[&str] = &[
     "shape",
     "comment",
     "hyperlink",
+    #[cfg(feature = "equation")]
     "equation",
     "tr",
     "col",
@@ -113,6 +115,7 @@ pub(crate) const REMOVABLE: &[&str] = &[
     "slide",
     "comment",
     "hyperlink",
+    #[cfg(feature = "equation")]
     "equation",
     "tr",
     "col",

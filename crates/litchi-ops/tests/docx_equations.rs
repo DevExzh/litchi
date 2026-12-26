@@ -253,7 +253,8 @@ fn latex_needs_the_equation_feature() {
             props! { litchi_ops::Key::wire("latex") => "x" },
         )
         .expect_err("no converter");
-    assert_eq!(error.code(), Code::UnsupportedCapability);
+    assert_eq!(error.code(), Code::UnsupportedProperty);
+    assert_eq!(error.property_wire(), Some("latex"));
 }
 
 #[test]
@@ -432,7 +433,14 @@ fn invalid_equation_writes_are_refused_with_typed_errors() {
                 .prop(litchi_ops::Key::wire("latex"), "x"),
         )
         .expect_err("two contents");
-    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(
+        error.code(),
+        if cfg!(feature = "markdown-equations") {
+            Code::InvalidArgument
+        } else {
+            Code::UnsupportedProperty
+        }
+    );
     let error = file
         .add(
             "/body/p[1]",
