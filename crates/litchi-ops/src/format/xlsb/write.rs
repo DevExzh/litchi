@@ -813,6 +813,11 @@ pub(crate) fn remove_with_limits(
     // prove a real identity patch for signed no-op removals (for example an
     // unstored cell or an identity sheet selector).
     file.admit_edit_for_write()?;
+    if let Some(path) = target.path()
+        && let Some(commit) = file.change_line(path, None, limits)?
+    {
+        return Ok(commit);
+    }
     if let Some(commit) = file.try_remove_chart(&target, limits)? {
         return Ok(commit);
     }
@@ -1028,6 +1033,9 @@ pub(crate) fn move_to_with_limits<'p, 'q>(
     limits: &SemanticLimits,
 ) -> Result<Commit> {
     file.admit_edit_for_write()?;
+    if let Some(commit) = file.change_line(&path, Some(&placement), limits)? {
+        return Ok(commit);
+    }
     let source = resolve_sheet_path(file, &path)?;
     let count = file.tab_count()?;
     let destination = move_destination(file, source, count, &placement)?;

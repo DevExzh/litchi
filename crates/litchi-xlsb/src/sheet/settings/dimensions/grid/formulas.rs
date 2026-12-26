@@ -146,7 +146,19 @@ impl Shift<'_> {
                 if a == 0 && b == self.limit() - 1 {
                     continue;
                 }
-                let (new_a, new_b) = self.interval(a, b).ok_or_else(unsupported)?;
+                let Some((new_a, new_b)) = self.interval(a, b)? else {
+                    // PtgRefErr and PtgAreaErr have the same width and
+                    // operand class as the original reference.
+                    let opcode = match (xti.is_some(), area) {
+                        (true, true) => ptg_types::PTG_AREA_ERR_3D,
+                        (true, false) => ptg_types::PTG_REF_ERR_3D,
+                        (false, true) => ptg_types::PTG_AREA_ERR,
+                        (false, false) => ptg_types::PTG_REF_ERR,
+                    };
+                    data[start] = data[start] & 0x60 | opcode & 0x1f;
+                    data[loc..tokens.start + span.end].fill(0);
+                    continue;
+                };
                 if new_a >= self.limit() {
                     return Err(unsupported());
                 }

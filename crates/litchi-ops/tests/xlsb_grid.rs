@@ -216,6 +216,7 @@ fn tables_names_and_freeze_move_together_or_stay_put() {
         )
         .unwrap_err();
     assert_eq!(invalid.item(), Some(1));
+    assert!(invalid.message().contains("split a table"), "{invalid}");
     assert_eq!(before, seed.to_bytes().unwrap());
 }
 
@@ -259,4 +260,74 @@ fn cross_sheet_references_and_formula_groups_move_without_touching_other_sheets(
         assert!(formula.contains("$C$3"), "{addr}: {formula}");
     }
     assert!(seed.apply(add("row", Some(4), Props::new())).is_err());
+}
+
+#[test]
+fn deleting_rows_and_columns_contracts_areas_and_invalidates_points() {
+    let file = new()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>"gone"})
+        .unwrap()
+        .set("/Sheet1/D4", props! {Key::wire("value")=>"kept"})
+        .unwrap()
+        .set("/Sheet1/A1", props! {Key::wire("formula")=>"$B$2"})
+        .unwrap()
+        .set("/Sheet1/A2", props! {Key::wire("formula")=>"SUM(B1:D4)"})
+        .unwrap();
+    let cols = file.remove("/Sheet1/B:C").unwrap();
+    assert_eq!(
+        read(&cols, "/Sheet1/A1", "formula").as_deref(),
+        Some("#REF!")
+    );
+    assert_eq!(
+        read(&cols, "/Sheet1/A2", "formula").as_deref(),
+        Some("SUM(B1:B4)")
+    );
+    let rows = cols.remove("/Sheet1/row[3]").unwrap();
+    assert_eq!(text(&rows, "/Sheet1/B3").as_deref(), Some("kept"));
+    assert_eq!(
+        read(&rows, "/Sheet1/A2", "formula").as_deref(),
+        Some("SUM(B1:B3)")
+    );
+    assert!(file.remove("/Sheet1/row[300]").is_err());
+}
+
+#[test]
+fn moving_lines_reorders_records_and_preserves_their_targets() {
+    let seed = new()
+        .set("/Sheet1/A1", props! {Key::wire("value")=>"a"})
+        .unwrap()
+        .set("/Sheet1/B2", props! {Key::wire("value")=>"b"})
+        .unwrap()
+        .set("/Sheet1/C3", props! {Key::wire("value")=>"c"})
+        .unwrap()
+        .set("/Sheet1/D4", props! {Key::wire("formula")=>"B2"})
+        .unwrap()
+        .set("/Sheet1/row[2]", props! {Key::wire("height")=>"24pt"})
+        .unwrap()
+        .set("/Sheet1/col[B]", props! {Key::wire("width")=>15})
+        .unwrap();
+    for placement in [
+        litchi_ops::Placement::End,
+        litchi_ops::Placement::inside("/Sheet1").unwrap(),
+        litchi_ops::Placement::inside_at("/sheet[1]", litchi_core::Position::new(3)).unwrap(),
+    ] {
+        let tail = seed.move_to("/Sheet1/row[2]", placement).unwrap();
+        assert_eq!(text(&tail, "/Sheet1/B4").as_deref(), Some("b"));
+    }
+    let rows = seed.move_to("/Sheet1/row[2]", 2usize).unwrap();
+    let file = rows
+        .move_to("/Sheet1/col[B]", litchi_ops::Placement::Start)
+        .unwrap();
+    assert_eq!(text(&file, "/Sheet1/A3").as_deref(), Some("b"));
+    assert_eq!(text(&file, "/Sheet1/B1").as_deref(), Some("a"));
+    assert_eq!(text(&file, "/Sheet1/C2").as_deref(), Some("c"));
+    assert_eq!(
+        read(&file, "/Sheet1/row[3]", "height").as_deref(),
+        Some("24pt")
+    );
+    assert_eq!(
+        read(&file, "/Sheet1/col[A]", "width").as_deref(),
+        Some("15")
+    );
+    assert_eq!(read(&file, "/Sheet1/D4", "formula").as_deref(), Some("A3"));
 }

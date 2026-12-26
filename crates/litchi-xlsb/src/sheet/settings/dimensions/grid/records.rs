@@ -1,5 +1,6 @@
 //! Shift addresses in worksheet records while preserving the original framing.
 
+use super::Action;
 use super::{Encoder, Records, Result, Shift, get, is_cell_kind, kind, outside, put, refused};
 use crate::cell_values::worksheet::append_spans;
 use crate::raw::Kind;
@@ -13,8 +14,13 @@ impl Shift<'_> {
         if a == 0 && b == self.limit() - 1 && !rigid {
             return Ok(());
         }
-        let (first, last) = self.interval(a, b).ok_or_else(outside)?;
-        if rigid && last - first != b - a {
+        let (first, last) = self
+            .interval(a, b)?
+            .ok_or_else(|| refused("cannot delete an entire dependent range"))?;
+        if rigid
+            && (last - first != b - a
+                || matches!(self.action,Action::Move(to) if a<=self.at.min(to) && b>=self.at.max(to)))
+        {
             return Err(refused("cannot split a table, filter or formula group"));
         }
         if last >= self.limit() {
@@ -36,13 +42,57 @@ impl Shift<'_> {
         put(p, at, self.point(n)?)
     }
 
+    fn view_point(&self, p: &mut [u8], at: usize) -> Result<()> {
+        if self.removed(get(p, at)?) {
+            put(p, at, self.at)
+        } else {
+            self.address(p, at)
+        }
+    }
+
     fn adjust(&self, k: Kind, p: &mut [u8], row_break: bool) -> Result<()> {
         let axis = if self.rows { 0 } else { 4 };
         match k {
             kind::ROW_HDR if self.rows => self.address(p, 0)?,
             k if !self.rows && is_cell_kind(k) => self.address(p, 0)?,
             kind::COL_INFO if !self.rows => self.range(p, 0, false)?,
-            kind::WS_DIM | kind::MERGE_CELL | kind::H_LINK => self.range(p, axis * 2, false)?,
+            kind::WS_DIM => {
+                if p.len() < 16 {
+                    return Err(outside());
+                }
+                let at = axis * 2;
+                let (a, b) = (get(p, at)?, get(p, at + 4)?);
+                match self.action {
+                    Action::Move(to) => {
+                        let mut low = self.point(a)?;
+                        let mut high = self.point(b)?;
+                        if (a..=b).contains(&self.at) {
+                            low = low.min(to);
+                            high = high.max(to);
+                            if self.at < b {
+                                low = low.min(self.point(self.at + 1)?);
+                            }
+                            if self.at > a {
+                                high = high.max(self.point(self.at - 1)?);
+                            }
+                        }
+                        put(p, at, low)?;
+                        put(p, at + 4, high)?;
+                    },
+                    Action::Delete if self.removed(a) && self.removed(b) => p[..16].fill(0),
+                    Action::Insert | Action::Delete => self.range(p, at, false)?,
+                }
+            },
+            kind::MERGE_CELL | kind::H_LINK => {
+                self.range(p, axis * 2, self.action != Action::Insert)?
+            },
+            kind::PANE if self.action != Action::Insert => {
+                return Err(refused("cannot remove or move lines under frozen panes"));
+            },
+            kind::BRK if matches!(self.action, Action::Move(_)) => {
+                return Err(refused("cannot reorder page breaks"));
+            },
+
             kind::BEGIN_LIST | kind::SHR_FMLA | kind::ARR_FMLA | kind::BEGIN_A_FILTER => {
                 self.range(p, axis * 2, true)?
             },
@@ -56,11 +106,25 @@ impl Shift<'_> {
             kind::BRK if row_break == self.rows => self.address(p, 0)?,
             kind::BRK => self.range(p, 4, false)?,
             kind::SEL => {
-                self.address(p, 4 + axis)?;
-                self.ranges(p, 16)?;
+                self.view_point(p, 4 + axis)?;
+                for i in 0..get(p, 16)? as usize {
+                    let at = 20 + i * 16 + axis * 2;
+                    let (a, b) = (get(p, at)?, get(p, at + 4)?);
+                    if self.removed(a) && self.removed(b) {
+                        put(p, at, self.at)?;
+                        put(p, at + 4, self.at)?;
+                    } else {
+                        self.range(p, at, false)?;
+                    }
+                }
             },
             kind::WS_PROP if get(p, 11 + axis)? != u32::MAX => self.address(p, 11 + axis)?,
-            kind::BEGIN_WS_VIEW if get(p, 6 + axis)? > self.at => self.address(p, 6 + axis)?,
+            kind::BEGIN_WS_VIEW
+                if get(p, 6 + axis)? != 0
+                    && (self.action != Action::Insert || get(p, 6 + axis)? != self.at) =>
+            {
+                self.view_point(p, 6 + axis)?
+            },
             kind::PANE => {
                 if p.len() < 29 || p[28] & 3 == 0 {
                     return Err(refused("cannot shift split panes"));
@@ -100,11 +164,14 @@ impl Shift<'_> {
         Ok(())
     }
 
-    pub(super) fn rewrite(&self, data: &[u8], local: bool) -> Result<Vec<u8>> {
+    pub(super) fn rewrite(&self, data: &[u8], local: bool, strings: &mut i64) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(data.len());
         let mut row_break = false;
         let mut in_data = false;
         let mut future = false;
+        let mut deleted_row = false;
+        let mut prefix = None;
+        let mut columns = None;
         let mut records = Records::new(data, self.limits);
         while let Some(record) = records.next() {
             let r = record?;
@@ -157,6 +224,52 @@ impl Shift<'_> {
                 },
                 _ => {},
             }
+            if local && self.action != Action::Insert {
+                match k {
+                    kind::CELL_META | kind::VALUE_META if in_data => {
+                        return Err(refused("cannot detach cell metadata"));
+                    },
+                    kind::BEGIN_COL_INFOS if !self.rows => {
+                        columns = Some((out.len(), out.len() + end - r.offset()))
+                    },
+                    kind::END_COL_INFOS if !self.rows => {
+                        if let Some((begin, after)) = columns.take()
+                            && after == out.len()
+                        {
+                            out.truncate(begin);
+                            continue;
+                        }
+                    },
+                    kind::COL_INFO if !self.rows => {
+                        if self.removed(get(p, 0)?) && self.removed(get(p, 4)?) {
+                            continue;
+                        }
+                    },
+                    kind::AC_BEGIN if in_data => prefix = Some(out.len()),
+                    kind::AC_END | kind::RW_DESCENT => {},
+                    kind::ROW_HDR => {
+                        deleted_row = self.rows && self.removed(get(p, 0)?);
+                        if deleted_row {
+                            if let Some(from) = prefix.take() {
+                                out.truncate(from);
+                            }
+                            continue;
+                        }
+                        prefix = None;
+                    },
+                    k if is_cell_kind(k) => {
+                        if deleted_row || !self.rows && self.removed(get(p, 0)?) {
+                            *strings += i64::from(k == kind::CELL_ISST);
+                            continue;
+                        }
+                    },
+                    kind::BEGIN_SHEET_DATA | kind::SHR_FMLA | kind::ARR_FMLA => prefix = None,
+                    _ if in_data => {
+                        return Err(refused("cannot detach an opaque record from a row"));
+                    },
+                    _ => prefix = None,
+                }
+            }
             if local && !self.rows && k == kind::ROW_HDR {
                 let mut cols = std::collections::BTreeSet::new();
                 for next in Records::new(&data[end..], self.limits) {
@@ -165,7 +278,10 @@ impl Shift<'_> {
                         break;
                     }
                     if is_cell_kind(cell.kind()) {
-                        cols.insert(self.point(get(cell.payload(), 0)?)?);
+                        let col = get(cell.payload(), 0)?;
+                        if !self.removed(col) {
+                            cols.insert(self.point(col)?);
+                        }
                     }
                 }
                 let suffix = (get(p, 13)? as usize).saturating_mul(8).saturating_add(17);
@@ -183,9 +299,6 @@ impl Shift<'_> {
             self.formulas(k, bytes, local)?;
             if local {
                 self.adjust(k, bytes, row_break)?;
-            }
-            if k == kind::CALC_PROP {
-                *bytes.get_mut(24).ok_or_else(outside)? |= 1;
             }
         }
         Ok(out)
@@ -215,6 +328,7 @@ mod tests {
         let context = Context::default();
         for rows in [true, false] {
             let shift = Shift {
+                action: Action::Insert,
                 at: 3,
                 count: 1,
                 rows,
@@ -222,11 +336,25 @@ mod tests {
                 limits,
                 context: &context,
             };
-            assert_eq!(shift.rewrite(&source, true).unwrap(), source);
+            assert_eq!(shift.rewrite(&source, true, &mut 0).unwrap(), source);
+            let delete = Shift {
+                action: Action::Delete,
+                at: 1,
+                ..shift
+            };
+            let updated = delete.rewrite(&source, true, &mut 0).unwrap();
+            let view = Records::new(&updated, limits).next().unwrap().unwrap();
+            assert_eq!(get(view.payload(), if rows { 6 } else { 10 }).unwrap(), 2);
+            let mut opaque = Vec::new();
+            let mut writer = Encoder::new(&mut opaque, limits);
+            writer.write_record(kind::BEGIN_SHEET_DATA, &[]).unwrap();
+            writer.write_record(kind::ROW_HDR, &[0; 17]).unwrap();
+            writer.write_record(Kind::new(7000).unwrap(), &[1]).unwrap();
+            assert!(delete.rewrite(&opaque, true, &mut 0).is_err());
             let mut bad = source.clone();
             let field = Records::new(&source, limits).nth(2).unwrap().unwrap();
             bad[field.offset() + 3] = 2;
-            assert!(shift.rewrite(&bad, true).is_err());
+            assert!(shift.rewrite(&bad, true, &mut 0).is_err());
         }
     }
 }

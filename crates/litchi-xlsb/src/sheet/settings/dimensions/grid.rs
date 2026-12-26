@@ -1,7 +1,8 @@
-//! Insert whole lines in BIFF12 streams without serializing the cell values.
+//! Edit whole lines in BIFF12 streams without serializing the cell values.
 
 mod formulas;
 mod records;
+mod reorder;
 
 use super::{
     Edit, Encoder, Error, Limits, Records, Result, column_slot, emit, height, kind,
@@ -44,6 +45,13 @@ fn put(data: &mut [u8], at: usize, value: u32) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Insert,
+    Delete,
+    Move(u32),
+}
+
 struct Shift<'a> {
     rows: bool,
     at: u32,
@@ -51,6 +59,7 @@ struct Shift<'a> {
     sheet: usize,
     limits: Limits,
     context: &'a Context,
+    action: Action,
 }
 
 impl Edit {
@@ -66,9 +75,42 @@ impl Edit {
         lines: &[Line],
     ) -> Result<()> {
         let count = u32::try_from(lines.len()).map_err(|_error| outside())?;
+        self.shift(sheet, rows, at, count, Action::Insert, lines)
+            .map(|_| ())
+    }
+
+    /// Delete a consecutive interval at a zero-based position.
+    ///
+    /// # Errors
+    /// Refuses a dependency that cannot be shifted or removed safely.
+    pub fn delete_lines(&mut self, sheet: usize, rows: bool, at: u32, count: u32) -> Result<bool> {
+        self.shift(sheet, rows, at, count, Action::Delete, &[])
+    }
+
+    /// Move one row or column to its zero-based final position on the same sheet.
+    ///
+    /// # Errors
+    /// Refuses a move that would split a range or separate dependent records.
+    pub fn move_line(&mut self, sheet: usize, rows: bool, at: u32, to: u32) -> Result<bool> {
+        if to >= if rows { ROWS } else { COLUMNS } {
+            return Err(outside());
+        }
+        self.shift(sheet, rows, at, 1, Action::Move(to), &[])
+    }
+
+    fn shift(
+        &mut self,
+        sheet: usize,
+        rows: bool,
+        at: u32,
+        count: u32,
+        action: Action,
+        lines: &[Line],
+    ) -> Result<bool> {
         let book = self.staged.workbook()?;
         let shift = Shift {
             rows,
+            action,
             at,
             count,
             sheet,
@@ -100,9 +142,11 @@ impl Edit {
             ));
         }
         let mut candidate = self.clone();
-        shift.apply(&mut candidate, lines)?;
-        *self = candidate;
-        Ok(())
+        let changed = shift.apply(&mut candidate, lines)?;
+        if changed {
+            *self = candidate;
+        }
+        Ok(changed)
     }
 }
 
@@ -111,18 +155,45 @@ impl Shift<'_> {
         if self.rows { ROWS } else { COLUMNS }
     }
 
-    fn interval(&self, a: u32, b: u32) -> Option<(u32, u32)> {
-        litchi_sheet::grid::interval((a, b), self.at, self.count, true, &[])
+    fn removed(&self, n: u32) -> bool {
+        self.action == Action::Delete && (self.at..self.at + self.count).contains(&n)
+    }
+
+    fn interval(&self, a: u32, b: u32) -> Result<Option<(u32, u32)>> {
+        if let Action::Move(to) = self.action {
+            let (lo, hi) = (self.at.min(to), self.at.max(to));
+            if b < lo || hi < a || (a <= lo && b >= hi) {
+                return Ok(Some((a, b)));
+            }
+            if a == b && a == self.at {
+                return Ok(Some((to, to)));
+            }
+            if a < lo || b > hi || (a..=b).contains(&self.at) {
+                return Err(refused("the move would split a referenced range"));
+            }
+            return Ok(Some(if to > self.at {
+                (a - 1, b - 1)
+            } else {
+                (a + 1, b + 1)
+            }));
+        }
+        Ok(litchi_sheet::grid::interval(
+            (a, b),
+            self.at,
+            self.count,
+            self.action == Action::Insert,
+            &[],
+        ))
     }
 
     fn point(&self, n: u32) -> Result<u32> {
-        self.interval(n, n)
+        self.interval(n, n)?
             .map(|p| p.0)
             .filter(|&p| p < self.limit())
             .ok_or_else(outside)
     }
 
-    fn apply(&self, edit: &mut Edit, lines: &[Line]) -> Result<()> {
+    fn apply(&self, edit: &mut Edit, lines: &[Line]) -> Result<bool> {
         let staged = &mut edit.staged;
         let owner = staged.worksheet(self.sheet)?;
         let main = staged.opc().main_document_part()?.partname().clone();
@@ -178,13 +249,30 @@ impl Shift<'_> {
         if !parts.iter().any(|(_, ws, local)| *ws && *local) {
             return Err(refused("unrecognized worksheet part"));
         }
+        let mut changed = false;
+        let mut strings = 0;
         for (uri, ws, local) in parts {
             let data = staged.blob(&uri)?;
-            let mut out = self.rewrite(data, local)?;
+            let mut out = self.rewrite(data, local, &mut strings)?;
             if ws && local {
-                out = self.insert(&out, lines)?;
+                match self.action {
+                    Action::Insert => out = self.insert(&out, lines)?,
+                    Action::Delete => {
+                        super::outline_max(
+                            &mut out,
+                            self.limits,
+                            if self.rows {
+                                kind::ROW_HDR
+                            } else {
+                                kind::COL_INFO
+                            },
+                        )?;
+                    },
+                    Action::Move(to) => self.reorder(&mut out, to)?,
+                }
             }
             if out != data {
+                changed = true;
                 if !exclusively_owned(staged.opc(), [&uri], LinkPolicy::Exclusive)? {
                     return Err(refused("cannot shift a shared workbook part"));
                 }
@@ -195,7 +283,33 @@ impl Shift<'_> {
                 }
             }
         }
-        edit.remove_calculation_chain()
+        if changed {
+            if strings != 0 {
+                let worksheets =
+                    crate::cell_values::scalar_sst::sheet_uris(staged.workbook()?.as_ref())?;
+                staged.update(|opc| {
+                    crate::cell_values::scalar_sst::reconcile_parts(
+                        worksheets,
+                        opc,
+                        crate::cell_values::Limits::DEFAULT,
+                        -strings,
+                    )
+                })?;
+            }
+            let mut r = Records::new(staged.blob(&main)?, self.limits);
+            while let Some(record) = r.next() {
+                let record = record?;
+                if record.kind() == kind::CALC_PROP {
+                    let mut bytes = staged.blob(&main)?.to_vec();
+                    let offset = r.offset() - record.len();
+                    *bytes[offset..r.offset()].get_mut(24).ok_or_else(outside)? |= 1;
+                    staged.replace_blob(&main, bytes)?;
+                    break;
+                }
+            }
+            edit.remove_calculation_chain()?;
+        }
+        Ok(changed)
     }
 
     fn insert(&self, data: &[u8], lines: &[Line]) -> Result<Vec<u8>> {

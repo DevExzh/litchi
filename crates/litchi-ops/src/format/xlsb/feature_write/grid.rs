@@ -1,4 +1,4 @@
-//! Worksheet line insertions. Adjacent additions share one workbook edit.
+//! Worksheet line edits. Adjacent additions share one workbook edit.
 
 use super::super::{spec, write};
 use super::{
@@ -18,6 +18,15 @@ pub(in crate::format::xlsb) static COLS: Entry<()> = Entry {
     access: Access::Add(()),
     clear: false,
 };
+
+#[cold]
+fn grid_error(err: litchi_xlsb::package::PackageError) -> Error {
+    if let litchi_xlsb::package::PackageError::Refused(reason) = err {
+        super::error(Code::UnsupportedCapability, reason.reason())
+    } else {
+        authored(err)
+    }
+}
 
 fn plan(node: &NewNode<'_>, rows: bool) -> Result<(Option<u32>, Line)> {
     let table = if rows {
@@ -191,7 +200,7 @@ impl Xlsb {
         let editor = self.editor_for_write()?;
         let mut edit = Edit::open(&editor, budget)?;
         edit.insert_lines(sheet, rows, at, lines)
-            .map_err(authored)?;
+            .map_err(grid_error)?;
         self.publish(edit, lines.len(), budget)
     }
 }
@@ -257,5 +266,124 @@ impl Xlsb {
             self.insert_lines(sheet, rows, start, &lines, limits)?,
             paths,
         ))
+    }
+}
+
+fn band(s: &str) -> Option<(bool, u32, u32)> {
+    let (a, b) = s.split_once(':')?;
+    let line = |v: &str| {
+        v.strip_prefix('$')
+            .unwrap_or(v)
+            .parse::<u32>()
+            .ok()?
+            .checked_sub(1)
+    };
+    let (rows, a, b) = if let (Some(first), Some(last)) = (line(a), line(b)) {
+        (true, first, last)
+    } else {
+        (
+            false,
+            Column::from_a1(a).ok()?.get(),
+            Column::from_a1(b).ok()?.get(),
+        )
+    };
+    (a <= b && b < if rows { ROWS } else { COLUMNS }).then(|| (rows, a, b - a + 1))
+}
+
+impl Xlsb {
+    pub(in crate::format::xlsb) fn change_line(
+        &self,
+        path: &crate::path::PathArg<'_>,
+        placement: Option<&NodePlacement<'_>>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        let [parent, last] = path.path().steps() else {
+            return Ok(None);
+        };
+        let nav = Nav::new(self);
+        let bad = || {
+            Error::new(
+                Code::UnsupportedCapability,
+                "select a row or column on the same worksheet",
+            )
+        };
+        let (sheet, rows, at, count) = if placement.is_none()
+            && last.predicates().is_empty()
+            && last.cell_range().is_none()
+            && let Some((rows, at, count)) = band(last.name())
+        {
+            let p = crate::path::PathArg::from(Path::from_steps([parent.clone()]));
+            let parent = resolve::get(&nav, &p)?;
+            if !matches!(parent.item(), Item::Sheet(_)) {
+                return Err(bad());
+            }
+            (parent.sheet_position(), rows, at, count)
+        } else if matches!(
+            crate::path::vocabulary::WORKBOOK.canonical(last.name()),
+            Some("row" | "col")
+        ) {
+            let target = resolve::get(&nav, path)?;
+            let (rows, at) = match target.item() {
+                Item::Row(r) => (true, r.index),
+                Item::Column(c) => (false, c.index),
+                _ => return Err(bad()),
+            };
+            (target.sheet_position(), rows, at, 1)
+        } else {
+            return Ok(None);
+        };
+        write::check_remove_limits(count as usize, limits)?;
+        let budget = limits.max_snapshot_bytes();
+        let editor = self.editor_for_write()?;
+        let mut edit = Edit::open(&editor, budget)?;
+        let changed = if let Some(dest) = placement {
+            let to = match dest {
+                NodePlacement::Start => 0,
+                NodePlacement::Position(p) => u32::try_from(p.get()).map_err(|_| bad())?,
+                NodePlacement::Before(anchor) | NodePlacement::After(anchor) => {
+                    let anchor = resolve::get(&nav, anchor)?;
+                    if anchor.sheet_position() != sheet {
+                        return Err(bad());
+                    }
+                    let n = match anchor.item() {
+                        Item::Row(r) if rows => r.index,
+                        Item::Column(c) if !rows => c.index,
+                        _ => return Err(bad()),
+                    };
+                    if n == at {
+                        n
+                    } else {
+                        n - u32::from(at < n) + u32::from(matches!(dest, NodePlacement::After(_)))
+                    }
+                },
+                NodePlacement::End | NodePlacement::Into(..) => {
+                    let original = crate::path::PathArg::from(Path::from_steps([parent.clone()]));
+                    let (path, position) = match dest {
+                        NodePlacement::Into(path, position) => (path, *position),
+                        _ => (&original, None),
+                    };
+                    let parent = resolve::get(&nav, path)?;
+                    if !matches!(parent.item(), Item::Sheet(_)) || parent.sheet_position() != sheet
+                    {
+                        return Err(bad());
+                    }
+                    match position {
+                        Some(p) => u32::try_from(p.get()).map_err(|_| bad())?,
+                        None => tail(&parent, rows)?.saturating_sub(1),
+                    }
+                },
+            };
+            edit.move_line(sheet, rows, at, to)
+        } else {
+            edit.delete_lines(sheet, rows, at, count)
+        }
+        .map_err(grid_error)?;
+        if !changed {
+            return Err(Error::new(
+                Code::NotFound,
+                "no worksheet records or references would move",
+            ));
+        }
+        self.publish(edit, 1, budget).map(Some)
     }
 }
