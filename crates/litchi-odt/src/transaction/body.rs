@@ -39,7 +39,7 @@ impl Edit {
     pub(crate) fn set_track_revisions(&mut self, enabled: bool) -> FamilyResult<&mut Self> {
         let doc = self.source.document()?;
         self.stage_body(|edits, body| {
-            edits.set_track_revisions(body, doc.tracking_offset(), enabled)
+            edits.set_track_revisions(body, doc.track_revisions(), enabled)
         })
     }
 

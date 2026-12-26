@@ -28,9 +28,21 @@
 pub(crate) mod defaults;
 pub use defaults::{Defaults, DefaultsUpdate};
 
+/// The recording switch and whether its declaration can be edited.
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct Tracking {
+    /// Explicit recording state of the document.
+    pub enabled: Option<bool>,
+    /// A protected or ambiguous declaration cannot be replaced or replayed.
+    pub locked: bool,
+    pub(crate) at: Option<usize>,
+    pub(crate) attribute: Option<usize>,
+}
+
 #[inline]
 pub(crate) fn record_tracking(
-    at: &mut Option<usize>,
+    tracking: &mut Tracking,
     resolver: &quick_xml::name::NamespaceResolver,
     event: &quick_xml::events::Event<'_>,
     content: &str,
@@ -39,30 +51,49 @@ pub(crate) fn record_tracking(
         events::Event,
         name::{Namespace, ResolveResult},
     };
-    if let Event::Start(tag) | Event::Empty(tag) = event
-        && tag.name().as_ref().ends_with(b"tracked-changes")
-        && tag.local_name().as_ref() == b"tracked-changes"
-        && matches!(resolver.resolve_element(tag.name()).0,ResolveResult::Bound(Namespace(uri)) if uri==litchi_odf_common::namespace::TEXTNS.as_bytes())
+    let (Event::Start(tag) | Event::Empty(tag)) = event else {
+        return;
+    };
+    if !tag.name().as_ref().ends_with(b"tracked-changes")
+        || tag.local_name().as_ref() != b"tracked-changes"
     {
-        *at = Some(if at.is_some() {
-            0
-        } else {
-            tag.as_ptr() as usize - content.as_ptr() as usize - 1
-        });
+        return;
     }
-}
-
-pub(crate) fn tracking(content: &str, at: Option<usize>) -> Option<bool> {
-    use crate::body::xml;
-    let at = at.filter(|&at| at != 0)?;
-    let tag = &content[at..xml::tag_end(content.as_bytes(), at)?];
-    let prefix = xml::tag_name(tag).split_once(':')?.0;
-    let (_, raw) =
-        xml::attributes(tag).find(|(k, _)| k.split_once(':') == Some((prefix, "track-changes")))?;
-    match xml::unescape(raw).as_ref() {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
+    let text = |name| matches!(name,ResolveResult::Bound(Namespace(uri)) if uri==litchi_odf_common::namespace::TEXTNS.as_bytes());
+    if !text(resolver.resolve_element(tag.name()).0) {
+        return;
+    }
+    if tracking
+        .at
+        .replace(tag.as_ptr() as usize - content.as_ptr() as usize - 1)
+        .is_some()
+    {
+        tracking.locked = true;
+        tracking.enabled = None;
+        return;
+    }
+    for (i, attr) in tag.attributes().enumerate() {
+        let Ok(attr) = attr else {
+            tracking.locked = true;
+            return;
+        };
+        let (ns, local) = resolver.resolve_attribute(attr.key);
+        if !text(ns) {
+            continue;
+        }
+        match local.as_ref() {
+            b"protection-key" => tracking.locked = true,
+            b"track-changes" => {
+                tracking.locked |= tracking.attribute.replace(i).is_some();
+                let raw = std::str::from_utf8(&attr.value).unwrap_or_default();
+                tracking.enabled = match crate::body::xml::unescape(raw).as_ref() {
+                    "true" | "1" => Some(true),
+                    "false" | "0" => Some(false),
+                    _ => None,
+                };
+            },
+            _ => {},
+        }
     }
 }
 

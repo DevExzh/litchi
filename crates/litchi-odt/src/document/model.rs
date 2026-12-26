@@ -26,7 +26,7 @@ pub(crate) struct State {
     /// Parsed `meta.xml` (document metadata), if present.
     pub(crate) meta: Option<Meta>,
     /// Registry of all styles in the document.
-    pub(crate) tracking: Option<usize>,
+    pub(crate) tracking: crate::metadata::Tracking,
     pub(crate) pages: crate::page_layout::geometry::Index,
     pub(crate) style_registry: StyleRegistry,
     /// Repairs tolerated while the package was opened.

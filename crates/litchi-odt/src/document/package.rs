@@ -17,14 +17,10 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 impl Document {
-    pub(crate) fn tracking_offset(&self) -> Option<usize> {
-        self.state.tracking
-    }
-
-    /// The explicit revision tracking switch, when present.
+    /// The revision tracking setting and its editability.
     #[must_use]
-    pub fn track_revisions(&self) -> Option<bool> {
-        crate::metadata::tracking(self.transaction_content_xml(), self.state.tracking)
+    pub fn track_revisions(&self) -> crate::metadata::Tracking {
+        self.state.tracking
     }
 
     /// Paragraph family defaults, or none if the declarations are ambiguous.
@@ -417,7 +413,7 @@ mod tests {
                 content,
                 styles,
                 meta,
-                tracking: None,
+                tracking: Default::default(),
                 pages: Default::default(),
                 style_registry,
                 tolerance,

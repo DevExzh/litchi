@@ -203,3 +203,44 @@ fn tracking_keeps_the_table_and_protected_tracking_names_the_requested_alias() {
         );
     }
 }
+
+#[test]
+fn tracking_uses_expanded_names_and_skips_protected_replay() {
+    for locked in [true, false] {
+        let key = if locked {
+            r#" x:protection-key="AQID""#
+        } else {
+            ""
+        };
+        let file = super::with_body(
+            "",
+            &format!(
+                r#"<t:tracked-changes xmlns:x="urn:oasis:names:tc:opendocument:xmlns:text:1.0" x:track-changes="true"{key}/><t:p>Body</t:p>"#
+            ),
+        );
+        assert_eq!(property(&file, "trackRevisions").as_deref(), Some("true"));
+        let dump = file.dump().unwrap();
+        let replay = create(FileFormat::Odt)
+            .unwrap()
+            .batch(dump.items(), BatchMode::Atomic)
+            .unwrap();
+        assert_eq!(
+            property(replay.file(), "trackRevisions").as_deref(),
+            (!locked).then_some("true")
+        );
+        if !locked {
+            let edited = file
+                .set("/", Props::from_wire([("trackRevisions", "false")]))
+                .unwrap();
+            assert_eq!(
+                property(&edited, "trackRevisions").as_deref(),
+                Some("false")
+            );
+            assert!(
+                String::from_utf8(edited.to_bytes().unwrap())
+                    .unwrap()
+                    .contains(r#"x:track-changes="false""#)
+            );
+        }
+    }
+}

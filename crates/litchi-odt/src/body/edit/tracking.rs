@@ -6,36 +6,38 @@ impl BodyEdits {
     pub(crate) fn set_track_revisions(
         &mut self,
         body: Body<'_>,
-        at: Option<usize>,
+        tracking: crate::metadata::Tracking,
         enabled: bool,
     ) -> Result<()> {
         let refused =
             || Error::Unsupported("protected or ambiguous ODT tracking declaration".into());
-        if crate::metadata::tracking(body.content, at) == Some(enabled) {
+        if tracking.enabled == Some(enabled) {
             return Ok(());
+        }
+        if tracking.locked {
+            return Err(refused());
         }
         let p = body.prefixes();
         let prefix = p.prefix(Ns::Text);
-        if let Some(at) = at {
-            if at == 0 {
-                return Err(refused());
-            }
+        if let Some(at) = tracking.at {
             let tag =
                 &body.content[at..xml::tag_end(body.content.as_bytes(), at).ok_or_else(refused)?];
-            if !p.is(xml::tag_name(tag).as_bytes(), Ns::Text, "tracked-changes")
-                || xml::attributes(tag).any(|(k, _)| {
-                    k.ends_with(":protection-key")
-                        || k.ends_with(":track-changes")
-                            && !p.is(k.as_bytes(), Ns::Text, "track-changes")
-                })
-            {
-                return Err(refused());
-            }
-            let new = rewrite_tag(
-                tag,
-                p,
-                &[(Ns::Text, "track-changes", Some(enabled.to_string()))],
-            );
+            let new = if let Some(i) = tracking.attribute {
+                let (key, _) = xml::attributes(tag).nth(i).ok_or_else(refused)?;
+                let mut changed = super::normalize_tag(tag);
+                let (_, range) = xml::attribute_span(&changed, key).ok_or_else(refused)?;
+                changed.replace_range(range, if enabled { "true" } else { "false" });
+                changed
+            } else {
+                if !p.is(xml::tag_name(tag).as_bytes(), Ns::Text, "tracked-changes") {
+                    return Err(refused());
+                }
+                rewrite_tag(
+                    tag,
+                    p,
+                    &[(Ns::Text, "track-changes", Some(enabled.to_string()))],
+                )
+            };
             page::replace(body.content, &mut self.document_splices, tag, new, None);
         } else {
             let mut mark =

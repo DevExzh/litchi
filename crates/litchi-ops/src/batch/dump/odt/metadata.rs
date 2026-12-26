@@ -30,6 +30,14 @@ pub(in crate::batch::dump) fn document_properties(
             Some("pageLayout"),
         );
     }
+    let locked = odt.locked_tracking()?;
+    if locked {
+        warn(
+            out,
+            "dump skipped protected or ambiguous ODT revision tracking",
+            Some("trackRevisions"),
+        );
+    }
     let (writable, other) = fields(&xml);
     let mut warning = other.then_some("dump skipped read-only or custom ODT metadata");
     if writable || page {
@@ -54,9 +62,13 @@ pub(in crate::batch::dump) fn document_properties(
                 root,
                 ElementKind::Document,
                 Command::Set,
-                &["marginHeader", "marginFooter"],
+                if locked {
+                    &["marginHeader", "marginFooter", "trackRevisions"]
+                } else {
+                    &["marginHeader", "marginFooter"]
+                },
             )?;
-            if props.is_empty() {
+            if props.is_empty() && !locked {
                 warning = Some("dump skipped unreadable ODT document properties");
             }
             if matches!(props.get(crate::keys::KEYWORDS), Some(PropValue::List(words)) if words.iter().any(String::is_empty))

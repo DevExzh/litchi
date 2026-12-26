@@ -55,7 +55,7 @@ pub struct SourceBackedDocument {
     content: Content,
     styles: Option<Styles>,
     meta: Option<Meta>,
-    tracking: Option<usize>,
+    tracking: crate::metadata::Tracking,
     pages: crate::page_layout::geometry::Index,
     style_registry: StyleRegistry,
     text_queries: AtomicUsize,
@@ -379,11 +379,9 @@ impl SourceBackedDocument {
     ///
     /// # Errors
     /// Returns an error if the underlying source changed.
-    pub fn track_revisions(&self) -> Result<Option<bool>> {
-        Ok(crate::metadata::tracking(
-            self.content_xml()?,
-            self.tracking,
-        ))
+    pub fn track_revisions(&self) -> Result<crate::metadata::Tracking> {
+        self.check_source()?;
+        Ok(self.tracking)
     }
 
     /// Paragraph family defaults, or none if the declarations are ambiguous.

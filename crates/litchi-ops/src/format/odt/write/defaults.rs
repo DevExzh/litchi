@@ -129,6 +129,14 @@ fn value(d: &Defaults<'_>, i: usize) -> Option<Value<'static>> {
 pub(in crate::format::odt) type Values = [Option<Value<'static>>; PROPS.len()];
 
 impl Odt {
+    pub(in crate::format::odt) fn tracking(&self) -> Result<litchi_odt::metadata::Tracking> {
+        match self.owner() {
+            OdtOwner::Eager(doc) => Ok(doc.track_revisions()),
+            #[cfg(any(unix, windows))]
+            OdtOwner::Source(doc) => self.owner().finish(doc.track_revisions()),
+        }
+    }
+
     fn defaults(&self) -> Result<Option<Defaults<'_>>> {
         match self.owner() {
             OdtOwner::Eager(doc) => Ok(doc.document_defaults()),
@@ -142,18 +150,14 @@ impl Odt {
             return Ok(v.as_deref());
         }
         let defaults = self.defaults()?;
-        let tracking = match self.owner() {
-            OdtOwner::Eager(doc) => doc.track_revisions(),
-            #[cfg(any(unix, windows))]
-            OdtOwner::Source(doc) => self.owner().finish(doc.track_revisions())?,
-        };
+        let tracking = self.tracking()?;
         Ok(self
             .0
             .defaults
             .get_or_init(|| {
                 let mut values =
                     std::array::from_fn(|i| defaults.as_ref().and_then(|d| value(d, i)));
-                values[16] = tracking.map(Value::Bool);
+                values[16] = tracking.enabled.map(Value::Bool);
                 values.iter().any(Option::is_some).then(|| Box::new(values))
             })
             .as_deref())
