@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -2237,105 +2238,76 @@ def audit_iwork_example_source_topology(root: Path = ROOT) -> list[str]:
     return sorted(set(violations))
 
 
+# Where a comment, string or character literal can begin.  Everything between two
+# matches is code and is copied as it stands.
+_RUST_NON_CODE_START = re.compile(r"""//|/\*|(?:[bc]r|r)(?P<hashes>\#*)"|"|'""")
+_RUST_BLOCK_COMMENT_EDGE = re.compile(r"/\*|\*/")
+_RUST_STRING_REST = re.compile(r'[^"\\]*(?:\\.[^"\\]*)*"', re.DOTALL)
+_RUST_CHARACTER_LITERAL = re.compile(
+    r"""'(?:\\u\{[^}]*\}|\\(?!u\{).|[^\n\r'\\])'""", re.DOTALL
+)
+_NOT_NEWLINE = re.compile(r"[^\n]+")
+
+
+@lru_cache(maxsize=64)
 def _mask_rust_non_code(source: str) -> str:
     """Mask Rust comments and literals while preserving offsets and newlines."""
 
-    masked = list(source)
-
-    def mask(start: int, end: int) -> None:
-        for offset in range(start, end):
-            if masked[offset] != "\n":
-                masked[offset] = " "
-
-    def raw_string_end(start: int) -> int | None:
-        cursor = start
-        if source.startswith(("br", "cr"), cursor):
-            cursor += 2
-        elif source.startswith("r", cursor):
-            cursor += 1
-        else:
-            return None
-        hashes_start = cursor
-        while cursor < len(source) and source[cursor] == "#":
-            cursor += 1
-        if cursor >= len(source) or source[cursor] != '"':
-            return None
-        terminator = '"' + source[hashes_start:cursor]
-        closing = source.find(terminator, cursor + 1)
-        return len(source) if closing < 0 else closing + len(terminator)
-
-    def quoted_string_end(start: int) -> int:
-        cursor = start + 1
-        while cursor < len(source):
-            if source[cursor] == "\\":
-                cursor += 2
-            elif source[cursor] == '"':
-                return cursor + 1
-            else:
-                cursor += 1
-        return len(source)
-
-    def character_literal_end(start: int) -> int | None:
-        cursor = start + 1
-        if cursor >= len(source) or source[cursor] in ("\n", "\r", "'"):
-            return None
-        if source[cursor] == "\\":
-            cursor += 1
-            if cursor >= len(source):
-                return len(source)
-            if source[cursor] == "u" and cursor + 1 < len(source) and source[cursor + 1] == "{":
-                closing = source.find("}", cursor + 2)
-                if closing < 0:
-                    return len(source)
-                cursor = closing + 1
-            else:
-                cursor += 1
-        else:
-            cursor += 1
-        return cursor + 1 if cursor < len(source) and source[cursor] == "'" else None
-
+    parts: list[str] = []
+    copied = 0
     cursor = 0
-    while cursor < len(source):
-        if source.startswith("//", cursor):
-            end = source.find("\n", cursor + 2)
-            end = len(source) if end < 0 else end
-            mask(cursor, end)
-            cursor = end
-            continue
-        if source.startswith("/*", cursor):
+    length = len(source)
+    while (found := _RUST_NON_CODE_START.search(source, cursor)) is not None:
+        start = found.start()
+        token = found.group()
+        if token == "//":
+            end = source.find("\n", found.end())
+        elif token == "/*":
+            end = -1
             depth = 1
-            end = cursor + 2
-            while end < len(source) and depth:
-                if source.startswith("/*", end):
-                    depth += 1
-                    end += 2
-                elif source.startswith("*/", end):
-                    depth -= 1
-                    end += 2
-                else:
-                    end += 1
-            mask(cursor, end)
-            cursor = end
-            continue
-        raw_end = raw_string_end(cursor)
-        if raw_end is not None:
-            mask(cursor, raw_end)
-            cursor = raw_end
-            continue
-        if source[cursor] == '"':
-            end = quoted_string_end(cursor)
-            mask(cursor, end)
-            cursor = end
-            continue
-        if source[cursor] == "'":
-            end = character_literal_end(cursor)
-            if end is not None:
-                mask(cursor, end)
-                cursor = end
-                continue
-        cursor += 1
+            for edge in _RUST_BLOCK_COMMENT_EDGE.finditer(source, found.end()):
+                depth += 1 if edge.group() == "/*" else -1
+                if depth == 0:
+                    end = edge.end()
+                    break
+        elif token == "'":
+            literal = _RUST_CHARACTER_LITERAL.match(source, start)
+            if literal is None:
+                # A lifetime or label, or an escape that the file ends in.
+                cursor = found.end()
+                if not _unfinished_character_escape(source, start):
+                    continue
+                end = -1
+            else:
+                end = literal.end()
+        elif token == '"':
+            rest = _RUST_STRING_REST.match(source, found.end())
+            end = -1 if rest is None else rest.end()
+        else:
+            terminator = '"' + found["hashes"]
+            end = source.find(terminator, found.end())
+            end = -1 if end < 0 else end + len(terminator)
+        if end < 0:
+            end = length
+        parts.append(source[copied:start])
+        parts.append(_NOT_NEWLINE.sub(_blanks, source[start:end]))
+        copied = cursor = end
+    parts.append(source[copied:])
+    return "".join(parts)
 
-    return "".join(masked)
+
+def _blanks(text: re.Match[str]) -> str:
+    return " " * len(text.group())
+
+
+def _unfinished_character_escape(source: str, start: int) -> bool:
+    """Return whether the escape after the apostrophe runs to the end of the file."""
+
+    if not source.startswith("\\", start + 1):
+        return False
+    if start + 2 >= len(source):
+        return True
+    return source.startswith("u{", start + 2) and source.find("}", start + 4) < 0
 
 
 def _mask_rust_comments(source: str) -> str:
