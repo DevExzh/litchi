@@ -512,3 +512,19 @@ fn defaults_round_to_word_units_before_checking_limits() {
         assert_eq!(edit.value().warnings[0].property_wire(), Some(key));
     }
 }
+
+#[test]
+fn empty_default_font_records_are_not_reported() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/ole/doc/3endnotes.doc").to_vec()).unwrap();
+    for key in [
+        "docDefaults.font",
+        "docDefaults.font.hAnsi",
+        "docDefaults.font.eastAsia",
+        "docDefaults.font.complexScript",
+    ] {
+        if let Some(s) = read(&file, "/", key) {
+            assert!(!s.trim().is_empty(), "{key}");
+        }
+    }
+}

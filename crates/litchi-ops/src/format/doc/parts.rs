@@ -392,7 +392,10 @@ pub(super) fn default_value(doc: &Doc, i: usize) -> Option<Value<'_>> {
         13..=16 => S_WIDOW + [10, 11, 6, 8][i - 13],
         _ => return None,
     };
-    style_value(doc, 0, view, key).or_else(|| font(doc, *sheet.default_fonts().get(i)?))
+    let meaningful = |v: &Value<'_>| !matches!(v,Value::Text(s) if s.trim().is_empty());
+    style_value(doc, 0, view, key)
+        .filter(meaningful)
+        .or_else(|| font(doc, *sheet.default_fonts().get(i)?).filter(meaningful))
 }
 
 /// The value at `index` of the style table for style `istd`.
