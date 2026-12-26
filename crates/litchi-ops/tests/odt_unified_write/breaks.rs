@@ -1,0 +1,195 @@
+//! Page and column breaks at paragraph boundaries.
+use super::{
+    FileFormat,
+    marks::{add, apply, check, set},
+    prop,
+    regressions::document,
+    reopen,
+};
+use litchi_ops::{BatchMode, Code, Props, create};
+
+const P: &str = "/body/p[1]";
+const FIRST: &str = "/body/p[1]/break[1]";
+const SECOND: &str = "/body/p[2]/break[1]";
+
+#[test]
+fn add_query_switch_and_replay_breaks() {
+    let base = create(FileFormat::Odt).unwrap();
+    let mut first = add(P, "pagebreak", &[("type", "column")]);
+    first.index = Some(0);
+    let file = apply(
+        &base,
+        &[
+            add("/body", "p", &[("text", "one")]),
+            add("/body", "p", &[("text", "two")]),
+            add("/body/p[2]", "pagebreak", &[]),
+            first,
+        ],
+    );
+    for doc in [
+        &file,
+        &reopen(&file),
+        &apply(&base, file.dump().unwrap().items()),
+    ] {
+        check(doc, FIRST, &[("breakType", "column")]);
+        check(doc, SECOND, &[("breakType", "page")]);
+        assert_eq!(doc.query("break").unwrap().count(), 2);
+        assert_eq!(prop(doc, P, "breakAfter"), None);
+        assert_eq!(
+            doc.set(FIRST, Props::from_wire([("breakType", "column")]))
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            doc.to_bytes().unwrap()
+        );
+    }
+    let commit = file
+        .batch(
+            &[
+                set(FIRST, &[("breakType", "page")]),
+                set(SECOND, &[("breakType", "column")]),
+            ],
+            BatchMode::Atomic,
+        )
+        .unwrap();
+    check(commit.file(), P, &[("pageBreakBefore", "true")]);
+    check(commit.file(), "/body/p[2]", &[("breakAfter", "column")]);
+    assert_eq!(
+        commit
+            .patch()
+            .inverse()
+            .apply(commit.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        file.to_bytes().unwrap()
+    );
+    let back = apply(
+        &file,
+        &[
+            set(FIRST, &[("breakType", "page")]),
+            set(FIRST, &[("breakType", "column")]),
+        ],
+    );
+    check(&back, FIRST, &[("breakType", "column")]);
+}
+
+#[test]
+fn page_break_preserves_the_master_and_its_neighbour() {
+    let styles = r#"<style:style style:name="Heading" style:family="paragraph" style:master-page-name="Landscape"><style:paragraph-properties fo:break-before="page"/></style:style>"#;
+    let base = document(
+        styles,
+        r#"<text:p text:style-name="Heading">one</text:p><text:p text:style-name="Heading">two</text:p>"#,
+    );
+    let same = base
+        .set(P, Props::from_wire([("pageBreakBefore", "true")]))
+        .unwrap();
+    assert_eq!(same.to_bytes().unwrap(), base.to_bytes().unwrap());
+    let file = apply(&base, &[set(P, &[("pageBreakBefore", "false")])]);
+    assert!(file.get(FIRST).is_err());
+    check(&file, "/body/p[2]/break[1]", &[("breakType", "page")]);
+    assert!(
+        String::from_utf8(file.to_bytes().unwrap())
+            .unwrap()
+            .contains(r#"style:master-page-name="Landscape""#)
+    );
+    for keys in [
+        [("pageBreakBefore", "true"), ("BreakBefore", "column")],
+        [("BreakBefore", "column"), ("pageBreakBefore", "true")],
+    ] {
+        let err = base.set(P, Props::from_wire(keys)).unwrap_err();
+        assert_eq!(
+            (err.code(), err.property_wire()),
+            (Code::UnsupportedProperty, Some(keys[1].0))
+        );
+    }
+}
+
+#[test]
+fn changing_to_another_master_keeps_an_explicit_page_break_in_either_order() {
+    let styles = r#"<style:style style:name="A" style:family="paragraph" style:master-page-name="First"><style:paragraph-properties fo:break-before="page"/></style:style><style:style style:name="B" style:family="paragraph" style:master-page-name="Landscape"><style:paragraph-properties fo:break-before="auto"/></style:style>"#;
+    let base = document(
+        styles,
+        r#"<text:p text:style-name="A">one</text:p><text:p text:style-name="A">two</text:p>"#,
+    );
+    for pairs in [
+        [("style", "B"), ("pageBreakBefore", "true")],
+        [("pageBreakBefore", "true"), ("style", "B")],
+    ] {
+        let changed = apply(&base, &[set(P, &pairs)]);
+        check(&changed, P, &pairs);
+        check(&changed, "/body/p[2]", &[("style", "A")]);
+        check(&changed, FIRST, &[("breakType", "page")]);
+        assert!(
+            String::from_utf8(changed.to_bytes().unwrap())
+                .unwrap()
+                .contains(r#"style:master-page-name="Landscape""#)
+        );
+    }
+}
+
+#[test]
+fn opposite_breaks_cannot_displace_each_other() {
+    let base = create(FileFormat::Odt).unwrap();
+    let file = apply(&base, &[add("/body", "p", &[("text", "one")])]);
+    let mut before = add(P, "pagebreak", &[("type", "page")]);
+    before.index = Some(0);
+    let after = add(P, "pagebreak", &[("type", "column")]);
+    for [first, last] in [[before.clone(), after.clone()], [after, before]] {
+        let doc = apply(&file, &[first]);
+        assert!(doc.apply(&last).is_err());
+    }
+    for pairs in [
+        [("breakBefore", "page"), ("breakAfter", "column")],
+        [("breakAfter", "column"), ("breakBefore", "page")],
+    ] {
+        let error = file.set(P, Props::from_wire(pairs)).unwrap_err();
+        assert_eq!(error.property_wire(), Some(pairs[1].0));
+    }
+}
+#[test]
+fn legacy_opposite_breaks_keep_writers_last_boundary() {
+    for (order, expected) in [
+        (
+            r#"fo:break-before="page" fo:break-after="column""#,
+            "column",
+        ),
+        (r#"fo:break-after="column" fo:break-before="page""#, "page"),
+    ] {
+        let file = document(
+            &format!(
+                r#"<style:style style:name="P" style:family="paragraph"><style:paragraph-properties {order}/></style:style>"#
+            ),
+            r#"<text:p text:style-name="P">test</text:p>"#,
+        );
+        let copy = apply(
+            &create(FileFormat::Odt).unwrap(),
+            file.dump().unwrap().items(),
+        );
+        for d in [&file, &copy] {
+            assert_eq!(d.query("break").unwrap().count(), 1);
+            check(d, FIRST, &[("breakType", expected)]);
+        }
+    }
+}
+
+#[test]
+fn implicit_breaks_and_restarts_are_visible() {
+    for extra in ["", r#"fo:break-before="page""#] {
+        let file = document(
+            &format!(
+                r#"<style:style style:name="First" style:family="paragraph" style:master-page-name="First_20_Page"><style:paragraph-properties style:page-number="5" {extra}/></style:style>"#
+            ),
+            r#"<text:p>one</text:p><text:p text:style-name="First">two</text:p>"#,
+        );
+        check(&file, "/body/p[2]/break[1]", &[("breakType", "page")]);
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.warnings()
+                .iter()
+                .any(|w| w.to_string().contains("page number"))
+        );
+        let rebuilt = apply(&create(FileFormat::Odt).unwrap(), dump.items());
+        check(&rebuilt, "/body/p[2]/break[1]", &[("breakType", "page")]);
+    }
+}

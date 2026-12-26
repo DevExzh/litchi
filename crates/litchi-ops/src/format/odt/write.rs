@@ -45,6 +45,7 @@ use crate::target::{IntoTarget, TargetArg};
 use crate::transaction::{Error as TransactionError, LimitKind, SemanticLimits};
 use crate::value::{Base, Color, Length, Scalar, ValueType};
 
+pub(super) mod breaks;
 pub(crate) mod coalesce;
 pub(super) mod comment;
 pub(super) mod defaults;
@@ -926,6 +927,9 @@ fn set_parts(
                     .map_err(text_error)?;
                 operations += props.iter().len();
             },
+            (Kind::Break, Some(Part::Break(id, after, column))) => {
+                operations += breaks::set(&mut edit, id, after, column, props)?;
+            },
             (Kind::Tab, Some(Part::Tab(paragraph, index))) => {
                 let list = tab_list(file, &mut lists, paragraph)?;
                 let stop = list.get_mut(index as usize).ok_or_else(|| {
@@ -1394,11 +1398,14 @@ pub(crate) fn add_with_limits<'p, 'n>(
         }
         return styles::add(file, node.props(), limits);
     }
-    if kind == Kind::Tab {
+    if matches!(kind, Kind::Tab | Kind::Break) {
         let parent = match node.placement() {
             Some(Placement::Into(path, _)) => body_node(file, path)?,
             _ => body_node(file, &parent)?,
         };
+        if kind == Kind::Break {
+            return breaks::add(file, &parent, &node, limits);
+        }
         return add_tab(file, &parent, node.props(), limits);
     }
     if matches!(kind, Kind::Picture | Kind::TextBox) {

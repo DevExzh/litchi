@@ -896,6 +896,14 @@ impl Out {
         }
         for key in dropped {
             #[cfg(feature = "odt")]
+            if self.format == FileFormat::Odt && key == "page-number" {
+                self.warnings.push(Error::new(
+                    Code::UnsupportedProperty,
+                    "dump omits the ODT break's page style and page number restart",
+                ));
+                continue;
+            }
+            #[cfg(feature = "odt")]
             if self.format == FileFormat::Odt && key == "listStyle" {
                 self.warnings.push(Error::new(Code::UnsupportedProperty, "dump cannot preserve the original list numbering. Replay may restart or omit the list.").with_property_wire(key));
                 continue;

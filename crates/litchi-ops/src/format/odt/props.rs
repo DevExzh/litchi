@@ -264,6 +264,18 @@ impl<'a> Props<'a> {
         }
         if index <= 42 && leaf.node.is_numbered() {
             42
+        } else if index <= 46
+            && let Some(first) = leaf.effective().and_then(|style| {
+                let paragraph = style.resolved_properties().0;
+                // pageBreakBefore already reports a leading page break.
+                if paragraph.column_break(false) == Some(true) {
+                    Some(46)
+                } else {
+                    paragraph.column_break(true).map(|_| 47)
+                }
+            })
+        {
+            first
         } else if leaf.effective().is_some_and(Style::has_extended_text) {
             super::spec::PARAGRAPH_CHARACTER
         } else {
@@ -486,7 +498,7 @@ fn styled_value<'a>(
         (Kind::Paragraph | Kind::Heading, 27) => {
             return super::write::tabs::value(leaf.effective()?.inherited_tab_stops()?);
         },
-        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41) => {
+        (Kind::Paragraph | Kind::Heading, 2..=11 | 24..=41 | 46 | 47) => {
             let style = leaf.effective()?;
             let paragraph = groups
                 .paragraph
@@ -709,6 +721,9 @@ pub(super) fn paragraph_value<'a>(
             .map(|value| Value::Text(Cow::Owned(value.to_string()))),
         9 => paragraph.keep_next().map(Value::Bool),
         10 => paragraph.page_break_before().map(Value::Bool),
+        46 | 47 => paragraph
+            .column_break(index == 47)
+            .map(|column| Value::Token(if column { "column" } else { "page" })),
         11 | 40 | 41 => rgb(paragraph.shading()),
         24 => paragraph.keep_lines().map(Value::Bool),
         25 => paragraph.widow_control().map(Value::Bool),

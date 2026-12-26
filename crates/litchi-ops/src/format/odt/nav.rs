@@ -355,6 +355,21 @@ impl<'f> Nav<'f> {
                     found(index, &|index| Part::Equation(count(index)))
                 }
             },
+            (Kind::Paragraph | Kind::Heading, Target::Body(body, id), Kind::Break) => {
+                let Some(p) = body.node(id) else {
+                    return Ok(Lookup::Missing);
+                };
+                let positions = super::write::breaks::positions(p);
+                let Some(index) = pick(select, positions.iter().flatten().count()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                match index
+                    .and_then(|i| positions.into_iter().flatten().nth(i).map(|part| (i, part)))
+                {
+                    Some((i, part)) => Lookup::Found(parts::node(parent, kind, part, i)),
+                    None => Lookup::Missing,
+                }
+            },
             (Kind::Paragraph | Kind::Heading, Target::Body(_, id), Kind::Tab) => {
                 let Some(index) = pick(select, parts::tab_count(odt, id)?) else {
                     return Ok(Lookup::NotApplicable);

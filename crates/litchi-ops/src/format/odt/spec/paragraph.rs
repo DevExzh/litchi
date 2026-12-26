@@ -50,6 +50,14 @@ pub(crate) static HEADING_PROPS: &[PropSpec] = &{
         create("numLevel", ValueType::Text),
         create("start", ValueType::Int),
         super::read("numFmt", ValueType::Text),
+        create(
+            "breakBefore",
+            ValueType::Token(&super::super::write::breaks::HARD),
+        ),
+        create(
+            "breakAfter",
+            ValueType::Token(&super::super::write::breaks::HARD),
+        ),
         run[14],
         run[15],
         run[16],
