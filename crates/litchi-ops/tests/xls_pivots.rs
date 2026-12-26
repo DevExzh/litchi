@@ -215,3 +215,26 @@ fn a_failed_removal_keeps_output_cells_and_other_edits_still_apply() {
     );
     assert_eq!(commit.file().query("pivot").unwrap().count(), 1);
 }
+
+#[path = "xls_pivots/removal.rs"]
+mod removal;
+
+#[test]
+fn pivot_filter_and_measure_order_uses_the_cache_of_the_external_report() {
+    let file = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/govdocs1/xls/790521.xls"
+    ))
+    .unwrap();
+    let mut matched = file.query(r#"pivot[filters="Age,Period,Gender"][values="GW 1:sum,GW 2:sum,VETERANS:sum"][dataFieldNumberFormats="3,3,3"]"#).unwrap();
+    assert_eq!(
+        matched
+            .next()
+            .unwrap()
+            .unwrap()
+            .positional_path()
+            .to_string(),
+        "/sheet[1]/pivottable[1]"
+    );
+    assert!(matched.next().is_none());
+}

@@ -502,7 +502,7 @@ fn missing_invalid_records_are_reported_on_a_strict_package_open() {
 }
 
 #[test]
-fn damaged_view_and_cache_keep_their_places_between_readable_reports() {
+fn damaged_pivot_view_and_cache_keep_their_places_between_readable_reports() {
     let mut bytes = change_stream(&generated_bytes(&[5]), &["Workbook"], |stream| {
         let mut pos = 0;
         let mut view = 0;
@@ -541,7 +541,7 @@ fn damaged_view_and_cache_keep_their_places_between_readable_reports() {
 }
 
 #[test]
-fn a_direct_read_skips_earlier_views_and_a_walk_shares_one_allowance_across_tabs() {
+fn pivot_selection_precedes_the_shared_label_budget_across_tabs() {
     let reader = Reader::new(Cursor::new(generated_bytes(&[2, 1]))).unwrap();
     let labels = litchi_sheet::pivot::read::LabelBudget::new();
     // Leave space for one report after earlier views in a large workbook.
@@ -563,4 +563,51 @@ fn a_direct_read_skips_earlier_views_and_a_walk_shares_one_allowance_across_tabs
     assert_eq!(third.table.location_ref, "A5:B6");
     assert!(third.settings.layout.is_none());
     assert!(third.table.field_names.is_empty());
+}
+
+#[test]
+fn pivot_sort_direction_and_value_function_follow_their_biff_codes() {
+    use litchi_sheet::pivot::{PivotValueFunction as Function, SortType};
+    use litchi_xls::pivot_table::{SXDI_TYPE, SXVDEX_TYPE};
+    let source = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls"
+    );
+    for (bits, code, sort, aggregate) in [
+        (0x0600u16, 2u16, SortType::Ascending, Function::Average),
+        (0x0200, 3, SortType::Descending, Function::Max),
+    ] {
+        let bytes = change_stream(source, &["Workbook"], |stream| {
+            let mut pos = 0;
+            let mut first_field = true;
+            while pos + 4 <= stream.len() {
+                let kind = u16::from_le_bytes([stream[pos], stream[pos + 1]]);
+                let len = u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]);
+                let data = &mut stream[pos + 4..pos + 4 + usize::from(len)];
+                if kind == SXVDEX_TYPE && first_field {
+                    let flags = u16::from_le_bytes([data[0], data[1]]);
+                    data[..2].copy_from_slice(&(flags & !0x0600 | bits).to_le_bytes());
+                    first_field = false;
+                }
+                if kind == SXDI_TYPE {
+                    data[2..4].copy_from_slice(&code.to_le_bytes());
+                    break;
+                }
+                pos += 4 + usize::from(len);
+            }
+        });
+        let reader = Reader::new(Cursor::new(bytes)).unwrap();
+        let report = &reader.pivot_reports(0).unwrap()[0];
+        assert_eq!(report.sorted_fields, [("Category".to_owned(), sort)]);
+        assert_eq!(report.table.data_fields[0].function, aggregate);
+    }
+}
+
+#[test]
+fn pivot_collapsed_items_use_the_grouped_cache_heading() {
+    let source = include_bytes!(
+        "../../../test-data/libreoffice-core/sc/qa/unit/data/xls/pivottable_dates_grouping.xls"
+    );
+    let reader = Reader::new(Cursor::new(source.as_slice())).unwrap();
+    let report = &reader.pivot_reports(1).unwrap()[0];
+    assert_eq!(report.collapsed_fields, ["Date2"]);
 }
