@@ -1,8 +1,8 @@
 //! The sheet-local Print_Titles expression Excel uses in addition to ODF headers.
 
 use super::super::{
-    TABLE, after_rows, attribute, children, column_letters, content, invalid, is_self_closing_span,
-    quoted_sheet, select_sheet, set_attr, splice_sheet,
+    Span, TABLE, after_rows, attribute, children, column_letters, content, invalid,
+    is_self_closing_span, quoted_sheet, select_sheet, set_attr, splice_sheet,
 };
 use crate::model::names::{Expression, Scope};
 use litchi_core::Result;
@@ -48,20 +48,11 @@ pub(crate) fn set(
             return invalid("the local Print_Titles name is not a whole row or column range");
         }
     }
-    let quoted = quoted_sheet(sheet);
-    let mut parts = Vec::new();
-    if let Some(cols) = cols {
-        let (first, last) = (column_letters(cols.start), column_letters(cols.end - 1));
-        parts.push(format!("[{quoted}.${first}:.${last}]"));
-    }
-    if let Some(rows) = rows {
-        parts.push(format!("[{quoted}.${}:.${}]", rows.start + 1, rows.end));
-    }
-    let base = format!("{quoted}.$A$1");
-    let formula = format!("of:={}", parts.join("~"));
+    let (base, formula) = expression(sheet, cols, rows);
+    let empty = cols.is_none() && rows.is_none();
     let (range, replacement) = match existing {
-        None if parts.is_empty() => return Ok(None),
-        Some(span) if parts.is_empty() => (span.start..span.end, String::new()),
+        None if empty => return Ok(None),
+        Some(span) if empty => (removal(&xml, &spans, span), String::new()),
         Some(span) if span.local == "named-expression" => {
             if attribute(&xml, span, b"table:expression")?.as_ref() == Some(&formula)
                 && attribute(&xml, span, b"table:base-cell-address")?.as_ref() == Some(&base)
@@ -107,6 +98,24 @@ pub(crate) fn set(
     splice_sheet(source, vec![(range, replacement.into_bytes())], limit).map(Some)
 }
 
+fn expression(
+    sheet: &str,
+    cols: Option<&Range<u32>>,
+    rows: Option<&Range<u32>>,
+) -> (String, String) {
+    let quoted = quoted_sheet(sheet);
+    let mut parts = Vec::new();
+    if let Some(cols) = cols {
+        let (first, last) = (column_letters(cols.start), column_letters(cols.end - 1));
+        parts.push(format!("[{quoted}.${first}:.${last}]"));
+    }
+    if let Some(rows) = rows {
+        parts.push(format!("[{quoted}.${}:.${}]", rows.start + 1, rows.end));
+    }
+    let base = format!("{quoted}.$A$1");
+    (base, format!("of:={}", parts.join("~")))
+}
+
 /// Excel saves the name without the header wrappers. Only recognize its
 /// local whole-axis references. A user-defined expression can have this name.
 pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]> {
@@ -117,7 +126,10 @@ pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]
         fn line<'a>(part: &'a str, quoted: &str) -> Option<&'a str> {
             let (owner, line) = part.rsplit_once('.')?;
             let owner = owner.trim_start_matches('$');
-            (owner.is_empty() || owner == quoted).then(|| line.trim_start_matches('$'))
+            (owner.is_empty()
+                || owner == quoted
+                || owner.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) == Some(quoted))
+            .then(|| line.trim_start_matches('$'))
         }
         let endpoints = super::super::split_unquoted(inner, ':');
         let [a, b] = endpoints.as_slice() else {
@@ -143,4 +155,69 @@ pub(crate) fn read(sheet: &str, formula: &str) -> Option<[Option<Range<u32>>; 2]
         }
     }
     Some(axes)
+}
+
+/// A container created just for the titles must not remain as an empty
+/// named-expression catalog after the last band goes.
+pub(super) fn removal(xml: &str, spans: &[Span], span: &Span) -> Range<usize> {
+    if let Some(host) = span.parent.map(|p| &spans[p])
+        && &xml[host.start..span.start] == "<table:named-expressions>"
+        && &xml[span.end..host.end] == "</table:named-expressions>"
+    {
+        return host.start..host.end;
+    }
+    span.start..span.end
+}
+
+/// A title can disappear with its only row or column. Other names still
+/// follow the ordinary rules for deleting a referenced range.
+pub(super) fn remove_line(
+    sheet: &str,
+    name: Option<&str>,
+    formula: Option<&str>,
+    rows: bool,
+    at: u32,
+) -> Option<String> {
+    if !name?.eq_ignore_ascii_case(NAME) {
+        return None;
+    }
+    let mut axes = read(sheet, formula?)?;
+    if axes[usize::from(rows)].take()? != (at..at.checked_add(1)?) {
+        return None;
+    }
+    Some(if axes == [None, None] {
+        String::new()
+    } else {
+        expression(sheet, axes[0].as_ref(), axes[1].as_ref()).1
+    })
+}
+
+impl super::shift::Grid<'_> {
+    /// Replace only the local name inside the copy, leaving the source intact.
+    pub(in crate::advanced) fn copied_title(
+        &self,
+        destination: &str,
+    ) -> Result<Option<super::super::Splice>> {
+        for host in children(self.spans, self.table, TABLE, "named-expressions") {
+            for i in children(self.spans, host, TABLE, "named-expression") {
+                let span = &self.spans[i];
+                if attribute(self.xml, span, b"table:name")?.as_deref() != Some(NAME) {
+                    continue;
+                }
+                if let Some(value) = attribute(self.xml, span, b"table:expression")?
+                    && let Some([cols, rows]) = read(self.sheet, &value)
+                {
+                    let (base, formula) = expression(destination, cols.as_ref(), rows.as_ref());
+                    let tag = set_attr(
+                        &self.xml[span.start..span.tag_end],
+                        "table:expression",
+                        Some(&formula),
+                    )?;
+                    let tag = set_attr(&tag, "table:base-cell-address", Some(&base))?;
+                    return Ok(Some((span.start..span.tag_end, tag.into_bytes())));
+                }
+            }
+        }
+        Ok(None)
+    }
 }

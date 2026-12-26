@@ -243,6 +243,23 @@ impl Grid<'_> {
                     action: Action::Remove(at),
                 } = change
             {
+                if named
+                    && let Some(formula) = super::titles::remove_line(
+                        self.sheet,
+                        attr("table:name"),
+                        attr("table:expression"),
+                        rows,
+                        at,
+                    )
+                {
+                    if formula.is_empty() {
+                        put(edits, super::titles::removal(xml, spans, s), String::new());
+                    } else {
+                        let tag = database::replace(original, "table:expression", &formula)?;
+                        put(edits, s.start..s.tag_end, tag);
+                    }
+                    continue;
+                }
                 let advance = |n: &mut u32, key: &str| {
                     let count = attr(key).and_then(|v| v.parse().ok()).unwrap_or(1);
                     let gone = *n == at && count == 1;

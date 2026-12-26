@@ -311,3 +311,30 @@ fn a_local_print_range_can_be_replaced_without_moving_other_names() {
         xml.find("</table:table-row>").unwrap() < xml.find("of:=[S.$A:.$B]~[S.$2:.$3]").unwrap()
     );
 }
+
+#[test]
+fn copying_and_removing_the_last_title_line_retarget_the_local_name() {
+    let file = super::workbook()
+        .set(
+            "/Sheet1",
+            props! {
+                Key::wire("printTitleCols")=>"A:A", Key::wire("printTitleRows")=>"1:1"
+            },
+        )
+        .must();
+    let mut copy = litchi_ops::BatchItem::new("add");
+    copy.parent = Some("/".into());
+    copy.from = Some("/Sheet1".into());
+    copy.props = Some(props! {Key::wire("name")=>"Copy"});
+    let book = file.apply(copy).must().into_file();
+    assert!(part(&book, "content.xml").contains("of:=[Copy.$A:.$A]~[Copy.$1:.$1]"));
+    let one = book.remove("/Copy/row[1]").must();
+    let xml = part(&one, "content.xml");
+    assert!(xml.contains("of:=[Sheet1.$A:.$A]~[Sheet1.$1:.$1]"));
+    assert!(xml.contains(r#"table:expression="of:=[Copy.$A:.$A]""#));
+    let none = one.remove("/Copy/col[A]").must();
+    assert_eq!(
+        part(&none, "content.xml").matches("Print_Titles").count(),
+        1
+    );
+}
