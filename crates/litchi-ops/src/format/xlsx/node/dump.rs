@@ -85,6 +85,7 @@ impl super::Node<'_> {
         })
     }
 
+    #[inline(never)]
     pub(crate) fn dump_layout(&self) -> crate::Result<crate::Props<'static>> {
         use super::{Item, SheetHandle};
         use crate::{Key, Props};

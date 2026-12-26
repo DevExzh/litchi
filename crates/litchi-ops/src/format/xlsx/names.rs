@@ -54,6 +54,7 @@ fn invalid(k: &'static str) -> Error {
         .with_format(FileFormat::Xlsx)
 }
 
+#[inline(never)]
 pub(super) fn valid_name(s: &str) -> bool {
     let mut chars = s.chars();
     !(s.encode_utf16().count() > 255

@@ -99,6 +99,7 @@ impl Node<'_> {
 }
 
 impl Node<'_> {
+    #[cold]
     pub(crate) fn dump_note(
         &self,
         note: litchi_xlsx::workbook::comments::Comment,

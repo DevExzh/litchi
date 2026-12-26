@@ -120,6 +120,7 @@ impl Budget {
     /// Tab-local columns can be written before the grid grows. Charge their
     /// markup in both endpoints of all remaining edits, and again in
     /// subsequent worksheet patches. Other optional items follow the grid.
+    #[inline(never)]
     pub(super) fn admit(
         &mut self,
         index: usize,
