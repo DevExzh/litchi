@@ -2616,7 +2616,7 @@ impl Edit {
             self.before.limits.package_bytes,
         )?;
         let bytes = litchi_odf_common::package::edit::prune_pictures(bytes, image.as_slice())?;
-        self.stage_spliced_family("drawing.remove", sheet, bytes)
+        self.stage_structure("drawing.remove", sheet, bytes)
     }
 
     /// Replace or remove the typed sparkline-group catalog of one sheet.

@@ -127,7 +127,7 @@ impl Edit {
             update,
             self.before.limits.package_bytes,
         )?;
-        candidate.stage_spliced("drawing.set", sheet, bytes)?;
+        candidate.stage_structure("drawing.set", sheet, bytes)?;
         *self = candidate;
         Ok(())
     }

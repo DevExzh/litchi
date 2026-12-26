@@ -121,7 +121,31 @@ fn excel_media_directory_is_shared_and_cleaned_up() {
     writer
         .add_file_with_media_type("media/image1.png", &image, "image/png")
         .unwrap();
-    let file = litchi_ops::open_bytes(writer.finish_to_bytes().unwrap()).must();
+    // Excel writes a newline after the XML declaration in its manifest.
+    use std::io::{Cursor, Read as _, Write as _};
+    let mut source = zip::ZipArchive::new(Cursor::new(writer.finish_to_bytes().unwrap())).unwrap();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..source.len() {
+        let mut part = source.by_index(i).unwrap();
+        if part.name() != "META-INF/manifest.xml" {
+            zip.raw_copy_file(part).unwrap();
+            continue;
+        }
+        let mut xml = String::new();
+        part.read_to_string(&mut xml).unwrap();
+        let root = xml.split_once("?>").map_or(xml.as_str(), |(_, root)| root);
+        zip.start_file(part.name(), zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(zip, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n{root}").unwrap();
+    }
+    let file = litchi_ops::open_bytes(zip.finish().unwrap().into_inner()).must();
+    assert!(
+        !part(
+            &file.remove("/S/picture[1]").must(),
+            "META-INF/manifest.xml"
+        )
+        .contains("media/image1.png")
+    );
     let added = file
         .add("/S", NewNode::wire("picture").prop(Key::wire("src"), PNG))
         .must()
