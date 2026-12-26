@@ -43,6 +43,36 @@ pub(super) fn external(out: &mut Out, sheet: usize, text: &str) -> bool {
 }
 
 #[derive(Default)]
+pub(super) struct Drawings {
+    items: Vec<(usize, ElementKind, Props<'static>)>,
+    media: std::collections::HashSet<String>,
+    bytes: usize,
+}
+
+impl Drawings {
+    pub(super) fn collect(
+        &mut self,
+        node: &crate::format::xlsx::Node<'_>,
+        index: usize,
+        images: bool,
+    ) -> (bool, bool) {
+        let mut omitted = false;
+        let (mut pictures, mut drawings) = node
+            .dump_objects(&mut self.media, &mut self.bytes, &mut |kind, props| {
+                if self.items.len() < SemanticLimits::default().max_operations() {
+                    self.items.push((index, kind, props));
+                } else {
+                    omitted = true
+                }
+            })
+            .unwrap_or((images, !images));
+        pictures |= images && omitted;
+        drawings |= !images && omitted;
+        (pictures, drawings)
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Sheets {
     items: Vec<(usize, &'static str, BatchItem<'static>)>,
     skipped: std::collections::BTreeSet<(usize, &'static str)>,
@@ -300,6 +330,18 @@ impl Sheets {
     }
 
     pub(super) fn finish(mut self, out: &mut Out, sheets: usize) {
+        for (index, kind, props) in out.xlsx_drawings.items.drain(..) {
+            self.add(
+                index,
+                if kind == ElementKind::Picture {
+                    "pictures"
+                } else {
+                    "shapes"
+                },
+                kind,
+                props,
+            );
+        }
         let mut names = Vec::new();
         let mut anchors = std::collections::HashMap::new();
         let mut order = false;

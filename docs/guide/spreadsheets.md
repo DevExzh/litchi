@@ -544,7 +544,13 @@ For `glow` and `shadow`, a color alone uses the default dimensions. Use
 `FF0000@0,accent1@30,0000FF@100,angle=90deg`. Use either `fill` or
 `gradientFill` in a command. Each replaces the other. Set `hyperlink` on
 a shape to an external target. Use `none` or null to clear the link or
-gradient. A dump omits these shapes and pictures.
+gradient.
+
+An XLSX dump can replay preset shapes and embedded pictures with their
+position and size. It includes a shared image part only once. Check the
+warnings for omitted objects, extra uses of an image, drawing effects and
+links. Anchors with offsets inside a cell cannot be recreated exactly.
+An XLSB dump omits shapes and pictures.
 
 ## XLSX and XLSB charts
 

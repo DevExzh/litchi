@@ -215,7 +215,7 @@ fn internal_clicks_do_not_own_the_drawing() {
 }
 
 #[test]
-fn dump_reports_one_picture_warning_per_sheet_from_relationships() {
+fn dump_reports_damaged_pictures_without_hiding_the_next_sheet() {
     use litchi_opc::{OpcPackage, PackURI};
     use litchi_ops::Key;
     let picture = || NewNode::wire("picture").prop(Key::wire("src"), PNG);
@@ -242,23 +242,87 @@ fn dump_reports_one_picture_warning_per_sheet_from_relationships() {
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes).unwrap();
     let damaged = litchi_ops::open_bytes(bytes).unwrap();
-    for book in [&file, &damaged] {
-        for eager in [false, true] {
-            let dump = reopen(book, eager).dump().unwrap();
-            let pictures: Vec<_> = dump
-                .warnings()
-                .iter()
-                .map(|w| w.message())
-                .filter(|m| m.contains("pictures"))
-                .collect();
-            assert_eq!(
-                pictures,
-                [
-                    "dump skipped pictures on /sheet[1]",
-                    "dump skipped pictures on /sheet[2]"
-                ]
-            );
+    for eager in [false, true] {
+        let dump = reopen(&damaged, eager).dump().unwrap();
+        let pictures: Vec<_> = dump
+            .warnings()
+            .iter()
+            .map(|w| w.message())
+            .filter(|m| m.contains("pictures"))
+            .collect();
+        assert_eq!(pictures, ["dump skipped pictures on /sheet[1]"]);
+        let replay = workbook()
+            .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+            .unwrap();
+        assert!(replay.file().get("/sheet[2]/picture[1]").is_ok());
+    }
+}
+
+#[test]
+fn dump_replays_worksheet_objects_with_their_geometry() {
+    use litchi_ops::Key;
+    let book = workbook()
+        .add(
+            "/Sheet1",
+            NewNode::wire("picture")
+                .prop(Key::wire("src"), PNG)
+                .prop(Key::wire("name"), "Badge")
+                .prop(Key::wire("alt"), "Picture")
+                .prop(Key::wire("crop"), "10,5,0,2")
+                .prop(Key::wire("opacity"), "75%")
+                .prop(Key::wire("anchorMode"), "oneCell")
+                .prop(Key::wire("x"), 3)
+                .prop(Key::wire("y"), 2)
+                .prop(Key::wire("width"), "38pt")
+                .prop(Key::wire("height"), "21pt"),
+        )
+        .unwrap()
+        .file;
+    let book = book
+        .add(
+            "/Sheet1",
+            NewNode::wire("shape")
+                .prop(Key::wire("name"), "Caption")
+                .prop(Key::wire("geometry"), "roundRect")
+                .prop(Key::wire("fill"), "#FF9900")
+                .prop(Key::wire("text"), "Quarterly sales")
+                .prop(Key::wire("anchor"), "D6:H8"),
+        )
+        .unwrap()
+        .file;
+    for eager in [false, true] {
+        let source = reopen(&book, eager);
+        let dump = source.dump().unwrap();
+        let json = serde_json::to_string(&dump).unwrap();
+        assert_eq!(json.matches(PNG).count(), 1, "{json}");
+        let replay = workbook()
+            .batch(dump.items(), litchi_ops::BatchMode::Atomic)
+            .unwrap();
+        let again = reopen(replay.file(), eager);
+        for path in ["/Sheet1/picture[1]", "/Sheet1/shape[1]"] {
+            for key in [
+                "name",
+                "x",
+                "y",
+                "width",
+                "height",
+                "anchorMode",
+                "alt",
+                "fileSize",
+                "crop",
+                "opacity",
+                "text",
+                "geometry",
+                "fill",
+            ] {
+                assert_eq!(
+                    prop(&source, path, key),
+                    prop(&again, path, key),
+                    "{path} {key}"
+                );
+            }
         }
+        assert_eq!(again.dump().unwrap().items(), dump.items());
     }
 }
 

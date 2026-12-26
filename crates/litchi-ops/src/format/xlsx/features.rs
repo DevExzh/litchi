@@ -894,6 +894,7 @@ use crate::format::workbook::feature::{
     BOOL, FONT_SIZE, INT, SCALAR, SHEET_COLOR, TEXT, alias, clearable, entry, keyed, read,
     write_only,
 };
+mod drawings;
 mod picture;
 pub(crate) use crate::format::workbook::drawing::{PICTURE_PROPS, PICTURE_TABLE, PictureKey};
 

@@ -402,6 +402,8 @@ struct Out {
     #[cfg(feature = "xlsx")]
     external_sheet: usize,
     #[cfg(feature = "xlsx")]
+    xlsx_drawings: xlsx::Drawings,
+    #[cfg(feature = "xlsx")]
     omitted_arrays: bool,
     #[cfg(feature = "docx")]
     docx_tables: docx::Tables,
@@ -481,6 +483,8 @@ impl Out {
             format,
             #[cfg(feature = "xlsx")]
             external_sheet: 0,
+            #[cfg(feature = "xlsx")]
+            xlsx_drawings: Default::default(),
             #[cfg(feature = "xlsx")]
             omitted_arrays: false,
             #[cfg(feature = "docx")]
