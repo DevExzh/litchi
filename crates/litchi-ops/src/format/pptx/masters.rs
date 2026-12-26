@@ -11,15 +11,13 @@
 //! shape properties of masters and layouts are gaps (`capabilities()`).
 //! Source owners are promoted to an eager package, as for theme writes.
 
-use std::sync::Arc;
-
 use litchi_core::Position;
 
 use super::node::{Item, TreeContainer};
 use super::spec::{LAYOUT_WRITE_TABLE, MASTER_WRITE_TABLE};
 use super::structure::{bound, error};
-use super::write::{Commit, Proof, native_snapshot_budget, opened_edit_options};
-use super::{Editable, Nav, Pptx};
+use super::write::Commit;
+use super::{Nav, Pptx};
 use crate::registry::Operation;
 use crate::target::TargetArg;
 use crate::transaction::{LimitKind, SemanticLimits};
@@ -131,10 +129,7 @@ impl Pptx {
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         drop(node);
         let source = self.editable_owner_for_write()?;
-        let base = super::smartart::eager(&source, self.0.ooxml_limits)?;
-        let mut native = base
-            .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
-            .map_err(super::write::native_error)?;
+        let mut native = self.native_edit(&source, limits)?;
         match &change {
             Change::MasterName { master, properties } => {
                 if let Some(name) = &properties.name {
@@ -185,20 +180,7 @@ impl Pptx {
                 )?;
             },
         }
-        let (target, patch) = native.commit()?.into_parts();
-        let target = Arc::new(target);
-        let after = if patch.is_noop() {
-            self.clone()
-        } else {
-            self.adopt_eager(Arc::clone(&target))
-        };
-        Ok(Some(Commit::new(
-            after,
-            source,
-            Editable::Eager(target),
-            Proof::Eager(patch),
-            1,
-        )))
+        Ok(Some(self.commit_native(source, native)?))
     }
 
     fn admit_catalog<const N: usize>(
