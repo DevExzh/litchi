@@ -8,7 +8,16 @@ impl TextChange {
     /// multi-match replacement does not become a single splice.
     pub(in crate::text_edit) fn for_timing(old: &[u16], new: Vec<u16>) -> Self {
         let mark = |c: &u16| *c == PARAGRAPH_MARK;
-        if old.split(mark).count() != new.split(mark).count() {
+        let (mut before, mut after) = (0, 0);
+        let mut edits = Vec::new();
+        let (from, to) = (old.split(mark).count(), new.split(mark).count());
+        // Some placeholders begin with empty paragraphs. When only those
+        // disappear, match the remaining paragraphs separately. Treating
+        // the whole body as one replacement would clip their targets.
+        if from > to && !new.starts_with(&[PARAGRAPH_MARK]) && old[..from - to].iter().all(mark) {
+            before = from - to;
+            edits.push(Splice::minimal(&old[..before], &[], 0, 0));
+        } else if from != to {
             // Resolve whole-paragraph additions and deletions on complete
             // paragraphs, including the implicit final mark. A byte prefix
             // can end halfway into a repeated word in the next paragraph.
@@ -47,9 +56,7 @@ impl TextChange {
             }
             return Self::between(old, &new);
         }
-        let mut edits = Vec::new();
-        let (mut before, mut after) = (0, 0);
-        for (left, right) in old.split(mark).zip(new.split(mark)) {
+        for (left, right) in old[before..].split(mark).zip(new.split(mark)) {
             if left != right {
                 edits.push(Splice::minimal(left, right, before, after));
             }

@@ -199,4 +199,8 @@ fn repeated_effects_on_local_text_keep_the_legacy_build() {
         litchi_ppt::animation::Hash10::from_animations(slide.animations().unwrap()).unwrap()
     };
     assert_eq!(inspect(&source, 2, 6), inspect(&after, 9, 13));
+    // Two empty paragraphs precede the only nonempty paragraph in this
+    // placeholder. Replacing the body keeps its three effects.
+    let filled = set(&source, "/slide[1]/shape[2]", &["text=Filled"]);
+    assert_eq!(inspect(&source, 2, 6), inspect(&filled, 0, 7));
 }
