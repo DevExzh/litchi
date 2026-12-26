@@ -348,3 +348,32 @@ fn simultaneous_script_faces_reserve_distinct_identifiers() {
         }
     }
 }
+
+#[test]
+fn font_catalog_inherits_scoped_names_for_read_reuse_and_replay() {
+    let faces = r#"<office:font-face-decls xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><s:font-face s:name="Asian" v:font-family="SimSun"/><style:font-face xmlns:v="urn:other" xmlns:x="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" style:name="CT" v:font-family="Wrong" x:font-family="Tahoma"/></office:font-face-decls>"#;
+    let file = packaged_styles(
+        faces,
+        r#"style:font-name-asian="Asian" style:font-name-complex="CT""#,
+    );
+    let attrs = [
+        ("docDefaults.font.eastAsia", "SimSun"),
+        ("docDefaults.font.complexScript", "Tahoma"),
+    ];
+    let dump = file.dump().unwrap();
+    let replay = create(FileFormat::Odt)
+        .unwrap()
+        .batch(dump.items(), BatchMode::Atomic)
+        .unwrap();
+    for (k, v) in attrs {
+        assert_eq!(property(&file, k).as_deref(), Some(v));
+        assert_eq!(property(replay.file(), k).as_deref(), Some(v));
+    }
+    let edited = packaged_styles(faces, "")
+        .set("/", Props::from_wire(attrs))
+        .unwrap();
+    let styles = styles_xml(&edited);
+    assert!(styles.contains(faces));
+    assert!(styles.contains(r#"style:font-name-asian="Asian""#));
+    assert!(styles.contains(r#"style:font-name-complex="CT""#));
+}

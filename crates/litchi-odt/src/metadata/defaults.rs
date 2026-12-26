@@ -109,14 +109,15 @@ impl Index {
         };
         let mut properties = TextProperties::read(text, &p);
         let mut resolved = [false; 3];
+        let catalog = self
+            .declarations
+            .and_then(|at| opening(xml, at))
+            .unwrap_or_default();
         for &at in &self.faces {
             let Some(face) = opening(xml, at as usize) else {
                 continue;
             };
-            if !p.is(xml::tag_name(face).as_bytes(), Ns::Style, "font-face") {
-                continue;
-            }
-            properties.resolve_default_face(face, &p, &mut resolved);
+            properties.resolve_default_face(face, catalog, &p, &mut resolved);
         }
         Some(Defaults {
             tags: [style, paragraph, text],

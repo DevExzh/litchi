@@ -170,7 +170,11 @@ fn face(
     reserved: Option<&str>,
     insert: &mut String,
 ) -> Result<String> {
-    use super::xml::attribute;
+    let catalog = index
+        .declarations
+        .map(|at| opening(xml, at))
+        .transpose()?
+        .unwrap_or_default();
     let mut suffix = 0;
     let mut reserve = |id: &str| {
         if id == font {
@@ -188,10 +192,10 @@ fn face(
     }
     for &at in &index.faces {
         let tag = opening(xml, at as usize)?;
-        let Some(id) = attribute(tag, p, Ns::Style, "name") else {
+        let Some(id) = super::xml::face_name(tag, catalog, p) else {
             continue;
         };
-        if let Some(family) = super::xml::font_family(tag, p)
+        if let Some(family) = super::xml::font_family(tag, catalog, p)
             && super::super::properties::scripts::unquote(&family) == font
         {
             return Ok(id.into_owned());
@@ -205,7 +209,7 @@ fn face(
     };
     p.tag(insert, "<", Ns::Style, "font-face", "");
     for ns in [Ns::Style, Ns::Svg] {
-        if !p.is_bound(ns) {
+        if !super::xml::face_binding(&format!("{}:", p.prefix(ns)), "", catalog, p, ns) {
             insert.push_str(&format!(r#" xmlns:{}="{}""#, p.prefix(ns), ns.uri()));
         }
     }

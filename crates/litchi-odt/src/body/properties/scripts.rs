@@ -108,16 +108,17 @@ impl<'a> TextProperties<'a> {
     pub(crate) fn resolve_default_face(
         &mut self,
         tag: &str,
+        catalog: &str,
         p: &xml::Prefixes,
         resolved: &mut [bool; 3],
     ) {
-        let Some(id) = xml::attribute(tag, p, Ns::Style, "name") else {
+        let Some(id) = xml::face_name(tag, catalog, p) else {
             return;
         };
         if ![self.fields[6].as_deref(), self.raw(0), self.raw(2)].contains(&Some(id.as_ref())) {
             return;
         }
-        let Some(raw) = xml::font_family(tag, p) else {
+        let Some(raw) = xml::font_family(tag, catalog, p) else {
             return;
         };
         let family = unquote(&raw);
