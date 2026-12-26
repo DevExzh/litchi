@@ -279,7 +279,7 @@ impl<'a> Layout<'a> {
                 let input = value.as_text().unwrap_or_default().trim();
                 let known = match i {
                     33 => ["lrTbV", "tbRlV", "tbLrV", "tbV", "rlV", "lrV"].as_slice(),
-                    35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
+                    15 | 35 | 38 => &crate::format::word::NUMBER_FORMATS[60..63],
                     37 => &["sectEnd"],
                     39 => &["eachPage"],
                     _ => &[],
@@ -354,7 +354,7 @@ impl<'a> Layout<'a> {
             13 => V::ColumnSeparator(boolean(value, key)?),
             20 => V::RightToLeft(token == "rtl"),
             21 => V::RightToLeftGutter(boolean(value, key)?),
-            15 => V::PageNumberFormat(number_format(text(value, key)?, key)?),
+            15 => V::PageNumberFormat(number_format(token, key)?),
             16 => {
                 let clear = value.is_null()
                     || value.as_text().is_some_and(|v| {

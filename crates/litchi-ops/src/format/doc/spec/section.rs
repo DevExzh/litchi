@@ -21,7 +21,7 @@ pub(crate) static SECTION_PROPS: &[PropSpec] = &[
     prop("columnSpace", ValueType::Length(EXTENT), READ_SET_ADD),
     prop("columns.separator", ValueType::Bool, READ_SET_ADD),
     prop("titlePage", ValueType::Bool, READ_SET_ADD),
-    prop("pageNumFmt", ValueType::Text, READ_SET_ADD),
+    prop("pageNumFmt", ValueType::Token(&PAGE_FORMAT), READ_SET_ADD),
     prop("pageStart", ValueType::Int, READ_SET_ADD),
     prop("lineNumbers", ValueType::Token(&LINE_NUMBERS), READ_SET_ADD),
     prop("lineNumberCountBy", ValueType::Int, READ_SET_ADD),
@@ -102,4 +102,10 @@ static NOTE_FORMAT: Tokens = Tokens::new(
     "note format",
     crate::format::word::NUMBER_FORMATS.split_at(60).0,
     &[],
+);
+
+static PAGE_FORMAT: Tokens = Tokens::new(
+    "page format",
+    NOTE_FORMAT.values(),
+    &[("japanesedigitalten", 17)],
 );

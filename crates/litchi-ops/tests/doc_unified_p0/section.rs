@@ -801,3 +801,23 @@ fn section_add_rejects_duplicate_keys_and_conflicting_geometry() {
         }
     }
 }
+
+#[test]
+fn section_page_numbers_accept_the_word_alias_and_name_unavailable_formats() {
+    use litchi_ops::{Code, NewNode};
+    let doc = create(litchi_core::FileFormat::Doc).unwrap();
+    let node = |format| NewNode::wire("section").prop(Key::wire("pageNumberFmt"), format);
+    let saved = doc.add("/", node("japaneseDigitalTen")).unwrap().file;
+    assert_eq!(
+        prop(&saved, FIRST, "pageNumFmt").as_deref(),
+        Some("japaneseDigitalTenThousand")
+    );
+    for (value, code) in [
+        ("custom", Code::UnsupportedProperty),
+        ("nonsense", Code::InvalidValue),
+    ] {
+        let error = doc.add("/", node(value)).unwrap_err();
+        assert_eq!(error.code(), code);
+        assert_eq!(error.property_wire(), Some("pageNumberFmt"));
+    }
+}
