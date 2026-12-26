@@ -251,3 +251,14 @@ fn ranking_keeps_columns_that_have_no_winning_row() {
         [["Row Labels", "East", "West", "Grand Total"]]
     );
 }
+
+#[test]
+fn no_matches_do_not_override_the_grand_total_flags() {
+    for option in ["cols", "none"] {
+        let file = add(&format!(
+            r#""grandTotals":"{option}","labelFilter":"Region:equals:Absent""#
+        ));
+        assert_eq!(cells(&file, "B6:B6"), [[""]]);
+        assert!(prop(&file, PATH, "location").unwrap().ends_with('5'));
+    }
+}

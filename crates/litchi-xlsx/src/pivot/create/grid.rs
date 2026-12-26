@@ -216,7 +216,7 @@ impl Grid {
         let mut col_ids = cols.order(false);
         let count = row_ids.len();
         let stride = col_ids.len() * measures;
-        if totals && nr > 0 && s.row_grand_totals == Some(false) {
+        if nr > 0 && s.row_grand_totals == Some(false) && row_ids.last() == Some(&0) {
             row_ids.pop();
         }
         if totals && nc > 0 && s.col_grand_totals == Some(false) {
