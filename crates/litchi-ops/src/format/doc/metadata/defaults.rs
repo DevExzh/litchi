@@ -135,7 +135,16 @@ pub(in crate::format::doc) fn stage(group: &mut StyleEdits<'_>, props: &Props<'_
     }
     group
         .stage_defaults(&character, &paragraph, line)
-        .map_err(|_| refused(first, "the DOC default style cannot store this formatting"))
+        .map_err(|_| {
+            if let Some(key @ ("docDefaults.bold" | "docDefaults.italic")) = group.property() {
+                let spelling = super::super::marks_write::section::spelling(props, key);
+                return refused(
+                    spelling,
+                    "DOC cannot preserve relative emphasis across these formatting runs",
+                );
+            }
+            refused(first, "the DOC default style cannot store this formatting")
+        })
 }
 
 pub(super) fn spacing(value: &PropValue<'_>, key: &str) -> Result<i16> {

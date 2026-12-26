@@ -62,16 +62,33 @@ impl StyleEdits<'_> {
             .filter(|s| s.index != source)
             .map(|s| s.index)
             .collect::<Vec<_>>();
-        if other.is_empty() {
+        let emphasis = change
+            .character
+            .iter()
+            .any(|v| matches!(v, CharacterValue::Bold(_) | CharacterValue::Italic(_)));
+        if other.is_empty() && !emphasis {
             return self.stage_style(source, change, line, true);
         }
         // A failed item must not publish an earlier root in a settings batch.
         let before = self.sheet.clone();
-        let changes = self.changes;
-        let result = self.update_roots(&before, source, change, line, &other);
+        let result = self
+            .update_roots(&before, source, change, line, &other)
+            .and_then(|changed| {
+                if changed && emphasis {
+                    let effects = deltas(&before, &mut self.sheet)?;
+                    if let Err(mask) = self.edit.editor.preserve_emphasis(&effects, &before) {
+                        self.property = Some(if mask & 1 != 0 {
+                            "docDefaults.bold"
+                        } else {
+                            "docDefaults.italic"
+                        });
+                        return Err(INVALID);
+                    }
+                }
+                Ok(changed)
+            });
         if result.is_err() {
             self.sheet = before;
-            self.changes = changes;
         }
         result
     }
@@ -116,14 +133,80 @@ impl StyleEdits<'_> {
                 paragraph: &paragraph,
                 ..Default::default()
             };
-            let edited = self.stage_style(index, &update, line, true)?;
-            changed |= edited;
-            self.changes -= usize::from(edited);
+            changed |= self.stage_style(index, &update, line, true)?;
         }
-        let primary = self.stage_style(source, change, line, true)?;
-        if changed && !primary {
-            self.changes += 1;
-        }
-        Ok(changed || primary)
+        changed |= self.stage_style(source, change, line, true)?;
+        Ok(changed)
     }
+}
+
+// Each bit means the corresponding inherited toggle changed. A direct
+// operand stops propagation at that style, including a relative operand
+// which must be complemented against the new parent.
+const EMPHASIS: [u16; 2] = [op::SPRM_C_F_BOLD, op::SPRM_C_F_ITALIC];
+
+fn deltas(before: &StyleSheet, after: &mut StyleSheet) -> Result<Vec<u8>> {
+    let mut changes = vec![None; before.styles().len()];
+    let mut path = Vec::new();
+    for style in before
+        .styles()
+        .iter()
+        .flatten()
+        .filter(|s| s.kind == StyleKind::Paragraph)
+    {
+        let mut node = style;
+        let mut mask = loop {
+            if let Some(mask) = changes[usize::from(node.index)] {
+                break mask;
+            }
+            let Some(parent) = node.base_style else {
+                let mut mask = 0;
+                for (i, op) in EMPHASIS.iter().enumerate() {
+                    let at = Some(node.index);
+                    if before.toggle(&[], at, *op) != after.toggle(&[], at, *op) {
+                        mask |= 1 << i;
+                    }
+                }
+                changes[usize::from(node.index)] = Some(mask);
+                break mask;
+            };
+            path.push(node);
+            if path.len() > changes.len() {
+                return Err(INVALID);
+            }
+            node = before.get(parent).ok_or(INVALID)?;
+        };
+        while let Some(child) = path.pop() {
+            if mask != 0 {
+                let group = child.character_properties().ok_or(INVALID)?;
+                let mut patched = None;
+                // Only the last operand of a repeated property controls the style.
+                for r in crate::parts::styles::modifiers(group)
+                    .ok_or(INVALID)?
+                    .iter()
+                    .rev()
+                {
+                    let Some(bit) = EMPHASIS.iter().position(|op| *op == r.opcode) else {
+                        continue;
+                    };
+                    if mask & (1 << bit) != 0 && matches!(r.operand_byte(), Some(0x80 | 0x81)) {
+                        let record = patched.get_or_insert_with(|| child.raw_std.clone());
+                        let base = usize::from(before.header().stdf_size);
+                        let name = usize::from(super::word(record, base));
+                        let pap = child.paragraph_properties().ok_or(INVALID)?.len();
+                        let start = base + 4 + 2 * name + 2 + pap + pap % 2 + 2;
+                        *record.get_mut(start + r.offset + 2).ok_or(INVALID)? ^= 1;
+                    }
+                    mask &= !(1 << bit);
+                }
+                if let Some(record) = patched {
+                    after
+                        .stage_record(child.index, record, None)
+                        .map_err(super::Error::Invalid)?;
+                }
+            }
+            changes[usize::from(child.index)] = Some(mask);
+        }
+    }
+    Ok(changes.into_iter().map(Option::unwrap_or_default).collect())
 }

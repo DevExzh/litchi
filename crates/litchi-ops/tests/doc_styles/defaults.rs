@@ -580,3 +580,100 @@ fn word_root_styles_distinguish_normal_overrides() {
     check(&saved, "/styles/Repeat", "size", "11pt");
     assert!(saved.apply(&item).unwrap().patch().is_noop());
 }
+
+#[test]
+fn relative_named_and_direct_emphasis_survives_default_changes() {
+    let file =
+        open_bytes(include_bytes!("../../../../test-data/word/defaults/inherited.doc").to_vec())
+            .unwrap();
+    for key in ["bold", "italic"] {
+        let name = format!("docDefaults.{key}");
+        let on = set("/", &[(&name, "true")]);
+        let after = file.apply(&on).unwrap();
+        let saved = open_bytes(after.file().to_bytes().unwrap()).unwrap();
+        check(&saved, "/styles/Explicit", key, "true");
+        check(&saved, "/body/p[6]/r[1]", key, "true");
+        check(&saved, "/body/p[1]/r[1]", key, "true");
+        assert!(saved.apply(&on).unwrap().patch().is_noop());
+        let back = file
+            .batch(&[on, set("/", &[(&name, "false")])], BatchMode::Atomic)
+            .unwrap();
+        check(back.file(), "/body/p[6]/r[1]", key, "true");
+        assert_eq!(
+            after
+                .patch()
+                .inverse()
+                .apply(after.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            file.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn relative_off_and_duplicate_style_toggles_preserve_their_last_setting() {
+    let bytes = include_bytes!("../../../../test-data/word/defaults/inherited.doc");
+    let source = open_bytes(bytes.to_vec()).unwrap();
+    let prior = source
+        .apply(set(NORMAL, &[("bold", "true"), ("italic", "true")]))
+        .unwrap();
+    check(prior.file(), "/body/p[6]/r[1]", "bold", "false");
+    let changed = prior
+        .file()
+        .apply(set(
+            "/",
+            &[
+                ("docDefaults.bold", "false"),
+                ("docDefaults.italic", "false"),
+            ],
+        ))
+        .unwrap();
+    for key in ["bold", "italic"] {
+        check(changed.file(), "/styles/Explicit", key, "false");
+        check(changed.file(), "/body/p[6]/r[1]", key, "false");
+    }
+    // The reader uses the last operand in a style with repeated modifiers.
+    let mut duplicate = bytes.to_vec();
+    let at = duplicate
+        .windows(8)
+        .position(|w| w == [0x23, 0, 0x35, 8, 0x81, 0x36, 8, 0x81])
+        .unwrap();
+    duplicate[at + 5] = 0x35;
+    let file = open_bytes(duplicate).unwrap();
+    check(&file, "/styles/Explicit", "bold", "true");
+    let changed = file
+        .apply(set("/", &[("docDefaults.bold", "true")]))
+        .unwrap();
+    check(changed.file(), "/styles/Explicit", "bold", "true");
+}
+
+#[test]
+fn ambiguous_character_style_names_only_the_affected_default() {
+    let mut bytes = include_bytes!("../../../../test-data/word/defaults/inherited.doc").to_vec();
+    // Give the Hyperlink character style a relative bold toggle and apply
+    // it in the directly formatted run. It can also have unaffected users.
+    let style = bytes
+        .windows(6)
+        .position(|w| w == [0x3e, 0x2a, 1, 0x42, 0x2a, 3])
+        .unwrap();
+    bytes[style..style + 3].copy_from_slice(&[0x35, 8, 0x81]);
+    let run = bytes
+        .windows(6)
+        .position(|w| w == [0x1c, 0, 0x4f, 0x4a, 3, 0])
+        .unwrap();
+    bytes[run + 2..run + 6].copy_from_slice(&[0x30, 0x4a, 20, 0]);
+    let file = open_bytes(bytes).unwrap();
+    let props = [
+        ("docDefaults.font", "Georgia"),
+        ("DocDefaults.Bold", "true"),
+    ];
+    let warn = Options::new().unsupported(Unsupported::Warn);
+    let changed = file.apply_with(set("/", &props), &warn).unwrap();
+    assert_eq!(
+        changed.value().warnings[0].property_wire(),
+        Some("DocDefaults.Bold")
+    );
+    check(changed.file(), "/", "docDefaults.font", "Georgia");
+}
